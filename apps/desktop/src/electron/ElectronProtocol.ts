@@ -15,7 +15,7 @@ import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
 
-const DESKTOP_HOST = "app";
+export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "onicode";
 const DESKTOP_DEVELOPMENT_SCHEME = "onicode-dev";
 
@@ -57,8 +57,8 @@ export class ElectronProtocolUnregistrationError extends Schema.TaggedError<Elec
 
 export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
-  readonly custom?: () => CustomFrontendSource | undefined;
-  readonly onCustomChange?: (listener: () => void) => Effect.Effect<void, never, Scope.Scope>;
+  readonly clerkFrontendApiHostname: string | undefined;
+  readonly custom: () => CustomFrontendSource | undefined;
 } & ({ readonly assetDirectory: string } | { readonly targetOrigin: URL });
 
 export class ElectronProtocol extends Context.Service<
@@ -71,7 +71,16 @@ export class ElectronProtocol extends Context.Service<
 >()("@onicode/desktop/electron/ElectronProtocol") {}
 
 function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInput): string {
-  const scriptSources = ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'"];
+  const clerkOrigin = input.clerkFrontendApiHostname
+    ? `https://${input.clerkFrontendApiHostname}`
+    : undefined;
+  const scriptSources = [
+    "'self'",
+    "'unsafe-inline'",
+    "'wasm-unsafe-eval'",
+    ...(clerkOrigin ? [clerkOrigin] : []),
+    "https://challenges.cloudflare.com",
+  ];
 
   // User-configured environment origins are unknown here, so allow supported network schemes.
   // GLTFLoader fetches embedded textures through blob URLs.
@@ -103,7 +112,7 @@ function withContentSecurityPolicy(response: Response, policy: string): Response
 }
 
 // Must run synchronously before Electron emits ready.
-export function registerDesktopSchemePrivilegesSync(): void {
+function registerDesktopSchemePrivilegesSync(): void {
   Electron.protocol.registerSchemesAsPrivileged([
     {
       scheme: DESKTOP_PRODUCTION_SCHEME,
@@ -194,83 +203,56 @@ function isDocumentRequest(request: Request) {
 /** @public */
 export const make = Effect.gen(function* () {
   const registered = yield* Ref.make(false);
-  const runPromise = Effect.runPromiseWith(
-    yield* Effect.context<FileSystem.FileSystem | Path.Path>(),
-  );
+  const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const runPromise = Effect.runPromiseWith(context);
 
   const registerDesktopProtocol = Effect.fn("desktop.electron.protocol.registerDesktopProtocol")(
     function* (input: DesktopProtocolRegistrationInput) {
       if (yield* Ref.get(registered)) return;
 
       const contentSecurityPolicy = makeDesktopContentSecurityPolicy(input);
-      const custom = input.custom ?? (() => undefined);
-
-      const handleRequest = async (request: Request) => {
-        const activeCustom = custom();
-        const source = activeCustom ?? input;
-        const response = await runPromise(
-          "assetDirectory" in source
-            ? serveDesktopAsset(request, source.assetDirectory, !!activeCustom)
-            : proxyRequest(request, source, DESKTOP_HOST).pipe(
-                Effect.catchTags({
-                  ElectronProtocolFetchError: (error) =>
-                    activeCustom
-                      ? Effect.succeed(new Response(null, { status: 502 }))
-                      : Effect.die(error.cause),
-                }),
-              ),
-        );
-        if (
-          activeCustom &&
-          !response.ok &&
-          request.method === "GET" &&
-          isDocumentRequest(request)
-        ) {
-          await response.body?.cancel().catch(() => {});
-          return new Response(unavailableHtml(activeCustom), {
-            status: 503,
-            headers: {
-              "Content-Type": "text/html; charset=utf-8",
-              "Cache-Control": "no-store",
-              "Content-Security-Policy": contentSecurityPolicy,
-            },
-          });
-        }
-        if ("assetDirectory" in source) {
-          response.headers.set("Content-Security-Policy", contentSecurityPolicy);
-          return response;
-        }
-        return withContentSecurityPolicy(response, contentSecurityPolicy);
-      };
-
-      const desiredMode = (): "source" | "handle" =>
-        "assetDirectory" in input && custom() === undefined ? "source" : "handle";
-
-      const installMode = (mode: "source" | "handle") => {
-        if (mode === "source" && "assetDirectory" in input) {
-          // Served by the network service, so asset loads never wait on a busy main thread.
-          Electron.protocol.registerSource(input.scheme, {
-            routes: [
-              {
-                match: { host: DESKTOP_HOST },
-                source: {
-                  type: "directory",
-                  root: input.assetDirectory,
-                  headers: { "Content-Security-Policy": contentSecurityPolicy },
-                },
-              },
-            ],
-          });
-          return;
-        }
-        Electron.protocol.handle(input.scheme, handleRequest);
-      };
-
-      let activeMode: "source" | "handle" = desiredMode();
 
       yield* Effect.acquireRelease(
         Effect.try({
-          try: () => installMode(activeMode),
+          try: () => {
+            Electron.protocol.handle(input.scheme, async (request) => {
+              const custom = input.custom();
+              const source = custom ?? input;
+              const response = await runPromise(
+                "assetDirectory" in source
+                  ? serveDesktopAsset(request, source.assetDirectory, !!custom)
+                  : proxyRequest(request, source, DESKTOP_HOST).pipe(
+                      Effect.catchTags({
+                        ElectronProtocolFetchError: (error) =>
+                          custom
+                            ? Effect.succeed(new Response(null, { status: 502 }))
+                            : Effect.die(error.cause),
+                      }),
+                    ),
+              );
+              if (
+                custom &&
+                !response.ok &&
+                request.method === "GET" &&
+                isDocumentRequest(request)
+              ) {
+                await response.body?.cancel().catch(() => {});
+                return new Response(unavailableHtml(custom), {
+                  status: 503,
+                  headers: {
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    "Content-Security-Policy": contentSecurityPolicy,
+                  },
+                });
+              }
+              if ("assetDirectory" in source) {
+                response.headers.set("Content-Security-Policy", contentSecurityPolicy);
+                return response;
+              }
+              return withContentSecurityPolicy(response, contentSecurityPolicy);
+            });
+          },
           catch: (cause) => new ElectronProtocolRegistrationError({ scheme: input.scheme, cause }),
         }).pipe(Effect.andThen(Ref.set(registered, true))),
         () =>
@@ -283,16 +265,6 @@ export const make = Effect.gen(function* () {
               }),
           }).pipe(Effect.andThen(Ref.set(registered, false)), Effect.orDie),
       );
-
-      if (input.onCustomChange) {
-        yield* input.onCustomChange(() => {
-          const nextMode = desiredMode();
-          if (nextMode === activeMode) return;
-          Electron.protocol.unhandle(input.scheme);
-          installMode(nextMode);
-          activeMode = nextMode;
-        });
-      }
     },
   );
 

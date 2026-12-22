@@ -13,7 +13,6 @@ import {
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import * as ThreadUndo from "@onicode/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
-import { closeUnreachableDraftThreadTerminals } from "./composerDraftUploads";
 
 /** Drops a draft's content now, with no undo; staged uploads were already started, so release them. */
 export function discardComposerDraftContent(target: ComposerThreadTarget): void {
@@ -55,9 +54,6 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   }
 
   const releaseDiscardedDraft = () => {
-    if (discardsSession && session && session.promotedTo == null) {
-      closeUnreachableDraftThreadTerminals([session]);
-    }
     if (!draft) return;
     releaseDraftAttachments([...draft.images, ...draft.files]);
     // Draft-session removal already revoked these previews.

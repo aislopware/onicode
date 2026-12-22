@@ -13,8 +13,8 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NetService from "@onicode/shared/Net";
 
 import packageJson from "../../package.json" with { type: "json" };
-import * as BootService from "../service/bootService.ts";
-import { posixLauncherScript } from "../service/pinnedRuntime.ts";
+import * as BootService from "../cloud/bootService.ts";
+import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   findOwnedLauncher,
@@ -41,31 +41,7 @@ const makeSystemdProcessRunner = () =>
   });
 
 it.layer(layerTest)("onicode uninstall command", (it) => {
-  it.effect.each([
-    {
-      label: "names another home's service it leaves installed",
-      installedBaseDir: "/home/me/.onicode",
-      otherFromRead: 1,
-      removed: [],
-      output: "--base-dir '/home/me/.onicode'",
-    },
-    {
-      label: "leaves a service that serves another home by the time it is removed",
-      installedBaseDir: "/home/me/.onicode",
-      otherFromRead: 2,
-      removed: [],
-      output: "Left the background service: it now serves another Onicode home.",
-    },
-    {
-      // A unit that names no home Onicode can read, such as a quoted Environment= line.
-      label: "names a service whose home it cannot read instead of saying nothing is installed",
-      installedBaseDir: undefined,
-      otherFromRead: Infinity,
-      removed: [],
-      output:
-        "An Onicode service definition was found, but its Onicode home could not be determined, so it was not removed. Check /home/me/.config/systemd/user/onicode.service.",
-    },
-  ])("$label", (input) =>
+  it.effect("names another home's service it leaves installed", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -88,9 +64,7 @@ it.layer(layerTest)("onicode uninstall command", (it) => {
           unitPath,
         }),
       );
-      const uninstalls: Array<true> = [];
-      let reads = 0;
-      const realBootServiceLayer = BootService.layer({
+      const bootServiceLayer = BootService.layer({
         baseDir,
         logsDir: path.join(baseDir, "userdata", "logs"),
         cliVersion: packageJson.version,
@@ -104,29 +78,6 @@ it.layer(layerTest)("onicode uninstall command", (it) => {
           ),
         ),
       );
-      const bootServiceLayer = Layer.effect(
-        BootService.BootService,
-        Effect.map(BootService.BootService, (real) =>
-          BootService.BootService.of({
-            ...real,
-            status: Effect.sync(() => ({
-              supported: true,
-              installed: true,
-              current: true,
-              ...(input.installedBaseDir === undefined
-                ? {}
-                : { installedBaseDir: input.installedBaseDir }),
-              ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.onicode" } : {}),
-              unitPath: "/home/me/.config/systemd/user/onicode.service",
-              logPath: "/home/me/.onicode/userdata/logs/boot-service.log",
-            })),
-            uninstall: Effect.sync(() => {
-              uninstalls.push(true);
-              return true;
-            }),
-          }),
-        ),
-      ).pipe(Layer.provide(realBootServiceLayer));
 
       const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
         "--base-dir",
@@ -145,8 +96,7 @@ it.layer(layerTest)("onicode uninstall command", (it) => {
           ),
         ),
       );
-      assert.deepStrictEqual(uninstalls, input.removed);
-      assert.include(output, input.output);
+      assert.include(output, "--base-dir '/home/me/.onicode'");
     }),
   );
 
@@ -158,8 +108,7 @@ it.layer(layerTest)("onicode uninstall command", (it) => {
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-cli-test-" });
         const baseDir = path.join(home, ".onicode");
-        const entry = (version: string) =>
-          path.join(baseDir, "runtime/versions", version, "onicode");
+        const entry = (version: string) => path.join(baseDir, "runtime/versions", version, "onicode");
         const installed = entry("0.1.0");
         for (const executable of [installed, entry(packageJson.version)]) {
           yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
@@ -232,10 +181,17 @@ it.layer(NodeServices.layer)("onicode uninstall launcher", (it) => {
       assert.isUndefined(yield* findOwnedLauncher({ launchedAs: theirs, versionsDir }));
       assert.isUndefined(yield* findOwnedLauncher({ launchedAs: copy, versionsDir }));
       assert.isUndefined(yield* findOwnedLauncher({ launchedAs: undefined, versionsDir }));
+      // A script launcher execs by absolute path, so argv0 names the executable.
       const scriptDir = path.join(root, "script-bin");
       const script = path.join(scriptDir, "onicode");
       yield* fs.makeDirectory(scriptDir);
       yield* fs.writeFileString(script, posixLauncherScript(exe), { mode: 0o755 });
+      assert.equal(
+        yield* findOwnedLauncher({ launchedAs: exe, versionsDir }).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: scriptDir }),
+        ),
+        script,
+      );
       const editedScript = path.join(scriptDir, "oni-edited");
       yield* fs.writeFileString(editedScript, `${posixLauncherScript(exe)}# mine\n`);
 
@@ -333,73 +289,6 @@ it.layer(NodeServices.layer)("onicode uninstall launcher", (it) => {
         shim,
       );
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  // The PATH search splits on ":" and needs exec bits, which a Windows host's files lack.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "finds the script launcher on PATH that runs this executable",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs
-          .makeTempDirectoryScoped({ prefix: "oni-uninstall-" })
-          .pipe(Effect.flatMap(fs.realPath));
-        const versionsDir = path.join(root, "runtime/versions");
-        const exe = path.join(versionsDir, "1.0.0/onicode");
-        yield* fs.makeDirectory(path.dirname(exe), { recursive: true });
-        yield* fs.writeFileString(exe, "");
-        const scriptDir = path.join(root, "script-bin");
-        const script = path.join(scriptDir, "onicode");
-        yield* fs.makeDirectory(scriptDir);
-        yield* fs.writeFileString(script, posixLauncherScript(exe), { mode: 0o755 });
-        // A script launcher execs by absolute path, so argv0 names the executable.
-        assert.equal(
-          yield* findOwnedLauncher({ launchedAs: exe, versionsDir }).pipe(
-            Effect.provideService(HostProcess.Environment, { PATH: scriptDir }),
-          ),
-          script,
-        );
-      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "finds a Windows shim through a junction and skips an edited wrapper earlier on PATH",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.realPath(
-          yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-" }),
-        );
-        const physicalHome = path.join(root, "physical");
-        const linkedHome = path.join(root, "linked");
-        const versionsDir = path.join(physicalHome, "runtime", "versions");
-        const exe = path.join(versionsDir, "1.0.0", "onicode.exe");
-        yield* fs.makeDirectory(path.dirname(exe), { recursive: true });
-        yield* fs.writeFileString(exe, "");
-        yield* fs.symlink(physicalHome, linkedHome);
-
-        const wrapperDir = path.join(root, "wrapper-bin");
-        const wrapper = path.join(wrapperDir, "onicode.cmd");
-        yield* fs.makeDirectory(wrapperDir);
-        yield* fs.writeFileString(wrapper, `@echo off\r\nset ONICODE_WRAPPER=1\r\n"${exe}" %*`);
-
-        const linkedTarget = path.join(linkedHome, "runtime", "versions", "1.0.0", "onicode.exe");
-        const shimDir = path.join(root, "shim-bin");
-        const shim = path.join(shimDir, "onicode.cmd");
-        yield* fs.makeDirectory(shimDir);
-        yield* fs.writeFileString(shim, `@echo off\r\n"${linkedTarget}" %*`);
-
-        assert.equal(
-          yield* findOwnedLauncher({ launchedAs: exe, versionsDir }).pipe(
-            Effect.provideService(HostProcess.Environment, {
-              PATH: `${wrapperDir};${shimDir}`,
-            }),
-          ),
-          shim,
-        );
-      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 });
 

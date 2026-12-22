@@ -67,16 +67,6 @@ describe("HTML in native Markdown", () => {
     );
   });
 
-  it("keeps a raw paragraph's line endings from becoming line breaks", () => {
-    expect(markdownWithHtml("<p>\none\n<b>two</b>\n</p>\n\nthree\nfour").trim()).toMatch(
-      /^one two\s+three\nfour$/,
-    );
-    expect(markdownWithHtml("<p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>")).toMatch(/one\ntwo/);
-    expect(markdownWithHtml("<p-card>\none\ntwo\n</p-card>").trim()).toBe("one\ntwo");
-    expect(markdownWithHtml("See <p-card>one</p-card> here")).toBe("See one here");
-    expect(markdownWithHtml("<p>\nlead\n<aside>\none\ntwo\n</aside>")).toMatch(/one\ntwo/);
-  });
-
   it("collects HTML and Markdown screenshots while leaving inline and fenced code literal", () => {
     const markdown =
       '```html\n<img src="literal.png">\n```\n\nUse `<img src="inline.png">` here.\n\n<img src="one.png">\n\n![Two](two.png)\n\n<img src="one.png">';
@@ -148,17 +138,6 @@ describe("HTML in native Markdown", () => {
   it("keeps anchor text unlinked for unsafe hrefs", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
   });
-
-  it.each([
-    ["an abrupt comment", '<div>\n<!-->\n<a href="https://x.test">go</a>\n-->\n</div>'],
-    ["an abrupt dash comment", '<div>\n<!--->\n<a href="https://x.test">go</a>\n-->\n</div>'],
-    [
-      "a quote inside an unquoted value",
-      "<div>\n<a href=https://x.test title=it's>go</a> 'tail'\n</div>",
-    ],
-  ])("reads tags the way the browser does after %s", (_name, markdown) => {
-    expect(markdownWithHtml(markdown)).toContain("[go](<https://x.test>)");
-  });
 });
 
 describe("file embeds in native thread and file Markdown", () => {
@@ -177,59 +156,47 @@ describe("file embeds in native thread and file Markdown", () => {
     return result;
   };
 
-  it.each([
-    "report.csv",
-    "report.tsv",
-    "report.pdf",
-    "report.docx",
-    "report.xlsx",
-    "report.pptx",
-    "report.unknown",
-    "main.tf",
-    "schema.prisma",
-    "index.astro",
-    "main.zig",
-    "Containerfile",
-    "sound.mp3",
-    "clip.mp4",
-  ])("uses filename links throughout prose, lists, and tables for %s", (name) => {
-    for (const href of [
-      `./${name}`,
-      `/tmp/${name}`,
-      `file:///tmp/${name}`,
-      `https://cdn.example.com/${name}?signature=a%2fb`,
-    ]) {
-      if (name === "Containerfile" && href.startsWith("https:")) continue;
-      for (const source of [
-        `download: ![sheet](<${href}>)`,
-        `- ![sheet](<${href}>)`,
-        `| file |\n| --- |\n| ![sheet](<${href}>) |`,
-        `download: ![sheet][file]\n\n[file]: <${href}>`,
-        `download: <img src="${href}" alt="sheet">`,
+  it.each(["report.csv", "report.unknown", "sound.mp3"])(
+    "uses filename links throughout prose, lists, and tables for %s",
+    (name) => {
+      for (const href of [
+        `./${name}`,
+        `/tmp/${name}`,
+        `file:///tmp/${name}`,
+        `https://cdn.example.com/${name}?signature=a%2fb`,
       ]) {
-        const converted = markdownWithFileEmbeds(markdownWithHtml(source), (url, standalone) =>
-          markdownFileEmbedLabel(url, input, standalone),
-        );
-        const image = href.startsWith("https:") && /\.(unknown|tf|prisma|astro|zig)$/.test(name);
-        if (image) expect(converted.markdown).toBe(markdownWithHtml(source));
-        else
-          expect(assets(converted.markdown)).toMatchObject([
-            { type: "link", url: href, children: [{ type: "text", value: name }] },
-          ]);
-        expect(converted.fileHrefs.has(href)).toBe(!image);
-        const preview = resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true });
-        if (
-          !href.startsWith("https:") &&
-          !name.endsWith(".pdf") &&
-          !name.endsWith(".mp3") &&
-          !name.endsWith(".mp4")
-        ) {
-          expect(preview?.kind).toBe("file");
-          expect(resolveMarkdownLinkPresentation(href)).toMatchObject({ kind: "file" });
+        if (name === "Containerfile" && href.startsWith("https:")) continue;
+        for (const source of [
+          `download: ![sheet](<${href}>)`,
+          `- ![sheet](<${href}>)`,
+          `| file |\n| --- |\n| ![sheet](<${href}>) |`,
+          `download: ![sheet][file]\n\n[file]: <${href}>`,
+          `download: <img src="${href}" alt="sheet">`,
+        ]) {
+          const converted = markdownWithFileEmbeds(markdownWithHtml(source), (url, standalone) =>
+            markdownFileEmbedLabel(url, input, standalone),
+          );
+          const image = href.startsWith("https:") && /\.(unknown|tf|prisma|astro|zig)$/.test(name);
+          if (image) expect(converted.markdown).toBe(markdownWithHtml(source));
+          else
+            expect(assets(converted.markdown)).toMatchObject([
+              { type: "link", url: href, children: [{ type: "text", value: name }] },
+            ]);
+          expect(converted.fileHrefs.has(href)).toBe(!image);
+          const preview = resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true });
+          if (
+            !href.startsWith("https:") &&
+            !name.endsWith(".pdf") &&
+            !name.endsWith(".mp3") &&
+            !name.endsWith(".mp4")
+          ) {
+            expect(preview?.kind).toBe("file");
+            expect(resolveMarkdownLinkPresentation(href)).toMatchObject({ kind: "file" });
+          }
         }
       }
-    }
-  });
+    },
+  );
 
   it("gives each image on its own line its own native paragraph", async () => {
     const images =

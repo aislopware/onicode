@@ -17,7 +17,6 @@ import * as SourceControlRateLimit from "@onicode/source-control-core/server/Sou
 import { readSourceControlHostSettings } from "@onicode/source-control-core/shared/definition";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
-import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 
 import * as GitHubClient from "../shared/definition.ts";
@@ -126,11 +125,6 @@ function harness(options: {
       }),
     ),
     Layer.provide(FileSystem.layerNoop({})),
-    Layer.provide(
-      Layer.succeed(SpawnExecutableResolution, (command) =>
-        command === "gh" ? "/usr/bin/gh" : undefined,
-      ),
-    ),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
   );
   return { layer, requests };

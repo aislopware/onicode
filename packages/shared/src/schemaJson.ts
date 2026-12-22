@@ -3,7 +3,6 @@ import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
-import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 export const decodeJsonResult = <S extends Schema.Codec<unknown, unknown, never, never>>(
@@ -19,18 +18,14 @@ export const decodeJsonResult = <S extends Schema.Codec<unknown, unknown, never,
   };
 };
 
-const sanitizeJsonSyntaxError = (message: string): string =>
-  // V8 embeds input slices like `, ..."secret"... is not valid JSON`; drop the slice, keep position/line/col.
-  message.replace(/,\s*(?:\.\.\.)?"[\s\S]*"(?:\.\.\.)?\s*(is not valid JSON)/u, " $1");
+const decodeJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string, parseOptions) => {
+const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string) => {
   const withoutBom = input.startsWith("\uFEFF") ? input.slice(1) : input;
-  // Preserve newlines and character lengths so JSON.parse line/column positions match the input.
-  const blankKeepingNewlines = (text: string) => text.replace(/[^\r\n]/g, " ");
+  // Match comments together so URLs stay inside blocks; whitespace keeps adjacent tokens apart.
   let stripped = withoutBom.replace(
     /("(?:[^"\\]|\\.)*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
-    (match, stringLiteral: string | undefined) =>
-      stringLiteral ? match : blankKeepingNewlines(match),
+    (match, stringLiteral: string | undefined) => (stringLiteral ? match : " "),
   );
 
   // A comma right after an opener trails nothing, so leave it for JSON.parse to reject.
@@ -41,22 +36,10 @@ const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string, pars
       stringLiteral: string | undefined,
       leadingComma: string | undefined,
       bracket: string | undefined,
-    ) => (stringLiteral || leadingComma ? match : ` ${bracket ?? ""}`),
+    ) => (stringLiteral || leadingComma ? match : (bracket ?? "")),
   );
 
-  return Effect.try({
-    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- surfaces JSON.parse line/column after offset-preserving stripping.
-    try: () => JSON.parse(stripped) as unknown,
-    catch: (error) =>
-      new SchemaIssue.InvalidValue(
-        {
-          expected: "a valid JSON string",
-          ...(error instanceof Error ? { message: sanitizeJsonSyntaxError(error.message) } : {}),
-        },
-        input,
-        parseOptions,
-      ),
-  });
+  return decodeJsonString(stripped).pipe(Effect.mapError((error) => error.issue));
 });
 
 const fromLenientJsonString = new SchemaTransformation.Transformation(

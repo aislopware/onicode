@@ -290,7 +290,6 @@ export interface FakeHostOptions {
   /** Additional HTTP/WS origins routed to this same host (e.g. LAN, tailnet, tunnel). */
   readonly aliasOrigins?: ReadonlyArray<string>;
   readonly serverVersion?: string;
-  readonly minClientVersion?: string;
   readonly orchestrationProtocolVersion?: number;
   readonly alwaysOn?: boolean;
   readonly capabilities?: ExecutionEnvironmentDescriptor["capabilities"];
@@ -416,8 +415,10 @@ export const makeDefaultServerConfig = (
 ): ServerConfigType => ({
   environment: descriptor,
   auth: {
-    policy: "loopback",
+    policy: "loopback-browser",
     bootstrapMethods: ["one-time-token"],
+    sessionMethods: ["browser-session-cookie", "bearer-access-token"],
+    sessionCookieName: "oni_session",
   },
   cwd: "/tmp/workspace",
   keybindingsConfigPath: "/tmp/workspace/keybindings.json",
@@ -529,13 +530,13 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     label: options.label ?? `Host ${options.environmentId}`,
     platform: { os: "darwin", arch: "arm64" },
     serverVersion: options.serverVersion ?? "0.0.0-test",
-    ...(options.minClientVersion === undefined
-      ? {}
-      : { minClientVersion: options.minClientVersion }),
     orchestrationProtocolVersion:
       options.orchestrationProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
     ...(options.alwaysOn === undefined ? {} : { alwaysOn: options.alwaysOn }),
     capabilities: {
+      repositoryIdentity: true,
+      connectionProbe: true,
+      ...(options.dpopEnabled === true ? { accessTokenRenewal: true } : {}),
       ...options.capabilities,
     },
   };
@@ -692,9 +693,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
       if (
         url.pathname === "/api/auth/websocket-ticket/rpc" ||
-        url.pathname === "/api/auth/websocket-ticket" ||
-        (url.pathname === "/api/auth/websocket-ticket/update" &&
-          descriptor.minClientVersion !== undefined)
+        url.pathname === "/api/auth/websocket-ticket"
       ) {
         if (wsTicketFault !== null) {
           const fault = wsTicketFault;
@@ -750,7 +749,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
           return Response.json({
             authenticated: sessionOverride.authenticated,
             auth: serverConfig.auth,
-            sessionMethod: sessionOverride.sessionMethod ?? "bearer-access-token",
+            sessionMethod:
+              sessionOverride.sessionMethod ??
+              (issued?.tokenType === "DPoP" ? "dpop-access-token" : "bearer-access-token"),
             role: sessionOverride.role ?? "owner",
             ...(sessionOverride.scopes === undefined ? {} : { scopes: sessionOverride.scopes }),
             ...(sessionOverride.permissions === undefined
@@ -762,7 +763,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         return Response.json({
           authenticated: true,
           auth: serverConfig.auth,
-          sessionMethod: "bearer-access-token",
+          sessionMethod: issued?.tokenType === "DPoP" ? "dpop-access-token" : "bearer-access-token",
           role: "owner",
           scopes,
         });

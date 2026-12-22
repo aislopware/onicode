@@ -25,7 +25,7 @@ const home = { key: "home", name: "Home" };
 const thread = { key: "thread", name: "Thread", params: { threadId: "draft-thread" } };
 const files = { key: "files", name: "ThreadFiles", params: thread.params };
 const settings = { key: "settings", name: "Settings" };
-const keyboard = { key: "keyboard", name: "SettingsKeyboard" };
+const legal = { key: "legal", name: "SettingsLegal" };
 
 function history(
   routes: StackNavigationState<ParamListBase>["routes"],
@@ -35,7 +35,7 @@ function history(
     type: "stack",
     stale: false,
     index: routes.length - 1,
-    routeNames: ["Home", "Thread", "ThreadFiles", "Settings", "SettingsKeyboard"],
+    routeNames: ["Home", "Thread", "ThreadFiles", "Settings", "SettingsLegal"],
     routes,
     preloadedRoutes: [],
   };
@@ -95,17 +95,17 @@ describe("workspace presentation envelope", () => {
 describe("workspace router projection", () => {
   it("keeps workspace flows beside Home and restores them after a modal closes", () => {
     const draft = { key: "draft", name: "Thread", params: { draft: {} } };
-    const modal = { key: "connect", name: "Connections" };
-    const routes = [home, thread, draft, keyboard];
-    const isOverlay = (route: { name: string }) => route.name === "Connections";
+    const modal = { key: "connect", name: "ConnectOnboarding" };
+    const routes = [home, thread, draft, legal];
+    const isOverlay = (route: { name: string }) => route.name === "ConnectOnboarding";
     expect(projectWorkspaceStack(history([...routes, modal]), isOverlay)).toEqual({
       primary: home,
-      detail: [thread, draft, keyboard],
+      detail: [thread, draft, legal],
       overlays: [modal],
     });
     expect(projectWorkspaceStack(history(routes), isOverlay)).toEqual({
       primary: home,
-      detail: [thread, draft, keyboard],
+      detail: [thread, draft, legal],
       overlays: [],
     });
   });
@@ -273,7 +273,6 @@ describe("v5 stack handoff", () => {
     ]);
     expect(screens[2]).toBe(files);
   });
-  // regression: #17231 keep native screens ordered during stack pops
   it("updates params without retaining duplicate copies of the same screen", () => {
     const updated = { ...thread, params: { threadId: "another-thread" } };
     expect(reconcileStackScreens([home, thread], [home, updated])).toEqual([home, updated]);
@@ -282,9 +281,9 @@ describe("v5 stack handoff", () => {
     const secondModal = { ...settings, key: "another-settings" };
     expect(
       partitionStackPresentations(
-        [home, thread, settings, keyboard, secondModal],
+        [home, thread, settings, legal, secondModal],
         (route) => route.name === "Settings",
       ),
-    ).toEqual([[home, thread], [settings, keyboard], [secondModal]]);
+    ).toEqual([[home, thread], [settings, legal], [secondModal]]);
   });
 });

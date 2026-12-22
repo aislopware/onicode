@@ -1,5 +1,3 @@
-import { isImeKeyDown } from "../../lib/imeKeyDown";
-
 const PAGE_SCROLL_ANIMATION_MS = 150;
 const PAGE_SCROLL_ACCELERATION_MS = 400;
 const PAGE_SCROLL_MAX_MULTIPLIER = 2;
@@ -64,7 +62,8 @@ export function getTimelinePageScrollKey({
   }
   if (
     defaultPrevented ||
-    isImeKeyDown({ isComposing, keyCode }) ||
+    isComposing ||
+    keyCode === 229 ||
     altKey ||
     ctrlKey ||
     metaKey ||

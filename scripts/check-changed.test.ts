@@ -20,64 +20,6 @@ import {
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 describe("check:changed", () => {
-  it("leaves docs, readme assets, bot/meta configs, and runner host setup inert", () => {
-    const packages = readWorkspace();
-    assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
-    assert.deepStrictEqual(decide(["assets/readme/hero-dark.webp"], packages, false).affected, []);
-    assert.deepStrictEqual(decide(["assets/README.md"], packages, false).affected, []);
-    assert.deepStrictEqual(decide([".coderabbit.config.ts"], packages, false).affected, []);
-    assert.deepStrictEqual(decide(["cubic.yaml"], packages, false).affected, []);
-    assert.deepStrictEqual(
-      decide([".github/codeql/codeql-config.yml"], packages, false).affected,
-      [],
-    );
-    assert.deepStrictEqual(decide([".github/workflows/codeql.yml"], packages, false).affected, []);
-    assert.deepStrictEqual(
-      decide(["infra/ci-runners/office-1/runners.sh"], packages, false).affected,
-      [],
-    );
-    assert.deepStrictEqual(
-      decide([".github/scripts/codeql-changes.cjs"], packages, false).affected,
-      ["@onicode/scripts"],
-    );
-    const triage = decide([".github/triage/PLAYBOOK.md"], packages, false);
-    assert.include(triage.affected, "onicode");
-    assert.isTrue(triage.outputs.test_server);
-  });
-
-  it("maps brand assets to their consuming apps and fails open on unknown asset directories", () => {
-    const packages = readWorkspace();
-    const brand = decide(["assets/prod/app-icon-tile.png"], packages, false);
-    assert.include(brand.affected, "@onicode/desktop");
-    assert.include(brand.affected, "@onicode/mobile");
-    assert.include(brand.affected, "@onicode/web");
-    assert.include(brand.affected, "@onicode/scripts");
-    assert.notInclude(brand.affected, "onicode");
-    assert.isFalse(brand.outputs.test_server);
-    assert.isTrue(brand.outputs.select_tests);
-
-    const unknown = decide(["assets/other/mystery.bin"], packages, false);
-    assert.strictEqual(unknown.outputs.test_packages, "");
-    assert.isTrue(unknown.outputs.test_server);
-    assert.isFalse(unknown.outputs.select_tests);
-  });
-
-  it("routes native/onicode-broker and native/onicode-approver to Rust/mobile/desktop gates", () => {
-    const packages = readWorkspace();
-    const brokerCore = decide(
-      ["native/onicode-broker/crates/oni-vault-core/src/client.rs"],
-      packages,
-      false,
-    );
-    assert.isTrue(brokerCore.outputs.rust);
-    assert.isTrue(brokerCore.outputs.mobile_native);
-    assert.isTrue(brokerCore.outputs.select_tests);
-
-    const approver = decide(["native/onicode-approver/Package.swift"], packages, false);
-    assert.include(approver.affected, "@onicode/desktop");
-    assert.isTrue(approver.outputs.select_tests);
-  });
-
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
@@ -140,57 +82,30 @@ describe("check:changed", () => {
       }),
   );
 
-  it("tests a manifest's own package and its dependents, and everything for the root one", () => {
+  it("opens the built desktop app only for startup, settlement, and sidebar changes", () => {
     const packages = readWorkspace();
-    const web = decide(["apps/web/package.json"], packages, false);
-    assert.include(web.affected, "@onicode/web");
-    assert.notInclude(web.affected, "onicode");
-    assert.isTrue(web.outputs.select_tests);
-    assert.include(
-      decide(["apps/server/package.json"], packages, false).affected,
-      "@onicode/desktop",
-    );
-    const root = decide(["package.json"], packages, false);
-    assert.strictEqual(root.outputs.test_packages, "");
-    assert.isFalse(root.outputs.select_tests);
-    assert.isFalse(decide(["apps/web/src/main.tsx"], packages, true).outputs.select_tests);
-  });
-
-  // A test that imports another package's file by relative path depends on it without declaring
-  // it, so a change there must still test the importer: through the dependency graph,
-  // TEST_ONLY_DEPS or EXTRA_OWNERS in ci-changes.cjs.
-  it("tests every package that imports another package's files by relative path", () => {
-    const packages = readWorkspace().filter((pkg) => pkg.dir !== ".");
-    const root = NodePath.resolve(import.meta.dirname, "..");
-    const ownerOf = (file: string) =>
-      packages
-        .filter((pkg) => file.startsWith(`${pkg.dir}/`))
-        .sort((a, b) => b.dir.length - a.dir.length)[0];
-    const files = NodeChildProcess.execFileSync("git", ["ls-files", "-z"], {
-      cwd: root,
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    })
-      .split("\0")
-      .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !file.startsWith(".repos/"));
-    const specifier =
-      /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\s*\(\s*)["'](\.\.?\/[^"']+)["']/g;
-    const missed = new Set<string>();
-    for (const file of files) {
-      const importer = ownerOf(file);
-      if (!importer || !NodeFS.existsSync(NodePath.join(root, file))) continue;
-      const source = NodeFS.readFileSync(NodePath.join(root, file), "utf8");
-      for (const [, relative] of source.matchAll(specifier)) {
-        const target = NodePath.posix.normalize(
-          NodePath.posix.join(NodePath.posix.dirname(file), relative!),
-        );
-        if (target.startsWith("../") || ownerOf(target) === importer) continue;
-        if (!decide([target], packages, false).affected.includes(importer.name)) {
-          missed.add(`${file} -> ${target}`);
-        }
-      }
+    const launches = (file: string) => decide([file], packages, false).outputs.desktop_launch;
+    for (const file of [
+      "apps/server/src/orchestration-v2/ThreadSettlementService.ts",
+      "apps/server/src/persistence/Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts",
+      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
+      "apps/desktop/src/backend/DesktopBackendManager.ts",
+      "apps/desktop/src/electron/ElectronProtocol.ts",
+      "packages/contracts/src/settings.ts",
+      "scripts/fixtures/desktop-launch/statev2.sqlite",
+    ]) {
+      assert.isTrue(launches(file), file);
     }
-    assert.deepStrictEqual([...missed], []);
+    for (const file of [
+      "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts",
+      "apps/web/src/components/chat/ChatView.tsx",
+      "apps/desktop/src/updates/DesktopRemoteUpdates.ts",
+      "packages/contracts/src/orchestration.ts",
+    ]) {
+      assert.isFalse(launches(file), file);
+    }
+    // A script-only change still builds the app it opens.
+    assert.isTrue(decide(["scripts/smoke-desktop-app.ts"], packages, false).outputs.build);
   });
 });
 
@@ -221,8 +136,6 @@ const env = {
   ),
 };
 
-// History A -> B -> C, with HEAD at C. Each remote's main points at A or B.
-
 function launcherFixture() {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode checks & (fixture) ")),
@@ -240,10 +153,7 @@ function launcherFixture() {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
   }
   write(".gitignore", "node_modules/\nrecords/\n");
-  write(
-    "pnpm-workspace.yaml",
-    "packages:\n  - packages/*\nstrictPeerDependencies: true # strict\n",
-  );
+  write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write("package.json", JSON.stringify({ type: "module" }));
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
   write("packages/web/package.json", JSON.stringify({ name: "@onicode/web" }));
@@ -259,8 +169,7 @@ function launcherFixture() {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    const workspace = args[0] === 'install' ? { workspace: fs.readFileSync('pnpm-workspace.yaml', 'utf8') } : {};
-    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), ...workspace }));
+    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
       const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -347,7 +256,7 @@ function launcherFixture() {
         },
       );
     },
-    calls: (): Array<{ args: Array<string>; cwd: string; workspace?: string }> =>
+    calls: (): Array<{ args: Array<string>; cwd: string }> =>
       NodeFS.readdirSync(records).map((file) =>
         JSON.parse(NodeFS.readFileSync(NodePath.join(records, file), "utf8")),
       ),
@@ -381,7 +290,7 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: exec");
 });
 
-it.each(["install", "exec"])("reports a failing %s step with its output", (step) => {
+it.each(["exec"])("reports a failing %s step with its output", (step) => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
   project.write(
@@ -397,9 +306,6 @@ it.each(["install", "exec"])("reports a failing %s step with its output", (step)
     "--ignore-scripts",
   ]);
   expect(install?.cwd).not.toBe(project.root);
-  // Registry drift in peers must not fail a check that is only about patches.
-  expect(install?.workspace).toContain("strictPeerDependencies: false");
-  expect(install?.workspace).not.toContain("strictPeerDependencies: true");
   expect(result.stdout + result.stderr).toContain(`fixture stdout: ${step}`);
   expect(result.stdout + result.stderr).toContain(`fixture stderr: ${step}`);
   expect(result.stdout).toContain(step === "install" ? "FAIL  unused patches" : "FAIL  check");
@@ -534,35 +440,4 @@ it("reports which input category changed when files mutate during a passing run"
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
-});
-
-it("selects sibling test suites when a *.testkit.ts helper changes", () => {
-  using project = launcherFixture();
-  project.write("packages/example/feature.testkit.ts", "export const fixture = 1;\n");
-  project.write("packages/example/feature.test.ts", "export const a = 1;\n");
-  project.write("packages/example/feature.extra.test.ts", "export const b = 2;\n");
-  const gitInProject = (...args: Array<string>) =>
-    NodeChildProcess.execFileSync("git", args, { cwd: project.root, stdio: "pipe", env });
-  gitInProject("add", ".");
-  gitInProject(
-    "-c",
-    "user.name=Fixture",
-    "-c",
-    "user.email=fixture@example.invalid",
-    "-c",
-    "commit.gpgsign=false",
-    "-c",
-    "core.hooksPath=",
-    "commit",
-    "-m",
-    "add feature tests",
-  );
-  // Edit only the shared testkit so both unchanged sibling test suites must be selected by prefix.
-  project.write("packages/example/feature.testkit.ts", "export const fixture = 2;\n");
-
-  const result = project.run("", ["--compact"]);
-  expect(result.status, result.stdout + result.stderr).toBe(0);
-  const testCall = project.calls().find(({ args }) => args[0] === "test");
-  expect(testCall?.args).toContain("packages/example/feature.test.ts");
-  expect(testCall?.args).toContain("packages/example/feature.extra.test.ts");
 });

@@ -2,20 +2,14 @@ import {
   isManagedSettingPath,
   isNullableProjectSettingsOverride,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  SERVER_SETTINGS_SYNC,
   type EnvironmentId,
-  type ProfileId,
   type ProjectId,
   type ProjectScopedServerSettingKey,
-  type ProjectSettingsOverrides,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@onicode/contracts";
-import { filterLegacySharedSettingsTargets } from "@onicode/client-runtime/state/shared-settings";
 import {
   clearProjectSettingsOverrides,
-  type ProjectOverrideWrite,
-  projectOverridesPatch,
   resolveProjectSettings,
 } from "@onicode/shared/projectSettings";
 
@@ -77,77 +71,9 @@ export function planMobileScopedSettingsPatch(
   targets: readonly ScopedMobileSettingsTarget[],
   projectSelected: boolean,
   patch: ServerSettingsPatch,
-  options?: {
-    readonly profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>;
-    readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
-    readonly machineOverridesByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
-  },
 ) {
   if (!projectSelected) {
-    const patchKeys = Object.keys(patch);
-    // Keep keys that 0.40.0 servers treat as machine-local out of single-member write dedupe
-    // so mixed-version fleets still apply "All machines" edits to lagging 0.40.0 peers.
-    const NEWLY_SHARED_SERVER_KEYS = new Set<string>([
-      "workflowsEnabled",
-      "disabledAgentMcpServers",
-      "fastWorktreeCheckout",
-      "storageCleanup",
-    ]);
-    const allSharedKeys =
-      patchKeys.length > 0 &&
-      patchKeys.every(
-        (key) =>
-          Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
-          SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared" &&
-          !NEWLY_SHARED_SERVER_KEYS.has(key),
-      );
-    if (!allSharedKeys || targets.length <= 1) {
-      return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
-    }
-    // Deduplicate writes per Sync Profile so server-to-server sync propagates cleanly instead of
-    // fanning out simultaneous HLC-racing writes to every peer. Score candidates to prefer a
-    // writable member without machine overrides for the edited key(s).
-    const profileIdByEnvironment = new Map<EnvironmentId, ProfileId | null>(
-      targets.map((target) => {
-        const live = options?.profileIdByEnvironment?.get(target.environment.environmentId);
-        return [
-          target.environment.environmentId,
-          live !== undefined ? live : (target.environment.serverConfig.profileId ?? null),
-        ];
-      }),
-    );
-    const writableIds = options?.writableEnvironmentIds;
-    const overridesByEnv = options?.machineOverridesByEnvironment;
-    const score = (envId: EnvironmentId) => {
-      const overrideSet = overridesByEnv?.get(envId);
-      const hasOverride =
-        overrideSet !== undefined && patchKeys.some((key) => overrideSet.has(`settings/${key}`));
-      return (writableIds === undefined || writableIds.has(envId) ? 0 : 2) + (hasOverride ? 1 : 0);
-    };
-    const chosen: ScopedMobileSettingsTarget[] = [];
-    const targetById = new Map(targets.map((target) => [target.environment.environmentId, target]));
-    let remaining = [...targets]
-      .sort((a, b) => score(a.environment.environmentId) - score(b.environment.environmentId))
-      .map((target) => ({
-        environmentId: target.environment.environmentId,
-        connection: { phase: "connected" as const },
-        serverConfig: target.environment.serverConfig,
-      }));
-    while (remaining.length > 0) {
-      const leader = remaining[0]!;
-      const resolvedLeader = targetById.get(leader.environmentId);
-      if (resolvedLeader !== undefined) {
-        chosen.push(resolvedLeader);
-      }
-      const filtered = filterLegacySharedSettingsTargets(remaining, leader, profileIdByEnvironment);
-      const nextIds = new Set(
-        filtered
-          .filter((candidate) => candidate.environmentId !== leader.environmentId)
-          .map((candidate) => candidate.environmentId),
-      );
-      remaining = remaining.filter((candidate) => nextIds.has(candidate.environmentId));
-    }
-    return chosen.map((target) => ({ environmentId: target.environment.environmentId, patch }));
+    return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
   }
   const keys = Object.keys(patch);
   if (
@@ -156,8 +82,12 @@ export function planMobileScopedSettingsPatch(
     )
   )
     return [];
-  return projectOverrideWrites(targets, keys, (settings, projectId) => {
-    const next: Record<string, unknown> = { ...settings.projectSettingsOverrides[projectId] };
+  const writes = new Map<EnvironmentId, Record<string, unknown>>();
+  for (const target of targets) {
+    if (target.projectId === null) continue;
+    const current =
+      target.environment.serverConfig.settings.projectSettingsOverrides[target.projectId] ?? {};
+    const next: Record<string, unknown> = { ...current };
     for (const [key, value] of Object.entries(patch)) {
       if (
         value === null &&
@@ -168,8 +98,14 @@ export function planMobileScopedSettingsPatch(
         next[key] = value;
       }
     }
-    return next as ProjectSettingsOverrides;
-  });
+    const overrides = writes.get(target.environment.environmentId) ?? {};
+    overrides[target.projectId] = next;
+    writes.set(target.environment.environmentId, overrides);
+  }
+  return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
+    environmentId,
+    patch: { projectSettingsOverrides } as ServerSettingsPatch,
+  }));
 }
 
 export function uniformMobileSetting<K extends keyof ServerSettings>(
@@ -186,29 +122,19 @@ export function planMobileScopedSettingsClear(
   targets: readonly ScopedMobileSettingsTarget[],
   keys: readonly ProjectScopedServerSettingKey[],
 ) {
-  return projectOverrideWrites(targets, keys, (settings, projectId) =>
-    clearProjectSettingsOverrides(settings, projectId, keys),
-  );
-}
-
-function projectOverrideWrites(
-  targets: readonly ScopedMobileSettingsTarget[],
-  keys: readonly string[],
-  next: (settings: ServerSettings, projectId: ProjectId) => ProjectSettingsOverrides | null,
-) {
-  const writes = new Map<EnvironmentId, ProjectOverrideWrite[]>();
-  for (const { environment, projectId } of targets) {
-    if (projectId === null) continue;
-    const entries = writes.get(environment.environmentId) ?? [];
-    entries.push({
-      projectId,
+  const writes = new Map<EnvironmentId, Record<string, unknown>>();
+  for (const target of targets) {
+    if (target.projectId === null) continue;
+    const overrides = writes.get(target.environment.environmentId) ?? {};
+    overrides[target.projectId] = clearProjectSettingsOverrides(
+      target.environment.serverConfig.settings,
+      target.projectId,
       keys,
-      next: next(environment.serverConfig.settings, projectId),
-    });
-    writes.set(environment.environmentId, entries);
+    );
+    writes.set(target.environment.environmentId, overrides);
   }
-  return [...writes].map(([environmentId, entries]) => ({
+  return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
     environmentId,
-    patch: projectOverridesPatch(entries),
+    patch: { projectSettingsOverrides } as ServerSettingsPatch,
   }));
 }

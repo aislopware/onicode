@@ -6,24 +6,21 @@
     "mcp-tool-use": "node --env-file-if-exists=../.env mcp-tool-use/run.ts",
     "mcp-tool-use:trim-capture": "node mcp-tool-use/trim-capture.ts",
     "mcp-tool-use:regrade": "node mcp-tool-use/regrade.ts",
-    "mcp-tool-use:capture-browser-driver": "node mcp-tool-use/capture-browser-driver.ts",
     "mcp-tool-use:compare": "node mcp-tool-use/compare-arms.ts",
     "thread-titles": "node --env-file-if-exists=../.env thread-titles/run.ts",
     "pr-content": "node --env-file-if-exists=../.env pr-content/run.ts",
     "prompt-suggestions": "node prompt-suggestions/run.ts",
     "voice-cleanup": "node --env-file-if-exists=../.env voice-cleanup/run.ts",
+    "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.348",
     "@effect/platform-node": "catalog:",
     "@onicode/contracts": "workspace:*",
     "@onicode/provider-core": "workspace:*",
     "@onicode/shared": "workspace:*",
-    "effect": "catalog:",
-    "jsdom": "^31.3.0",
-    "playwright-core": "1.66.0"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

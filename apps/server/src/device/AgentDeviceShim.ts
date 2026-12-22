@@ -12,9 +12,10 @@ const STALE_RUNTIME =
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
-/** agent-device 0.22.5's flags that take a value, so the launcher can find the command past them. */
+/** agent-device 0.22.0's flags that take a value, so the launcher can find the command past them. */
 const VALUE_FLAGS: ReadonlyArray<string> = [
   "--activity",
+  "--all",
   "--android-device-allowlist",
   "--app",
   "--app-url",
@@ -46,7 +47,6 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--device",
   "--device-baseline",
   "--device-mode",
-  "--device-needs",
   "--device-orientation",
   "--dsym",
   "--duration-ms",
@@ -60,6 +60,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--hold-ms",
   "--host",
   "--image-tag",
+  "--in-app",
   "--include",
   "--interval-ms",
   "--ios-simulator-device-set",
@@ -69,7 +70,6 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--jitter-px",
   "--keyframes",
   "--kind",
-  "--label",
   "--language",
   "--launch-args",
   "--launch-console",
@@ -86,7 +86,6 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--metro-host",
   "--metro-kind",
   "--metro-port",
-  "--modifiers",
   "--needs",
   "--network-profile",
   "--on-error",
@@ -152,6 +151,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--steps",
   "--steps-file",
   "--surface",
+  "--system",
   "--target",
   "--target-app",
   "--template",
@@ -170,12 +170,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
 // agent-device 0.21.31 refuses some bound flags per command; connect/disconnect/auth/daemon would
 // replace Onicode's connection; device status reads this machine's claims. It reports a sandboxed shell and a
 // dropped tunnel alike, so check first, at --daemon-base-url if given, as agent-device prefers it.
-const launcherSource = (
-  node: string,
-  entryPath: string,
-  boundArgs: ReadonlyArray<string>,
-  allowInsecureTransport = false,
-) =>
+const launcherSource = (node: string, entryPath: string, boundArgs: ReadonlyArray<string>) =>
   `import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -186,7 +181,6 @@ const managed = ["connect", "disconnect", "auth", "daemon"];
 const args = process.argv.slice(2);
 const end = args.indexOf("--");
 const options = end < 0 ? args : args.slice(0, end);
-const userOptions = [...options];
 const valued = new Set(${JSON.stringify(VALUE_FLAGS)});
 let name = "";
 for (let index = 0; index < args.length; index++) {
@@ -194,8 +188,6 @@ for (let index = 0; index < args.length; index++) {
   if (arg === "--") { name = args[index + 1] ?? ""; break; }
   if (!arg.startsWith("-")) { name = arg; break; }
   if (!arg.includes("=") && valued.has(arg)) index++;
-  // agent-device reads --save-script's optional path only when the next word looks like one.
-  if (arg === "--save-script" && /[\\\\/]/.test(args[index + 1] ?? "") && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\\/\\//.test(args[index + 1])) index++;
 }
 const informational = args.length === 0 || ["help", "--help", "-h", "--version", "version"].includes(args[0]) || options.includes("--help") || options.includes("-h");
 if (!informational && managed.includes(name)) {
@@ -241,23 +233,7 @@ const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
 delete env.AGENT_DEVICE_DAEMON_BASE_URL;
 delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
 delete env.AGENT_DEVICE_CONFIG;
-${
-  allowInsecureTransport
-    ? `const overrideFlags = ["--daemon-base-url", "--config", "--remote-config", "--metro-proxy-base-url"];
-const hasUserOverride = userOptions.some(arg => arg.split(/\\s+/).some(token => overrideFlags.some(flag => token === flag || token.startsWith(flag + "="))));
-if (!informational && !skip.includes("--config") && !hasUserOverride) {
-  const boundConfigIndex = bound.indexOf("--config");
-  const boundConfig = boundConfigIndex >= 0 ? bound[boundConfigIndex + 1] : undefined;
-  if (boundConfig) {
-    try {
-      const configured = new URL(JSON.parse(readFileSync(boundConfig, "utf8")).daemonBaseUrl);
-      if (configured.protocol === "http:") env.AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT = "1";
-    } catch {}
-  }
-}
-`
-    : ""
-}const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
+const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
 child.on("error", error => { console.error(error.message); process.exitCode = 1; });
 child.on("exit", code => { process.exitCode = code ?? 1; });
 `;
@@ -268,7 +244,6 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   readonly dir: string;
   readonly entryPath: string;
   readonly boundArgs: ReadonlyArray<string>;
-  readonly allowInsecureTransport?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -276,10 +251,7 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const node = yield* resolveNodeExecutable("Device automation");
   yield* ensureDeviceDirectory(input.stateDir, input.dir);
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
-  yield* fs.writeFileString(
-    launcherPath,
-    launcherSource(node, input.entryPath, input.boundArgs, input.allowInsecureTransport === true),
-  );
+  yield* fs.writeFileString(launcherPath, launcherSource(node, input.entryPath, input.boundArgs));
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
     const scriptPath = path.join(input.dir, "agent-device.cmd");
@@ -318,7 +290,6 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
   readonly stateDir: string;
   readonly session: string;
   readonly targetArgs: ReadonlyArray<string>;
-  readonly allowInsecureTransport?: boolean;
 }) {
   const path = yield* Path.Path;
   return yield* writeLauncher({
@@ -326,7 +297,6 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
     dir: path.join(input.stateDir, TARGETS_DIR, input.session),
     entryPath: input.entryPath,
     boundArgs: input.targetArgs,
-    ...(input.allowInsecureTransport === true ? { allowInsecureTransport: true } : {}),
   });
 });
 

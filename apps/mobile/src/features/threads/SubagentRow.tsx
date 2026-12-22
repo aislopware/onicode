@@ -5,7 +5,6 @@ import {
   shouldShowInstanceBadge,
 } from "@onicode/client-runtime/state/provider-instance-display";
 import { resolveSubagentMetadata } from "@onicode/client-runtime/state/subagent-display";
-import { currentSubagentModel } from "@onicode/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@onicode/client-runtime/state/thread-execution";
 import type {
   EnvironmentId,
@@ -32,7 +31,6 @@ type SubagentRowSubagent = Pick<
   OrchestrationV2Subagent,
   | "threadId"
   | "childThreadId"
-  | "origin"
   | "model"
   | "modelSelection"
   | "providerInstanceId"
@@ -175,29 +173,16 @@ export function buildSubagentProviderLookup(
   return { byInstanceId };
 }
 
-type SubagentProviderSubject = Pick<
-  SubagentRowSubagent,
-  "providerInstanceId" | "remoteChild" | "driver"
-> & {
-  readonly currentProviderInstanceId?: SubagentRowSubagent["providerInstanceId"];
-};
-
 export function resolveSubagentProviderFromLookup(
   lookup: SubagentProviderLookup,
-  subagent: SubagentProviderSubject,
+  subagent: Pick<SubagentRowSubagent, "providerInstanceId" | "remoteChild" | "driver">,
 ) {
-  const providerInstanceId = subagent.currentProviderInstanceId ?? subagent.providerInstanceId;
-  const entry = lookup.byInstanceId.get(providerInstanceId);
-  // A remote task's own driver is only a "remote" label.
-  // A task switched to a provider this list lacks gets no driver, not the spawn-time one.
+  const entry = lookup.byInstanceId.get(subagent.providerInstanceId);
   return {
     provider: entry?.provider,
     showBadge: entry?.showBadge ?? false,
     driver:
-      entry?.provider.driver ??
-      (subagent.remoteChild === undefined && providerInstanceId === subagent.providerInstanceId
-        ? subagent.driver
-        : undefined),
+      entry?.provider.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined),
   };
 }
 
@@ -207,20 +192,17 @@ export function resolveSubagentProviderFromLookup(
  */
 export function useSubagentProvider(
   environmentId: EnvironmentId,
-  subagent: SubagentProviderSubject,
+  subagent: Pick<SubagentRowSubagent, "providerInstanceId" | "remoteChild" | "driver">,
 ) {
   const config = useEnvironmentServerConfig(subagent.remoteChild?.environmentId ?? environmentId);
   const providers = normalizeServerProviders(config);
-  const providerInstanceId = subagent.currentProviderInstanceId ?? subagent.providerInstanceId;
-  const provider = providers.find((candidate) => candidate.instanceId === providerInstanceId);
+  const provider = providers.find(
+    (candidate) => candidate.instanceId === subagent.providerInstanceId,
+  );
   return {
     provider,
     showBadge: provider !== undefined && shouldShowInstanceBadge(provider, providers),
-    driver:
-      provider?.driver ??
-      (subagent.remoteChild === undefined && providerInstanceId === subagent.providerInstanceId
-        ? subagent.driver
-        : undefined),
+    driver: provider?.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined),
   };
 }
 
@@ -289,17 +271,11 @@ export function SubagentMetadataSegments(props: {
       ? (hoisted.projectsById.get(hoisted.childShell.projectId) ?? null)
       : null,
   };
-  const current = currentSubagentModel(subagent, hoisted.childShell ?? undefined);
   // A linked environment's task runs a provider of that environment, outside the screen's lookup.
   return subagent.remoteChild === undefined ? (
     <ResolvedSubagentMetadataSegments
       subagent={subagent}
-      subagentProvider={resolveSubagentProviderFromLookup(hoisted.providerLookup, {
-        providerInstanceId: subagent.providerInstanceId,
-        remoteChild: subagent.remoteChild,
-        driver: subagent.driver,
-        currentProviderInstanceId: current.providerInstanceId,
-      })}
+      subagentProvider={resolveSubagentProviderFromLookup(hoisted.providerLookup, subagent)}
       {...shells}
     />
   ) : (
@@ -316,36 +292,11 @@ function RemoteSubagentMetadataSegments(
     readonly environmentId: EnvironmentId;
   },
 ) {
-  const {
-    environmentId,
-    subagent,
-    child: hoistedChild,
-    childProject: hoistedChildProject,
-    ...rest
-  } = props;
-  const remoteChildRef = subagent.remoteChild
-    ? scopeThreadRef(subagent.remoteChild.environmentId, subagent.remoteChild.threadId)
-    : null;
-  const remoteChild = useQuietThreadShell(remoteChildRef)?.source;
-  const child = hoistedChild ?? remoteChild;
-  const remoteChildProject = useProject(
-    hoistedChildProject === null && child && remoteChildRef
-      ? scopeProjectRef(remoteChildRef.environmentId, child.projectId)
-      : null,
-  );
-  const current = currentSubagentModel(subagent, child);
+  const { environmentId, ...rest } = props;
   return (
     <ResolvedSubagentMetadataSegments
       {...rest}
-      subagent={subagent}
-      child={child}
-      childProject={hoistedChildProject ?? remoteChildProject}
-      subagentProvider={useSubagentProvider(environmentId, {
-        providerInstanceId: subagent.providerInstanceId,
-        remoteChild: subagent.remoteChild,
-        driver: subagent.driver,
-        currentProviderInstanceId: current.providerInstanceId,
-      })}
+      subagentProvider={useSubagentProvider(environmentId, props.subagent)}
     />
   );
 }
@@ -355,27 +306,15 @@ function SubscribedSubagentMetadataSegments(props: {
   readonly subagent: SubagentRowSubagent;
 }) {
   const { environmentId, subagent } = props;
+  const subagentProvider = useSubagentProvider(environmentId, subagent);
   const parent = useQuietThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
-  const childRef =
-    subagent.childThreadId !== null
-      ? scopeThreadRef(environmentId, subagent.childThreadId)
-      : subagent.remoteChild
-        ? scopeThreadRef(subagent.remoteChild.environmentId, subagent.remoteChild.threadId)
-        : null;
-  const child = useQuietThreadShell(childRef)?.source;
-  const current = currentSubagentModel(subagent, child);
-  const subagentProvider = useSubagentProvider(environmentId, {
-    providerInstanceId: subagent.providerInstanceId,
-    remoteChild: subagent.remoteChild,
-    driver: subagent.driver,
-    currentProviderInstanceId: current.providerInstanceId,
-  });
+  const child = useQuietThreadShell(
+    subagent.childThreadId === null ? null : scopeThreadRef(environmentId, subagent.childThreadId),
+  )?.source;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
-  const childProject = useProject(
-    child && childRef ? scopeProjectRef(childRef.environmentId, child.projectId) : null,
-  );
+  const childProject = useProject(child ? scopeProjectRef(environmentId, child.projectId) : null);
   return (
     <ResolvedSubagentMetadataSegments
       subagent={subagent}
@@ -399,11 +338,10 @@ function ResolvedSubagentMetadataSegments(props: {
   const { subagent, subagentProvider, parent, child, parentProject, childProject } = props;
   const messages = useMessages();
   const { provider } = subagentProvider;
-  const current = currentSubagentModel(subagent, child);
-  const selection = current.modelSelection;
+  const selection = subagent.modelSelection;
   const { modelLabel, modelSlug, workspace } = resolveSubagentMetadata(
     {
-      model: current.model,
+      model: subagent.model,
       modelSelection: selection,
       provider,
       parentThread: parent,

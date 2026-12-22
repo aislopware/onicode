@@ -4,7 +4,6 @@ import {
   findThreadSearchOccurrences,
 } from "@onicode/shared/threadSearch";
 import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import {
   collectWrappedTerminalLinkLine,
@@ -29,11 +28,7 @@ import {
   type GhosttyCellMetrics,
 } from "./renderer";
 import symbolsFontUrl from "./fonts/SymbolsNerdFontMono-Regular.woff2?url";
-import jetBrainsMonoRegularUrl from "./fonts/JetBrainsMonoNerdFontMono-Regular.woff2?url";
-import jetBrainsMonoBoldUrl from "./fonts/JetBrainsMonoNerdFontMono-Bold.woff2?url";
-import jetBrainsMonoItalicUrl from "./fonts/JetBrainsMonoNerdFontMono-Italic.woff2?url";
-import jetBrainsMonoBoldItalicUrl from "./fonts/JetBrainsMonoNerdFontMono-BoldItalic.woff2?url";
-import { BUNDLED_TERMINAL_FONT_FAMILY, isMonospaceFamily } from "../../appearanceFonts";
+import { isMonospaceFamily } from "../../appearanceFonts";
 import { observeResize } from "../../lib/observeResize";
 import { getLocale, getMessages, msg, onLocaleChange } from "gt-react";
 
@@ -44,17 +39,11 @@ const TERMINAL_GLYPH_FALLBACKS =
   '"Symbols Nerd Font Mono", "Symbols Nerd Font", "JetBrainsMono Nerd Font", ' +
   '"JetBrainsMono NF", "FiraCode Nerd Font", "Hack Nerd Font", "MesloLGS NF", ' +
   '"CaskaydiaCove Nerd Font", "PowerlineSymbols", monospace';
-const BUNDLED_TERMINAL_FONT_FACES = [
-  { url: jetBrainsMonoRegularUrl, weight: "400", style: "normal" },
-  { url: jetBrainsMonoBoldUrl, weight: "700", style: "normal" },
-  { url: jetBrainsMonoItalicUrl, weight: "400", style: "italic" },
-  { url: jetBrainsMonoBoldItalicUrl, weight: "700", style: "italic" },
-] as const;
-// Concrete names only: an unknown keyword (like ui-monospace) makes canvas
-// font shorthand parsing reject the whole string.
+// The platform's own monospace faces; concrete names only, because an
+// unknown keyword (like ui-monospace) makes canvas font shorthand parsing
+// reject the whole string.
 const DEFAULT_TERMINAL_FONT_FAMILY =
-  `"${BUNDLED_TERMINAL_FONT_FAMILY}", "SF Mono", "SFMono-Regular", Menlo, Consolas, ` +
-  `"Liberation Mono", ${TERMINAL_GLYPH_FALLBACKS}`;
+  '"SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", ' + TERMINAL_GLYPH_FALLBACKS;
 const CONTENT_PADDING = 4;
 const MIN_SCROLLBAR_THUMB_HEIGHT = 18;
 const CURSOR_BLINK_INTERVAL_MS = 500;
@@ -75,26 +64,7 @@ export interface GhosttyTerminalFont {
 }
 
 // A canvas draws with its own document's fonts, and a thread pop-out is another document.
-const bundledTerminalFontRegistered = new WeakSet<Document>();
 const symbolsFontLoads = new WeakMap<Document, Promise<void>>();
-
-/** Registers the faces unloaded; the font loads below fetch only the ones a terminal uses. */
-function registerBundledTerminalFont(doc: Document): void {
-  if (bundledTerminalFontRegistered.has(doc)) return;
-  bundledTerminalFontRegistered.add(doc);
-  try {
-    const DocumentFontFace = doc.defaultView?.FontFace ?? FontFace;
-    for (const { url, weight, style } of BUNDLED_TERMINAL_FONT_FACES) {
-      const resolvedUrl = new URL(url, document.baseURI).href;
-      doc.fonts.add(
-        new DocumentFontFace(BUNDLED_TERMINAL_FONT_FAMILY, `url(${resolvedUrl})`, {
-          weight,
-          style,
-        }),
-      );
-    }
-  } catch {}
-}
 
 function ensureTerminalSymbolsFont(doc: Document): Promise<void> {
   const loading = symbolsFontLoads.get(doc);
@@ -143,7 +113,7 @@ function terminalFontFamily(family?: string): string {
 }
 
 async function loadTerminalFontFamily(
-  doc: Document,
+  fonts: FontFaceSet,
   family: string | undefined,
   size: number,
   environment?: {
@@ -151,12 +121,8 @@ async function loadTerminalFontFamily(
     readonly resolve: (family: string | undefined) => string;
   },
 ): Promise<string> {
-  registerBundledTerminalFont(doc);
-  // The bundled face carries Nerd Font glyphs; a custom one needs the symbols fallback
-  // loaded before measuring, since canvas draws an unloaded fallback as tofu.
-  if (family !== undefined && family.trim().length > 0) await ensureTerminalSymbolsFont(doc);
   const candidate = uncheckedTerminalFontFamily(family);
-  const load = environment?.load ?? ((font: string, text: string) => doc.fonts.load(font, text));
+  const load = environment?.load ?? ((font: string, text: string) => fonts.load(font, text));
   try {
     await Promise.all(
       TERMINAL_FONT_LOAD_VARIANTS.map((variant) =>
@@ -455,7 +421,7 @@ function isTerminalCompositionKey(
   event: Pick<KeyboardEvent, "isComposing" | "key" | "keyCode">,
   composing: boolean,
 ): boolean {
-  return isImeKeyDown(event) || composing || event.key === "Process";
+  return event.isComposing || composing || event.key === "Process" || event.keyCode === 229;
 }
 
 function isTerminalAltGraphText(event: Pick<KeyboardEvent, "getModifierState" | "key">): boolean {
@@ -831,9 +797,12 @@ export class GhosttyTerminalSurface {
     try {
       await updateAccessibleNames();
       const fontSize = terminalFontSize(options.font?.size);
-      // Load bundled fonts before measuring; fallback metrics would size the wrong grid.
+      try {
+        // Load bundled fonts before measuring; fallback metrics would size the wrong grid.
+        await ensureTerminalSymbolsFont(mount.ownerDocument);
+      } catch {}
       const fontFamily = await loadTerminalFontFamily(
-        mount.ownerDocument,
+        mount.ownerDocument.fonts,
         options.font?.family,
         fontSize,
       );
@@ -945,7 +914,7 @@ export class GhosttyTerminalSurface {
     const epoch = ++this.fontEpoch;
     this.pendingFontEpoch = epoch;
     const fontFamily = await loadTerminalFontFamily(
-      this.mount.ownerDocument,
+      this.mount.ownerDocument.fonts,
       font.family,
       fontSize,
     );
@@ -2020,7 +1989,7 @@ export class GhosttyTerminalSurface {
     if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
       const button = rows < 0 ? 4 : 5;
       for (let index = 0; index < magnitude; index += 1) {
-        this.sendMouse("press", button, event, true);
+        this.sendMouse("press", button, event);
       }
       return;
     }
@@ -2549,15 +2518,8 @@ export class GhosttyTerminalSurface {
     );
   }
 
-  private sendMouse(
-    action: TerminalMouseAction,
-    button: number | null,
-    event: MouseEvent,
-    clampToViewport = false,
-  ): void {
+  private sendMouse(action: TerminalMouseAction, button: number | null, event: MouseEvent): void {
     const bounds = this.canvas.getBoundingClientRect();
-    const rawX = Math.max(0, event.clientX - bounds.left);
-    const rawY = Math.max(0, event.clientY - bounds.top);
     const report = this.core.encodeMouse({
       action,
       button,
@@ -2566,8 +2528,8 @@ export class GhosttyTerminalSurface {
         (event.ctrlKey ? 1 << 1 : 0) |
         (event.altKey ? 1 << 2 : 0) |
         (event.metaKey ? 1 << 3 : 0),
-      x: clampToViewport ? Math.min(rawX, Math.max(0, bounds.width - 1)) : rawX,
-      y: clampToViewport ? Math.min(rawY, Math.max(0, bounds.height - 1)) : rawY,
+      x: Math.max(0, event.clientX - bounds.left),
+      y: Math.max(0, event.clientY - bounds.top),
       screenWidth: bounds.width,
       screenHeight: bounds.height,
       cellWidth: this.metrics.width,

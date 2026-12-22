@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
-import { thrownErrorMessage, translatableError } from "@onicode/client-runtime/errors";
+import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import {
   useEffect,
   useEffectEvent,
@@ -12,8 +12,9 @@ import {
   type ReactNode,
 } from "react";
 import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import { msg, useGT, useMessages, plural, part } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "~/icons";
+import { useMessages, msg, useGT, plural, part } from "gt-react";
+
+import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { cn } from "~/lib/utils";
@@ -27,9 +28,9 @@ import {
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
 import { readBoundedDocument } from "./readBoundedDocument";
-import { previewError } from "./previewFailureMessages";
+import { previewErrorText } from "./previewFailureMessages";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
-import { closePdf, openPdf, pdfClosed } from "./pdfDocument";
+import { openPdf } from "./pdfDocument";
 import {
   currentPdfPage,
   pdfFindIncludes,
@@ -46,7 +47,6 @@ import {
   visiblePdfPages,
 } from "./pdfLayout";
 import "./pdfViewer.css";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 const MAX_PAGES = 2000;
 const MAX_FIND_TEXT = 4 * 1024 * 1024;
@@ -56,48 +56,19 @@ type PdfPosition = PdfViewState & { width: number; ratios: readonly number[] };
 // Thread switches unmount the preview; retain only the most recent documents.
 const positions = new Map<string, PdfPosition>();
 
-/** An explicit destination and the index of the page it names. */
-type PdfDestination = { page: number; dest: readonly unknown[] };
 type PdfLink = { box: readonly [number, number, number, number] } & (
   | { url: string }
-  | PdfDestination
+  | { page: number }
 );
 
-// Destination kinds that name a top edge, and that edge's index after the page and kind.
-const DESTINATION_TOP: Readonly<Record<string, number>> = { XYZ: 1, FitH: 0, FitBH: 0 };
-
-/** Resolves a link annotation's destination, named or explicit, without loading its page. */
-async function pdfLinkDestination(
-  pdf: PDFDocumentProxy,
-  dest: unknown,
-): Promise<PdfDestination | null> {
+// Resolves a link annotation's destination, named or explicit, to a page index.
+async function pdfLinkPage(pdf: PDFDocumentProxy, dest: unknown): Promise<number | null> {
   const explicit: unknown = typeof dest === "string" ? await pdf.getDestination(dest) : dest;
   if (!Array.isArray(explicit)) return null;
-  const ref: unknown = explicit[0];
-  const page = Number.isInteger(ref)
-    ? (ref as number)
-    : typeof ref === "object" && ref !== null
-      ? await pdf.getPageIndex(ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0])
-      : null;
-  if (page === null || page < 0 || page >= pdf.numPages) return null;
-  return { page, dest: explicit };
-}
-
-/**
- * Loads a destination's page for its height / width and, when the destination names one, its
- * top edge's distance below the page top in page widths.
- */
-async function pdfDestinationPoint(pdf: PDFDocumentProxy, { page, dest }: PdfDestination) {
-  const viewport = (await pdf.getPage(page + 1)).getViewport({ scale: 1 });
-  const ratio = viewport.height / viewport.width;
-  const [, kind, ...args] = dest;
-  const name = (kind as { name?: unknown } | undefined)?.name;
-  const index = typeof name === "string" ? DESTINATION_TOP[name] : undefined;
-  const y = index === undefined ? undefined : args[index];
-  if (typeof y !== "number") return { ratio, top: null };
-  const left = name === "XYZ" && typeof args[0] === "number" ? args[0] : 0;
-  const [, top] = viewport.convertToViewportPoint(left, y);
-  return { ratio, top: Math.max(0, top / viewport.width) };
+  const [ref] = explicit as unknown[];
+  if (Number.isInteger(ref)) return ref as number;
+  if (typeof ref !== "object" || ref === null) return null;
+  return pdf.getPageIndex(ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
 }
 
 export type PdfViewState = {
@@ -113,23 +84,18 @@ function PdfPage(props: {
   width: number;
   query: string;
   onSize: (index: number, ratio: number) => void;
-  onError: (error: Error) => void;
-  onPageLink: (target: PdfDestination) => void;
+  onError: (error: string) => void;
+  onPageLink: (index: number) => void;
   onOpenLink: ((url: string, event: MouseEvent) => void) | undefined;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const [links, setLinks] = useState<readonly PdfLink[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const painted = useRef<PDFDocumentProxy>(null);
-  // In PDF units: pdf.js sizes the text layer from raw page dimensions, without `/UserUnit`.
-  const rawWidth = useRef(0);
   const { document: pdf, index, width, onSize, onError } = props;
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Scale the pdf.js text layer with the CSS-stretched canvas until the debounced repaint.
-  useLayoutEffect(() => {
-    if (rawWidth.current > 0)
-      text.current?.style.setProperty("--total-scale-factor", String(width / rawWidth.current));
-  }, [width]);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Render the PDF page canvas and text layer, cancelling tasks and releasing pdf.js page resources on cleanup.
   useEffect(() => {
     let cancelled = false;
@@ -148,7 +114,6 @@ function PdfPage(props: {
         return;
       }
       const natural = page.getViewport({ scale: 1 });
-      rawWidth.current = natural.width / natural.userUnit;
       onSize(index, natural.height / natural.width);
       const viewport = page.getViewport({ scale: width / natural.width });
       const ratio = Math.min(
@@ -167,10 +132,7 @@ function PdfPage(props: {
         background: "white",
       });
       text.current.replaceChildren();
-      text.current.style.setProperty(
-        "--total-scale-factor",
-        String(viewport.scale * viewport.userUnit),
-      );
+      text.current.style.setProperty("--total-scale-factor", String(viewport.scale));
       layer = new TextLayer({
         container: text.current,
         viewport,
@@ -184,9 +146,37 @@ function PdfPage(props: {
         buffer.width = 0;
         painted.current = pdf;
       });
-      await Promise.all([shown, layer.render()]);
+      const linked = page.getAnnotations({ intent: "display" }).then(async (annotations) => {
+        const found: PdfLink[] = [];
+        for (const annotation of annotations) {
+          if (annotation.subtype !== "Link") continue;
+          const [x1, y1] = viewport.convertToViewportPoint(annotation.rect[0], annotation.rect[1]);
+          const [x2, y2] = viewport.convertToViewportPoint(annotation.rect[2], annotation.rect[3]);
+          const box = [
+            Math.min(x1, x2) / viewport.width,
+            Math.min(y1, y2) / viewport.height,
+            Math.abs(x2 - x1) / viewport.width,
+            Math.abs(y2 - y1) / viewport.height,
+          ] as const;
+          if (typeof annotation.url === "string" && /^https?:\/\//i.test(annotation.url)) {
+            found.push({ box, url: annotation.url });
+            continue;
+          }
+          const target = await pdfLinkPage(pdf, annotation.dest).catch(() => null);
+          if (target !== null && target >= 0 && target < pdf.numPages)
+            found.push({ box, page: target });
+        }
+        if (!cancelled) setLinks(found);
+      });
+      // A page whose annotations cannot be read still renders, without links.
+      const linkedOrNone = linked.catch(() => undefined);
+      await Promise.all([shown, layer.render(), linkedOrNone]);
     })().catch((cause: unknown) => {
-      if (!cancelled) onError(previewError(cause, msg("This PDF page could not render.")));
+      if (!cancelled)
+        onError(
+          thrownErrorMessage(cause, readMessages()) ??
+            readMessages()(msg("This PDF page could not render.")),
+        );
     });
     return () => {
       cancelled = true;
@@ -197,40 +187,6 @@ function PdfPage(props: {
       void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
     };
   }, [pdf, index, width, onSize, onError]);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Read the page's link annotations once per page; their boxes are page-relative, so a zoom keeps them.
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const page = await pdf.getPage(index + 1);
-      const annotations = await page.getAnnotations({ intent: "display" });
-      const viewport = page.getViewport({ scale: 1 });
-      const found: PdfLink[] = [];
-      for (const annotation of annotations) {
-        if (cancelled) return;
-        if (annotation.subtype !== "Link") continue;
-        const [x1, y1] = viewport.convertToViewportPoint(annotation.rect[0], annotation.rect[1]);
-        const [x2, y2] = viewport.convertToViewportPoint(annotation.rect[2], annotation.rect[3]);
-        const box = [
-          Math.min(x1, x2) / viewport.width,
-          Math.min(y1, y2) / viewport.height,
-          Math.abs(x2 - x1) / viewport.width,
-          Math.abs(y2 - y1) / viewport.height,
-        ] as const;
-        if (typeof annotation.url === "string" && /^https?:\/\//i.test(annotation.url)) {
-          found.push({ box, url: annotation.url });
-          continue;
-        }
-        const target = await pdfLinkDestination(pdf, annotation.dest).catch(() => null);
-        if (target !== null) found.push({ box, ...target });
-      }
-      if (!cancelled) setLinks(found);
-    })()
-      // A page whose annotations cannot be read still renders, without links.
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [pdf, index]);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Highlight pdf.js-owned text nodes and observe asynchronous text layer mutations for the current search query.
   useEffect(() => {
     const node = text.current;
@@ -286,12 +242,6 @@ function PdfPage(props: {
                   event.preventDefault();
                   props.onOpenLink(link.url, event);
                 }}
-                // Electron's window-open handler would bypass "Open links in" on middle-click.
-                onAuxClick={(event) => {
-                  if (!props.onOpenLink || event.button !== 1) return;
-                  event.preventDefault();
-                  props.onOpenLink(link.url, event);
-                }}
               />
             ) : (
               <a
@@ -302,7 +252,7 @@ function PdfPage(props: {
                 style={style}
                 onClick={(event) => {
                   event.preventDefault();
-                  props.onPageLink(link);
+                  props.onPageLink(link.page);
                 }}
                 onAuxClick={(event) => {
                   // Middle-clicking an <a> skips onClick and would open #page=N in a new app tab.
@@ -327,8 +277,9 @@ export default function PdfViewer(props: {
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
-  const messages = useMessages();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [savedPosition] = useState(() =>
     props.positionKey === undefined ? undefined : positions.get(props.positionKey),
@@ -337,8 +288,7 @@ export default function PdfViewer(props: {
     () => savedPosition ?? props.initialView ?? { page: 0, offset: 0, zoom: null, left: 0 },
   );
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
-  // Failures stay errors and are worded at render, so they follow a language switch.
-  const [error, setError] = useState<Error | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
   const allowLargeFile = props.isLocalFile || loadAnyway;
@@ -363,7 +313,7 @@ export default function PdfViewer(props: {
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<number[]>([]);
   const [finding, setFinding] = useState(false);
-  const [findError, setFindError] = useState<Error | null>(null);
+  const [findError, setFindError] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
@@ -385,15 +335,6 @@ export default function PdfViewer(props: {
     width: number;
     time: number;
   } | null>(null);
-  // Bumped by each link, navigation and document change; a page load answers only the latest.
-  const linkRequest = useRef(0);
-  // Held until the reader navigates, so pages measured above the target cannot push it away.
-  // `at` is the scroll top last applied, so only a target that moved or came in reach scrolls.
-  const linkJump = useRef<{ page: number; top: number | null; at: number | null } | null>(null);
-  const releaseLinkJump = () => {
-    linkJump.current = null;
-    linkRequest.current += 1;
-  };
   const initialPage = initialView.page;
   const ready = pdf !== null && error === null;
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Focus the Find input once it mounts.
@@ -415,16 +356,15 @@ export default function PdfViewer(props: {
     let task: ReturnType<typeof openPdf> | undefined;
     const startTimeout = () =>
       setTimeout(() => {
-        setError(translatableError(msg("This PDF took too long to load. Try again.")));
+        setError(readMessages()(msg("This PDF took too long to load. Try again.")));
         controller.abort();
-        closePdf(task);
+        void task?.destroy();
       }, 30_000);
     let timeout = allowLargeFile ? undefined : startTimeout();
     void readBoundedDocument(src, controller.signal, allowLargeFile ? Infinity : 50 * 1024 * 1024, {
       cache: revision > 0 ? "reload" : "default",
     })
       .then(async (bytes) => {
-        await pdfClosed();
         controller.signal.throwIfAborted();
         setRetrying(false);
         if (timeout === undefined) timeout = startTimeout();
@@ -441,8 +381,10 @@ export default function PdfViewer(props: {
         };
         const document = await task.promise;
         if (document.numPages > MAX_PAGES)
-          throw translatableError(
-            msg("Preview limited to 2,000 pages. Save this PDF to read it in full."),
+          throw new Error(
+            readMessages()(
+              msg("Preview limited to 2,000 pages. Save this PDF to read it in full."),
+            ),
           );
         const first = (await document.getPage(1)).getViewport({ scale: 1 });
         const sizes = await Promise.all(
@@ -466,18 +408,18 @@ export default function PdfViewer(props: {
       .catch((cause: unknown) => {
         if (!disposed && !controller.signal.aborted) {
           setDownloadTooLarge(previewDownloadFailure(cause));
-          setError(previewError(cause, msg("Unable to open PDF.")));
+          setError(
+            previewErrorText(cause, readMessages()(msg("Unable to open PDF.")), readMessages()),
+          );
         }
       })
       .finally(() => clearTimeout(timeout));
     return () => {
       disposed = true;
-      linkJump.current = null;
-      linkRequest.current += 1;
       submitPassword.current = null;
       controller.abort();
       clearTimeout(timeout);
-      closePdf(task);
+      void task?.destroy();
     };
   }, [src, revision, initialPage, savedPosition, allowLargeFile]);
   const retry = () => {
@@ -516,7 +458,6 @@ export default function PdfViewer(props: {
       ),
   );
   const jumpToPage = useEffectEvent((index: number) => {
-    releaseLinkJump();
     scroll.current?.scrollTo({ top: pdfPageScrollTop(offsets, index) });
   });
   const saveView = (node: HTMLDivElement, notify = true) => {
@@ -551,23 +492,7 @@ export default function PdfViewer(props: {
     if (pdf) restoreView();
   }, [pdf]);
   const showPage = (index: number) => {
-    releaseLinkJump();
     scroll.current?.scrollTo({ top: pdfPageScrollTop(offsets, index) });
-  };
-  // The target may be an unmeasured page, so its size enters the layout before the scroll.
-  const followLink = (link: PdfDestination) => {
-    if (!pdf) return;
-    const request = ++linkRequest.current;
-    void pdfDestinationPoint(pdf, link)
-      .catch(() => null)
-      .then((point) => {
-        if (request !== linkRequest.current) return;
-        linkJump.current = { page: link.page, top: point?.top ?? null, at: null };
-        // Always a new array, so the layout effect runs even for an already measured page.
-        setRatios((old) =>
-          old.map((value, index) => (index === link.page ? (point?.ratio ?? value) : value)),
-        );
-      });
   };
   const stepPage = (delta: -1 | 1) => {
     if (!pdf) return;
@@ -578,7 +503,6 @@ export default function PdfViewer(props: {
   };
   const pageLeft = (pageWidthPx: number) => Math.max(16, (viewport.width - pageWidthPx) / 2);
   const changeZoom = (value: number | null, client?: { x: number; y: number; time: number }) => {
-    releaseLinkJump();
     const node = scroll.current;
     const rect = client && node?.getBoundingClientRect();
     const top = (node?.scrollTop ?? 0) + (rect ? client.y - rect.top : 0);
@@ -668,10 +592,9 @@ export default function PdfViewer(props: {
     if (atLimit) scroll.current?.focus({ preventScroll: true });
     changeZoom(next);
   };
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Restore the place in view after a zoom or resize, or follow a link, once the new width or page size has committed to page layout.
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Restore the DOM scroll anchor after a zoom or resize has committed the new page width.
   useLayoutEffect(() => {
     const anchor = zoomAnchor.current;
-    const jump = linkJump.current;
     zoomAnchor.current = null;
     const node = scroll.current;
     if (!node || !pdf) return;
@@ -692,23 +615,7 @@ export default function PdfViewer(props: {
       // A parent re-render from onViewChange can land before the scroll event; without this it reads
       // the old width as a resize and moves back to the old top.
       setScrolled({ top: node.scrollTop, width, pdf });
-    } else if (resized && !jump) node.scrollTo({ top: scrollTop });
-    if (jump) {
-      // `top` is a point within the page, in page widths below its top edge.
-      const target =
-        jump.top === null
-          ? pdfPageScrollTop(offsets, jump.page)
-          : offsets[jump.page]! + jump.top * width;
-      const at = Math.max(0, Math.min(target, node.scrollHeight - node.clientHeight));
-      if (at !== jump.at) {
-        jump.at = at;
-        node.scrollTo({ top: at });
-      }
-    }
-    // A scroll that moves nothing fires no `scroll` event, so record the handled width here.
-    if (resized && !(anchor && anchor.width !== width)) {
-      setScrolled({ top: node.scrollTop, width, pdf });
-    }
+    } else if (resized) node.scrollTo({ top: scrollTop });
     saveView(node, anchor !== null);
   });
   const firstMatch = matches[0];
@@ -745,8 +652,10 @@ export default function PdfViewer(props: {
           if (cancelled) return;
           size += text.length;
           if (size > MAX_FIND_TEXT)
-            throw translatableError(
-              msg("This PDF has too much text to search. Save it to search in another app."),
+            throw new Error(
+              readMessages()(
+                msg("This PDF has too much text to search. Save it to search in another app."),
+              ),
             );
           pages[index] = text;
           if (!pdfFindIncludes(text, query)) continue;
@@ -761,7 +670,11 @@ export default function PdfViewer(props: {
         setMatches(found);
       })()
         .catch((cause: unknown) => {
-          if (!cancelled) setFindError(previewError(cause, msg("Could not search this PDF.")));
+          if (!cancelled)
+            setFindError(
+              thrownErrorMessage(cause, readMessages()) ??
+                readMessages()(msg("Could not search this PDF.")),
+            );
         })
         .finally(() => {
           if (!cancelled) setFinding(false);
@@ -781,11 +694,14 @@ export default function PdfViewer(props: {
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-      onWheel={releaseLinkJump}
-      onPointerDown={releaseLinkJump}
       onKeyDown={(event) => {
-        releaseLinkJump();
-        if (!ready || event.defaultPrevented || isImeKeyDown(event.nativeEvent)) return;
+        if (
+          !ready ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229
+        )
+          return;
         if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
         if (findOpen && event.key === "Escape") {
           event.preventDefault();
@@ -882,7 +798,12 @@ export default function PdfViewer(props: {
                   setFindError(null);
                 }}
                 onKeyDown={(event) => {
-                  if (event.key !== "Enter" || isImeKeyDown(event.nativeEvent)) return;
+                  if (
+                    event.key !== "Enter" ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  )
+                    return;
                   event.preventDefault();
                   event.stopPropagation();
                   nextMatch();
@@ -919,7 +840,7 @@ export default function PdfViewer(props: {
             </InputGroup>
             {findError ? (
               <p role="status" className="mt-1 rounded-md bg-popover p-2 text-xs text-destructive">
-                {thrownErrorMessage(findError, messages)}
+                {findError}
               </p>
             ) : null}
           </div>
@@ -932,41 +853,33 @@ export default function PdfViewer(props: {
           aria-keyshortcuts="Space Shift+Space"
           data-workspace-focus-default
           className={cn(
-            "relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted",
+            "relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted/40",
             !ready && "flex flex-col",
           )}
           onScroll={(event) => {
-            const top = event.currentTarget.scrollTop;
-            setScrolled((old) =>
-              old.top === top && old.width === width && old.pdf === pdf ? old : { top, width, pdf },
-            );
+            setScrolled({ top: event.currentTarget.scrollTop, width, pdf });
             saveView(event.currentTarget);
           }}
           onKeyDown={ready ? selectRenderedContentOnSelectAll : undefined}
         >
-          {error || incorrectPassword !== null || !pdf ? (
-            // The scroll region is a block, so a centered state needs a column that fills it.
-            <div className="flex min-h-full flex-col">
-              {error ? (
-                <FileSurfaceFailure
-                  message={thrownErrorMessage(error, messages) ?? error.message}
-                  actions={showLoadAnyway ? undefined : props.actions}
-                  onRetry={downloadTooLarge ? undefined : retry}
-                  downloadSize={{ src, sizeBytes: downloadTooLarge?.sizeBytes }}
-                  onLoadAnyway={showLoadAnyway ? loadLargePdf : undefined}
-                />
-              ) : incorrectPassword !== null ? (
-                <FilePasswordPrompt
-                  incorrect={incorrectPassword}
-                  onSubmit={(password) => {
-                    setIncorrectPassword(null);
-                    submitPassword.current?.(password);
-                  }}
-                />
-              ) : (
-                <FileSurfaceLoading />
-              )}
-            </div>
+          {error ? (
+            <FileSurfaceFailure
+              message={error}
+              actions={showLoadAnyway ? undefined : props.actions}
+              onRetry={downloadTooLarge ? undefined : retry}
+              downloadSize={{ src, sizeBytes: downloadTooLarge?.sizeBytes }}
+              onLoadAnyway={showLoadAnyway ? loadLargePdf : undefined}
+            />
+          ) : incorrectPassword !== null ? (
+            <FilePasswordPrompt
+              incorrect={incorrectPassword}
+              onSubmit={(password) => {
+                setIncorrectPassword(null);
+                submitPassword.current?.(password);
+              }}
+            />
+          ) : !pdf ? (
+            <FileSurfaceLoading />
           ) : (
             <div
               className="relative"
@@ -996,7 +909,7 @@ export default function PdfViewer(props: {
                     query={query}
                     onSize={onSize}
                     onError={setError}
-                    onPageLink={followLink}
+                    onPageLink={showPage}
                     onOpenLink={props.onOpenLink}
                   />
                 </div>

@@ -421,11 +421,7 @@ describe("pull request detail decoding", () => {
 
   it.each([
     [{}, true],
-    [{ viewerDidAuthor: false }, false],
-    [{ isCrossRepository: false }, false],
-    [{ state: "CLOSED" }, false],
     [{ headRepositoryOwner: { __typename: "Organization", login: "team" } }, false],
-    [{ headRepository: null }, false],
   ])(
     "reads maintainer edits and lets only the author of an open personal fork change them: %j",
     (overrides, allowed) => {
@@ -593,13 +589,6 @@ describe("pull request detail decoding", () => {
         name: "web browser tests (runner ${{ matrix.slice }} of 6)",
         conclusion: "CANCELLED",
       }),
-      // github.com says branch protection does not name it, so any newer run replaces it.
-      inWorkflow({
-        ...superseded,
-        name: "docs (old layout)",
-        conclusion: "CANCELLED",
-        isRequired: false,
-      }),
       inWorkflow({ ...replacement, name: "check" }),
       inWorkflow({ ...replacement, name: "web browser tests (runner 1 of 6)" }),
       inWorkflow({ ...replacement, name: "web browser tests (runner 2 of 6)" }),
@@ -616,66 +605,7 @@ describe("pull request detail decoding", () => {
     ]);
   });
 
-  it("drops a matrix job cancelled before it expanded once a newer run reports its values", () => {
-    // GitHub Enterprise reads omit isRequired, and a default-named matrix job reports as its job.
-    const detail = detailOf([
-      inWorkflow({ name: "test", workflowName: "CI", runNumber: 41, conclusion: "CANCELLED" }),
-      inWorkflow({
-        name: "test (ubuntu)",
-        workflowName: "CI",
-        runNumber: 42,
-        conclusion: "SUCCESS",
-      }),
-    ]);
-
-    expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
-      ["test (ubuntu)", "success"],
-    ]);
-
-    // Branch protection can name `test`, which another job's `test (ubuntu)` does not report.
-    const required = detailOf([
-      inWorkflow({
-        name: "test",
-        workflowName: "CI",
-        runNumber: 41,
-        conclusion: "CANCELLED",
-        isRequired: true,
-      }),
-      inWorkflow({
-        name: "test (ubuntu)",
-        workflowName: "CI",
-        runNumber: 42,
-        conclusion: "SUCCESS",
-      }),
-    ]);
-    expect(required.checks.map((check) => [check.name, check.status])).toContainEqual([
-      "test",
-      "cancelled",
-    ]);
-  });
-
-  it.each([
-    ["a push", "push", "push", "CANCELLED", false, "cancelled"],
-    ["another event", "pull_request", "pull_request_target", "CANCELLED", false, "cancelled"],
-    ["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"],
-    [
-      "a pull request run, if required",
-      "pull_request",
-      "pull_request",
-      "CANCELLED",
-      true,
-      "cancelled",
-    ],
-    // GitHub Enterprise reads omit isRequired.
-    [
-      "a pull request run, if requiredness is unknown",
-      "pull_request",
-      "pull_request",
-      "CANCELLED",
-      undefined,
-      "cancelled",
-    ],
-  ])(
+  it.each([["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"]])(
     "keeps an older run's check when the newer run is %s",
     (_label, olderEvent, newerEvent, conclusion, isRequired, status) => {
       const detail = detailOf([
@@ -1230,13 +1160,12 @@ const decodeWatched = (pullRequest: object) =>
   decodeWatchedResult({ repository: { pullRequest } }).repository!.pullRequest!;
 
 describe("repository references", () => {
-  it.each([
-    [undefined, "repo:o/r sort:updated-desc"],
-    ["12", "repo:o/r sort:updated-desc"],
-    ['say "hi"', 'repo:o/r in:title "say \\"hi\\"" sort:updated-desc'],
-  ])("searches %j as %j", (query, q) => {
-    expect(referenceSearchQuery("o/r", query)).toBe(q);
-  });
+  it.each([['say "hi"', 'repo:o/r in:title "say \\"hi\\"" sort:updated-desc']])(
+    "searches %j as %j",
+    (query, q) => {
+      expect(referenceSearchQuery("o/r", query)).toBe(q);
+    },
+  );
 
   it("puts the exact number first and maps issue and pull request states", () => {
     const result = toRepositoryReferences({

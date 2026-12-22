@@ -82,7 +82,6 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
                   Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
                 ),
               ),
-        kick: () => Effect.void,
       },
       decorateLaunch: (real) => ({
         ...real,
@@ -112,6 +111,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
           }).pipe(Effect.orDie),
       }),
     });
+
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -513,7 +513,6 @@ it.effect(
                     Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
                   ),
                 ),
-          kick: () => Effect.void,
         },
         decorateLaunch: (real) => ({
           ...real,

@@ -1,7 +1,7 @@
-import { LoaderCircleIcon, PauseIcon, PlayIcon, XIcon, TriangleAlertIcon } from "~/icons";
+import { LoaderCircleIcon, PauseIcon, PlayIcon, XIcon, TriangleAlertIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { createContext, useContext, useRef, useState } from "react";
-import { canPlayAudioWith } from "./AudioPreview.logic";
+import { audioMimeTypeFromExtension } from "@onicode/shared/mediaPreview";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
@@ -14,13 +14,16 @@ export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElemen
   null,
 );
 
-/** Chromium has no AIFF demuxer, so a known audio extension does not make a file playable. */
+/**
+ * Chromium has no AIFF demuxer, so a known audio extension does not make a file playable.
+ * A declared alias the browser does not recognize (`audio/wave`) falls back to the extension.
+ */
 export function browserCanPlayAudio(file: { readonly name: string; readonly mimeType?: string }) {
-  let audio: HTMLAudioElement | undefined;
-  return canPlayAudioWith(file, (type) => {
-    audio ??= document.createElement("audio");
-    return audio.canPlayType(type);
-  });
+  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
+  const audio = document.createElement("audio");
+  if (mime?.startsWith("audio/") && audio.canPlayType(mime) !== "") return true;
+  const type = audioMimeTypeFromExtension(file.name.slice(file.name.lastIndexOf(".")));
+  return type === null ? !mime?.startsWith("audio/") : audio.canPlayType(type) !== "";
 }
 
 type AudioPreviewProps = {
@@ -316,7 +319,7 @@ function AudioChip(props: AudioPreviewProps) {
         {open ? (
           <button
             type="button"
-            className="block max-w-full cursor-pointer truncate rounded-sm text-left outline-none focus-visible:outline-ring-inset"
+            className="block max-w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-2 focus-visible:outline-foreground"
             onClick={open}
             aria-label={
               props.failed && !props.onOpen

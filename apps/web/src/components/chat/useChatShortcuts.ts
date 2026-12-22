@@ -18,7 +18,6 @@ import {
 } from "../../lib/terminalCloseShortcut";
 import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/terminalFocus";
 import type { ComposerHandleRef } from "../../composerHandleContext";
-import { registerShortcutContext } from "../../shortcuts/dispatcher";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { setThreadFindSelection } from "./threadFindStore";
@@ -30,8 +29,6 @@ import {
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
-import { isInSideChatPane } from "../../lib/sideChatPane";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
 export type ChatShortcutHandler = (context: {
@@ -84,7 +81,7 @@ const onPopupOwnerEvent = (event: Event) => trackPopupOwner(event.target);
 
 /** Whether a key event belongs to a side chat: pressed in its pane or in a popup it opened. */
 export function isSideChatShortcutTarget(target: EventTarget | null): boolean {
-  return sideChatOwnerFor(target) !== null || isInSideChatPane(target);
+  return sideChatOwnerFor(target) !== null;
 }
 
 /**
@@ -183,7 +180,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const inBar = target?.closest("[data-thread-find-bar]");
     if (
       event.defaultPrevented ||
-      isImeKeyDown(event) ||
+      event.isComposing ||
+      event.keyCode === 229 ||
       context.terminalFocus ||
       context.previewFocus ||
       context.modelPickerOpen ||
@@ -294,7 +292,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.key !== "Escape" ||
       (!embedded && !input.enabled) ||
       event.defaultPrevented ||
-      isImeKeyDown(event) ||
+      event.isComposing ||
+      event.keyCode === 229 ||
       isCommandPaletteOpen(view) ||
       (sideChatOwnerFor(event.target) !== null) !== embedded
     )
@@ -338,15 +337,6 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     event.preventDefault();
     event.stopPropagation();
   });
-  // A side chat pane's composer is not this chat's, so its keys get none of this chat's context.
-  const readShortcutContext = useEffectEvent((event: KeyboardEvent) =>
-    sideChatOwnerFor(event.target) !== null ? {} : input.getShortcutContext(event.target),
-  );
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- lends this chat's when-clause context (composerEmpty, turnRunning) to the app's global shortcut scopes
-  useEffect(() => {
-    if (embedded || !input.enabled) return;
-    return registerShortcutContext((event) => readShortcutContext(event), view);
-  }, [embedded, input.enabled, view]);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- attaches window capture shortcut/popup-owner listeners and pane/window bubble find-dismissal listeners
   useEffect(() => {
     const pane = embedded

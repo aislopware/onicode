@@ -1,6 +1,6 @@
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
-  type ComposerContextId,
+  ComposerContextId,
   type ComposerContextKind,
   type ComposerContextRecord,
   type ElementContextDetails,
@@ -15,7 +15,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
-import { graphemeFloor } from "./String.ts";
+import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "oni-context:";
@@ -79,7 +79,15 @@ export function sanitizeComposerContextLabel(label: string, kind: ComposerContex
     .replace(/[[\]\\\r\n]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const cleaned = normalized.slice(0, graphemeFloor(normalized, COMPOSER_CONTEXT_LABEL_MAX_CHARS));
+  if (normalized.length <= COMPOSER_CONTEXT_LABEL_MAX_CHARS) return normalized || kind;
+  // The contract limit counts UTF-16 units, so find the last code point that fits.
+  const characters = Array.from(normalized);
+  let end = 0;
+  for (let units = 0; units + characters[end]!.length <= COMPOSER_CONTEXT_LABEL_MAX_CHARS; end++) {
+    units += characters[end]!.length;
+  }
+  end = graphemeCutIndex(characters, end);
+  const cleaned = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   return cleaned.length > 0 ? cleaned : kind;
 }
 
@@ -176,21 +184,9 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // indent is not one. Context extraction counts only closed fences: chips are appended at the end
 // of the prompt, and an unclosed fence above them would run to the end and silently drop their
 // context. Completion (`unclosed`) also treats a fence still being typed as code.
-type CodeRange = { readonly start: number; readonly end: number };
-// Several composer readers parse the same text in one edit; keep the last parse per mode.
-let lastFenceText: string | undefined;
-let lastFenceRanges: ReadonlyArray<CodeRange> = [];
-let lastInlineUnclosedText: string | undefined;
-let lastInlineUnclosedRanges: ReadonlyArray<CodeRange> = [];
-
-function codeRanges(markdown: string, inline = false, unclosed = false): ReadonlyArray<CodeRange> {
-  if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return [];
-  if (inline && unclosed) {
-    if (markdown === lastInlineUnclosedText) return lastInlineUnclosedRanges;
-  } else if (!inline && !unclosed && markdown === lastFenceText) {
-    return lastFenceRanges;
-  }
-  const ranges: Array<CodeRange> = [];
+function codeRanges(markdown: string, inline = false, unclosed = false) {
+  const ranges: Array<{ start: number; end: number }> = [];
+  if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return ranges;
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Nodes) => {
@@ -229,13 +225,6 @@ function codeRanges(markdown: string, inline = false, unclosed = false): Readonl
     }
   };
   visit((markdownParser ??= createMarkdownParser()).parse(markdown));
-  if (inline && unclosed) {
-    lastInlineUnclosedText = markdown;
-    lastInlineUnclosedRanges = ranges;
-  } else if (!inline && !unclosed) {
-    lastFenceText = markdown;
-    lastFenceRanges = ranges;
-  }
   return ranges;
 }
 
@@ -254,13 +243,8 @@ export function collectComposerContextReferences(
   let fences: ReturnType<typeof codeRanges> | undefined;
   let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
-    const parsed = parseComposerContextHref(match[3]!);
-    if (!parsed) continue;
-    // Only image references are written with `!`; before any other kind it is the text's own.
-    const image = match[1] === "!" && parsed.kind === "image";
-    const bang = match[1] === "!" && !image ? 1 : 0;
-    const start = match.index + bang;
-    const end = match.index + match[0].length;
+    const start = match.index;
+    const end = start + match[0].length;
     // A closed fence must open before the link ends and close after it starts.
     // Links are ordered, so a missing closer rules out every later link too.
     if ((firstTicks >= 0 && firstTicks < end) || (firstTildes >= 0 && firstTildes < end)) {
@@ -268,11 +252,13 @@ export function collectComposerContextReferences(
       while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
       if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
     }
+    const parsed = parseComposerContextHref(match[3]!);
+    if (!parsed) continue;
     occurrences.push({
       ...parsed,
       label: sanitizeComposerContextLabel(match[2]!, parsed.kind),
-      image,
-      source: match[0].slice(bang),
+      image: match[1] === "!",
+      source: match[0],
       start,
       end,
     });
@@ -326,34 +312,6 @@ export function replaceComposerContextReferences(
     cursor = occurrence.end;
   }
   return result + text.slice(cursor);
-}
-
-/**
- * Removes the chips for `contextIds`, each with one space beside it so no double space is left.
- * `cursor` is where the first one was; a chip at the end also takes the trailing whitespace.
- */
-export function removeComposerContextReferences(
-  text: string,
-  contextIds: ReadonlySet<string>,
-): { readonly text: string; readonly cursor: number } {
-  const occurrences = collectComposerContextReferences(text).filter((occurrence) =>
-    contextIds.has(occurrence.contextId),
-  );
-  if (occurrences.length === 0) return { text, cursor: text.length };
-  let result = text;
-  let cursor = text.length;
-  for (const occurrence of occurrences.reverse()) {
-    let { start, end } = occurrence;
-    if (result[end] === " ") end += 1;
-    else if (result[start - 1] === " ") start -= 1;
-    result = `${result.slice(0, start)}${result.slice(end)}`;
-    cursor = start;
-  }
-  if (cursor >= result.length) {
-    result = result.trimEnd();
-    cursor = result.length;
-  }
-  return { text: result, cursor };
 }
 
 const CONTEXT_ENVELOPE_TAG = "oni_context";
@@ -641,5 +599,39 @@ export function remapComposerContextAttachments(
         ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
         : record,
     ),
+  };
+}
+
+/** Imports with fresh identities so a pasted record cannot overwrite an existing snapshot. */
+export function reidentifyComposerContext(
+  text: string,
+  records: readonly ComposerContextRecord[],
+  createId: () => string,
+) {
+  const ids = new Map(
+    records.map((record) => [record.contextId, ComposerContextId.make(createId())]),
+  );
+  return {
+    text: replaceComposerContextReferences(text, (ref) =>
+      formatComposerContextReference({
+        ...ref,
+        contextId: ids.get(ref.contextId) ?? ref.contextId,
+      }),
+    ),
+    context: {
+      version: 1 as const,
+      records: records.map((record) => ({
+        ...record,
+        contextId: ids.get(record.contextId)!,
+        ...(record.kind === "preview-annotation" &&
+        "screenshotContextId" in record &&
+        record.screenshotContextId
+          ? {
+              screenshotContextId:
+                ids.get(record.screenshotContextId) ?? record.screenshotContextId,
+            }
+          : {}),
+      })),
+    },
   };
 }

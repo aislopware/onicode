@@ -1,6 +1,4 @@
 import * as Arr from "effect/Array";
-import { resolveProjectScripts } from "@onicode/shared/projectScripts";
-import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
@@ -16,15 +14,13 @@ import {
   ProviderInstanceId,
   ServerSettingsError,
 } from "@onicode/contracts";
-import * as HostProcess from "@onicode/shared/HostProcess";
-import { symlinksSupported } from "@onicode/shared/testing/symlinks";
+import { resolveProjectScripts } from "@onicode/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -33,10 +29,6 @@ import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
-import {
-  orchestrationCommandDuration,
-  orchestrationCommandsTotal,
-} from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -44,13 +36,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import {
-  findProjectInsideWorkspaceTargets,
-  withWorkspaceRemovalReservation,
-} from "../workspace/workspaceLease.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -116,18 +103,13 @@ const layerTestFor = (
     | ProjectFaviconResolver.ProjectFaviconResolver
     | RepositoryIdentityResolver.RepositoryIdentityResolver
   >,
-  settings?: Parameters<typeof ServerSettings.layerTest>[0],
-  settingsLayer: Layer.Layer<
-    ServerSettings.ServerSettingsService,
-    ServerSettingsError
-  > = ServerSettings.layerTest(settings),
 ) =>
   RuntimeLayer.layerProjectService.pipe(
     Layer.provideMerge(ProjectEnrichmentService.layer),
     Layer.provideMerge(layerWorkspacePaths),
     Layer.provideMerge(projectMetadataLayer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
-    Layer.provideMerge(settingsLayer),
+    Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-test-" })),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provideMerge(layerEnrichmentCompletions),
@@ -235,7 +217,6 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   ProjectionStore.layer,
   IdAllocator.layer,
   ThreadCommandExecutor.layer,
-  AgentInstructions.layer,
 ).pipe(
   Layer.provideMerge(LegacyV1ThreadImporter.layer.pipe(Layer.provide(RuntimeLayer.layerEventSink))),
   Layer.provideMerge(ProjectEnrichmentService.layer),
@@ -254,7 +235,7 @@ it.effect("a retry finishes saving project actions after a settings write failur
     const service = yield* ProjectService.make.pipe(
       Effect.provideService(ServerSettings.ServerSettingsService, {
         ...settings,
-        updateProjectSettingsOverride: (projectId, changes) =>
+        updateSettings: (patch) =>
           Effect.suspend(() => {
             if (failWrite) {
               failWrite = false;
@@ -266,7 +247,7 @@ it.effect("a retry finishes saving project actions after a settings write failur
                 }),
               );
             }
-            return settings.updateProjectSettingsOverride(projectId, changes);
+            return settings.updateSettings(patch);
           }),
       }),
     );
@@ -293,9 +274,6 @@ it.effect("a retry finishes saving project actions after a settings write failur
     };
     const error = yield* service.update(input).pipe(Effect.flip);
     assert.equal(error._tag, "ProjectOperationError");
-    if (error._tag === "ProjectOperationError") {
-      assert.equal(error.operation, "write-project-settings");
-    }
     const retried = yield* service.update(input);
     assert.deepEqual(resolveProjectScripts(yield* settings.getSettings, retried), scripts);
   }).pipe(
@@ -523,9 +501,6 @@ it.layer(layerTest)("ProjectService", (it) => {
         tracked,
       );
       assert.deepEqual((yield* update("clear", { trackedFolders: [] })).trackedFolders, []);
-      // A retried accepted command replays its receipt, though a folder it added is gone now.
-      assert.deepEqual((yield* update("track", { trackFolders: tracked })).trackedFolders, []);
-      assert.deepEqual((yield* create("valid", tracked)).trackedFolders, []);
 
       // A moved project lists the repositories of the folder it moved to, without being told.
       const moved = yield* fileSystem.realPath(
@@ -535,87 +510,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.deepEqual((yield* update("move", { workspaceRoot: moved })).trackedFolders, [
         { path: path.join(moved, "web"), name: "web", discovered: true },
       ]);
-      // So does one whose folder is gone now.
-      yield* fileSystem.remove(moved, { recursive: true });
-      assert.equal((yield* update("move", { workspaceRoot: moved })).workspaceRoot, moved);
     }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect.skipIf(!symlinksSupported)(
-    "checks tracked folder containment and duplicates across symlinks",
-    () =>
-      Effect.gen(function* () {
-        const service = yield* ProjectService.ProjectService;
-        const projectId = ProjectId.make("project:tracked-folders-symlink");
-        const fileSystem = yield* FileSystem.FileSystem;
-        const work = yield* fileSystem.realPath(
-          yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-tracked-symlink-" }),
-        );
-        yield* fileSystem.makeDirectory(`${work}/parent/child`, { recursive: true });
-        yield* fileSystem.makeDirectory(`${work}/api`);
-        yield* fileSystem.symlink(`${work}/parent/child`, `${work}/project-link`);
-        yield* fileSystem.symlink(`${work}/api`, `${work}/api-link`);
-        const folder = (folderPath: string) => ({ path: folderPath, name: "Folder" });
-        const expectInvalid = (error: ProjectService.ProjectServiceError, detail: string) => {
-          assert.equal(error._tag, "ProjectInvalidError");
-          assert.include(error.message, detail);
-        };
-        const create = (key: string, trackedFolders: ReadonlyArray<ProjectTrackedFolder>) =>
-          service.create({
-            commandId: CommandId.make(`command:tracked-symlink:create:${key}`),
-            projectId,
-            title: "Symlinked",
-            workspaceRoot: `${work}/project-link`,
-            trackedFolders,
-          });
-
-        for (const [key, trackedFolders, detail] of [
-          ["own-folder", [folder(`${work}/parent/child`)], "always part of it"],
-          ["parent", [folder(`${work}/parent`)], "contains the project's own folder"],
-          ["duplicate", [folder(`${work}/api`), folder(`${work}/api-link`)], "listed twice"],
-        ] as const) {
-          expectInvalid(yield* create(key, trackedFolders).pipe(Effect.flip), detail);
-        }
-
-        yield* create("valid", [folder(`${work}/api-link`)]);
-        expectInvalid(
-          yield* service
-            .update({
-              commandId: CommandId.make("command:tracked-symlink:update"),
-              projectId,
-              trackFolders: [folder(`${work}/api`)],
-            })
-            .pipe(Effect.flip),
-          "listed twice",
-        );
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("records the outcome and duration of a committed project command", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const successes = Metric.value(
-        Metric.withAttributes(orchestrationCommandsTotal, {
-          commandType: "project.create",
-          outcome: "success",
-        }),
-      );
-      const durations = Metric.value(
-        Metric.withAttributes(orchestrationCommandDuration, { commandType: "project.create" }),
-      );
-      const successesBefore = (yield* successes).count;
-      const durationsBefore = (yield* durations).count;
-
-      yield* service.create({
-        commandId: CommandId.make("command:metrics:create"),
-        projectId: ProjectId.make("project:metrics"),
-        title: "Metrics",
-        workspaceRoot: "/work/metrics",
-      });
-
-      assert.strictEqual((yield* successes).count - successesBefore, 1);
-      assert.strictEqual((yield* durations).count - durationsBefore, 1);
-    }),
   );
 
   it.effect("a finished clone opens at its subfolder when the checkout has it", () =>
@@ -651,42 +546,6 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.equal(yield* finish("nested", "apps/web"), path.join(checkout, "apps/web"));
       assert.equal(yield* finish("missing", "apps/gone"), checkout);
       assert.equal(yield* finish("escape", "../"), checkout);
-
-      // A symlink directory pointing outside the checkout must not escape into external roots.
-      const outside = yield* fileSystem.realPath(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-outside-" }),
-      );
-      yield* fileSystem.symlink(outside, path.join(checkout, "apps/outside-link"));
-      assert.equal(yield* finish("symlink-escape", "apps/outside-link"), checkout);
-
-      // A second clone adopting the same projectId must not replay the first finishClone receipt.
-      const reusedId = ProjectId.make("project:clone-reused");
-      const retryCheckout = yield* fileSystem.realPath(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-retry-" }),
-      );
-      yield* service.create({
-        commandId: CommandId.make("command:clone:create:reused"),
-        projectId: reusedId,
-        title: "Reused Clone",
-        workspaceRoot: retryCheckout,
-      });
-      const firstFinish = yield* service.finishClone({
-        projectId: reusedId,
-        workspaceRoot: retryCheckout,
-        subdirectory: "apps/web",
-      });
-      assert.equal(firstFinish.workspaceRoot, retryCheckout);
-      yield* fileSystem.makeDirectory(path.join(retryCheckout, "apps/web"), { recursive: true });
-      const secondFinish = yield* service.finishClone({
-        projectId: reusedId,
-        workspaceRoot: retryCheckout,
-        subdirectory: "apps/web",
-      });
-      assert.equal(secondFinish.workspaceRoot, path.join(retryCheckout, "apps/web"));
-      yield* service.delete({
-        commandId: CommandId.make("command:clone:delete:reused"),
-        projectId: reusedId,
-      });
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -804,6 +663,90 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 
+  it.effect("saves a project's actions where Settings reads them", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const projectId = ProjectId.make("project:actions");
+      const script = {
+        id: "likec4-start",
+        name: "LikeC4 podgląd",
+        command: "npx -y likec4@latest start",
+        icon: "play" as const,
+        runOnWorktreeCreate: false,
+      };
+      yield* service.create({
+        commandId: CommandId.make("command:actions:create"),
+        projectId,
+        title: "Actions",
+        workspaceRoot: "/work/actions",
+        scripts: [script],
+      });
+      assert.deepEqual(
+        (yield* settings.getSettings).projectSettingsOverrides[projectId]?.defaultProjectScripts,
+        [script],
+      );
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [projectId]: { defaultProjectScripts: [script], defaultThreadEnvMode: "worktree" },
+        },
+      });
+      yield* service.update({
+        commandId: CommandId.make("command:actions:update"),
+        projectId,
+        scripts: [],
+      });
+      assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+        defaultProjectScripts: [],
+        defaultThreadEnvMode: "worktree",
+      });
+      // A retried command must not put its old actions back over a later edit.
+      yield* settings.updateSettings({
+        projectSettingsOverrides: { [projectId]: { defaultProjectScripts: [script] } },
+      });
+      yield* service.update({
+        commandId: CommandId.make("command:actions:update"),
+        projectId,
+        scripts: [],
+      });
+      assert.deepEqual(
+        (yield* settings.getSettings).projectSettingsOverrides[projectId]?.defaultProjectScripts,
+        [script],
+      );
+    }),
+  );
+
+  it.effect("saves a project's default model in its Settings overrides", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const projectId = ProjectId.make("project:default-model");
+      const modelSelection = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-5-5",
+        options: [{ id: "effort", value: "medium" }],
+      };
+      yield* settings.updateSettings({
+        projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "worktree" } },
+      });
+      yield* service.create({
+        commandId: CommandId.make("command:default-model:create"),
+        projectId,
+        title: "Default model",
+        workspaceRoot: "/work/default-model",
+      });
+      yield* service.update({
+        commandId: CommandId.make("command:default-model:update"),
+        projectId,
+        defaultModelSelection: modelSelection,
+      });
+      assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+        defaultThreadEnvMode: "worktree",
+        defaultModelSelection: modelSelection,
+      });
+    }),
+  );
+
   it.effect("rejects a workspace another active project holds", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
@@ -832,111 +775,6 @@ it.layer(layerTest)("ProjectService", (it) => {
         Option.getOrThrow(yield* service.getById(other)).workspaceRoot,
         "/work/conflict-mover",
       );
-    }),
-  );
-
-  it.effect("refuses a WSL share path on Windows and allows it elsewhere", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const onWindows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        effect.pipe(Effect.provideService(HostProcess.Platform, "win32"));
-      const projectId = ProjectId.make("project:wsl-share");
-      const refused = yield* onWindows(
-        service.create({
-          commandId: CommandId.make("command:wsl-share"),
-          projectId,
-          title: "WSL",
-          workspaceRoot: "\\\\wsl$\\Ubuntu\\home\\ubuntu\\repo",
-        }),
-      ).pipe(Effect.flip);
-      assert.equal(refused._tag, "ProjectInvalidError");
-      assert.isTrue(Option.isNone(yield* service.getById(projectId)));
-
-      const mover = ProjectId.make("project:wsl-share:mover");
-      yield* onWindows(
-        service.create({
-          commandId: CommandId.make("command:wsl-share:mover"),
-          projectId: mover,
-          title: "Mover",
-          workspaceRoot: "C:\\work\\wsl-share-mover",
-        }),
-      );
-      const move = yield* onWindows(
-        service.update({
-          commandId: CommandId.make("command:wsl-share:move"),
-          projectId: mover,
-          workspaceRoot: "\\\\wsl.localhost\\Ubuntu\\home\\ubuntu\\repo",
-        }),
-      ).pipe(Effect.flip);
-      assert.equal(move._tag, "ProjectInvalidError");
-
-      const linux = yield* service
-        .create({
-          commandId: CommandId.make("command:wsl-share:linux"),
-          projectId: ProjectId.make("project:wsl-share:linux"),
-          title: "Linux",
-          workspaceRoot: "\\\\wsl.localhost\\Ubuntu\\home\\ubuntu\\repo",
-        })
-        .pipe(Effect.provideService(HostProcess.Platform, "linux"));
-      assert.equal(linux.title, "Linux");
-    }),
-  );
-
-  it.effect("replays a workspace conflict after the workspace frees up", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const holderId = ProjectId.make("project:freed:holder");
-      yield* service.create({
-        commandId: CommandId.make("command:freed:holder"),
-        projectId: holderId,
-        title: "Holder",
-        workspaceRoot: "/work/freed",
-      });
-      const claim = {
-        commandId: CommandId.make("command:freed:claim"),
-        projectId: ProjectId.make("project:freed:claim"),
-        title: "Claim",
-        workspaceRoot: "/work/freed",
-      };
-      const first = yield* service.create(claim).pipe(Effect.flip);
-      yield* service.delete({
-        commandId: CommandId.make("command:freed:delete"),
-        projectId: holderId,
-      });
-      const replayed = yield* service.create(claim).pipe(Effect.flip);
-      assert.deepEqual(replayed, first);
-      assert.instanceOf(replayed, ProjectService.ProjectConflictError);
-      assert.isTrue(
-        Option.isNone(yield* service.getById(claim.projectId, { includeDeleted: true })),
-      );
-    }),
-  );
-
-  it.effect("returns the deleted project when a completed delete is retried", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const sql = yield* SqlClient.SqlClient;
-      const projectId = ProjectId.make("project:delete-retry");
-      yield* service.create({
-        commandId: CommandId.make("command:delete-retry:create"),
-        projectId,
-        title: "Delete retry",
-        workspaceRoot: "/work/delete-retry",
-      });
-      // Enrichment landing between the two deletes would change the project the retry reads.
-      yield* waitForProject(
-        service,
-        projectId,
-        (project) => project.faviconPath !== null && project.repositoryIdentity !== null,
-      );
-      const input = { commandId: CommandId.make("command:delete-retry:delete"), projectId };
-      const deleted = yield* service.delete(input);
-      assert.deepEqual(yield* service.delete(input), deleted);
-      const events = yield* sql<{ readonly command_id: string }>`
-        SELECT command_id FROM orchestration_events
-        WHERE stream_id = ${projectId} AND event_type = 'project.deleted'
-      `;
-      assert.deepEqual(events, [{ command_id: input.commandId }]);
     }),
   );
 
@@ -1001,146 +839,6 @@ it.layer(layerTest)("ProjectService", (it) => {
   );
 });
 
-it.effect("project defaults reach new threads once legacy project settings are folded", () =>
-  Effect.gen(function* () {
-    const service = yield* ProjectService.ProjectService;
-    const settingsService = yield* ServerSettings.ServerSettingsService;
-    const projectId = ProjectId.make("project:folded-defaults");
-    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" };
-    const scripts = [
-      { id: "test", name: "Test", command: "vp test", icon: "test", runOnWorktreeCreate: false },
-    ] as const;
-    const resolve = Effect.fn("ProjectServiceTest.resolveDefaults")(function* () {
-      const settings = yield* settingsService.getSettings;
-      const project = Option.getOrThrow(yield* service.getById(projectId));
-      return {
-        ...resolveProjectSettings(settings, projectId, project),
-        scripts: resolveProjectScripts(settings, project),
-      };
-    });
-
-    yield* service.create({
-      commandId: CommandId.make("command:folded:create"),
-      projectId,
-      title: "Folded",
-      workspaceRoot: "/work/folded",
-      defaultModelSelection: modelSelection,
-    });
-    yield* service.update({
-      commandId: CommandId.make("command:folded:update"),
-      projectId,
-      defaultThreadEnvMode: "worktree",
-      scripts,
-      autoPull: true,
-    });
-    const saved = yield* resolve();
-    assert.deepEqual(saved.settings.defaultModelSelection, modelSelection);
-    assert.equal(saved.settings.defaultThreadEnvMode, "worktree");
-    assert.isTrue(saved.settings.defaultAutoPull);
-    assert.deepEqual(saved.scripts, scripts);
-
-    yield* service.update({
-      commandId: CommandId.make("command:folded:clear"),
-      projectId,
-      defaultModelSelection: null,
-      defaultThreadEnvMode: null,
-      scripts: [],
-    });
-    // A retried earlier command replays its receipt without restoring its values.
-    yield* service.update({
-      commandId: CommandId.make("command:folded:update"),
-      projectId,
-      defaultThreadEnvMode: "worktree",
-      scripts,
-      autoPull: true,
-    });
-    const cleared = yield* resolve();
-    assert.equal(cleared.sources.defaultModelSelection, "environment");
-    assert.equal(cleared.sources.defaultThreadEnvMode, "environment");
-    assert.notProperty(cleared.overrides, "defaultProjectScripts");
-    assert.isTrue(cleared.settings.defaultAutoPull);
-
-    // Echoing the environment's scripts it read keeps an inheriting project inheriting.
-    const environmentScripts = [
-      { id: "setup", name: "Setup", command: "vp i", icon: "play", runOnWorktreeCreate: true },
-    ] as const;
-    yield* settingsService.updateSettings({ defaultProjectScripts: environmentScripts });
-    yield* service.update({
-      commandId: CommandId.make("command:folded:echo-environment"),
-      projectId,
-      scripts: environmentScripts,
-    });
-    assert.notProperty((yield* resolve()).overrides, "defaultProjectScripts");
-
-    // Echoing the empty scripts it read keeps a project's explicit "no scripts".
-    yield* settingsService.updateSettings({
-      projectSettingsOverrides: {
-        [projectId]: { ...cleared.overrides, defaultProjectScripts: [] },
-      },
-    });
-    yield* service.update({
-      commandId: CommandId.make("command:folded:echo"),
-      projectId,
-      title: "Folded again",
-      scripts: [],
-    });
-    assert.deepEqual((yield* resolve()).overrides.defaultProjectScripts, []);
-  }).pipe(Effect.provide(layerTestFor(layerMetadata, { projectSettingsFolded: true }))),
-);
-
-it.effect("a refused settings write commits nothing, and its retry writes the settings", () =>
-  Effect.gen(function* () {
-    const refuse = yield* Ref.make(true);
-    const layerRefusingSettings = Layer.effect(
-      ServerSettings.ServerSettingsService,
-      Effect.gen(function* () {
-        const settings = yield* ServerSettings.ServerSettingsService;
-        return {
-          ...settings,
-          updateProjectSettingsOverride: (projectId, changes) =>
-            Effect.flatMap(Ref.get(refuse), (refused) =>
-              refused
-                ? Effect.fail(
-                    new ServerSettingsError({
-                      settingsPath: "settings.json",
-                      operation: "write-managed-setting",
-                    }),
-                  )
-                : settings.updateProjectSettingsOverride(projectId, changes),
-            ),
-        } satisfies ServerSettings.ServerSettingsService["Service"];
-      }),
-    ).pipe(Layer.provide(ServerSettings.layerTest({ projectSettingsFolded: true })));
-
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const settingsService = yield* ServerSettings.ServerSettingsService;
-      const projectId = ProjectId.make("project:refused-settings");
-      yield* Ref.set(refuse, false);
-      yield* service.create({
-        commandId: CommandId.make("command:refused:create"),
-        projectId,
-        title: "Before",
-        workspaceRoot: "/work/refused",
-      });
-      yield* Ref.set(refuse, true);
-      const update = {
-        commandId: CommandId.make("command:refused:update"),
-        projectId,
-        title: "After",
-        defaultThreadEnvMode: "worktree" as const,
-      };
-      yield* service.update(update).pipe(Effect.flip);
-      assert.equal(Option.getOrThrow(yield* service.getById(projectId)).title, "Before");
-
-      yield* Ref.set(refuse, false);
-      assert.equal((yield* service.update(update)).title, "After");
-      const settings = yield* settingsService.getSettings;
-      assert.equal(settings.projectSettingsOverrides[projectId]?.defaultThreadEnvMode, "worktree");
-    }).pipe(Effect.provide(layerTestFor(layerMetadata, undefined, layerRefusingSettings)));
-  }),
-);
-
 it.effect("keeps project snapshots available when optional metadata enrichment fails", () =>
   Effect.gen(function* () {
     const layerFailingMetadata = Layer.merge(
@@ -1178,146 +876,6 @@ it.effect("keeps project snapshots available when optional metadata enrichment f
       assert.isNull(snapshot.projects[0]?.faviconPath ?? null);
     }).pipe(Effect.provide(layerTestFor(layerFailingMetadata)));
   }),
-);
-
-it.effect("a retried create refreshes metadata its first attempt stopped before", () =>
-  Effect.gen(function* () {
-    const metadataVersion = yield* Ref.make(1);
-    const layerVersionedMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
-        resolve: (workspaceRoot) =>
-          Ref.get(metadataVersion).pipe(
-            Effect.map((version) => ({
-              canonicalKey: `example.test/v${version}${workspaceRoot}`,
-              locator: {
-                source: "git-remote" as const,
-                remoteName: "origin",
-                remoteUrl: `https://example.test/v${version}${workspaceRoot}.git`,
-              },
-              rootPath: workspaceRoot,
-            })),
-          ),
-      }),
-      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
-        invalidate: () => Effect.void,
-        resolvePath: () => Effect.succeed(null),
-      }),
-    );
-    // The first refresh stops, as a crash between the commit and it would.
-    let invalidations = 0;
-    const layerStoppingEnrichment = Layer.effect(
-      ProjectEnrichmentService.ProjectEnrichmentService,
-      Effect.map(Effect.service(ProjectEnrichmentService.ProjectEnrichmentService), (real) =>
-        ProjectEnrichmentService.ProjectEnrichmentService.of({
-          ...real,
-          invalidate: (workspaceRoots) =>
-            invalidations++ === 0 ? Effect.die("stopped") : real.invalidate(workspaceRoots),
-        }),
-      ),
-    ).pipe(Layer.provide(ProjectEnrichmentService.layer));
-    const layer = RuntimeLayer.layerProjectService.pipe(
-      Layer.provideMerge(layerStoppingEnrichment),
-      Layer.provideMerge(layerWorkspacePaths),
-      Layer.provideMerge(layerVersionedMetadata),
-      Layer.provideMerge(SqlitePersistence.layerMemory),
-      Layer.provideMerge(ServerSettings.layerTest()),
-      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-test-" })),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      Layer.provideMerge(layerEnrichmentCompletions),
-    );
-
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
-      const workspaceRoot = "/work/replayed";
-      const input = {
-        commandId: CommandId.make("command:replayed-enrichment:create"),
-        projectId: ProjectId.make("project:replayed-enrichment"),
-        title: "Replayed",
-        workspaceRoot,
-      };
-      // Read before the project was added, then changed on disk.
-      yield* enrichment.readRepositoryIdentity(workspaceRoot);
-      yield* Ref.set(metadataVersion, 2);
-      assert.isTrue(Exit.isFailure(yield* service.create(input).pipe(Effect.exit)));
-
-      yield* service.create(input);
-
-      assert.equal(
-        (yield* enrichment.readRepositoryIdentity(workspaceRoot))?.canonicalKey,
-        `example.test/v2${workspaceRoot}`,
-      );
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("refuses a folder whose path ends in a space instead of using its neighbour", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-space-" });
-    // Other path fields trim on the wire, so a project here would run in `foo`.
-    yield* fileSystem.makeDirectory(`${fixture}/foo`);
-    yield* fileSystem.makeDirectory(`${fixture}/foo `);
-
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      for (const workspaceRoot of [`${fixture}/foo `, `${fixture}/foo /`, `${fixture}/new /.`]) {
-        const rejected = yield* service
-          .create({
-            commandId: CommandId.make(`command:space:create:${workspaceRoot}`),
-            projectId: ProjectId.make("project:space"),
-            title: "foo",
-            workspaceRoot,
-            createWorkspaceRootIfMissing: true,
-          })
-          .pipe(Effect.flip);
-        assert.equal(rejected._tag, "ProjectInvalidError", workspaceRoot);
-      }
-      assert.isFalse(yield* fileSystem.exists(`${fixture}/new `));
-      assert.isTrue(Option.isNone(yield* service.getByWorkspaceRoot(`${fixture}/foo`)));
-
-      const projectId = ProjectId.make("project:space:move");
-      yield* service.create({
-        commandId: CommandId.make("command:space:base"),
-        projectId,
-        title: "foo",
-        workspaceRoot: `${fixture}/foo`,
-      });
-      assert.isTrue(Option.isNone(yield* service.getByWorkspaceRoot(`${fixture}/foo `)));
-      for (const target of [`${fixture}/foo /`, `${fixture}/missing /`, `${fixture}/missing /.`]) {
-        const moved = yield* service
-          .update({
-            commandId: CommandId.make(`command:space:move:${target}`),
-            projectId,
-            workspaceRoot: target,
-          })
-          .pipe(Effect.flip);
-        assert.equal(moved._tag, "ProjectInvalidError", target);
-      }
-
-      const trailingSpaceHome = `${fixture}/home `;
-      const homeRejected = yield* service
-        .create({
-          commandId: CommandId.make("command:space:create:home"),
-          projectId: ProjectId.make("project:space:home"),
-          title: "home",
-          workspaceRoot: "~/",
-          createWorkspaceRootIfMissing: true,
-        })
-        .pipe(Effect.provideService(HostProcess.HomeDirectory, trailingSpaceHome), Effect.flip);
-      assert.equal(homeRejected._tag, "ProjectInvalidError");
-      assert.isFalse(yield* fileSystem.exists(trailingSpaceHome));
-
-      const homeUpdateRejected = yield* service
-        .update({
-          commandId: CommandId.make("command:space:update:home"),
-          projectId,
-          workspaceRoot: "~/",
-        })
-        .pipe(Effect.provideService(HostProcess.HomeDirectory, trailingSpaceHome), Effect.flip);
-      assert.equal(homeUpdateRejected._tag, "ProjectInvalidError");
-    }).pipe(Effect.provide(layerTest));
-  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("serializes two projects claiming the same workspace root", () =>
@@ -1426,7 +984,7 @@ it.effect(
       const service = yield* ProjectService.make.pipe(
         Effect.provideService(ServerSettings.ServerSettingsService, {
           ...settings,
-          updateProjectSettingsOverride: (projectId, changes) =>
+          updateSettings: (patch) =>
             Effect.gen(function* () {
               if (serviceRef !== null) {
                 observedDuringBeforeCommit.push(yield* serviceRef.topologyRevision);
@@ -1439,7 +997,7 @@ it.effect(
                   cause: new Error("Temporary settings write failure"),
                 });
               }
-              return yield* settings.updateProjectSettingsOverride(projectId, changes);
+              return yield* settings.updateSettings(patch);
             }),
         }),
         Effect.provideService(EventSink.EventSinkV2, {
@@ -1530,347 +1088,4 @@ it.effect(
       });
       assert.equal(yield* service.topologyRevision, 3);
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
-);
-
-it.effect(
-  "create and workspaceRoot update coordinate with worktree removal across descendant subdirectories",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "onicode-project-race-" });
-      const worktreeRoot = path.join(tmp, "wt-remove");
-      const subForCreate = path.join(worktreeRoot, "packages", "create-sub");
-      const worktreeRootForUpdate = path.join(tmp, "wt-update");
-      const subForUpdate = path.join(worktreeRootForUpdate, "packages", "update-sub");
-      const initialDir = path.join(tmp, "initial-project");
-      yield* fileSystem.makeDirectory(subForCreate, { recursive: true });
-      yield* fileSystem.makeDirectory(subForUpdate, { recursive: true });
-      yield* fileSystem.makeDirectory(initialDir, { recursive: true });
-
-      const realWorkspacePaths = yield* WorkspacePaths.WorkspacePaths.pipe(
-        Effect.provide(WorkspacePaths.layer),
-      );
-      const fsRoot = path.parse(tmp).root;
-      let onRootLstat: (() => void) | null = null;
-      const observedFs: FileSystem.FileSystem = {
-        ...fileSystem,
-        lstat: (target) =>
-          fileSystem.lstat(target).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                if (target === fsRoot && onRootLstat !== null) {
-                  const notify = onRootLstat;
-                  onRootLstat = null;
-                  notify();
-                }
-              }),
-            ),
-          ),
-      };
-      let normalizeCount = 0;
-      const service = yield* ProjectService.make.pipe(
-        Effect.provideService(FileSystem.FileSystem, observedFs),
-        Effect.provideService(WorkspacePaths.WorkspacePaths, {
-          ...realWorkspacePaths,
-          normalizeWorkspaceRoot: (root, opts) =>
-            Effect.sync(() => {
-              normalizeCount += 1;
-            }).pipe(Effect.andThen(realWorkspacePaths.normalizeWorkspaceRoot(root, opts))),
-        }),
-      );
-      const projectStore = yield* ProjectStore.ProjectStoreV2;
-
-      // 1) Removal holds the worktree root: concurrent create on a subdirectory blocks at the
-      // boundary before normalizeWorkspaceRoot, then fails once removal deletes the worktree.
-      const removalHeld = yield* Deferred.make<void>();
-      const finishRemoval = yield* Deferred.make<void>();
-      const removalFiber = yield* withWorkspaceRemovalReservation(
-        fileSystem,
-        path,
-        [{ path: worktreeRoot, followLeafSymlink: true }],
-        Effect.gen(function* () {
-          yield* Deferred.succeed(removalHeld, undefined);
-          yield* Deferred.await(finishRemoval);
-          yield* fileSystem.remove(worktreeRoot, { recursive: true });
-        }),
-      ).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(removalHeld);
-
-      const createReachedBoundary = yield* Deferred.make<void>();
-      onRootLstat = () => {
-        Deferred.doneUnsafe(createReachedBoundary, Effect.void);
-      };
-      const createFiber = yield* service
-        .create({
-          commandId: CommandId.make("command:race:create-during-removal"),
-          projectId: ProjectId.make("project:race-create"),
-          title: "Race create",
-          workspaceRoot: subForCreate,
-        })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(createReachedBoundary);
-      yield* Effect.yieldNow;
-      assert.equal(normalizeCount, 0);
-
-      yield* Deferred.succeed(finishRemoval, undefined);
-      yield* Fiber.join(removalFiber);
-      const createErr = yield* Fiber.join(createFiber).pipe(Effect.flip);
-      assert.equal(normalizeCount, 1);
-      assert.equal(createErr._tag, "ProjectOperationError");
-      if (createErr._tag === "ProjectOperationError") {
-        assert.equal(createErr.operation, "normalize-workspace");
-        assert.instanceOf(createErr.cause, WorkspacePaths.WorkspaceRootNotExistsError);
-      }
-      assert.isTrue(Option.isNone(yield* service.getById(ProjectId.make("project:race-create"))));
-
-      // 2) Same guarantee for ProjectService.update relocating workspaceRoot into a worktree subdir.
-      const existingId = ProjectId.make("project:race-update");
-      yield* service.create({
-        commandId: CommandId.make("command:race:seed"),
-        projectId: existingId,
-        title: "Existing",
-        workspaceRoot: initialDir,
-      });
-
-      const updateRemovalHeld = yield* Deferred.make<void>();
-      const finishUpdateRemoval = yield* Deferred.make<void>();
-      const updateRemovalFiber = yield* withWorkspaceRemovalReservation(
-        fileSystem,
-        path,
-        [{ path: worktreeRootForUpdate, followLeafSymlink: true }],
-        Effect.gen(function* () {
-          yield* Deferred.succeed(updateRemovalHeld, undefined);
-          yield* Deferred.await(finishUpdateRemoval);
-          yield* fileSystem.remove(worktreeRootForUpdate, { recursive: true });
-        }),
-      ).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(updateRemovalHeld);
-
-      const normalizeBeforeUpdate = normalizeCount;
-      const updateReachedBoundary = yield* Deferred.make<void>();
-      onRootLstat = () => {
-        Deferred.doneUnsafe(updateReachedBoundary, Effect.void);
-      };
-      const updateFiber = yield* service
-        .update({
-          commandId: CommandId.make("command:race:relocate-during-removal"),
-          projectId: existingId,
-          workspaceRoot: subForUpdate,
-        })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(updateReachedBoundary);
-      yield* Effect.yieldNow;
-      assert.equal(normalizeCount, normalizeBeforeUpdate);
-
-      yield* Deferred.succeed(finishUpdateRemoval, undefined);
-      yield* Fiber.join(updateRemovalFiber);
-      const updateErr = yield* Fiber.join(updateFiber).pipe(Effect.flip);
-      assert.equal(normalizeCount, normalizeBeforeUpdate + 1);
-      assert.equal(updateErr._tag, "ProjectOperationError");
-      if (updateErr._tag === "ProjectOperationError") {
-        assert.equal(updateErr.operation, "normalize-workspace");
-        assert.instanceOf(updateErr.cause, WorkspacePaths.WorkspaceRootNotExistsError);
-      }
-      assert.equal(Option.getOrThrow(yield* service.getById(existingId)).workspaceRoot, initialDir);
-
-      // 3) Reverse direction: a worktree removal arriving while ProjectService.create is in flight
-      // blocks at the boundary until create commits, then observes the newly registered project.
-      const reverseRoot = path.join(tmp, "wt-reverse");
-      const reverseSub = path.join(reverseRoot, "nested");
-      yield* fileSystem.makeDirectory(reverseSub, { recursive: true });
-      const createEntered = yield* Deferred.make<void>();
-      const releaseCreate = yield* Deferred.make<void>();
-      const gatedService = yield* ProjectService.make.pipe(
-        Effect.provideService(WorkspacePaths.WorkspacePaths, {
-          ...realWorkspacePaths,
-          normalizeWorkspaceRoot: (root, opts) =>
-            realWorkspacePaths
-              .normalizeWorkspaceRoot(root, opts)
-              .pipe(
-                Effect.tap(() =>
-                  Deferred.succeed(createEntered, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseCreate)),
-                  ),
-                ),
-              ),
-        }),
-      );
-      const gatedCreateFiber = yield* gatedService
-        .create({
-          commandId: CommandId.make("command:race:create-before-removal"),
-          projectId: ProjectId.make("project:race-reverse"),
-          title: "Reverse race",
-          workspaceRoot: reverseSub,
-        })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(createEntered);
-
-      const removalReachedBoundary = yield* Deferred.make<void>();
-      onRootLstat = () => {
-        Deferred.doneUnsafe(removalReachedBoundary, Effect.void);
-      };
-      let removalBodyEntered = false;
-      const checkFiber = yield* withWorkspaceRemovalReservation(
-        observedFs,
-        path,
-        [{ path: reverseRoot, followLeafSymlink: true }],
-        Effect.gen(function* () {
-          removalBodyEntered = true;
-          const shells = yield* projectStore.listShells();
-          return yield* findProjectInsideWorkspaceTargets(
-            fileSystem,
-            path,
-            [{ path: reverseRoot, followLeafSymlink: true }],
-            shells,
-          );
-        }),
-      ).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(removalReachedBoundary);
-      yield* Effect.yieldNow;
-      assert.isFalse(removalBodyEntered);
-
-      yield* Deferred.succeed(releaseCreate, undefined);
-      yield* Fiber.join(gatedCreateFiber);
-      const matched = yield* Fiber.join(checkFiber);
-      assert.isTrue(removalBodyEntered);
-      assert.isNotNull(matched);
-      assert.equal(matched?.id, ProjectId.make("project:race-reverse"));
-    }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
-);
-
-it.effect("opens no syncFolders span when hydrate is not due and resumes once due", () =>
-  Effect.gen(function* () {
-    const syncEnded = yield* Queue.unbounded<void>();
-    let startedSyncSpans = 0;
-    const tracer = Tracer.make({
-      span: (options) => {
-        if (options.name === "ProjectService.syncFolders") {
-          startedSyncSpans += 1;
-        }
-        const span = new Tracer.NativeSpan(options);
-        const end = span.end.bind(span);
-        span.end = (endTime, exit) => {
-          end(endTime, exit);
-          if (span.name === "ProjectService.syncFolders") {
-            Queue.offerUnsafe(syncEnded, undefined);
-          }
-        };
-        return span;
-      },
-    });
-
-    const fileSystem = yield* FileSystem.FileSystem;
-    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "project-sync-folders-due-",
-    });
-    const service = yield* ProjectService.make.pipe(Effect.withTracer(tracer));
-    const projectId = ProjectId.make("project:sync-folders-due");
-
-    yield* service
-      .create({
-        commandId: CommandId.make("command:sync-folders-due:create"),
-        projectId,
-        title: "Due check",
-        workspaceRoot,
-      })
-      .pipe(Effect.withTracer(tracer));
-    yield* Queue.take(syncEnded);
-    assert.equal(startedSyncSpans, 1);
-
-    // Not-due reads through getById, snapshot, and listPage must not fork or open syncFolders spans.
-    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
-    yield* service.snapshot.pipe(Effect.withTracer(tracer));
-    yield* service.listPage({ cursor: 0, limit: 10 }).pipe(Effect.withTracer(tracer));
-    yield* TestClock.adjust("29 seconds");
-    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
-    yield* Effect.yieldNow;
-    assert.equal(startedSyncSpans, 1);
-
-    // Once the 30s interval elapses, hydrate runs syncFolders again.
-    yield* TestClock.adjust("1 second");
-    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
-    yield* Queue.take(syncEnded);
-    assert.equal(startedSyncSpans, 2);
-
-    // getShell never hydrates or schedules folder syncs, even after the interval elapses again.
-    yield* TestClock.adjust("30 seconds");
-    assert.isTrue(
-      Option.isSome(yield* service.getShell(projectId).pipe(Effect.withTracer(tracer))),
-    );
-    yield* Effect.yieldNow;
-    assert.equal(startedSyncSpans, 2);
-  }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
-);
-
-it.effect("clears scanningRoots via fiber observer even if a folder sync fiber dies", () =>
-  Effect.gen(function* () {
-    const syncEnded = yield* Queue.unbounded<void>();
-    let startedSyncSpans = 0;
-    const tracer = Tracer.make({
-      span: (options) => {
-        if (options.name === "ProjectService.syncFolders") {
-          startedSyncSpans += 1;
-        }
-        const span = new Tracer.NativeSpan(options);
-        const end = span.end.bind(span);
-        span.end = (endTime, exit) => {
-          end(endTime, exit);
-          if (span.name === "ProjectService.syncFolders") {
-            Queue.offerUnsafe(syncEnded, undefined);
-          }
-        };
-        return span;
-      },
-    });
-
-    const fileSystem = yield* FileSystem.FileSystem;
-    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "project-sync-folders-defect-",
-    });
-    const realRoot = yield* fileSystem.realPath(workspaceRoot);
-    let failNextRead = false;
-    const flakyFs: FileSystem.FileSystem = {
-      ...fileSystem,
-      readDirectoryEntries: (target) =>
-        Effect.suspend(() => {
-          if (failNextRead && (target === workspaceRoot || target === realRoot)) {
-            failNextRead = false;
-            return Effect.die(new Error("simulated readDirectoryEntries defect"));
-          }
-          return fileSystem.readDirectoryEntries(target);
-        }),
-    };
-    const service = yield* ProjectService.make.pipe(
-      Effect.provideService(FileSystem.FileSystem, flakyFs),
-      Effect.withTracer(tracer),
-    );
-    const projectId = ProjectId.make("project:sync-folders-defect");
-
-    yield* service
-      .create({
-        commandId: CommandId.make("command:sync-folders-defect:create"),
-        projectId,
-        title: "Defect cleanup",
-        workspaceRoot,
-      })
-      .pipe(Effect.withTracer(tracer));
-    yield* Queue.take(syncEnded);
-    assert.equal(startedSyncSpans, 1);
-
-    // Trigger a folder sync whose fiber dies with a defect.
-    failNextRead = true;
-    yield* TestClock.adjust("30 seconds");
-    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
-    yield* Queue.take(syncEnded);
-    yield* Effect.yieldNow;
-    assert.equal(startedSyncSpans, 2);
-    assert.isFalse(failNextRead);
-
-    // Once the interval elapses again, scanningRoots must have been cleared so the next sync runs.
-    yield* TestClock.adjust("30 seconds");
-    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
-    yield* Queue.take(syncEnded);
-    assert.equal(startedSyncSpans, 3);
-  }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
 );

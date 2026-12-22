@@ -18,8 +18,8 @@ import {
   BOOT_SERVICE_PLIST_FILE,
   BOOT_SERVICE_UNIT_FILE,
   bootServiceBaseDirOf,
-} from "./service/bootService.ts";
-import { ServiceLauncherHostProcess } from "./service/serviceLauncherClient.ts";
+} from "./cloud/bootService.ts";
+import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_RESTART_PENDING_FILE,
@@ -27,7 +27,7 @@ import {
   compareExactServiceVersions,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
-} from "./service/serviceProtocol.ts";
+} from "./cloud/serviceProtocol.ts";
 import {
   legacyOwnerStartedBeforeRecord,
   legacyOwnerStartTimeCommand,
@@ -49,7 +49,7 @@ export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyR
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `An Onicode server already owns ${this.stateDir}. Stop that server, or use a separate Onicode home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
+    return `A Onicode server already owns ${this.stateDir}. Stop that server, or use a separate Onicode home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
   }
 }
 
@@ -60,7 +60,7 @@ export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceEr
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `An Onicode background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, try \`onicode update\` and let it restart (or run \`onicode service restart\` if the update is already installed). If the older launcher cannot update, run \`onicode service uninstall\`, then reinstall with \`onicode service install\` from a current CLI. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and use \`npx onicode@latest\` if \`onicode\` is not installed or is outdated. Then retry. No server was stopped.`;
+    return `A Onicode background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, try \`onicode update\` and let it restart (or run \`onicode service restart\` if the update is already installed). If the older launcher cannot update, run \`onicode service uninstall\`, then reinstall with \`onicode service install\` from a current CLI. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and use \`npx onicode@latest\` if \`onicode\` is not installed or is outdated. Then retry. No server was stopped.`;
   }
 }
 
@@ -90,7 +90,7 @@ const isSqliteBusy = (cause: unknown) =>
     ("code" in cause && cause.code === "SQLITE_BUSY"));
 
 // Pre-lock servers publish only runtime state; require start-time proof of PID reuse before treating it as stale.
-export const legacyOwnerIsLive = Effect.fn("legacyOwnerIsLive")(function* (
+const legacyOwnerIsLive = Effect.fn("legacyOwnerIsLive")(function* (
   state: PersistedServerRuntimeState,
 ) {
   if (!isProcessAlive(state.pid)) return false;
@@ -255,14 +255,22 @@ const openOwnershipLock = (stateDir: string) =>
         : new ServerOwnershipError({ stateDir, cause }),
   });
 
-/** No lock file means no lock-aware server ever ran here; a probe must not create one. */
-export const ownershipLockExists = (statePath: string) =>
-  Effect.sync(
-    () =>
-      NodeFS.statSync(ownershipLockPath(NodePath.dirname(statePath)), {
-        throwIfNoEntry: false,
-      }) !== undefined,
-  );
+/** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
+export const isServerOwnershipHeld = (statePath: string): boolean => {
+  let db: NodeSqlite.DatabaseSync | undefined;
+  try {
+    db = new NodeSqlite.DatabaseSync(ownershipLockPath(NodePath.dirname(statePath)), {
+      readOnly: true,
+      timeout: 0,
+    });
+    db.prepare("SELECT 1 FROM sqlite_schema").get();
+    return false;
+  } catch (cause) {
+    return isSqliteBusy(cause);
+  } finally {
+    db?.close();
+  }
+};
 
 /** Hold only the ownership lock until the scope closes, without claiming the runtime state. */
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
@@ -276,7 +284,6 @@ export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(func
 /** Hold an exclusive lock on the state directory until the scope closes. */
 export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (
   statePath: string,
-  options?: { readonly clearCrashedRecord?: boolean },
 ) {
   const stateDir = NodePath.dirname(statePath);
   const random = yield* SecureRandom.SecureRandom;
@@ -302,15 +309,6 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   const previous = yield* readPersistedServerRuntimeState(statePath).pipe(
     Effect.orElseSucceed(() => Option.none<PersistedServerRuntimeState>()),
   );
-  // A lock-aware owner's record outlived it. Until a starting server publishes, the CLI reads
-  // the record while the lock is busy, and its pid may belong to another process by now.
-  if (
-    options?.clearCrashedRecord &&
-    Option.isSome(previous) &&
-    previous.value.ownerId !== undefined
-  ) {
-    yield* clearPersistedServerRuntimeState(statePath).pipe(Effect.ignore({ log: true }));
-  }
   if (
     Option.isSome(previous) &&
     previous.value.ownerId === undefined &&
@@ -320,6 +318,7 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   }
   // Recheck under the lock. A launcher can mark an update pending while we wait for its child.
   yield* checkBootService(service);
+
   yield* Effect.gen(function* () {
     let lost = lock.replacedDuringAcquire;
     let statWarningLogged = false;

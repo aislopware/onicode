@@ -223,7 +223,7 @@ const assertPermission = Effect.fn("CommandsStory.assertPermission")(function* (
     .pipe(Effect.flip);
   expect(error._tag).toBe("EnvironmentAuthorizationError");
   if (options?.requiredPermission !== undefined) {
-    expect(error.requiredScope).toBe(options.requiredPermission);
+    expect(error.requiredPermission).toBe(options.requiredPermission);
   }
   if (options?.requiredScope !== undefined) expect(error.requiredScope).toBe(options.requiredScope);
 });
@@ -452,7 +452,7 @@ export const Commands = {
           if (exit._tag === "Failure") {
             expect(Cause.squash(exit.cause)).toMatchObject({
               _tag: "EnvironmentAuthorizationError",
-              requiredScope: options.denied,
+              requiredPermission: options.denied,
             });
           }
           expect(payloads).toHaveLength(0);

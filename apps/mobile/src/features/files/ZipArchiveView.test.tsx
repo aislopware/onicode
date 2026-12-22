@@ -9,7 +9,7 @@ import type { ZipTreeRow } from "./zipTree";
 const files = vi.hoisted(() => new Map<string, Uint8Array>());
 const navigation = vi.hoisted(() => ({ remove: null as (() => void) | null }));
 const server = vi.hoisted(() => ({
-  capabilities: {} as ServerConfig["environment"]["capabilities"],
+  capabilities: { repositoryIdentity: false } as ServerConfig["environment"]["capabilities"],
   refresh: vi.fn(async () => "file:///first.zip"),
 }));
 
@@ -95,17 +95,6 @@ vi.mock("expo-file-system", () => ({
   },
 }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
-// Brackets show which text went through the render-time resolver.
-vi.mock("gt-react-native", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react-native")>();
-  return {
-    ...gt,
-    useMessages: () =>
-      ((message, options) => `[${gt.mSource(message, options)}]`) as ReturnType<
-        typeof gt.useMessages
-      >,
-  };
-});
 vi.mock("expo-crypto", () => ({ randomUUID: vi.fn() }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ canGoBack: () => false }),
@@ -174,7 +163,7 @@ function setup() {
   vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate", "setTimeout", "clearTimeout"] });
   files.clear();
   navigation.remove = null;
-  server.capabilities = {};
+  server.capabilities = { repositoryIdentity: false };
   server.refresh.mockClear();
   appAtomRegistry.set(composerDraftsAtom, {});
   files.set(
@@ -205,7 +194,6 @@ function setup() {
     environmentId: null,
     draftKey: null,
     maxAttachmentBytes: undefined,
-    saving: false,
     onSave: () => {},
     onRemove: null,
   };
@@ -226,6 +214,8 @@ function setup() {
 it("opens an oversized ZIP chat attachment after the user confirms", async () => {
   const screen = setup();
   server.capabilities = {
+    repositoryIdentity: false,
+    attachmentUploads: true,
     fileAttachments: { maxUploadBytes: 1024 },
   };
   const { fetch } = await import("expo/fetch");
@@ -273,46 +263,4 @@ it("opens an oversized ZIP chat attachment after the user confirms", async () =>
     (button) => button.textContent === "Add to chat",
   );
   expect(add?.disabled).toBe(false);
-});
-
-it("words a damaged archive's reason where it renders", async () => {
-  const screen = setup();
-  files.set("file:///first.zip", new TextEncoder().encode("not a zip archive"));
-  await screen.render();
-  await screen.settle(() =>
-    expect(screen.container.textContent).toContain(
-      "[[This is not a readable ZIP archive.] Save the ZIP to open it in another app.]",
-    ),
-  );
-});
-
-it("keeps a remote archive open when its signed URL is minted again", async () => {
-  const screen = setup();
-  const archive = files.get("file:///first.zip")!;
-  const { fetch } = await import("expo/fetch");
-  const fetchArchive = vi.mocked(fetch, { partial: true }).mockClear();
-  fetchArchive.mockImplementation(async () => ({
-    ok: true,
-    headers: new Headers(),
-    body: new Response(Uint8Array.from(archive)).body,
-  }));
-  // Refreshing mints a new signed URL, which the parent then passes back down.
-  const remote = {
-    ...screen.props,
-    isLocal: false,
-    uri: "https://host.test/a.zip?sig=1",
-    refresh: async () => "https://host.test/a.zip?sig=2",
-  };
-  await screen.render(remote);
-  await screen.settle(() =>
-    expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
-  );
-
-  await screen.render({ ...remote, uri: "https://host.test/a.zip?sig=2" });
-  await screen.settle(() =>
-    expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
-  );
-  expect(fetchArchive).toHaveBeenCalledTimes(1);
-  // A cached URL can name a rebuilt ZIP the HTTP cache still holds.
-  expect(fetchArchive).toHaveBeenCalledWith("https://host.test/a.zip?sig=2", expect.anything());
 });

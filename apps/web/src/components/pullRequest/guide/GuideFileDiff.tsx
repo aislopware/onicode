@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import {
   cloneFileDiffMetadata,
   type DiffLineAnnotation,
@@ -6,13 +7,11 @@ import {
   type SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
-import { useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
-import { resolveDiffReviewAnchor } from "~/reviewCommentContext";
 
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import {
@@ -22,8 +21,12 @@ import {
   toViewerSide,
 } from "../PullRequestReviewAnnotation";
 import type { PendingReviewComment } from "../pullRequestReviewStore";
-import { GuideCommentDraft, type ExcerptCommenting } from "./GuideExcerpt";
-import { commentDraftFor, type CommentDraft } from "./GuideExcerpt.logic";
+import {
+  commentDraftFor,
+  GuideCommentDraft,
+  type CommentDraft,
+  type ExcerptCommenting,
+} from "./GuideExcerpt";
 
 interface FileAnnotation {
   readonly pending: ReadonlyArray<PendingReviewComment>;
@@ -41,6 +44,7 @@ export function GuideFileDiff({
   commenting: ExcerptCommenting | null;
   loadDiffFiles: FileDiffContentsLoader;
 }) {
+  const m = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
@@ -79,25 +83,10 @@ export function GuideFileDiff({
   })();
 
   const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
-    if (commenting === null) return;
-    const next = commentDraftFor({
-      path,
-      file,
-      drawn: expandable,
-      range,
-      ranged: commenting.rangeComments,
-      canComment: commenting.canComment,
-    });
+    const next = commentDraftFor(file, range, commenting);
     if (next !== null) setDraft(next);
-    else if (
-      explainInvalidSelection &&
-      range !== null &&
-      resolveDiffReviewAnchor(file, range, commenting.rangeComments) === null
-    ) {
-      explainUnanchoredReviewSelection(m);
-    }
+    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
-  const m = useMessages();
   const interactive = commenting !== null && draft === null;
 
   const options = {
@@ -116,7 +105,7 @@ export function GuideFileDiff({
     loadDiffFiles,
   };
   return (
-    <div className="border-t border-border">
+    <div className="border-t border-border/60">
       <FileDiff<FileAnnotation>
         fileDiff={expandable}
         options={options}

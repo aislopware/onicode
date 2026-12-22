@@ -1,5 +1,4 @@
-import { msg, type M, mSource } from "gt-react";
-import type { OrchestrationV2TurnItem } from "@onicode/contracts";
+import { type M, mSource, msg } from "gt-react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
   resolveWorkEntryToolPresentation,
@@ -7,24 +6,10 @@ import {
 } from "@onicode/client-runtime/work-log/presentation";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { isJavaScriptReplTool } from "@onicode/shared/toolActivity";
-import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
-import { type MessageResolver } from "../../i18n/messages";
+import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import type { MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
 import { type WorkEntryIconName } from "./TimelineToolActivityIcon";
-
-/** Overlay a live streamed tool item onto a structurally held TimelineWorkEntry so labels/icons stay current. */
-export function withLiveToolItem(
-  entry: TimelineWorkEntry,
-  liveItem: OrchestrationV2TurnItem | null,
-): TimelineWorkEntry {
-  const current = entry.projectedItem?.item;
-  if (liveItem === null || liveItem === current) return entry;
-  return {
-    ...entry,
-    structuredPayload: liveItem,
-    ...(entry.projectedItem ? { projectedItem: { ...entry.projectedItem, item: liveItem } } : {}),
-  };
-}
 
 export function toolGroupSummaryIconName(
   kind: Extract<TimelineRow, { kind: "work-toggle" }>["summaryKind"],
@@ -77,7 +62,7 @@ export function workToneIcon(tone: TimelineWorkEntry["tone"]): {
   if (tone === "error") {
     return {
       iconName: "circle-alert",
-      className: "text-foreground",
+      className: "text-foreground/92",
     };
   }
   if (tone === "thinking") {
@@ -94,7 +79,7 @@ export function workToneIcon(tone: TimelineWorkEntry["tone"]): {
   }
   return {
     iconName: "zap",
-    className: "text-foreground",
+    className: "text-foreground/92",
   };
 }
 
@@ -226,7 +211,7 @@ export function workEntryIconName(workEntry: TimelineWorkEntry, m: M): WorkEntry
 // This is bounded lookahead, not document-wide Markdown parity: a closing delimiter
 // or reference definition beyond this prefix remains unresolved by the parser.
 const THOUGHT_PREVIEW_SOURCE_MAX_LENGTH = 8_192;
-export const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
+const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
 
 export function sliceThoughtPreviewSource(text: string): string {
   return text.slice(

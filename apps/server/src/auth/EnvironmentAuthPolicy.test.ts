@@ -5,10 +5,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 
 const layerEnvironmentAuthPolicy = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
   EnvironmentAuthPolicy.layer.pipe(
+    Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(
       Layer.effect(
         ServerConfig.ServerConfig,
@@ -45,17 +47,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       ),
     );
 
-    it.effect("uses the loopback policy for loopback web hosts", () =>
+    it.effect("uses loopback-browser policy for loopback web hosts", () =>
       Effect.gen(function* () {
         const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;
         const descriptor = yield* policy.getDescriptor();
 
-        expect(descriptor.policy).toBe("loopback");
+        expect(descriptor.policy).toBe("loopback-browser");
         expect(descriptor.bootstrapMethods).toEqual(["one-time-token"]);
+        expect(descriptor.serverUpdateScope).toBe("environment:maintain");
+        expect(descriptor.sessionCookieName).toMatch(/^oni_session_3773_[a-f0-9]{12}$/);
       }).pipe(
         Effect.provide(
           layerEnvironmentAuthPolicy({
-            mode: "standalone",
+            mode: "web",
             host: "127.0.0.1",
             port: 3773,
           }),

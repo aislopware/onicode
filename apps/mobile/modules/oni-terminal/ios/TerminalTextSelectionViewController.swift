@@ -3,11 +3,9 @@ import UIKit
 final class TerminalTextSelectionViewController: UIViewController {
   private let text: String
   private let font: UIFont
-  private let labels: [String: String]
 
-  init(text: String, font: UIFont, labels: [String: String]) {
+  init(text: String, font: UIFont) {
     self.text = text
-    self.labels = labels
     self.font = font
     super.init(nibName: nil, bundle: nil)
   }
@@ -18,20 +16,13 @@ final class TerminalTextSelectionViewController: UIViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = labels["title"] ?? "Terminal text"
+    title = "Terminal text"
     view.backgroundColor = .systemBackground
 
     navigationItem.leftBarButtonItem = UIBarButtonItem(
-      title: labels["copyAll"] ?? "Copy All", style: .plain, target: self, action: #selector(copyAll))
-    // UIKit's own "Done" follows the app bundle's languages, which is English only.
-    if #available(iOS 26.0, *) {
-      let done = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(close))
-      done.accessibilityLabel = labels["done"]
-      navigationItem.rightBarButtonItem = done
-    } else {
-      navigationItem.rightBarButtonItem = UIBarButtonItem(
-        title: labels["done"] ?? "Done", style: .done, target: self, action: #selector(close))
-    }
+      title: "Copy All", style: .plain, target: self, action: #selector(copyAll))
+    navigationItem.rightBarButtonItem = UIBarButtonItem(
+      barButtonSystemItem: .done, target: self, action: #selector(close))
 
     let textView = UITextView()
     textView.text = text
@@ -42,7 +33,7 @@ final class TerminalTextSelectionViewController: UIViewController {
     textView.isSelectable = true
     // Login flows print auth URLs; tapping one opens it.
     textView.dataDetectorTypes = .link
-    textView.accessibilityLabel = labels["output"] ?? "Terminal output"
+    textView.accessibilityLabel = "Terminal output"
     textView.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 16, right: 12)
     textView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(textView)

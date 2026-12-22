@@ -8,7 +8,7 @@ import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import type { ResolvedMobileCodeSurface } from "../../lib/appearancePreferences";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
-import { type MobileThemeVariables } from "../../lib/mobileTheme";
+import { type MobileThemeId, type MobileThemeVariables } from "../../lib/mobileTheme";
 import { getMobileTerminalTheme, type TerminalAppearanceScheme } from "../terminal/terminalTheme";
 import { computeWordAltDiffRanges } from "./reviewWordDiffs";
 import {
@@ -107,40 +107,6 @@ function opaqueNativeHexColor(color: string, background: string): string {
     return Math.round(foreground * alpha + behind * (1 - alpha));
   });
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
-}
-
-export function computeNativeReviewGutterWidth(
-  style: {
-    readonly gutterWidth: number;
-    readonly lineNumberFontSize: number;
-    readonly codePadding: number;
-  },
-  lineNumberDigits: number,
-): number {
-  // Monospace digits run about 0.62em; widen the gutter so 5+ digit line numbers aren't clipped.
-  const digitsWidth = Math.ceil(lineNumberDigits * style.lineNumberFontSize * 0.62);
-  return Math.max(style.gutterWidth, digitsWidth + style.codePadding + 2);
-}
-
-export function withDynamicReviewDiffGutterWidth<
-  T extends {
-    readonly gutterWidth: number;
-    readonly lineNumberFontSize: number;
-    readonly codePadding: number;
-  },
->(style: T, rows: ReadonlyArray<Pick<NativeReviewDiffRow, "oldLineNumber" | "newLineNumber">>): T {
-  let maxLineNumber = 0;
-  for (const row of rows) {
-    if (row.newLineNumber != null && row.newLineNumber > maxLineNumber) {
-      maxLineNumber = row.newLineNumber;
-    }
-    if (row.oldLineNumber != null && row.oldLineNumber > maxLineNumber) {
-      maxLineNumber = row.oldLineNumber;
-    }
-  }
-  const lineNumberDigits = maxLineNumber > 0 ? String(maxLineNumber).length : 0;
-  const gutterWidth = computeNativeReviewGutterWidth(style, lineNumberDigits);
-  return gutterWidth === style.gutterWidth ? style : { ...style, gutterWidth };
 }
 
 export function createNativeReviewDiffStyle(
@@ -260,9 +226,10 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
 
 export function createNativeReviewDiffTheme(
   scheme: TerminalAppearanceScheme,
+  themeId: MobileThemeId,
   appTheme: MobileThemeVariables,
 ): NativeReviewDiffTheme {
-  const terminalTheme = getMobileTerminalTheme(scheme);
+  const terminalTheme = getMobileTerminalTheme(themeId, scheme);
   const [, terminalRed] = terminalTheme.palette;
   // Swift and Android disagree on alpha-byte order; flatten to shared opaque #RRGGBB.
   const screen = opaqueNativeHexColor(

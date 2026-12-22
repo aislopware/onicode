@@ -8,7 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { HostPowerSnapshot } from "./background.ts";
-import { DesktopUpdateStateSchema } from "./ipc.ts";
+import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "./ipc.ts";
 
 export const RESOURCE_MONITOR_PROTOCOL_VERSION = 3 as const;
 
@@ -16,7 +16,7 @@ export const HostPressureLevel = Schema.Literals(["none", "elevated", "severe"])
 export type HostPressureLevel = typeof HostPressureLevel.Type;
 
 export const HostPressureAgent = Schema.Struct({
-  /** Null where no thread owns it: a process several threads share, or a terminal. */
+  /** Null for a process several threads share, such as a Codex app-server. */
   threadId: Schema.NullOr(ThreadId),
   /** What launched it, such as `claude` or `codex`. */
   agent: TrimmedNonEmptyString,
@@ -128,7 +128,7 @@ export const HostDiskSnapshot = Schema.Struct({
   freeBytes: NonNegativeInt,
   totalBytes: NonNegativeInt,
   /** True when Onicode keeps its data or worktrees on this volume. */
-  isOnicodeStorage: Schema.optionalKey(Schema.Boolean),
+  isOniStorage: Schema.optionalKey(Schema.Boolean),
 });
 export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
 
@@ -138,16 +138,6 @@ export const HostResourcesSnapshot = Schema.Struct({
   cpuCount: NonNegativeInt,
   availableMemoryBytes: NonNegativeInt,
   totalMemoryBytes: NonNegativeInt,
-  /**
-   * Machine-wide load averages, as `uptime` shows them: runnable tasks over all logical CPUs,
-   * whatever cgroup the server runs in. Absent on Windows, which keeps none, and on older servers.
-   */
-  loadAverage: Schema.optionalKey(
-    Schema.Struct({
-      oneMinute: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
-      fiveMinutes: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
-    }),
-  ),
   /** Absent from older servers. */
   diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
@@ -155,39 +145,6 @@ export const HostResourcesSnapshot = Schema.Struct({
   disks: Schema.optionalKey(Schema.Array(HostDiskSnapshot)),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
-
-export const HostHardwareVolumeUse = Schema.Literals(["home", "data", "worktrees", "projects"]);
-export type HostHardwareVolumeUse = typeof HostHardwareVolumeUse.Type;
-
-export const HostHardwareVolume = Schema.Struct({
-  mountPoint: Schema.String,
-  totalBytes: NonNegativeInt,
-  availableBytes: NonNegativeInt,
-  /** What Onicode keeps on this volume; other volumes are not listed. */
-  uses: Schema.Array(HostHardwareVolumeUse),
-});
-export type HostHardwareVolume = typeof HostHardwareVolume.Type;
-
-export const HostHardwareSnapshot = Schema.Struct({
-  hostname: Schema.NullOr(Schema.String),
-  /** Marketing or vendor name, such as "Mac mini (2024)" or "LENOVO ThinkPad X1 Carbon Gen 9". */
-  model: Schema.NullOr(Schema.String),
-  /** Name and version, such as "macOS 15.2" or "Ubuntu 24.04.1 LTS". */
-  os: Schema.String,
-  cpu: Schema.Struct({
-    model: Schema.NullOr(Schema.String),
-    logicalCores: NonNegativeInt,
-    physicalCores: Schema.NullOr(NonNegativeInt),
-    /** Core classes of a hybrid CPU, fastest first; empty when all cores are alike or unknown. */
-    coreGroups: Schema.Array(Schema.Struct({ name: Schema.String, cores: NonNegativeInt })),
-  }),
-  /** Installed memory; `usage` holds what the server may use, which a container can cap. */
-  memoryBytes: NonNegativeInt,
-  uptimeSeconds: NonNegativeInt,
-  volumes: Schema.Array(HostHardwareVolume),
-  usage: HostResourcesSnapshot,
-});
-export type HostHardwareSnapshot = typeof HostHardwareSnapshot.Type;
 
 export const ResourceTelemetryIoSemantics = Schema.Literals([
   "storage",
@@ -241,8 +198,6 @@ export const ResourceMonitorCapabilities = Schema.Struct({
   processStartTime: Schema.Boolean,
   processTree: Schema.Boolean,
   processIdentities: Schema.optionalKey(Schema.Boolean),
-  /** Answers `memoryPressure`; a monitor built before it rejects the command. */
-  memoryPressure: Schema.optionalKey(Schema.Boolean),
   processFootprints: Schema.optionalKey(Schema.Boolean),
 });
 export type ResourceMonitorCapabilities = typeof ResourceMonitorCapabilities.Type;
@@ -521,6 +476,8 @@ export const ShellEnvironmentPatch = Schema.Struct({
   SSL_CERT_FILE: Schema.optionalKey(Schema.NullOr(Schema.String)),
   SSL_CERT_DIR: Schema.optionalKey(Schema.NullOr(Schema.String)),
   NODE_EXTRA_CA_CERTS: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  ONICODE_TELEMETRY_ENABLED: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  DO_NOT_TRACK: Schema.optionalKey(Schema.NullOr(Schema.String)),
   ONICODE_FEATURE_FLAGS: Schema.optionalKey(Schema.NullOr(Schema.String)),
   ONICODE_RELEASE_BASE_URL: Schema.optionalKey(Schema.NullOr(Schema.String)),
   __MISE_DIFF: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -572,6 +529,8 @@ export const DesktopTelemetryRequestDesktopUpdate = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("requestDesktopUpdate"),
   requestId: TrimmedNonEmptyString,
+  /** A track switch: move to this channel first, and install only `targetVersion`. */
+  channel: Schema.optionalKey(DesktopUpdateChannelSchema),
   targetVersion: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type DesktopTelemetryRequestDesktopUpdate = typeof DesktopTelemetryRequestDesktopUpdate.Type;
@@ -597,15 +556,6 @@ export const DesktopTelemetryServerReady = Schema.Struct({
 });
 export type DesktopTelemetryServerReady = typeof DesktopTelemetryServerReady.Type;
 
-/** Why Tailscale Serve, which the desktop turned on, stayed off; shown in its Settings. */
-export const DesktopTelemetryTailscaleServeProblem = Schema.Struct({
-  version: Schema.Literal(1),
-  type: Schema.Literal("tailscaleServeProblem"),
-  message: TrimmedNonEmptyString,
-});
-export type DesktopTelemetryTailscaleServeProblem =
-  typeof DesktopTelemetryTailscaleServeProblem.Type;
-
 /** Selects the file in the running Explorer; `explorer.exe /select` leaves a process behind per reveal. */
 export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
   version: Schema.Literal(1),
@@ -615,7 +565,6 @@ export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
 
 export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryServerReady,
-  DesktopTelemetryTailscaleServeProblem,
   DesktopTelemetryRevealItemInFolder,
   DesktopTelemetrySetDiagnosticsDemand,
   DesktopTelemetrySetHostPowerIntervals,

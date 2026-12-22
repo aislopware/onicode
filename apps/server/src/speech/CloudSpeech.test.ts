@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@onicode/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@onicode/contracts";
+import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -10,6 +11,7 @@ import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 
@@ -23,6 +25,13 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
   "sends only to %s using its own saved key",
   (provider) =>
     Effect.gen(function* () {
+      const reference = {
+        provider: SecretProviderId.make("work"),
+        reference: "op://Work/Voice/key",
+      };
+      let resolved: string | undefined;
+      let cached: string | undefined;
+      const read = vi.fn(() => Effect.sync(() => [(cached ??= resolved)]));
       const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
       const service = yield* CloudSpeech.CloudSpeech.pipe(
         Effect.provide(
@@ -30,6 +39,19 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
             Layer.provide(NodeServices.layer),
             Layer.provide(FetchHttpClient.layer),
             Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+            Layer.provide(
+              Layer.succeed(
+                SecretResolver.SecretResolver,
+                SecretResolver.SecretResolver.of({
+                  read,
+                  label: () => Effect.succeed("Work"),
+                  invalidate: () =>
+                    Effect.sync(() => {
+                      cached = undefined;
+                    }),
+                }),
+              ),
+            ),
           ),
         ),
       );
@@ -95,6 +117,80 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       expect((yield* service.configured())[provider]).toBe(false);
       yield* Effect.flip(transcribe());
       expect(upstream).toHaveBeenCalledTimes(2);
+      yield* service.setKey(provider, reference);
+      expect((yield* service.configured())[provider]).toBe(true);
+      expect(read).not.toHaveBeenCalled();
+      resolved = "resolved-fixture";
+      expect(yield* transcribe()).toBe("hello");
+      expect(read).toHaveBeenCalledWith([reference]);
+      expect(sentKey(upstream.mock.calls[2]?.[1])).toBe("resolved-fixture");
+      resolved = undefined;
+      expect(yield* Effect.flip(transcribe())).toMatchObject({
+        provider,
+        reason: "unreadable-key",
+      });
+      expect(upstream).toHaveBeenCalledTimes(3);
+    }),
+);
+
+it.effect.each([
+  {
+    provider: "xai",
+    window: "between pieces",
+    text: "Read this sentence aloud. ".repeat(200),
+    model: "",
+    uploads: 1,
+  },
+  // An empty voice makes OpenRouter's request builder fetch the catalog for a default.
+  {
+    provider: "openrouter",
+    window: "while the request is built",
+    text: "Read this reply.",
+    model: "acme/voice",
+    uploads: 0,
+  },
+] as const)(
+  "stops a reply when its vault-backed key locks $window",
+  ({ provider, text, model, uploads }) =>
+    Effect.gen(function* () {
+      const reference = {
+        provider: SecretProviderId.make("work"),
+        reference: "op://Work/Voice/key",
+      };
+      let secret: string | undefined = "vault-key";
+      const upstream = vi.fn<typeof fetch>(async (input) => {
+        secret = undefined;
+        return new URL(String(input)).pathname.endsWith("/models")
+          ? Response.json({ data: [{ id: "acme/voice", supported_voices: ["reader"] }] })
+          : new Response(Uint8Array.of(0xff, 0xfb), { headers: { "content-type": "audio/mpeg" } });
+      });
+      const service = yield* CloudSpeech.CloudSpeech.pipe(
+        Effect.provide(
+          CloudSpeech.layer.pipe(
+            Layer.provide(NodeServices.layer),
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+            Layer.provide(
+              Layer.succeed(
+                SecretResolver.SecretResolver,
+                SecretResolver.SecretResolver.of({
+                  read: () => Effect.sync(() => [secret]),
+                  label: () => Effect.succeed("Work"),
+                  invalidate: () => Effect.void,
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      yield* service.setKey(provider, reference);
+      const failure = yield* service
+        .stream(provider, { text, model, voice: "", speed: 1, language: "en" })
+        .pipe(Stream.runDrain, Effect.flip, Effect.provideService(FetchHttpClient.Fetch, upstream));
+      expect(failure).toMatchObject({ reason: "unreadable-key" });
+      expect(
+        upstream.mock.calls.filter(([url]) => !new URL(String(url)).pathname.endsWith("/models")),
+      ).toHaveLength(uploads);
     }),
 );
 
@@ -107,6 +203,7 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
@@ -142,6 +239,7 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
@@ -196,86 +294,13 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
   }),
 );
 
-it.effect("scales cloud transcription timeout with audio length above the two-minute floor", () =>
-  Effect.gen(function* () {
-    let started = Promise.withResolvers<void>();
-    let reply = Promise.withResolvers<Response>();
-    const upstream = vi.fn<typeof fetch>(async (_input, init) => {
-      started.resolve();
-      return await new Promise<Response>((resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
-          once: true,
-        });
-        void reply.promise.then(resolve, reject);
-      });
-    });
-    const service = yield* CloudSpeech.CloudSpeech.pipe(
-      Effect.provide(
-        CloudSpeech.layer.pipe(
-          Layer.provide(NodeCrypto.layerSecureRandom),
-          Layer.provide(NodeServices.layer),
-          Layer.provide(FetchHttpClient.layer),
-          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-        ),
-      ),
-    );
-    yield* service.setKey("openai", Redacted.make("speech-key"));
-
-    // A 6-minute recording (16 kHz mono Float32 PCM) gets a 6-minute timeout, not 2 minutes.
-    const sixMinutesPcm = new Uint8Array(16_000 * Float32Array.BYTES_PER_ELEMENT * 6 * 60);
-    const longFiber = yield* service
-      .transcribe("openai", sixMinutesPcm, {
-        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechLanguage: "en",
-      })
-      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.forkChild);
-    yield* Effect.promise(() => started.promise);
-    yield* TestClock.adjust("5 minutes");
-    expect(longFiber.pollUnsafe()).toBeUndefined();
-    reply.resolve(Response.json({ text: "six minutes done" }));
-    expect(yield* Fiber.join(longFiber)).toBe("six minutes done");
-
-    // A 6-minute recording still times out once its full scaled budget elapses.
-    started = Promise.withResolvers<void>();
-    reply = Promise.withResolvers<Response>();
-    const timedOutLongFiber = yield* service
-      .transcribe("openai", sixMinutesPcm, {
-        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechLanguage: "en",
-      })
-      .pipe(Effect.flip, Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.forkChild);
-    yield* Effect.promise(() => started.promise);
-    yield* TestClock.adjust("6 minutes");
-    expect(yield* Fiber.join(timedOutLongFiber)).toMatchObject({
-      provider: "openai",
-      reason: "unavailable",
-    });
-
-    // Short recordings keep the 2-minute baseline timeout.
-    started = Promise.withResolvers<void>();
-    reply = Promise.withResolvers<Response>();
-    const shortPcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
-    const shortFiber = yield* service
-      .transcribe("openai", shortPcm, {
-        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechLanguage: "en",
-      })
-      .pipe(Effect.flip, Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.forkChild);
-    yield* Effect.promise(() => started.promise);
-    yield* TestClock.adjust("2 minutes");
-    expect(yield* Fiber.join(shortFiber)).toMatchObject({
-      provider: "openai",
-      reason: "unavailable",
-    });
-  }),
-);
-
 it.effect("keeps what the provider said on a failed transcription, for the server trace", () =>
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>();
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
@@ -321,6 +346,7 @@ it.effect("keeps the status-specific reason when the provider's error body stall
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
@@ -361,6 +387,7 @@ it.effect(
       return await catalog.promise;
     });
     const cloudLayer = CloudSpeech.layer.pipe(
+      Layer.provide(SecretResolverLayer.layer),
       Layer.provide(NodeCrypto.layerSecureRandom),
       Layer.provide(NodeServices.layer),
       Layer.provide(FetchHttpClient.layer),

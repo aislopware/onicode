@@ -120,14 +120,12 @@ function routesToNativeOpenai(config: unknown): boolean {
   );
 }
 
-/** The custom endpoint Codex sends model requests to, if any, as provider auth fields. */
-export function codexCustomEndpoint(
-  config: unknown,
-): { readonly endpoint: string; readonly endpointUrl: string } | undefined {
+/** The origin of the custom endpoint Codex sends model requests to, if it uses one. */
+export function codexCustomEndpoint(config: unknown): string | undefined {
   const baseUrl = codexRouteBaseUrl(config);
   const url = baseUrl ? URL.parse(baseUrl) : null;
   return url && /^https?:$/.test(url.protocol) && !routesToNativeOpenai(config)
-    ? { endpoint: url.origin, endpointUrl: `${url.origin}${url.pathname.replace(/\/+$/, "")}` }
+    ? url.origin
     : undefined;
 }
 
@@ -158,7 +156,7 @@ const CODEX_PRESENTATION = {
 
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
-  readonly customEndpoint?: ReturnType<typeof codexCustomEndpoint>;
+  readonly endpoint?: string | undefined;
   readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
@@ -253,9 +251,8 @@ function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"])
   return account.email;
 }
 
-// Astra models are built for long agentic work; Codex's catalog starts them lower (medium or low).
-export function codexDefaultReasoningEffortOverride(model: string): "high" | undefined {
-  return /^gpt-[\d.]+-astra$/.test(codexModelFamily(model)) ? "high" : undefined;
+export function codexDefaultReasoningEffortOverride(model: string): "medium" | undefined {
+  return codexModelFamily(model) === "gpt-6-astra" ? "medium" : undefined;
 }
 
 export function mapCodexModelCapabilities(
@@ -694,17 +691,15 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
 // for it, so stopping a short probe mid-fetch strands ssh in an SSH-agent request.
 const CODEX_STARTUP_WORK_GRACE = Duration.minutes(1);
 
-// Only git and ssh count: an npm wrapper's native Codex or a stdio MCP server Codex starts also
-// lives in the group and would hold every probe open for the whole grace period.
 const codexProcessGroupIsBusy = Effect.fn("codexProcessGroupIsBusy")(
   function* (pid: number) {
     // Windows has no process groups or pgrep; closing the scope there kills the whole tree.
     if (yield* HostProcess.isWindows) return false;
     const { stdout } = yield* spawnAndCollect(
       "pgrep",
-      ChildProcess.make("pgrep", ["-g", `${pid}`, "^(git|ssh)"]),
+      ChildProcess.make("pgrep", ["-g", `${pid}`]),
     );
-    return stdout.trim() !== "";
+    return stdout.split("\n").some((line) => line.trim() !== "" && Number(line) !== pid);
   },
   Effect.orElseSucceed(() => false),
 );
@@ -828,7 +823,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
   return {
     account: accountResponse,
-    customEndpoint: config ? codexCustomEndpoint(config) : undefined,
+    endpoint: config ? codexCustomEndpoint(config) : undefined,
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
@@ -1348,7 +1343,9 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       installed: true,
       version: snapshot.version ?? null,
       status: snapshot.models === undefined ? "warning" : accountStatus.status,
-      auth: { ...accountStatus.auth, ...snapshot.customEndpoint },
+      auth: snapshot.endpoint
+        ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
+        : accountStatus.auth,
       ...(accountStatus.message
         ? { message: accountStatus.message }
         : snapshot.models === undefined

@@ -134,10 +134,7 @@ vi.mock("@onicode/client-runtime/state/runtime", () => ({
   },
   squashAtomCommandFailure: () => "tokenization failed",
 }));
-vi.mock("../review/nativeReviewDiffAdapter", () => ({
-  createNativeReviewDiffTheme: () => ({}),
-  withDynamicReviewDiffGutterWidth: <T,>(style: T) => style,
-}));
+vi.mock("../review/nativeReviewDiffAdapter", () => ({ createNativeReviewDiffTheme: () => ({}) }));
 vi.mock("../settings/appearance/useAppearanceCodeSurface", () => ({
   useAppearanceCodeSurface: () => ({ nativeReviewDiffStyle: {} }),
 }));

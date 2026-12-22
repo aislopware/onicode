@@ -74,7 +74,7 @@ const PreviewStatusTool = Tool.make("preview_status", {
 // `url` already covers websites, so open only adds the dev-server target.
 const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 
-const PreviewOpenTool = safeBrowserTool(
+const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
       "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
@@ -85,7 +85,9 @@ const PreviewOpenTool = safeBrowserTool(
     success: PreviewAutomationStatus,
     failure: PreviewToolFailure,
     dependencies,
-  }).annotate(Tool.Title, "Open browser preview"),
+  })
+    .annotate(Tool.Title, "Open browser preview")
+    .annotate(Tool.Destructive, false),
 );
 
 const PreviewDialogTool = browserTool(
@@ -143,7 +145,7 @@ const PreviewSetAppearanceTool = safeBrowserTool(
 export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
     description:
-      "Snapshot a preview tab, also one the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; on your own or an unclaimed tab, `preview_evaluate` reads more. `save=true` saves the screenshot to `screenshotPath`; `![alt](screenshotPath)` in a reply shows it to the user.",
+      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; on your own or an unclaimed tab, `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
       includeImage: Schema.optional(

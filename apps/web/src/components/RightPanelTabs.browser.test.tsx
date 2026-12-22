@@ -37,9 +37,6 @@ vi.mock(import("../state/threads"), async (original) => {
   };
 });
 
-// Chromium starts a gesture scroll, and Electron reports its begin, only for a
-// wheel event the page did not preventDefault; it then scrolls the latched scroller.
-
 const BROWSER_SURFACE: RightPanelSurface = {
   id: "browser:tab-1",
   kind: "preview",

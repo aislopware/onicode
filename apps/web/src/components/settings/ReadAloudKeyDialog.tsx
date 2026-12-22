@@ -1,3 +1,8 @@
+import {
+  configuredSecretSources,
+  secretRequestReference,
+} from "@onicode/client-runtime/secret-request";
+import { hasFeatureFlag } from "@onicode/client-runtime/state/server";
 import { getCloudSpeechKeys, setCloudSpeechKey } from "@onicode/client-runtime/voice-input";
 import {
   AuthOrchestrationOperateScope,
@@ -5,10 +10,12 @@ import {
   CloudSpeechApiKey,
   CLOUD_SPEECH_PROVIDER_NAMES,
   READ_ALOUD_LABELS,
+  isSecretReference,
   type CloudSpeechSynthesisProvider,
+  type SecretProviderId,
   type SettingsSecretValue,
 } from "@onicode/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -26,10 +33,12 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { useCloudRead } from "./CloudVoiceConfiguration";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { SecretInput } from "./SecretInput";
+import { SecretSourceSelect } from "./SecretSourceInput";
 
 const isApiKey = Schema.is(CloudSpeechApiKey);
 
@@ -52,6 +61,7 @@ export function ReadAloudKeyDialog({
   const name = READ_ALOUD_LABELS[provider];
   const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
   const gt = useGT();
+  const messages = useMessages();
   const formId = useId();
   const prepared = Option.getOrNull(usePreparedConnection(id));
   const canUse = useEnvironmentScope(id, AuthOrchestrationOperateScope);
@@ -61,8 +71,25 @@ export function ReadAloudKeyDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const saved = AsyncResult.isSuccess(presence) ? presence.value?.[provider] : undefined;
-  const [draft, setDraft] = useState("");
-  const credential = isApiKey(draft.trim()) ? draft.trim() : undefined;
+  const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[provider];
+  const sources =
+    hasFeatureFlag(environment.serverConfig, "secretProviders") &&
+    environment.serverConfig?.secretReferences
+      ? configuredSecretSources(environment.serverConfig.settings?.secretProviders ?? {}, messages)
+      : [];
+  const reference =
+    isSecretReference(existing) && sources.some((s) => s.id === existing.provider)
+      ? existing
+      : null;
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>(reference?.provider ?? null);
+  const [draft, setDraft] = useState(reference?.reference ?? "");
+  const source = sources.find((s) => s.id === sourceId);
+  const credential =
+    sourceId !== null
+      ? source && secretRequestReference(source, draft)
+      : isApiKey(draft.trim())
+        ? draft.trim()
+        : undefined;
   const connected = canUse && prepared !== null;
   const editingKey = canManage && saved !== undefined && (active || !saved);
 
@@ -160,20 +187,53 @@ export function ReadAloudKeyDialog({
                       <T>API key</T>
                     </Label>
                   )}
-                  <SecretInput
-                    id="read-aloud-cloud-key"
-                    aria-label={gt`${{ company }} API key`}
-                    autoFocus
-                    placeholder={gt`Enter API key`}
-                    value={draft}
-                    configured={saved}
-                    disabled={busy}
-                    maxLength={4096}
-                    onChange={(event) => setDraft(event.target.value)}
-                  />
+                  <div className="flex min-w-0 items-start gap-2">
+                    {sources.length > 0 && (
+                      <SecretSourceSelect
+                        value={sourceId}
+                        sources={sources}
+                        label={gt`${{ company }} API key`}
+                        disabled={busy}
+                        onValueChange={(next) => {
+                          setSourceId(next);
+                          setDraft("");
+                          setError("");
+                        }}
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      {sourceId !== null ? (
+                        <Input
+                          key={sourceId}
+                          id="read-aloud-cloud-key"
+                          aria-label={gt`${{ company }} API key reference`}
+                          autoFocus
+                          placeholder={source?.referencePlaceholder}
+                          value={draft}
+                          disabled={busy}
+                          autoComplete="off"
+                          spellCheck={false}
+                          onChange={(event) => setDraft(event.target.value)}
+                        />
+                      ) : (
+                        <SecretInput
+                          id="read-aloud-cloud-key"
+                          aria-label={gt`${{ company }} API key`}
+                          autoFocus
+                          placeholder={gt`Enter API key`}
+                          value={draft}
+                          configured={saved}
+                          disabled={busy}
+                          maxLength={4096}
+                          onChange={(event) => setDraft(event.target.value)}
+                        />
+                      )}
+                    </div>
+                  </div>
                   {draft.trim() && !credential ? (
                     <p className="text-sm text-muted-foreground">
-                      {gt`Enter an API key, not a URL or secret reference.`}
+                      {source?.invalidReferenceMessage ??
+                        gt`Enter an API key, not a URL or secret reference.`}
                     </p>
                   ) : active ? (
                     <p className="text-sm text-muted-foreground">

@@ -52,7 +52,6 @@ import {
   decodeDiscussionsJson,
   decodeMaintainerEditsPermissionJson,
   decodeLabelNameJson,
-  decodeMergeRequestIidsJson,
   decodeLabelPermissionJson,
   decodeMergeMessagesJson,
   decodeMergeRequestDetailJson,
@@ -93,10 +92,10 @@ import {
   type GitLabMergeRequestDetail,
   type GitLabMergeRequestListItem,
   type GitLabMergeRequestListState,
-  type GitLabPipelineStageChecks,
   type GitLabProjectUsers,
 } from "./gitLabMergeRequestJson.ts";
 import {
+  type ProviderCheck,
   type ProviderCheckLog,
   type ProviderCheckReference,
   type ProviderCheckRerun,
@@ -345,7 +344,6 @@ export type GitLabPullRequestCliError =
 /** GitLab's `per_page` limit. */
 const MAX_PAGE_SIZE = 100;
 const COMMIT_PAGE_SIZE = 100;
-const MERGE_REQUESTS_OF_COMMIT_PAGES = 10;
 /**
  * GitLab 15.7 through 17.10 answer the merge request `/diffs` endpoint with a 500 for any
  * `per_page` above 30 (fixed in 17.11), so those pages stay at a size every version accepts.
@@ -505,15 +503,6 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly repository: string;
       readonly number: number;
     }) => Effect.Effect<ReadonlyArray<PullRequestCommit>, GitLabPullRequestCliError>;
-
-    /** Whether the merge request contains a commit its activity's newest commits leave out. */
-    readonly mergeRequestHasCommit: (input: {
-      readonly cwd: string;
-      readonly host?: string | undefined;
-      readonly repository: string;
-      readonly number: number;
-      readonly commit: string;
-    }) => Effect.Effect<boolean, GitLabPullRequestCliError>;
 
     readonly getMergeRequestDiff: (input: {
       readonly cwd: string;
@@ -675,6 +664,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
+      /** The head the caller reviewed; an approval refuses any other. */
       readonly expectedHeadSha?: string;
     }) => Effect.Effect<void, GitLabPullRequestCliError>;
 
@@ -1091,14 +1081,6 @@ function actionArgs(
       throw new Error(`GitLab merge request action ${action} is unsupported`);
   }
 }
-
-const UNLISTED_JOBS: PullRequestCheck = {
-  name: "Jobs and downstream pipelines",
-  status: "neutral",
-  description: "GitLab could not list all of this pipeline's jobs and downstream pipelines.",
-  url: null,
-  placeholder: true,
-};
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -1639,21 +1621,18 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const mergeRequestDetail = (
-    input: {
-      readonly cwd: string;
-      readonly host?: string | undefined;
-      readonly repository: string;
-      readonly number: number;
-    },
-    divergedCount = true,
-  ): Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError> =>
+  const mergeRequestDetail = (input: {
+    readonly cwd: string;
+    readonly host?: string | undefined;
+    readonly repository: string;
+    readonly number: number;
+  }): Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError> =>
     api({
       cwd: input.cwd,
       host: input.host,
-      path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}${
-        divergedCount ? `?${query([["include_diverged_commits_count", "true"]])}` : ""
-      }`,
+      path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}?${query([
+        ["include_diverged_commits_count", "true"],
+      ])}`,
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = decodeMergeRequestDetailJson(result.stdout.trim());
@@ -1670,20 +1649,13 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  // Best-effort: an unanswered read lists nothing, and a full page may have left out the one whose
-  // pipeline failed.
+  // Best-effort: an unanswered trigger job read, or a full page that may have left out the one
+  // whose pipeline failed, adds no rows and leaves the detail as it was.
   const triggerJobChecks = (input: {
     readonly cwd: string;
     readonly host?: string | undefined;
     readonly pipeline: { readonly id: number; readonly projectId: number };
-    readonly stages?: ReadonlyArray<string>;
-  }): Effect.Effect<
-    {
-      readonly checks: ReadonlyArray<PullRequestCheck>;
-      readonly whole: boolean;
-    },
-    GitLabPullRequestCliError
-  > =>
+  }): Effect.Effect<ReadonlyArray<PullRequestCheck>, GitLabPullRequestCliError> =>
     orWhenUnanswered(
       api({
         cwd: input.cwd,
@@ -1695,16 +1667,13 @@ export const make = Effect.gen(function* () {
         ])}`,
       }).pipe(
         Effect.map((result) => {
-          const decoded = decodeTriggerJobChecksJson(result.stdout.trim(), input.stages);
-          return Result.isSuccess(decoded)
-            ? {
-                checks: decoded.success.checks,
-                whole: decoded.success.rawCount < MAX_PAGE_SIZE && decoded.success.unreadable === 0,
-              }
-            : { checks: [], whole: false };
+          const decoded = decodeTriggerJobChecksJson(result.stdout.trim());
+          return Result.isSuccess(decoded) && decoded.success.rawCount < MAX_PAGE_SIZE
+            ? decoded.success.checks
+            : [];
         }),
       ),
-      { checks: [], whole: false },
+      [],
     );
 
   // Best-effort: an unanswered stage read keeps the merge request's single pipeline check.
@@ -1714,7 +1683,7 @@ export const make = Effect.gen(function* () {
     readonly repository: string;
     readonly number: number;
     readonly url: string;
-  }): Effect.Effect<GitLabPipelineStageChecks | null, GitLabPullRequestCliError> =>
+  }): Effect.Effect<ReadonlyArray<ProviderCheck> | null, GitLabPullRequestCliError> =>
     URL.canParse(input.url)
       ? orWhenUnanswered(
           graphqlRead({
@@ -2522,41 +2491,17 @@ export const make = Effect.gen(function* () {
                 ),
               };
         if (input.downstreamChecks === false || detail.headPipeline === undefined) return detail;
-        // The stages carry each listed trigger job's downstream pipeline. A push between the reads
-        // can make them a newer pipeline's than the one the detail names.
-        const stageRead = yield* pipelineStageChecks({ ...input, url: detail.url });
-        const stages =
-          stageRead !== null &&
-          stageRead.pipelineId !== null &&
-          stageRead.pipelineId !== detail.headPipeline.id
-            ? null
-            : stageRead;
-        if (stages !== null && stages.unlistedStages.length === 0) {
-          return { ...detail, checks: stages.checks };
-        }
+        // The stages already carry each trigger job's downstream pipeline.
+        const stages = yield* pipelineStageChecks({ ...input, url: detail.url });
+        if (stages !== null) return { ...detail, checks: stages };
         const downstream = yield* triggerJobChecks({
           cwd: input.cwd,
           host: input.host,
           pipeline: detail.headPipeline,
-          ...(stages === null ? {} : { stages: stages.unlistedStages }),
         });
-        if (stages !== null) {
-          return {
-            ...detail,
-            checks: [
-              ...stages.checks,
-              ...downstream.checks,
-              ...(downstream.whole ? [] : [UNLISTED_JOBS]),
-            ],
-          };
-        }
-        // The one pipeline check can pass while a job or downstream pipeline it covers failed.
-        const checks = [
-          ...detail.checks,
-          ...downstream.checks,
-          ...(downstream.whole ? [] : [UNLISTED_JOBS]),
-        ];
-        return checks.length === detail.checks.length ? detail : { ...detail, checks };
+        return downstream.length === 0
+          ? detail
+          : { ...detail, checks: [...detail.checks, ...downstream] };
       },
     ),
 
@@ -2714,49 +2659,6 @@ export const make = Effect.gen(function* () {
         ...(omittedFileStats.length === 0 ? {} : { omittedFileStats }),
       };
     }),
-
-    // GitLab relates a commit to the merge requests that contain it and answers 404 for a commit
-    // it does not know. An empty page ends the list even where the host caps page size.
-    mergeRequestHasCommit: Effect.fn("GitLabPullRequestCli.mergeRequestHasCommit")(
-      function* (input) {
-        if (!isCommitSha(input.commit)) {
-          return yield* new GitLabDiffCommitError({ command: "glab", cwd: input.cwd });
-        }
-        for (let page = 1; page <= MERGE_REQUESTS_OF_COMMIT_PAGES; page++) {
-          const result = yield* api({
-            cwd: input.cwd,
-            host: input.host,
-            path: `projects/${projectPath(input.repository)}/repository/commits/${input.commit}/merge_requests?${query(
-              [
-                ["per_page", String(MAX_PAGE_SIZE)],
-                ["page", String(page)],
-              ],
-            )}`,
-          }).pipe(
-            Effect.asSome,
-            Effect.catchTags({
-              GitLabCliCommandError: (error) =>
-                isVcsProcessExitError(error.cause) && error.cause.failureKind === "not-found"
-                  ? Effect.succeedNone
-                  : Effect.fail(error),
-            }),
-          );
-          if (Option.isNone(result)) return false;
-          const decoded = decodeMergeRequestIidsJson(result.value.stdout.trim());
-          if (!Result.isSuccess(decoded)) {
-            return yield* new GitLabMergeRequestReadError({
-              command: "glab",
-              cwd: input.cwd,
-              operation: "mergeRequestHasCommit",
-              cause: decoded.failure,
-            });
-          }
-          if (decoded.success.includes(input.number)) return true;
-          if (decoded.success.length === 0) return false;
-        }
-        return false;
-      },
-    ),
 
     getMergeRequestDiffFileContents: Effect.fn(
       "GitLabPullRequestCli.getMergeRequestDiffFileContents",
@@ -3073,22 +2975,7 @@ export const make = Effect.gen(function* () {
             yield* executeMr("rebase");
           }
           const refs = yield* getDiffRefs(input);
-          // A rebase that moved the head may carry a push made around it, so the rebased
-          // commits need their own review; an already rebased branch still merges pinned.
-          if (
-            input.mergeMethod === "rebase" &&
-            input.expectedHeadSha !== undefined &&
-            refs.headSha !== input.expectedHeadSha
-          ) {
-            return yield* new GitLabMutationRefusedError({
-              command: "glab",
-              cwd: input.cwd,
-              operation: "runMergeRequestAction",
-              reasons: [
-                `the rebase moved the head to ${refs.headSha}; review it, then merge with that as the expected head`,
-              ],
-            });
-          }
+          // After a rebase, the head checked above is replaced by its rebased commits.
           flags.push(
             "--sha",
             input.mergeMethod === "rebase" ? refs.headSha : (input.expectedHeadSha ?? refs.headSha),
@@ -3183,31 +3070,6 @@ export const make = Effect.gen(function* () {
       // leaves earlier ones posted. Requesting changes (GitLab 18.9+) goes first so an older
       // server fails before any comment lands; approval goes last so a half-sent review never
       // approves.
-      const postsBeforeApproval =
-        input.verdict === "request-changes" ||
-        input.comments.length > 0 ||
-        input.body.trim().length > 0;
-      // Only /approve takes a SHA, so a pinned review checks the head before posting anything.
-      const pinned =
-        input.expectedHeadSha !== undefined && postsBeforeApproval
-          ? Option.some(yield* mergeRequestDetail(input, false))
-          : Option.none<GitLabMergeRequestDetail>();
-      if (Option.isSome(pinned)) {
-        // Line comments sit on diff_refs, which GitLab fills in after `sha` and leaves null on an
-        // empty diff, so only a review with line comments waits on them.
-        const head =
-          input.comments.length > 0
-            ? pinned.value.diffRefs?.headSha
-            : (pinned.value.headSha ?? pinned.value.diffRefs?.headSha);
-        if (head !== input.expectedHeadSha) {
-          return yield* new GitLabMutationRefusedError({
-            command: "glab",
-            cwd: input.cwd,
-            operation: "submitReview",
-            reasons: [`the head is now ${head ?? "unknown"}, not ${input.expectedHeadSha}`],
-          });
-        }
-      }
       if (input.verdict === "request-changes") {
         // GitLab keeps the verdict on the reviewer, so the viewer joins the reviewers first.
         const viewer = yield* viewerUsername(input);
@@ -3228,8 +3090,16 @@ export const make = Effect.gen(function* () {
         });
       }
       if (input.comments.length > 0) {
-        const pinnedRefs = Option.isSome(pinned) ? pinned.value.diffRefs : undefined;
-        const refs = pinnedRefs ?? (yield* getDiffRefs(input));
+        const refs = yield* getDiffRefs(input);
+        // Line comments are placed on the head read here, so it must be the one reviewed.
+        if (input.expectedHeadSha !== undefined && refs.headSha !== input.expectedHeadSha) {
+          return yield* new GitLabMutationRefusedError({
+            command: "glab",
+            cwd: input.cwd,
+            operation: "submitReview",
+            reasons: [`the head is now ${refs.headSha}, not ${input.expectedHeadSha}`],
+          });
+        }
         const rangedFileHeaders = input.comments.flatMap((comment) =>
           comment.startPosition !== undefined &&
           (comment.startPosition.kind !== "context" || comment.position.kind !== "context")
@@ -3290,7 +3160,7 @@ export const make = Effect.gen(function* () {
           host: input.host,
           path: `${mergeRequest}/approve`,
           method: "POST",
-          // GitLab answers 409 when the head is no longer this commit.
+          // GitLab answers 409 when `sha` is no longer the merge request's head.
           ...(input.expectedHeadSha === undefined
             ? {}
             : // oxlint-disable-next-line effecttsgo/global-json-in-effect -- serializes a fixed literal body from an already typed string for the CLI's stdin

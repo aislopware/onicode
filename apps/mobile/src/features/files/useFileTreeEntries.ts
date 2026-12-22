@@ -6,9 +6,10 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
-import { msg, useMessages } from "gt-react-native";
+import { useMessages, msg } from "gt-react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
+
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useDebouncedValue } from "../../state/queries";
@@ -20,7 +21,7 @@ function createDirectories() {
   return {
     target: {},
     entries: new Map<string, ReadonlyArray<ProjectEntry>>(),
-    errors: new Map<string, unknown>(),
+    errors: new Map<string, string>(),
     completeDirectories: new Set<string>(),
     listingCompletedAt: new Map<string, number>(),
     discoveries: new Map<string, ProjectEntry>(),
@@ -109,8 +110,8 @@ export function useFileTreeEntries(input: {
   readonly environmentId: EnvironmentId | null;
   readonly searchQuery: string;
 }) {
+  const m = useMessages();
   const { cwd, environmentId } = input;
-  const messages = useMessages();
   const searching = input.searchQuery.trim().length > 0;
   const query = input.searchQuery.trim().slice(0, 256);
   const debouncedQuery = useDebouncedValue(query, 200);
@@ -142,7 +143,7 @@ export function useFileTreeEntries(input: {
           ...savedDirectories,
           target: {},
           validatedDirectories: new Set<string>(),
-          errors: new Map<string, unknown>(),
+          errors: new Map<string, string>(),
           loading: new Set<string>(),
           isRefreshing: false,
         };
@@ -270,8 +271,12 @@ export function useFileTreeEntries(input: {
           ...current,
           loading,
           validatedDirectories,
-          // Kept raw and worded on read, so it follows a language switch.
-          errors: new Map(current.errors).set(directoryPath, error),
+          errors: new Map(current.errors).set(
+            directoryPath,
+            error instanceof Error
+              ? (errorDisplayMessage(error, m) ?? error.message)
+              : m(msg("Files unavailable")),
+          ),
         };
       });
     });
@@ -544,9 +549,6 @@ export function useFileTreeEntries(input: {
         : { ...current, expandedPaths: new Set(expandedPaths) };
     });
 
-  const directoryError = [...directories.errors].find(([path]) =>
-    snapshot.reachableDirectories.has(path),
-  )?.[1];
   return {
     revealSelection,
     expandedPaths: directories.expandedPaths,
@@ -560,11 +562,8 @@ export function useFileTreeEntries(input: {
     error:
       root.error ??
       (searching ? search.error : null) ??
-      (directoryError === undefined
-        ? null
-        : directoryError instanceof Error
-          ? (errorDisplayMessage(directoryError, messages) ?? directoryError.message)
-          : messages(msg("Files unavailable"))),
+      [...directories.errors].find(([path]) => snapshot.reachableDirectories.has(path))?.[1] ??
+      null,
     isPending:
       !missingRoot &&
       (root.isPending ||

@@ -1,11 +1,11 @@
-import type {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  VcsRef,
-  ProjectId,
-  WorktreeSubmodules,
+import {
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  type VcsRef,
+  type ProjectId,
+  type WorktreeSubmodules,
 } from "@onicode/contracts";
-import { thrownErrorMessage } from "@onicode/client-runtime/errors";
+import { gitCommandErrorDetail, thrownErrorMessage } from "@onicode/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@onicode/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { type M, mSource, msg } from "gt-react";
@@ -16,22 +16,10 @@ import type { MessageResolver } from "../i18n/messages";
 import { deriveCanInterruptRunningThread } from "../session-logic";
 export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@onicode/shared/git";
 
-/**
- * The branch a picker query creates. Edge whitespace of any script goes, since no branch list can
- * show it (an IME's U+3000 included); Git's own whitespace inside the name becomes a dash.
- */
-export function resolveNewBranchName(query: string): string {
-  return sanitizeNewRefName(query.trim());
-}
-
-/** Case variants share one loose ref file on macOS and Windows, so the server refuses them too. */
-export function hasBranchNamed(refs: ReadonlyArray<VcsRef>, name: string): boolean {
-  const lowered = name.toLowerCase();
-  return refs.some((ref) => ref.name.toLowerCase() === lowered);
-}
-
 export function toBranchActionErrorMessage(error: unknown, m: M): string {
-  return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
+  return (
+    gitCommandErrorDetail(error) ?? thrownErrorMessage(error, m) ?? m(msg("An error occurred."))
+  );
 }
 
 export interface EnvironmentOption {
@@ -451,56 +439,4 @@ export function shouldIncludeBranchPickerItem(input: {
     sanitizedQuery !== normalizedQuery &&
     refSearchMatches(itemValue, sanitizedQuery)
   );
-}
-
-interface PickedDraftWorkspace {
-  readonly environmentId?: unknown;
-  readonly projectId?: unknown;
-  readonly envMode?: unknown;
-  readonly worktreePath?: unknown;
-  readonly promotedTo?: unknown;
-}
-
-export interface DraftBranchPick {
-  readonly isCurrent: () => boolean;
-  /** Stops watching the draft once the pick has applied or given up. */
-  readonly settle: () => void;
-}
-
-/**
- * Watches a draft's workspace for one branch pick's lifetime, not the selector's: closing Thread
- * Details must not drop a checkout that lands later, but a workspace change or a later pick must.
- */
-export function beginDraftBranchPick<State>(
-  picks: Map<string, { readonly token: symbol; readonly stop: () => void }>,
-  key: string,
-  store: {
-    readonly getState: () => State;
-    readonly subscribe: (listener: (state: State) => void) => () => void;
-  },
-  readDraft: (state: State) => PickedDraftWorkspace | null,
-): DraftBranchPick {
-  const token = Symbol();
-  picks.get(key)?.stop();
-  const settle = () => {
-    if (picks.get(key)?.token !== token) return;
-    picks.delete(key);
-    unsubscribe();
-  };
-  let previous = readDraft(store.getState());
-  const unsubscribe = store.subscribe((state) => {
-    const current = readDraft(state);
-    if (
-      current?.environmentId !== previous?.environmentId ||
-      current?.projectId !== previous?.projectId ||
-      current?.envMode !== previous?.envMode ||
-      current?.worktreePath !== previous?.worktreePath ||
-      current?.promotedTo !== previous?.promotedTo
-    ) {
-      settle();
-    }
-    previous = current;
-  });
-  picks.set(key, { token, stop: unsubscribe });
-  return { isCurrent: () => picks.get(key)?.token === token, settle };
 }

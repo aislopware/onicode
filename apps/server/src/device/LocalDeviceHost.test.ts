@@ -11,7 +11,6 @@ import * as Ref from "effect/Ref";
 import * as FileSystem from "effect/FileSystem";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -61,22 +60,16 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   const stateDir = agentDeviceStateDir(path, path.join(baseDir, "userdata"));
   const daemonHealthy = yield* Ref.make(true);
   const runs: Array<ProcessRunner.ProcessRunInput> = [];
-  for (const [name, version, ...entries] of [
+  for (const [name, version, entry] of [
     ["expo-device-hub", DEVICE_HUB_VERSION, "dist/server/cli.mjs"],
-    ["agent-device", AGENT_DEVICE_VERSION, "bin/agent-device.mjs", "dist/src/index.js"],
+    ["agent-device", AGENT_DEVICE_VERSION, "bin/agent-device.mjs"],
   ]) {
     const installDir = path.join(baseDir, "tools", name!, version!);
-    for (const entry of entries) {
-      const entryPath = path.join(installDir, "node_modules", name!, entry);
-      yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
-      yield* fs.writeFileString(entryPath, "");
-    }
+    const entryPath = path.join(installDir, "node_modules", name!, entry!);
+    yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
+    yield* fs.writeFileString(entryPath, "");
     yield* fs.writeFileString(path.join(installDir, ".install-complete"), version!);
   }
-  // An older server left the hub's folder open to others.
-  const hubStateDir = path.join(baseDir, "userdata", "device", "hub");
-  yield* fs.makeDirectory(hubStateDir, { recursive: true });
-  yield* fs.chmod(hubStateDir, 0o755);
   if (previousDaemon) {
     yield* fs.makeDirectory(stateDir, { recursive: true });
     yield* fs.writeFileString(path.join(stateDir, "daemon.json"), JSON.stringify(previousDaemon));
@@ -230,58 +223,6 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("does not fall back to an older pinned daemon when upgrade startup fails", () =>
-    Effect.gen(function* () {
-      const previous = { httpPort: 12345, token: "previous-token", version: "0.22.2" };
-      const failure = processOutput(1, "", "busy");
-      const { host } = yield* agentFixture(
-        () => Effect.succeed(failure),
-        processOutput(0),
-        previous,
-      );
-      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
-      expect(error).toMatchObject({
-        _tag: "AgentDeviceStartError",
-        reason: "command_failed",
-        exitCode: 1,
-      });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("searches for the Android SDK at most every 30 seconds per environment", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      let sdkProbes = 0;
-      const counting = FileSystem.FileSystem.of({
-        ...fs,
-        exists: (file) => {
-          if (file.includes("Android")) sdkProbes++;
-          return fs.exists(file);
-        },
-      });
-      const environment: NodeJS.ProcessEnv = { HOME: "/nonexistent-home", PATH: "" };
-      const { host } = yield* agentFixture(
-        () => Effect.succeed(processOutput(0)),
-        processOutput(0),
-        undefined,
-        environment,
-      ).pipe(Effect.provideService(FileSystem.FileSystem, counting));
-      const afterStart = sdkProbes;
-      yield* host.ensureReady(() => Effect.void);
-      yield* host.summary;
-      yield* host.ensureReady(() => Effect.void);
-      expect(sdkProbes).toBe(afterStart);
-
-      environment.ANDROID_HOME = "/opt/android-sdk";
-      yield* host.summary;
-      expect(sdkProbes).toBeGreaterThan(afterStart);
-      const afterChange = sdkProbes;
-      yield* TestClock.adjust("30 seconds");
-      yield* host.ensureReady(() => Effect.void);
-      expect(sdkProbes).toBeGreaterThan(afterChange);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("reports unknown nonzero exits without exposing arbitrary command output", () =>
     Effect.gen(function* () {
       const result = processOutput(2, "invalid JSON", "private credentials");
@@ -325,13 +266,10 @@ describe("AgentDevice startup", () => {
       const path = yield* Path.Path;
       const { host, hub, baseDir } = yield* agentFixture(() => Effect.succeed(processOutput(0)));
       expect(hub.spawnedArgs[0]).toContain("--require-token");
-      const hubStateDir = path.join(baseDir, "userdata", "device", "hub");
-      expect(hub.spawnedEnvironments[0]?.EXPO_DEVICE_HUB_STATE_DIR).toBe(hubStateDir);
+      expect(hub.spawnedEnvironments[0]?.EXPO_DEVICE_HUB_STATE_DIR).toBe(
+        path.join(baseDir, "userdata", "device", "hub"),
+      );
       expect((yield* host.current)?.hub.token).toBe("hub-token");
-      if (HostProcess.Platform.defaultValue() !== "win32") {
-        const fs = yield* FileSystem.FileSystem;
-        expect((yield* fs.stat(hubStateDir)).mode & 0o077).toBe(0);
-      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -441,7 +379,6 @@ describe("Android SDK availability", () => {
     }),
   );
 
-  // regression: #38268 an ANDROID_HOME that is not an SDK must not stop detection
   it.effect("discovers the standard macOS SDK when ANDROID_HOME is unset or incomplete", () =>
     Effect.gen(function* () {
       const root = "/test/home/Library/Android/sdk";
@@ -483,30 +420,6 @@ it.effect.each([
     front: "emulated imagefile:<path> none",
     back: "emulated imagefile:<path> none",
     code: 0,
-    extra: undefined,
-    expected: undefined,
-  },
-  {
-    name: "user overrides",
-    front: "emulated none",
-    back: "emulated none",
-    code: 0,
-    extra: "-memory 4096 -camera-front none",
-    expected: "-camera-front emulated -camera-back emulated -memory 4096 -camera-front none",
-  },
-  {
-    name: "different camera capabilities",
-    front: "emulated none",
-    back: "emulated imagefile:<path> none",
-    code: 0,
-    extra: undefined,
-    expected: "-camera-front emulated",
-  },
-  {
-    name: "failed help probe",
-    front: "emulated none",
-    back: "emulated none",
-    code: 1,
     extra: undefined,
     expected: undefined,
   },

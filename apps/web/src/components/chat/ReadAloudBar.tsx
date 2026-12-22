@@ -1,7 +1,7 @@
 import { READ_ALOUD_SPEEDS } from "@onicode/contracts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
-import { ArrowDownIcon, ArrowUpIcon, PauseIcon, PlayIcon, SquareIcon } from "~/icons";
+import { ArrowDownIcon, ArrowUpIcon, PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";

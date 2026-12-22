@@ -24,8 +24,7 @@ import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@onicode/client-runtime/state/thread-requests";
 import { sendApprovalFeedback } from "@onicode/client-runtime/state/thread-requests";
-import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
+import { DateTime } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -52,6 +51,7 @@ const state = vi.hoisted(() => ({
   clearDraft: vi.fn(),
   appendAttachments: vi.fn(),
   mergeDraft: vi.fn(),
+  fileHolds: [] as string[],
   questionDrafts: {} as Record<
     string,
     { text: string; attachments: DraftComposerImageAttachment[] }
@@ -83,7 +83,6 @@ const state = vi.hoisted(() => ({
 vi.mock("react", () => ({
   useCallback: <A>(callback: A) => callback,
   useEffect: () => {},
-  useInsertionEffect: () => {},
   useLayoutEffect: () => {},
   useRef: <A>(current: A) => ({ current }),
   useMemo: <A>(factory: () => A) => factory(),
@@ -113,7 +112,7 @@ vi.mock("@onicode/client-runtime/state/context-window", async (importOriginal) =
 }));
 vi.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
 vi.mock("../lib/attachmentUpload", async () => {
-  const Effect = await import("effect/Effect");
+  const { Effect } = await import("effect");
   return {
     prepareTurnAttachments: vi.fn(
       (input: { readonly attachments: ReadonlyArray<{ readonly id: string }> }) =>
@@ -131,21 +130,22 @@ vi.mock("../lib/attachmentUpload", async () => {
   };
 });
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
-vi.mock("./queued-run-edit", async () => {
-  const draftKeys = await import("./queued-edit-draft-key");
-  return {
-    ...draftKeys,
-    useQueuedRunEdit: () => null,
-    getQueuedRunEdit: () => state.queuedEdit,
-    composerDraftKeyForThread: (threadKey: string) =>
-      state.queuedEdit
-        ? draftKeys.queuedEditDraftKey(threadKey, state.queuedEdit.runId)
-        : threadKey,
-    keptQueuedEditAttachments: () => [],
-    startQueuedRunEditSave: () => () => true,
-    resolveQueuedEditPayload: () => ({ attachments: [] }),
-  };
-});
+vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
+  retainComposerAttachmentFileForPreview: (attachment: { readonly fileUri: string }) => {
+    state.fileHolds.push(attachment.fileUri);
+    return () => {
+      state.fileHolds.splice(state.fileHolds.indexOf(attachment.fileUri), 1);
+    };
+  },
+}));
+vi.mock("./queued-run-edit", async () => ({
+  ...(await import("./queued-edit-draft-key")),
+  useQueuedRunEdit: () => null,
+  getQueuedRunEdit: () => state.queuedEdit,
+  keptQueuedEditAttachments: () => [],
+  startQueuedRunEditSave: () => () => true,
+  resolveQueuedEditPayload: () => ({ attachments: [] }),
+}));
 vi.mock("./preferences", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
@@ -201,7 +201,7 @@ vi.mock("./threads", async () => {
 });
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { dispatchingQueuedMessageIdsAtom: Atom.make({}), useThreadQueuedMessages: () => [] };
+  return { dispatchingQueuedMessageIdsAtom: Atom.make({}), useThreadOutboxMessages: () => ({}) };
 });
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
 vi.mock("./composer-attachment-uploads", async () => {
@@ -256,7 +256,6 @@ vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
 import { Alert } from "react-native";
-import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { appAtomRegistry } from "./atom-registry";
@@ -264,25 +263,10 @@ import {
   questionAttachmentDraftKey,
   questionAttachmentPreparationAtom,
 } from "./question-attachments";
-import {
-  appendComposerDraftText,
-  composerDraftsAtom,
-  type ComposerSendPress,
-} from "./use-composer-drafts";
+import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
 import { makeThreadRequestsResolvedAnnouncer } from "@onicode/client-runtime/state/thread-requests";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
-
-/** A press on the thread's own draft that shows the thread's mode and model. */
-function pressAt(overrides: Partial<ComposerSendPress> = {}): ComposerSendPress {
-  return {
-    runtimeMode: state.thread.runtimeMode as RuntimeMode,
-    modelSelection: state.thread.modelSelection as ModelSelection,
-    draftKey: "secondary:thread",
-    flushInput: async () => true,
-    ...overrides,
-  };
-}
 
 beforeEach(() => {
   state.queuedEdit = null;
@@ -300,7 +284,6 @@ beforeEach(() => {
   state.compactModel = null;
   state.compactDueAt = "";
   state.thread.latestRun = null;
-  state.thread.interactionMode = "default";
   state.projection = null;
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
@@ -346,53 +329,6 @@ describe("mobile task permissions", () => {
     });
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).toHaveBeenCalledOnce();
-  });
-
-  it("sends with the mode and model set when Send was pressed", async () => {
-    state.grantedEnvironments.add("secondary");
-    const atPress: ModelSelection = {
-      instanceId: ProviderInstanceId.make("codex"),
-      model: "gpt-5.4",
-    };
-    state.draft = {
-      ...state.draft,
-      runtimeMode: "full-access",
-      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
-    };
-    const press = pressAt({ runtimeMode: "approval-required", modelSelection: atPress });
-    const composer = useThreadComposerState(NO_SIDE_CHATS);
-    expect(await composer.onSendMessage(undefined, undefined, undefined, undefined, press)).toBe(
-      "message",
-    );
-    expect(state.enqueue).toHaveBeenLastCalledWith(
-      expect.objectContaining({ runtimeMode: "approval-required", modelSelection: atPress }),
-    );
-
-    // A press in a queued edit that closed while the editor flushed sends nothing.
-    vi.clearAllMocks();
-    const fromEdit = pressAt({ draftKey: "secondary:thread:queued-edit:run" });
-    expect(
-      await composer.onSendMessage(undefined, undefined, undefined, undefined, fromEdit),
-    ).toBeNull();
-    expect(state.enqueue).not.toHaveBeenCalled();
-
-    // Nor does a redirect when an approval arrived while the editor flushed.
-    let seen = true;
-    const redirect = composer.onSendMessage(
-      undefined,
-      async () => true,
-      undefined,
-      () => seen,
-      pressAt({
-        flushInput: async () => {
-          seen = false;
-          return true;
-        },
-      }),
-    );
-    expect(await redirect).toBeNull();
-    expect(state.enqueue).not.toHaveBeenCalled();
-    expect(state.clearDraft).not.toHaveBeenCalled();
   });
 
   it("keeps a connected read-only task's draft instead of queueing it with another environment's grant", async () => {
@@ -483,6 +419,10 @@ describe("mobile task permissions", () => {
 
   it("starts a side chat for /side instead of sending to the thread", async () => {
     state.grantedEnvironments.add("secondary");
+    state.serverConfig = {
+      ...state.serverConfig,
+      environment: { capabilities: { sideChats: true } },
+    } as ServerConfig;
     // The thread gets the composer's mode and model only on its next send.
     const selection: ModelSelection = {
       instanceId: ProviderInstanceId.make("codex"),
@@ -495,16 +435,10 @@ describe("mobile task permissions", () => {
       modelSelection: selection,
       runtimeMode: "approval-required",
     };
-    // The draft stays until the side chat has it, so a restart or a failed start keeps it.
-    const clearsDuringStart: number[] = [];
-    const startSideChat = vi.fn(async () => {
-      clearsDuringStart.push(state.clearDraft.mock.calls.length);
-      return true;
-    });
+    const startSideChat = vi.fn(async () => true);
     const composer = useThreadComposerState({ startSideChat });
     expect(composer.sideChatUnavailableReason).toBeNull();
     expect(await composer.onSendMessage()).toBeNull();
-    expect(clearsDuringStart).toEqual([0]);
     expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
       { environmentId: "secondary", threadId: "thread" },
       { text: "why does this fail?", attachments: [], titleSeed: "why does this fail?" },
@@ -546,70 +480,33 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).toHaveBeenCalled();
     state.draft = { ...state.draft, context: undefined };
 
-    // Edits made while it forks stay, with what was sent.
+    // A failed start restores the draft: text first, since the merge caps attachments, then
+    // the uncapped attachments. The local file stays on disk meanwhile, and no send runs from
+    // the half-restored draft.
     vi.clearAllMocks();
+    let heldDuringStart: string[] = [];
     startSideChat.mockImplementationOnce(async () => {
-      state.draft = { ...state.draft, text: `${state.draft.text} next draft` };
-      return true;
-    });
-    expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
-    expect(state.clearDraft).not.toHaveBeenCalled();
-    state.draft = { ...state.draft, text: "/side what is this?" };
-    // So does one iOS has not reported yet when the start lands, or a paste still on its way.
-    const flushes = [
-      async () => {
-        state.draft = { ...state.draft, text: `${state.draft.text} n` };
-        return true;
-      },
-      async () => false,
-    ];
-    for (const flushInput of flushes) {
-      state.draft = { ...state.draft, text: "/side what is this?" };
-      expect(
-        await useThreadComposerState({ startSideChat }).onSendMessage(
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          pressAt({ flushInput }),
-        ),
-      ).toBeNull();
-    }
-    expect(startSideChat).toHaveBeenCalled();
-    expect(state.clearDraft).not.toHaveBeenCalled();
-    state.draft = { ...state.draft, text: "/side what is this?" };
-
-    // A failed start leaves the draft as sent. A send meanwhile, even from a thread screen
-    // mounted again, says why it waits.
-    vi.clearAllMocks();
-    startSideChat.mockImplementationOnce(async () => {
-      expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
+      heldDuringStart = [...state.fileHolds];
       return false;
     });
-    expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
-    expect(startSideChat).toHaveBeenCalledOnce();
-    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
-      "Still sending your previous message.",
-      "Send again once it goes through or fails.",
-    );
-    expect(state.clearDraft).not.toHaveBeenCalled();
-    expect(state.mergeDraft).not.toHaveBeenCalled();
-    expect(state.appendAttachments).not.toHaveBeenCalled();
-    expect(state.enqueue).not.toHaveBeenCalled();
-
-    // A change before the fork, such as removing an attachment, waits for Send again.
-    vi.clearAllMocks();
-    vi.mocked(prepareTurnAttachments).mockImplementationOnce(() => {
-      state.draft = { ...state.draft, attachments: [] };
-      return Effect.die("upload cancelled") as never;
+    const shot = { id: "shot", fileUri: "file:///shot.png" } as DraftComposerImageAttachment;
+    const sent = { ...state.draft, attachments: [shot] };
+    state.draft = sent;
+    const restoring = useThreadComposerState({ startSideChat });
+    const restoreOrder: string[] = [];
+    state.mergeDraft.mockImplementationOnce(async (_key, content) => {
+      state.draft = { ...sent, text: "new text" };
+      await restoring.onSendMessage();
+      restoreOrder.push(`merge ${content.text}`);
     });
-    expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
-    expect(startSideChat).not.toHaveBeenCalled();
-    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
-      "Side chat not started",
-      "Draft changed while preparing this message. Review it and send again.",
+    state.appendAttachments.mockImplementationOnce((_key, attachments, options) =>
+      restoreOrder.push(`append ${attachments.length} restore=${options.restore}`),
     );
-    expect(state.clearDraft).not.toHaveBeenCalled();
+    expect(await restoring.onSendMessage()).toBeNull();
+    expect(restoreOrder).toEqual(["merge /side what is this?", "append 1 restore=true"]);
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(heldDuringStart).toEqual(["file:///shot.png"]);
+    expect(state.fileHolds).toEqual([]);
     // A model the send would refuse does not start a side chat either.
     vi.clearAllMocks();
     state.serverConfig = {
@@ -685,7 +582,6 @@ describe("mobile task permissions", () => {
       model: "claude-sonnet-5-5",
     };
     Object.assign(state.draft, { runtimeMode: "approval-required" });
-    state.thread.interactionMode = "plan";
     const composer = useThreadComposerState(NO_SIDE_CHATS);
     expect(await composer.onSendCommand("/goal clear")).toBe("message");
     expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
@@ -697,7 +593,6 @@ describe("mobile task permissions", () => {
         attachments: [],
         modelSelection: state.thread.modelSelection,
         runtimeMode: state.thread.runtimeMode,
-        interactionMode: "plan",
       }),
     );
     expect(state.clearDraft).not.toHaveBeenCalled();

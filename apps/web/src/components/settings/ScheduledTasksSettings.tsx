@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@onicode/client-runtime/connection";
 import { scheduledTaskDestinationRows } from "@onicode/client-runtime/scheduled-task-destination";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
@@ -8,7 +8,6 @@ import { AsyncResult } from "effect/reactivity";
 import {
   AlarmClockIcon,
   ArrowRightIcon,
-  ArrowRightLeftIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   Clock3Icon,
@@ -16,27 +15,24 @@ import {
   FlaskConicalIcon,
   InboxIcon,
   MessageSquareIcon,
-  EllipsisIcon as MoreHorizontalIcon,
+  MoreHorizontalIcon,
   PackageIcon,
   PencilIcon,
   PlayIcon,
   GitBranchIcon,
   PlusIcon,
   Trash2Icon,
-  TriangleAlertIcon,
-} from "~/icons";
-import { type ReactNode, type Ref, useContext, useImperativeHandle, useRef, useState } from "react";
+} from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
-  RemoteScheduleReplica,
   ScheduledTask,
   ScheduledTaskId,
   ScheduledTaskThreadMode,
   ScheduledTaskSendMode,
   ScheduledTaskUpsertInput,
-  ScheduledTaskUpsertSchedule,
   ScheduledTaskWebhookDeliverySummary,
   ThreadId,
 } from "@onicode/contracts";
@@ -52,16 +48,13 @@ import {
   nextLocalHour,
   scheduleTimeZoneLabel,
 } from "@onicode/client-runtime/scheduled-task-time-zone";
-import {
-  refusedScheduledTask,
-  scheduledTaskExpected,
-} from "@onicode/client-runtime/scheduled-task-draft";
 import { scheduledTaskWorktreeBaseRef } from "@onicode/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
 } from "@onicode/client-runtime/scheduled-task-send-mode";
 import {
+  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   ProviderInstanceId,
@@ -74,29 +67,22 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
-import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { webhookAddress } from "@onicode/client-runtime/webhook-address";
-import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import {
   useEnvironment,
   useEnvironmentHttpBaseUrl,
-  useEnvironments,
   type EnvironmentPresentation,
 } from "../../state/environments";
-import {
-  profileSyncEnvironment,
-  profileSyncMembersListAtom,
-  profileSyncStatusesAtom,
-  repoBindingsListAtom,
-} from "../../state/profileSync";
 import {
   useDestinationThreadShells,
   useProjects,
@@ -104,36 +90,29 @@ import {
 } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import {
-  environmentAtomList,
-  environmentIdsKey,
-} from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { requestConfirmDialog } from "../../confirmDialog";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@onicode/contracts";
-import { normalizeProjectPathForDispatch, resolvePastedPath } from "@onicode/shared/path";
+import { resolvePastedPath } from "@onicode/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { settingsScopeChanged } from "./settingsScopeNavigation";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
-  hasDraftChanges,
-  editorLeaveDecision,
   scheduleDraftErrors,
   toDateTimeLocalValue,
   webhookDeliveryLabel,
@@ -142,9 +121,7 @@ import {
   scheduleFromDraft,
   scheduleLabel,
   scheduledTaskDefaultModel,
-  modelSelectionKey,
   weekdayShortLabel,
-  rebaseDraft,
   taskToDraft,
   unbindDraftFromThread,
   type DraftState,
@@ -161,7 +138,6 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { createModelSelection } from "@onicode/shared/model";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import {
   Combobox,
   ComboboxEmpty,
@@ -212,14 +188,17 @@ const WORKSPACE_MODE_LABELS: Record<WorkspaceMode, string> = {
   existing_worktree: msg("Use a specific checkout"),
 };
 
-const SCOPE_SUMMARY_TEMPLATES: Record<string, (environments: string) => string | Msg> = {
-  "Not connected:": (environments) => msg`Not connected: ${{ environments }}`,
-  "Loading scheduled tasks on": (environments) =>
-    msg`Loading scheduled tasks on ${{ environments }}`,
-  "Could not load scheduled tasks:": (environments) =>
-    msg`Could not load scheduled tasks: ${{ environments }}`,
-  "No tasks on": (environments) => msg`No tasks on ${{ environments }}`,
-};
+const SCOPE_SUMMARY_TEMPLATES: Record<string, (values: { environments: string }) => string | Msg> =
+  {
+    "Not connected:": ({ environments }: { environments: string }) =>
+      msg`Not connected: ${{ environments }}`,
+    "Loading scheduled tasks on": ({ environments }: { environments: string }) =>
+      msg`Loading scheduled tasks on ${{ environments }}`,
+    "Could not load scheduled tasks:": ({ environments }: { environments: string }) =>
+      msg`Could not load scheduled tasks: ${{ environments }}`,
+    "No tasks on": ({ environments }: { environments: string }) =>
+      msg`No tasks on ${{ environments }}`,
+  };
 
 const EMPTY_DRAFT: DraftState = {
   editingId: null,
@@ -248,12 +227,12 @@ const EMPTY_DRAFT: DraftState = {
   signatureEnabled: false,
   ...WEBHOOK_SIGNATURE_DEFAULTS,
   signatureSecret: "",
+  maxDeliveryAgeMinutes: "",
   replayKey: "",
   coalesceKey: "",
   coalesceWindowSeconds: "",
   filters: [],
   savedFilters: [],
-  saved: null,
 };
 
 /** Starting points offered while an environment has no tasks; each opens the editor prefilled. */
@@ -402,7 +381,9 @@ function Field({
     <div className="space-y-1.5">
       <Label className="flex items-baseline justify-between" htmlFor={htmlFor}>
         <span>{label}</span>
-        {hint ? <span className="font-normal text-2xs text-muted-foreground">{hint}</span> : null}
+        {hint ? (
+          <span className="font-normal text-2xs text-muted-foreground/80">{hint}</span>
+        ) : null}
       </Label>
       {children}
     </div>
@@ -415,7 +396,8 @@ function deliveryOutcomeVariant(outcome: string) {
     outcome === "duplicate" ||
     outcome === "coalesced" ||
     outcome === "disabled" ||
-    outcome === "rate_limited"
+    outcome === "rate_limited" ||
+    outcome === "expired"
   ) {
     return "warning";
   }
@@ -504,7 +486,6 @@ export function ScheduledTasksSettings(target: {
     permittedEnvironments.find(
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
     ) ?? permittedEnvironments[0];
-  const syncEnvironments = connectedEnvironments.filter((entry) => entry.serverConfig !== null);
   const openCreationTemplate = creationEnvironment
     ? (template: Partial<DraftState>) =>
         setEditor({ environmentId: creationEnvironment.environmentId, task: null, template })
@@ -570,12 +551,6 @@ export function ScheduledTasksSettings(target: {
           </div>
         )}
       </SettingsSection>
-      {scope.kind !== "unavailable" && syncEnvironments.length > 0 ? (
-        <RemoteScheduledTasksSection
-          syncEnvironments={syncEnvironments}
-          destinationEnvironment={creationEnvironment}
-        />
-      ) : null}
       {editor ? (
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
@@ -670,7 +645,7 @@ function ScheduledTaskEnvironmentList({
         {populated.map(({ environment, tasks, timeZone }) => {
           const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
           return (
-            <div key={environment.environmentId} className="divide-y divide-border">
+            <div key={environment.environmentId} className="divide-y divide-border/50">
               <EnvironmentRow
                 kind={resolveEnvironmentMachineKind(environment.serverConfig)}
                 label={primary}
@@ -717,8 +692,9 @@ function ScheduledTaskEnvironmentList({
         ) : null}
         {Object.entries(summaries).map(([label, entries]) => {
           if (entries.length === 0) return null;
-          const template = SCOPE_SUMMARY_TEMPLATES[label];
-          const summary = template ? messages(template(entries.join(", "))) : label;
+          const summary = messages(
+            SCOPE_SUMMARY_TEMPLATES[label]?.({ environments: entries.join(", ") }) ?? label,
+          );
           return (
             <SharedTooltipTrigger
               key={label}
@@ -880,7 +856,7 @@ function ScheduledTaskTemplates({
               onUseTemplate({
                 ...template.draft,
                 title: messages(template.title),
-                prompt: messages(template.description),
+                prompt: template.description,
               })
             }
           >
@@ -959,7 +935,7 @@ function ScheduledTaskRow({
   readonly onEdit: () => void;
 }) {
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const locale = useLocale();
   const gt = useGT();
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
@@ -1280,7 +1256,13 @@ function WebhookDeliveriesDialog({
                     ) : null}
                     {delivery.missingFields.length > 0 ? (
                       <span className="text-muted-foreground">
-                        {gt`${plural({ count: delivery.missingFields.length }, { one: part`${{ count: delivery.missingFields.length }} empty placeholder`, other: part`${{ count: delivery.missingFields.length }} empty placeholders` })}`}
+                        {gt`${plural(
+                          { count: delivery.missingFields.length },
+                          {
+                            one: part`${{ count: delivery.missingFields.length }} empty placeholder`,
+                            other: part`${{ count: delivery.missingFields.length }} empty placeholders`,
+                          },
+                        )}`}
                       </span>
                     ) : null}
                   </button>
@@ -1409,7 +1391,24 @@ function WebhookEndpointField({
         </Button>
       </div>
       {note !== null ? <p className="text-xs text-muted-foreground">{note}</p> : null}
+      {endpoint.url !== null ? <WebhookDeliveryMode environmentId={environmentId} /> : null}
     </div>
+  );
+}
+
+function WebhookDeliveryMode({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const cloudLink = usePrimaryCloudLinkState();
+  if (cloudLink.target?.environmentId !== environmentId || cloudLink.data === null) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      {cloudLink.data.holdWebhooksWhileOffline
+        ? gt`Held for up to 24 hours while this environment is offline. `
+        : gt`Forwarded live. Requests fail while this environment is offline. `}
+      <Link to="/settings/access" className="underline underline-offset-2">
+        <T>Change in Sharing & access</T>
+      </Link>
+    </p>
   );
 }
 
@@ -1424,72 +1423,25 @@ function ScheduledTaskEditorDialog({
   readonly template?: Partial<DraftState> | undefined;
   readonly onClose: () => void;
 }) {
-  const gt = useGT();
   const [saving, setSaving] = useState(false);
-  const form = useRef<ScheduledTaskEditorFormHandle>(null);
-  const asking = useRef(false);
-  const leaving = useRef(false);
-  const confirmDiscard = async () => {
-    if (!form.current?.hasChanges()) return true;
-    const message = `${gt`Discard changes?`}\n${gt`Your unsaved changes will be lost.`}`;
-    const pending = requestConfirmDialog(message, { variant: "destructive" });
-    if (pending === undefined) return window.confirm(message);
-    asking.current = true;
-    return pending.finally(() => {
-      asking.current = false;
-    });
-  };
-  const close = () => {
-    leaving.current = true;
-    onClose();
-  };
-  const requestClose = async () => {
-    // The Escape that dismisses the confirmation must not queue another one.
-    if (saving || asking.current) return;
-    // A navigation can unmount the editor while the confirmation is open.
-    if ((await confirmDiscard()) && form.current !== null) close();
-  };
-  // Leaving the page or its scope unmounts the editor; Back and shortcuts would drop the draft unasked.
-  useBlocker({
-    shouldBlockFn: async ({ current, next }) => {
-      const decision = editorLeaveDecision({
-        closing: leaving.current,
-        unmountsEditor:
-          next.pathname !== current.pathname || settingsScopeChanged(current.search, next.search),
-        asking: asking.current,
-        saving,
-      });
-      if (decision === "wait-for-save") {
-        toastManager.add({
-          type: "info",
-          title: gt`Saving task`,
-          description: gt`Wait for the task to finish saving before leaving.`,
-        });
-      }
-      if (decision !== "ask") return decision !== "allow";
-      return !(await confirmDiscard());
-    },
-    enableBeforeUnload: false,
-  });
   return (
     <Dialog
       open
-      // A stray click outside would discard the unsaved draft; Escape, Cancel, and Close ask first.
+      // A stray click outside would discard the unsaved draft; Escape and Cancel still close it.
       disablePointerDismissal
       onOpenChange={(open) => {
-        if (!open) void requestClose();
+        if (!open && !saving) onClose();
       }}
     >
       {/* The form owns the draft so a keystroke re-renders it, not the dialog chrome. */}
       <DialogPopup className="max-w-xl">
         <ScheduledTaskEditorForm
-          ref={form}
           initialEnvironmentId={initialEnvironmentId}
           task={task}
           template={template}
           saving={saving}
           onSavingChange={setSaving}
-          onClose={close}
+          onClose={onClose}
         />
       </DialogPopup>
     </Dialog>
@@ -1651,7 +1603,7 @@ function ScheduledTaskDestination({
           <ComboboxPopup align="start" side="bottom" className="w-80">
             <ComboboxSearchInput
               aria-label={gt`Search threads`}
-              placeholder={gt`Search all threads…`}
+              placeholder={gt`Search all threads...`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -1682,10 +1634,7 @@ function ScheduledTaskDestination({
   );
 }
 
-type ScheduledTaskEditorFormHandle = { readonly hasChanges: () => boolean };
-
 function ScheduledTaskEditorForm({
-  ref,
   initialEnvironmentId,
   task,
   template,
@@ -1693,7 +1642,6 @@ function ScheduledTaskEditorForm({
   onSavingChange: setSaving,
   onClose,
 }: {
-  readonly ref: Ref<ScheduledTaskEditorFormHandle>;
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   readonly template?: Partial<DraftState> | undefined;
@@ -1702,23 +1650,25 @@ function ScheduledTaskEditorForm({
   readonly onClose: () => void;
 }) {
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const locale = useLocale();
   const gt = useGT();
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const environment = useEnvironment(environmentId);
-  const hasServerConfig = environment?.serverConfig != null;
-  const offersOnce = hasServerConfig || task?.schedule.type === "once";
-  const offersWebhook = hasServerConfig || task?.schedule.type === "webhook";
-  const offersThreadModes = hasServerConfig;
-  const offersGateScripts = hasServerConfig;
+  // Older servers reject one-time schedules, so offer Once only where it can save.
+  const offersOnce =
+    environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||
+    task?.schedule.type === "once";
+  const offersThreadModes =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersGateScripts =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
-  const tasksAtom = connected
-    ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} })
-    : null;
-  const tasksQuery = useEnvironmentQuery(tasksAtom, messages);
-  const registry = useContext(RegistryContext);
+  const tasksQuery = useEnvironmentQuery(
+    connected ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
+    messages,
+  );
   const allProjects = useProjects();
   const projectsOn = (id: EnvironmentId) =>
     allProjects.filter(
@@ -1739,7 +1689,7 @@ function ScheduledTaskEditorForm({
     "webhookTasks",
     messages,
   );
-  const [initialDraft] = useState<DraftState>(() =>
+  const [draft, setDraft] = useState<DraftState>(() =>
     task
       ? taskToDraft(task)
       : {
@@ -1748,7 +1698,6 @@ function ScheduledTaskEditorForm({
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         },
   );
-  const [draft, setDraft] = useState(initialDraft);
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
     .filter(
@@ -1791,26 +1740,11 @@ function ScheduledTaskEditorForm({
 
   const firstInstance = instanceEntries[0];
   const draftSelection = draft.modelSelection;
-  const defaultModel = scheduledTaskDefaultModel(
-    settings,
-    selectedProject ?? null,
-    instanceEntries,
-  );
-  const defaultModelKey = defaultModel ? modelSelectionKey(defaultModel) : "";
-  useImperativeHandle(
-    ref,
-    () => ({
-      hasChanges: () =>
-        environmentId !== initialEnvironmentId ||
-        hasDraftChanges(initialDraft, draft, defaultModelKey),
-    }),
-    [environmentId, initialEnvironmentId, initialDraft, draft, defaultModelKey],
-  );
   const activeSelection =
     draftSelection &&
     instanceEntries.some((entry) => entry.instanceId === draftSelection.instanceId && entry.enabled)
       ? draftSelection
-      : defaultModel;
+      : scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
   const activeInstanceId =
     activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = activeSelection?.model ?? "";
@@ -1881,7 +1815,8 @@ function ScheduledTaskEditorForm({
       schedule.type === "webhook" &&
       schedule.signature &&
       (!schedule.signature.header ||
-        (!schedule.signature.secret && draft.saved?.webhook?.hasSecret !== true))
+        (!schedule.signature.secret &&
+          !(liveTask?.schedule.type === "webhook" && liveTask.webhook?.hasSecret)))
     ) {
       reportFailure(gt`Signing secret is required`, gt`Enter the signature header and secret.`);
       return;
@@ -1900,13 +1835,6 @@ function ScheduledTaskEditorForm({
       );
       return;
     }
-    if (schedule.type === "webhook" && !offersWebhook) {
-      reportFailure(
-        gt`Webhooks are not available here`,
-        gt`This environment runs an older ${{ product: "Onicode" }}. Update it to run a task on a webhook, or pick another schedule.`,
-      );
-      return;
-    }
     if (draft.workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim()) {
       reportFailure(gt`Checkout path is required`, gt`Enter the path of the checkout to run in.`);
       return;
@@ -1915,10 +1843,7 @@ function ScheduledTaskEditorForm({
       draft.workspaceMode === "root"
         ? { type: "root" }
         : draft.workspaceMode === "existing_worktree"
-          ? {
-              type: "existing_worktree",
-              worktreePath: normalizeProjectPathForDispatch(draft.existingWorktreePath),
-            }
+          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath.trim() }
           : {
               type: "worktree",
               baseRef: worktreeBaseRef,
@@ -1943,11 +1868,8 @@ function ScheduledTaskEditorForm({
         clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
-      ...(offersGateScripts
-        ? { gateScript: draft.scheduleMode === "webhook" ? null : draft.gateScript.trim() || null }
-        : {}),
+      ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: "web",
-      ...(draft.saved === null ? {} : { expected: scheduledTaskExpected(draft.saved) }),
     };
     // Lock before React renders, and keep successful creates locked until the form closes.
     submissionPending.current = true;
@@ -1956,14 +1878,8 @@ function ScheduledTaskEditorForm({
     setSaving(false);
     if (result._tag === "Failure") {
       submissionPending.current = false;
-      // Another client's change refuses the save; keep the user's edits over what is stored now.
-      const latest = tasksAtom && AsyncResult.getOrElse(registry.get(tasksAtom), () => null);
-      const error = squashAtomCommandFailure(result);
-      const current =
-        refusedScheduledTask(error) ?? latest?.tasks.find((task) => task.id === draft.editingId);
-      if (current !== undefined) setDraft((latest) => rebaseDraft(latest, current));
       if (!isAtomCommandInterrupted(result)) {
-        reportFailure(gt`Could not save scheduled task`, error);
+        reportFailure(gt`Could not save scheduled task`, squashAtomCommandFailure(result));
       }
       return;
     }
@@ -2096,7 +2012,8 @@ function ScheduledTaskEditorForm({
             }
           />
 
-          {draft.threadMode === "continue" ? (
+          {draft.threadMode === "continue" &&
+          environment?.serverConfig?.environment.capabilities.scheduledTaskSendMode === true ? (
             <Field
               label={gt({ context: "how a scheduled task sends its prompt" })`Delivery`}
               htmlFor="scheduled-task-send-mode"
@@ -2343,14 +2260,12 @@ function ScheduledTaskEditorForm({
                 <Toggle value="interval">
                   <T>Every interval</T>
                 </Toggle>
-                {offersWebhook || draft.scheduleMode === "webhook" ? (
-                  <Toggle
-                    value="webhook"
-                    disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
-                  >
-                    <T>On webhook</T>
-                  </Toggle>
-                ) : null}
+                <Toggle
+                  value="webhook"
+                  disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
+                >
+                  <T>On webhook</T>
+                </Toggle>
               </ToggleGroup>
             </div>
 
@@ -2370,6 +2285,27 @@ function ScheduledTaskEditorForm({
                 <p className="text-xs text-muted-foreground">
                   {gt`Each request runs the prompt. Use ${{ bodyPath: "{{body.path}}" }}, ${{ headerName: "{{headers.name}}" }}, ${{ queryName: "{{query.name}}" }}, ${{ body: "{{body}}" }} or ${{ request: "{{request}}" }} in the prompt; only what it names reaches the agent.`}
                 </p>
+                <Field
+                  label={gt`Skip requests older than`}
+                  hint={gt`minutes, optional`}
+                  htmlFor="scheduled-task-max-age"
+                >
+                  <Input
+                    id="scheduled-task-max-age"
+                    type="number"
+                    nativeInput
+                    min={1}
+                    max={MAX_WEBHOOK_DELIVERY_AGE_MINUTES}
+                    placeholder={gt`Run every request`}
+                    value={draft.maxDeliveryAgeMinutes}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        maxDeliveryAgeMinutes: event.target.value,
+                      }))
+                    }
+                  />
+                </Field>
                 <WebhookFiltersField
                   filters={draft.filters}
                   onChange={(filters) => setDraft((current) => ({ ...current, filters }))}
@@ -2502,7 +2438,7 @@ function ScheduledTaskEditorForm({
                         autoComplete="off"
                         value={draft.signatureSecret}
                         placeholder={
-                          draft.saved?.webhook?.hasSecret === true
+                          liveTask?.schedule.type === "webhook" && liveTask.webhook?.hasSecret
                             ? gt`Unchanged`
                             : gt`Shared secret`
                         }
@@ -2606,7 +2542,13 @@ function ScheduledTaskEditorForm({
                   }
                 />
                 <span className="text-xs text-muted-foreground">
-                  {gt`${plural({ count: Number(draft.intervalMinutes) }, { one: "minute", other: "minutes" })}`}
+                  {gt`${plural(
+                    { count: Number(draft.intervalMinutes) },
+                    {
+                      one: "minute",
+                      other: "minutes",
+                    },
+                  )}`}
                 </span>
               </div>
             )}
@@ -2671,485 +2613,5 @@ function ScheduledTaskEditorForm({
         </Button>
       </DialogFooter>
     </>
-  );
-}
-
-const remoteSchedulesListAtom = environmentAtomList(
-  "web-remote-scheduled-tasks-list",
-  (environmentId) => profileSyncEnvironment.remoteSchedules({ environmentId, input: {} }),
-);
-
-function convertReplicaSchedule(
-  schedule: RemoteScheduleReplica["schedule"],
-): ScheduledTaskUpsertSchedule | null {
-  if (schedule.type === "webhook") return null;
-  if (schedule.type === "interval") {
-    return {
-      type: "interval",
-      everyMs: Math.max(MIN_SCHEDULED_TASK_INTERVAL_MS, schedule.everyMs),
-    };
-  }
-  return schedule;
-}
-
-function RemoteScheduledTasksSection({
-  syncEnvironments,
-  destinationEnvironment,
-}: {
-  readonly syncEnvironments: ReadonlyArray<EnvironmentPresentation>;
-  readonly destinationEnvironment: EnvironmentPresentation | undefined;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
-  const clientSettings = useClientSettings();
-  const { environments: allEnvironments } = useEnvironments();
-  const syncKey = environmentIdsKey(syncEnvironments.map((entry) => entry.environmentId));
-  const remoteQueries = useAtomValue(remoteSchedulesListAtom(syncKey));
-  const statusQueries = useAtomValue(profileSyncStatusesAtom(syncKey));
-  const memberQueries = useAtomValue(profileSyncMembersListAtom(syncKey));
-  const [movingReplica, setMovingReplica] = useState<RemoteScheduleReplica | null>(null);
-
-  const memberToEnvironment = new Map<string, EnvironmentPresentation>();
-  const destinationMemberIds = new Set<string>();
-  for (let index = 0; index < syncEnvironments.length; index += 1) {
-    const env = syncEnvironments[index]!;
-    const statusResult = statusQueries[index];
-    const membersResult = memberQueries[index];
-    const status = statusResult ? AsyncResult.getOrElse(statusResult, () => null) : null;
-    if (status?.memberId) {
-      memberToEnvironment.set(status.memberId, env);
-      if (destinationEnvironment && env.environmentId === destinationEnvironment.environmentId) {
-        destinationMemberIds.add(status.memberId);
-      }
-    }
-    const members = membersResult
-      ? (AsyncResult.getOrElse(membersResult, () => null)?.members ?? [])
-      : [];
-    for (const member of members) {
-      if (!member.environmentId) continue;
-      const connected = allEnvironments.find(
-        (candidate) =>
-          candidate.environmentId === member.environmentId &&
-          candidate.connection.phase === "connected" &&
-          candidate.serverConfig !== null,
-      );
-      if (connected && !memberToEnvironment.has(member.memberId)) {
-        memberToEnvironment.set(member.memberId, connected);
-      }
-    }
-  }
-
-  const deduped = new Map<string, RemoteScheduleReplica>();
-  for (const query of remoteQueries) {
-    const data = AsyncResult.getOrElse(query, () => null);
-    if (!data) continue;
-    for (const replica of data.schedules) {
-      if (destinationMemberIds.has(replica.ownerMemberId)) continue;
-      const key = `${replica.ownerMemberId}:${replica.taskId}`;
-      const existing = deduped.get(key);
-      if (!existing || replica.updatedAt > existing.updatedAt) {
-        deduped.set(key, replica);
-      }
-    }
-  }
-
-  const replicas = [...deduped.values()].toSorted((a, b) => a.title.localeCompare(b.title));
-  if (replicas.length === 0) return null;
-
-  return (
-    <>
-      <SettingsSection
-        id="remote-scheduled-tasks"
-        title={gt`Tasks on other synced machines`}
-        description={
-          <T>
-            Read-only schedule replicas from other machines in your sync profile. Move a task to run
-            it on this machine instead.
-          </T>
-        }
-      >
-        {replicas.map((replica) => {
-          const ownerEnv = memberToEnvironment.get(replica.ownerMemberId) ?? null;
-          const ownerLabel = replica.ownerLabel ?? ownerEnv?.label ?? replica.ownerMemberId;
-          const cannotMove =
-            replica.hasBoundThread ||
-            replica.schedule.type === "webhook" ||
-            replica.hasGateScript === true;
-          const moveButton = (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={cannotMove || destinationEnvironment === undefined}
-              onClick={() => setMovingReplica(replica)}
-            >
-              <ArrowRightLeftIcon className="size-3.5" />
-              <T>Move here</T>
-            </Button>
-          );
-          return (
-            <SettingsRow
-              key={`${replica.ownerMemberId}:${replica.taskId}`}
-              title={
-                <span className="flex flex-wrap items-center gap-2">
-                  <span>{replica.title}</span>
-                  <Badge variant="outline" size="sm">
-                    {ownerLabel}
-                  </Badge>
-                  <Badge variant={ownerEnv !== null ? "success" : "secondary"} size="sm">
-                    {ownerEnv !== null ? <T>Online</T> : <T>Offline</T>}
-                  </Badge>
-                </span>
-              }
-              description={<span className="line-clamp-2">{replica.prompt}</span>}
-              status={
-                <div className="flex flex-wrap items-center gap-2">
-                  <span>
-                    {scheduleLabel(
-                      replica.schedule,
-                      clientSettings.timestampFormat,
-                      replica.timeZone,
-                      replica.nextRunAt,
-                      messages,
-                      locale,
-                    )}{" "}
-                    ·{" "}
-                    {!replica.enabled ? (
-                      gt`Paused`
-                    ) : replica.schedule.type === "webhook" ? (
-                      gt`Listening`
-                    ) : replica.nextRunAt ? (
-                      <T>
-                        Next run <ScheduledRelativeLabel value={replica.nextRunAt} />
-                      </T>
-                    ) : (
-                      gt`Not scheduled`
-                    )}
-                  </span>
-                  {replica.lastRunStatus !== "never" ? (
-                    <Badge variant={statusVariant(replica.lastRunStatus)}>
-                      {messages(RUN_STATUS_LABELS[replica.lastRunStatus])}
-                    </Badge>
-                  ) : null}
-                </div>
-              }
-              control={
-                cannotMove ? (
-                  <SharedTooltipTrigger
-                    render={<span className="inline-flex" />}
-                    label={
-                      replica.hasGateScript === true &&
-                      !replica.hasBoundThread &&
-                      replica.schedule.type !== "webhook"
-                        ? gt`Tasks with a gate script cannot be moved; create a new task here instead.`
-                        : gt`Thread-bound and webhook tasks cannot be moved; create a new task here instead.`
-                    }
-                  >
-                    {moveButton}
-                  </SharedTooltipTrigger>
-                ) : (
-                  moveButton
-                )
-              }
-            />
-          );
-        })}
-      </SettingsSection>
-      {movingReplica && destinationEnvironment ? (
-        <MoveRemoteScheduleDialog
-          key={`${movingReplica.ownerMemberId}:${movingReplica.taskId}`}
-          replica={movingReplica}
-          destinationEnvironment={destinationEnvironment}
-          ownerEnvironment={memberToEnvironment.get(movingReplica.ownerMemberId) ?? null}
-          onClose={() => setMovingReplica(null)}
-        />
-      ) : null}
-    </>
-  );
-}
-
-function MoveRemoteScheduleDialog({
-  replica,
-  destinationEnvironment,
-  ownerEnvironment,
-  onClose,
-}: {
-  readonly replica: RemoteScheduleReplica;
-  readonly destinationEnvironment: EnvironmentPresentation;
-  readonly ownerEnvironment: EnvironmentPresentation | null;
-  readonly onClose: () => void;
-}) {
-  const gt = useGT();
-  const locale = useFormattingLocale();
-  const allProjects = useProjects();
-  const destProjects = allProjects.filter(
-    (project) => project.environmentId === destinationEnvironment.environmentId,
-  );
-  const bindingsQuery = useAtomValue(
-    repoBindingsListAtom(environmentIdsKey([destinationEnvironment.environmentId])),
-  );
-  const bindingsResult = bindingsQuery[0];
-  const bindings = bindingsResult
-    ? (AsyncResult.getOrElse(bindingsResult, () => null)?.bindings ?? [])
-    : [];
-  const matchedBinding = replica.repoScopeKey
-    ? bindings.find(
-        (binding) =>
-          binding.repoScopeKey === replica.repoScopeKey && binding.boundVia !== "unlinked",
-      )
-    : undefined;
-  const defaultProjectId =
-    (matchedBinding && destProjects.some((project) => project.id === matchedBinding.projectId)
-      ? matchedBinding.projectId
-      : destProjects[0]?.id) ?? "";
-
-  const [chosenProjectId, setChosenProjectId] = useState<string | null>(null);
-  const selectedProjectId =
-    chosenProjectId !== null && destProjects.some((project) => project.id === chosenProjectId)
-      ? chosenProjectId
-      : defaultProjectId;
-  const [offlineConfirmed, setOfflineConfirmed] = useState(false);
-  const [moving, setMoving] = useState(false);
-
-  const canUpsertDestination = useAtomValue(
-    serverEnvironment.upsertScheduledTask.permissionAtom(destinationEnvironment.environmentId),
-  );
-  const destProviders = useAtomValue(
-    serverEnvironment.providersValueAtom(destinationEnvironment.environmentId),
-  );
-  const destSettings = useEnvironmentSettings(destinationEnvironment.environmentId);
-  const destinationRuntimeMode =
-    clampManagedRuntimeMode(
-      destinationEnvironment.serverConfig?.managedPolicy,
-      destSettings.defaultRuntimeMode,
-    ) ?? destSettings.defaultRuntimeMode;
-  const selectedProject = destProjects.find((project) => project.id === selectedProjectId) ?? null;
-  const instanceEntries = providerInstanceEntriesFor(
-    destProviders ?? [],
-    destSettings,
-    selectedProject?.id ?? null,
-  );
-  const defaultModel = scheduledTaskDefaultModel(destSettings, selectedProject, instanceEntries);
-
-  const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
-    reportFailure: false,
-  });
-  const setTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
-    reportFailure: false,
-  });
-
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const ownerLabel = replica.ownerLabel ?? ownerEnvironment?.label ?? replica.ownerMemberId;
-  const isOffline = ownerEnvironment === null;
-  const convertedSchedule = convertReplicaSchedule(replica.schedule);
-  const formattedNextRun = replica.nextRunAt
-    ? formatDateTimeTimestamp(replica.nextRunAt, timestampFormat, locale)
-    : null;
-
-  const canConfirm =
-    !moving &&
-    canUpsertDestination &&
-    convertedSchedule !== null &&
-    selectedProject !== null &&
-    defaultModel !== null &&
-    (!isOffline || offlineConfirmed);
-
-  const handleConfirm = async () => {
-    if (!canConfirm || convertedSchedule === null || selectedProject === null || !defaultModel) {
-      return;
-    }
-    setMoving(true);
-    const input: ScheduledTaskUpsertInput = {
-      title: replica.title,
-      prompt: replica.prompt,
-      enabled: replica.enabled,
-      schedule: convertedSchedule,
-      projectId: selectedProject.id,
-      threadMode: replica.threadMode === "continue" ? "new_thread" : replica.threadMode,
-      workspaceStrategy: { type: "root" },
-      modelSelection: defaultModel,
-      runtimeMode: destinationRuntimeMode,
-      interactionMode: "default",
-      movedFrom: {
-        memberId: replica.ownerMemberId,
-        taskId: replica.taskId,
-      },
-    };
-    const createResult = await upsertTask({
-      environmentId: destinationEnvironment.environmentId,
-      input,
-    });
-    if (createResult._tag === "Failure") {
-      setMoving(false);
-      if (!isAtomCommandInterrupted(createResult)) {
-        toastManager.add({
-          type: "error",
-          title: gt`Could not move scheduled task`,
-          description: String(squashAtomCommandFailure(createResult)),
-        });
-      }
-      return;
-    }
-
-    if (ownerEnvironment !== null) {
-      const disableResult = await setTaskEnabled({
-        environmentId: ownerEnvironment.environmentId,
-        input: { id: replica.taskId, enabled: false },
-      });
-      if (disableResult._tag === "Failure" && !isAtomCommandInterrupted(disableResult)) {
-        setMoving(false);
-        toastManager.add({
-          type: "warning",
-          title: gt`Created on ${{ destination: destinationEnvironment.label }}, but could not pause on ${{ owner: ownerLabel }}`,
-          description: String(squashAtomCommandFailure(disableResult)),
-        });
-        onClose();
-        return;
-      }
-    }
-
-    setMoving(false);
-    toastManager.add({
-      type: "success",
-      title: isOffline
-        ? gt`Moved "${{ title: replica.title }}" to ${{ destination: destinationEnvironment.label }}`
-        : gt`Moved "${{ title: replica.title }}" from ${{ owner: ownerLabel }}`,
-    });
-    onClose();
-  };
-
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !moving) onClose();
-      }}
-    >
-      <DialogPopup className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            <T>
-              Move “<Var>{replica.title}</Var>” to <Var>{destinationEnvironment.label}</Var>
-            </T>
-          </DialogTitle>
-          <DialogDescription>
-            {isOffline ? (
-              <T>
-                <Var>{ownerLabel}</Var> is offline. Creating a copy here takes over the schedule on{" "}
-                <Var>{destinationEnvironment.label}</Var>.
-              </T>
-            ) : (
-              <T>
-                Creates this task on <Var>{destinationEnvironment.label}</Var> and pauses the old
-                copy on <Var>{ownerLabel}</Var>.
-              </T>
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel>
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="move-remote-schedule-project">
-                <T>
-                  Project on <Var>{destinationEnvironment.label}</Var>
-                </T>
-              </Label>
-              {destProjects.length === 0 ? (
-                <p className="text-xs text-destructive-foreground">
-                  <T>
-                    Add a project on <Var>{destinationEnvironment.label}</Var> before moving this
-                    task.
-                  </T>
-                </p>
-              ) : (
-                <Select
-                  value={selectedProjectId}
-                  onValueChange={(value) => {
-                    if (typeof value === "string") setChosenProjectId(value);
-                  }}
-                >
-                  <SelectTrigger id="move-remote-schedule-project" size="sm">
-                    <SelectValue>{selectedProject?.title}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {destProjects.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.title}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              )}
-            </div>
-
-            {defaultModel === null ? (
-              <p className="text-xs text-destructive-foreground">
-                <T>
-                  Configure at least one available provider on{" "}
-                  <Var>{destinationEnvironment.label}</Var> before moving this task.
-                </T>
-              </p>
-            ) : null}
-
-            {isOffline ? (
-              <div className="space-y-3 rounded-lg border border-warning/30 bg-warning/6 p-3 text-xs">
-                <div className="flex items-start gap-2 text-warning-foreground">
-                  <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
-                  <div className="space-y-1">
-                    <p className="font-medium">
-                      <T>
-                        <Var>{ownerLabel}</Var> is currently offline
-                      </T>
-                    </p>
-                    <p className="text-muted-foreground">
-                      {formattedNextRun !== null ? (
-                        <T>
-                          Next scheduled run on <Var>{ownerLabel}</Var>:{" "}
-                          <span className="tabular-nums font-medium text-foreground">
-                            <Var>{formattedNextRun}</Var>
-                          </span>
-                          . If <Var>{ownerLabel}</Var> wakes up before syncing, this task may fire
-                          once on both machines.
-                        </T>
-                      ) : (
-                        <T>
-                          If <Var>{ownerLabel}</Var> wakes up before syncing, this task may fire
-                          once on both machines.
-                        </T>
-                      )}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-start gap-2">
-                  <Checkbox
-                    id="move-remote-schedule-offline-confirm"
-                    checked={offlineConfirmed}
-                    disabled={moving}
-                    onCheckedChange={(checked) => setOfflineConfirmed(checked === true)}
-                  />
-                  <label
-                    htmlFor="move-remote-schedule-offline-confirm"
-                    className="cursor-pointer text-xs text-foreground"
-                  >
-                    <T>
-                      I understand this task may run once on both machines before{" "}
-                      <Var>{ownerLabel}</Var> syncs.
-                    </T>
-                  </label>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </DialogPanel>
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" size="sm" disabled={moving} />}>
-            <T>Cancel</T>
-          </DialogClose>
-          <Button size="sm" disabled={!canConfirm} onClick={() => void handleConfirm()}>
-            <T>Move here</T>
-          </Button>
-        </DialogFooter>
-      </DialogPopup>
-    </Dialog>
   );
 }

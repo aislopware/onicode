@@ -3,6 +3,7 @@ import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { Navigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
+import { isElectron } from "~/env";
 import { textDirection } from "~/textDirection";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import { useEnvironment } from "../../state/environments";
@@ -56,7 +57,7 @@ export function LinkedThreadPage(props: {
         visible
         autoConnect={props.autoConnect === true}
         renderHeader={(title) => (
-          <WorkspacePageHeader className="relative bg-background">
+          <WorkspacePageHeader electron={isElectron} className="relative bg-background">
             <WorkspaceBreadcrumb ariaLabel={gt`Thread breadcrumb`}>
               <WorkspaceBreadcrumbItem current>
                 <h1 className="truncate" dir={textDirection(title)}>

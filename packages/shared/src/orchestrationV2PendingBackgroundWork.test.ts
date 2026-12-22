@@ -4,7 +4,6 @@ import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
-  hasPendingBackgroundSubagent,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -33,22 +32,12 @@ describe("derivePendingBackgroundWork", () => {
           title: null,
         },
         { id: "unknown-item", type: "subagent", status: "running", title: null },
-        {
-          id: "delegated-item",
-          owningProviderInstanceId: owner,
-          origin: "app_owned",
-          type: "subagent",
-          status: "running",
-          title: null,
-        },
       ],
     });
     expect(tasks).toEqual([
       { taskId: "owned-item", kind: "subagent", providerInstanceId: owner },
       { taskId: "unknown-item", kind: "subagent" },
-      { taskId: "delegated-item", kind: "subagent" },
     ]);
-    expect(hasPendingBackgroundSubagent(tasks.slice(1), owner)).toBe(false);
   });
 
   it("takes a roster subagent's instance from its owning provider thread", () => {
@@ -164,17 +153,9 @@ describe("derivePendingBackgroundWork", () => {
   });
 
   it("includes nonterminal turn items and excludes completed ones", () => {
-    const script = `python3 - <<'EOF'\n${"print('step')\n".repeat(2_000)}EOF`;
     const tasks = derivePendingBackgroundWork({
       latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
-      providerThreads: [
-        {
-          id: "pt-1" as never,
-          pendingBackgroundTasks: [
-            { taskId: "roster", kind: "command", description: script, command: script },
-          ],
-        },
-      ],
+      providerThreads: [{ id: "pt-1" as never }],
       turnItems: [
         {
           id: "item-1" as never,
@@ -192,24 +173,9 @@ describe("derivePendingBackgroundWork", () => {
           nativeItemRef: { nativeId: "cmd-2" },
           input: "echo done",
         },
-        {
-          id: "item-3" as never,
-          type: "subagent",
-          status: "running",
-          title: null,
-          nativeItemRef: { nativeId: "sub-3" },
-          prompt: `Review this diff:\n${"+ line\n".repeat(10_000)}`,
-        },
       ],
     });
-    const [roster, command, subagent] = tasks;
-    expect(command).toEqual({ taskId: "cmd-1", description: "npm test", kind: "command" });
-    // Shell rows reach every thread list, so long commands and prompts are cut to a preview.
-    for (const text of [roster?.description, roster?.command, subagent?.description]) {
-      expect(text?.length).toBeLessThanOrEqual(1_000);
-    }
-    expect(roster?.command?.startsWith("python3 - <<'EOF'\nprint('step')")).toBe(true);
-    expect(subagent?.description?.startsWith("Review this diff:\n+ line")).toBe(true);
+    expect(tasks).toEqual([{ taskId: "cmd-1", description: "npm test", kind: "command" }]);
   });
 
   it("excludes Grok persistent monitors", () => {

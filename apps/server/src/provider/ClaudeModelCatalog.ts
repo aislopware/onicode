@@ -6,10 +6,7 @@ import {
   type ServerProviderModel,
   type ServerProviderUpdateRequiredModel,
 } from "@onicode/contracts";
-import type {
-  FastModeDisabledReason,
-  ModelInfo as ClaudeModelInfo,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { ModelInfo as ClaudeModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import * as Option from "effect/Option";
 import {
   getModelSelectionStringOptionValue,
@@ -253,80 +250,6 @@ export function claudeReportedModels(
   return { models, hasNonCatalogModels };
 }
 
-/** `opus` for `opus`, `opus[1m]` and `claude-opus-5-5`; undefined for gateway ids. */
-function claudeModelFamily(id: string): string | undefined {
-  const value = stripClaudeContextWindowSuffix(id).toLowerCase();
-  return /^claude-([a-z]+)-/.exec(value)?.[1] ?? (/^[a-z]+$/.test(value) ? value : undefined);
-}
-
-/**
- * Drops built-in models whose family Claude Code does not offer, as when `availableModels`
- * limits it. Reports naming no built-in family, such as gateway-only lists, change nothing.
- */
-export function claudeModelsOfferedByReport(
-  models: ReadonlyArray<ServerProviderModel>,
-  reported: ReadonlyArray<ClaudeModelInfo> | undefined,
-): ReadonlyArray<ServerProviderModel> {
-  const builtInFamilies = new Set(
-    models.flatMap((model) => (model.isCustom ? [] : [claudeModelFamily(model.slug)])),
-  );
-  const offered = new Set(
-    (reported ?? [])
-      .flatMap((info) => [info.value === "default" ? "" : info.value, info.resolvedModel ?? ""])
-      .map(claudeModelFamily)
-      .filter((family) => family !== undefined && builtInFamilies.has(family)),
-  );
-  if (offered.size === 0) return models;
-  return models.filter((model) => {
-    const family = model.isCustom ? undefined : claudeModelFamily(model.slug);
-    return family === undefined || offered.has(family);
-  });
-}
-
-function withoutFastModeOption(capabilities: ModelCapabilities | null): ModelCapabilities | null {
-  const descriptors = capabilities?.optionDescriptors;
-  if (!capabilities || !descriptors?.some((descriptor) => descriptor.id === "fastMode")) {
-    return capabilities;
-  }
-  return {
-    ...capabilities,
-    optionDescriptors: descriptors.filter((descriptor) => descriptor.id !== "fastMode"),
-  };
-}
-
-export function withoutClaudeFastMode(
-  models: ReadonlyArray<ServerProviderModel>,
-): ReadonlyArray<ServerProviderModel> {
-  return models.map((model) => ({
-    ...model,
-    capabilities: withoutFastModeOption(model.capabilities),
-  }));
-}
-
-export function withoutClaudeCatalogFastMode(catalog: ClaudeModelCatalog): ClaudeModelCatalog {
-  return {
-    models: catalog.models.map((entry) => ({
-      ...entry,
-      model: { ...entry.model, capabilities: withoutFastModeOption(entry.model.capabilities) },
-    })),
-  };
-}
-
-/**
- * Fast mode reasons that hold whatever Onicode sends. Others, such as `preference`, `pending`
- * or `network_error`, still let a session opt in or clear up on their own.
- */
-const CLAUDE_FAST_MODE_BLOCKING_REASONS: ReadonlySet<FastModeDisabledReason> = new Set([
-  "free",
-  "extra_usage_disabled",
-  "not_first_party",
-  "disabled_by_env",
-]);
-
-export function isClaudeFastModeBlocked(reason: FastModeDisabledReason | undefined): boolean {
-  return reason !== undefined && CLAUDE_FAST_MODE_BLOCKING_REASONS.has(reason);
-}
-
 export function resolveClaudeCatalogModel(
   catalog: ClaudeModelCatalog,
   slugOrAlias: string | null | undefined,
@@ -341,38 +264,11 @@ export function resolveClaudeCatalogModel(
   );
 }
 
-/**
- * Names the model Claude Code reported running when it is not the built-in one requested,
- * as when settings limit the account to other models. Unknown requests are not compared.
- */
-export function claudeModelSubstitution(
-  catalog: ClaudeModelCatalog,
-  requested: string,
-  reported: string | undefined,
-): { readonly requested: string; readonly reported: string } | undefined {
-  const requestedEntry = resolveClaudeCatalogModel(
-    catalog,
-    stripClaudeContextWindowSuffix(requested),
-  );
-  const reportedId = stripClaudeBackendDecoration(
-    stripClaudeContextWindowSuffix(reported ?? "").toLowerCase(),
-  );
-  if (!requestedEntry || !reportedId) return undefined;
-  const reportedEntry =
-    resolveClaudeCatalogModel(catalog, reportedId) ??
-    resolveClaudeCatalogModel(catalog, reportedId.replace(/-\d{8}$/, ""));
-  if (reportedEntry?.model.slug === requestedEntry.model.slug) return undefined;
-  return {
-    requested: requestedEntry.model.name,
-    reported: reportedEntry?.model.name ?? reported!.trim(),
-  };
-}
-
 // Cloud backends decorate first-party ids: Bedrock adds a region prefix and a
 // version ("us.anthropic.claude-opus-4-6-v1"), Vertex adds "@<date>".
 function stripClaudeBackendDecoration(wireModel: string): string {
   return wireModel
-    .replace(/^(?:[a-z0-9-]+\.)?anthropic\./, "")
+    .replace(/^(?:[a-z-]+\.)?anthropic\./, "")
     .replace(/-v\d+(?::\d+)?$/, "")
     .replace(/@[^@]*$/, "");
 }
@@ -410,21 +306,16 @@ export function resolveClaudeModelSlug(catalog: ClaudeModelCatalog, slugOrAlias:
   return resolveClaudeCatalogModel(catalog, slugOrAlias)?.model.slug ?? slugOrAlias;
 }
 
-/** Claude reports dated or backend-decorated IDs, such as `claude-opus-4-5-20251101`, Bedrock `us.anthropic.*-v1:0`, or Vertex `*@date`. */
+/** Claude reports dated IDs, such as `claude-opus-4-5-20251101`, that the catalog may not list. */
 export function resolveClaudeReportedModelSlug(
   catalog: ClaudeModelCatalog,
   reported: string,
 ): string {
-  const trimmed = reported.trim();
-  const unsuffixed = stripClaudeContextWindowSuffix(trimmed);
-  const stripped = stripClaudeBackendDecoration(unsuffixed.toLowerCase());
   return (
     (
-      resolveClaudeCatalogModel(catalog, trimmed) ??
-      resolveClaudeCatalogModel(catalog, unsuffixed) ??
-      resolveClaudeCatalogModel(catalog, stripped) ??
-      resolveClaudeCatalogModel(catalog, stripped.replace(/-\d{8}$/, ""))
-    )?.model.slug ?? trimmed
+      resolveClaudeCatalogModel(catalog, reported) ??
+      resolveClaudeCatalogModel(catalog, reported.replace(/-\d{8}$/, ""))
+    )?.model.slug ?? reported
   );
 }
 
@@ -717,13 +608,9 @@ function resolveClaudeCatalogContextWindow(
 export function resolveClaudeCatalogApiModelId(
   catalog: ClaudeModelCatalog,
   modelSelection: ModelSelection,
-  options?: { readonly routed?: boolean },
 ): string {
   const entry = resolveClaudeCatalogModel(catalog, modelSelection.model);
-  const slug =
-    (options?.routed === false ? undefined : entry?.apiModel) ??
-    entry?.model.slug ??
-    modelSelection.model;
+  const slug = entry?.apiModel ?? entry?.model.slug ?? modelSelection.model;
   const descriptors = getProviderOptionDescriptors({
     caps: entry?.model.capabilities ?? EMPTY_CAPABILITIES,
     selections: modelSelection.options,

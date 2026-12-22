@@ -53,7 +53,7 @@ describe("ProviderSettingsForm helpers", () => {
     });
   });
 
-  it("keeps every masked and SettingsSecretValue field as a stored secret", () => {
+  it("keeps every masked field as a stored secret and offers a reference only where typed so", () => {
     const settingsSchema = makeProviderSettingsSchema({
       token: TrimmedString.pipe(
         Schema.annotateKey({ providerSettingsForm: { control: "password" } }),
@@ -62,10 +62,12 @@ describe("ProviderSettingsForm helpers", () => {
     });
 
     expect(
-      deriveProviderSettingsFields({ settingsSchema }).map(({ key, secret }) => ({ key, secret })),
+      deriveProviderSettingsFields({ settingsSchema }).map(
+        ({ key, secret, acceptsSecretReference }) => ({ key, secret, acceptsSecretReference }),
+      ),
     ).toEqual([
-      { key: "token", secret: true },
-      { key: "apiKey", secret: true },
+      { key: "token", secret: true, acceptsSecretReference: undefined },
+      { key: "apiKey", secret: true, acceptsSecretReference: true },
     ]);
   });
 
@@ -103,9 +105,6 @@ describe("ProviderSettingsForm helpers", () => {
     expect(
       nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, "300000"),
     ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
-    expect(
-      nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, "1500000"),
-    ).toEqual({ launchArgs: "--x", autoCompactWindow: "1500000" });
   });
 });
 

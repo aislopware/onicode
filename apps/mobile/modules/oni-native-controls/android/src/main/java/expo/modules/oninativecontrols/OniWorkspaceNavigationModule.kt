@@ -78,15 +78,6 @@ class OniWorkspaceNavigationModule : Module() {
       Prop("newThreadTitle") { view: OniWorkspaceNavigationView, value: String ->
         view.newThreadTitle = value
       }
-      Prop("closeRailTitle") { view: OniWorkspaceNavigationView, value: String ->
-        view.closeRailTitle = value
-      }
-      Prop("collapseRailTitle") { view: OniWorkspaceNavigationView, value: String ->
-        view.collapseRailTitle = value
-      }
-      Prop("expandRailTitle") { view: OniWorkspaceNavigationView, value: String ->
-        view.expandRailTitle = value
-      }
       Prop("selectedTab") { view: OniWorkspaceNavigationView, value: String ->
         view.selectedTab = value
       }
@@ -148,9 +139,6 @@ class OniWorkspaceNavigationView(
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
-  var closeRailTitle by mutableStateOf("Close navigation rail")
-  var collapseRailTitle by mutableStateOf("Collapse navigation rail")
-  var expandRailTitle by mutableStateOf("Expand navigation rail")
   var selectedTab by mutableStateOf("threads")
   var rail by mutableStateOf(false)
   var floating by mutableStateOf(false)
@@ -311,7 +299,7 @@ class OniWorkspaceNavigationView(
       val railShape = RoundedCornerShape(topEnd = 16.dp * fraction, bottomEnd = 16.dp * fraction)
       if (fraction > 0f) {
         Scrim(
-          contentDescription = closeRailTitle,
+          contentDescription = "Close navigation rail",
           onClick = { expanded = false },
           alpha = { fraction },
         )
@@ -333,7 +321,8 @@ class OniWorkspaceNavigationView(
           IconButton(
             onClick = { expanded = !expanded },
             modifier = Modifier.semantics {
-              contentDescription = if (expanded) collapseRailTitle else expandRailTitle
+              contentDescription =
+                if (expanded) "Collapse navigation rail" else "Expand navigation rail"
             },
           ) {
             Icon(
@@ -445,7 +434,7 @@ class OniWorkspaceNavigationView(
   @Composable
   private fun tabIconPainter(tab: String) = painterResource(
     when (tab) {
-      "threads" -> R.drawable.oni_chats
+      "threads" -> R.drawable.t3_chats
       "pullRequests" -> R.drawable.oni_pull_requests
       "issues" -> R.drawable.oni_issues
       "workflows" -> R.drawable.oni_workflows

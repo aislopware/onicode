@@ -206,7 +206,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in Onicode.",
+    "Created in [Onicode](https://github.com/aislopware/onicode).",
     "",
   ].join("\n");
 }
@@ -294,23 +294,17 @@ const make = Effect.gen(function* () {
     Effect.onInterrupt(() => invalidate),
   );
   // A symlinked scratch folder lets the No project live at either the link or its target.
-  const scratchProjectRoot = Effect.fn("ManagedProjectFolders.scratchProjectRoot")(
-    function* (root: string) {
-      const canonical = yield* fileSystem.realPath(root);
-      if (canonical === root) return root;
-      // realPath also resolves symlinked ancestors (/var on macOS), so the project may be
-      // registered under the link's own spelling of its target.
-      const linked = yield* fileSystem.readLink(root).pipe(
-        Effect.map((link) => path.resolve(path.dirname(root), link)),
-        Effect.orElseSucceed(() => canonical),
-      );
-      for (const target of new Set([linked, canonical])) {
-        if (Option.isSome(yield* projects.getByWorkspaceRoot(target))) return target;
-      }
-      return root;
-    },
-    (effect, root) => Effect.orElseSucceed(effect, () => root),
-  );
+  const scratchProjectRoot = (root: string) =>
+    fileSystem.realPath(root).pipe(
+      Effect.flatMap((target) =>
+        target === root
+          ? Effect.succeed(root)
+          : projects
+              .getByWorkspaceRoot(target)
+              .pipe(Effect.map((project) => (Option.isSome(project) ? target : root))),
+      ),
+      Effect.orElseSucceed(() => root),
+    );
   const rootFromProbe = (probed: Result.Result<string, ScratchUnavailableError>) =>
     Result.isSuccess(probed)
       ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
@@ -483,8 +477,6 @@ const make = Effect.gen(function* () {
         operation: "ManagedProjectFolders.commit",
         cwd,
         args: ["commit", "--message", "Initial commit"],
-        // describeCommitFailure reads English; execute passes the host's language to Git otherwise.
-        env: { LANGUAGE: "C" },
         allowNonZeroExit: true,
         timeoutMs: 30_000,
       })

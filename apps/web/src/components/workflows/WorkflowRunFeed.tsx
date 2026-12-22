@@ -3,14 +3,12 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
-  selectEnvironmentQueryData,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
 import {
   EnvironmentId,
   ThreadId,
-  type ScopedThreadRef,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
@@ -29,7 +27,7 @@ import {
   HourglassIcon,
   MoonIcon,
   SquareIcon,
-} from "~/icons";
+} from "lucide-react";
 import { secondTick } from "@onicode/client-runtime/clock";
 import {
   createContext,
@@ -47,9 +45,8 @@ import { useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { type MessageResolver } from "../../i18n/messages";
-import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../../state/query";
+import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { threadFamilies } from "../../state/threads";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
@@ -88,38 +85,6 @@ import {
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
-
-const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.modelSelection.instanceId;
-const selectShellModel = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.modelSelection.model;
-
-/**
- * A step thread's model selection, without subscribing to non-displayed shell updates. The shell
- * list leaves an idle step's thread out, and the run names the model only for this environment's
- * agents, so a linked one's family read does.
- */
-function useStepThreadModel(
-  ref: ScopedThreadRef | null,
-  known: WorkflowBeat["model"],
-  includeModel: boolean,
-) {
-  const shellInstanceId = useQuietThreadShellSelector(ref, selectShellModelInstanceId);
-  const shellModel = useQuietThreadShellSelector(includeModel ? ref : null, selectShellModel);
-  const family = useEnvironmentQuerySelector(
-    ref !== null && shellInstanceId === null && known === null
-      ? threadFamilies.familyAtom(ref.environmentId, ref.threadId)
-      : null,
-    selectEnvironmentQueryData,
-  );
-  const row = family?.threads.find((thread) => thread.id === ref?.threadId);
-  return {
-    modelInstanceId: shellInstanceId ?? known?.instanceId ?? row?.modelSelection.instanceId ?? null,
-    modelSlug: includeModel
-      ? (shellModel ?? known?.model ?? row?.modelSelection.model ?? null)
-      : null,
-  };
-}
 
 /** An agent's thread, as a step names it: the linked environment it is in, or null for this one. */
 export interface WorkflowThreadTarget {
@@ -306,7 +271,6 @@ export function WorkflowRunFeed({
   const [openedAtMs] = useState(() => Date.now());
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
-    m,
   );
   const parentId = listedParent === null ? run.parentRunId : null;
   const parentDetail = useEnvironmentQuery(
@@ -1280,6 +1244,10 @@ function WorkflowTimeline({
   );
 }
 
+const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+const selectShellModel = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.model;
 const selectWorkflowAgentLiveStatus = (shell: EnvironmentThreadShell | null) => {
   if (shell?.hasPendingUserInput === true) return "input";
   if (shell?.hasPendingApprovals === true) return "approval";
@@ -1327,10 +1295,10 @@ function WorkflowBeatRow({
     beat.kind === "agent" && beat.thread !== null
       ? scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId))
       : null;
-  const { modelInstanceId, modelSlug } = useStepThreadModel(
-    threadRef,
-    beat.kind === "agent" ? beat.model : null,
-    under || said === null,
+  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
+  const modelSlug = useQuietThreadShellSelector(
+    under || said === null ? threadRef : null,
+    selectShellModel,
   );
   const liveStatus = useQuietThreadShellSelector(
     under ? threadRef : null,
@@ -1811,7 +1779,8 @@ function WorkflowAgentCard({
     beat.thread === null
       ? null
       : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId));
-  const { modelInstanceId, modelSlug } = useStepThreadModel(threadRef, beat.model, true);
+  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
+  const modelSlug = useQuietThreadShellSelector(threadRef, selectShellModel);
   const liveStatus = useQuietThreadShellSelector(
     under ? threadRef : null,
     selectWorkflowAgentLiveStatus,

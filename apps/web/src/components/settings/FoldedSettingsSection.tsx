@@ -1,5 +1,5 @@
 import { SettingsGroup } from "./SettingsGroup";
-import { ChevronRightIcon } from "~/icons";
+import { ChevronRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -38,13 +38,13 @@ export function FoldedSettingsSection({
     return (
       <section id={id} ref={targetRef} tabIndex={-1} className="outline-none">
         <Collapsible open={open} onOpenChange={setOpen}>
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <div
               data-settings-scroll-target
-              className="flex min-h-7 items-start justify-between gap-4 in-[[data-provider-detail]]:px-4"
+              className="flex min-h-7 items-start justify-between gap-4 px-3 sm:px-4"
             >
               <h2>
-                <CollapsibleTrigger className="flex min-h-7 items-center gap-2 rounded-md text-sm font-normal text-foreground/80 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                <CollapsibleTrigger className="flex min-h-7 items-center gap-2 rounded-md text-sm font-normal text-foreground/70 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                   {title}
                   <ChevronRightIcon
                     aria-hidden
@@ -91,10 +91,10 @@ export function FoldedSettingsSection({
           ) : null}
         </div>
         {!open && collapsedContent ? (
-          <div className="border-t border-border empty:hidden">{collapsedContent}</div>
+          <div className="border-t border-border/50 empty:hidden">{collapsedContent}</div>
         ) : null}
         <CollapsiblePanel>
-          <div className="border-t border-border *:not-first:border-t *:not-first:border-border">
+          <div className="border-t border-border/50 *:not-first:border-t *:not-first:border-border/50">
             {children}
           </div>
         </CollapsiblePanel>

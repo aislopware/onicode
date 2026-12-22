@@ -38,9 +38,10 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
+import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
+import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 import * as ServerConfig from "./config.ts";
-import * as ServiceLauncherClient from "./service/serviceLauncherClient.ts";
-import { SERVICE_LAUNCHER_PROTOCOL } from "./service/serviceProtocol.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
@@ -69,11 +70,13 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
+import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
@@ -200,10 +203,12 @@ const layerStartupDependencies = (options: {
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
       ...config,
-      mode: "standalone" as const,
+      mode: "web" as const,
       cwd: options.cwd,
       host: "localhost",
       port: 3773,
+      noBrowser: true,
+      startupPresentation: "browser" as const,
       autoBootstrapProjectFromCwd: false,
       ...options.config,
     })),
@@ -351,7 +356,7 @@ const layerStartupDependencies = (options: {
         label: "Test environment",
         platform: { os: "linux", arch: "x64" },
         serverVersion: "0.0.0-test",
-        capabilities: {},
+        capabilities: { repositoryIdentity: true },
       }),
     }),
   );
@@ -379,6 +384,13 @@ const layerStartupDependencies = (options: {
         resolveAvailable: () => Effect.succeed([]),
       }),
     ),
+    AgentAwarenessRelay.layer.pipe(
+      Layer.provide(EnvironmentKeys.layer),
+      Layer.provide(layerProjectService),
+      Layer.provide(layerServerEnvironment),
+      Layer.provide(layerAuth),
+      Layer.provide(layerCoreBase),
+    ),
     Layer.succeed(
       ThreadLaunch.ThreadLaunchService,
       ThreadLaunch.ThreadLaunchService.of({
@@ -393,6 +405,7 @@ const layerStartupDependencies = (options: {
             )),
         checkWorktreeBase: () => Effect.void,
         isNonGitProject: () => Effect.succeed(false),
+        childWorktreeRepositories: () => Effect.undefined,
         resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
         retryPreparation: () =>
           Effect.fail(
@@ -413,6 +426,16 @@ const layerStartupDependencies = (options: {
           requestUpdate: () => Effect.succeed("unused"),
           prepareTrial: () => Effect.undefined,
         }),
+    ),
+    AnalyticsService.layer.pipe(
+      Layer.provide(
+        ManagedPolicy.layerTest({
+          schemaVersion: 1,
+          organization: "Test",
+          limits: { telemetry: false },
+        }),
+      ),
+      Layer.provide(layerCoreBase),
     ),
     ExternalLauncher.layer.pipe(Layer.provide(layerCoreBase)),
     Layer.succeed(
@@ -659,7 +682,6 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
         git,
         layerStubVcsDriverRegistry,
         FileSystem.layerNoop({ realPath: Effect.succeed }),
-        Path.layer,
       ]),
     );
     const projects = ["/slow", "/fast"].map((workspaceRoot) => ({
@@ -760,7 +782,6 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         git,
         layerStubVcsDriverRegistry,
         FileSystem.layerNoop({ realPath: Effect.succeed }),
-        Path.layer,
       ]),
     );
     const project = (workspaceRoot: string) => ({

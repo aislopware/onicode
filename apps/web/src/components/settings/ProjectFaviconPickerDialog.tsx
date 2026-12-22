@@ -15,7 +15,6 @@ import type { CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import {
-  fileMatchesQuery,
   getProjectFilePickerMatches,
   PROJECT_FILE_PICKER_RESULT_LIMIT,
 } from "../files/ProjectFilePicker.logic";
@@ -71,14 +70,10 @@ export function ProjectFaviconPickerDialog(props: {
     typeof navigator === "undefined" ? "" : navigator.platform,
     m,
   );
-  const matches = getProjectFilePickerMatches(result.entries, result.matchedQuery);
-  // Rows kept from an earlier search open only while the newer query still matches them.
-  const openable = new Set(
-    matches
-      .filter((match) => !result.isPending || fileMatchesQuery(match.path, query))
-      .map((match) => `project-favicon:${match.path}`),
-  );
-  const items: CommandPaletteActionItem[] = matches.map((match) => ({
+  const items: CommandPaletteActionItem[] = getProjectFilePickerMatches(
+    result.entries,
+    result.matchedQuery,
+  ).map((match) => ({
     kind: "action",
     value: `project-favicon:${match.path}`,
     searchTerms: [match.name, match.path],
@@ -166,7 +161,7 @@ export function ProjectFaviconPickerDialog(props: {
               isActionsOnly={false}
               keybindings={keybindings}
               onExecuteItem={(item) => {
-                if (item.kind !== "action" || !openable.has(item.value)) return;
+                if (item.kind !== "action" || result.isPending) return;
                 props.onOpenChange(false);
                 void item.run();
               }}

@@ -1,11 +1,9 @@
 import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { BookmarkIcon, FileIcon, FileTextIcon } from "~/icons";
+import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { assistantCitationsToPlainText } from "@onicode/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@onicode/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@onicode/shared/composerInlineTokens";
-import { graphemeFloor } from "@onicode/shared/String";
-import { markdownMathRanges } from "~/markdown/wordsHast";
 
 import { RelativeTime } from "../RelativeTime";
 import type { MessageResolver } from "~/i18n/messages";
@@ -14,10 +12,10 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { type PromptStashEntry } from "../../promptStashStore";
 import { ComposerBanner } from "./ComposerBanner";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 const SNIPPET_MAX_CHARS = 90;
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
+const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // The drawer portals out of its composer, so DOM ancestry cannot name the form it serves.
 const drawerForms = new WeakMap<Element, RefObject<HTMLFormElement | null>>();
@@ -62,14 +60,14 @@ function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m
   const trimmed = assistantCitationsToPlainText(
     composerFileLinksToPlainText(
       replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
-      markdownMathRanges,
     ),
   )
     .trim()
     .replace(/\s+/g, " ");
   if (trimmed.length > 0) {
     if (trimmed.length <= SNIPPET_MAX_CHARS) return trimmed;
-    const end = graphemeFloor(trimmed, SNIPPET_MAX_CHARS);
+    const end =
+      snippetGraphemes.segment(trimmed).containing(SNIPPET_MAX_CHARS)?.index ?? SNIPPET_MAX_CHARS;
     return `${trimmed.slice(0, end).trimEnd()}…`;
   }
   const imageCount =
@@ -145,7 +143,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   });
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (isImeKeyDown(event)) return;
+    if (event.isComposing || event.keyCode === 229) return;
     const drawer = drawerRef.current;
     if (!drawer) return;
     const target = event.target;
@@ -257,7 +255,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       view.document.removeEventListener("pointerdown", onPointerDown, true);
       view.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [composerFormRef, view]);
+  }, [view]);
 
   return (
     <ComposerBanner.Root
@@ -367,7 +365,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                             src={attachment.dataUrl}
                             alt=""
                             aria-hidden="true"
-                            className="size-4 rounded-sm border border-border object-cover"
+                            className="size-4 rounded border border-border/70 object-cover"
                           />
                         ))}
                       </span>

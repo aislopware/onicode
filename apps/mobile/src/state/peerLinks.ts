@@ -2,55 +2,36 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
   linkedEnvironmentNames,
-  linkNamesQuery,
+  offersLinkedEnvironments,
 } from "@onicode/client-runtime/link-request";
-import {
-  createPeerLinkEnvironmentAtoms,
-  linkThroughRoutes,
-  offersLinkThrough,
-} from "@onicode/client-runtime/state/peerLinks";
-import {
-  environmentAtomList,
-  environmentIdsKey,
-} from "@onicode/client-runtime/state/environment-atom-list";
-import {
-  AuthAccessWriteScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-  mcpClientScopes,
-} from "@onicode/contracts";
-import * as DateTime from "effect/DateTime";
+import { createPeerLinkEnvironmentAtoms } from "@onicode/client-runtime/state/peerLinks";
+import type { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { useNowMinuteMs } from "../lib/clock";
 import { useEnvironments } from "./environments";
 import {
   connectedEnvironmentIdsAtom,
   environmentIdentitiesAtom,
   environmentPresentations,
 } from "./presentation";
+import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
-import { useEnvironmentsWithScope } from "./session";
+import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 
-const idsOf = (key: string) => (key === "" ? [] : (key.split("\n") as EnvironmentId[]));
-
-/** Each environment's link list, in the order of the keyed ids. */
-const peerLinkListsAtom = environmentAtomList("peer-links:lists", (environmentId) =>
-  peerLinkEnvironment.list({ environmentId, input: {} }),
-);
-
-const linkNamesQueryAtom = Atom.family((environmentId: EnvironmentId) =>
+const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>
-    linkNamesQuery(get(environmentPresentations.presentationAtom(environmentId))?.serverConfig),
-  ).pipe(Atom.withLabel(`mobile-peer-links:query:${environmentId}`)),
+    offersLinkedEnvironments(
+      get(environmentPresentations.presentationAtom(environmentId))?.serverConfig,
+    ),
+  ).pipe(Atom.withLabel(`mobile-peer-links:offered:${environmentId}`)),
 );
 
-const NO_LINK_NAMES_QUERY_ATOM = Atom.make<ReturnType<typeof linkNamesQuery>>(null).pipe(
-  Atom.withLabel("mobile-peer-links:query:none"),
+const OFFERS_NO_LINKS_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("mobile-peer-links:offered:none"),
 );
 const EMPTY_IDENTITIES_ATOM = Atom.make<
   ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>
@@ -69,14 +50,13 @@ export function useLinkedEnvironments(
   environmentId: EnvironmentId | null,
   wanted: ReadonlyArray<EnvironmentId> = [],
 ): ReadonlyMap<EnvironmentId, string> {
-  const query = useAtomValue(
-    environmentId === null ? NO_LINK_NAMES_QUERY_ATOM : linkNamesQueryAtom(environmentId),
+  const offered = useAtomValue(
+    environmentId === null ? OFFERS_NO_LINKS_ATOM : offersLinkedEnvironmentsAtom(environmentId),
   );
-  const offered = query !== null;
   const queried = offered ? environmentId : null;
   const identities = useAtomValue(offered ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM);
-  const names = useEnvironmentQuery(
-    queried !== null ? peerLinkEnvironment.names({ environmentId: queried, input: {} }) : null,
+  const links = useEnvironmentQuery(
+    queried === null ? null : peerLinkEnvironment.names({ environmentId: queried, input: {} }),
   );
   const wantedOthers =
     queried === null ? [] : [...new Set(wanted)].filter((id) => id !== queried).sort();
@@ -100,7 +80,7 @@ export function useLinkedEnvironments(
   useEffect(() => {
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
-  const linkRows = offered ? names.data?.links : undefined;
+  const linkRows = links.data?.links;
   return useMemo(
     () =>
       offered && linkRows && linkRows.length > 0
@@ -111,16 +91,25 @@ export function useLinkedEnvironments(
 }
 
 /**
- * The user's other saved machines, then the unsaved ones in `through`, for picking one to link
- * `environmentId` to. Reads that environment's links only while `enabled`, since listing them
- * asks every linked machine whether it answers.
+ * The user's other machines, for picking one to link `environmentId` to,
+ * including those only on their T3 Connect account. Reads that environment's
+ * links only while `enabled`, since listing them asks every linked machine
+ * whether it answers.
  */
-export function useLinkableMachines(
-  environmentId: EnvironmentId,
-  enabled: boolean,
-  through?: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
-) {
+export function useLinkableMachines(environmentId: EnvironmentId, enabled: boolean) {
   const { environments } = useEnvironments();
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+    reportFailure: false,
+  });
+  // Connect hosts are listed only once something asked for them, so ask on open.
+  const discoverIfUnasked = useEffectEvent(() => {
+    if (discovery.environments.size === 0 && !discovery.refreshing) void refreshDiscovery();
+  });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- discovery follows the picker's visibility, which a card's mount or a dialog's open sets
+  useEffect(() => {
+    if (enabled) discoverIfUnasked();
+  }, [enabled]);
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
@@ -128,49 +117,6 @@ export function useLinkableMachines(
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
-    ...(through === undefined ? {} : { through }),
-  });
-}
-
-/**
- * The machines `sourceId` can link to through another environment's full-access link, by
- * environment id, preferring one whose session here may hand out `access`. Reads those environments' links only while `enabled`: listing them asks every
- * linked machine whether it answers.
- */
-export function useLinkThroughRoutes(
-  sourceId: EnvironmentId,
-  enabled: boolean,
-  access: AuthMcpClientAccess,
-) {
-  const { environments } = useEnvironments();
-  const offering = environments.filter(
-    (environment) =>
-      enabled &&
-      environment.environmentId !== sourceId &&
-      environment.connection.phase === "connected" &&
-      offersLinkThrough(environment.serverConfig),
-  );
-  const offeringKey = environmentIdsKey(offering.map((environment) => environment.environmentId));
-  const scoped = idsOf(offeringKey).map((environmentId) => ({ environmentId }));
-  const writable = useEnvironmentsWithScope(scoped, AuthAccessWriteScope);
-  const pairScopes = useMemo(() => [AuthAccessWriteScope, ...mcpClientScopes(access)], [access]);
-  const pairs = useEnvironmentsWithScope(scoped, pairScopes);
-  const hosts = offering.filter((environment) => writable.has(environment.environmentId));
-  const lists = useAtomValue(
-    peerLinkListsAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
-  );
-  const nowMinuteMs = useNowMinuteMs();
-  return linkThroughRoutes({
-    sourceEnvironmentId: sourceId,
-    hosts: hosts.map((host, index) => {
-      const list = lists[index];
-      return {
-        environmentId: host.environmentId,
-        config: host.serverConfig,
-        links: list?._tag === "Success" ? list.value.links : [],
-      };
-    }),
-    pairs,
-    now: DateTime.makeUnsafe(nowMinuteMs),
+    connect: discovery.environments,
   });
 }

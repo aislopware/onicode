@@ -19,11 +19,11 @@ import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
 import { listen, resolveStartupRecoveryOffer } from "./DesktopStartupRecovery.ts";
 
 const updateState = (patch: Partial<DesktopUpdateState>): DesktopUpdateState => ({
-  ...createInitialDesktopUpdateState("0.1.3", {
-    hostArch: "arm64",
-    appArch: "arm64",
-    runningUnderArm64Translation: false,
-  }),
+  ...createInitialDesktopUpdateState(
+    "0.1.3",
+    { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false },
+    "latest",
+  ),
   enabled: true,
   ...patch,
 });
@@ -35,31 +35,6 @@ it("does not offer a downgrade after a startup failure", () => {
       "generic",
     ),
   ).toEqual({ _tag: "Releases" });
-});
-
-it("skips a version whose install is still within its apply grace window", () => {
-  expect(
-    resolveStartupRecoveryOffer(
-      updateState({
-        status: "downloaded",
-        availableVersion: "0.1.4",
-        downloadedVersion: "0.1.4",
-        pendingInstallVersion: "0.1.4",
-      }),
-      "generic",
-    ),
-  ).toEqual({ _tag: "Releases" });
-
-  expect(
-    resolveStartupRecoveryOffer(
-      updateState({
-        status: "available",
-        availableVersion: "0.1.5",
-        pendingInstallVersion: "0.1.4",
-      }),
-      "generic",
-    ),
-  ).toEqual({ _tag: "Update", version: "0.1.5" });
 });
 
 it.effect.each([false, true])("shows a refusal after a crash (started: %s)", (started) =>

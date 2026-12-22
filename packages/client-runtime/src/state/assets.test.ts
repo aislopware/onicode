@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   type AssetCreateUrlResult,
-  AssetPreviewTypeValidationError,
   type AssetResource,
   AssetWorkspaceAssetNotFoundError,
   EnvironmentId,
@@ -30,12 +29,10 @@ import type * as RpcSession from "../rpc/session.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
-  assetFileRevisionKey,
-  assetUrlStateFromResult,
   AssetUrlMinter,
   createAssetEnvironmentAtoms,
-  createProjectFaviconUrlAtomFamily,
   makeRevisionedAssetUrlFamily,
+  createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
   retainShownAssetUrl,
 } from "./assets.ts";
@@ -186,7 +183,6 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
         connect: Effect.void,
         disconnect: Effect.void,
         retryNow: Effect.void,
-        closed: Effect.never,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]),
     );
   }
@@ -242,58 +238,6 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
 
 describe("asset URL requests", () => {
   const remote = EnvironmentId.make("asset-remote");
-
-  it("tells a type the server will not serve apart from other failures", () => {
-    const resource: AssetResource = {
-      _tag: "draft-workspace-file",
-      cwd: "/repo",
-      path: "/repo/a.log",
-    };
-    expect(
-      assetUrlStateFromResult(
-        AsyncResult.failure(Cause.fail(new AssetPreviewTypeValidationError({ resource }))),
-        "http://127.0.0.1",
-      ),
-    ).toEqual({ _tag: "Failure", reason: "preview-type" });
-    for (const cause of [
-      Cause.die("offline"),
-      Cause.fail(new AssetWorkspaceAssetNotFoundError({ resource })),
-    ]) {
-      expect(assetUrlStateFromResult(AsyncResult.failure(cause), "http://127.0.0.1")).toEqual({
-        _tag: "Failure",
-      });
-    }
-  });
-
-  it("keys a file's revision only on answers that say what the file is", () => {
-    const resource: AssetResource = {
-      _tag: "media-file",
-      threadId: ThreadId.make("thread"),
-      path: "/repo/a.png",
-    };
-    type Minted = AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>;
-    const missing: Minted = AsyncResult.failure(
-      Cause.fail(new AssetWorkspaceAssetNotFoundError({ resource })),
-    );
-    const minted = (fileRevision?: string) =>
-      AsyncResult.success({
-        expiresAt: 0,
-        relativeUrl: "/a.png",
-        ...(fileRevision === undefined ? {} : { fileRevision }),
-      });
-    expect(assetFileRevisionKey(minted("7"))).toBe("revision:7");
-    expect(assetFileRevisionKey(minted())).toBe("readable");
-    expect(assetFileRevisionKey(missing)).toBe("missing");
-    // A dropped connection or a retry says nothing about the file, so what is shown stays.
-    const unknowns: ReadonlyArray<Minted> = [
-      AsyncResult.initial(true),
-      AsyncResult.failure(Cause.die("offline")),
-      AsyncResult.waiting(missing),
-    ];
-    for (const unknown of unknowns) {
-      expect(assetFileRevisionKey(unknown)).toBeNull();
-    }
-  });
 
   it.effect("keeps a thread of images from flooding one environment with requests", () =>
     Effect.gen(function* () {
@@ -374,7 +318,6 @@ describe("desktop-local media fallback", () => {
           connect: Effect.void,
           disconnect: Effect.void,
           retryNow: Effect.void,
-          closed: Effect.never,
         } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
       });
     const supervisors = new Map([

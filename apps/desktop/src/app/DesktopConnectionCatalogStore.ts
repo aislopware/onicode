@@ -5,6 +5,7 @@ import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   BearerConnectionTarget,
+  RelayConnectionTarget,
   SshConnectionProfile,
   SshConnectionTarget,
 } from "@onicode/client-runtime/connection";
@@ -23,7 +24,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
@@ -172,8 +172,6 @@ export class DesktopConnectionCatalogStore extends Context.Service<
       boolean,
       DesktopConnectionCatalogStoreWriteError | DesktopConnectionCatalogStoreProtectionError
     >;
-    /** Where the catalog that could no longer be decrypted was backed up, once per reset. */
-    readonly takeResetBackupPath: Effect.Effect<Option.Option<string>>;
   }
 >()("@onicode/desktop/app/DesktopConnectionCatalogStore") {}
 
@@ -295,6 +293,16 @@ const migrateSavedEnvironmentRecords = Effect.fn(
   const credentials: Array<RuntimeConnectionCatalogDocumentType["credentials"][number]> = [];
 
   for (const record of records) {
+    if (record.relayManaged !== undefined) {
+      targets.push(
+        new RelayConnectionTarget({
+          environmentId: record.environmentId,
+          label: record.label,
+        }),
+      );
+      continue;
+    }
+
     if (record.desktopSsh !== undefined) {
       const id = connectionId("ssh", record.environmentId);
       targets.push(
@@ -356,6 +364,7 @@ const migrateSavedEnvironmentRecords = Effect.fn(
     targets,
     profiles,
     credentials,
+    remoteDpopTokens: [],
     disabledEnvironmentIds: [],
     pinnedEnvironmentIds: [],
   };
@@ -370,10 +379,6 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const savedEnvironments = yield* DesktopSavedEnvironments.DesktopSavedEnvironments;
   const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
-  const resetBackup = yield* Ref.make({
-    pending: Option.none<string>(),
-    armed: new Set<string>(),
-  });
   const encryptionAvailable = safeStorage.isEncryptionAvailable.pipe(
     Effect.mapError(
       (cause) =>
@@ -471,12 +476,6 @@ export const make = Effect.gen(function* () {
         "The desktop connection catalog can no longer be decrypted; starting a new one.",
         { catalogPath, backupPath, reason: decryptError._tag },
       );
-      // Concurrent reads can both find no backup yet; only the first arms the notice.
-      yield* Ref.update(resetBackup, (state) =>
-        state.armed.has(backupPath)
-          ? state
-          : { pending: Option.some(backupPath), armed: new Set(state.armed).add(backupPath) },
-      );
     }
   });
 
@@ -519,6 +518,9 @@ export const make = Effect.gen(function* () {
   );
 
   const migrateLegacyCatalog = Effect.gen(function* () {
+    if (!(yield* encryptionAvailable)) {
+      return Option.none<string>();
+    }
     const records = yield* savedEnvironments.getRegistry.pipe(
       Effect.mapError(
         (cause) =>
@@ -529,8 +531,7 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
-    // Asking the Keychain can wait on a prompt, so a start with nothing saved never asks.
-    if (records.length === 0 || !(yield* encryptionAvailable)) {
+    if (records.length === 0) {
       return Option.none<string>();
     }
     const catalog = yield* migrateSavedEnvironmentRecords(records, savedEnvironments, catalogPath);
@@ -576,10 +577,6 @@ export const make = Effect.gen(function* () {
       yield* writeCatalog(catalog);
       return true;
     }),
-    takeResetBackupPath: Ref.modify(resetBackup, (state) => [
-      state.pending,
-      { ...state, pending: Option.none() },
-    ]),
   });
 });
 

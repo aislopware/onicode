@@ -1,4 +1,4 @@
-import type { Heading, Nodes, PhrasingContent } from "mdast";
+import type { Nodes, PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -11,9 +11,8 @@ function headingText(line: string): string | null {
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
 }
 
-function headingNodeText(node: PhrasingContent, source: string, decodeText: boolean): string {
-  if (decodeText && node.type === "text") return node.value;
-  if (node.type === "break") return "\n";
+function decodedHeading(node: PhrasingContent, source: string): string {
+  if (node.type === "text") return node.value;
   const start = node.position?.start.offset ?? 0;
   const end = node.position?.end.offset ?? start;
   const original = source.slice(start, end);
@@ -21,11 +20,7 @@ function headingNodeText(node: PhrasingContent, source: string, decodeText: bool
     ? node.children.reduceRight((text, child) => {
         const childStart = (child.position?.start.offset ?? start) - start;
         const childEnd = (child.position?.end.offset ?? start) - start;
-        return (
-          text.slice(0, childStart) +
-          headingNodeText(child, source, decodeText) +
-          text.slice(childEnd)
-        );
+        return text.slice(0, childStart) + decodedHeading(child, source) + text.slice(childEnd);
       }, original)
     : original;
 }
@@ -34,19 +29,7 @@ function isSelfContainedTitle(line: string): boolean {
   return !line.includes("[") && Boolean(headingText(line));
 }
 
-function renderHeading(node: Heading, source: string, decodeText: boolean): string | null {
-  return (
-    node.children
-      .map((child) => headingNodeText(child, source, decodeText))
-      .join("")
-      .replace(/\s*\n\s*/g, " ")
-      .trim() || null
-  );
-}
-
-type PlanHeading = { index: number; end: number; text: string; title: string };
-
-function parsePlanHeadings(source: string, lines: readonly string[]) {
+function* planHeadings(lines: readonly string[]) {
   const first = lines[0] ?? "";
   // Only link references can need later definitions in an ATX title. The body
   // handles ATX summaries itself, but an underlined Summary needs the parser.
@@ -56,77 +39,63 @@ function parsePlanHeadings(source: string, lines: readonly string[]) {
       .find((line, index) => index > 0 && line.trim())
       ?.trim()
       .toLowerCase() !== "summary";
-  const scan = (input: string) => {
-    const headings: PlanHeading[] = [];
-    const emptyHeadingEnds = new Map<number, number>();
-    for (const node of planParser.parse(input).children) {
-      if (node.type !== "heading" || !node.position) continue;
-      const index = node.position.start.line - 1;
-      const end = node.position.end.line - 1;
-      const heading =
-        end > index ? renderHeading(node, input, false) : headingText(lines[index] ?? "");
-      const title = heading ? renderHeading(node, input, true) : null;
-      if (heading && title) {
-        headings.push({ index, end, text: heading, title });
-        if (headings.length === 2) break;
-      } else {
-        emptyHeadingEnds.set(index, end);
-      }
-    }
-    return { headings, emptyHeadingEnds };
-  };
-  if (titleOnly) {
-    const firstOnly = scan(first);
-    if (firstOnly.headings.length > 0) return firstOnly;
+  for (const node of planParser.parse(titleOnly ? first : lines.join("\n")).children) {
+    if (node.type !== "heading" || !node.position) continue;
+    const index = node.position.start.line - 1;
+    const end = node.position.end.line - 1;
+    const heading =
+      end > index
+        ? lines
+            .slice(index, end)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .join(" ")
+        : headingText(lines[index] ?? "");
+    if (heading) yield { index, end, text: heading, node };
   }
-  return scan(source);
 }
 
-export interface DisplayedPlan {
-  readonly title: string | null;
-  readonly titleMarkdown: string | null;
-  readonly markdown: string;
-  /** A zero-based index into `markdown`. */
-  readonly separatorLine?: number;
+function firstPlanHeading(planMarkdown: string) {
+  const markdown = planMarkdown.replace(/^\uFEFF/, "");
+  const end = markdown.search(/[\r\n]/);
+  const first = end < 0 ? markdown : markdown.slice(0, end);
+  const source = isSelfContainedTitle(first) ? first : markdown.replace(/\r\n?/g, "\n");
+  const [title] = planHeadings(source.split("\n"));
+  return title && { ...title, source };
 }
 
-/** The title and the body shown under it, from one parse: callers render on every streamed delta. */
-export function displayedPlanMarkdown(planMarkdown: string): DisplayedPlan {
-  const source = planMarkdown.replace(/^\uFEFF/, "").replace(/\r\n?|\n/g, "\n");
-  const trimmed = source.trimEnd();
-  const lines = trimmed.split("\n");
-  const { headings, emptyHeadingEnds } = parsePlanHeadings(
-    source,
-    trimmed === source ? lines : source.split("\n"),
+/** Plain-text title with Markdown escapes and character references decoded. */
+export function proposedPlanTitle(planMarkdown: string): string | null {
+  const title = firstPlanHeading(planMarkdown);
+  return (
+    title?.node.children
+      .map((node) => decodedHeading(node, title.source))
+      .join("")
+      .replace(/\s*\n\s*/g, " ")
+      .trim() || null
   );
-  const [found, nextHeading] = headings;
-  return {
-    title: found?.title ?? null,
-    titleMarkdown: found?.text ?? null,
-    ...displayedPlanBody(lines, found, nextHeading, emptyHeadingEnds),
-  };
 }
 
-function displayedPlanBody(
-  lines: readonly string[],
-  title: PlanHeading | undefined,
-  nextHeading: PlanHeading | undefined,
-  emptyHeadingEnds: ReadonlyMap<number, number>,
-): { markdown: string; separatorLine?: number } {
+/** The title as authored, for rendering as Markdown. */
+export function proposedPlanTitleMarkdown(planMarkdown: string): string | null {
+  return firstPlanHeading(planMarkdown)?.text ?? null;
+}
+
+/** The separator line is a zero-based index into the returned Markdown. */
+export function displayedPlanMarkdown(planMarkdown: string): {
+  markdown: string;
+  separatorLine?: number;
+} {
+  const source = planMarkdown.replace(/^\uFEFF/, "");
+  const trimmed = source.trimEnd();
+  const lines = trimmed.split(/\r\n?|\n/);
+  const [title, nextHeading] = planHeadings(trimmed === source ? lines : source.split(/\r\n?|\n/));
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
-  while (start < lines.length) {
-    const line = lines[start] ?? "";
+  for (const line of lines) {
     if (commentStart < 0 && /^ {0,3}<!--/.test(line)) commentStart = start;
-    if (commentStart < 0) {
-      const emptyHeadingEnd = emptyHeadingEnds.get(start);
-      if (emptyHeadingEnd !== undefined) {
-        start = emptyHeadingEnd + 1;
-        continue;
-      }
-      if (line.trim().length > 0 && headingText(line) !== "") break;
-    }
+    if (commentStart < 0 && line.trim().length > 0 && headingText(line) !== "") break;
     const end = commentStart >= 0 ? line.indexOf("-->") : -1;
     if (end >= 0) {
       if (preambleBlocks.length > 0 || line.slice(end + 3).trim()) {
@@ -147,7 +116,7 @@ function displayedPlanBody(
   }
   if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
     start += 1;
-  } else if (nextHeading?.index === start && nextHeading.title.toLowerCase() === "summary") {
+  } else if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
     start = nextHeading.end + 1;
   }
   while (lines[start]?.trim().length === 0) {
@@ -175,6 +144,11 @@ function displayedPlanBody(
     .join("\n");
   return { markdown: body ? `${preamble}\n\n${body}` : preamble };
 }
+
+export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
+  return displayedPlanMarkdown(planMarkdown).markdown;
+}
+
 /**
  * The fence that closes the code block still open after `line` (a zero-based index into
  * `markdown`, which uses "\n" line endings), or null when a cut there is outside fenced code.

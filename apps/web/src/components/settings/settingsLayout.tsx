@@ -1,37 +1,12 @@
-import { useAtomValue } from "@effect/atom-react";
-import {
-  environmentAtomList,
-  environmentIdsKey,
-} from "@onicode/client-runtime/state/environment-atom-list";
-import { machineOverrideMatchesServerSettingKey } from "@onicode/client-runtime/state/profileSyncHealth";
-import { AsyncResult } from "effect/reactivity";
 import { SettingsGroup } from "./SettingsGroup";
-import {
-  AuthSettingsWriteScope,
-  clientPrefScopeForKey,
-  type EnvironmentId,
-  isManagedSettingPath,
-  SERVER_SETTINGS_SYNC,
-  type ServerSettings,
-} from "@onicode/contracts";
-import {
-  useEnvironmentProviders,
-  usePrimaryEnvironmentId,
-  usePrimaryEnvironment,
-} from "../../state/environments";
-import { clientDeviceOverridesAtom, resetClientPrefToShared } from "../../state/clientPrefsSync";
-import {
-  profileSyncEnvironment,
-  profileSyncMachineOverridesListAtom,
-} from "../../state/profileSync";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { SettingsScopeGlyph, type SettingsScopeGlyphKind } from "./SettingsScopeGlyph";
 import { textDirection } from "../../textDirection";
+import { AuthSettingsWriteScope } from "@onicode/contracts";
+import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
-import { useManagedPolicy } from "../../state/managedPolicy";
-import { PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE } from "~/hooks/useSettings";
-import { InfoIcon, Undo2Icon } from "~/icons";
-import { useGT, useMessages } from "gt-react";
+import { useServerConfigs } from "../../state/entities";
+import { InfoIcon, Undo2Icon } from "lucide-react";
+import { isManagedSettingPath, type ServerSettings } from "@onicode/contracts";
+import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   createContext,
@@ -39,13 +14,15 @@ import {
   type ReactNode,
   useContext,
   useId,
-  useState,
 } from "react";
 
+import {
+  PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
+  usePrimarySettingsAvailable,
+} from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
-import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
@@ -53,26 +30,22 @@ import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import {
   isProjectScopedSettingKey,
   listProjectOverrides,
+  overrideChangesField,
   type ProjectOverrideEntry,
-  scopedSettingFieldSource,
+  type ScopedSettingsTarget,
   scopedSettingsAreMixed,
+  scopedSettingsSource,
   type SettingField,
-  settingFieldPaths,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
   isEnvironmentSettingCustomized,
-  resolveUnavailableModelNotice,
   SettingInheritance,
   type SettingInheritanceState,
   type SettingOverridingProject,
 } from "./SettingInheritance";
 
 const EMPTY_SETTING_KEYS: readonly (keyof ServerSettings)[] = [];
-const canResetToSharedListAtom = environmentAtomList(
-  "settings-layout:can-reset-to-shared",
-  (environmentId) => profileSyncEnvironment.resetToShared.permissionAtom(environmentId),
-);
 const EMPTY_MANAGED_PATHS: readonly string[] = [];
 
 declare module "@tanstack/react-router" {
@@ -221,7 +194,7 @@ export function SettingsSearchTarget({
 
 // Settings pickers reuse composer controls but match the bordered selects beside them.
 export const SETTINGS_PICKER_TRIGGER_CLASSNAME =
-  "min-w-0 max-w-none shrink-0 border-input bg-card font-normal text-foreground shadow-[inset_0_1px_var(--highlight-top),var(--plate-shadow)] hover:bg-card-hover [&_svg[data-composer-control-chevron]]:stroke-[1.75] [&_svg[data-composer-control-chevron]]:opacity-70";
+  "min-w-0 max-w-none shrink-0 border-input bg-background font-normal text-foreground shadow-xs/5 hover:bg-accent/50 dark:bg-input/32 [&_svg[data-composer-control-chevron]]:stroke-[1.75] [&_svg[data-composer-control-chevron]]:opacity-70";
 
 export function PolicyTooltip({ children }: { readonly children: string }) {
   const gt = useGT();
@@ -273,18 +246,17 @@ export function SettingsSection({
       {...sectionProps}
       ref={targetRef}
       tabIndex={sectionProps.id ? -1 : sectionProps.tabIndex}
-      className={cn(!hideTitle && "space-y-3", className)}
+      className={cn(!hideTitle && "space-y-2.5", className)}
     >
       {hideTitle ? (
         <h2 className="sr-only">{title}</h2>
       ) : (
         <div
           data-settings-scroll-target
-          // Flush with the card below; inside the provider detail card it takes a row's inset.
-          className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 in-[[data-provider-detail]]:px-4"
+          className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 sm:px-4"
         >
           <div className="flex min-w-0 items-center gap-1">
-            <h2 className="flex min-h-7 items-center gap-2 text-sm font-medium tracking-tight text-foreground">
+            <h2 className="flex min-h-7 items-center gap-2 text-base font-semibold text-foreground">
               {icon}
               <span dir={typeof title === "string" ? textDirection(title) : undefined}>
                 {title}
@@ -317,12 +289,12 @@ export function SettingsUnavailableGroup({
   if (message === undefined) return children;
 
   return (
-    <div className="bg-muted py-1.5">
+    <div className="border-border/60 bg-muted/20 py-1.5">
       <div className="flex items-start gap-2 px-3 py-2 text-xs leading-relaxed text-muted-foreground sm:px-4">
         <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
         <p>{message}</p>
       </div>
-      <div className="[&_h3]:opacity-55 [&_p]:opacity-55">{children}</div>
+      <div className="[&_h3]:opacity-64 [&_p]:opacity-64">{children}</div>
     </div>
   );
 }
@@ -363,7 +335,6 @@ export function SettingsRow({
   control,
   serverScoped = false,
   devicePreference = false,
-  clientPrefKey,
   settingKeys = EMPTY_SETTING_KEYS,
   managedPaths = EMPTY_MANAGED_PATHS,
   settingField,
@@ -382,8 +353,6 @@ export function SettingsRow({
   serverScoped?: boolean;
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
-  /** Optional `CLIENT_PREF_REGISTRY` key when this row edits a client preference. */
-  clientPrefKey?: string;
   settingKeys?: readonly (keyof ServerSettings)[];
   /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
   managedPaths?: readonly string[];
@@ -397,22 +366,19 @@ export function SettingsRow({
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
   const titleId = useId();
-  const messages = useMessages();
-  const providersByEnvironment = useEnvironmentProviders();
   const {
     reason: inertReason,
     unavailable,
     writable,
     context,
+    canWriteSettings,
     isProjectScope,
     scopedKeys,
-    wholeScopedKeyManaged,
   } = useSettingsControlLock({
     serverScoped,
     devicePreference,
     settingKeys,
     managedPaths,
-    settingField,
     managed,
   });
   const clearOverrides = useClearScopedSettings();
@@ -426,9 +392,27 @@ export function SettingsRow({
         : [],
     ),
   );
+  // A project override that leaves this row's fields alone is inherited for this row.
   const source =
     context && isProjectScope
-      ? scopedSettingFieldSource(context.targets, scopedKeys, environmentSettingsById, settingField)
+      ? scopedSettingsSource(
+          context.targets.map((target) => ({
+            sources: Object.fromEntries(
+              scopedKeys.map((key) => [
+                key,
+                target.sources[key] === "project" &&
+                !overrideChangesField(
+                  target.settings[key],
+                  environmentSettingsById.get(target.environmentId)?.[key],
+                  settingField,
+                )
+                  ? "environment"
+                  : target.sources[key],
+              ]),
+            ) as ScopedSettingsTarget["sources"],
+          })),
+          scopedKeys,
+        )
       : null;
   const inheritedFrom =
     source === "environment" && context?.scope.environmentIds.length === 1
@@ -440,8 +424,7 @@ export function SettingsRow({
     ? []
     : projectOverrides(context, scopedKeys, settingField);
   const renderedReset = !writable ? null : isProjectScope && scopedKeys.length > 0 ? (
-    (onResetOverride !== undefined || !wholeScopedKeyManaged) &&
-    (source === "project" || source === "mixed") ? (
+    source === "project" || source === "mixed" ? (
       <SettingResetButton
         ariaLabel={
           typeof title === "string"
@@ -497,117 +480,6 @@ export function SettingsRow({
           : customized
             ? { state: "environment", summary: gt`Set on the environment` }
             : { state: "default", summary: gt`Built-in default` };
-  const syncEnvIds =
-    context && serverScoped && settingKeys.length > 0
-      ? context.targets
-          .filter((target) => target.projectId === null)
-          .map((target) => target.environmentId)
-      : [];
-  const hasJoinedSyncProfile =
-    context?.connectedEnvironments.some(
-      (env) => env.serverConfig !== null && env.serverConfig.profileId != null,
-    ) ?? false;
-  const syncEnvIdsKey = environmentIdsKey(syncEnvIds);
-  const machineOverridesResults = useAtomValue(profileSyncMachineOverridesListAtom(syncEnvIdsKey));
-  const resetToSharedPermissions = useAtomValue(canResetToSharedListAtom(syncEnvIdsKey));
-  const clientDeviceOverrides = useAtomValue(clientDeviceOverridesAtom);
-  const resetServerOverrideCommand = useAtomCommand(profileSyncEnvironment.resetToShared, {
-    reportFailure: false,
-  });
-  const [resettingSyncScope, setResettingSyncScope] = useState(false);
-
-  const matchedMachineOverrides: Array<{
-    readonly environmentId: EnvironmentId;
-    readonly ns: string;
-    readonly key: string;
-    readonly permitted: boolean;
-  }> = [];
-  if (settingKeys.length > 0) {
-    for (let idx = 0; idx < syncEnvIds.length; idx += 1) {
-      const envId = syncEnvIds[idx]!;
-      const overrideResult = machineOverridesResults[idx];
-      const overrides = overrideResult
-        ? AsyncResult.getOrElse(overrideResult, () => null)?.overrides
-        : null;
-      if (!overrides) continue;
-      const permitted = resetToSharedPermissions[idx] === true;
-      for (const record of overrides) {
-        if (
-          settingKeys.some((key) => machineOverrideMatchesServerSettingKey(record, String(key)))
-        ) {
-          matchedMachineOverrides.push({
-            environmentId: envId,
-            ns: record.ns,
-            key: record.key,
-            permitted,
-          });
-        }
-      }
-    }
-  }
-  const hasMachineOverrideForRow = matchedMachineOverrides.length > 0;
-  const canResetMatchedMachineOverrides =
-    matchedMachineOverrides.length > 0 && matchedMachineOverrides.every((entry) => entry.permitted);
-  const scopeGlyphKind: SettingsScopeGlyphKind | null = (() => {
-    if (!hasJoinedSyncProfile) return null;
-    if (settingKeys.length > 0) {
-      if (hasMachineOverrideForRow) return "machine-override";
-      const rules = settingKeys
-        .filter((key) => Object.hasOwn(SERVER_SETTINGS_SYNC, key))
-        .map((key) => SERVER_SETTINGS_SYNC[key]);
-      if (rules.length === 0) return null;
-      if (rules.every((rule) => rule === "local" || rule === "legacy")) return "local";
-      if (rules.some((rule) => rule === "approval")) return "approval";
-      return "synced";
-    }
-    if (clientPrefKey !== undefined) {
-      if (clientDeviceOverrides.has(clientPrefKey)) return "device-override";
-      const prefScope = clientPrefScopeForKey(clientPrefKey);
-      if (prefScope === "shared") return "synced";
-      if (prefScope === "seed-once") return "seed-once";
-      if (prefScope === "most-private-wins") return "most-private";
-      return "local";
-    }
-    return null;
-  })();
-
-  const handleResetSyncScope =
-    scopeGlyphKind === "device-override" && clientPrefKey !== undefined
-      ? () => {
-          setResettingSyncScope(true);
-          void resetClientPrefToShared(clientPrefKey)
-            .then((ok) => {
-              if (!ok) {
-                toastManager.add({
-                  type: "error",
-                  title: gt`Could not reset preference to shared profile`,
-                });
-              }
-            })
-            .finally(() => setResettingSyncScope(false));
-        }
-      : scopeGlyphKind === "machine-override" && canResetMatchedMachineOverrides
-        ? () => {
-            setResettingSyncScope(true);
-            void Promise.all(
-              matchedMachineOverrides.map((entry) =>
-                resetServerOverrideCommand({
-                  environmentId: entry.environmentId,
-                  input: { ns: entry.ns, key: entry.key },
-                }),
-              ),
-            )
-              .then((results) => {
-                if (results.some((res) => res._tag !== "Success")) {
-                  toastManager.add({
-                    type: "error",
-                    title: gt`Could not reset machine override to shared profile`,
-                  });
-                }
-              })
-              .finally(() => setResettingSyncScope(false));
-          }
-        : undefined;
   const renderedInheritance =
     context && serverScoped && settingKeys.length > 0 ? (
       <SettingInheritance
@@ -618,7 +490,7 @@ export function SettingsRow({
         keys={settingKeys}
         field={settingField}
         overridingProjects={overridingProjects}
-        {...(writable
+        {...(canWriteSettings
           ? {
               onClearOverrides: (entries: readonly ProjectOverrideEntry[]) =>
                 clearProjectOverrides(entries, scopedKeys, settingField),
@@ -626,35 +498,7 @@ export function SettingsRow({
           : {})}
       />
     ) : null;
-  const modelFallbackNotices =
-    context && serverScoped
-      ? settingKeys.flatMap((settingKey) =>
-          context.targets.flatMap((target) => {
-            const envSettings = environmentSettingsById.get(target.environmentId);
-            if (!envSettings) return [];
-            const tierLabel = target.projectId !== null ? gt`Shared repo` : gt`Shared profile`;
-            const notice = resolveUnavailableModelNotice({
-              key: settingKey,
-              value: target.settings[settingKey],
-              settings: envSettings,
-              providers: providersByEnvironment.get(target.environmentId),
-              tierLabel,
-              resolve: messages,
-            });
-            return notice ? [notice] : [];
-          }),
-        )
-      : [];
-  const uniqueModelFallbackNotice = modelFallbackNotices[0] ?? null;
-  const renderedStatus =
-    status || uniqueModelFallbackNotice ? (
-      <>
-        {status}
-        {uniqueModelFallbackNotice ? (
-          <p className="text-warning-foreground">{uniqueModelFallbackNotice}</p>
-        ) : null}
-      </>
-    ) : null;
+  const renderedStatus = status;
 
   return (
     <div
@@ -663,24 +507,17 @@ export function SettingsRow({
       tabIndex={rowProps.tabIndex ?? -1}
       data-slot="settings-row"
       className={cn(
-        "group/settings-row @container/settings-row rounded-lg px-4 aria-disabled:opacity-55 aria-disabled:[&_*]:text-muted-foreground",
-        children ? "pt-4 pb-1" : "py-4",
+        "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
+        children ? "pt-3 pb-1" : "py-3",
         className,
       )}
     >
-      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-6">
-        <div className="min-w-0 flex-1 space-y-0.5">
+      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
+        <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
-            <h3 id={titleId} className="min-w-0 text-ui font-medium text-foreground">
+            <h3 id={titleId} className="min-w-0 text-sm font-medium text-foreground">
               {title}
             </h3>
-            {scopeGlyphKind !== null ? (
-              <SettingsScopeGlyph
-                kind={scopeGlyphKind}
-                resetting={resettingSyncScope}
-                {...(handleResetSyncScope ? { onResetToShared: handleResetSyncScope } : {})}
-              />
-            ) : null}
             {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
                 {renderedReset}
@@ -693,7 +530,6 @@ export function SettingsRow({
                   // Values set right here explain nothing new, so their marker waits for hover or focus.
                   (inheritance.state === "default" || inheritance.state === "environment") &&
                     overridingProjects.length === 0 &&
-                    !hasMachineOverrideForRow &&
                     "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
                 )}
               >
@@ -702,7 +538,7 @@ export function SettingsRow({
             ) : null}
           </div>
           {description ? (
-            <p className="max-w-2xl text-pretty text-ui leading-5 text-muted-foreground">
+            <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
               {description}
             </p>
           ) : null}
@@ -717,7 +553,7 @@ export function SettingsRow({
         ) : null}
       </div>
       {unavailable && children ? (
-        <div inert className="opacity-55">
+        <div inert className="opacity-50">
           {children}
         </div>
       ) : (
@@ -733,23 +569,19 @@ export function useSettingsControlLock({
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
   managedPaths = EMPTY_MANAGED_PATHS,
-  settingField,
   managed,
 }: {
   serverScoped?: boolean | undefined;
   devicePreference?: boolean | undefined;
   settingKeys?: readonly (keyof ServerSettings)[] | undefined;
   managedPaths?: readonly string[] | undefined;
-  settingField?: SettingField | undefined;
   managed?: string | undefined;
 }) {
   const gt = useGT();
+  const primarySettingsAvailable = usePrimarySettingsAvailable();
   const context = useOptionalSettingsScope();
-  const m = useMessages();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironment = usePrimaryEnvironment();
-  const primarySettingsAvailable =
-    primaryEnvironment !== null && primaryEnvironment.connection.phase === "connected";
   const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, AuthSettingsWriteScope);
   const writableIds = useEnvironmentsWithScope(
     context?.connectedEnvironments ?? [],
@@ -759,32 +591,25 @@ export function useSettingsControlLock({
     ? context.connectedEnvironments.length > 0 &&
       context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
     : primaryCanWrite;
-  const primaryManagedPolicy = useManagedPolicy(primaryEnvironmentId);
+  const serverConfigs = useServerConfigs();
   // An administrator's lock on any target wins over every other reason a control is inert.
-  const lockablePaths = [
-    ...settingKeys.flatMap((key) => settingFieldPaths(String(key), settingField)),
-    ...managedPaths,
-  ];
-  const managedPolicies = context
-    ? context.connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy)
-    : [primaryManagedPolicy];
+  const lockablePaths = [...settingKeys, ...managedPaths];
   const managedBy =
     lockablePaths.length === 0
       ? undefined
-      : managedPolicies.find(
-          (policy) =>
-            policy !== undefined &&
-            lockablePaths.some((path) => isManagedSettingPath(policy, path)),
-        )?.organization;
+      : (context
+          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
+          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
+        )
+          .map((config) => config?.managedPolicy)
+          .find(
+            (policy) =>
+              policy !== undefined &&
+              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+          )?.organization;
   const isProjectScope =
     context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
   const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
-  const wholeScopedKeyManaged =
-    scopedKeys.length > 0 &&
-    managedPolicies.some(
-      (policy) =>
-        policy !== undefined && scopedKeys.some((key) => isManagedSettingPath(policy, key)),
-    );
   const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
   const deviceReadOnly = isProjectScope && devicePreference;
   const unavailable =
@@ -812,7 +637,7 @@ export function useSettingsControlLock({
         ? !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable)
           ? context && (context.environments.length > 0 || primarySettingsAvailable)
             ? gt`Reconnect the selected environment to change this setting.`
-            : m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE)
+            : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
           : lackingPermissionMessage()
         : environmentWide
           ? gt`Environment-wide setting. Select an environment to change it.`
@@ -832,7 +657,6 @@ export function useSettingsControlLock({
     canWriteSettings,
     isProjectScope,
     scopedKeys,
-    wholeScopedKeyManaged,
   };
 }
 
@@ -858,14 +682,14 @@ export function SettingsInertControl({
           aria-labelledby={labelledBy}
           aria-description={reason}
           className={cn(
-            "flex cursor-not-allowed items-center rounded-md outline-none focus-visible:outline-ring-inset",
+            "flex cursor-not-allowed items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             className,
           )}
         />
       }
       label={reason}
     >
-      <div inert className={cn("flex items-center gap-2 opacity-55", className)}>
+      <div inert className={cn("flex items-center gap-2 opacity-50", className)}>
         {children}
       </div>
     </SharedTooltipTrigger>
@@ -949,10 +773,7 @@ export function SettingsPageContainer({
         className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"
         data-settings-page-scroll
       >
-        <WorkspacePageContainer
-          width={width}
-          className={cn("gap-10", width === "readable" && "max-w-3xl", className)}
-        >
+        <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
           <SettingsScopeSentence />
           {children}
         </WorkspacePageContainer>

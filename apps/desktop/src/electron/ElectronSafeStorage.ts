@@ -70,21 +70,19 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
 
   return ElectronSafeStorage.of({
-    // The async API keeps Keychain and secret-service waits off the main thread, and it
-    // decrypts values the deprecated sync API encrypted.
-    isEncryptionAvailable: Effect.tryPromise({
-      try: () => Electron.safeStorage.isAsyncEncryptionAvailable(),
+    isEncryptionAvailable: Effect.try({
+      try: () => Electron.safeStorage.isEncryptionAvailable(),
       catch: (cause) => new ElectronSafeStorageAvailabilityError({ cause }),
     }),
     encryptString: Effect.fn("ElectronSafeStorage.encryptString")(function (value) {
-      return Effect.tryPromise({
-        try: () => Electron.safeStorage.encryptStringAsync(value),
+      return Effect.try({
+        try: () => Electron.safeStorage.encryptString(value),
         catch: (cause) => new ElectronSafeStorageEncryptError({ cause }),
       });
     }),
     decryptString: Effect.fn("ElectronSafeStorage.decryptString")(function (value) {
-      return Effect.tryPromise({
-        try: async () => (await Electron.safeStorage.decryptStringAsync(Buffer.from(value))).result,
+      return Effect.try({
+        try: () => Electron.safeStorage.decryptString(Buffer.from(value)),
         catch: (cause) => new ElectronSafeStorageDecryptError({ cause }),
       });
     }),

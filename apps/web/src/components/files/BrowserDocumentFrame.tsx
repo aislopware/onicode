@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isStandaloneIssueLink } from "@onicode/client-runtime/issue-links";
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
@@ -40,6 +39,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
@@ -49,15 +49,12 @@ import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
-import { getKeyboardLayoutMap, useKeyboardLayoutLetters } from "~/keyboardLayout";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
-import { issueTrackerEnvironment } from "~/state/issueTrackers";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
-import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 /**
  * The page reports the keys, and a page script can report any key it likes,
@@ -124,8 +121,24 @@ function PdfDocumentRevision(props: {
   threadRef: ScopedThreadRef | undefined;
   actions?: ReactNode;
 }) {
+  const [src] = useState(props.src);
   const openLink = useOpenLink(props.threadRef);
-  return (
+  // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
+  // expose only the first page, even when pdfViewerEnabled reports support.
+  const native =
+    props.isLocalFile &&
+    !isElectron &&
+    navigator.pdfViewerEnabled &&
+    !/iPad|iPhone|iPod/.test(navigator.userAgent) &&
+    !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return native ? (
+    // oxlint-disable-next-line react/iframe-missing-sandbox -- Chromium's PDF plugin requires an unsandboxed frame; src is an exact-file asset grant.
+    <iframe
+      src={`${src.split("#", 1)[0]}#navpanes=0&view=FitH`}
+      title={props.title}
+      className="block h-full min-h-0 w-full flex-1 border-0 bg-white"
+    />
+  ) : (
     <Suspense fallback={<FileSurfaceLoading />}>
       <PdfViewer
         src={props.src}
@@ -145,7 +158,7 @@ function PdfDocumentRevision(props: {
 
 /**
  * HTML runs in a sandboxed frame with an opaque origin, so a page cannot reach
- * the app's session or storage. PDFs use PDF.js because Electron ships no PDF plugin.
+ * the app's session or storage. PDFs use a native viewer or the lazy PDF.js fallback.
  */
 export function BrowserDocumentFrame(props: {
   readonly src: string;
@@ -362,10 +375,9 @@ export function HtmlRenderDocument(props: {
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const environmentConfig = useAtomValue(
+  const environmentKeybindings = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
-  );
-  const environmentKeybindings = environmentConfig?.keybindings;
+  )?.keybindings;
   // Replay only Cmd/Ctrl chords exclusive to allowed commands regardless of when; live resolution could
   // otherwise type in the composer.
   const mac = isMacPlatform(navigator.platform);
@@ -389,8 +401,6 @@ export function HtmlRenderDocument(props: {
     }
   }
   const shortcuts = [...shortcutsByKey.values()];
-  const layoutLetters = useKeyboardLayoutLetters();
-  const keyboardLayout = mac ? layoutLetters : undefined;
   const postShortcuts = () => {
     const frame = frameRef.current;
     const page = frame?.contentWindow;
@@ -398,22 +408,17 @@ export function HtmlRenderDocument(props: {
     postMessageFrom(
       frame.ownerDocument.defaultView ?? window,
       page,
-      htmlRenderShortcutsMessage(shortcuts, blocked, keyboardLayout),
+      htmlRenderShortcutsMessage(shortcuts, blocked),
     );
   };
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
-  useEffect(postShortcuts, [blocked, keyboardLayout, shortcuts]);
+  useEffect(postShortcuts, [blocked, shortcuts]);
   // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
   // shortcut.
   const isShortcut = useEffectEvent(
     (key: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>) => {
       const matches = (shortcut: HtmlRenderShortcut) =>
-        matchesKeybindingShortcut(
-          key,
-          { ...shortcut, modKey: false },
-          navigator.platform,
-          getKeyboardLayoutMap(),
-        );
+        matchesKeybindingShortcut(key, { ...shortcut, modKey: false }, navigator.platform);
       const allowed = shortcuts.filter(matches);
       return (
         allowed.length > 0 &&
@@ -427,35 +432,27 @@ export function HtmlRenderDocument(props: {
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
-  const readTrackerConnections = useAtomQueryRunner(issueTrackerEnvironment.connections, {
-    reportFailure: false,
-    reportDefect: false,
+  const open = useEffectEvent((url: string, modifiers: { metaKey: boolean; ctrlKey: boolean }) => {
+    if (modifiers.metaKey || modifiers.ctrlKey) {
+      void readLocalApi()
+        ?.shell.openExternal(url)
+        .catch((cause: unknown) => console.error(cause));
+      return;
+    }
+    const event = {
+      ...modifiers,
+      preventDefault: () => undefined,
+      stopPropagation: () => undefined,
+    };
+    if (
+      props.threadRef !== undefined &&
+      (openChangeRequestLink(event, url, undefined, props.threadRef.environmentId) ||
+        openIssueLink(event, url, props.threadRef.environmentId))
+    ) {
+      return;
+    }
+    void openLink(url, { event: modifiers }).catch((cause: unknown) => console.error(cause));
   });
-  const open = useEffectEvent(
-    async (url: string, modifiers: { metaKey: boolean; ctrlKey: boolean }) => {
-      if (modifiers.metaKey || modifiers.ctrlKey) {
-        await readLocalApi()?.shell.openExternal(url);
-        return;
-      }
-      const event = {
-        ...modifiers,
-        preventDefault: () => undefined,
-        stopPropagation: () => undefined,
-      };
-      const environmentId = props.threadRef?.environmentId;
-      if (environmentId !== undefined) {
-        if (openChangeRequestLink(event, url, undefined, environmentId)) return;
-        // Only a standalone tracker's link needs the bindings, whose read probes the tracker.
-        const connections =
-          environmentConfig != null && isStandaloneIssueLink(url)
-            ? await readTrackerConnections({ environmentId, input: {} })
-            : null;
-        const trackers = connections?._tag === "Success" ? connections.value : undefined;
-        if (openIssueLink(event, url, environmentId, trackers)) return;
-      }
-      await openLink(url, { event: modifiers });
-    },
-  );
   const { onFullscreenChange } = props;
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- reports fullscreen to the parent while the image viewer is open, and clears it on unmount
   useEffect(() => {
@@ -483,7 +480,7 @@ export function HtmlRenderDocument(props: {
     if (view.navigator.userActivation?.isActive === false) return;
     const linkRequest = readHtmlRenderLinkRequest(event.data);
     if (linkRequest !== undefined) {
-      open(linkRequest.url, linkRequest).catch((cause: unknown) => console.error(cause));
+      open(linkRequest.url, linkRequest);
       frame.contentWindow?.postMessage(htmlRenderResult(linkRequest.id), "*");
       return;
     }

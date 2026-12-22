@@ -11,8 +11,7 @@ import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { ClientCapabilities } from "@onicode/client-runtime/platform";
-import { CLIENT_VERSION_HEADER, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@onicode/contracts";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@onicode/contracts";
 import {
   DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
   currentDesktopBootstrapToken,
@@ -29,6 +28,7 @@ const config = {
   env: {},
   bootstrap: {
     mode: "desktop",
+    noBrowser: true,
     port: 3773,
     oniHome: "/tmp/onicode",
     host: "127.0.0.1",
@@ -323,46 +323,6 @@ describe("DesktopLocalEnvironmentAuth", () => {
 
       assert.isTrue(Result.isSuccess(result));
       assert.strictEqual(yield* Ref.get(requestCount), 4);
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  it.effect("forwards the layer's ClientAppVersion on token exchange", () =>
-    Effect.gen(function* () {
-      const seen = yield* Ref.make<{ header: string | undefined; formField: string | null }>({
-        header: undefined,
-        formField: null,
-      });
-      const layerHttpClient = Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) => {
-          const body =
-            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
-          return Ref.set(seen, {
-            header: request.headers[CLIENT_VERSION_HEADER],
-            formField: new URLSearchParams(body).get("client_version"),
-          }).pipe(Effect.as(tokenResponse(request)));
-        }),
-      );
-      const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
-        Effect.provide(
-          DesktopLocalEnvironmentAuth.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                layerPool,
-                layerHttpClient,
-                NodeCrypto.layerMac,
-                Layer.succeed(ClientCapabilities.ClientAppVersion, "0.40.0"),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      yield* auth.getBearerToken;
-      assert.deepStrictEqual(yield* Ref.get(seen), {
-        header: "0.40.0",
-        formField: "0.40.0",
-      });
     }).pipe(Effect.provide(TestClock.layer())),
   );
 });

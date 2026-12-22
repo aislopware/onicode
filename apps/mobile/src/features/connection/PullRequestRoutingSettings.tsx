@@ -72,11 +72,9 @@ export function PullRequestRoutingSettings() {
                   <Text className="text-base font-oni-bold text-foreground">
                     {entry.target.label}
                   </Text>
-                  {connectionCatalogDisplayUrl(entry) ? (
-                    <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                      {connectionCatalogDisplayUrl(entry)}
-                    </Text>
-                  ) : null}
+                  <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                    {connectionCatalogDisplayUrl(entry) ?? "T3 Connect"}
+                  </Text>
                 </View>
                 <Text className="text-sm text-foreground-muted">
                   {m(options.find((option) => option.value === selected)?.label ?? "")}

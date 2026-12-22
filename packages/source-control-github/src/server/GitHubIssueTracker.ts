@@ -33,7 +33,6 @@ import {
   toIssueComments,
   toIssueDetail,
   toIssueSearch,
-  toIssueSummary,
 } from "./gitHubIssueJson.ts";
 
 const KIND = IssueTrackerKind.make("github");
@@ -264,22 +263,6 @@ export const make = Effect.gen(function* () {
         }),
       ),
 
-    getIssueSummary: Effect.fn("GitHubIssueTracker.getIssueSummary")(function* (input) {
-      const { owner, name, number } = yield* issue(input, "getIssueSummary");
-      const legacy = client
-        .IssueSummary({ owner, name, number })
-        .pipe(graphql(input.host, "getIssueSummary"), Effect.map(toIssueSummary));
-      const summary = yield* asksStatuses(input.host)
-        ? client.IssueSummaryWithStatus({ owner, name, number }).pipe(
-            graphql(input.host, "getIssueSummary"),
-            Effect.map(toIssueSummary),
-            Effect.catchIf(statusesRefused, () => legacy),
-          )
-        : legacy;
-      if (summary === null) return yield* notFound("getIssueSummary");
-      return summary;
-    }),
-
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");
       const legacy = client.IssueDetail({ owner, name, number }).pipe(
@@ -402,6 +385,16 @@ export const make = Effect.gen(function* () {
         labels: [...detail.labels, ...moreLabels],
         assignees: [...detail.assignees, ...moreAssignees],
       };
+    }),
+
+    getIssueLink: Effect.fn("GitHubIssueTracker.getIssueLink")(function* (input) {
+      const { owner, name, number } = yield* issue(input, "getIssue");
+      const result = yield* client
+        .IssueLinkMetadata({ owner, name, number })
+        .pipe(graphql(input.host, "getIssue"));
+      const found = result.repository?.issue;
+      if (found == null) return yield* notFound("getIssue");
+      return { displayKey: `#${found.number}`, title: found.title, url: found.url };
     }),
 
     getComments: (input) =>

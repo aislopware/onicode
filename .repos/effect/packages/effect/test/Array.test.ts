@@ -32,8 +32,6 @@ class HashCollision implements Equal.Equal {
 }
 
 describe("Array", () => {
-  const undefinedAsZero = Order.mapInput(Num.Order, (n: number | undefined) => n ?? 0)
-
   it("isCanonicalArrayIndex", () => {
     assert.isTrue(Arr.isCanonicalArrayIndex("0"))
     assert.isTrue(Arr.isCanonicalArrayIndex("4294967294"))
@@ -538,8 +536,6 @@ describe("Array", () => {
 
       deepStrictEqual(Arr.sort(Num.Order)(new Set<number>()), [])
       deepStrictEqual(Arr.sort(Num.Order)(new Set([1, 3, 2])), [1, 2, 3])
-
-      deepStrictEqual(Arr.sort([2, undefined, -1], undefinedAsZero), [-1, undefined, 2])
     })
 
     it("zip", () => {
@@ -1148,11 +1144,6 @@ describe("Array", () => {
     ]
 
     deepStrictEqual(Arr.sortBy()(xs), xs)
-    deepStrictEqual(Arr.sortBy()([2, undefined, 1]), [2, undefined, 1])
-    deepStrictEqual(
-      Arr.sortBy(undefinedAsZero)([2, undefined, -1]),
-      [-1, undefined, 2]
-    )
     deepStrictEqual(sortByNameByAge([]), [])
     deepStrictEqual(sortByNameByAge(xs), [
       { a: "a", b: 1, c: true },

@@ -70,7 +70,7 @@ it.effect("counts only the files an install still needs in its download size", (
     {
       isReady: (file) =>
         Effect.succeed(
-          file.id !== "pingdotgg/audio.cpp" && !file.filename.endsWith("-alba.safetensors"),
+          file.id !== "aislopware/audio.cpp" && !file.filename.endsWith("-alba.safetensors"),
         ),
     },
     (service) =>
@@ -211,7 +211,7 @@ it.effect("keeps eSpeak data and voice clips while another installed model reads
             !file.filename.startsWith("Piper") &&
               !file.filename.startsWith("Qwen3-TTS-12Hz-0.6B") &&
               (installed.some((name) => file.filename.toLowerCase().includes(name.toLowerCase())) ||
-                file.id === "pingdotgg/audio.cpp"),
+                file.id === "aislopware/audio.cpp"),
           ),
         remove: (file) => Effect.sync(() => void removed.push(file.filename)),
       },

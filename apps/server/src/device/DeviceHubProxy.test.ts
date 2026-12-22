@@ -4,13 +4,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  CLIENT_VERSION_HEADER,
   DeviceHostId,
   DeviceId,
   LOCAL_DEVICE_HOST_ID,
   type AuthEnvironmentScope,
 } from "@onicode/contracts";
-import packageJson from "../../package.json" with { type: "json" };
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -68,7 +66,6 @@ const makeAuthLayer = (prefix: string) => {
 const makeTestDeviceHost = (input: {
   readonly id: DeviceHostId;
   readonly upstream?: DeviceHost.DeviceHostReady["upstream"];
-  readonly endsDevices?: boolean;
   readonly screenshots: Array<{ readonly hostId: DeviceHostId; readonly deviceId: DeviceId }>;
 }): DeviceHost.DeviceHost["Service"] => {
   const unexpected = Effect.die("Unexpected device operation");
@@ -97,7 +94,6 @@ const makeTestDeviceHost = (input: {
           input.screenshots.push({ hostId: input.id, deviceId: device.id });
           return VALID_PNG;
         }),
-      ...(input.endsDevices ? { endsDevices: true } : {}),
     },
     run: () => unexpected,
     helpers: { serveSimAxSettings: null, serveSimCli: null },
@@ -129,7 +125,6 @@ const makeTestDeviceHost = (input: {
 const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
   readonly upstream?: DeviceHost.DeviceHostReady["upstream"];
   readonly stream?: ReadableStream<Uint8Array>;
-  readonly endsDevices?: boolean;
 }) {
   const clock = yield* Clock.Clock;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -137,7 +132,6 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
   let finalized = 0;
   const requests: string[] = [];
   const screenshots: Array<{ readonly hostId: DeviceHostId; readonly deviceId: DeviceId }> = [];
-  const reconciliations: Array<{ hostId: string; deviceId: string }> = [];
   const headers: Array<Readonly<Record<string, string>>> = [];
 
   const client = HttpClient.make((request, _url, signal) =>
@@ -164,39 +158,18 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
   const hostIds: ReadonlyArray<DeviceHostId> = [
     LOCAL_DEVICE_HOST_ID,
     DeviceHostId.make("eas"),
-    DeviceHostId.make("farm-1"),
     DeviceHostId.make("pool"),
   ];
   const hosts = new Map(
-    hostIds.map((id) => [
-      id,
-      makeTestDeviceHost({
-        id,
-        upstream: options?.upstream,
-        ...(options?.endsDevices ? { endsDevices: true } : {}),
-        screenshots,
-      }),
-    ]),
+    hostIds.map((id) => [id, makeTestDeviceHost({ id, upstream: options?.upstream, screenshots })]),
   );
-  const baseLayerDevices = Layer.effect(
+  const layerDevices = Layer.effect(
     DeviceService.DeviceService,
     DeviceService.makeWithHosts(hosts),
   ).pipe(
     Layer.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
     Layer.provide(NodeCrypto.layer),
   );
-  const layerDevices = Layer.effect(
-    DeviceService.DeviceService,
-    Effect.map(DeviceService.DeviceService, (real) =>
-      DeviceService.DeviceService.of({
-        ...real,
-        reconcileEndedDevices: (hostId, deviceId) =>
-          Effect.sync(() => {
-            reconciliations.push({ hostId, deviceId });
-          }),
-      }),
-    ),
-  ).pipe(Layer.provide(baseLayerDevices));
 
   const { handler } = yield* Effect.acquireRelease(
     Effect.sync(() =>
@@ -213,25 +186,17 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
     ),
     ({ dispose }) => Effect.promise(dispose),
   );
-  const versionedHandler = (request: Request) => {
-    if (request.headers.has(CLIENT_VERSION_HEADER)) return handler(request);
-    const nextHeaders = new Headers(request.headers);
-    nextHeaders.set(CLIENT_VERSION_HEADER, packageJson.version);
-    return handler(new Request(request, { headers: nextHeaders }));
-  };
 
   const issueBearer = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
     auth.issueSession({ scopes });
 
   return {
-    handler: versionedHandler,
-    rawHandler: handler,
+    handler,
     auth,
     sessions,
     issueBearer,
     requests,
     screenshots,
-    reconciliations,
     headers,
     finalized: () => finalized,
   };
@@ -262,35 +227,6 @@ it.layer(makeAuthLayer("oni-device-hub-proxy-"))("device hub proxy", (it) => {
     }),
   );
 
-  it.effect(
-    "rejects Bearer-authenticated media requests missing or mismatching client version with 426",
-    () =>
-      Effect.gen(function* () {
-        const { rawHandler, issueBearer, requests } = yield* makeProxyFixture();
-        const session = yield* issueBearer([AuthOrchestrationReadScope]);
-        const missingVersion = yield* Effect.promise(() =>
-          rawHandler(
-            new Request("http://onicode.test/api/device-hub/api/devices", {
-              headers: { authorization: `Bearer ${session.token}` },
-            }),
-          ),
-        );
-        expect(missingVersion.status).toBe(426);
-        const outdatedVersion = yield* Effect.promise(() =>
-          rawHandler(
-            new Request("http://onicode.test/api/device-hub/api/devices", {
-              headers: {
-                authorization: `Bearer ${session.token}`,
-                [CLIENT_VERSION_HEADER]: "0.0.1",
-              },
-            }),
-          ),
-        );
-        expect(outdatedVersion.status).toBe(426);
-        expect(requests).toEqual([]);
-      }),
-  );
-
   it.effect("stops an open HTTP stream and releases its upstream on session invalidation", () =>
     Effect.gen(function* () {
       const stream = new ReadableStream<Uint8Array>({
@@ -300,12 +236,9 @@ it.layer(makeAuthLayer("oni-device-hub-proxy-"))("device hub proxy", (it) => {
       const session = yield* issueBearer([AuthOrchestrationReadScope]);
       const response = yield* Effect.promise(() =>
         handler(
-          new Request(
-            "http://onicode.test/api/device-hub/vendor/serve-sim/helper/device/stream.avcc",
-            {
-              headers: { authorization: `Bearer ${session.token}` },
-            },
-          ),
+          new Request("http://onicode.test/api/device-hub/vendor/serve-sim/helper/device/stream.avcc", {
+            headers: { authorization: `Bearer ${session.token}` },
+          }),
         ),
       );
       expect(response.status).toBe(200);
@@ -373,17 +306,14 @@ it.layer(makeAuthLayer("oni-device-hub-proxy-"))("device hub proxy", (it) => {
       const session = yield* issueBearer([AuthOrchestrationReadScope]);
       const offer = yield* Effect.promise(() =>
         handler(
-          new Request(
-            "http://onicode.test/api/device-hub/vendor/serve-sim/helper/udid-1/webrtc/offer",
-            {
-              method: "POST",
-              headers: {
-                authorization: `Bearer ${session.token}`,
-                "content-type": "application/json",
-              },
-              body: '{"type":"offer"}',
+          new Request("http://onicode.test/api/device-hub/vendor/serve-sim/helper/udid-1/webrtc/offer", {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${session.token}`,
+              "content-type": "application/json",
             },
-          ),
+            body: '{"type":"offer"}',
+          }),
         ),
       );
       expect(offer.status).toBe(200);
@@ -467,69 +397,14 @@ it.layer(makeAuthLayer("oni-device-hub-proxy-"))("device hub proxy", (it) => {
       expect(headers[0]?.authorization).toBe("Bearer session-token");
       const unrouted = yield* Effect.promise(() =>
         handler(
-          new Request(
-            "http://onicode.test/api/device-hub/vendor/serve-sim/helper/udid-2/stream.mjpeg",
-            {
-              headers: { authorization: `Bearer ${session.token}` },
-            },
-          ),
+          new Request("http://onicode.test/api/device-hub/vendor/serve-sim/helper/udid-2/stream.mjpeg", {
+            headers: { authorization: `Bearer ${session.token}` },
+          }),
         ),
       );
       expect(unrouted.status).toBe(404);
       expect(requests).toHaveLength(1);
     }),
-  );
-
-  it.effect(
-    "reconciles ended-device hosts asynchronously with the requested device id without calling retryHost",
-    () =>
-      Effect.gen(function* () {
-        const { handler, issueBearer, reconciliations } = yield* makeProxyFixture({
-          upstream: () => Effect.succeed(null),
-          endsDevices: true,
-        });
-        const session = yield* issueBearer([AuthOrchestrationReadScope]);
-        const headers = { authorization: `Bearer ${session.token}` };
-        const avccMiss = yield* Effect.promise(() =>
-          handler(
-            new Request(
-              "http://onicode.test/api/device-hub/vendor/serve-sim/helper/lease%201/stream.avcc?hostId=farm-1",
-              { headers },
-            ),
-          ),
-        );
-        expect(avccMiss.status).toBe(404);
-        const queryMiss = yield* Effect.promise(() =>
-          handler(
-            new Request(
-              "http://onicode.test/api/device-hub/vendor/serve-emu/api?device=eas-2&hostId=eas",
-              { headers },
-            ),
-          ),
-        );
-        expect(queryMiss.status).toBe(404);
-        const malformed = yield* Effect.promise(() =>
-          handler(
-            new Request(
-              "http://onicode.test/api/device-hub/vendor/serve-sim/helper/%E0%A4%A/stream.avcc?hostId=farm-1",
-              { headers },
-            ),
-          ),
-        );
-        expect(malformed.status).toBe(404);
-        const deviceless = yield* Effect.promise(() =>
-          handler(
-            new Request("http://onicode.test/api/device-hub/vendor/serve-sim/api?hostId=farm-1", {
-              headers,
-            }),
-          ),
-        );
-        expect(deviceless.status).toBe(404);
-        expect(reconciliations).toEqual([
-          { hostId: "farm-1", deviceId: "lease 1" },
-          { hostId: "eas", deviceId: "eas-2" },
-        ]);
-      }),
   );
 
   it.effect("never forwards the vendor shell endpoint", () =>

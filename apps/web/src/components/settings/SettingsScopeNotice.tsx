@@ -1,11 +1,7 @@
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "../../hooks/useProjectIconFallbacks";
 import { resolveEnvironmentMachineKind, type EnvironmentId } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ChevronRightIcon, LayersIcon } from "~/icons";
+import { ChevronRightIcon, LayersIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
@@ -54,7 +50,6 @@ export function SettingsScopeNotice({
 }) {
   const gt = useGT();
   const { selectScope, search, groups } = useSettingsScope();
-  const iconFallbacksByKey = useProjectIconFallbacksByKey();
   const navigate = useNavigate({ from: "/settings" });
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
@@ -106,17 +101,7 @@ export function SettingsScopeNotice({
                 : []),
               group.workspaceRoot,
             ].join(" · "),
-            icon: (
-              <ProjectFavicon
-                project={group}
-                className="size-4 shrink-0"
-                fallbackProjects={
-                  iconFallbacksByKey.get(`${group.environmentId}:${group.id}`) ??
-                  NO_PROJECT_ICON_FALLBACKS
-                }
-                defer
-              />
-            ),
+            icon: <ProjectFavicon project={group} className="size-4 shrink-0" defer />,
             search: selectProjectAxis(search, group.projectKey),
           }))
         : target === "environment"
@@ -148,7 +133,7 @@ export function SettingsScopeNotice({
         type="button"
         className={cn(
           ITEM_ROW_CLASSNAME,
-          "flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           target === "project" &&
             "[content-visibility:auto] [contain-intrinsic-block-size:auto_44px]",
         )}

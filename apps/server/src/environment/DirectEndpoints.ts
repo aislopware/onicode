@@ -1,7 +1,6 @@
 import type { ServerDirectEndpoint } from "@onicode/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
-  isTailscaleInterface,
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
 } from "@onicode/tailscale";
@@ -21,14 +20,18 @@ import * as NodeOS from "node:os";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   formatHostForUrl,
-  isMachineLocalInterface,
   isTailnetHost,
   isWildcardHost,
 } from "@onicode/shared/hostClassification";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
-import { isLoopbackHost, isPrivateNetworkAddress } from "../startupAccess.ts";
+import {
+  isLoopbackHost,
+  isPrivateNetworkAddress,
+  isVirtualInterface,
+  WINDOWS_HOST_ADAPTER_MAC,
+} from "../startupAccess.ts";
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
@@ -48,15 +51,13 @@ export class DirectEndpoints extends Context.Service<
 const isAdvertisableAddress = (address: string): boolean =>
   NodeNet.isIPv4(address) && !address.startsWith("127.") && isPrivateNetworkAddress(address);
 
-const isAdvertisableWildcardEntry = (
+// macOS utun names need Tailscale's IPv6 range to identify them; WARP shares its IPv4 range.
+const isTailscaleInterface = (
   name: string,
-  entry: NodeOS.NetworkInterfaceInfo,
-  platform: NodeJS.Platform,
+  entries: ReadonlyArray<NodeOS.NetworkInterfaceInfo>,
 ): boolean =>
-  !entry.internal &&
-  entry.family === "IPv4" &&
-  isAdvertisableAddress(entry.address) &&
-  !isMachineLocalInterface(name, entry.mac, platform);
+  /^tailscale/i.test(name) ||
+  entries.some((entry) => entry.family === "IPv6" && isTailnetHost(entry.address));
 
 export function resolveBoundEndpoints(input: {
   readonly platform: NodeJS.Platform;
@@ -65,8 +66,6 @@ export function resolveBoundEndpoints(input: {
   readonly interfaces: NetworkInterfacesMap;
   /** A cloud VM's private network is its provider's, which no client shares. */
   readonly onCloudVm?: boolean;
-  /** The listener refuses LAN connections, so only tailnet addresses work. */
-  readonly tailnetOnly?: boolean;
   readonly isolatedBridges?: ReadonlySet<string>;
 }): ReadonlyArray<ServerDirectEndpoint> {
   if (isLoopbackHost(input.host)) return [];
@@ -78,11 +77,16 @@ export function resolveBoundEndpoints(input: {
   const addresses = isWildcardHost(input.host)
     ? Object.entries(input.interfaces)
         .flatMap(([name, entries]) =>
-          input.isolatedBridges?.has(name)
+          isVirtualInterface(name, input.platform) || input.isolatedBridges?.has(name)
             ? []
-            : (entries ?? []).filter((entry) =>
-                isAdvertisableWildcardEntry(name, entry, input.platform),
-              ),
+            : (entries ?? []),
+        )
+        .filter(
+          (entry) =>
+            !entry.internal &&
+            entry.family === "IPv4" &&
+            isAdvertisableAddress(entry.address) &&
+            !(input.platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
         )
         .map((entry) => entry.address)
     : [input.host!].filter(
@@ -90,7 +94,7 @@ export function resolveBoundEndpoints(input: {
           isAdvertisableAddress(address) || (NodeNet.isIPv6(address) && isTailnetHost(address)),
       );
   return [...new Set(addresses)]
-    .filter((address) => !(input.onCloudVm || input.tailnetOnly) || tailscaleAddresses.has(address))
+    .filter((address) => !input.onCloudVm || tailscaleAddresses.has(address))
     .map((address) => ({
       kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
@@ -110,29 +114,13 @@ const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBri
 ) {
   const fs = yield* FileSystem.FileSystem;
   const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));
-  const deviceExists = (path: string) =>
-    fs.exists(path).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed(false),
-      ),
-      Effect.orElseSucceed(() => true),
-    );
-  const readDirOrEmptyOnMissing = (path: string) =>
-    fs.readDirectory(path).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed<ReadonlyArray<string>>([]),
-      ),
-      Effect.option,
-    );
+  const list = (path: string) =>
+    fs.readDirectory(path).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   const reachesHardware: (name: string, depth: number) => Effect.Effect<boolean> =
     Effect.fnUntraced(function* (name: string, depth: number) {
-      if (yield* deviceExists(`${root}/${name}/device`)) return true;
+      if (yield* exists(`${root}/${name}/device`)) return true;
       if (depth === 0) return false;
-      const entries = yield* readDirOrEmptyOnMissing(`${root}/${name}`);
-      if (Option.isNone(entries)) return true;
-      const lowers = entries.value.flatMap((entry) =>
+      const lowers = (yield* list(`${root}/${name}`)).flatMap((entry) =>
         entry.startsWith("lower_") ? [entry.slice("lower_".length)] : [],
       );
       for (const lower of lowers) {
@@ -140,28 +128,17 @@ const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBri
       }
       return false;
     });
-  const isBaseBridgeIsolated = Effect.fnUntraced(function* (base: string) {
-    if (!(yield* exists(`${root}/${base}/bridge`))) return false;
-    const ports = yield* readDirOrEmptyOnMissing(`${root}/${base}/brif`);
-    // Unreadable brif (e.g. EACCES) cannot prove the bridge has no uplink.
-    if (Option.isNone(ports)) return false;
-    for (const port of ports.value) {
-      if (yield* reachesHardware(port, 3)) return false;
-    }
-    return true;
-  });
-  const baseIsolated = new Map<string, boolean>();
   const isolated = new Set<string>();
   for (const name of names) {
-    // Labeled IPv4 aliases like `br0:0` share the base interface's sysfs entry.
-    const base = name.split(":", 1)[0] ?? "";
-    if (base === "") continue;
-    let isIsolated = baseIsolated.get(base);
-    if (isIsolated === undefined) {
-      isIsolated = yield* isBaseBridgeIsolated(base);
-      baseIsolated.set(base, isIsolated);
+    if (!(yield* exists(`${root}/${name}/bridge`))) continue;
+    let uplinked = false;
+    for (const port of yield* list(`${root}/${name}/brif`)) {
+      if (yield* reachesHardware(port, 3)) {
+        uplinked = true;
+        break;
+      }
     }
-    if (isIsolated) isolated.add(name);
+    if (!uplinked) isolated.add(name);
   }
   return isolated;
 });
@@ -193,11 +170,6 @@ const probeCloudMetadata = Effect.callback<boolean>((resume) => {
   return Effect.sync(() => socket.destroy());
 });
 
-export const CloudMetadataProbe = Context.Reference<() => Effect.Effect<boolean>>(
-  "onicode/environment/DirectEndpoints/CloudMetadataProbe",
-  { defaultValue: () => () => probeCloudMetadata },
-);
-
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -206,13 +178,12 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
-  const cloudMetadataProbe = yield* CloudMetadataProbe;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   // Only the service default listens on every interface without being asked,
   // so only it checks once whether it runs in a cloud. The check starts now so
   // the first client does not wait for its timeout.
   const onCloudVm = config.privateNetworkOnly
-    ? yield* Effect.cached(cloudMetadataProbe())
+    ? yield* Effect.cached(probeCloudMetadata)
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
@@ -226,19 +197,9 @@ export const make = Effect.gen(function* () {
     const isCloudVm = yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
     const interfaces = networkInterfaces();
-    const tailnetOnly = config.tailnetOnly === true;
-    const bridgeCandidates =
-      platform === "linux" && isWildcardHost(config.host) && !isCloudVm && !tailnetOnly
-        ? Object.entries(interfaces).flatMap(([name, entries = []]) =>
-            !isTailscaleInterface(name, entries) &&
-            entries.some((entry) => isAdvertisableWildcardEntry(name, entry, platform))
-              ? [name]
-              : [],
-          )
-        : [];
     const isolatedBridges =
-      bridgeCandidates.length > 0
-        ? yield* readIsolatedLinuxBridges(bridgeCandidates).pipe(
+      platform === "linux" && isWildcardHost(config.host)
+        ? yield* readIsolatedLinuxBridges(Object.keys(interfaces)).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
@@ -248,7 +209,6 @@ export const make = Effect.gen(function* () {
       port: config.port,
       interfaces,
       onCloudVm: isCloudVm,
-      tailnetOnly,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
     });
     const servedUrl = yield* Ref.get(servedEndpoint);

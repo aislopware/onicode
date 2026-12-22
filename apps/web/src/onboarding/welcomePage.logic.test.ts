@@ -1,12 +1,7 @@
-import {
-  type ManagedPolicySummary,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupWelcomeAgents, welcomeOffersPhone } from "./welcomePage.logic";
+import { groupWelcomeAgents } from "./welcomePage.logic";
 
 function provider(name: string, overrides: Partial<ServerProvider> = {}): ServerProvider {
   return {
@@ -80,22 +75,5 @@ describe("groupWelcomeAgents", () => {
     expect(names(groups.firstClass)).toEqual(["Claude", "Codex", "Antigravity"]);
     expect(names(groups.found)).toEqual(["Codex_Work", "Pi"]);
     expect(groups.readyCount).toBe(3);
-  });
-});
-
-describe("welcomeOffersPhone", () => {
-  it("offers phone pairing only on the primary computer, and only when allowed", () => {
-    const policy = (limits: ManagedPolicySummary["limits"]): ManagedPolicySummary => ({
-      organization: "Acme",
-      lockedSettings: [],
-      ...(limits === undefined ? {} : { limits }),
-    });
-    const offers = (input: Partial<Parameters<typeof welcomeOffersPhone>[0]>) =>
-      welcomeOffersPhone({ isPrimary: true, canPair: true, policy: undefined, ...input });
-
-    expect(offers({})).toBe(true);
-    expect(offers({ canPair: false })).toBe(false);
-    expect(offers({ policy: policy({ clients: ["desktop"] }) })).toBe(false);
-    expect(offers({ isPrimary: false })).toBe(false);
   });
 });

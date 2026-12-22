@@ -1,9 +1,9 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, NonBlankString, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
-const GuidePath = NonBlankString;
+const GuidePath = Schema.NonEmptyString;
 
 export const PullRequestReviewGuideAttention = Schema.Struct({
   kind: Schema.Literals(["tradeoff", "contract", "product", "risk", "accessibility"]),

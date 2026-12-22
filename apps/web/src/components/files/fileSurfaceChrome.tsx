@@ -13,16 +13,12 @@ import { Spinner } from "~/components/ui/spinner";
 import { Button } from "~/components/ui/button";
 import { Toggle } from "~/components/ui/toggle";
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
-import {
-  isHtmlInputElementOfAnyWindow,
-  isHtmlTextAreaElementOfAnyWindow,
-  isNodeOfAnyWindow,
-} from "~/lib/ownerWindow";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export const FILE_SURFACE_SUBHEADER_CLASS =
-  "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-border bg-background px-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent";
+  "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-border/60 bg-background px-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent";
 
 export const FILE_LINK_REVEAL_ATTRIBUTE = "data-file-link-reveal";
 
@@ -167,7 +163,7 @@ function FilePreviewDownloadSize({ src, sizeBytes }: FileDownloadSize) {
   const size = (sizeBytes || headerSize) ?? 0;
   return size > 0 ? (
     <p className="text-muted-foreground tabular-nums">
-      {formatAttachmentSize(size, locale, messages)}
+      {formatAttachmentSize(size, messages, locale)}
     </p>
   ) : null;
 }
@@ -214,7 +210,7 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
     (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
     !event.shiftKey &&
     !event.altKey &&
-    isNodeOfAnyWindow(event.target) &&
+    isElementOfAnyWindow(event.target) &&
     event.currentTarget.contains(event.target)
   );
 }
@@ -222,16 +218,13 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
 /** Cmd/Ctrl+A inside a preview selects only that preview, not the whole app. */
 export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
   // composedPath()[0] sees inputs inside shadow roots, such as a code cell's Find bar.
-  const origin = event.nativeEvent.composedPath()[0] ?? null;
+  const origin = event.nativeEvent.composedPath()[0];
   if (
     !isScopedSelectAllEvent(event) ||
-    isHtmlInputElementOfAnyWindow(origin) ||
-    isHtmlTextAreaElementOfAnyWindow(origin)
+    (origin && isElementOfAnyWindow(origin) && origin.matches("input, textarea"))
   ) {
     return;
   }
   event.preventDefault();
-  (event.currentTarget.ownerDocument.defaultView ?? window)
-    .getSelection()
-    ?.selectAllChildren(event.currentTarget);
+  event.currentTarget.ownerDocument.getSelection()?.selectAllChildren(event.currentTarget);
 }

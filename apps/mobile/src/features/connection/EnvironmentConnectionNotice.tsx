@@ -12,27 +12,24 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { MessageResolver } from "../../i18n/messages";
-import { openMobileAppUpdate } from "../updates/store-update";
 
 function noticeTitle(
-  connection: EnvironmentConnectionPresentation,
+  phase: EnvironmentConnectionPhase,
   environmentLabel: string,
+  awaitingApproval: boolean,
   resolve: MessageResolver,
 ): string {
   const environment = environmentLabel;
-  switch (connection.phase) {
+  if (awaitingApproval) return resolve(msg`Waiting for ${{ environment }} to approve this device`);
+  switch (phase) {
     case "offline":
       return resolve(msg("You are offline"));
     case "connecting":
-      return resolve(msg`Connecting to ${{ environment }}…`);
+      return resolve(msg`Connecting to ${{ environment }}...`);
     case "reconnecting":
-      return resolve(msg`Reconnecting to ${{ environment }}…`);
+      return resolve(msg`Reconnecting to ${{ environment }}...`);
     case "unsupported":
-      return connection.versionMismatch?.outdatedSide === "server"
-        ? resolve(msg("Server update required"))
-        : connection.versionMismatch?.outdatedSide === "client"
-          ? resolve(msg("App update required"))
-          : resolve(msg("Version mismatch"));
+      return resolve(msg("Client not supported"));
     case "error":
       return resolve(msg`${{ environment }} is unavailable`);
     case "available":
@@ -42,7 +39,7 @@ function noticeTitle(
   }
 }
 
-type ConnectionNoticeResource = "preview" | "review" | "terminal" | "remoteDesktop";
+type ConnectionNoticeResource = "preview" | "review" | "terminal";
 
 const OFFLINE_DETAIL = {
   preview: msg(
@@ -52,31 +49,28 @@ const OFFLINE_DETAIL = {
   terminal: msg(
     "Cached data remains available. The terminal will load when your connection returns.",
   ),
-  remoteDesktop: msg(
-    "Cached data remains available. The remote desktop will load when your connection returns.",
-  ),
 } satisfies Record<ConnectionNoticeResource, string>;
 
 const CONNECTING_DETAIL = {
   preview: msg("The preview will load as soon as the environment is ready."),
   review: msg("The review will load as soon as the environment is ready."),
   terminal: msg("The terminal will load as soon as the environment is ready."),
-  remoteDesktop: msg("The remote desktop will load as soon as the environment is ready."),
 } satisfies Record<ConnectionNoticeResource, string>;
 
 const RECONNECT_DETAIL = {
   preview: msg("Reconnect the environment to load the preview."),
   review: msg("Reconnect the environment to load the review."),
   terminal: msg("Reconnect the environment to load the terminal."),
-  remoteDesktop: msg("Reconnect the environment to load the remote desktop."),
 } satisfies Record<ConnectionNoticeResource, string>;
 
 function noticeDetail(
   phase: EnvironmentConnectionPhase,
   resource: ConnectionNoticeResource,
   error: string | null,
+  awaitingApproval: boolean,
   resolve: MessageResolver,
 ): string {
+  if (error && awaitingApproval) return error;
   if (error) {
     return phase === "reconnecting"
       ? resolve(msg`The app will keep retrying automatically. ${{ error }}`)
@@ -125,13 +119,19 @@ export function EnvironmentConnectionNotice(props: {
         )}
 
         <Text className="text-center text-lg font-oni-bold text-foreground">
-          {noticeTitle(props.connection, props.environmentLabel, m)}
+          {noticeTitle(
+            props.connection.phase,
+            props.environmentLabel,
+            props.connection.awaitingApproval === true,
+            m,
+          )}
         </Text>
         <Text className="text-center text-sm leading-normal text-foreground-muted">
           {noticeDetail(
             props.connection.phase,
             props.resource,
             connectionErrorText(props.connection, m),
+            props.connection.awaitingApproval === true,
             m,
           )}
           {props.connection.traceId ? (
@@ -139,23 +139,7 @@ export function EnvironmentConnectionNotice(props: {
           ) : null}
         </Text>
 
-        {props.connection.phase === "unsupported" &&
-        props.connection.versionMismatch !== undefined &&
-        (props.connection.versionMismatch.outdatedSide === "client" ||
-          props.connection.versionMismatch.outdatedSide === "both") ? (
-          <View className="mt-1">
-            <Button
-              label={gt`Update app`}
-              tone="primary"
-              onPress={() =>
-                void openMobileAppUpdate(
-                  props.connection.versionMismatch?.minClientVersion ??
-                    props.connection.versionMismatch?.serverVersion,
-                )
-              }
-            />
-          </View>
-        ) : props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
+        {props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
           <View className="mt-1">
             <Button label={gt`Retry now`} tone="secondary" onPress={props.onRetry} />
           </View>

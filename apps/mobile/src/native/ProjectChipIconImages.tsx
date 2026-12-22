@@ -1,5 +1,8 @@
 import type { ProjectIconColor } from "@onicode/contracts";
-import { resolveSvgColorScheme, type FaviconColorScheme } from "../lib/projectFaviconColorScheme";
+import {
+  resolveSvgColorScheme,
+  type FaviconColorScheme,
+} from "@onicode/shared/projectFaviconColorScheme";
 import * as Base64 from "effect/encoding/Base64";
 import * as Result from "effect/Result";
 import * as Effect from "effect/Effect";

@@ -39,11 +39,6 @@ import {
   WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
-import {
-  providerOptionDescriptors,
-  refuseAgentModePick,
-  withoutAgentModePicks,
-} from "../mcp/delegatedTaskModes.ts";
 import { noteReference } from "./runReferences.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
 import { withoutRoutineSpans } from "@onicode/shared/observability";
@@ -69,21 +64,6 @@ const failed = (reason: string) => (cause: unknown) =>
     reason: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
   });
 
-const isGoneRun = Schema.is(
-  Schema.Union([
-    ThreadManagement.ThreadManagementThreadNotFoundError,
-    ThreadManagement.ThreadManagementRunNotFoundError,
-    ThreadManagement.ThreadManagementThreadNotInterruptibleError,
-  ]),
-);
-
-/** A stop refused because the turn has no run left to stop counts as stopped, not as down. */
-export const interruptFailure = (cause: unknown) =>
-  new WorkflowAgentError({
-    reason: failed("Could not stop the thread")(cause).reason,
-    ...(isGoneRun(cause) ? { final: true } : {}),
-  });
-
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -94,8 +74,6 @@ const make = Effect.gen(function* () {
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-  // A run acts for the owner, so only the administrator's ceiling, as in WorkflowAgentLinks, holds it.
-  const ceiling = settings.managedPolicy?.limits?.maxRuntimeMode ?? "full-access";
   const scope = yield* Effect.scope;
   // The step records its turn only once `start` returns, so a slow or down tracker must not
   // hold that up or cost the step its agent.
@@ -221,9 +199,8 @@ const make = Effect.gen(function* () {
             attachments: [],
             mode: "queue",
             ...outputSchema,
-            // As `oni_thread_send` stamps it through a link: asked work, which resumes the thread.
-            createdBy: "agent",
-            creationSource: "mcp",
+            createdBy: "system",
+            creationSource: "server",
           })
           .pipe(Effect.mapError(failed("Could not send to the thread")));
         yield* showIssue(input.issue, threadId);
@@ -237,40 +214,16 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
-      const available = yield* providers.getProviders;
-      const descriptorsOf = (instanceId: string) =>
-        providerOptionDescriptors(available.find((provider) => provider.instanceId === instanceId));
-      const defaultedResolution =
+      const modelSelection: ModelSelection | undefined =
         input.model === undefined
-          ? resolveNewThreadModelSelection({
+          ? (resolveNewThreadModelSelection({
               defaultSelection: defaults.defaultModelSelection,
               fallbackSelection: defaults.fallbackModelSelection,
-              providers: available,
+              providers: yield* providers.getProviders,
               settings: defaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
-            })
-          : null;
-      const defaulted = defaultedResolution?.selection ?? undefined;
-      const accountRouting = defaultedResolution?.accountRouting ?? undefined;
-      if (input.model !== undefined && ceiling !== "full-access") {
-        yield* refuseAgentModePick({
-          callerRuntimeMode: ceiling,
-          picked: input.model.options,
-          descriptors: descriptorsOf(input.model.instanceId),
-          held: undefined,
-        }).pipe(Effect.mapError((error) => new WorkflowAgentError({ reason: error.message })));
-      }
-      const modelSelection: ModelSelection | undefined =
-        input.model === undefined
-          ? defaulted === undefined || ceiling === "full-access"
-            ? defaulted
-            : {
-                ...defaulted,
-                options:
-                  withoutAgentModePicks(defaulted.options, descriptorsOf(defaulted.instanceId)) ??
-                  [],
-              }
+            }).selection ?? undefined)
           : {
               instanceId: ProviderInstanceId.make(input.model.instanceId),
               model: input.model.model,
@@ -289,7 +242,6 @@ const make = Effect.gen(function* () {
           title: input.title,
           titleRenamed: true,
           modelSelection,
-          ...(accountRouting == null ? {} : { accountRouting }),
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
           workspaceStrategy: input.launch?.workspace ?? { type: "root" },
@@ -421,16 +373,8 @@ const make = Effect.gen(function* () {
             ? {}
             : { runId: target.turnId as RunId, followRestart: true }),
         })
-        .pipe(Effect.mapError(interruptFailure));
+        .pipe(Effect.mapError(failed("Could not stop the thread")));
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
-    }),
-    model: Effect.fn("WorkflowAgentThreads.model")(function* (target) {
-      if (elsewhere(target.environment) !== undefined) return undefined;
-      const shell = yield* threads
-        .getThreadShell(ThreadId.make(target.threadId))
-        .pipe(Effect.orElseSucceed(() => null));
-      if (shell === null) return undefined;
-      return { instanceId: shell.modelSelection.instanceId, model: shell.modelSelection.model };
     }),
   });
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
@@ -443,9 +387,6 @@ const make = Effect.gen(function* () {
     }),
     interrupt: Effect.fnUntraced(function* (target, options) {
       return yield* withoutRoutineSpans(agents.interrupt(target, options));
-    }),
-    model: Effect.fnUntraced(function* (target) {
-      return yield* withoutRoutineSpans(agents.model(target));
     }),
   });
 });

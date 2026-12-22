@@ -3,17 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { boundIssueTrackerScopes, issueTrackerBindingFor } from "./issueTrackers.ts";
 
-describe("issueTrackerBindingFor", () => {
-  it("sends an empty team list, since the server keeps stored teams when the list is absent", () => {
-    const linear = IssueTrackerKind.make("linear");
-    expect(issueTrackerBindingFor({ tracker: linear }, ["ENG", "OPS"], ["ENG"])).toEqual({
-      tracker: linear,
-      scope: "ENG",
-      additionalScopes: [],
-    });
-  });
-});
-
 describe("boundIssueTrackerScopes", () => {
   it("keeps each account's teams apart, and binds new picks with that account", () => {
     const tracker = IssueTrackerKind.make("linear");

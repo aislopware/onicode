@@ -77,17 +77,6 @@ describe("GitLab change request URLs", () => {
         webUrl: "https://gitlab.com/group/sub/project",
       }),
     ).toBe("https://gitlab.com/group/sub/project/-/merge_requests/4");
-    for (const [host, repository] of [
-      ["gitlab.com", "gitlab.com/group/project"],
-      ["altssh.gitlab.com", "gitlab.com/group/project"],
-      ["gitlab.internal:8080", "gitlab.internal/team/app"],
-      ["gitlab.com", "project"],
-      ["gitlab.com", "group//project"],
-      ["gitlab.com", "group/../project"],
-      ["bad host", "team/app"],
-    ] as const) {
-      expect(definition.changeRequestUrl({ host, repository, number: 4 }), repository).toBeNull();
-    }
   });
 });
 
@@ -117,8 +106,6 @@ describe("GitLab repository keys", () => {
   it.each([
     "git@gitlab.com:Group/Sub/Project.git",
     "ssh://git@altssh.gitlab.com:443/Group/Sub/Project.git",
-    "git@altssh.gitlab.com:Group/Sub/Project.git",
-    "https://gitlab.com/Group/Sub/Project.git",
   ])("names %s on gitlab.com, where its merge requests live", (remoteUrl) => {
     const canonicalKey = registry.repositoryKeyFromRemote(remoteUrl);
     expect(canonicalKey).toBe("gitlab.com/group/sub/project");

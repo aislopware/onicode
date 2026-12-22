@@ -29,15 +29,10 @@ describe("buildProviderInstanceOverridePatch", () => {
     expect(
       buildProviderInstanceOverridePatch(settings, [projectId, siblingId], instanceId, false),
     ).toEqual({
-      projectSettingsOverrideKeys: {
-        [projectId]: {
-          set: { providerInstances: { [instanceId]: { enabled: false } } },
-          unset: [],
-        },
-        [siblingId]: {
-          set: { providerInstances: { [instanceId]: { enabled: false } } },
-          unset: [],
-        },
+      [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+      [siblingId]: {
+        newWorktreesStartFromOrigin: true,
+        providerInstances: { [instanceId]: { enabled: false } },
       },
     });
   });
@@ -55,12 +50,7 @@ describe("buildProviderInstanceOverridePatch", () => {
     expect(
       buildProviderInstanceOverridePatch(settings, [projectId], instanceId, undefined),
     ).toEqual({
-      projectSettingsOverrideKeys: {
-        [projectId]: {
-          set: { providerInstances: {} },
-          unset: [],
-        },
-      },
+      [projectId]: { newWorktreesStartFromOrigin: true, providerInstances: {} },
     });
   });
 });
@@ -72,6 +62,7 @@ describe("remote operate access", () => {
         session: {
           authenticated: true,
           scopes: ["orchestration:operate"],
+          auth: { serverUpdateScope: "environment:maintain" },
         },
         isPending: false,
         hasError: false,
@@ -79,6 +70,15 @@ describe("remote operate access", () => {
     ).toBe("denied");
   });
 
+  it("accepts the orchestration grant from a server that predates providers:manage", () => {
+    expect(
+      resolveRemoteOperateAccess({
+        session: { authenticated: true, scopes: ["orchestration:operate"], auth: {} },
+        isPending: false,
+        hasError: false,
+      }),
+    ).toBe("granted");
+  });
   it("derives access from the environment session's granted scopes", () => {
     expect(
       resolveRemoteOperateAccess({

@@ -10,50 +10,20 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveHostCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
-import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 
-// Scale each 1-minute reclaim pass with the freelist (4 MiB up to 64 MiB at 4 KiB pages)
-// while bounding wall-clock execution per pass so foreground work is never stalled.
-const RECLAIM_MIN_PAGES_PER_PASS = 1024;
-const RECLAIM_MAX_PAGES_PER_PASS = 16_384;
-const RECLAIM_MAX_DURATION_MS = 50;
-export const RECLAIM_CHUNK_PAGES = 256;
-const RECLAIM_MAX_DURATION_NS = BigInt(RECLAIM_MAX_DURATION_MS) * 1_000_000n;
+// Bound each reclaim pass to one minute of churn.
+const RECLAIM_PAGES_PER_PASS = 1024;
+const RECLAIM_BATCH_SIZE = 4;
 const COMPACTION_INTERVAL = Duration.hours(6);
-const RECLAIM_BLOCKED_REPORT_INTERVAL_NS =
-  BigInt(Duration.toMillis(COMPACTION_INTERVAL)) * 1_000_000n;
-
-export function computeReclaimPageBudget(freelistCount: number): number {
-  if (freelistCount <= 0) return 0;
-  const scaled = Math.ceil(freelistCount / 4);
-  return Math.min(
-    freelistCount,
-    RECLAIM_MAX_PAGES_PER_PASS,
-    Math.max(RECLAIM_MIN_PAGES_PER_PASS, scaled),
-  );
-}
-
-export interface DatabaseStorageMetrics {
-  /** Called after each online incremental_vacuum pass that returns pages to the filesystem. */
-  readonly onReclaimedBytes?: ((bytes: number) => void) | undefined;
-}
-
-/** Optional telemetry hook; defaults to no-ops so callers do not require extra layer wiring. */
-export const DatabaseStorageMetricsRef = Context.Reference<DatabaseStorageMetrics>(
-  "onicode/persistence/DatabaseStorage/Metrics",
-  { defaultValue: () => ({}) },
-);
 
 export class DatabaseStorage extends Context.Service<
   DatabaseStorage,
@@ -82,7 +52,6 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<DatabaseStorageStatus | null>(null);
-  const settingsService = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const restart = yield* ServerRestart;
   const pending = yield* DatabaseMaintenance.ReclaimOnExit;
   const failure = DatabaseMaintenance.reclaimFailurePath(path, config.dbPath);
@@ -153,142 +122,40 @@ const make = Effect.gen(function* () {
     Effect.catch((cause) => Effect.logWarning("Database storage inspection failed", { cause })),
   );
 
-  const reclaimLock = yield* Semaphore.make(1);
-  let lastBlockedScheduledReportNanos: bigint | undefined;
-
-  const reclaimWithTrigger = (trigger: "scheduled" | "backfill") =>
-    reclaimLock.withPermits(1)(
-      Effect.suspend(() => {
-        let reclaimedPages = 0;
-        let reclaimedBytes = 0;
-        let reclaimBlockedReason: "auto_vacuum_none" | undefined;
-        let blockedReclaimableBytes = 0;
-        return Effect.gen(function* () {
-          const currentLayout = yield* readLayout;
-          if (!currentLayout.incrementalVacuum) {
-            if (currentLayout.autoVacuum === 0) {
-              const freeRows = yield* sql<{ readonly freelist_count: number }>`
-                PRAGMA freelist_count
-              `;
-              blockedReclaimableBytes = (freeRows[0]?.freelist_count ?? 0) * currentLayout.pageSize;
-              if (blockedReclaimableBytes > 0) {
-                reclaimBlockedReason = "auto_vacuum_none";
-                const nowNanos = yield* Clock.monotonicTimeNanos;
-                const shouldReport =
-                  trigger === "backfill" ||
-                  lastBlockedScheduledReportNanos === undefined ||
-                  nowNanos - lastBlockedScheduledReportNanos >= RECLAIM_BLOCKED_REPORT_INTERVAL_NS;
-                if (shouldReport) {
-                  if (trigger === "scheduled") {
-                    lastBlockedScheduledReportNanos = nowNanos;
-                  }
-                  yield* FeatureMetrics.count(FeatureMetrics.storageReclaimBlocked, {
-                    reason: "auto_vacuum_none",
-                    trigger,
-                  });
-                  yield* Effect.logInfo(
-                    "Database space reclamation blocked because auto_vacuum is disabled; offline compaction required",
-                    {
-                      autoVacuum: currentLayout.autoVacuum,
-                      reclaimableBytes: blockedReclaimableBytes,
-                      compactCommand,
-                      trigger,
-                    },
-                  );
-                }
-              }
-            }
-            return;
-          }
-          const metrics = yield* DatabaseStorageMetricsRef;
-          const initialFreeRows = yield* sql<{ readonly freelist_count: number }>`
-            PRAGMA freelist_count
-          `;
-          let remainingFree = initialFreeRows[0]?.freelist_count ?? 0;
-          const targetPages = computeReclaimPageBudget(remainingFree);
-          if (targetPages <= 0) return;
-
-          const passStarted = yield* Clock.monotonicTimeNanos;
-          let steppedPages = 0;
-          // Execute multi-page incremental_vacuum chunks under writer ownership (NodeSqliteClient
-          // steps bounded PRAGMA incremental_vacuum(N) to completion) and measure true file shrinkage
-          // via page_count before/after each chunk while keeping freelist step budgets separate.
-          while (steppedPages < targetPages && remainingFree > 0) {
-            if (
-              steppedPages > 0 &&
-              (yield* Clock.monotonicTimeNanos) - passStarted >= RECLAIM_MAX_DURATION_NS
-            ) {
-              break;
-            }
-            const chunkResult = yield* sql.withTransaction(
-              Effect.gen(function* () {
-                const beforePages =
-                  (yield* sql<{ readonly page_count: number }>`PRAGMA page_count`)[0]?.page_count ??
-                  0;
-                const beforeFree =
-                  (yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`)[0]
-                    ?.freelist_count ?? 0;
-                const chunkSteps = Math.min(
-                  RECLAIM_CHUNK_PAGES,
-                  targetPages - steppedPages,
-                  beforeFree,
-                );
-                if (chunkSteps <= 0) {
-                  return { stepped: 0, pagesFreed: 0, remainingFree: beforeFree };
-                }
-                yield* sql.unsafe(`PRAGMA incremental_vacuum(${chunkSteps})`);
-                const afterPages =
-                  (yield* sql<{ readonly page_count: number }>`PRAGMA page_count`)[0]?.page_count ??
-                  0;
-                const afterFree =
-                  (yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`)[0]
-                    ?.freelist_count ?? 0;
-                return {
-                  stepped: chunkSteps,
-                  pagesFreed: Math.max(0, beforePages - afterPages),
-                  remainingFree: afterFree,
-                };
-              }),
-            );
-            steppedPages += chunkResult.stepped;
-            reclaimedPages += chunkResult.pagesFreed;
-            reclaimedBytes = reclaimedPages * currentLayout.pageSize;
-            remainingFree = chunkResult.remainingFree;
-            yield* Effect.yieldNow;
-            if (chunkResult.stepped === 0) break;
-          }
-          if (reclaimedBytes > 0) {
-            metrics.onReclaimedBytes?.(reclaimedBytes);
-            yield* FeatureMetrics.sample(FeatureMetrics.storageReclaimedBytes, reclaimedBytes, {
-              trigger,
-            });
-          }
-        }).pipe(
-          Effect.ensuring(
-            Effect.suspend(() =>
-              Effect.annotateCurrentSpan({
-                "db.reclaimed_pages": reclaimedPages,
-                "db.reclaimed_bytes": reclaimedBytes,
-                ...(reclaimBlockedReason === undefined
-                  ? {}
-                  : {
-                      "db.reclaim_blocked_reason": reclaimBlockedReason,
-                      "db.reclaimable_bytes": blockedReclaimableBytes,
-                    }),
-              }),
-            ),
-          ),
-          Effect.catch((cause) =>
-            Effect.logWarning("Database space reclamation failed", { cause }),
-          ),
-          // The pass owns the span; tracing each page's PRAGMAs floods the server trace.
-          Effect.withTracerEnabled(false),
-          Effect.withSpan("DatabaseStorage.reclaim"),
-        );
-      }),
+  const reclaim = Effect.suspend(() => {
+    let reclaimed = 0;
+    // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.
+    const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
+      const writer = yield* sql.reserve;
+      return yield* writer.execute(`PRAGMA incremental_vacuum(${pages})`, [], undefined).pipe(
+        Effect.map((rows) => {
+          reclaimed += rows.length;
+          return rows.length;
+        }),
+        Effect.uninterruptible,
+      );
+    }, Effect.scoped);
+    return Effect.gen(function* () {
+      if (!(yield* readLayout).incrementalVacuum) return;
+      const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+      const limit = Math.min(free[0]?.freelist_count ?? 0, RECLAIM_PAGES_PER_PASS);
+      while (reclaimed < limit) {
+        // Immediately rejoining the writer queue increases foreground write latency.
+        if (reclaimed > 0) yield* Effect.sleep(2);
+        const batch = Math.min(RECLAIM_BATCH_SIZE, limit - reclaimed);
+        // A foreground write can reuse free pages between batches.
+        if ((yield* reclaimBatch(batch)) < batch) break;
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
+      ),
+      Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
+      // The pass owns the span; tracing each batch floods the server trace.
+      Effect.withTracerEnabled(false),
+      Effect.withSpan("DatabaseStorage.reclaim"),
     );
-
-  const reclaim = reclaimWithTrigger("scheduled");
+  });
 
   // Even a pass that deletes nothing scans the event store. Persist completion
   // so restarting does not trigger another scan before the six-hour interval.
@@ -303,35 +170,13 @@ const make = Effect.gen(function* () {
       yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
-    const coldPayloadsAfterDays = Option.isSome(settingsService)
-      ? yield* settingsService.value.getSettings.pipe(
-          Effect.map((settings) => settings.storageCleanup.coldPayloadsAfterDays),
-          Effect.orElseSucceed(() => null),
-        )
-      : undefined;
-    const result = yield* maintenance.pruneEventStore(
-      betweenPages,
-      coldPayloadsAfterDays === undefined ? undefined : { coldPayloadsAfterDays },
-    );
-    if (
-      result.compactedColdTurnItemCount > 0 ||
-      result.compactedColdNodeCount > 0 ||
-      result.deletedOrphanColdChunkCount > 0 ||
-      result.deletedEventCount > 0 ||
-      result.deletedReceiptCount > 0 ||
-      result.purgedRowCount > 0
-    ) {
-      yield* reclaimWithTrigger("backfill");
-    }
+    const result = yield* maintenance.pruneEventStore(betweenPages);
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);
     if (
       result.deletedEventCount > 0 ||
       result.deletedReceiptCount > 0 ||
-      result.purgedRowCount > 0 ||
-      result.compactedColdTurnItemCount > 0 ||
-      result.compactedColdNodeCount > 0 ||
-      result.deletedOrphanColdChunkCount > 0
+      result.purgedRowCount > 0
     ) {
       yield* Effect.logInfo("Compacted orchestration history", result);
     }
@@ -400,7 +245,7 @@ const make = Effect.gen(function* () {
     yield* fs.remove(failure, { force: true });
     reclaimFailure = undefined;
     yield* publishStatus;
-    const requestedAt = yield* Clock.monotonicTimeNanos;
+    const requestedAt = yield* Clock.currentTimeMillis;
     yield* Deferred.succeed(pending, { file: openedFile, requestedAt, restart });
     yield* Effect.logInfo("Restarting to reclaim database space");
   }).pipe(

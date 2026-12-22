@@ -12,6 +12,7 @@ import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/re
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { isElectron } from "../env";
 import {
   releaseThreadUndoShortcut,
   threadUndoClaimsShortcut,
@@ -25,7 +26,6 @@ import {
   shortcutLabelForCommand,
 } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
-import { isImeKeyDown } from "../lib/imeKeyDown";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -43,9 +43,10 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
+import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
-import { showsSidebarStageBackdrop } from "./SidebarStageBackdrop";
+import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
   clampThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
@@ -83,7 +84,7 @@ function readViewportWidth(): number {
 let windowFullscreenSnapshot: boolean | null = null;
 
 function macosDesktopBridge() {
-  if (!isMacPlatform(navigator.platform)) return null;
+  if (!isElectron || !isMacPlatform(navigator.platform)) return null;
   return window.desktopBridge ?? null;
 }
 
@@ -178,7 +179,7 @@ function registerNavigationHistoryCommands(router: AnyRouter): () => void {
 // Capture phase, so F6 also leaves widgets that swallow keys, such as the terminal.
 function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
   const move = (direction: 1 | -1) => (event: KeyboardEvent) => {
-    if (isImeKeyDown(event)) return false;
+    if (event.isComposing) return false;
     // Inside a dialog the move is refused, but the key is still consumed.
     event.preventDefault();
     event.stopPropagation();
@@ -209,7 +210,7 @@ function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
     {},
     {
       observe: (event, consumed) => {
-        if (consumed || event.repeat || isImeKeyDown(event) || event.key !== "Escape") return;
+        if (consumed || event.repeat || event.isComposing || event.key !== "Escape") return;
         if (router.state.location.pathname !== "/pull-requests") return;
         event.preventDefault();
         const activeElement = document.activeElement;
@@ -326,8 +327,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const onStageBackdrop =
-    isSidebarVisible && showsSidebarStageBackdrop(environmentIdentificationMode);
+  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen },
   });
@@ -400,13 +400,19 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         <SharedTooltipTrigger
           render={
             <SidebarTrigger
-              variant={onStageBackdrop ? "scenery" : "ghost"}
-              className="pointer-events-auto"
+              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+              className={cn(
+                "pointer-events-auto",
+                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+              )}
               aria-label={gt`Toggle main sidebar`}
             />
           }
-          label={gt`Toggle main sidebar`}
-          shortcut={shortcutLabel}
+          label={
+            shortcutLabel
+              ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
+              : gt`Toggle main sidebar`
+          }
           side="bottom"
         />
       ) : null}
@@ -437,12 +443,13 @@ export function AppSidebarLayout({
     panelAnimationsActive,
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
-  const isMacosDesktop = isMacPlatform(navigator.platform);
+  const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
+  const [brandWidth, setBrandWidth] = useState(0);
   const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
-  const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(interfaceFontSize);
+  const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize);
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
   const resetSidebarWidth = () => {
     try {
@@ -477,6 +484,7 @@ export function AppSidebarLayout({
       >
         {showSidebar ? (
           <>
+            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
             <Sidebar
               side="left"
               collapsible="offcanvas"
@@ -505,7 +513,7 @@ export function AppSidebarLayout({
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />
-        <HistorySwipeNavigation />
+        {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );

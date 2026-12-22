@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as LogLevel from "effect/LogLevel";
 import * as Path from "effect/Path";
+import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import type { OtlpEndpointSource } from "@onicode/contracts";
@@ -20,20 +21,19 @@ import * as OtelEnvironment from "@onicode/shared/otelEnvironment";
 import { type ReleaseChannel, releaseResourceAttributes } from "@onicode/shared/releaseResource";
 import packageJson from "../package.json" with { type: "json" };
 
-// Release builds set this channel; other builds report dev.
-declare const __ONICODE_RELEASE_CHANNEL__: ReleaseChannel | undefined;
-export const releaseChannel: ReleaseChannel =
-  typeof __ONICODE_RELEASE_CHANNEL__ === "undefined" ? "dev" : __ONICODE_RELEASE_CHANNEL__;
-
-// The push gateways named when this server was built. The repository names none.
-declare const __ONICODE_PUSH_GATEWAY_URLS__: string | undefined;
-export const builtInPushGatewayUrls =
-  typeof __ONICODE_PUSH_GATEWAY_URLS__ === "undefined" ? "" : __ONICODE_PUSH_GATEWAY_URLS__;
+// Official release workflows set this telemetry channel; other builds report dev.
+// Unlike __ONICODE_BUILD_CHANNEL__, this is not the sign-in page's latest/nightly channel.
+declare const __ONICODE_TELEMETRY_CHANNEL__: ReleaseChannel | undefined;
+export const telemetryChannel: ReleaseChannel =
+  typeof __ONICODE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __ONICODE_TELEMETRY_CHANNEL__;
 
 export const DEFAULT_PORT = 3773;
 
-export const RuntimeMode = Schema.Literals(["standalone", "desktop"]);
+export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 export type RuntimeMode = typeof RuntimeMode.Type;
+
+export const StartupPresentation = Schema.Literals(["browser", "headless"]);
+export type StartupPresentation = typeof StartupPresentation.Type;
 
 export interface ServerDerivedPaths {
   readonly stateDir: string;
@@ -53,6 +53,7 @@ export interface ServerDerivedPaths {
   readonly providerLogsDir: string;
   readonly providerEventLogPath: string;
   readonly terminalLogsDir: string;
+  readonly anonymousIdPath: string;
   readonly environmentIdPath: string;
   readonly serverRuntimeStatePath: string;
   readonly secretsDir: string;
@@ -77,8 +78,6 @@ export class ServerConfig extends Context.Service<
     readonly otlpTracesExport: SignalExport;
     readonly otlpMetricsExport: SignalExport;
     readonly otlpLogsExport: SignalExport;
-    /** The persisted consent to Sentry reporting; unset means off. */
-    readonly errorReportingEnabled?: boolean;
     readonly otlpTracesSource?: OtlpEndpointSource;
     readonly otlpTracesVariable?: string;
     readonly otlpMetricsSource?: OtlpEndpointSource;
@@ -91,16 +90,14 @@ export class ServerConfig extends Context.Service<
     readonly host: string | undefined;
     /** Set when the host was defaulted to a private-network listener for the service. */
     readonly privateNetworkOnly?: boolean | undefined;
-    /** Serve only loopback and tailnet connections, so the LAN cannot reach the port. */
-    readonly tailnetOnly?: boolean | undefined;
     readonly cwd: string;
     readonly baseDir: string;
-    /** Running from a checkout in development (`--dev` / `ONICODE_DEV`). */
-    readonly dev: boolean;
-    /** Explicit minimum client version enforced on handshakes (`--min-client-version` / `ONICODE_MIN_CLIENT_VERSION`). */
-    readonly minClientVersion?: string | undefined;
-    /** Dev-only opt-out from strict client/server version parity (`--allow-version-mismatch` / `ONICODE_ALLOW_VERSION_MISMATCH`). */
-    readonly allowVersionMismatch?: boolean | undefined;
+    readonly staticDir: string | undefined;
+    readonly devUrl: URL | undefined;
+    readonly devAuthToken?: Redacted.Redacted<string> | undefined;
+    readonly devAllowedOrigins: ReadonlyArray<string>;
+    readonly noBrowser: boolean;
+    readonly startupPresentation: StartupPresentation;
     readonly desktopBootstrapToken: string | undefined;
     readonly desktopBootstrapSecret?: string | undefined;
     readonly desktopReadinessSecret?: string | undefined;
@@ -111,9 +108,6 @@ export class ServerConfig extends Context.Service<
     readonly desktopBrowserFd?: number | undefined;
     readonly desktopBrowserControlFd?: number | undefined;
     readonly resourceMonitorPath?: string | undefined;
-    readonly secretBrokerPath?: string | undefined;
-    readonly secretShimPath?: string | undefined;
-    readonly secretApproverPath?: string | undefined;
     readonly autoBootstrapProjectFromCwd: boolean;
     readonly logWebSocketEvents: boolean;
     readonly tailscaleServeEnabled: boolean;
@@ -140,9 +134,9 @@ export const otlpResource = (
   attributes: {
     "service.namespace": "onicode",
     "service.runtime": "oni-server",
-    "onicode.server.managed_by": config.mode,
+    "onicode.server.managed_by": config.mode === "desktop" ? "desktop" : "standalone",
     "service.instance.id": processServiceInstanceId(config.otelEnvironment.resourceAttributes),
-    ...releaseResourceAttributes(releaseChannel, config.otelEnvironment.resourceAttributes),
+    ...releaseResourceAttributes(telemetryChannel, config.otelEnvironment.resourceAttributes),
     "host.name": config.otelEnvironment.resourceAttributes["host.name"] || hostName,
     ...nodeProcessRuntimeAttributes(),
   },
@@ -152,11 +146,14 @@ export const layer = (config: ServerConfig["Service"]) => Layer.succeed(ServerCo
 
 export const deriveServerPaths = Effect.fn(function* (
   baseDir: ServerConfig["Service"]["baseDir"],
-  dev: boolean,
+  devUrl: ServerConfig["Service"]["devUrl"],
   options: DeriveServerPathsOptions = {},
 ): Effect.fn.Return<ServerDerivedPaths, never, Path.Path> {
   const { join } = yield* Path.Path;
-  const stateDir = join(baseDir, dev && !options.baseDirIsExplicit ? "dev" : "userdata");
+  const stateDir = join(
+    baseDir,
+    devUrl !== undefined && !options.baseDirIsExplicit ? "dev" : "userdata",
+  );
   const dbPath = join(stateDir, "statev2.sqlite");
   const attachmentsDir = join(stateDir, "attachments");
   const logsDir = join(stateDir, "logs");
@@ -179,6 +176,7 @@ export const deriveServerPaths = Effect.fn(function* (
     providerLogsDir,
     providerEventLogPath: join(providerLogsDir, "events.log"),
     terminalLogsDir: join(logsDir, "terminals"),
+    anonymousIdPath: join(stateDir, "anonymous-id"),
     environmentIdPath: join(stateDir, "environment-id"),
     serverRuntimeStatePath: join(stateDir, "server-runtime.json"),
     secretsDir: join(stateDir, "secrets"),
@@ -205,6 +203,7 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
       fs.makeDirectory(path.dirname(derivedPaths.keybindingsConfigPath), { recursive: true }),
       fs.makeDirectory(path.dirname(derivedPaths.settingsPath), { recursive: true }),
       fs.makeDirectory(derivedPaths.providerStatusCacheDir, { recursive: true }),
+      fs.makeDirectory(path.dirname(derivedPaths.anonymousIdPath), { recursive: true }),
       fs.makeDirectory(path.dirname(derivedPaths.serverRuntimeStatePath), { recursive: true }),
     ],
     { concurrency: "unbounded" },
@@ -231,6 +230,7 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
   cwd: string,
   baseDirOrPrefix: string | { readonly prefix: string },
 ) {
+  const devUrl = undefined;
   const fs = yield* FileSystem.FileSystem;
   const baseDir =
     typeof baseDirOrPrefix === "string"
@@ -238,7 +238,7 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
       : // macOS temp dirs live under the /var -> /private/var symlink; storage cleanup's
         // symlink guards compare resolved paths, so generated test dirs must be real paths.
         yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: baseDirOrPrefix.prefix }));
-  const derivedPaths = yield* deriveServerPaths(baseDir, false);
+  const derivedPaths = yield* deriveServerPaths(baseDir, devUrl);
   yield* ensureServerDirectories(derivedPaths);
 
   return ServerConfig.of({
@@ -258,7 +258,7 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     cwd,
     baseDir,
     ...derivedPaths,
-    mode: "standalone",
+    mode: "web",
     autoBootstrapProjectFromCwd: false,
     logWebSocketEvents: false,
     tailscaleServeEnabled: false,
@@ -271,12 +271,34 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     desktopBrowserFd: undefined,
     desktopBrowserControlFd: undefined,
     resourceMonitorPath: undefined,
-    secretBrokerPath: undefined,
-    secretShimPath: undefined,
-    secretApproverPath: undefined,
-    dev: false,
+    staticDir: undefined,
+    devUrl,
+    devAllowedOrigins: [],
+    noBrowser: false,
+    startupPresentation: "browser",
   });
 });
 
 export const layerTest = (cwd: string, baseDirOrPrefix: string | { readonly prefix: string }) =>
   Layer.effect(ServerConfig, makeTest(cwd, baseDirOrPrefix));
+
+export const resolveStaticDir = Effect.fn(function* () {
+  const { join, resolve } = yield* Path.Path;
+  const { exists } = yield* FileSystem.FileSystem;
+  const bundledClient = resolve(join(import.meta.dirname, "client"));
+  const bundledStat = yield* exists(join(bundledClient, "index.html")).pipe(
+    Effect.orElseSucceed(() => false),
+  );
+  if (bundledStat) {
+    return bundledClient;
+  }
+
+  const monorepoClient = resolve(join(import.meta.dirname, "../../web/dist"));
+  const monorepoStat = yield* exists(join(monorepoClient, "index.html")).pipe(
+    Effect.orElseSucceed(() => false),
+  );
+  if (monorepoStat) {
+    return monorepoClient;
+  }
+  return undefined;
+});

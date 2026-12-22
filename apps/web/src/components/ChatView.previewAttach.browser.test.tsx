@@ -60,18 +60,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-vi.mock(import("~/environments/primary/target"), async (original) => {
-  const [actual, { fakePrimaryEnvironmentTarget }] = await Promise.all([
-    original(),
-    import("../../test/fakeEnvironment"),
-  ]);
-  return {
-    ...actual,
-    readPrimaryEnvironmentTarget: fakePrimaryEnvironmentTarget,
-    resolvePrimaryEnvironmentHttpUrl: (pathname: string) =>
-      new URL(pathname, fakePrimaryEnvironmentTarget().httpBaseUrl).toString(),
-  };
-});
+
 // Only the Electron preview host is stubbed; the rest of the app runs as on the web.
 vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
   ...(await original()),

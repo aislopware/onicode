@@ -271,11 +271,7 @@ export function IssueCommentComposer(props: {
         ) : null}
         <ComposerSurface
           animateLayout={false}
-          tone={
-            props.audiences && props.blocked === null && audience === "internal"
-              ? "warning"
-              : undefined
-          }
+          tone={props.audiences && audience === "internal" ? "warning" : undefined}
           style={{
             borderRadius: chrome.borderRadius,
             borderCurve: "circular",

@@ -317,12 +317,6 @@ it.effect.each(["openrouter", "opencode"] as const)(
             ).pipe(
               Layer.provideMerge(
                 ServerSettings.layerTest({
-                  providerInstances: {
-                    [ProviderInstanceId.make("opencode")]: {
-                      driver: openCodeDriver,
-                      enabled: true,
-                    },
-                  },
                   textGenerators: {
                     [ProviderInstanceId.make("openrouter")]: {
                       kind: "openaiCompatible",

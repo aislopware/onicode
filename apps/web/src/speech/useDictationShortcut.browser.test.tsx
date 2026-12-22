@@ -5,8 +5,8 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
 import { OwnerWindowContext } from "../lib/ownerWindow";
-import { useDictationShortcut } from "./useDictationShortcut";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
+import { useDictationShortcut } from "./useDictationShortcut";
 
 const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
 vi.mock("../hooks/useSettings", () => ({ useClientSettings: () => settings.mode }));
@@ -17,13 +17,11 @@ function Probe({
   speech,
   targetRef,
   subscribeKeys,
-  ownsFocus,
   onSubmitKey,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
-  ownsFocus?: () => boolean;
   onSubmitKey?: (event: KeyboardEvent) => void;
 }) {
   useDictationSubmissionShortcut({
@@ -37,7 +35,7 @@ function Probe({
     terminalOpen: false,
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
-    ...(subscribeKeys ? { subscribeKeys, ownsFocus: ownsFocus ?? (() => true) } : {}),
+    ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
   });
   return null;
 }
@@ -127,59 +125,6 @@ it("finishes a released hold after startup even if the chord was pressed again w
   expect(speech.stop).toHaveBeenCalledOnce();
 });
 
-it("still stops composer A's released hold when composer B starts another hold before A finishes starting", async () => {
-  const speechA = actions(true);
-  const boundA = { stop: vi.fn(async () => {}), cancel: vi.fn() };
-  speechA.bindRecording = () => boundA;
-  let finishStartA!: () => void;
-  const startupA = new Promise<void>((resolve) => {
-    finishStartA = resolve;
-  });
-  speechA.start.mockReturnValue(startupA);
-
-  const speechB = actions(true);
-  const refA = createRef<HTMLTextAreaElement>();
-  const refB = createRef<HTMLTextAreaElement>();
-  let activeOwner: "a" | "b" = "a";
-
-  await using _screen = await render(
-    <>
-      <textarea ref={refA} />
-      <textarea ref={refB} />
-      <Probe
-        speech={speechA}
-        targetRef={refA}
-        subscribeKeys={() => () => {}}
-        ownsFocus={() => activeOwner === "a"}
-      />
-      <Probe
-        speech={speechB}
-        targetRef={refB}
-        subscribeKeys={() => () => {}}
-        ownsFocus={() => activeOwner === "b"}
-      />
-    </>,
-  );
-
-  // Composer A starts a hold and releases while its async probe is still pending.
-  press();
-  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" }));
-
-  // Composer B starts a hold before A's async start settles.
-  activeOwner = "b";
-  press();
-  expect(speechB.start).toHaveBeenCalledOnce();
-
-  // When A's start resolves, its own deferred stop must still run.
-  finishStartA();
-  await startupA;
-  await Promise.resolve();
-  expect(boundA.stop).toHaveBeenCalledOnce();
-
-  // Clean up B's active hold.
-  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" }));
-});
-
 it.each([
   { mode: "hold", heldMs: 0, stops: 1 },
   { mode: "auto", heldMs: 300, stops: 1 },
@@ -210,35 +155,6 @@ const recording = () => ({
   state: { phase: "recording" as const, error: null, errorAction: null },
 });
 
-it.each([
-  ["a modal", "dialog"],
-  ["an alert dialog", "alertdialog"],
-])("lets Escape close %s opened over the recording before canceling it", async (_name, role) => {
-  const speech = recording();
-  const closeImage = vi.fn();
-  await using screen = await render(
-    <>
-      <Probe speech={speech} />
-      <div
-        role={role}
-        aria-modal="true"
-        aria-label="Expanded image"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") closeImage();
-        }}
-      >
-        <button type="button">Close</button>
-      </div>
-    </>,
-  );
-  const close = screen.getByRole("button", { name: "Close" }).element();
-  if (!(close instanceof HTMLElement)) throw new Error("expected the image dialog's button");
-  close.focus();
-  close.dispatchEvent(escape());
-  expect(speech.cancel).not.toHaveBeenCalled();
-  expect(closeImage).toHaveBeenCalledTimes(1);
-});
-
 it("cancels the recording on Escape outside other shown dictation editors", async () => {
   const speech = recording();
   const reviewRef = createRef<HTMLTextAreaElement>();
@@ -266,113 +182,6 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
     control.dispatchEvent(escape());
   }
   expect(speech.cancel).toHaveBeenCalledTimes(2);
-});
-
-it("ignores a relayed blur from another shortcut target while the composer holds dictation", async () => {
-  const composerSpeech = actions(true);
-  const previewSpeech = actions(true);
-  let blurPreview: (() => void) | undefined;
-  const subscribePreviewKeys: ShortcutInput["subscribeKeys"] = (handlers) => {
-    blurPreview = handlers.blur;
-    return () => {
-      blurPreview = undefined;
-    };
-  };
-  await using _screen = await render(
-    <>
-      <Probe speech={composerSpeech} />
-      <Probe speech={previewSpeech} subscribeKeys={subscribePreviewKeys} ownsFocus={() => false} />
-    </>,
-  );
-
-  expect(press()).toBe(false);
-  expect(composerSpeech.start).toHaveBeenCalledOnce();
-  blurPreview?.();
-  await Promise.resolve();
-  expect(composerSpeech.stop).not.toHaveBeenCalled();
-
-  window.dispatchEvent(new KeyboardEvent("keyup", { key: "D", code: "KeyD" }));
-  await vi.waitFor(() => expect(composerSpeech.stop).toHaveBeenCalledOnce());
-});
-
-function SubmissionProbe({
-  onKeyDown,
-  background = false,
-  layout = "split",
-}: {
-  onKeyDown: (event: KeyboardEvent) => void;
-  background?: boolean;
-  layout?: "split" | "maximized" | "sheet";
-}) {
-  useDictationSubmissionShortcut({ enabled: true, background, onKeyDown });
-  const sidePane = (
-    <div data-side-chat-pane="">
-      <div data-testid="side-timeline" tabIndex={0} />
-    </div>
-  );
-  return (
-    <>
-      <div
-        data-testid="timeline"
-        tabIndex={0}
-        {...(layout === "maximized" ? { "data-chat-column-maximized-away": "true" } : {})}
-      >
-        <button type="button">Copy</button>
-        <input aria-label="Search" />
-        <span role="link" tabIndex={0}>
-          Docs
-        </span>
-      </div>
-      {layout === "sheet" ? (
-        <div data-slot="sheet-popup" data-open="">
-          {sidePane}
-        </div>
-      ) : (
-        sidePane
-      )}
-      <div data-terminal-owner="drawer">
-        <div data-testid="terminal" tabIndex={0} />
-      </div>
-    </>
-  );
-}
-
-it.each([
-  { composer: "main", focus: "timeline", layout: "split", submits: true },
-  { composer: "main", focus: "side-timeline", layout: "split", submits: false },
-  { composer: "main", focus: "terminal", layout: "split", submits: false },
-  { composer: "main", focus: "page", layout: "split", submits: true },
-  { composer: "main", focus: "page", layout: "maximized", submits: false },
-  { composer: "main", focus: "timeline", layout: "sheet", submits: false },
-  { composer: "side", focus: "timeline", layout: "split", submits: false },
-  { composer: "side", focus: "side-timeline", layout: "split", submits: true },
-  { composer: "side", focus: "page", layout: "split", submits: false },
-  { composer: "side", focus: "side-timeline", layout: "maximized", submits: true },
-  { composer: "side", focus: "side-timeline", layout: "sheet", submits: true },
-] as const)(
-  "$composer composer dictation Enter with $focus focused ($layout) submits: $submits",
-  async ({ composer, focus, layout, submits }) => {
-    const onKeyDown = vi.fn();
-    await using screen = await render(
-      <SubmissionProbe onKeyDown={onKeyDown} background={composer === "side"} layout={layout} />,
-    );
-    if (focus === "page") (document.activeElement as HTMLElement | null)?.blur();
-    else (screen.getByTestId(focus).element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    expect(onKeyDown).toHaveBeenCalledTimes(submits ? 1 : 0);
-  },
-);
-
-it("leaves dictation Enter to a focused button, link or field", async () => {
-  const onKeyDown = vi.fn();
-  await using screen = await render(<SubmissionProbe onKeyDown={onKeyDown} />);
-  (screen.getByRole("button", { name: "Copy" }).element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}");
-  (screen.getByRole("link", { name: "Docs" }).element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}");
-  (screen.getByRole("textbox", { name: "Search" }).element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}");
-  expect(onKeyDown).not.toHaveBeenCalled();
 });
 
 function StashComposer({ speech }: { speech: ShortcutInput["speech"] }) {

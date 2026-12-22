@@ -2,11 +2,7 @@ import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime"
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import {
-  limitRecoveryOwnsSnooze,
-  limitRecoveryResumeTiming,
-} from "@onicode/client-runtime/state/thread-execution";
-import { isIndefiniteSnooze } from "@onicode/client-runtime/state/thread-settled";
+import { limitRecoveryOwnsSnooze } from "@onicode/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@onicode/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -15,8 +11,8 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@onicode/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
-import { T, useGT, useMessages } from "gt-react-native";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useMessages, T, useGT } from "gt-react-native";
+
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -26,47 +22,25 @@ import { useDeadlinePassed } from "../../lib/clock";
 import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { hourCycleOption } from "./messageTimestamp";
-import { useSystem24HourClock } from "./useMessageTimeFormatter";
-
-export interface MobileLimitRecoverySwitchSuggestion {
-  readonly targetName: string;
-  readonly headroomPercent: number | null;
-  readonly startsFreshSession: boolean;
-  readonly onContinueOnAccount: () => Promise<void>;
-}
 
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
-  requestPending = false,
-  displayResetAt,
-  switchSuggestion,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
-  requestPending?: boolean;
-  /** Optional earliest reset timestamp across the Auto pool for display only; recovery identity stays runtime.usageLimitResetAt. */
-  displayResetAt?: string | null;
-  switchSuggestion?: MobileLimitRecoverySwitchSuggestion | null;
 }) {
   const m = useMessages();
   const gt = useGT();
-  const is24Hour = useSystem24HourClock();
-  const locale = useFormattingLocale();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const resetAt = thread.runtime?.usageLimitResetAt ?? null;
-  const shownResetAt = displayResetAt ?? resetAt;
   const canSchedule =
     thread.settledOverride !== "settled" &&
     resetAt !== null &&
     Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
-  const shownResetPassed = useDeadlinePassed(
-    shownResetAt === null ? null : Date.parse(shownResetAt),
-  );
   const runId = thread.latestRun?.runId;
   const recovery = thread.limitRecovery;
   const scheduled =
@@ -80,12 +54,8 @@ export function UsageLimitRecoveryCard({
       ? thread.snoozedUntil
       : resetAt;
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
-  const snoozePassed = useDeadlinePassed(
-    thread.snoozedUntil == null ? null : Date.parse(thread.snoozedUntil),
-  );
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
-  const [switching, setSwitching] = useState(false);
   const code = thread.runtime?.lastErrorCode;
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
@@ -99,24 +69,21 @@ export function UsageLimitRecoveryCard({
     return null;
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
-  const shownAt = resumesUpcoming ? displayAt : shownResetAt;
+  const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
-    ? new Date(shownAt).toLocaleString(locale, {
+    ? new Date(shownAt).toLocaleString(undefined, {
         month: "short",
         day: "numeric",
         hour: "numeric",
         minute: "2-digit",
-        ...hourCycleOption(is24Hour),
       })
     : null;
-  const resumesWhenWoken = resumesUpcoming && displayAt !== null && isIndefiniteSnooze(displayAt);
-  const resetText = resumesWhenWoken
-    ? gt({ context: "an indefinitely snoozed thread" })`Resumes when woken.`
-    : resetDate === null
+  const resetText =
+    resetDate === null
       ? null
       : resumesUpcoming
         ? gt`Resumes ${{ date: resetDate }}.`
-        : shownResetPassed
+        : resetPassed
           ? gt`Reset ${{ date: resetDate }}.`
           : gt`Resets ${{ date: resetDate }}.`;
   const snoozed =
@@ -126,15 +93,6 @@ export function UsageLimitRecoveryCard({
       recovery,
       snoozedUntil: thread.snoozedUntil,
     }) && !resetPassed;
-  const resumeTiming =
-    resetAt === null
-      ? "atReset"
-      : limitRecoveryResumeTiming({
-          resetAt,
-          snoozedUntil: thread.snoozedUntil,
-          resetPassed,
-          snoozePassed,
-        });
   async function toggle(action: "resume" | "snooze") {
     if (!resetAt || !runId || !canSchedule) return;
     if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
@@ -191,24 +149,6 @@ export function UsageLimitRecoveryCard({
             .finally(() => setActionPending(false));
         },
       };
-  const canSwitch =
-    thread.settledOverride !== "settled" && !requestPending && switchSuggestion != null;
-  const continueLabel = switchSuggestion
-    ? switchSuggestion.headroomPercent !== null
-      ? gt`Continue on ${{ account: switchSuggestion.targetName }} (${{ percent: Math.round(switchSuggestion.headroomPercent) }}% left)`
-      : gt`Continue on ${{ account: switchSuggestion.targetName }}`
-    : null;
-  async function continueOnAlternateAccount() {
-    if (!switchSuggestion || switching || pending) return;
-    setSwitching(true);
-    setError(null);
-    try {
-      await switchSuggestion.onContinueOnAccount();
-    } catch (cause) {
-      setError(errorDisplayMessage(cause, m) ?? gt`Could not switch account.`);
-    }
-    setSwitching(false);
-  }
   return (
     <View
       accessibilityRole={chatGptLimit ? "alert" : undefined}
@@ -236,36 +176,22 @@ export function UsageLimitRecoveryCard({
               : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
             : chatGptLimit
               ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
-              : resumesWhenWoken
-                ? gt({
-                    context: "an indefinitely snoozed thread",
-                  })`Usage limit reached. Resumes when woken.`
-                : resetDate !== null
-                  ? resumesUpcoming
-                    ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
-                    : shownResetPassed
-                      ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
-                      : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
-                  : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
-          {!workspaceLimit && canSwitch && switchSuggestion?.startsFreshSession
-            ? ` ${gt`Switching starts a fresh session with a summary.`}`
-            : ""}
+              : resetDate !== null
+                ? resumesUpcoming
+                  ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
+                  : resetPassed
+                    ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
+                    : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
+                : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
         </Text>
-        {canSwitch || chatGptLimit || canSchedule ? (
+        {chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
-            {canSwitch && continueLabel ? (
-              <RecoveryAction
-                label={switching ? gt`Switching…` : continueLabel}
-                disabled={switching || pending}
-                onPress={() => void continueOnAlternateAccount()}
-              />
-            ) : null}
             {chatGptLimit ? (
               <RecoveryAction
                 label={action.label}
                 role={action.role}
-                disabled={actionPending || switching}
+                disabled={actionPending}
                 onPress={action.run}
               />
             ) : null}
@@ -275,18 +201,16 @@ export function UsageLimitRecoveryCard({
                   label={
                     scheduled
                       ? gt`Cancel auto-resume`
-                      : resumeTiming === "afterSnooze"
-                        ? gt`Resume after snooze`
-                        : resumeTiming === "now"
-                          ? gt`Resume now`
-                          : gt`Resume at reset`
+                      : resetPassed
+                        ? gt`Resume now`
+                        : gt`Resume at reset`
                   }
-                  disabled={pending || switching}
+                  disabled={pending}
                   onPress={() => void toggle("resume")}
                 />
                 <RecoveryAction
                   label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
-                  disabled={pending || switching || (!snoozed && resetPassed)}
+                  disabled={pending || (!snoozed && resetPassed)}
                   onPress={() => void toggle("snooze")}
                 />
               </>

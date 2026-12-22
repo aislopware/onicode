@@ -2,17 +2,15 @@ import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@onicode
 import {
   applyShellEnvironment,
   buildEnvironmentCaptureCommand,
-  buildWindowsEnvironmentCaptureCommand,
-  extractWindowsEnvironmentValues,
   listExistingPosixCliDirs,
   listLoginShellCandidates,
   mergePathValues,
   readUserLoginShell,
   readWindowsRegistryPath,
   setWindowsPath,
+  windowsEnvironmentValueCommand,
   WindowsPathRegistry,
 } from "@onicode/shared/shell";
-import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -98,6 +96,8 @@ export class DesktopShellEnvironment extends Context.Service<
     readonly awaitDiscovery: Effect.Effect<boolean>;
     /** Whether the user's own login shell, not a fallback, gave the PATH a new terminal gets. */
     readonly awaitUserShellDiscovery: Effect.Effect<boolean>;
+    /** Whether discovery has settled (the user's shell answered or retries ran out), without waiting. */
+    readonly discoveryFinished: Effect.Effect<boolean>;
     readonly updates: Stream.Stream<DesktopShellEnvironmentSnapshot>;
   }
 >()("@onicode/desktop/shell/DesktopShellEnvironment") {}
@@ -125,6 +125,8 @@ const LOGIN_SHELL_ENV_NAMES = [
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
+  "ONICODE_TELEMETRY_ENABLED",
+  "DO_NOT_TRACK",
   "ONICODE_FEATURE_FLAGS",
   "ONICODE_RELEASE_BASE_URL",
   "__MISE_DIFF",
@@ -134,7 +136,13 @@ const LOGIN_SHELL_ENV_NAMES = [
   "GH_CONFIG_DIR",
   "GLAB_CONFIG_DIR",
 ] as const;
-const WINDOWS_PROFILE_ENV_NAMES = ["PATH", "FNM_DIR", "FNM_MULTISHELL_PATH"] as const;
+const WINDOWS_PROFILE_ENV_NAMES = [
+  "PATH",
+  "FNM_DIR",
+  "FNM_MULTISHELL_PATH",
+  "ONICODE_TELEMETRY_ENABLED",
+  "DO_NOT_TRACK",
+] as const;
 const LOCALE_ENV_NAMES = ["LANG", "LC_ALL", "LC_CTYPE"] as const;
 const ANDROID_SDK_ENV_NAMES = ["ANDROID_HOME", "ANDROID_SDK_ROOT"] as const;
 const FALLBACK_LC_CTYPE = "en_US.UTF-8";
@@ -236,6 +244,21 @@ const logShellEnvironmentCommandError = (
     }),
   );
 
+const captureWindowsEnvironmentCommand = (names: ReadonlyArray<string>) =>
+  [
+    "$ErrorActionPreference = 'Stop'",
+    // Redirected PowerShell output uses the console code page, which mangles non-ASCII paths.
+    "try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}",
+    ...names.flatMap((name) => {
+      return [
+        `Write-Output '${startMarker(name)}'`,
+        windowsEnvironmentValueCommand(name),
+        "if ($null -ne $value -and $value.Length -gt 0) { Write-Output $value }",
+        `Write-Output '${endMarker(name)}'`,
+      ];
+    }),
+  ].join("; ");
+
 const extractEnvironment = (output: string, names: ReadonlyArray<string>): EnvironmentPatch => {
   const environment: EnvironmentPatch = {};
 
@@ -266,7 +289,6 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
   readonly timeout: Duration.Duration;
   readonly terminateGrace?: Duration.Duration;
   readonly shell?: boolean;
-  readonly cwd?: string;
 }): Effect.fn.Return<
   string,
   DesktopShellEnvironmentCommandError | DesktopShellEnvironmentCommandTimeoutError,
@@ -278,7 +300,6 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
       const child = yield* spawner.spawn(
         ChildProcess.make(input.command, input.args, {
           shell: input.shell ?? false,
-          ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
           env: input.env,
           extendEnv: false,
           stdin: "ignore",
@@ -397,7 +418,7 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
     env: NodeJS.ProcessEnv,
     budget: ProbeBudget,
   ): Effect.fn.Return<
-    { readonly environment: Partial<Record<string, string>>; readonly fromFallback: boolean },
+    { readonly environment: EnvironmentPatch; readonly fromFallback: boolean },
     never,
     ChildProcessSpawner.ChildProcessSpawner
   > {
@@ -412,11 +433,9 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
       ...(options.loadProfile ? ([] as const) : (["-NoProfile"] as const)),
       "-NonInteractive",
       "-Command",
-      buildWindowsEnvironmentCaptureCommand(names),
+      captureWindowsEnvironmentCommand(names),
     ];
 
-    // Windows looks for a bare name in the working directory before PATH.
-    const cwd = windowsSystem32Path(env, "");
     // A missing pwsh fails fast. One that timed out or failed is installed, so a later shell's
     // answer is only a fallback until pwsh itself answers.
     let fromFallback = false;
@@ -428,7 +447,6 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
         command,
         args,
         env,
-        cwd,
         timeout,
         terminateGrace: budget.terminateGrace,
       }).pipe(
@@ -444,7 +462,7 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
           },
         }),
       );
-      const environment = extractWindowsEnvironmentValues(output, names);
+      const environment = extractEnvironment(output, names);
       if (Object.keys(environment).length > 0) {
         return { environment, fromFallback };
       }
@@ -471,7 +489,6 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
       { concurrency: 2 },
     );
     const mergedPath = mergePaths("win32", [
-      trimNonEmpty(config.env.ONICODE_PREPEND_PATH),
       trimNonEmpty(profile.PATH),
       trimNonEmpty(knownWindowsCliDirs(config.env).join(";")),
       trimNonEmpty(noProfile.PATH),
@@ -486,6 +503,11 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
     }
     if (!config.env.FNM_MULTISHELL_PATH && profile.FNM_MULTISHELL_PATH) {
       config.env.FNM_MULTISHELL_PATH = profile.FNM_MULTISHELL_PATH;
+    }
+    for (const name of ["ONICODE_TELEMETRY_ENABLED", "DO_NOT_TRACK"] as const) {
+      if (!config.env[name] && profile[name]) {
+        config.env[name] = profile[name];
+      }
     }
     const prepared = Boolean(noProfile.PATH && profile.PATH);
     return { prepared, fromUserShell: prepared && !fromFallback };
@@ -541,7 +563,6 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
         : Option.none<string>();
     const probedPath = nonEmptyPath(shellEnvironment.PATH).pipe(Option.orElse(() => launchctlPath));
     const mergedPath = mergePaths(config.platform, [
-      nonEmptyPath(config.env.ONICODE_PREPEND_PATH),
       probedPath,
       readEnvPath(config.env),
       Option.isNone(probedPath)
@@ -589,6 +610,8 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       "AZURE_CONFIG_DIR",
       "GH_CONFIG_DIR",
       "GLAB_CONFIG_DIR",
+      "ONICODE_TELEMETRY_ENABLED",
+      "DO_NOT_TRACK",
       "ONICODE_FEATURE_FLAGS",
       "ONICODE_RELEASE_BASE_URL",
     ] as const) {
@@ -694,13 +717,11 @@ const CACHED_ENV_NAMES = [
   "HOMEBREW_REPOSITORY",
   "JAVA_HOME",
   "PNPM_HOME",
-  // The server's first gh/glab lookups run before discovery and cache what they get.
-  "AZURE_CONFIG_DIR",
-  "GH_CONFIG_DIR",
-  "GLAB_CONFIG_DIR",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
+  "ONICODE_TELEMETRY_ENABLED",
+  "DO_NOT_TRACK",
   // The server reads its flags once at start, before discovery can finish.
   "ONICODE_FEATURE_FLAGS",
 ] as const;
@@ -722,12 +743,11 @@ export const make = Effect.gen(function* () {
   const appDir = env.APPDIR?.replace(/\/+$/u, "");
   const stripAppImagePaths = (target: NodeJS.ProcessEnv) => {
     if (!isLinuxAppImage || target.PATH === undefined) return;
-    // Cached PATHs can outlive the AppImage mount that originally contributed them. The runtime
-    // names the mount after the first six characters of the file name, Onicode-<version>.AppImage.
+    // Cached PATHs can outlive the AppImage mount that originally contributed them.
     const kept = target.PATH.split(":").filter(
       (entry) =>
         !(appDir && (entry === appDir || entry.startsWith(`${appDir}/`))) &&
-        !/^\/tmp\/\.mount_Onicod[^/]+(?:\/|$)/u.test(entry),
+        !/^\/tmp\/\.mount_T3-[^/]+(?:\/|$)/u.test(entry),
     );
     if (kept.length > 0) target.PATH = kept.join(":");
     else delete target.PATH;
@@ -744,6 +764,7 @@ export const make = Effect.gen(function* () {
   const changes = yield* PubSub.unbounded<DesktopShellEnvironmentSnapshot>();
   const latest = yield* Ref.make<Option.Option<DesktopShellEnvironmentSnapshot>>(Option.none());
   const discovered = yield* Deferred.make<ShellDiscovery>();
+  const settledDiscovery = yield* Deferred.make<void>();
   // The last environment from the user's own shell (or a cache of it), which a fallback must not erase.
   // `pathTrusted` is false for an unmarked older cache whose PATH a fallback may have written.
   const trusted = yield* Ref.make<
@@ -856,6 +877,7 @@ export const make = Effect.gen(function* () {
             ),
           ),
     ),
+    Effect.onExit(() => Deferred.succeed(settledDiscovery, undefined)),
   );
   const installIntoProcess = yield* Effect.cached(
     Effect.gen(function* () {
@@ -877,11 +899,7 @@ export const make = Effect.gen(function* () {
         const cachedPath = cached.PATH;
         if (cachedPath) {
           cached.PATH = Option.getOrElse(
-            mergePaths(environment.platform, [
-              nonEmptyPath(inherited.ONICODE_PREPEND_PATH),
-              Option.some(cachedPath),
-              readEnvPath(inherited),
-            ]),
+            mergePaths(environment.platform, [Option.some(cachedPath), readEnvPath(inherited)]),
             () => cachedPath,
           );
         }
@@ -921,6 +939,7 @@ export const make = Effect.gen(function* () {
       Effect.andThen(Deferred.await(discovered)),
       Effect.map(({ fromUserShell }) => fromUserShell),
     ),
+    discoveryFinished: Deferred.isDone(settledDiscovery),
     updates,
   });
 });

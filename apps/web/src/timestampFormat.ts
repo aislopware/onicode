@@ -80,16 +80,6 @@ function wallClockAsUtc(date: Date): Date {
 
 const timestampFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
-/** With Time format "locale", a UI language other than the system's keeps the system's clock. */
-function systemHourCycle(
-  timestampFormat: TimestampFormat,
-  locale: string | undefined,
-): Pick<Intl.DateTimeFormatOptions, "hourCycle"> {
-  if (timestampFormat !== "locale" || locale === timestampLocale) return {};
-  const { hourCycle } = getTimestampFormatter("locale", false).resolvedOptions();
-  return hourCycle === undefined ? {} : { hourCycle };
-}
-
 function getTimestampFormatter(
   timestampFormat: TimestampFormat,
   includeSeconds: boolean,
@@ -102,9 +92,13 @@ function getTimestampFormatter(
     return cachedFormatter;
   }
 
+  const hourCycle =
+    timestampFormat === "locale" && locale !== timestampLocale
+      ? getTimestampFormatter(timestampFormat, includeSeconds).resolvedOptions().hourCycle
+      : undefined;
   const formatter = new Intl.DateTimeFormat(locale, {
     ...getTimestampFormatOptions(timestampFormat, includeSeconds),
-    ...systemHourCycle(timestampFormat, locale),
+    ...(hourCycle === undefined ? {} : { hourCycle }),
     timeZone,
   });
   timestampFormatterCache.set(cacheKey, formatter);
@@ -197,37 +191,20 @@ export function formatShortTimestamp(
   return getTimestampFormatter(timestampFormat, false, "UTC", locale).format(wallClockAsUtc(date));
 }
 
-export function formatTimestampWithSeconds(
-  isoDate: string,
-  timestampFormat: TimestampFormat,
-  locale?: string,
-): string {
+const dateTimeFormatterCache = new Map<TimestampFormat, Intl.DateTimeFormat>();
+
+export function formatDateTimeTimestamp(isoDate: string, timestampFormat: TimestampFormat): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
-  return getTimestampFormatter(timestampFormat, true, "UTC", locale).format(wallClockAsUtc(date));
-}
-
-const dateTimeFormatterCache = new Map<string, Intl.DateTimeFormat>();
-
-export function formatDateTimeTimestamp(
-  isoDate: string,
-  timestampFormat: TimestampFormat,
-  locale: string | undefined = timestampLocale,
-): string {
-  const date = parseTimestampDate(isoDate);
-  if (!date) return "";
-  const cacheKey = `${timestampFormat}:${locale ?? ""}`;
-  let formatter = dateTimeFormatterCache.get(cacheKey);
+  let formatter = dateTimeFormatterCache.get(timestampFormat);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, {
+    formatter = new Intl.DateTimeFormat(timestampLocale, {
       dateStyle: "medium",
       timeStyle: "short",
-      ...(timestampFormat === "locale"
-        ? systemHourCycle(timestampFormat, locale)
-        : { hour12: timestampFormat === "12-hour" }),
       timeZone: "UTC",
+      ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
     });
-    dateTimeFormatterCache.set(cacheKey, formatter);
+    dateTimeFormatterCache.set(timestampFormat, formatter);
   }
   return formatter.format(wallClockAsUtc(date));
 }

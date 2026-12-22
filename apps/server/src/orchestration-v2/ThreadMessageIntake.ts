@@ -4,20 +4,21 @@ import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments
 import {
   AuthProvidersManageScope,
   type ChatAttachment,
-  CommandId,
+  type CommandId,
   type OrchestrationV2Command,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
+import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
-import * as DocumentText from "../provider/DocumentText.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
 import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
+import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -60,7 +61,7 @@ const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")
         attachmentsDir: config.attachmentsDir,
         attachment,
       });
-      return path ? [path, DocumentText.extractedTextPath(path)] : [];
+      return path ? [path, extractedTextPath(path)] : [];
     }),
   );
   yield* AttachmentClaims.releaseClaimedAttachments(
@@ -68,19 +69,40 @@ const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")
   );
 });
 
-// Another attempt can commit after this one read no receipt, and the pending sweep then
-// removes the uploads this one goes on to claim; the receipt decides, not the missing file.
-const claimUnlessAccepted = <A, E, R, E2, R2>(
-  claim: Effect.Effect<A, E, R>,
-  accepted: Effect.Effect<boolean, E2, R2>,
-) =>
-  claim.pipe(
-    Effect.catch((error) =>
-      Effect.flatMap(accepted, (isAccepted) =>
-        isAccepted ? Effect.undefined : Effect.fail(error),
-      ),
+/**
+ * A guest message goes out with the files the guest attached, never ones a client names. They
+ * are already the thread's attachments. A message no longer waiting gets none; the orchestrator
+ * then refuses or replays the send.
+ */
+const withGuestAttachments = Effect.fn("ThreadMessageIntake.withGuestAttachments")(function* (
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+) {
+  if (command.guestMessageId === undefined) return command;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const { threadId } = command;
+  const { thread } = yield* threads.getThreadRecords(threadId, []).pipe(
+    // Record reads include deleted threads. Keep the snapshot's not-found error for them.
+    Effect.filterOrFail(
+      ({ thread }) => thread.deletedAt === null,
+      () =>
+        new Orchestrator.OrchestratorProjectionError({
+          threadId,
+          cause: new ProjectionStoreThreadNotFoundError({ threadId }),
+        }),
+    ),
+    Effect.mapError(
+      (cause) =>
+        new AttachmentClaims.AttachmentClaimError({
+          message: "Failed to read the guest message.",
+          cause,
+        }),
     ),
   );
+  const message = thread.guestShare?.messages.find(
+    (candidate) => candidate.id === command.guestMessageId && candidate.status === "pending",
+  );
+  return { ...command, attachments: message?.attachments ?? [] };
+});
 
 /**
  * For a caller without `providers:manage`. An edit that omits `attachments` keeps the queued
@@ -123,15 +145,13 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   sender: { readonly managesProviders: boolean },
 ) {
   const command =
-    incoming.type === "queued-run.edit" && !sender.managesProviders
-      ? yield* withQueuedAttachmentsOnSignOutText(incoming)
-      : incoming;
+    incoming.type === "message.dispatch"
+      ? yield* withGuestAttachments(incoming)
+      : incoming.type === "queued-run.edit" && !sender.managesProviders
+        ? yield* withQueuedAttachmentsOnSignOutText(incoming)
+        : incoming;
   const threads = yield* ThreadManagement.ThreadManagementService;
-  if (
-    command.type === "runtime-request.respond" &&
-    command.attachmentsByQuestionId &&
-    !(yield* threads.hasReceipt(command.commandId))
-  ) {
+  if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
     const incomingByQuestionId = command.attachmentsByQuestionId;
     yield* AttachmentClaims.validateAttachmentLimits(Object.values(incomingByQuestionId).flat());
@@ -178,11 +198,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
             ),
           );
       return { answers, attachmentsByQuestionId };
-    }).pipe(
-      Effect.onError(() => AttachmentClaims.releaseClaimedAttachments(claimedPaths)),
-      (prepare) => claimUnlessAccepted(prepare, threads.hasReceipt(command.commandId)),
-    );
-    if (prepared === undefined) return yield* threads.dispatch(command);
+    }).pipe(Effect.onError(() => AttachmentClaims.releaseClaimedAttachments(claimedPaths)));
     return yield* threads
       .dispatch({
         ...command,
@@ -223,14 +239,8 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     (command.type !== "queued-run.edit" || command.attachments === undefined)
   )
     return yield* threads.dispatch(command);
-  // An accepted command's retry replays its receipt even if a later cleanup removed its files.
-  if (
-    (command.type === "queued-run.edit" ||
-      command.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) &&
-    (yield* threads.hasReceipt(command.commandId))
-  )
-    return yield* threads.dispatch(command);
-  if (command.type === "queued-run.edit") {
+  // An accepted edit's retry replays its receipt even if a later cleanup removed its files.
+  if (command.type === "queued-run.edit" && !(yield* threads.hasReceipt(command.commandId))) {
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     // A stale view can keep a file that another client's edit dropped and deleted.
@@ -247,14 +257,10 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       }
     }
   }
-  const claimed = yield* claimUnlessAccepted(
-    AttachmentClaims.claimPendingAttachments({
-      threadId: command.threadId,
-      attachments: command.attachments ?? [],
-    }),
-    threads.hasReceipt(command.commandId),
-  );
-  if (claimed === undefined) return yield* threads.dispatch(command);
+  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+    threadId: command.threadId,
+    attachments: command.attachments ?? [],
+  });
   return yield* threads
     .dispatch({
       ...command,
@@ -299,16 +305,7 @@ const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
-  if (
-    input.attachments.some(AttachmentClaims.attachmentIsPendingUpload) &&
-    (yield* threads.hasReceipt(input.commandId))
-  )
-    return yield* threads.sendToThread(input);
-  const claimed = yield* claimUnlessAccepted(
-    AttachmentClaims.claimPendingAttachments(input),
-    threads.hasReceipt(input.commandId),
-  );
-  if (claimed === undefined) return yield* threads.sendToThread(input);
+  const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
   return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
     Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
     Effect.tapError((error) =>
@@ -356,40 +353,10 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
       message: "Uploaded attachments need a thread id at launch.",
     });
   }
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const threadId = input.threadId;
-  const messageId = input.initialMessage.messageId;
-  // A new thread's create can carry its first message; a reused thread's takes its own command.
-  // A create that carried none, as from an earlier launch with this id, still needs the uploads.
-  const messageAccepted = Effect.gen(function* () {
-    if (yield* threads.hasReceipt(CommandId.make(`${input.commandId}:initial-message`))) {
-      return true;
-    }
-    if (!(yield* threads.hasReceipt(input.commandId))) return false;
-    if (messageId === undefined) return input.reuseExistingThread !== true;
-    const messages = yield* threads.getMessagesById(threadId, [messageId]).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ThreadLaunch.ThreadLaunchError({
-            operation: "read-accepted-message",
-            commandId: input.commandId,
-            projectId: input.projectId,
-            threadId,
-            cause,
-          }),
-      ),
-    );
-    return messages.has(messageId);
+  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+    threadId: input.threadId,
+    attachments: input.initialMessage.attachments,
   });
-  if (yield* messageAccepted) return yield* launches.launch(input);
-  const claimed = yield* claimUnlessAccepted(
-    AttachmentClaims.claimPendingAttachments({
-      threadId,
-      attachments: input.initialMessage.attachments,
-    }),
-    messageAccepted,
-  );
-  if (claimed === undefined) return yield* launches.launch(input);
   return yield* launches
     .launch({
       ...input,
@@ -418,13 +385,10 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
         if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
           return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
         }
-        // Project/receipt reads precede dispatch, and the accepted message a replay reads holds an
-        // earlier attempt's copies. Create-thread errors can wrap post-message reads and prove
-        // nothing alone.
+        // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
         const notAccepted =
           error.operation === "resolve-project" ||
           error.operation === "read-receipt" ||
-          error.operation === "read-accepted-message" ||
           ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
             (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
             // Projection errors under create-thread can occur after the message commit.

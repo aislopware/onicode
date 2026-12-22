@@ -20,10 +20,9 @@ import {
   type McpAppReference,
 } from "@onicode/shared/mcpApp";
 import { parseThreadLinkHref, threadLinkCandidates } from "@onicode/shared/threadLinks";
-import { mcpAppToolCallFromItem } from "@onicode/shared/toolOutput";
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages, msg, T, useGT, Var } from "gt-react";
-import { Minimize2Icon } from "~/icons";
+import { Minimize2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
 import { flushSync } from "react-dom";
 
@@ -33,6 +32,8 @@ import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
+import { isElectron } from "~/env";
+
 import { cn, randomUUID } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
@@ -155,15 +156,15 @@ export function McpAppFrame(props: {
   });
   const storedItem = detail.data?.item;
   // Keep tool-call identity stable for the host's delivery effect.
-  const storedCall =
-    storedItem?.type === "dynamic_tool" ? mcpAppToolCallFromItem(storedItem) : undefined;
   const toolCall =
-    storedCall === undefined
-      ? undefined
-      : {
-          arguments: storedCall.arguments,
-          result: storedCall.result as McpAppCallToolResult | undefined,
-        };
+    storedItem?.type === "dynamic_tool"
+      ? {
+          arguments: storedItem.input,
+          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result as
+            | McpAppCallToolResult
+            | undefined,
+        }
+      : undefined;
 
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
@@ -246,7 +247,7 @@ export function McpAppFrame(props: {
                 height: frameRef.current?.clientHeight || window.innerHeight,
               }
             : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
-        platform: "desktop",
+        platform: isElectron ? "desktop" : "web",
         locale: navigator.language,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         userAgent: `onicode/${APP_VERSION}`,

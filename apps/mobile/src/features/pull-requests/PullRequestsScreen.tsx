@@ -1,5 +1,4 @@
 import { usePaneRole } from "../../components/ui/Pane";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { Button } from "../../components/ui/Button";
 import {
   applyPullRequestFilterChange,
@@ -12,7 +11,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -27,7 +26,6 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { useWorkspaceState } from "../../state/workspace";
 import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
-import { pullRequestFilterLabelColorsAtom } from "./pullRequestFilterLabelColors";
 import { PullRequestListRow } from "./PullRequestListRow";
 import {
   PullRequestListFilters,
@@ -190,7 +188,7 @@ export function PullRequestsScreen(
   const paneRole = usePaneRole();
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
   const selectedKey = props.selectedPullRequestKey ?? primaryColumn?.selectedPullRequestKey;
-  const connectedKey = environmentIdsKey(connectedTargets.map((target) => target.environmentId));
+  const connectedKey = connectedTargets.map((target) => target.environmentId).join("\n");
   const connectedEnvironmentIds = useMemo(
     () => new Set(connectedKey ? connectedKey.split("\n") : []),
     [connectedKey],
@@ -217,17 +215,11 @@ export function PullRequestsScreen(
       ),
     [result.entries, controls, query, result.data, connectedEnvironmentIds, coveredRepositories],
   );
-  const facets = useMemo(() => pullRequestListFacets(result.entries), [result.entries]);
-  // Key on the memoized `result.entries` reference rather than the derived `facets` object so a
-  // compiler scope change cannot trigger a render-phase `setKnownFacets` loop.
-  const [knownFacets, setKnownFacets] = useState({
-    environmentId,
-    source: result.entries,
-    ...facets,
-  });
-  if (knownFacets.environmentId !== environmentId || knownFacets.source !== result.entries) {
+  const facets = pullRequestListFacets(result.entries);
+  const [knownFacets, setKnownFacets] = useState({ environmentId, source: facets, ...facets });
+  if (knownFacets.environmentId !== environmentId || knownFacets.source !== facets) {
     setKnownFacets((previous) => ({
-      source: result.entries,
+      source: facets,
       environmentId,
       authors: distinctIgnoringCase([
         ...(previous.environmentId === environmentId ? previous.authors : []),
@@ -243,7 +235,6 @@ export function PullRequestsScreen(
       },
     }));
   }
-  const setFilterLabelColors = useAtomSet(pullRequestFilterLabelColorsAtom);
   const labelColors =
     knownFacets.environmentId === environmentId ? knownFacets.labelColors : facets.labelColors;
   const projects = pullRequestProjectChoices(allProjects, {
@@ -252,9 +243,8 @@ export function PullRequestsScreen(
     environmentLabels: new Map(
       environments.map((item) => [item.environmentId, item.environmentLabel]),
     ),
-    servesPullRequests: (id) => configs.has(id),
+    servesPullRequests: (id) => configs.get(id)?.environment.capabilities.pullRequests === true,
   });
-  const typedParsed = parsePullRequestQuery(typedQuery);
   const filters = usePullRequestListFilters({
     environments: environments.map((item) => ({
       id: String(item.environmentId),
@@ -264,9 +254,9 @@ export function PullRequestsScreen(
     onEnvironmentChange: listControls.setEnvironmentId,
     value: {
       ...controls,
-      filters: pullRequestMenuFilters(typedParsed.filters, controls.filters),
+      filters: pullRequestMenuFilters(parsePullRequestQuery(typedQuery).filters, controls.filters),
     },
-    hidesAuthor: typedAuthorsConflict(typedParsed.filters),
+    hidesAuthor: typedAuthorsConflict(parsePullRequestQuery(typedQuery).filters),
     onChange: (next, reset) => {
       const update = applyPullRequestFilterChange(
         typedQuery,
@@ -286,19 +276,14 @@ export function PullRequestsScreen(
     labels: knownFacets.environmentId === environmentId ? knownFacets.labels : facets.labels,
     labelColors,
     projects,
-    onSearch: (kind) => {
-      const scopeKey = environmentId ?? "";
-      setFilterLabelColors((previous) => ({
-        ...previous,
-        [scopeKey]: labelColors,
-      }));
+    onSearch: (kind) =>
       navigation.navigate("PullRequestFilterSearch", {
         kind,
         environmentId,
         environmentIds: targets.map((target) => String(target.environmentId)),
         suggestions: knownFacets.environmentId === environmentId ? knownFacets[kind] : facets[kind],
-      });
-    },
+        labelColors,
+      }),
   });
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
     <PullRequestListRow
@@ -399,11 +384,6 @@ export function PullRequestsScreen(
               }
               filters={filters}
             />
-            {typedParsed.ignoredQualifiers.length > 0 ? (
-              <Text accessibilityRole="text" className="px-4 pb-2 text-xs text-foreground-muted">
-                {gt`Ignored in search: ${{ qualifiers: typedParsed.ignoredQualifiers.join(", ") }}. Use ${{ example: "label:name" }} for matching labels.`}
-              </Text>
-            ) : null}
             {result.data?.errors.length ? (
               <View key={JSON.stringify(targets)}>
                 {result.data.errors.map((error) => (

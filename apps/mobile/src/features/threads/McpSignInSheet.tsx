@@ -1,13 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
-  isManagedSettingPath,
   type EnvironmentId,
   type ProviderThreadId,
   type ThreadId,
 } from "@onicode/contracts";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { mcpSignInDismissalPatch } from "@onicode/client-runtime/mcp-servers";
 import { writeAgentMcpServerOff } from "@onicode/client-runtime/state/server";
 import { isOniMcpServer } from "@onicode/shared/agentTools";
 import {
@@ -29,13 +27,11 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { LabeledConnectionField } from "../connection/ConnectionFormField";
 
 export interface McpSignInTarget {
   readonly threadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
   readonly server: string;
-  readonly onicode?: true | undefined;
 }
 
 /**
@@ -48,6 +44,10 @@ export function McpSignInSheet(props: {
   readonly target: McpSignInTarget;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
+  const insets = useSafeAreaInsets();
+  const { server } = props.target;
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, {
     label: "start MCP sign-in",
     reportFailure: false,
@@ -58,116 +58,17 @@ export function McpSignInSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const policy = config?.managedPolicy;
-  const canWriteSettings = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const canDismiss = canWriteSettings && !isManagedSettingPath(policy, "dismissedMcpSignIns");
-  const canTurnOff = canWriteSettings && !isManagedSettingPath(policy, "disabledAgentMcpServers");
+  const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server Onicode gives agents is switched in Settings; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
-  const ownServer =
-    settings != null &&
-    props.target.onicode !== true &&
-    !isOniMcpServer(settings, props.target.server) &&
-    !props.target.server.includes(".");
+  const ownServer = settings != null && !isOniMcpServer(settings, server) && !server.includes(".");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "stop MCP sign-in notices",
     reportFailure: false,
     reportDefect: false,
   });
-  const turnOff =
-    canTurnOff && settings != null && ownServer
-      ? () =>
-          writeAgentMcpServerOff(
-            props.environmentId,
-            settings.disabledAgentMcpServers,
-            { server: props.target.server, off: true },
-            (patch) =>
-              updateSettings({
-                environmentId: props.environmentId,
-                input: { patch },
-              }),
-          )
-      : undefined;
-  const dismiss =
-    turnOff === undefined &&
-    canDismiss &&
-    dismissedServers !== undefined &&
-    !dismissedServers.includes(props.target.server)
-      ? () =>
-          updateSettings({
-            environmentId: props.environmentId,
-            input: {
-              patch: mcpSignInDismissalPatch({ server: props.target.server, dismissed: true }),
-            },
-          })
-      : undefined;
-  return (
-    <McpSignInFlowSheet
-      server={props.target.server}
-      start={() => start({ environmentId: props.environmentId, input: props.target })}
-      complete={(callbackUrl) =>
-        complete({
-          environmentId: props.environmentId,
-          input: { ...props.target, callbackUrl },
-        })
-      }
-      turnOff={turnOff}
-      dismiss={dismiss}
-      onClose={props.onClose}
-    />
-  );
-}
-
-/**
- * Signs one of an environment's MCP servers in from Settings → Environment → MCP servers.
- */
-export function McpGatewaySignInSheet(props: {
-  readonly environmentId: EnvironmentId;
-  readonly server: string;
-  readonly onClose: () => void;
-}) {
-  const start = useAtomCommand(serverEnvironment.mcpGatewaySignInStart, {
-    label: "start MCP gateway sign-in",
-    reportFailure: false,
-    reportDefect: false,
-  });
-  const complete = useAtomCommand(serverEnvironment.mcpGatewaySignInComplete, {
-    label: "finish MCP gateway sign-in",
-    reportFailure: false,
-    reportDefect: false,
-  });
-  return (
-    <McpSignInFlowSheet
-      server={props.server}
-      start={() => start({ environmentId: props.environmentId, input: { server: props.server } })}
-      complete={(callbackUrl) =>
-        complete({
-          environmentId: props.environmentId,
-          input: { server: props.server, callbackUrl },
-        })
-      }
-      onClose={props.onClose}
-    />
-  );
-}
-
-function McpSignInFlowSheet(props: {
-  readonly server: string;
-  readonly start: () => Promise<
-    AtomCommandResult<{ readonly authorizationUrl: string | null }, unknown>
-  >;
-  readonly complete: (callbackUrl: string) => Promise<AtomCommandResult<unknown, unknown>>;
-  readonly turnOff?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
-  readonly dismiss?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
-  readonly onClose: () => void;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const insets = useSafeAreaInsets();
-  const { server } = props;
   const [url, setUrl] = useState<string | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -186,7 +87,7 @@ function McpSignInFlowSheet(props: {
         m(msg("The sign-in couldn't continue. Try again.")),
     );
   };
-  // The command marks the server signed in, which every notice and settings row reflects.
+  // The command marks the server signed in for the thread, which every notice about it shows.
   const signedIn = () => {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     close();
@@ -196,7 +97,7 @@ function McpSignInFlowSheet(props: {
     setError(null);
     let page = url;
     if (page === null) {
-      const result = await props.start();
+      const result = await start({ environmentId: props.environmentId, input: props.target });
       if (closed.current) return;
       if (result._tag === "Failure") {
         setBusy(false);
@@ -221,7 +122,10 @@ function McpSignInFlowSheet(props: {
     if (pasted.length === 0) return;
     setBusy(true);
     setError(null);
-    const result = await props.complete(pasted);
+    const result = await complete({
+      environmentId: props.environmentId,
+      input: { ...props.target, callbackUrl: pasted },
+    });
     if (closed.current) return;
     setBusy(false);
     if (result._tag === "Success") signedIn();
@@ -252,21 +156,19 @@ function McpSignInFlowSheet(props: {
           fullWidth
         />
         {url !== null ? (
-          <LabeledConnectionField label={gt`Final localhost URL`}>
-            <TextInput
-              accessibilityLabel={gt`Address of the page your browser opened`}
-              placeholder="http://…/callback?code=…"
-              value={callbackUrl}
-              onChangeText={setCallbackUrl}
-              editable={!busy}
-              autoCorrect={false}
-              autoCapitalize="none"
-              keyboardType="url"
-              spellCheck={false}
-              returnKeyType="done"
-              onSubmitEditing={() => void finish()}
-            />
-          </LabeledConnectionField>
+          <TextInput
+            accessibilityLabel={gt`Address of the page your browser opened`}
+            placeholder="http://127.0.0.1:…/callback?code=…"
+            value={callbackUrl}
+            onChangeText={setCallbackUrl}
+            editable={!busy}
+            autoCorrect={false}
+            autoCapitalize="none"
+            keyboardType="url"
+            spellCheck={false}
+            returnKeyType="done"
+            onSubmitEditing={() => void finish()}
+          />
         ) : null}
         {error !== null ? (
           <Text
@@ -287,18 +189,25 @@ function McpSignInFlowSheet(props: {
             fullWidth
           />
         ) : null}
-        {props.turnOff !== undefined ? (
+        {canDismiss && settings != null && ownServer ? (
           <Button
             label={gt`Turn off`}
             accessibilityLabel={gt`Turn off ${{ server }} for agents in Onicode`}
             tone="secondary"
             disabled={busy}
             onPress={async () => {
-              const turnOff = props.turnOff;
-              if (turnOff === undefined) return;
               setBusy(true);
               setError(null);
-              const result = await turnOff();
+              const result = await writeAgentMcpServerOff(
+                props.environmentId,
+                settings.disabledAgentMcpServers,
+                { server, off: true },
+                (disabledAgentMcpServers) =>
+                  updateSettings({
+                    environmentId: props.environmentId,
+                    input: { patch: { disabledAgentMcpServers } },
+                  }),
+              );
               if (closed.current) return;
               setBusy(false);
               if (result._tag === "Success") close();
@@ -306,17 +215,18 @@ function McpSignInFlowSheet(props: {
             }}
             fullWidth
           />
-        ) : props.dismiss !== undefined ? (
+        ) : canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
           <Button
             label={gt`Don't ask again`}
             tone="secondary"
             disabled={busy}
             onPress={async () => {
-              const dismiss = props.dismiss;
-              if (dismiss === undefined) return;
               setBusy(true);
               setError(null);
-              const result = await dismiss();
+              const result = await updateSettings({
+                environmentId: props.environmentId,
+                input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
+              });
               if (closed.current) return;
               setBusy(false);
               if (result._tag === "Success") close();

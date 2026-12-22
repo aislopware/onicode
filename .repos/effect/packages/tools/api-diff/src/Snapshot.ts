@@ -794,12 +794,8 @@ const extractSnapshot = (
   const pending = new Map<string, PendingEntity>()
   for (const entrypoint of discovered.entrypoints) {
     const source = program.getSourceFile(entrypoint.declarationFile)
-    // Script entrypoints only declare ambient modules, such as `declare module "*.md"`, and have no exports
-    if (source !== undefined && !ts.isExternalModule(source)) {
-      continue
-    }
-    const symbol = source && checker.getSymbolAtLocation(source)
-    if (symbol === undefined) {
+    const symbol = source === undefined ? undefined : checker.getSymbolAtLocation(source)
+    if (source === undefined || symbol === undefined) {
       diagnostics.push({
         code: "missing-module-symbol",
         message: `Could not load module symbol for ${entrypoint.module}`,

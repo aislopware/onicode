@@ -1,18 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The synchronous shell probe runs real commands with isolated config files.
-import * as NodePathLayer from "@effect/platform-node/NodePath";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { DesktopHostTelemetryMessage } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -40,7 +38,6 @@ import {
   resolveSpawnCommand,
   resolveWindowsEnvironment,
   runsGitWithoutConsole,
-  windowsEnvironmentValueCommand,
   SpawnExecutableResolution,
   WindowsPathRegistry,
   WindowsShellEnvironment,
@@ -49,7 +46,6 @@ import {
 } from "./shell.ts";
 
 const decodeDesktopHostMessage = Schema.decodeUnknownSync(DesktopHostTelemetryMessage);
-const base64 = (value: string) => Buffer.from(value, "utf8").toString("base64");
 
 const nativeProbe = vi.hoisted(() => ({
   execFile: vi.fn<typeof import("node:child_process").execFile>(),
@@ -77,8 +73,6 @@ const withWindowsEnvironmentMocks = <A, E, R>(
   );
 
 describe("readEnvironmentFromLoginShell", () => {
-  // Opt in with an explicit binary, like the provider live probes; CI need not install Nu.
-
   it("extracts multiple environment variables from a login shell command", () => {
     const execFile = vi.fn<
       (
@@ -132,137 +126,7 @@ describe("mergePathEntries", () => {
   });
 });
 
-describe("windowsEnvironmentValueCommand", () => {
-  it("reads non-PATH variables from Process, then User, then Machine", () => {
-    const command = windowsEnvironmentValueCommand("FNM_DIR");
-    const processAt = command.indexOf("[Environment]::GetEnvironmentVariable('FNM_DIR','Process')");
-    const userAt = command.indexOf("[Environment]::GetEnvironmentVariable('FNM_DIR','User')");
-    const machineAt = command.indexOf("[Environment]::GetEnvironmentVariable('FNM_DIR','Machine')");
-    expect(processAt).toBeGreaterThan(-1);
-    expect(processAt).toBeLessThan(userAt);
-    expect(userAt).toBeLessThan(machineAt);
-  });
-});
-
 describe("readEnvironmentFromWindowsShell", () => {
-  effectIt.effect("yields while the native shell probe is pending", () =>
-    Effect.gen(function* () {
-      let completed = false;
-      const [environment, completedBeforeProbeReturned] = yield* Effect.all(
-        [
-          readEnvironmentFromWindowsShell(["PATH"]).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                completed = true;
-              }),
-            ),
-          ),
-          Effect.sync(() => completed),
-        ],
-        { concurrency: 2 },
-      );
-      expect(completedBeforeProbeReturned).toBe(false);
-      expect(environment).toBeTypeOf("object");
-    }),
-  );
-
-  effectIt.layer(NodeServices.layer)("synchronous spawn failures", (it) => {
-    it.effect("tries both shells and preserves baseline PATH repair", () =>
-      Effect.gen(function* () {
-        const execFile = nativeProbe.execFile;
-        execFile.mockImplementationOnce(() => {
-          throw new Error("spawn EPERM");
-        });
-        execFile.mockImplementationOnce(() => {
-          throw new Error("spawn EINVAL");
-        });
-        try {
-          const patch = yield* resolveWindowsEnvironment({
-            PATH: "C:\\Windows",
-            APPDATA: "C:\\Roaming",
-          }).pipe(Effect.provideService(CommandAvailability, () => Effect.succeed(true)));
-          expect(patch).toEqual({ PATH: "C:\\Windows;C:\\Roaming\\npm" });
-          expect(execFile.mock.calls.slice(-2).map(([file]) => file)).toEqual([
-            "pwsh.exe",
-            "powershell.exe",
-          ]);
-        } finally {
-          execFile.mockClear();
-        }
-      }),
-    );
-  });
-
-  effectIt.effect("returns an empty environment after both shell candidates fail", () =>
-    Effect.gen(function* () {
-      const execFile = vi.fn(() => Effect.succeed(Option.none<string>()));
-      expect(yield* readEnvironmentFromWindowsShell(["PATH"], {}, execFile)).toEqual({});
-      expect(execFile).toHaveBeenCalledTimes(2);
-    }),
-  );
-
-  effectIt.effect("does not launch a shell when no variables are requested", () =>
-    Effect.gen(function* () {
-      const execFile = vi.fn(() => Effect.succeed(Option.none<string>()));
-      expect(yield* readEnvironmentFromWindowsShell([], {}, execFile)).toEqual({});
-      expect(execFile).not.toHaveBeenCalled();
-    }),
-  );
-
-  effectIt.effect(
-    "kills the native probe child on interruption without trying the next shell",
-    () =>
-      Effect.gen(function* () {
-        const started = Promise.withResolvers<void>();
-        const kill = vi.fn(() => true);
-        const child = { kill, unref: vi.fn() } as unknown as ReturnType<
-          typeof import("node:child_process").execFile
-        >;
-        const execFile = nativeProbe.execFile;
-        execFile.mockClear();
-        execFile.mockImplementationOnce(() => {
-          started.resolve();
-          return child;
-        });
-        try {
-          const fiber = yield* readEnvironmentFromWindowsShell(["PATH"]).pipe(Effect.forkChild);
-          yield* Effect.promise(() => started.promise);
-          yield* Fiber.interrupt(fiber);
-          expect(kill).toHaveBeenCalledTimes(1);
-          expect(execFile).toHaveBeenCalledTimes(1);
-          expect(execFile.mock.calls[0]?.[0]).toBe("pwsh.exe");
-        } finally {
-          execFile.mockClear();
-        }
-      }),
-  );
-
-  effectIt.effect("gives up on a shell that survives the kill and holds stdout open", () =>
-    Effect.gen(function* () {
-      const stdout = { destroy: vi.fn() };
-      const unref = vi.fn();
-      const child = { kill: vi.fn(() => true), stdout, unref } as unknown as ReturnType<
-        typeof import("node:child_process").execFile
-      >;
-      const execFile = nativeProbe.execFile;
-      execFile.mockClear();
-      execFile.mockImplementation(() => child);
-      try {
-        const fiber = yield* readEnvironmentFromWindowsShell(["PATH"]).pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("6 seconds");
-        expect(execFile.mock.calls.map(([file]) => file)).toEqual(["pwsh.exe", "powershell.exe"]);
-        yield* TestClock.adjust("6 seconds");
-        expect(yield* Fiber.join(fiber)).toEqual({});
-        expect(stdout.destroy).toHaveBeenCalledTimes(2);
-        expect(unref).toHaveBeenCalledTimes(2);
-      } finally {
-        execFile.mockReset();
-        execFile.mockImplementation(nativeProbe.original);
-      }
-    }),
-  );
-
   effectIt.effect("extracts environment variables from a PowerShell command", () =>
     Effect.gen(function* () {
       const execFile = vi.fn<
@@ -273,23 +137,23 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          `__ONICODE_ENV_PATH_START__\n${base64("C:\\Users\\Jürgen\\Grüße;C:\\Tools")}\n__ONICODE_ENV_PATH_END__\n`,
+          "__ONICODE_ENV_PATH_START__\nC:\\Users\\testuser\\AppData\\Roaming\\npm\n__ONICODE_ENV_PATH_END__\n",
       );
 
       expect(
         yield* readEnvironmentFromWindowsShell(["PATH"], {}, (...args) =>
           Effect.sync(() => Option.liftThrowable(execFile)(...args)),
-        ).pipe(Effect.provideService(HostProcess.Environment, { SystemRoot: "D:\\Win" })),
+        ),
       ).toEqual({
-        PATH: "C:\\Users\\Jürgen\\Grüße;C:\\Tools",
+        PATH: "C:\\Users\\testuser\\AppData\\Roaming\\npm",
       });
       expect(execFile).toHaveBeenCalledWith(
         "pwsh.exe",
         expect.arrayContaining(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]),
-        { cwd: "D:\\Win\\System32\\", encoding: "utf8", timeout: 5000 },
+        { encoding: "utf8", timeout: 5000 },
       );
       expect(execFile.mock.calls[0]?.[1].at(-1)).toContain(
-        "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$value))",
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
       );
     }),
   );
@@ -304,7 +168,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          `__ONICODE_ENV_FNM_DIR_START__\r\n${base64("C:\\Users\\testuser\\AppData\\Roaming\\fnm")}\r\n__ONICODE_ENV_FNM_DIR_END__\r\n`,
+          "__ONICODE_ENV_FNM_DIR_START__\r\nC:\\Users\\testuser\\AppData\\Roaming\\fnm\r\n__ONICODE_ENV_FNM_DIR_END__\r\n",
       );
 
       expect(
@@ -317,66 +181,19 @@ describe("readEnvironmentFromWindowsShell", () => {
     }),
   );
 
-  for (const shell of ["pwsh.exe", "powershell.exe"]) {
-    effectIt.live.runIf(
-      HostProcess.Platform.defaultValue() === "win32" &&
-        NodeChildProcess.spawnSync("where.exe", [shell], { stdio: "ignore" }).status === 0,
-    )(`reads a non-ASCII value from the real ${shell}`, () =>
+  effectIt.effect.runIf(HostProcess.Platform.defaultValue() === "win32")(
+    "reads a non-ASCII value from the real shell",
+    () =>
       Effect.gen(function* () {
         const name = "ONICODE_TEST_NON_ASCII_PATH";
         const value = "C:\\Users\\Jürgen\\Grüße";
         vi.stubEnv(name, value);
-        // A missing executable fails the other candidate, so only `shell` can answer.
-        nativeProbe.execFile.mockImplementation(((
-          file: string,
-          args: ReadonlyArray<string>,
-          options: NodeChildProcess.ExecFileOptionsWithStringEncoding,
-          callback: (
-            error: NodeChildProcess.ExecException | null,
-            stdout: string,
-            stderr: string,
-          ) => void,
-        ) =>
-          nativeProbe.original(
-            file === shell ? file : "onicode-missing-shell.exe",
-            args,
-            options,
-            callback,
-          )) as typeof NodeChildProcess.execFile);
         try {
           expect(yield* readEnvironmentFromWindowsShell([name])).toEqual({ [name]: value });
         } finally {
-          nativeProbe.execFile.mockImplementation(nativeProbe.original);
           vi.unstubAllEnvs();
         }
       }),
-    );
-  }
-
-  effectIt.effect("omits -NoProfile when loadProfile is enabled", () =>
-    Effect.gen(function* () {
-      const execFile = vi.fn<
-        (
-          file: string,
-          args: ReadonlyArray<string>,
-          options: { encoding: "utf8"; timeout: number },
-        ) => string
-      >(() => `__ONICODE_ENV_PATH_START__\n${base64("C:\\Tools")}\n__ONICODE_ENV_PATH_END__\n`);
-
-      expect(
-        yield* readEnvironmentFromWindowsShell(["PATH"], { loadProfile: true }, (...args) =>
-          Effect.sync(() => Option.liftThrowable(execFile)(...args)),
-        ).pipe(Effect.provideService(HostProcess.Environment, { SystemRoot: "D:\\Win" })),
-      ).toEqual({
-        PATH: "C:\\Tools",
-      });
-      expect(execFile).toHaveBeenCalledWith(
-        "pwsh.exe",
-        expect.arrayContaining(["-NoLogo", "-NonInteractive", "-Command"]),
-        { cwd: "D:\\Win\\System32\\", encoding: "utf8", timeout: 5000 },
-      );
-      expect(execFile.mock.calls[0]?.[1]).not.toContain("-NoProfile");
-    }),
   );
 
   effectIt.effect("falls back to Windows PowerShell when pwsh.exe is unavailable", () =>
@@ -391,30 +208,28 @@ describe("readEnvironmentFromWindowsShell", () => {
         if (file === "pwsh.exe") {
           throw new Error("spawn pwsh.exe ENOENT");
         }
-        return `__ONICODE_ENV_PATH_START__\n${base64("C:\\Tools")}\n__ONICODE_ENV_PATH_END__\n`;
+        return "__ONICODE_ENV_PATH_START__\nC:\\Tools\n__ONICODE_ENV_PATH_END__\n";
       });
 
       expect(
         yield* readEnvironmentFromWindowsShell(["PATH"], {}, (...args) =>
           Effect.sync(() => Option.liftThrowable(execFile)(...args)),
-        ).pipe(Effect.provideService(HostProcess.Environment, { SystemRoot: "D:\\Win" })),
+        ),
       ).toEqual({
         PATH: "C:\\Tools",
       });
       expect(execFile).toHaveBeenNthCalledWith(1, "pwsh.exe", expect.any(Array), {
-        cwd: "D:\\Win\\System32\\",
         encoding: "utf8",
         timeout: 5000,
       });
       expect(execFile).toHaveBeenNthCalledWith(2, "powershell.exe", expect.any(Array), {
-        cwd: "D:\\Win\\System32\\",
         encoding: "utf8",
         timeout: 5000,
       });
     }),
   );
 
-  const powerShellPath = `__ONICODE_ENV_PATH_START__\n${base64("C:\\PowerShell")}\n__ONICODE_ENV_PATH_END__\n`;
+  const powerShellPath = "__ONICODE_ENV_PATH_START__\nC:\\PowerShell\n__ONICODE_ENV_PATH_END__\n";
 
   effectIt.effect(
     "expands only expandable registry entries against the inherited Windows environment",
@@ -501,206 +316,6 @@ describe("mergePathValues", () => {
 });
 
 effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
-  // Windows rejects `"` in file names.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "finds executables in a POSIX PATH directory ending in whitespace and quotes",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* fs.makeTempDirectoryScoped({ directory: ".", prefix: "oni-path-" });
-        const directory = `${cwd}/bin \u00a0"`;
-        yield* fs.makeDirectory(directory);
-        const executable = `${directory}/audit-command`;
-        yield* fs.writeFileString(executable, "#!/bin/sh\n");
-        yield* fs.chmod(executable, 0o755);
-        const env = { PATH: directory };
-
-        expect(
-          yield* resolveCommandPath("audit-command", { env }).pipe(
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(CommandResolutionCache, new Map()),
-          ),
-        ).toBe(path.join(directory, "audit-command"));
-        const resolveExecutable = yield* SpawnExecutableResolution;
-        expect(
-          yield* Effect.promise(async () => resolveExecutable("audit-command", "linux", env)),
-        ).toBe(executable);
-      }),
-  );
-
-  // Windows treats `\` as a path separator and rejects it in file names.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "finds POSIX executables with a literal backslash in their name on PATH",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "oni-backslash-path-" });
-        const command = "lint\\fast";
-        const executable = path.join(directory, command);
-        yield* fs.writeFileString(executable, "#!/bin/sh\n");
-        yield* fs.chmod(executable, 0o755);
-        const env = { PATH: directory };
-
-        expect(
-          yield* resolveCommandPath(command, { env }).pipe(
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(CommandResolutionCache, new Map()),
-          ),
-        ).toBe(executable);
-        const resolveExecutable = yield* SpawnExecutableResolution;
-        expect(yield* Effect.promise(async () => resolveExecutable(command, "linux", env))).toBe(
-          executable,
-        );
-
-        // Forward slashes remain explicit paths on POSIX and skip PATH search.
-        const nestedCommand = "sub/lint\\fast";
-        yield* fs.makeDirectory(path.join(directory, "sub"));
-        const nestedExecutable = path.join(directory, nestedCommand);
-        yield* fs.writeFileString(nestedExecutable, "#!/bin/sh\n");
-        yield* fs.chmod(nestedExecutable, 0o755);
-        expect(
-          yield* resolveCommandPath(nestedCommand, { env }).pipe(
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(CommandResolutionCache, new Map()),
-          ),
-        ).toBeNull();
-        expect(
-          yield* Effect.promise(async () => resolveExecutable(nestedCommand, "linux", env)),
-        ).toBeUndefined();
-      }),
-  );
-
-  it.effect("treats backslash as an explicit path separator on Windows", () =>
-    Effect.gen(function* () {
-      const probed: Array<string> = [];
-      const result = yield* resolveCommandPath("sub\\tool", {
-        env: { PATH: "C:\\bin", PATHEXT: ".EXE" },
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
-        Effect.provide(
-          FileSystem.layerNoop({
-            stat: (filePath) =>
-              Effect.sync(() => {
-                probed.push(filePath);
-                return { type: "Directory", mtime: Option.none() } as FileSystem.File.Info;
-              }),
-          }),
-        ),
-      );
-
-      expect(result).toBeNull();
-      expect(probed).toEqual(["sub\\tool.EXE", "sub\\tool.exe", "sub"]);
-    }),
-  );
-
-  it.effect.each(["My Tool", "Claude (Work)"])(
-    "finds the listed spelling at an explicit path for %s in a case-sensitive directory",
-    (launcher) =>
-      Effect.gen(function* () {
-        const directory = "C:\\tools";
-        const entries: Record<string, "File" | "Directory"> = { [`${launcher}.Cmd`]: "File" };
-        const missing = FileSystem.makeNoop({});
-        const resolved = yield* resolveCommandPath(`${directory}\\${launcher}`, {
-          env: { PATHEXT: ".EXE;.CMD" },
-        }).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-          Effect.provideService(CommandResolutionCache, new Map()),
-          Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
-          Effect.provideService(
-            FileSystem.FileSystem,
-            FileSystem.makeNoop({
-              stat: (filePath) => {
-                const type =
-                  filePath === directory
-                    ? "Directory"
-                    : entries[filePath.slice(directory.length + 1)];
-                return type === undefined
-                  ? missing.stat(filePath)
-                  : Effect.succeed({
-                      type,
-                      // oxlint-disable-next-line effecttsgo/global-date -- deterministic epoch mtime fixture
-                      mtime: Option.some(new Date(0)),
-                    } as FileSystem.File.Info);
-              },
-              readDirectory: () => Effect.succeed(Object.keys(entries)),
-            }),
-          ),
-        );
-
-        expect(resolved).toBe(`${directory}\\${launcher}.Cmd`);
-      }),
-  );
-
-  const recordProbes = (env: NodeJS.ProcessEnv) =>
-    Effect.gen(function* () {
-      const probed: Array<string> = [];
-      const result = yield* resolveCommandPath("definitely-not-installed", { env }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
-        Effect.provide(
-          FileSystem.layerNoop({
-            stat: (filePath) =>
-              Effect.sync(() => {
-                probed.push(filePath);
-                // No mtime, so no listing: every candidate is probed directly.
-                return { type: "Directory", mtime: Option.none() } as FileSystem.File.Info;
-              }),
-          }),
-        ),
-      );
-
-      expect(result).toBeNull();
-      return probed;
-    });
-
-  it.effect("still visits a PATH entry that differs only in case", () =>
-    Effect.gen(function* () {
-      const probed = yield* recordProbes({
-        PATH: "C:\\bin;C:\\BIN",
-        PATHEXT: ".COM;.EXE",
-      });
-
-      // Windows PATH directories can be case-sensitive; preserve both spellings.
-      expect(probed.filter((file) => file.includes("definitely-not-installed"))).toHaveLength(8);
-    }),
-  );
-
-  it.effect.each(["audit-command", "audit-command.CMD"])(
-    "resolves lowercase executable files for %s in a case-sensitive Windows PATH directory",
-    (command) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "oni-case-sensitive-path-" });
-        const executable = path.join(cwd, "audit-command.cmd");
-        yield* fs.writeFileString(executable, "@echo off\n");
-
-        const decoy = path.join(cwd, "audit-command.exe");
-        yield* fs.writeFileString(decoy, "");
-        for (const key of ["PATHEXT", "PathExt", "pathext"]) {
-          const resolved = yield* resolveCommandPath(command, {
-            env: { PATH: cwd, [key]: ".CMD" },
-          }).pipe(
-            Effect.provideService(HostProcess.Platform, "win32"),
-            Effect.provideService(CommandResolutionCache, new Map()),
-            Effect.provideService(FileSystem.FileSystem, {
-              ...fs,
-              stat: (filePath) =>
-                fs.stat(
-                  [cwd, executable, decoy].includes(filePath)
-                    ? filePath
-                    : path.join(cwd, "missing"),
-                ),
-            }),
-          );
-          expect(resolved).toBe(executable);
-        }
-      }),
-  );
-
   it.effect("returns the listed casing of a Windows executable found by case folding", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -777,424 +392,6 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
     ),
   );
-
-  it.effect("does not keep the listing of a PATH directory that changed moments ago", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped();
-      yield* fs.utimes(directory, AGED_MTIME + 59, AGED_MTIME + 59);
-      yield* afterAgedMtime;
-      const env = { PATH: directory, PATHEXT: ".CMD" };
-      let listings = 0;
-      yield* Effect.gen(function* () {
-        expect(yield* isCommandAvailable("absent", { env })).toBe(false);
-        expect(yield* isCommandAvailable("also-absent", { env })).toBe(false);
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          readDirectory: (target, options) => {
-            listings += 1;
-            return fs.readDirectory(target, options);
-          },
-        }),
-      );
-      expect(listings).toBe(2);
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(CommandResolutionCache, new Map()),
-      Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
-    ),
-  );
-
-  it.effect("lists the drive root that a bare drive PATH entry probes", () =>
-    Effect.gen(function* () {
-      const noop = FileSystem.makeNoop({});
-      // Node reads a bare `C:` as that drive's working directory, which lacks the command.
-      const listings: Record<string, Array<string>> = { "C:": [], "C:\\": ["codex.cmd"] };
-      const resolved = yield* resolveCommandPath("codex", {
-        env: { PATH: "C:", PATHEXT: ".CMD" },
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...noop,
-          stat: (file) =>
-            file in listings
-              ? Effect.succeed({
-                  type: "Directory",
-                  mtime: Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(0))),
-                } as FileSystem.File.Info)
-              : file.toLowerCase() === "c:\\codex.cmd"
-                ? Effect.succeed({ type: "File" } as FileSystem.File.Info)
-                : noop.stat(file),
-          readDirectory: (directory) => Effect.succeed(listings[directory] ?? []),
-        }),
-      );
-      expect(resolved).toBe("C:\\codex.cmd");
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(CommandResolutionCache, new Map()),
-      Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
-      Effect.provide(NodePathLayer.layerWin32),
-    ),
-  );
-
-  // A POSIX directory joined with win32 separators names nothing, so this needs a Windows host.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
-    "relists a changed PATH directory in the spawn resolver",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped();
-        yield* fs.writeFileString(path.join(directory, "cursor.CMD"), "");
-        yield* fs.utimes(directory, 946_684_800, 946_684_800);
-        const env = { PATH: directory, PATHEXT: ".EXE;.CMD" };
-        const resolveExecutable = yield* SpawnExecutableResolution;
-        expect(yield* Effect.promise(async () => resolveExecutable("cursor", "win32", env))).toBe(
-          path.join(directory, "cursor.CMD"),
-        );
-        expect(
-          yield* Effect.promise(async () => resolveExecutable("late", "win32", env)),
-        ).toBeUndefined();
-        yield* fs.writeFileString(path.join(directory, "late.EXE"), "");
-        yield* fs.utimes(directory, 946_684_830, 946_684_830);
-        expect(yield* Effect.promise(async () => resolveExecutable("late", "win32", env))).toBe(
-          path.join(directory, "late.EXE"),
-        );
-      }),
-  );
-
-  // Candidates are checked against the process cwd, so the lookup runs in a child with a temp cwd.
-  const resolveInChild = `
-import { createRequire } from "node:module";
-const [shellPath, command, rawPaths, rawGitPaths, gitShim, xcodeGit] = process.argv.slice(1);
-const requireFromShell = createRequire(shellPath);
-const Effect = await import(requireFromShell.resolve("effect/Effect"));
-const { layer } = await import(requireFromShell.resolve("@effect/platform-node/NodeServices"));
-const HostProcess = await import(shellPath.replace(/shell\\.ts$/, "HostProcess.ts"));
-const Shell = await import(shellPath);
-const resolved = {};
-const resolvedGit = {};
-const defaultResolver = Shell.SpawnExecutableResolution.defaultValue();
-const resolveExecutable = async (...args) => {
-  const found = await defaultResolver(...args);
-  return found === gitShim ? "/usr/bin/git" : found;
-};
-const locateXcodeGit = () => xcodeGit;
-await Effect.runPromise(Effect.gen(function* () {
-  const caches = new Map();
-  for (const [label, { PATH, cwd, cacheGroup }] of Object.entries(JSON.parse(rawPaths))) {
-    process.chdir(cwd);
-    let cache = caches.get(cacheGroup);
-    if (!cache) caches.set(cacheGroup, cache = new Map());
-    resolved[label] = {
-      effect: yield* Shell.resolveCommandPath(command, { env: { PATH } }).pipe(
-        Effect.provideService(HostProcess.Platform, process.platform),
-        Effect.provideService(Shell.CommandResolutionCache, cache),
-      ),
-      spawn: (yield* Effect.promise(async () => Shell.SpawnExecutableResolution.defaultValue()(command, process.platform, { PATH }))) ?? null,
-    };
-  }
-  for (const [label, { PATH, cwd, cacheGroup }] of Object.entries(JSON.parse(rawGitPaths))) {
-    process.chdir(cwd);
-    let cache = caches.get(cacheGroup);
-    if (!cache) caches.set(cacheGroup, cache = new Map());
-    resolvedGit[label] = yield* Shell.resolveSpawnCommand("git", ["status"], { env: { PATH } }).pipe(
-      Effect.provideService(HostProcess.Platform, "darwin"),
-      Effect.provideService(Shell.SpawnExecutableResolution, resolveExecutable),
-      Effect.provideService(Shell.XcodeGitLocation, locateXcodeGit),
-      Effect.provideService(Shell.CommandResolutionCache, cache),
-    );
-  }
-}).pipe(Effect.provide(layer)));
-console.log(JSON.stringify({ resolved, resolvedGit }));
-`;
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "searches the current directory for empty POSIX PATH components across cached lookups",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        // Real paths: the child's process.cwd() reports them, and anchored matches start with it.
-        const cwd = yield* fs.realPath(
-          yield* fs.makeTempDirectoryScoped({ prefix: "oni-empty-path-cwd-" }),
-        );
-        const listed = yield* fs.makeTempDirectoryScoped({ prefix: "oni-empty-path-listed-" });
-        const empty = yield* fs.realPath(
-          yield* fs.makeTempDirectoryScoped({ prefix: "oni-empty-path-absent-" }),
-        );
-        const command = "oni-empty-path-cli";
-        const inCwd = path.join(cwd, command);
-        const inListed = path.join(listed, command);
-        const gitShim = path.join(listed, "git");
-        const xcodeGit = path.join(listed, "xcode-git");
-        yield* fs.writeFileString(inCwd, "#!/bin/sh\n", { mode: 0o755 });
-        yield* fs.writeFileString(inListed, "#!/bin/sh\n", { mode: 0o755 });
-        yield* fs.writeFileString(path.join(cwd, "git"), "#!/bin/sh\n", { mode: 0o755 });
-        yield* fs.writeFileString(gitShim, "#!/bin/sh\n", { mode: 0o755 });
-        yield* fs.writeFileString(xcodeGit, "#!/bin/sh\n", { mode: 0o755 });
-        yield* fs.utimes(cwd, 4_102_444_800, 4_102_444_800);
-        yield* fs.utimes(empty, 4_102_444_800, 4_102_444_800);
-        const missing = path.join(cwd, "missing");
-
-        const searches = {
-          dot: { PATH: ".", expected: inCwd },
-          leading: { PATH: `:${missing}`, expected: inCwd },
-          trailing: { PATH: `${missing}:`, expected: inCwd },
-          interior: { PATH: `${missing}::${missing}-2`, expected: inCwd },
-          leadingBeforeListed: { PATH: `:${listed}`, expected: inCwd },
-          listedBeforeTrailing: { PATH: `${listed}:`, expected: inListed },
-          dotBeforeEmpty: { PATH: `.:${missing}:`, expected: inCwd },
-          emptyBeforeDot: { PATH: `:.:${missing}`, expected: inCwd },
-          entirelyEmpty: { PATH: "", expected: null },
-          whitespaceOnly: { PATH: `${missing}: `, expected: null },
-        };
-
-        const cachedSearches = {
-          cachedMiss: { PATH: `:${missing}`, cwd: empty, cacheGroup: "miss", expected: null },
-          afterMiss: { PATH: `:${missing}`, cwd, cacheGroup: "miss", expected: inCwd },
-          cachedHit: { PATH: `:${missing}`, cwd, cacheGroup: "hit", expected: inCwd },
-          afterHit: { PATH: `:${missing}`, cwd: empty, cacheGroup: "hit", expected: null },
-          cachedListed: {
-            PATH: `:${listed}`,
-            cwd: empty,
-            cacheGroup: "listed",
-            expected: inListed,
-          },
-          beforeListed: { PATH: `:${listed}`, cwd, cacheGroup: "listed", expected: inCwd },
-          cachedLocal: { PATH: `:${listed}`, cwd, cacheGroup: "local", expected: inCwd },
-          afterLocal: { PATH: `:${listed}`, cwd: empty, cacheGroup: "local", expected: inListed },
-        };
-        const entries = [
-          ...Object.entries(cachedSearches),
-          ...Object.entries(searches).map(
-            ([label, row]) => [label, { ...row, cwd, cacheGroup: label }] as const,
-          ),
-        ];
-        const gitEntries = ["", "."].flatMap((entry) => {
-          const PATH = `${entry}:${listed}`;
-          // An empty entry launches the local git it found; "." keeps its relative spelling.
-          const localGit = entry === "" ? path.join(cwd, "git") : "git";
-          return [
-            { PATH, cwd: empty, cacheGroup: `xcode-first-${entry}`, expected: xcodeGit },
-            { PATH, cwd, cacheGroup: `xcode-first-${entry}`, expected: localGit },
-            { PATH, cwd, cacheGroup: `local-first-${entry}`, expected: localGit },
-            { PATH, cwd: empty, cacheGroup: `local-first-${entry}`, expected: xcodeGit },
-          ];
-        });
-        // A match from an absolute entry stays bare `git`, even when PATH also has a relative entry.
-        gitEntries.push({ PATH: `.:${cwd}`, cwd: empty, cacheGroup: "absolute", expected: "git" });
-        const stdout = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            resolveInChild,
-            path.join(import.meta.dirname, "shell.ts"),
-            command,
-            JSON.stringify(
-              Object.fromEntries(
-                entries.map(([label, row]) => [
-                  label,
-                  {
-                    PATH: row.PATH,
-                    cwd: row.cwd,
-                    cacheGroup: row.cacheGroup,
-                  },
-                ]),
-              ),
-            ),
-            JSON.stringify(gitEntries),
-            gitShim,
-            xcodeGit,
-          ],
-          { cwd, encoding: "utf8", env: {} },
-        );
-        const {
-          resolved,
-          resolvedGit,
-        }: {
-          resolved: Record<string, { effect: string | null; spawn: string | null }>;
-          resolvedGit: Record<string, { command: string; args: string[]; shell: boolean }>;
-        } = JSON.parse(stdout);
-
-        // A relative result is relative to the child's cwd.
-        const anchored = (found: string | null, directory: string) =>
-          found === null ? null : path.resolve(directory, found);
-        const directories = Object.fromEntries(entries.map(([label, row]) => [label, row.cwd]));
-        expect(
-          Object.fromEntries(
-            Object.entries(resolved).map(([label, found]) => {
-              const directory = directories[label];
-              if (directory === undefined) throw new Error(`Unexpected resolver case: ${label}`);
-              return [
-                label,
-                {
-                  effect: anchored(found.effect, directory),
-                  spawn: anchored(found.spawn, directory),
-                },
-              ];
-            }),
-          ),
-        ).toEqual(
-          Object.fromEntries(
-            entries.map(([label, row]) => [label, { effect: row.expected, spawn: row.expected }]),
-          ),
-        );
-        // A match through an empty component comes back absolute, so callers can launch it from
-        // another cwd or through a wrapper; a literal "." keeps main's relative spelling.
-        for (const label of [
-          "leading",
-          "trailing",
-          "interior",
-          "leadingBeforeListed",
-          "afterMiss",
-          "cachedHit",
-          "beforeListed",
-          "cachedLocal",
-          "emptyBeforeDot",
-        ]) {
-          expect(resolved[label], label).toEqual({ effect: inCwd, spawn: inCwd });
-        }
-        for (const label of ["dot", "dotBeforeEmpty"]) {
-          expect(resolved[label], label).toEqual({ effect: command, spawn: command });
-        }
-        expect(resolvedGit).toEqual(
-          Object.fromEntries(
-            gitEntries.map((row, index) => [
-              String(index),
-              { command: row.expected, args: ["status"], shell: false },
-            ]),
-          ),
-        );
-      }),
-  );
-
-  // Deleting the working directory makes process.cwd() throw, so this also runs in a child.
-  const resolveWithoutCwd = `
-import { createRequire } from "node:module";
-import * as NodeFS from "node:fs";
-const [shellPath, command, PATH, removed, gitShim, xcodeGit] = process.argv.slice(1);
-const requireFromShell = createRequire(shellPath);
-const Effect = await import(requireFromShell.resolve("effect/Effect"));
-const { layer } = await import(requireFromShell.resolve("@effect/platform-node/NodeServices"));
-const HostProcess = await import(shellPath.replace(/shell\\.ts$/, "HostProcess.ts"));
-const Shell = await import(shellPath);
-const defaultResolver = Shell.SpawnExecutableResolution.defaultValue();
-const resolveExecutable = async (...args) => {
-  const found = await defaultResolver(...args);
-  return found === gitShim ? "/usr/bin/git" : found;
-};
-process.chdir(removed);
-NodeFS.rmdirSync(removed);
-const cache = new Map();
-const result = await Effect.runPromise(Effect.gen(function* () {
-  const effect = yield* Shell.resolveCommandPath(command, { env: { PATH } }).pipe(
-    Effect.provideService(HostProcess.Platform, process.platform),
-  );
-  const git = yield* Shell.resolveSpawnCommand("git", ["status"], { env: { PATH } }).pipe(
-    Effect.provideService(HostProcess.Platform, "darwin"),
-    Effect.provideService(Shell.SpawnExecutableResolution, resolveExecutable),
-    Effect.provideService(Shell.XcodeGitLocation, () => xcodeGit),
-  );
-  return { effect, git: git.command };
-}).pipe(
-  Effect.provideService(Shell.CommandResolutionCache, cache),
-  Effect.provide(layer),
-));
-console.log(JSON.stringify({ ...result, cached: cache.size }));
-`;
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "searches absolute PATH entries and caches nothing when the working directory is gone",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const listed = yield* fs.makeTempDirectoryScoped({ prefix: "oni-gone-cwd-listed-" });
-        const parent = yield* fs.makeTempDirectoryScoped({ prefix: "oni-gone-cwd-parent-" });
-        const removed = path.join(parent, "removed");
-        yield* fs.makeDirectory(removed);
-        const command = "oni-gone-cwd-cli";
-        const inListed = path.join(listed, command);
-        const gitShim = path.join(listed, "git");
-        const xcodeGit = path.join(listed, "xcode-git");
-        yield* fs.writeFileString(inListed, "#!/bin/sh\n", { mode: 0o755 });
-        yield* fs.writeFileString(gitShim, "#!/bin/sh\n", { mode: 0o755 });
-        yield* fs.writeFileString(xcodeGit, "#!/bin/sh\n", { mode: 0o755 });
-
-        const stdout = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            resolveWithoutCwd,
-            path.join(import.meta.dirname, "shell.ts"),
-            command,
-            `:${listed}`,
-            removed,
-            gitShim,
-            xcodeGit,
-          ],
-          { cwd: parent, encoding: "utf8", env: {} },
-        );
-
-        expect(JSON.parse(stdout)).toEqual({ effect: inListed, git: xcodeGit, cached: 0 });
-      }),
-  );
-
-  // Node caches process.cwd(), so after a rename it names a path that no longer exists.
-  const resolveAfterRename = `
-import { createRequire } from "node:module";
-import * as NodeFS from "node:fs";
-const [shellPath, command, cwd, renamed] = process.argv.slice(1);
-const requireFromShell = createRequire(shellPath);
-const Effect = await import(requireFromShell.resolve("effect/Effect"));
-const { layer } = await import(requireFromShell.resolve("@effect/platform-node/NodeServices"));
-const HostProcess = await import(shellPath.replace(/shell\\.ts$/, "HostProcess.ts"));
-const Shell = await import(shellPath);
-process.chdir(cwd);
-process.cwd();
-NodeFS.renameSync(cwd, renamed);
-const resolved = await Effect.runPromise(
-  Shell.resolveCommandPath(command, { env: { PATH: "bin" } }).pipe(
-    Effect.provideService(HostProcess.Platform, process.platform),
-    Effect.provideService(Shell.CommandResolutionCache, new Map()),
-    Effect.provide(layer),
-  ),
-);
-console.log(JSON.stringify(resolved));
-`;
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "resolves a relative PATH entry after the working directory is renamed",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const parent = yield* fs.makeTempDirectoryScoped({ prefix: "oni-renamed-cwd-" });
-        const cwd = path.join(parent, "before");
-        const command = "oni-renamed-cwd-cli";
-        yield* fs.makeDirectory(path.join(cwd, "bin"), { recursive: true });
-        yield* fs.writeFileString(path.join(cwd, "bin", command), "#!/bin/sh\n", { mode: 0o755 });
-
-        const stdout = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            resolveAfterRename,
-            path.join(import.meta.dirname, "shell.ts"),
-            command,
-            cwd,
-            path.join(parent, "after"),
-          ],
-          { cwd: parent, encoding: "utf8", env: {} },
-        );
-
-        expect(JSON.parse(stdout)).toBe(path.join("bin", command));
-      }),
-  );
 });
 
 describe("runsGitWithoutConsole", () => {
@@ -1202,35 +399,15 @@ describe("runsGitWithoutConsole", () => {
 
   it.each([
     [["rev-parse", "--git-path", "index"], true],
-    [["rev-parse", "--git-common-dir", "--show-toplevel"], true],
-    [
-      [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-path",
-        "index",
-        "--git-common-dir",
-        "--show-toplevel",
-      ],
-      true,
-    ],
     [["--git-dir", "C:\\repo\\.git", "symbolic-ref", "refs/remotes/origin/HEAD"], true],
-    [["remote", "get-url", "--", "origin"], true],
-    [["config", "--get", "branch.main.pushRemote"], true],
-    [["symbolic-ref", "--quiet", "HEAD"], true],
-    [["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], true],
     [["rev-parse", "HEAD"], false],
-    [["symbolic-ref", "HEAD", "refs/heads/x"], false],
-    [["symbolic-ref", "-qd", "refs/remotes/origin/HEAD"], false],
     [["config", "--get", "--edit"], false],
-    [["-c", "core.pager=x", "config", "--get", "user.name"], false],
   ])("Git for Windows %j without a console: %s", (args, expected) => {
     expect(runsGitWithoutConsole("win32", git, args)).toBe(expected);
   });
 
   it.each([
     ["win32", "C:\\Program Files\\Git\\cmd\\git.exe"],
-    ["win32", "C:\\Users\\x\\scoop\\shims\\git.exe"],
     ["linux", git],
   ] as const)("keeps the console on %s for %s", (platform, executable) => {
     expect(runsGitWithoutConsole(platform, executable, ["rev-parse", "--show-toplevel"])).toBe(
@@ -1279,7 +456,6 @@ describe("gitForWindowsBash", () => {
 
   it.each([
     "C:\\Program Files\\Git\\cmd\\git.exe",
-    "C:\\Program Files\\Git\\bin\\git.exe",
     "C:\\Program Files\\Git\\mingw64\\bin\\git.exe",
   ])("finds Git Bash from %s", (git) => {
     expect(gitForWindowsBash(git, isBash)).toBe(bash);
@@ -1334,62 +510,6 @@ describe("npmShimExecutable", () => {
 });
 
 effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
-  it.effect("yields while discovering a Windows executable", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "oni-spawn-" });
-        const executable = path.join(directory, "tool.EXE");
-        yield* fs.writeFileString(executable, "");
-        let settled = false;
-        const pending = Promise.resolve(
-          SpawnExecutableResolution.defaultValue()(executable, "win32", { PATHEXT: ".EXE;.CMD" }),
-        ).then((value) => {
-          settled = true;
-          return value;
-        });
-        try {
-          yield* Effect.promise(() => Promise.resolve());
-          expect(settled).toBe(false);
-        } finally {
-          expect(yield* Effect.promise(() => pending)).toBe(executable);
-        }
-      }),
-    ),
-  );
-
-  it.effect("shares one listing of each PATH directory between concurrent cold lookups", () =>
-    Effect.gen(function* () {
-      const directories = ["C:\\shared-cold-a", "C:\\shared-cold-b"];
-      // Changed "just now", so no listing is kept past this test and a rerun reads cold again.
-      const directoryStat = {
-        isDirectory: () => true,
-        isFile: () => false,
-        mtimeMs: Number.MAX_SAFE_INTEGER,
-      };
-      using _stat = vi.spyOn(NodeFS.promises, "stat").mockImplementation(async (candidate) => {
-        if (directories.includes(String(candidate))) return directoryStat as NodeFS.Stats;
-        throw Object.assign(new Error("not found"), { code: "ENOENT" });
-      });
-      const listed: Array<string> = [];
-      using _readdir = vi.spyOn(NodeFS.promises, "readdir").mockImplementation((async (
-        directory: NodeFS.PathLike,
-      ) => {
-        listed.push(String(directory));
-        return [];
-      }) as unknown as typeof NodeFS.promises.readdir);
-      const env = { PATH: directories.join(";"), PATHEXT: ".EXE;.CMD" };
-      const resolve = SpawnExecutableResolution.defaultValue();
-      expect(
-        yield* Effect.promise(() =>
-          Promise.all([resolve("git", "win32", env), resolve("claude", "win32", env)]),
-        ),
-      ).toEqual([undefined, undefined]);
-      expect(listed.toSorted()).toEqual(directories);
-    }),
-  );
-
   it.effect("preserves PATH and PATHEXT order and discovers executables after a miss", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1447,37 +567,6 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         shell: false,
       });
     }),
-  );
-
-  it.effect.runIf(HostProcess.Platform.defaultValue() === "win32")(
-    "runs the executable behind an npm shim directly when asked",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const prefix = yield* fs.makeTempDirectoryScoped({ prefix: "oni-npm-shim-" });
-        const shim = path.join(prefix, "opencode.cmd");
-        const executable = path.join(prefix, "node_modules", "opencode-ai", "bin", "opencode.exe");
-        yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
-        yield* fs.writeFileString(executable, "");
-        yield* fs.writeFileString(shim, NPM_OPENCODE_SHIM);
-        const resolve = (bypassNpmShim: boolean) =>
-          resolveSpawnCommand("opencode", ["serve", "--port=4096"], {
-            env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
-            bypassNpmShim,
-          }).pipe(
-            Effect.provideService(HostProcess.Platform, "win32"),
-            Effect.provideService(CommandResolutionCache, new Map()),
-            Effect.provideService(SpawnExecutableResolution, () => shim),
-          );
-
-        expect(yield* resolve(true)).toEqual({
-          command: executable,
-          args: ["serve", "--port=4096"],
-          shell: false,
-        });
-        expect((yield* resolve(false)).shell).toBe(true);
-      }),
   );
 
   it.effect("runs Windows script entries through node", () =>
@@ -1613,31 +702,6 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         expect(yield* linux.resolve).toBe("git");
       }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
     );
-
-    it.effect("keeps git when xcrun fails or names a missing file", () =>
-      Effect.gen(function* () {
-        const failed = setup({ gitOnPath: "/usr/bin/git", xcrunGit: undefined });
-        expect(yield* failed.resolve).toBe("git");
-
-        const missing = setup({ gitOnPath: "/usr/bin/git", xcrunGit: XCODE_GIT });
-        missing.files.delete(XCODE_GIT);
-        expect(yield* missing.resolve).toBe("git");
-      }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
-    );
-
-    it.effect("looks again when the resolved git disappears", () =>
-      Effect.gen(function* () {
-        const betaGit = "/Applications/Xcode-beta.app/Contents/Developer/usr/bin/git";
-        const { files, host, resolve } = setup({ gitOnPath: "/usr/bin/git", xcrunGit: XCODE_GIT });
-        expect(yield* resolve).toBe(XCODE_GIT);
-
-        files.delete(XCODE_GIT);
-        files.add(betaGit);
-        host.xcrunGit = betaGit;
-        expect(yield* resolve).toBe(betaGit);
-        expect(host.xcrunCalls).toBe(2);
-      }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
-    );
   });
 
   it.effect("does not fall back to a shell for unresolved Windows commands", () =>
@@ -1702,29 +766,6 @@ effectIt.layer(NodeServices.layer)("resolveWindowsEnvironment", (it) => {
     }),
   );
 
-  it.effect(
-    "probes node with one PATH key when inherited environment records have mixed casing",
-    () =>
-      Effect.gen(function* () {
-        const probedEnvironments: Array<NodeJS.ProcessEnv | undefined> = [];
-
-        yield* withWindowsEnvironmentMocks(
-          resolveWindowsEnvironment({ Path: "C:\\Stale", PATH: "C:\\Windows\\System32" }),
-          () => ({ PATH: "C:\\Shell\\Bin" }),
-          (_command, options) =>
-            Effect.sync(() => {
-              probedEnvironments.push(options?.env);
-              return true;
-            }),
-        );
-
-        const pathEntries = Object.entries(probedEnvironments[0] ?? {}).filter(
-          ([key]) => key.toUpperCase() === "PATH",
-        );
-        expect(pathEntries).toEqual([["PATH", "C:\\Shell\\Bin;C:\\Windows\\System32"]]);
-      }),
-  );
-
   it.effect("loads the PowerShell profile when baseline env cannot resolve node", () =>
     Effect.gen(function* () {
       const readEnvironment = vi.fn(
@@ -1777,42 +818,10 @@ effectIt.layer(NodeServices.layer)("resolveWindowsEnvironment", (it) => {
       expect(commandAvailable).toHaveBeenCalledTimes(1);
     }),
   );
-
-  it.effect("keeps the baseline env when profiled probe still does not resolve node", () =>
-    Effect.gen(function* () {
-      const readEnvironment = vi.fn(
-        (_names: ReadonlyArray<string>, options?: { loadProfile?: boolean }) =>
-          options?.loadProfile ? { FNM_DIR: "C:\\Users\\testuser\\AppData\\Roaming\\fnm" } : {},
-      );
-      const commandAvailable = vi.fn(() => Effect.succeed(false));
-
-      expect(
-        yield* withWindowsEnvironmentMocks(
-          resolveWindowsEnvironment({
-            PATH: "C:\\Windows\\System32",
-            APPDATA: "C:\\Users\\testuser\\AppData\\Roaming",
-            USERPROFILE: "C:\\Users\\testuser",
-          }),
-          readEnvironment,
-          commandAvailable,
-        ),
-      ).toEqual({
-        PATH: [
-          "C:\\Windows\\System32",
-          "C:\\Users\\testuser\\AppData\\Roaming\\npm",
-          "C:\\Users\\testuser\\.local\\bin",
-          "C:\\Users\\testuser\\.bun\\bin",
-          "C:\\Users\\testuser\\scoop\\shims",
-        ].join(";"),
-        FNM_DIR: "C:\\Users\\testuser\\AppData\\Roaming\\fnm",
-      });
-      expect(commandAvailable).toHaveBeenCalledTimes(1);
-    }),
-  );
 });
 
 describe("desktop shell environment updates", () => {
-  it.each(["win32", "linux", "darwin"] as const)(
+  it.each(["win32", "linux"] as const)(
     "applies shell updates with %s PATH semantics",
     (platform) => {
       const message = decodeDesktopHostMessage({
@@ -1876,13 +885,8 @@ describe("pathSetupCommand", () => {
       "linux",
       `printf '\\n%s\\n' 'export PATH="$PATH:/opt/onicode/bin"' >> ~/.zshrc`,
     ],
-    ["/Users/theo/.local/bin", "/bin/tcsh", "darwin", undefined],
-    ["/Users/theo/.local/bin", "/bin/bash", "darwin", undefined],
     ["C:\\Users\\theo\\.local\\bin", "pwsh", "win32", undefined],
     ["/Users/theo/it's here", "/bin/zsh", "darwin", undefined],
-    ["/opt/a$PWD/bin", "/bin/zsh", "linux", undefined],
-    // Relative: PATH would follow the working directory into any checkout's `bin`.
-    ["bin", "/bin/zsh", "linux", undefined],
   ] as const)("%s with %s on %s", (directory, shell, platform, expected) => {
     expect(pathSetupCommand({ directory, home: "/Users/theo", shell, platform })).toBe(expected);
   });

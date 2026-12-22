@@ -44,8 +44,6 @@ describe("reloadOnceForChunkLoadError", () => {
 describe("isChunkLoadError", () => {
   it.each([
     ["Failed to fetch dynamically imported module: onicode://app/assets/a.js", true],
-    ["error loading dynamically imported module: http://127.0.0.1:5733/assets/a.js", true],
-    ["Importing a module script failed.", true],
     ["Cannot read properties of undefined", false],
   ])("%s", (message, expected) => {
     expect(isChunkLoadError(new TypeError(message))).toBe(expected);

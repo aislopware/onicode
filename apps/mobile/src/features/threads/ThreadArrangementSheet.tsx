@@ -1,5 +1,3 @@
-import { threadTitleText } from "@onicode/client-runtime/operations";
-import type { EnvironmentId } from "@onicode/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -26,7 +24,7 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   steadyNavigationThreadShellsAtom,
-  steadyShellsHoldingEnvironmentIdsAtom,
+  steadyShellsHoldingAtom,
   useLiveThreadRows,
 } from "../../state/threads";
 import { sortSettledThreads } from "@onicode/client-runtime/state/thread-sort";
@@ -202,7 +200,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const dropBusy = useAtomValue(threadDropBusyAtom);
   // Moves plan from the server's rows, so the sheet lists them as they come.
   useLiveThreadRows();
-  const holdingEnvironmentIds = useAtomValue(steadyShellsHoldingEnvironmentIdsAtom);
+  const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread } = useThreadListActions();
   const { workingShelfEnabled, boringSidebarEnabled } = useThreadListShelfPreferences();
   const now = useThreadListNow(threads);
@@ -244,24 +242,20 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const settledCount = sections.settled.length + olderSettledShelf.unloadedCount(threads);
   const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
   const planners = useMemo(() => {
-    const planner = (section: "pinned" | "active") => {
-      const reorderable =
-        section === "pinned"
-          ? listEnvironments.pinReorderEnvironmentIds
-          : activeAutoSorted
-            ? new Set<EnvironmentId>()
-            : listEnvironments.activeReorderEnvironmentIds;
-      return createThreadMovePlanner({
+    const planner = (section: "pinned" | "active") =>
+      createThreadMovePlanner({
         ordered: sections[section],
         allThreads: threads,
         section,
-        reorderableEnvironmentIds: new Set(
-          [...reorderable].filter((id) => !holdingEnvironmentIds.has(id)),
-        ),
+        reorderableEnvironmentIds:
+          section === "pinned"
+            ? listEnvironments.pinReorderEnvironmentIds
+            : activeAutoSorted
+              ? new Set()
+              : listEnvironments.activeReorderEnvironmentIds,
       });
-    };
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds]);
+  }, [sections, threads, listEnvironments, activeAutoSorted]);
   const rows = useMemo(() => {
     const result: Row[] = [];
     let offset = 0;
@@ -421,7 +415,6 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       visible
       animationType="slide"
       presentationStyle="fullScreen"
-      supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}
       onRequestClose={props.onClose}
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
@@ -520,14 +513,14 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                         {thread ? (
                           <>
                             <Text numberOfLines={2} className="flex-1 text-base">
-                              {threadTitleText(thread.title, m)}
+                              {thread.title}
                             </Text>
                             <DragHandle
-                              title={threadTitleText(thread.title, m)}
+                              title={thread.title}
                               disabled={
                                 dropBusy ||
                                 pendingOrder !== null ||
-                                holdingEnvironmentIds.has(thread.environmentId) ||
+                                holdingRows ||
                                 (!listEnvironments.pinReorderEnvironmentIds.has(
                                   thread.environmentId,
                                 ) &&
@@ -636,7 +629,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                       numberOfLines={visiblePreview.destination?.section ? 1 : 2}
                       className="text-base font-oni-medium"
                     >
-                      {threadTitleText(visiblePreview.thread.title, m)}
+                      {visiblePreview.thread.title}
                     </Text>
                     {visiblePreview.destination?.section ? (
                       <Text className="text-xs text-foreground-muted">

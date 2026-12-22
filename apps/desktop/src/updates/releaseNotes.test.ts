@@ -20,13 +20,15 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         "- @human made their first contribution in #8435",
         "**Full Changelog**: https://github.com/aislopware/onicode/compare/old...new",
       ].join("\n"),
-      "0.0.36",
+      "0.0.36-nightly.20260828.1213",
+      "nightly",
     );
 
     expect(result).toEqual({
       releaseNotes: [
         {
-          version: "0.0.36",
+          version: "0.0.36-nightly.20260828.1213",
+          releasedAt: "2026-08-28",
           items: [
             "fix(opencode): handle child approvals, stops, and model catalogs by @human in #8480",
             "fix(web): keep long task drawers usable on small screens by @human in #8313",
@@ -50,6 +52,7 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         "<h2>New Contributors</h2><ul><li>@human made their first contribution</li></ul>" +
         "<h2>Full Changelog</h2>",
       "1.2.3",
+      "latest",
     );
 
     expect(result).toEqual({
@@ -73,6 +76,7 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         "</details>",
       ].join("\n"),
       "1.2.4",
+      "latest",
       "2026-10-29T10:00:00.000Z",
     );
 
@@ -85,22 +89,6 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         items: fixes.map((_, index) => `Fix ${index + 1}`),
         totalItems: 10,
       },
-    ]);
-  });
-
-  it("dates only the offered release, from the feed", () => {
-    const result = normalizeDesktopUpdateReleaseNotes(
-      [
-        { version: "0.0.42", note: "- Change 2" },
-        { version: "0.0.41", note: "- Change 1" },
-      ],
-      "0.0.42",
-      "2026-09-14T18:30:00.000Z",
-    );
-
-    expect(result.releaseNotes.map(({ releasedAt }) => releasedAt)).toEqual([
-      "2026-09-14T18:30:00.000Z",
-      undefined,
     ]);
   });
 });

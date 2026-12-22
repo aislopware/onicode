@@ -10,17 +10,16 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import type { IssueCommentAudience } from "@onicode/contracts";
+import { type IssueCommentAudience, IssueTrackerKind } from "@onicode/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
 } from "@onicode/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@onicode/source-control-core/server/IssueTrackerHost";
 
-import { JIRA_KIND } from "../shared/issueUrl.ts";
 import type { AdfNode } from "./adf.ts";
 
-export const KIND = JIRA_KIND;
+export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
@@ -501,7 +500,7 @@ export const make = Effect.gen(function* () {
         return yield* fail(
           "addComment",
           "failed",
-          `${key} is not in a Service Management project, so it has no internal notes: everyone who can see the issue sees its comments. Leave the audience out to post one.`,
+          `${key} is not in a Service Management project, so it has no internal notes.`,
         );
       }
       // A service desk comment is a reply the customer sees unless marked internal.

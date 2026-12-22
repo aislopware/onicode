@@ -17,9 +17,8 @@ import {
   isVersionExecutable,
   readPosixLauncherTarget,
   recordPinnedRuntimeLauncher,
-  resolveExistingRealPath,
   writePosixLauncher,
-} from "../service/pinnedRuntime.ts";
+} from "../cloud/pinnedRuntime.ts";
 import {
   detectCliRunner,
   hostShellWord,
@@ -59,9 +58,11 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
-    const script = windows ? "scripts/install.ps1" : "scripts/install.sh";
+    const script = windows
+      ? "irm https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.ps1 | iex"
+      : "curl -fsSL https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.sh | sh";
     return yield* new CliInstallError({
-      reason: `Only the standalone onicode can install itself. Run ${script} from the Onicode repository, or use Settings in the desktop app.`,
+      reason: `Only the standalone onicode can install itself. Use \`${script}\`, or Settings in the desktop app.`,
     });
   }
   const { executable, versionsDir, runtimeDir } = runtime.value;
@@ -80,45 +81,42 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
   // Resolve fully so a link through a symlinked Onicode home still counts as ours; a dangling one
-  // (a pruned version or removed desktop launcher) resolves through its deepest existing ancestor.
-  const normalize = (value: string) =>
-    windows ? path.resolve(value).toLowerCase() : path.resolve(value);
-  const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
-  const desktopLauncherDir = path.join(path.dirname(runtimeDir), "bin");
-  const desktopLauncher = path.join(desktopLauncherDir, name);
-  // Resolve only the launcher's parent directory so a symlink at `desktopLauncher` itself cannot
-  // follow to a foreign binary and validate its own ownership when binDir === desktopLauncherDir.
-  const realDesktopLauncher = path.join(yield* resolveExistingRealPath(desktopLauncherDir), name);
-  const linkIsSymlink = Option.isSome(yield* fs.readLink(link).pipe(Effect.option));
+  // (a pruned version) falls back to its own text.
+  const realVersionsDir = yield* fs
+    .realPath(versionsDir)
+    .pipe(Effect.orElseSucceed(() => versionsDir));
   const current = windows
-    ? linkIsSymlink
-      ? Option.none()
-      : yield* fs.readFileString(link).pipe(
-          Effect.map(generatedWindowsShimTarget),
-          Effect.flatMap((target) =>
-            target === undefined ? Effect.undefined : resolveExistingRealPath(target),
-          ),
-          Effect.option,
-        )
+    ? yield* fs.readFileString(link).pipe(
+        Effect.map(generatedWindowsShimTarget),
+        Effect.flatMap((target) =>
+          target === undefined
+            ? Effect.undefined
+            : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
+        ),
+        Effect.option,
+      )
     : yield* fs.readLink(link).pipe(
         Effect.flatMap((target) =>
-          fs
-            .realPath(link)
-            .pipe(Effect.catch(() => resolveExistingRealPath(path.resolve(binDir, target)))),
+          fs.realPath(link).pipe(Effect.orElseSucceed(() => path.resolve(binDir, target))),
         ),
-        // Not a link: the script this command and the install scripts write, resolved the same way.
+        // Not a link: the script this command and the install scripts write.
         Effect.catch(() =>
           readPosixLauncherTarget(link).pipe(
             Effect.flatMap((target) =>
-              target === undefined ? Effect.undefined : resolveExistingRealPath(target),
+              target === undefined
+                ? Effect.undefined
+                : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
             ),
           ),
         ),
         Effect.option,
         Effect.map(Option.filter((target) => target !== undefined)),
       );
-  // A symlink is occupied too: on Windows writing the shim would follow it.
-  const occupied = Option.isSome(current) || (yield* fs.exists(link)) || linkIsSymlink;
+  // A dangling symlink is occupied too: writing the shim would follow it.
+  const occupied =
+    Option.isSome(current) ||
+    (yield* fs.exists(link)) ||
+    Option.isSome(yield* fs.readLink(link).pipe(Effect.option));
   if (
     occupied &&
     !(
@@ -127,8 +125,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
       (isVersionExecutable(path, versionsDir, current.value) ||
         isVersionExecutable(path, realVersionsDir, current.value) ||
         // This home's desktop launcher, which install.sh also replaces.
-        normalize(current.value) === normalize(desktopLauncher) ||
-        normalize(current.value) === normalize(realDesktopLauncher))
+        current.value === path.join(path.dirname(runtimeDir), "bin", name))
     )
   ) {
     return yield* new CliInstallError({
@@ -167,6 +164,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   );
 
   // resolve() drops trailing separators, so `~/.local/bin/` on PATH still matches.
+  const normalize = (value: string) =>
+    windows ? path.resolve(value).toLowerCase() : path.resolve(value);
   const same = (entry: string) => entry !== "" && normalize(entry) === normalize(binDir);
   const rawPath = environment.PATH ?? environment.Path ?? "";
   const entries = rawPath === "" ? [] : rawPath.split(windows ? ";" : ":");
@@ -176,7 +175,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const firstOther = Effect.gen(function* () {
     for (const entry of entries) {
       const absolute = path.isAbsolute(entry);
-      if (absolute && same(entry)) return null;
+      if ((windows || absolute) && same(entry)) return null;
       const dir = absolute ? entry : windows || !cwd ? undefined : path.resolve(cwd, entry);
       if (dir === undefined || detectCliRunner(`${dir}/`) !== null) continue;
       for (const name of windows ? ["onicode.cmd", "onicode.exe"] : ["onicode"]) {
@@ -252,7 +251,7 @@ export const installCommand = Command.make("install").pipe(
   Command.withHandler(() => installCli().pipe(Effect.flatMap(reportInstalled))),
 );
 
-/** Saying no lasts until the next minor release: `0.2` covers `0.2.5` and `0.2.6`. */
+/** Saying no lasts until the next minor release: `0.2` covers `0.2.5` and `0.2.6-nightly.…`. */
 const minorRelease = (version: string) => version.split(".").slice(0, 2).join(".");
 
 const SKIPPED_ARGUMENTS = new Set([
@@ -283,13 +282,13 @@ const topLevelCommand = (args: ReadonlyArray<string>) => {
 const PROMPT_TIMEOUT = Duration.seconds(30);
 
 /** `/proc/<pid>/stat` fields after the parenthesized command name: state ppid pgrp session tty_nr tpgid. */
-export const isForegroundProcStat = (stat: string) => {
+const isForegroundProcStat = (stat: string) => {
   const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
   return fields[2] !== undefined && fields[2] !== "" && fields[2] === fields[5];
 };
 
 /** Output of `ps -o tpgid=,pgid=`; tpgid is -1 without a controlling terminal. */
-export const isForegroundPs = (output: string) => {
+const isForegroundPs = (output: string) => {
   const [tpgid, pgid] = output.trim().split(/\s+/);
   return tpgid !== undefined && tpgid !== "" && tpgid === pgid;
 };

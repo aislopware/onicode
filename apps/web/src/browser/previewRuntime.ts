@@ -1,90 +1,63 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  AuthTerminalOperateScope,
+  allowsPreviewTunnel,
   type EnvironmentId,
   type PreviewRuntime,
   type PreviewSessionSnapshot,
 } from "@onicode/contracts";
-import { isLocalLoopbackHost, normalizeHostname } from "@onicode/shared/hostClassification";
-import { normalizePreviewUrl } from "@onicode/shared/preview";
+import { Atom } from "effect/reactivity";
 
-import { tunnelsEnvironmentLoopback } from "~/browser/browserTargetResolver";
+import { environmentCatalog } from "~/connection/catalog";
+import { isElectron } from "~/env";
 import { isPreviewSupportedInRuntime } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import {
-  readEnvironmentSupportsPreviewTunnel,
   readEnvironmentSupportsServerBrowser,
   useEnvironmentSupportsServerBrowser,
 } from "~/state/entities";
-import { readEnvironmentScope, readPreparedConnection } from "~/state/session";
+import { environmentServerConfigsAtom } from "~/state/server";
 
-// What a desktop partition sends through the tunnel; it redirects unspecified addresses to localhost.
-const isTunnelledHost = (hostname: string): boolean => {
-  const host = normalizeHostname(hostname);
-  return (
-    isLocalLoopbackHost(host) || host.endsWith(".localhost") || host === "0.0.0.0" || host === "::"
-  );
-};
+import { tunnelsEnvironmentLoopback } from "./browserTargetResolver";
 
-const urlPort = (url: URL) => Number(url.port || (url.protocol === "https:" ? 443 : 80));
+/** Whether this desktop loads the environment's localhost itself: it is local, or its tunnel is on. */
+const desktopLoadsLoopbackAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const target = get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target;
+    if (!tunnelsEnvironmentLoopback(target)) return true;
+    const config = get(environmentServerConfigsAtom).get(environmentId);
+    return config !== undefined && allowsPreviewTunnel(config);
+  }).pipe(Atom.withLabel(`preview:desktop-loads-loopback:${environmentId}`)),
+);
 
-/** Over SSH the environment's own origin is a local forward, which the desktop dials directly. */
-const needsTunnel = (environmentId: EnvironmentId, rawUrl: string): boolean => {
-  try {
-    const url = new URL(normalizePreviewUrl(rawUrl));
-    if (!isTunnelledHost(url.hostname)) return false;
-    const origin = readPreparedConnection(environmentId)?.httpBaseUrl;
-    if (origin === undefined) return true;
-    const environment = new URL(origin);
-    // `localhost` names the forward; another address at its port is another server there.
-    const namesForward =
-      url.hostname === environment.hostname ||
-      ["0.0.0.0", "[::]"].includes(url.hostname) ||
-      !/^\[|^[\d.]+$/.test(url.hostname);
-    return !(
-      isLocalLoopbackHost(environment.hostname) &&
-      urlPort(environment) === urlPort(url) &&
-      namesForward
-    );
-  } catch {
-    return true;
-  }
-};
-
-/**
- * Desktop opens another environment's tabs itself unless they need a tunnel it can't open: hosts
- * from before the tunnel, and sessions without terminal:operate, stream those from the host.
- */
-export function previewRuntimeFor(
-  environmentId: EnvironmentId,
-  url: string | undefined,
-): PreviewRuntime | undefined {
+export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime | undefined {
   if (!readEnvironmentSupportsServerBrowser(environmentId)) return undefined;
-  if (!isPreviewSupportedInRuntime()) return "server";
-  if (environmentId === appAtomRegistry.get(primaryEnvironmentIdAtom)) return "server";
-  // A blank tab counts as loopback: on another environment that is what one usually opens.
-  if (url !== undefined && !needsTunnel(environmentId, url)) return undefined;
-  if (tunnelsEnvironmentLoopback(readPreparedConnection(environmentId)?.target) === false) {
+  // Without its tunnel, another environment's tabs stream from it, as on the web.
+  if (
+    isPreviewSupportedInRuntime() &&
+    environmentId !== appAtomRegistry.get(primaryEnvironmentIdAtom) &&
+    appAtomRegistry.get(desktopLoadsLoopbackAtom(environmentId))
+  ) {
     return undefined;
   }
-  return readEnvironmentSupportsPreviewTunnel(environmentId) &&
-    readEnvironmentScope(environmentId, AuthTerminalOperateScope)
-    ? undefined
-    : "server";
+  return "server";
 }
 
 export function alternatePreviewRuntime(
   environmentId: EnvironmentId,
   primaryEnvironmentId: EnvironmentId | null,
   serverBrowser: boolean,
-  snapshot: Pick<PreviewSessionSnapshot, "runtime" | "navStatus"> | null | undefined,
+  desktopLoadsLoopback: boolean,
+  snapshot: Pick<PreviewSessionSnapshot, "runtime"> | null | undefined,
 ): PreviewRuntime | null {
   if (!snapshot || !serverBrowser || !isPreviewSupportedInRuntime()) return null;
   if (environmentId === primaryEnvironmentId) return null;
-  if (snapshot.runtime !== "server") return "server";
-  if (snapshot.navStatus._tag === "Idle") return "desktop";
-  return previewRuntimeFor(environmentId, snapshot.navStatus.url) === undefined ? "desktop" : null;
+  if (snapshot.runtime === "server") return desktopLoadsLoopback ? "desktop" : null;
+  return "server";
+}
+
+export function useDesktopLoadsLoopback(environmentId: EnvironmentId): boolean {
+  return useAtomValue(desktopLoadsLoopbackAtom(environmentId));
 }
 
 export function isPreviewAvailableFor(environmentId: EnvironmentId): boolean {
@@ -102,6 +75,7 @@ export function rendersServerTabNatively(
   snapshot: Pick<PreviewSessionSnapshot, "runtime" | "headless"> | null | undefined,
 ): boolean {
   return (
+    isElectron &&
     snapshot?.runtime === "server" &&
     !snapshot.headless &&
     primaryEnvironmentId !== null &&

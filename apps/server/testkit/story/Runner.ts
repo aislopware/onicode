@@ -6,10 +6,8 @@ import {
   type OrchestrationV2StoredEvent,
   ProjectId,
   ProviderInstanceId,
-  type ProviderSessionId,
   type ThreadId,
 } from "@onicode/contracts";
-import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as Quiescence from "@onicode/shared/Quiescence";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -32,10 +30,9 @@ import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
-import * as RunExecutionService from "../../src/orchestration-v2/RunExecutionService.ts";
 import * as ProviderReplayHarness from "../ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
-import { isRecord, testRegex } from "./Match.ts";
+import { isRecord } from "./Match.ts";
 import { makeProviderOps, type ProviderOps } from "./ProviderOps.ts";
 import { describeStep, renderReport, StepFailed, type StepReport, StoryFailure } from "./Report.ts";
 import type { Step, Steps } from "./Step.ts";
@@ -59,7 +56,6 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
-  readonly onBaselineCapture?: (threadId: ThreadId) => Effect.Effect<void>;
 }
 
 export interface StoryRunner<Key extends string> {
@@ -81,7 +77,6 @@ const run = Effect.fn("Story.run")(function* (
   {
     name,
     defaultModel,
-    onBaselineCapture,
     providers,
     ...harnessOptions
   }: StoryOptions & {
@@ -92,84 +87,6 @@ const run = Effect.fn("Story.run")(function* (
   const storyName = name ?? "story";
   const steps: ReadonlyArray<Step> = input.flat();
   const quiescence = Quiescence.makeController();
-  const activeConsumersBySession = new Map<ProviderSessionId, number>();
-  const pendingEventAcks = new Map<
-    ProviderAdapter.ProviderAdapterEvent,
-    { readonly sessionId: ProviderSessionId; readonly done: Deferred.Deferred<void> }
-  >();
-  const eventObserver: RunExecutionService.ProviderEventObserverShape = {
-    onStart: (providerSessionId) => {
-      activeConsumersBySession.set(
-        providerSessionId,
-        (activeConsumersBySession.get(providerSessionId) ?? 0) + 1,
-      );
-      let stopped = false;
-      return () => {
-        if (stopped) return;
-        stopped = true;
-        const remaining = (activeConsumersBySession.get(providerSessionId) ?? 1) - 1;
-        if (remaining > 0) {
-          activeConsumersBySession.set(providerSessionId, remaining);
-          return;
-        }
-        activeConsumersBySession.delete(providerSessionId);
-        for (const [event, pending] of pendingEventAcks) {
-          if (pending.sessionId === providerSessionId) {
-            pendingEventAcks.delete(event);
-            Deferred.doneUnsafe(pending.done, Exit.void);
-          }
-        }
-      };
-    },
-    onHandled: (event) => {
-      const pending = pendingEventAcks.get(event);
-      if (pending !== undefined) {
-        pendingEventAcks.delete(event);
-        Deferred.doneUnsafe(pending.done, Exit.void);
-        return;
-      }
-      // Middleware such as ProviderSessionManager's stalled-retry rewrite can replace the event
-      // object while keeping the turn's type/thread/turn identity (rewriting interrupted -> failed).
-      if (event.type === "turn.terminal" || event.type === "provider_turn.updated") {
-        const turnId =
-          event.type === "turn.terminal" ? event.providerTurnId : event.providerTurn.id;
-        const threadId =
-          event.type === "turn.terminal"
-            ? event.providerThreadId
-            : event.providerTurn.providerThreadId;
-        for (const [queued, entry] of pendingEventAcks) {
-          if (queued.type !== event.type) continue;
-          const queuedTurnId =
-            queued.type === "turn.terminal" ? queued.providerTurnId : queued.providerTurn.id;
-          const queuedThreadId =
-            queued.type === "turn.terminal"
-              ? queued.providerThreadId
-              : queued.providerTurn.providerThreadId;
-          const statusMatches =
-            event.type === "turn.terminal" && queued.type === "turn.terminal"
-              ? queued.status === event.status ||
-                ((queued.status === "interrupted" || queued.status === "cancelled") &&
-                  event.status === "failed")
-              : event.type === "provider_turn.updated" && queued.type === "provider_turn.updated"
-                ? queued.providerTurn.status === event.providerTurn.status ||
-                  ((queued.providerTurn.status === "interrupted" ||
-                    queued.providerTurn.status === "cancelled") &&
-                    event.providerTurn.status === "failed")
-                : false;
-          if (queuedTurnId === turnId && queuedThreadId === threadId && statusMatches) {
-            pendingEventAcks.delete(queued);
-            Deferred.doneUnsafe(entry.done, Exit.void);
-            return;
-          }
-        }
-      }
-    },
-    ...(onBaselineCapture === undefined
-      ? {}
-      : {
-          onBaselineCapture: (threadId) => quiescence.tracker.waiting(onBaselineCapture(threadId)),
-        }),
-  };
   const calls = Calls.make(quiescence.tracker);
   const turns = new Map<ThreadId, StubAdapter.StubTurn>();
   const adapters = providers.map(([key, config]) =>
@@ -205,10 +122,7 @@ const run = Effect.fn("Story.run")(function* (
           },
         },
       ),
-    ).pipe(
-      Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
-      Layer.provide(Layer.succeed(RunExecutionService.ProviderEventObserver, eventObserver)),
-    ),
+    ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
   ).pipe(Effect.orDie);
   const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
   const eventSink = Context.get(runtime, EventSink.EventSinkV2);
@@ -266,7 +180,6 @@ const run = Effect.fn("Story.run")(function* (
       workers,
       quiescence.tracker.busy(Effect.sync(handoff).pipe(Effect.andThen(worker.runOnce()))).pipe(
         Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
-        Effect.provideService(RunExecutionService.ProviderEventObserver, eventObserver),
         Effect.asVoid,
         Effect.catchCause((cause) =>
           Effect.sync(() => {
@@ -350,7 +263,7 @@ const run = Effect.fn("Story.run")(function* (
         const text = rejectionText(error);
         if (
           error._tag !== step.errorTag ||
-          (step.message !== undefined && !testRegex(step.message, text))
+          (step.message !== undefined && !step.message.test(text))
         ) {
           return yield* new StepFailed({
             message: `unexpected rejection: ${text}`,
@@ -384,23 +297,9 @@ const run = Effect.fn("Story.run")(function* (
           nextMessageId: commandContext.nextMessageId,
         });
         const afterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
-        const acks: Array<Deferred.Deferred<void>> = [];
-        if (
-          built.events.length > 0 &&
-          (activeConsumersBySession.get(turn.providerSessionId) ?? 0) > 0
-        ) {
-          for (const event of built.events) {
-            const done = Deferred.makeUnsafe<void>();
-            pendingEventAcks.set(event, { sessionId: turn.providerSessionId, done });
-            acks.push(done);
-          }
-        }
         yield* Queue.offerAll(turn.session, built.events);
         if (built.end === "eof") yield* Queue.end(turn.session);
         else if (built.end !== undefined) yield* Queue.fail(turn.session, built.end);
-        for (const ack of acks) {
-          yield* Deferred.await(ack);
-        }
         if (built.ingested !== undefined) yield* awaitRecorded(afterSequence, built.ingested);
         return yield* settle;
       }
@@ -408,10 +307,8 @@ const run = Effect.fn("Story.run")(function* (
         const threadId = resolve(step.threadId);
         touched.add(threadId);
         const projection = yield* projectionOf(orchestrator, threadId);
-        return yield* Effect.tryPromise({
-          try: async () => {
-            await step.check(projection);
-          },
+        return yield* Effect.try({
+          try: () => step.check(projection),
           catch: (cause) =>
             new StepFailed({
               message: cause instanceof Error ? cause.message : String(cause),
@@ -448,10 +345,8 @@ const run = Effect.fn("Story.run")(function* (
           .stream({ threadId, throughSequence: Number.MAX_SAFE_INTEGER })
           .pipe(Stream.runCollect, Effect.orDie);
         const events = stored.map(({ event }) => event);
-        return yield* Effect.tryPromise({
-          try: async () => {
-            await step.check(events);
-          },
+        return yield* Effect.try({
+          try: () => step.check(events),
           catch: (cause) =>
             new StepFailed({
               message: cause instanceof Error ? cause.message : String(cause),
@@ -598,14 +493,12 @@ const run = Effect.fn("Story.run")(function* (
             : "not-run",
       summary: describeStep(step),
     }));
-    const events: Record<string, Array<string>> = Object.fromEntries(
-      Array.from(touched, (threadId) => [
-        threadId,
-        recorded
-          .filter((stored) => stored.event.threadId === threadId)
-          .map((stored) => stored.event.type),
-      ]),
-    );
+    const events: Record<string, Array<string>> = {};
+    for (const threadId of touched) {
+      events[threadId] = recorded
+        .filter((stored) => stored.event.threadId === threadId)
+        .map((stored) => stored.event.type);
+    }
     const reason =
       failedStep === undefined ? failure.message : `step ${failedStep}: ${failure.message}`;
     const rendered = renderReport({

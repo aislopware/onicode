@@ -140,22 +140,6 @@ const check = (
 describe("checkFxProviderStatus", () => {
   it.effect.each([
     {
-      label: "answers after 6 s",
-      versionDelay: "6 seconds",
-      status: "ready",
-      version: "0.0.15",
-      message: undefined,
-      invoked: [
-        "--version",
-        "status --json",
-        "status --json",
-        "status --json",
-        "status --json",
-        "status --json",
-        "models --json",
-      ],
-    },
-    {
       label: "never answers",
       versionDelay: "Infinity",
       status: "error",
@@ -308,10 +292,10 @@ describe("checkFxProviderStatus", () => {
         draft.message,
         "fx's default backend, Vercel AI Gateway, is signed out. Pick a model on another backend or sign in.",
       );
-      // The gateway lists its public catalog signed out, but none of it can run, and neither can Default.
+      // The gateway lists its public catalog signed out, but none of it can run.
       assert.deepEqual(
         draft.models.map((model) => model.slug),
-        ["codex:gpt-5.5"],
+        ["default", "codex:gpt-5.5"],
       );
 
       // An earlier backend whose sign-in fx could not report does not hide Codex's.
@@ -377,45 +361,6 @@ describe("checkFxProviderStatus", () => {
       assert.equal(unknown.draft.auth.status, "unknown");
     }),
   );
-  // A ready snapshot drops models it does not list, so only a real listing may report ready.
-  it.effect(
-    "treats `fx models` output without ids, or with ids cut short, as an incomplete listing",
-    () =>
-      Effect.gen(function* () {
-        const outputs = (gatewayModels: string) => ({
-          " status --json": status("fx login"),
-          "gateway status --json": status("fx login"),
-          "gateway models --json": gatewayModels,
-          "google status --json": status("missing"),
-          "codex status --json": status("chatgpt subscription"),
-          "codex models --json": models(["gpt-5.5"]),
-          "grok status --json": status("missing"),
-        });
-        const reshaped = yield* check(outputs(JSON.stringify({ kind: "models", models: [] })));
-        assert.equal(reshaped.draft.status, "warning");
-        assert.deepEqual(
-          reshaped.draft.models.map((model) => model.slug),
-          ["default", "codex:gpt-5.5"],
-        );
-        // The server keeps the gateway's earlier models, which can still run.
-        assert.deepEqual(reshaped.draft.subProviders?.[0], { name: "Vercel AI Gateway" });
-
-        const empty = yield* check(outputs(models([])));
-        assert.equal(empty.draft.status, "ready");
-
-        const cut = yield* check(
-          outputs(
-            JSON.stringify({ kind: "models", more_count: 3, ids: ["anthropic/claude-opus-5.5"] }),
-          ),
-        );
-        assert.equal(cut.draft.status, "warning");
-        assert.deepEqual(
-          cut.draft.models.map((model) => model.slug),
-          ["default", "gateway:anthropic/claude-opus-5.5", "codex:gpt-5.5"],
-        );
-      }),
-  );
-
   it.effect("uses display names and per-model effort levels from `fx models --json`", () =>
     Effect.gen(function* () {
       const gatewayPayload = JSON.stringify({

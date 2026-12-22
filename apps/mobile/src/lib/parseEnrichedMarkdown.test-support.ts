@@ -10,14 +10,13 @@ export interface EnrichedMarkdownAstNode {
 }
 
 const require = NodeModule.createRequire(import.meta.url);
-const packageJsonPath = require.resolve("react-native-enriched-markdown/package.json");
-const packageRoot = NodePath.dirname(packageJsonPath);
-const packageJson = require(packageJsonPath) as { readonly exports?: unknown };
-// Upstream v1.2+ restricts package exports to the public entry and emits ESM .js specifiers;
-// earlier tarballs (1.2.0-oni.34) omit `exports` and emit extensionless `./wasm/md4c`, so Vitest resolves src/.
-const parserModuleSpecifier = packageJson.exports
-  ? NodeURL.pathToFileURL(NodePath.join(packageRoot, "lib/module/web/parseMarkdown.js")).href
-  : NodePath.join(packageRoot, "src/web/parseMarkdown.ts");
+// Upstream v1.2+ restricts package exports to the public entry; tests resolve the web WASM parser from package root.
+const parserModuleUrl = NodeURL.pathToFileURL(
+  NodePath.join(
+    NodePath.dirname(require.resolve("react-native-enriched-markdown/package.json")),
+    "lib/module/web/parseMarkdown.js",
+  ),
+).href;
 
 let parserModulePromise: Promise<{
   parseMarkdown: (
@@ -30,6 +29,6 @@ export async function parseEnrichedMarkdown(
   markdown: string,
   flags?: Record<string, boolean>,
 ): Promise<EnrichedMarkdownAstNode> {
-  parserModulePromise ??= import(parserModuleSpecifier);
+  parserModulePromise ??= import(parserModuleUrl);
   return (await parserModulePromise).parseMarkdown(markdown, flags);
 }

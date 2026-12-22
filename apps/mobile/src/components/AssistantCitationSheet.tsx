@@ -1,6 +1,5 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@onicode/contracts";
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
-import { wordCutEnd, wordCutStart } from "@onicode/shared/String";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Platform, ScrollView, TextInput, View } from "react-native";
@@ -18,13 +17,18 @@ const CONTEXT_CHARS = 80;
 function contextBefore(prefix: string) {
   const flat = prefix.replace(/\s+/g, " ");
   if (flat.length <= CONTEXT_CHARS) return flat.trimStart();
-  return `…${flat.slice(wordCutStart(flat, CONTEXT_CHARS))}`;
+  const cut = flat.slice(-CONTEXT_CHARS);
+  // A space only at the quote's edge marks no partial word to drop.
+  const start = cut.indexOf(" ") + 1;
+  return `…${cut.slice(start < cut.length ? start : 0)}`;
 }
 
 function contextAfter(suffix: string) {
   const flat = suffix.replace(/\s+/g, " ");
   if (flat.length <= CONTEXT_CHARS) return flat.trimEnd();
-  return `${flat.slice(0, wordCutEnd(flat, CONTEXT_CHARS))}…`;
+  const cut = flat.slice(0, CONTEXT_CHARS);
+  const end = cut.lastIndexOf(" ");
+  return `${cut.slice(0, end > 0 ? end : -1)}…`;
 }
 
 export function AssistantCitationSheet(props: {

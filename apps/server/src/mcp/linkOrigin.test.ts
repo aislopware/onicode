@@ -341,7 +341,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       );
       assert.deepEqual(fork.targetThread.linkOrigin, shell?.linkOrigin);
 
-      // A launch by an MCP client that is not a link is not a link's.
+      // An ordinary outside agent's launch is not a link's.
       const plain = yield* launch(claudeCode, "Started by Claude Code");
       assert.equal((yield* projections.getThreadShell(plain))?.linkOrigin, undefined);
 
@@ -401,7 +401,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(failureCode(yield* rename(laptop, users)), "capability_denied");
       assert.equal(failureCode(yield* rename(desk, ownLaunch)), "capability_denied");
       assert.equal((yield* projections.getThreadShell(users))?.title, "The user's own");
-      // An MCP client that is not a link is not fenced.
+      // An ordinary outside agent is not fenced.
       assert.equal((yield* rename(claudeCode, users)).isError, false);
       // Naming this environment's own id is still this environment's thread.
       for (const [name, args] of [

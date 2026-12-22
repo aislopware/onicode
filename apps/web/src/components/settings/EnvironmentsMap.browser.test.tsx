@@ -1,7 +1,7 @@
 import { EnvironmentId, type PeerLinkSummary } from "@onicode/contracts";
 import { PrimaryConnectionTarget } from "@onicode/client-runtime/connection";
 import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
+import { Option } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -27,6 +27,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
         environmentId: EnvironmentId.make("desk"),
         label: "Desk",
         displayUrl: "http://localhost:12345",
+        relayManaged: false,
         pinned: false,
         entry: {
           target: new PrimaryConnectionTarget({
@@ -69,7 +70,6 @@ const hub: FleetEnvironmentInput = {
   activeRouteId: null,
   refusedRouteIds: [],
   offersLinks: true,
-  offersLinkThrough: false,
   canWriteAccess: true,
   hasLinkAddress: true,
   outgoing: { state: "loaded", links: hubLinks },
@@ -89,6 +89,7 @@ describe("EnvironmentsMap", () => {
           },
         },
       ],
+      connectMachines: [],
       now: linkedAt,
     });
     const onAddEnvironment = vi.fn();
@@ -97,6 +98,7 @@ describe("EnvironmentsMap", () => {
         graph={graph}
         stacks={fleetStacks(graph, new Set())}
         environments={[]}
+        connectProblem={null}
         selection={{ kind: "node", id: fleetEnvironmentNodeId(vm) }}
         found={null}
         onSelect={() => {}}
@@ -104,6 +106,7 @@ describe("EnvironmentsMap", () => {
         onLinkBack={() => {}}
         onToggleStack={() => {}}
         renderSavedEnvironment={() => null}
+        renderConnectMachine={() => null}
         onAddEnvironment={onAddEnvironment}
       />,
     );
@@ -117,57 +120,4 @@ describe("EnvironmentsMap", () => {
       host: "https://vm.example.ts.net",
     });
   });
-
-  it.each([
-    {
-      name: "managed policy denial",
-      reason: {
-        kind: "policy" as const,
-        message: "Example Corp's policy does not allow linked environments.",
-      },
-      expected: "Example Corp's policy does not allow linked environments.",
-      mentionsLabs: false,
-    },
-    {
-      name: "off without a specific reason",
-      reason: undefined,
-      expected: "Linked environments is unavailable on hub.",
-      mentionsLabs: false,
-    },
-  ])(
-    "explains why outgoing links are off for $name",
-    async ({ reason, expected, mentionsLabs }) => {
-      const graph = buildFleetGraph({
-        clientLabel: "This browser",
-        environments: [
-          {
-            ...hub,
-            offersLinks: false,
-            outgoing: reason ? { state: "off", reason } : { state: "off" },
-          },
-        ],
-        now: linkedAt,
-      });
-      await using _screen = await render(
-        <FleetDetails
-          graph={graph}
-          stacks={fleetStacks(graph, new Set())}
-          environments={[]}
-          selection={{ kind: "node", id: fleetEnvironmentNodeId(hub.environmentId) }}
-          found={null}
-          onSelect={() => {}}
-          onLinkFrom={() => {}}
-          onLinkBack={() => {}}
-          onToggleStack={() => {}}
-          renderSavedEnvironment={() => null}
-          onAddEnvironment={() => {}}
-        />,
-      );
-
-      await expect.element(page.getByText(expected, { exact: true })).toBeVisible();
-      if (!mentionsLabs) {
-        await expect.element(page.getByText(/Labs settings/)).not.toBeInTheDocument();
-      }
-    },
-  );
 });

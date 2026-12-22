@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
-import { detectComposerTrigger } from "@onicode/shared/composerTrigger";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 
@@ -30,57 +29,17 @@ import {
   buildComposerSlashCommandItems,
   detectComposerMenuTrigger,
   resolveComposerCommandSelection,
-  resolveComposerMenuTrigger,
 } from "./use-composer-command-menu";
 
 describe("detectComposerMenuTrigger", () => {
   it.each([
     { text: "`see #4 more`", cursor: 7, suppressed: true },
     { text: "see #4 more", cursor: 6, suppressed: false },
-    { text: "`see` #4 more", cursor: 8, suppressed: false },
     { text: "```c\n#4", cursor: 7, suppressed: true },
-    { text: "- ```c\n  #4\n\nsee #4", cursor: 11, suppressed: true },
-    { text: "- ```c\n  #4\n\nsee #4", cursor: 19, suppressed: false },
   ])("suppresses triggers inside code in $text", ({ text, cursor, suppressed }) => {
     const trigger = detectComposerMenuTrigger(text, cursor);
     expect(trigger === null).toBe(suppressed);
     if (!suppressed) expect(trigger).toMatchObject({ kind: "pull-request", query: "4" });
-  });
-});
-
-describe("resolveComposerMenuTrigger", () => {
-  const draft = "/mod ab";
-  const onCommand = detectComposerTrigger(draft, 4);
-  const resolve = (previousTrigger: ReturnType<typeof detectComposerTrigger>, caret: number) =>
-    resolveComposerMenuTrigger({
-      previous: { ownerKey: "draft-a", draftMessage: draft, trigger: previousTrigger },
-      ownerKey: "draft-a",
-      draftMessage: draft,
-      candidate: detectComposerTrigger(draft, caret),
-    });
-
-  it("does not open suggestions when only the caret moves onto a trigger", () => {
-    expect(onCommand).not.toBeNull();
-    expect(resolve(null, 4)).toBeNull();
-  });
-
-  it("keeps an open trigger while the caret moves within it and closes it when the caret leaves", () => {
-    expect(resolve(onCommand, 2)).toMatchObject({ kind: "slash-command", rangeStart: 0 });
-    expect(resolve(onCommand, draft.length)).toBeNull();
-  });
-
-  it.each([
-    ["an edit", "draft-a", "/mo"],
-    ["a new draft owner", "draft-b", draft],
-  ])("opens the trigger at the caret after %s", (_, ownerKey, draftMessage) => {
-    expect(
-      resolveComposerMenuTrigger({
-        previous: { ownerKey, draftMessage, trigger: null },
-        ownerKey: "draft-a",
-        draftMessage: draft,
-        candidate: onCommand,
-      }),
-    ).toBe(onCommand);
   });
 });
 
@@ -114,46 +73,17 @@ describe("mobile slash commands", () => {
       driver: ProviderDriverKind.make("claudeAgent"),
       slashCommands: [{ name: "clear", description: "Clear conversation history" }],
     };
-    const build = (
-      offersFreshSession: boolean,
-      atMessageStart = true,
-      freshSessionSupported = true,
-    ) =>
+    const build = (offersFreshSession: boolean, atMessageStart = true) =>
       buildComposerSlashCommandItems({
         query: "cle",
         atMessageStart,
         hasThread: true,
         offersFreshSession,
-        freshSessionSupported,
         selectedProviderStatus: claude,
       }).map((item) => item.id);
     expect(build(true)).toEqual(["cmd:clear"]);
-    // A question, approval or queued edit hides Onicode's /clear; the provider's stays hidden too.
-    expect(build(false)).toEqual([]);
-    expect(build(false, true, false)).toEqual(["pcmd:clear"]);
+    expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
-  });
-
-  it("opens Onicode's /context and /mcp views in place of the provider's text output", () => {
-    const claude = {
-      driver: ProviderDriverKind.make("claudeAgent"),
-      slashCommands: [
-        { name: "context", description: "Show context usage" },
-        { name: "mcp", description: "Manage MCP servers" },
-      ],
-    };
-    const build = (providerSessionViews?: ReadonlyArray<"context" | "mcp">) =>
-      buildComposerSlashCommandItems({
-        query: "",
-        atMessageStart: true,
-        hasThread: true,
-        ...(providerSessionViews ? { providerSessionViews } : {}),
-        selectedProviderStatus: claude,
-      })
-        .filter((item) => item.id !== "cmd:model")
-        .map((item) => item.id);
-    expect(build(["context", "mcp"])).toEqual(["cmd:context", "cmd:mcp"]);
-    expect(build()).toEqual(["pcmd:context", "pcmd:mcp"]);
   });
 });
 
@@ -229,18 +159,8 @@ describe("mobile model mentions", () => {
 
   it.each([
     ["missing", []],
-    ["not installed", [provider("traex", { installed: false })]],
     ["signed out", [provider("traex", { auth: { status: "unauthenticated" } })]],
-    ["not ready", [provider("traex", { status: "error" })]],
-    ["unavailable", [provider("traex", { availability: "unavailable" })]],
   ] as const)("does not suggest a preserved selection whose provider is %s", (_, providers) => {
     expect(buildComposerModelItems([option("traex:gpt-6.1")], "gpt", providers)).toEqual([]);
-  });
-
-  it("suggests the models a provider kept after a failed check", () => {
-    const retained = provider("traex", { status: "error", modelsRetained: true });
-    expect(
-      buildComposerModelItems([option("traex:gpt-6.1")], "gpt", [retained]).map((item) => item.id),
-    ).toEqual(["model:traex:gpt-6.1"]);
   });
 });

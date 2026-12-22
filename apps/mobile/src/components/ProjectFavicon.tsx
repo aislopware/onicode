@@ -2,7 +2,7 @@ import { useGT } from "gt-react-native";
 import { SymbolView } from "./ui/AppSymbol";
 import { AppText } from "./ui/AppText";
 import { Image } from "expo-image";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/models";
 import type { EnvironmentId, ProjectIconOverride } from "@onicode/contracts";
@@ -14,7 +14,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
-import { projectFaviconUrlAtom, refreshProjectFaviconUrl } from "../state/assets";
+import { projectFaviconUrlAtom } from "../state/assets";
 import {
   countGlyphs,
   projectAutoMonogram,
@@ -23,7 +23,7 @@ import {
   resolveProjectIconSymbol,
   type ProjectIconGlyph,
 } from "../lib/projectIcon";
-import { resolveProjectFaviconColorScheme } from "../lib/projectFaviconColorScheme";
+import { resolveProjectFaviconColorScheme } from "@onicode/shared/projectFaviconColorScheme";
 
 import {
   beginProjectFaviconRequest,
@@ -33,9 +33,9 @@ import {
   markProjectFaviconLoaded,
 } from "../lib/projectFaviconRequests";
 
-const EMPTY_FAVICON_URL = Atom.make<string | null | undefined>(null);
+const EMPTY_FAVICON_URL = Atom.make<string | null>(null);
 
-interface ProjectFaviconProps {
+export const ProjectFavicon = memo(function ProjectFavicon(props: {
   readonly environmentId: EnvironmentId;
   readonly open?: boolean;
   readonly size?: number;
@@ -45,26 +45,20 @@ interface ProjectFaviconProps {
   readonly projectIcon?: ProjectIconOverride | null;
   /** Projects whose icon to show, in order, when this project has none. */
   readonly fallbackProjects?: ReadonlyArray<ProjectFaviconSource>;
-}
-
-export const ProjectFavicon = memo(function ProjectFavicon(props: ProjectFaviconProps) {
+}) {
   const size = props.size ?? 42;
   const symbol = resolveProjectIconSymbol(props.projectIcon);
   const glyph = resolveProjectIconGlyph(props.projectIcon, props.projectTitle);
-  const faviconTarget =
+  const faviconUrl = useAtomValue(
     props.workspaceRoot == null || glyph !== null
-      ? null
-      : {
+      ? EMPTY_FAVICON_URL
+      : projectFaviconUrlAtom({
           environmentId: props.environmentId,
           cwd: props.workspaceRoot,
           faviconPath: props.faviconPath,
-        };
-  const faviconUrl = useAtomValue(
-    faviconTarget === null ? EMPTY_FAVICON_URL : projectFaviconUrlAtom(faviconTarget),
+        }),
   );
-  // Undefined while the server has not answered yet.
-  const renderableFaviconUrl =
-    faviconUrl === undefined || isProjectFaviconFallbackUrl(faviconUrl) ? null : faviconUrl;
+  const renderableFaviconUrl = isProjectFaviconFallbackUrl(faviconUrl) ? null : faviconUrl;
   // Key remote images by revision so token rotation reuses the cache while changed icons reload.
   const cacheKey =
     renderableFaviconUrl && props.workspaceRoot
@@ -88,9 +82,7 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: ProjectFavicon
     return <ProjectIconGlyphView glyph={glyph} size={size} />;
   }
 
-  // Asks the next project only once this one is known to have none, so a member's icon never
-  // flashes in before this project's own.
-  if (renderableFaviconUrl === null && faviconUrl !== undefined && props.fallbackProjects?.length) {
+  if (renderableFaviconUrl === null && props.fallbackProjects?.length) {
     return (
       <FallbackProjectFavicon
         projects={props.fallbackProjects}
@@ -109,29 +101,9 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: ProjectFavicon
       open={props.open}
       projectTitle={props.projectTitle}
       size={size}
-      // An icon too large to cache inline loads from a signed URL that expires.
-      onRemoteLoadError={
-        faviconTarget === null ? undefined : () => refreshProjectFaviconUrl(faviconTarget)
-      }
     />
   );
-}, sameProjectFaviconProps);
-
-// Callers and the fallback chain build fallback lists in render; equal members keep the memo.
-function sameProjectFaviconProps(previous: ProjectFaviconProps, next: ProjectFaviconProps) {
-  const keys = new Set([...Object.keys(previous), ...Object.keys(next)]) as Set<
-    keyof ProjectFaviconProps
-  >;
-  for (const key of keys) {
-    if (key === "fallbackProjects") continue;
-    if (!Object.is(previous[key], next[key])) return false;
-  }
-  const before = previous.fallbackProjects ?? [];
-  const after = next.fallbackProjects ?? [];
-  return (
-    before.length === after.length && before.every((project, index) => project === after[index])
-  );
-}
+});
 
 type ProjectFaviconSource = Pick<
   EnvironmentProject,
@@ -216,7 +188,6 @@ function ProjectFaviconImage(props: {
   readonly open?: boolean;
   readonly projectTitle: string;
   readonly size: number;
-  readonly onRemoteLoadError?: () => void;
 }) {
   const gt = useGT();
   const faviconRequest = createProjectFaviconRequest(props.cacheKey, props.faviconUrl);
@@ -233,8 +204,6 @@ function ProjectFaviconImage(props: {
       ? "loaded"
       : "loading",
   );
-  // One refresh per failure: a fresh URL for a file that cannot load would fail again.
-  const refreshedAfterErrorRef = useRef(false);
 
   const { themeAppearance } = useAppearancePreferences();
   const requestFaviconUrl = faviconRequest?.faviconUrl;
@@ -289,16 +258,11 @@ function ProjectFaviconImage(props: {
           contentFit="contain"
           onLoad={() => {
             if (!markProjectFaviconLoaded(faviconRequest)) return;
-            refreshedAfterErrorRef.current = false;
             setStatus("loaded");
           }}
           onError={() => {
             if (!markProjectFaviconFailed(faviconRequest)) return;
             setStatus("error");
-            if (faviconRequest.faviconUrl.startsWith("data:") || refreshedAfterErrorRef.current)
-              return;
-            refreshedAfterErrorRef.current = true;
-            props.onRemoteLoadError?.();
           }}
         />
       ) : null}

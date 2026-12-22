@@ -18,8 +18,8 @@ vi.mock("../rpc/atomRegistry", () => ({
     get: () => new Map([[environmentId, { environment: { capabilities: { issues: true } } }]]),
   },
 }));
-vi.mock("../state/presentation", () => ({
-  environmentPresentations: { serverConfigsAtom: Symbol("serverConfigsAtom") },
+vi.mock("../state/server", () => ({
+  environmentServerConfigsAtom: {},
 }));
 vi.mock("../state/entities", () => ({
   readProjects: () => [
@@ -35,7 +35,6 @@ vi.mock("../state/entities", () => ({
       },
     },
   ],
-  readThreadShell: () => undefined,
 }));
 
 const { useOpenIssueLink } = await import("./openIssueLink");

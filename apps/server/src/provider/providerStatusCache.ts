@@ -35,7 +35,6 @@ const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
   "antigravity",
   "fx",
   "kiro",
-  "commandCode",
 ];
 
 const driverRank = (driver: string): number => {
@@ -136,7 +135,7 @@ export const writeProviderStatusCache = (input: {
   readonly filePath: string;
   readonly provider: ServerProvider;
 }) => {
-  const { updateState: _updateState, checking: _checking, ...cacheableProvider } = input.provider;
+  const { updateState: _updateState, ...cacheableProvider } = input.provider;
   return writeFileStringAtomically({
     filePath: input.filePath,
     contents: `${JSON.stringify(cacheableProvider, null, 2)}\n`,

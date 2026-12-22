@@ -210,14 +210,6 @@ async function composerImageAttachmentDataUrl(
 const UPLOAD_STALL_CHECK_MS = 10_000;
 const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
-const MISSING_LOCAL_FILE_UPLOAD_ERROR = /\b(?:ENOENT|FileNotFoundException|No such file)\b/i;
-
-function isMissingLocalFileUploadError(fileExists: boolean, cause: unknown): boolean {
-  if (!fileExists) return true;
-  const message = cause instanceof Error ? cause.message : String(cause);
-  return MISSING_LOCAL_FILE_UPLOAD_ERROR.test(message);
-}
-
 async function uploadFileBytes(
   environmentId: EnvironmentId,
   attachment: DraftComposerAttachment,
@@ -272,33 +264,19 @@ async function uploadFileBytes(
         },
       });
     } catch (cause) {
-      if (signal.aborted) throw cause;
-      if (isMissingLocalFileUploadError(file.exists, cause)) {
-        throw Object.assign(
-          translatableError(msg("This attachment is no longer available. Attach the file again.")),
-          { cause },
-        );
-      }
+      if (signal.aborted || !file.exists) throw cause;
       // A file that exists but cannot be read fails the same way on every attempt.
       try {
         file.open(FileMode.ReadOnly).close();
       } catch {
-        throw Object.assign(
-          translatableError(msg("This attachment is no longer available. Attach the file again.")),
-          { cause },
-        );
+        throw cause;
       }
       onTransportFailure?.();
-      // Native rejections carry localized platform error dumps; keep the send at the head of the outbox.
-      throw Object.assign(
-        new ConnectionTransientError({
-          reason: "transport",
-          ...translatableDetail(
-            msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`,
-          ),
-        }),
-        { cause },
-      );
+      // Expo reports network failures in localized text. Keep the send at the head of the outbox.
+      throw new ConnectionTransientError({
+        reason: "transport",
+        detail: cause instanceof Error ? cause.message : String(cause),
+      });
     } finally {
       clearTimeout(stallTimer);
     }
@@ -307,6 +285,7 @@ async function uploadFileBytes(
       if (RETRYABLE_UPLOAD_STATUSES.has(result.status)) {
         throw new ConnectionTransientError({
           reason: "remote-unavailable",
+          httpStatus: result.status,
           ...translatableDetail(detail),
         });
       }
@@ -362,10 +341,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     )
   ) {
     return yield* attachmentUploadError(
-      new ConnectionTransientError({
-        reason: "transport",
-        ...translatableDetail(msg("The environment is not connected.")),
-      }),
+      translatableError(msg("The environment is not connected.")),
     );
   }
   const checkHttpOrigin = () => {
@@ -374,7 +350,6 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       reportDefect: false,
     });
   };
-  let disconnectedBeforeTransfer = false;
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentEnvironment.createUploadUrl,
@@ -387,11 +362,9 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       const connection = appAtomRegistry.get(
         environmentSession.preparedConnectionValueAtom(environmentId),
       );
-      if (Option.isNone(connection)) {
-        disconnectedBeforeTransfer = true;
-        return null;
-      }
-      return resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+      return Option.isNone(connection)
+        ? null
+        : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
     },
     transport: (url) =>
       Effect.tryPromise({
@@ -410,14 +383,9 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     result.step === "resolve-url" &&
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
       ? translatableError(msg("This connection cannot upload attachments."))
-      : result.step === "resolve-url" && disconnectedBeforeTransfer
-        ? new ConnectionTransientError({
-            reason: "transport",
-            ...translatableDetail(msg("The environment is not connected.")),
-          })
-        : result.error instanceof Error
-          ? result.error
-          : translatableError(msg`Upload failed for '${{ name: attachment.name }}'.`),
+      : result.error instanceof Error
+        ? result.error
+        : translatableError(msg`Upload failed for '${{ name: attachment.name }}'.`),
   );
 });
 

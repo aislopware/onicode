@@ -5,12 +5,11 @@ import {
   deviceToolVersionLabels,
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
-  stoppableDevices,
 } from "@onicode/client-runtime/state/device";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
-import { msg, T, useGT, plural, part, useMessages } from "gt-react-native";
+import { useMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import * as Haptics from "expo-haptics";
 import { Accelerometer } from "expo-sensors";
@@ -104,18 +103,14 @@ export function DevicePreviewScreen({
   const [inputConnected, setInputConnected] = useState(false);
   const gt = useGT();
   const [streamAttempt, setStreamAttempt] = useState(0);
-  const [pendingAction, setPendingAction] = useState<"close" | "shutdown" | "shutdown-all" | null>(
-    null,
-  );
+  const [shuttingDown, setShuttingDown] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const retryHost = useAtomCommand(deviceEnvironment.list);
   const shutdown = useAtomCommand(deviceEnvironment.shutdown, { reportFailure: false });
-  const close = useAtomCommand(deviceEnvironment.close, { reportFailure: false });
   const streamRef = useRef<DeviceStreamRef>(null);
   const state = useEnvironmentQuery(deviceEnvironment.state({ environmentId, input: {} }));
   const previews = threadDevicePreviews(state.data, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);
-  const stoppable = stoppableDevices(state.data);
   const onInputConnected = async (connected: boolean) => {
     setInputConnected(connected);
     if (!connected) setControlsVisible(true);
@@ -142,8 +137,8 @@ export function DevicePreviewScreen({
   });
 
   const shutDownDevice = async () => {
-    if (!preview || (preview.physical && !preview.isFarm) || pendingAction) return;
-    setPendingAction("shutdown");
+    if (!preview || shuttingDown) return;
+    setShuttingDown(true);
     const result = await shutdown({
       environmentId,
       input: {
@@ -151,42 +146,9 @@ export function DevicePreviewScreen({
         deviceId: preview.session.deviceId,
         platform: preview.session.platform,
       },
-    }).finally(() => setPendingAction(null));
+    }).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
       Dialog.alert(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
-    }
-  };
-
-  const shutDownAllDevices = async () => {
-    if (pendingAction) return;
-    setPendingAction("shutdown-all");
-    const results = await Promise.all(
-      stoppable.map((device) =>
-        shutdown({
-          environmentId,
-          input: { hostId: device.hostId, deviceId: device.id, platform: device.platform },
-        }),
-      ),
-    ).finally(() => setPendingAction(null));
-    const failure = results.find((result) => result._tag === "Failure");
-    if (failure?._tag === "Failure") {
-      Dialog.alert(m(msg("Could not shut down every device")), String(Cause.squash(failure.cause)));
-    }
-  };
-
-  const closeDevice = async () => {
-    if (!preview || pendingAction) return;
-    setPendingAction("close");
-    const result = await close({
-      environmentId,
-      input: {
-        threadId,
-        hostId: preview.session.hostId,
-        deviceId: preview.session.deviceId,
-      },
-    }).finally(() => setPendingAction(null));
-    if (result._tag === "Failure") {
-      Dialog.alert(m(msg("Could not close device")), String(Cause.squash(result.cause)));
     }
   };
 
@@ -245,7 +207,7 @@ export function DevicePreviewScreen({
       id: "reload",
       title: gt`Reload stream`,
       icon: "arrow.clockwise" as const,
-      disabled: !preview || pendingAction !== null,
+      disabled: !preview || shuttingDown,
       onPress: () => {
         setInputConnected(false);
         setStreamAttempt((attempt) => attempt + 1);
@@ -281,44 +243,12 @@ export function DevicePreviewScreen({
         ]
       : []),
     {
-      id: "close",
-      title: pendingAction === "close" ? gt`Closing…` : gt`Close device`,
-      subtitle: gt`Keeps it running`,
-      icon: "xmark",
-      disabled: !preview || pendingAction !== null,
-      onPress: () => void closeDevice(),
+      id: "shutdown",
+      title: shuttingDown ? gt`Shutting down…` : gt`Shut down device`,
+      icon: "power",
+      disabled: !preview || shuttingDown,
+      onPress: () => void shutDownDevice(),
     },
-    ...(preview?.physical && !preview.isFarm
-      ? []
-      : [
-          {
-            id: "shutdown",
-            title: preview?.isFarm
-              ? pendingAction === "shutdown"
-                ? gt`Returning…`
-                : gt`Return device to farm`
-              : pendingAction === "shutdown"
-                ? gt`Shutting down…`
-                : gt`Shut down device`,
-            icon: "power",
-            disabled: !preview || pendingAction !== null,
-            onPress: () => void shutDownDevice(),
-          },
-        ]),
-    // Only when it reaches a device beyond the one "Shut down device" already covers.
-    ...(stoppable.some((device) => JSON.stringify([device.hostId, device.id]) !== preview?.key)
-      ? [
-          {
-            id: "shutdown-all",
-            title:
-              pendingAction === "shutdown-all" ? gt`Shutting down…` : gt`Shut down all devices`,
-            subtitle: gt`${plural({ count: stoppable.length }, { one: part`${{ count: stoppable.length }} running, in any thread`, other: part`${{ count: stoppable.length }} running, in any thread` })}`,
-            icon: "power",
-            disabled: pendingAction !== null,
-            onPress: () => void shutDownAllDevices(),
-          },
-        ]
-      : []),
   ];
   const pressHome = () => streamRef.current?.home();
   const menuItems: AppBarMenuItem[] = [
@@ -482,8 +412,6 @@ function OpenDevicePreview({
       platform={session.platform}
       deviceId={session.deviceId}
       serveSimOnly={preview.serveSimOnly}
-      allowMjpeg={preview.allowMjpeg}
-      preferMjpeg={preview.preferMjpeg}
       colors={{
         background: themeVariables["--color-sheet-solid"],
         foreground: themeVariables["--color-foreground"],
@@ -510,7 +438,7 @@ function OpenDevicePreview({
         <>
           <AppActivityIndicator color={themeVariables["--color-icon"]} />
           <AppText className="text-sm text-foreground-muted">
-            <T>Connecting to device…</T>
+            <T>Connecting to device...</T>
           </AppText>
         </>
       )}

@@ -1,7 +1,7 @@
 import {
+  type AgentFeedbackMode,
   type AuthMcpClientAccess,
   type EnvironmentId,
-  type ExecId,
   McpCapabilityUnavailableError,
   OrchestratorMcpFailure,
   PreviewAutomationUnavailableError,
@@ -15,24 +15,17 @@ import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { formatThreadLink } from "@onicode/shared/threadLinks";
+import type { McpToolExposureMode } from "@onicode/provider-core/server/mcpSession";
+import { formatThreadLink, hostedThreadLink } from "@onicode/shared/threadLinks";
 
 const ALL_MCP_CAPABILITIES = [
   "preview",
-  // The session's own browser driver works the panel's pages, so the page tools are withheld.
-  "preview-driver",
   "orchestration",
   "worktree",
   "device",
   "pull-requests",
   "issues",
   "background-wait",
-  // Every thread session: it lists `run_code` and withholds the tools it covers.
-  "code-mode",
-  // Code mode drives the thread's browser through `browser.*`.
-  "browser-use",
-  // Code mode drives desktop apps through `computer.*`, where the OS's role table is final.
-  "computer",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
@@ -53,7 +46,7 @@ export interface McpClientCaller {
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
    */
   readonly linked?: boolean | undefined;
-  /** When a peer link's session ends unless it is used again, answered as `oni-link-expires-at`. */
+  /** When a peer link's session ends unless it is used again, answered as `Onicode-Link-Expires-At`. */
   readonly linkExpiresAt?: DateTime.Utc | undefined;
   /**
    * Narrower modes the client asked for on this request (`Onicode-Mode-Limit`):
@@ -62,6 +55,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`Onicode-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** An outside client's thread links go through this hosted app, as Copy thread's do. */
+  readonly hostedAppUrl?: string | undefined;
 }
 
 /**
@@ -73,7 +68,7 @@ export interface McpClientCaller {
 export const MODE_LIMIT_HEADER = "oni-mode-limit";
 
 /**
- * `oni-link-expires-at: <ISO time>` answers a peer link's request with when its
+ * `Onicode-Link-Expires-At: <ISO time>` answers a peer link's request with when its
  * session now ends. Using a link renews it, so the linking side keeps this.
  */
 export const LINK_EXPIRES_AT_HEADER = "oni-link-expires-at";
@@ -143,42 +138,11 @@ export const withRuntimeModeCeiling = (
   ceiling: RuntimeMode | undefined,
 ): McpInvocationScope => {
   if (ceiling === undefined) return scope;
-  const effectiveCeiling =
-    scope.runtimeModeCeiling !== undefined &&
-    runtimeModeRank[scope.runtimeModeCeiling] < runtimeModeRank[ceiling]
-      ? scope.runtimeModeCeiling
-      : ceiling;
-  if (scope.client === undefined) return { ...scope, runtimeModeCeiling: effectiveCeiling };
+  if (scope.client === undefined) return { ...scope, runtimeModeCeiling: ceiling };
   const asked = scope.client.narrowedTo;
   return {
     ...scope,
-    runtimeModeCeiling: effectiveCeiling,
-    client: {
-      ...scope.client,
-      narrowedTo: {
-        runtimeMode:
-          asked !== undefined &&
-          runtimeModeRank[asked.runtimeMode] < runtimeModeRank[effectiveCeiling]
-            ? asked.runtimeMode
-            : effectiveCeiling,
-        interactionMode: asked?.interactionMode ?? "default",
-      },
-    },
-  };
-};
-
-/**
- * Narrows a client caller's runtime mode ceiling (for example, an untrusted peer link) without
- * changing `scope.runtimeModeCeiling`, which remains the administrator's environment-wide limit.
- */
-export const withClientRuntimeModeCeiling = (
-  scope: McpInvocationScope,
-  ceiling: RuntimeMode | undefined,
-): McpInvocationScope => {
-  if (ceiling === undefined || scope.client === undefined) return scope;
-  const asked = scope.client.narrowedTo;
-  return {
-    ...scope,
+    runtimeModeCeiling: ceiling,
     client: {
       ...scope.client,
       narrowedTo: {
@@ -203,39 +167,41 @@ export interface McpInvocationScope {
   readonly client: McpClientCaller | undefined;
   /** False while a managed policy turns links off here. */
   readonly linkedEnvironments?: boolean;
-  /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
-  readonly workflows?: boolean;
-  /** True for a request that came through Funnel. */
-  readonly publicRequest?: boolean;
+  /** The Agent feedback mode here; `/mcp` reads it per request. Unset is off. */
+  readonly agentFeedback?: AgentFeedbackMode;
   /** The broadest runtime mode an administrator lets a thread run in here. Unset is full access. */
   readonly runtimeModeCeiling?: RuntimeMode | undefined;
+  /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
+  readonly workflows?: boolean;
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
   /**
-   * The origin this `/mcp` request reached, e.g. a peer over Tailscale. Remote clients cannot
+   * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
    */
   readonly origin?: string | undefined;
   /** False when the calling thread's project is on no forge Onicode reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
-  /**
-   * agy's plugin server: one process lists tools for every thread of the profile, so the list is
-   * the same for all of them and the thread's own rules apply when a tool is called.
-   */
-  readonly toolList?: "stable" | undefined;
-  /** Set only by the code-mode interpreter, for the calls one of its execs makes. */
-  readonly codeExec?: { readonly execId: ExecId } | undefined;
+  /** Set from `oni-tool-exposure` when an ACP client defers optional Onicode MCP tools. */
+  readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
 /**
- * Onicode renders `oni-thread://` links as thread chips. A known `title` labels the chip for
- * clients that cannot load this environment's threads.
+ * Onicode renders `oni-thread://` links as thread chips. Other MCP clients cannot open them, so
+ * they get the hosted link Copy thread copies, which opens the thread in either app or a browser.
+ * A known `title` labels the chip for clients that cannot load this environment's threads.
  */
 export const threadLinkFor = (
-  scope: Pick<McpInvocationScope, "environmentId">,
+  scope: Pick<McpInvocationScope, "environmentId" | "client">,
   threadId: ThreadId,
   title?: string,
-): string => formatThreadLink({ environmentId: scope.environmentId, threadId }, title);
+): string => {
+  const hostedAppUrl = scope.client?.hostedAppUrl;
+  const ref = { environmentId: scope.environmentId, threadId };
+  return hostedAppUrl === undefined
+    ? formatThreadLink(ref, title)
+    : hostedThreadLink(ref, hostedAppUrl);
+};
 
 export class McpInvocationContext extends Context.Service<
   McpInvocationContext,
@@ -245,15 +211,6 @@ export class McpInvocationContext extends Context.Service<
 export const pendingUploadOwner = (scope: McpInvocationScope): string =>
   scope.thread?.threadId ?? scope.requestNamespace;
 
-/** On when the call gate re-checks a stable list's per-thread rules for the tool being called. */
-export const ScopeGateStrict = Context.Reference<boolean>("onicode/mcp/ScopeGateStrict", {
-  defaultValue: () => false,
-});
-
-/** A stable list shows the per-thread tools; only the call gate applies them. */
-const listsForEveryThread = (fiber: Fiber.Fiber<unknown, unknown>, scope: McpInvocationScope) =>
-  scope.toolList === "stable" && !fiber.getRef(ScopeGateStrict);
-
 /**
  * `McpSchema.EnabledWhen` for tools a delegated child must not see or call.
  * EnabledWhen only receives the MCP client profile, so read the Onicode caller from the request fiber.
@@ -261,7 +218,6 @@ const listsForEveryThread = (fiber: Fiber.Fiber<unknown, unknown>, scope: McpInv
 export const hiddenFromSubagents = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  if (fiber && scope && listsForEveryThread(fiber, scope)) return true;
   return scope?.thread?.subagent !== true;
 };
 
@@ -276,18 +232,10 @@ export const hiddenFromOutsideClients = (): boolean => {
   return scope === undefined || scope.thread !== undefined;
 };
 
-/** Listed only to a thread whose credential carries `code-mode`; never to outside clients. */
-export const hiddenWithoutCodeMode = (): boolean => {
-  const fiber = Fiber.getCurrent();
-  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.thread !== undefined && scope.capabilities.has("code-mode");
-};
-
 /** `hiddenFromOutsideClients`, and hidden from a thread whose provider cannot hold for background work. */
 export const hiddenWithoutBackgroundWait = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  if (fiber && scope && listsForEveryThread(fiber, scope)) return true;
   return (
     scope === undefined || (scope.thread !== undefined && scope.capabilities.has("background-wait"))
   );
@@ -323,6 +271,14 @@ export const hiddenWhileThreadGroupsOff = (): boolean => {
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.threadGroups === true;
 };
+
+/** `McpSchema.EnabledWhen` for agent feedback tools, for every client including `onicode feedback`. */
+export const hiddenWhileFeedbackOff = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.agentFeedback !== undefined && scope.agentFeedback !== "off";
+};
+
 /** `McpSchema.EnabledWhen` for workflow event types: outside clients only, while Workflows is on. */
 export const hiddenUnlessWorkflowEvents = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -334,7 +290,6 @@ export const hiddenUnlessWorkflowEvents = (): boolean => {
 export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  if (fiber && scope && listsForEveryThread(fiber, scope)) return true;
   return scope?.forge !== false;
 };
 

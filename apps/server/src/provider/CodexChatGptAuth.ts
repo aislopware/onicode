@@ -6,8 +6,10 @@ import {
   type ChatGptTransferredProfile,
   type ProviderInstanceId,
 } from "@onicode/contracts";
-import { codexCallbackUrl } from "@onicode/shared/codexAuthRequest";
+import { codexCallbackUrl } from "@onicode/shared/codexAuthHandoff";
 import * as Clock from "effect/Clock";
+import * as Cause from "effect/Cause";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -17,7 +19,7 @@ import * as Jwt from "effect/jose/Jwt";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
-import { codexAuthCallbackPage } from "./CodexAuthCallbackPage.ts";
+import { codexAuthCallbackPage, codexAuthReturnUrl } from "./CodexAuthCallbackPage.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -29,8 +31,10 @@ import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
 import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
+const isSetupError = Schema.is(ProviderSetupError);
 const RESOURCE = "https://api.openai.com/v1";
 const REQUIRED_SCOPE = "chatgpt.tokens.use.direct";
 const DISCOVERY = "https://auth.openai.com/.well-known/openid-configuration";
@@ -118,9 +122,55 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   readonly instanceId: ProviderInstanceId;
   readonly discoveryUrl?: string;
   readonly resource?: string;
+  readonly defaultReturnUrl?: string;
   readonly reconnectProfile?: ChatGptReconnectProfile | null;
+  readonly telemetryFlow?: "direct" | "primary_handoff";
   readonly expectedProfileKey?: string;
 }) {
+  const analytics = yield* Effect.serviceOption(AnalyticsService.AnalyticsService);
+  const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const track = Effect.fn("CodexChatGptAuth.track")(function* <A, E extends ProviderSetupError, R>(
+    event: "auth" | "transfer",
+    properties: Readonly<Record<string, string>>,
+    task: Effect.Effect<A, E, R>,
+    expiresAt?: number,
+  ) {
+    if (Option.isNone(analytics)) return yield* task;
+    const record = (name: string, properties: Readonly<Record<string, unknown>>) =>
+      analytics.value.record(name, properties).pipe(Effect.ignoreCause);
+    const startedAt = yield* Clock.currentTimeMillis;
+    yield* record(`chatgpt.${event}.started`, properties);
+    return yield* task.pipe(
+      Effect.onExit((result) =>
+        Effect.gen(function* () {
+          const endedAt = yield* Clock.currentTimeMillis;
+          const error = Exit.isFailure(result)
+            ? Cause.findErrorOption(result.cause)
+            : Option.none();
+          const counts =
+            Exit.isSuccess(result) &&
+            (event === "transfer" || options.telemetryFlow !== "primary_handoff")
+              ? yield* accountCounts.pipe(Effect.catchCause(() => Effect.succeed({})))
+              : {};
+          yield* record(`chatgpt.${event}.completed`, {
+            ...counts,
+            ...properties,
+            outcome: Exit.isSuccess(result)
+              ? "succeeded"
+              : Cause.hasInterruptsOnly(result.cause)
+                ? expiresAt !== undefined && endedAt >= expiresAt
+                  ? "expired"
+                  : "cancelled"
+                : "failed",
+            durationMs: Math.max(0, endedAt - startedAt),
+            ...(Option.isSome(error) && isSetupError(error.value)
+              ? { failureStage: error.value.operation }
+              : {}),
+          });
+        }),
+      ),
+    );
+  });
   const http = yield* HttpClient.HttpClient;
   const store = yield* ProviderCredentialStore.make("codex-chatgpt", options.instanceId);
   const registrationStore = yield* ProviderCredentialStore.make(
@@ -290,6 +340,53 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
             ),
           ),
     ),
+  );
+  const accountCounts = Effect.gen(function* () {
+    const instanceIds = new Set<string>([options.instanceId]);
+    if (Option.isSome(settings)) {
+      const current = yield* settings.value.getSettings;
+      instanceIds.add("codex");
+      for (const [id, instance] of Object.entries(current.providerInstances)) {
+        if (instance.driver === "codex") instanceIds.add(id);
+      }
+    }
+    const accounts = new Set<string>();
+    const connections = new Set<string>();
+    const savedConnections = new Set<string>();
+    let unidentifiedConnectedConnectionCount = 0;
+    for (const id of instanceIds) {
+      const registrations = yield* ProviderCredentialStore.make("codex-chatgpt-registration", id);
+      const registrationBytes = yield* registrations.get;
+      if (Option.isSome(registrationBytes)) {
+        const saved = yield* decodeRegistration(new TextDecoder().decode(registrationBytes.value));
+        for (const profile of "profiles" in saved ? saved.profiles : [saved]) {
+          savedConnections.add(profile.clientId);
+        }
+      }
+      const credentials = yield* ProviderCredentialStore.make("codex-chatgpt", id);
+      const credentialBytes = yield* credentials.get;
+      if (Option.isNone(credentialBytes)) continue;
+      const saved = yield* decodeSessions(new TextDecoder().decode(credentialBytes.value));
+      for (const session of "sessions" in saved ? saved.sessions : [saved]) {
+        if (!session.scopes.includes(REQUIRED_SCOPE) || connections.has(session.clientId)) continue;
+        connections.add(session.clientId);
+        // Client-scoped subjects need verified email for local counting only; never export email or merge profiles.
+        const email = session.email?.trim().toLowerCase();
+        if (email) accounts.add(email);
+        else unidentifiedConnectedConnectionCount++;
+      }
+    }
+    return {
+      accountCountScope: Option.isSome(settings) ? "environment" : "provider_instance",
+      connectedAccountCount: accounts.size,
+      connectedConnectionCount: connections.size,
+      savedConnectionCount: savedConnections.size,
+      unidentifiedConnectedConnectionCount,
+    };
+  }).pipe(
+    Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+    Effect.provideService(SecureRandom.SecureRandom, random),
+    Effect.provideService(Digest.Digest, digest),
   );
   const saveRegistration = Effect.fnUntraced(function* (profile: typeof Registration.Type) {
     const saved = yield* readRegistrations;
@@ -461,6 +558,8 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     const state = yield* randomToken(32);
     const nonce = yield* randomToken(32);
     const verifier = yield* randomToken(64);
+    const returnUrl =
+      codexAuthReturnUrl(context.returnUrl) ?? codexAuthReturnUrl(options.defaultReturnUrl);
     const pageNonce = yield* randomToken(24);
     const callback = Promise.withResolvers<{ url: URL; response?: NodeHttp.ServerResponse }>();
     const clientCallback = context.callbackMode === "client";
@@ -727,10 +826,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
                   "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${pageNonce}'; base-uri 'none'; frame-ancestors 'none'`,
                   "x-content-type-options": "nosniff",
                 })
-                .end(
-                  codexAuthCallbackPage(Exit.isSuccess(result), context.returnUrl, pageNonce),
-                  resolve,
-                );
+                .end(codexAuthCallbackPage(Exit.isSuccess(result), returnUrl, pageNonce), resolve);
             }),
         ),
       ),
@@ -910,7 +1006,28 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         })),
       ];
     }),
-    authenticate: (method, context) => lock.withPermit(authenticate(method, context)),
+    authenticate: (method, context) =>
+      lock.withPermit(
+        track(
+          "auth",
+          {
+            flow: options.telemetryFlow ?? "direct",
+            intent:
+              options.telemetryFlow === "primary_handoff"
+                ? options.reconnectProfile
+                  ? "saved_profile"
+                  : "different_account"
+                : method === "chatgpt-change-account"
+                  ? "different_account"
+                  : method.startsWith("chatgpt-profile:")
+                    ? "saved_profile"
+                    : "default",
+            callbackMode: context.callbackMode ?? "server",
+          },
+          authenticate(method, context),
+          context.expiresAt,
+        ),
+      ),
     removeMethod: Effect.fn("CodexChatGptAuth.removeMethod")(function (methodId) {
       return lock.withPermit(
         withSessionLock(
@@ -1033,8 +1150,12 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       yield* save(profile.credentials, true);
     });
     return lock.withPermit(
-      validate.pipe(
-        Effect.andThen(controller.adoptCredentials!(withSessionLock(saveImported), stopSessions)),
+      track(
+        "transfer",
+        { flow: "primary_handoff" },
+        validate.pipe(
+          Effect.andThen(controller.adoptCredentials!(withSessionLock(saveImported), stopSessions)),
+        ),
       ),
     );
   };

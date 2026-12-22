@@ -1,16 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
 import type {
-  ExecId,
   McpStartupFailure,
   ProviderApprovalPushHooks,
   ProviderInstanceId,
-  RunCodeEnvelope,
   ThreadId,
 } from "@onicode/contracts";
 import type { HtmlRenderReference } from "@onicode/shared/htmlRender";
+import { stableStringify } from "@onicode/shared/relaySigning";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,14 +28,6 @@ const MAX_KEPT_TOOL_RESULTS = 64;
 const MAX_KEPT_TOOL_RESULT_BYTES = 32 * 1024 * 1024;
 // A request whose call never comes back for its answer stays until the session ends.
 const MAX_KEPT_APPROVAL_REQUESTS = 8;
-const MAX_KEPT_RUN_CODE_RESULTS = 64;
-
-/** Claude keys a `run_code` call by its tool use; agy's MCP call has no id, so by exec. */
-export type RunCodeResultKey = { readonly toolUseId: string } | { readonly execId: ExecId };
-/** A `run_code` envelope as the turn item keeps it: no `text`, inline images with their data. */
-export type RunCodeItemEnvelope = Omit<typeof RunCodeEnvelope.Encoded, "text">;
-const runCodeKey = (key: RunCodeResultKey) =>
-  "toolUseId" in key ? `tool:${key.toolUseId}` : `exec:${key.execId}`;
 
 // Antigravity truncates long HTML arguments to a marked tail of at most 8,000 characters.
 const BOUNDED_TEXT_MARKER = "[Earlier output truncated]\n\n";
@@ -65,8 +55,6 @@ export interface OniApprovalRequest {
   /** The whole question, as the provider's client hands it on. */
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
-  /** A script's pushes, by the cwd each pushes from (code mode). */
-  readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>> | undefined;
   /** What an answer is given for; an answer to another state does not count for this request. */
   readonly state?: string | undefined;
 }
@@ -77,37 +65,10 @@ export interface KeptApprovalRequest extends OniApprovalRequest {
   readonly approved?: boolean | undefined;
 }
 
-/** `"rotate"` while a replaced credential still serves a live process, `"expired"` past its deadline. */
-export type CredentialRotationState = "none" | "rotate" | "expired";
-
-interface CredentialRotation {
-  readonly oldId: string;
-  readonly deadline: number;
+interface ToolResultState {
+  readonly entries: ReadonlyMap<ThreadId, ReadonlyArray<KeptToolResult>>;
+  readonly epochs: ReadonlyMap<ThreadId, number>;
 }
-
-interface ToolResults {
-  readonly epoch: number;
-  readonly kept: ReadonlyArray<KeptToolResult>;
-}
-
-interface ProviderSession {
-  readonly config: McpProviderSessionConfig;
-  /** Set once the adapter asks for capture; most adapters never take results back. */
-  readonly toolResults: ToolResults | undefined;
-}
-
-// Key order must not change a hash: adapters hash the call's input as the agent echoed it.
-const stableStringify = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
-  if (Predicate.isObject(value)) {
-    return `{${Object.entries(value)
-      .filter(([, entry]) => entry !== undefined)
-      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-};
 
 const hashText = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
@@ -116,21 +77,7 @@ export const hashToolInput = (input: unknown): string => {
   return hashText(stableStringify(normalized));
 };
 
-export type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
-
-export function startupFailureScope(
-  session: McpProviderSessionConfig | undefined,
-  name: string,
-): Pick<McpStartupFailure, "definedBy" | "projectId"> {
-  const supplied = session?.tools?.servers.some((server) => server.name === name);
-  const definedBy: McpStartupFailure["definedBy"] = !supplied
-    ? "agent"
-    : session?.mcpProject?.servers.has(name)
-      ? "project"
-      : "settings";
-  const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
-  return { definedBy, projectId };
-}
+type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
 
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
@@ -166,10 +113,7 @@ export class McpProviderSessions extends Context.Service<
       input: PageInput,
       reported?: HtmlRenderReference,
     ) => Effect.Effect<HtmlRenderReference | undefined>;
-    /** Called by adapters that take results back, before the provider gets the MCP session. */
-    readonly captureToolResults: (threadId: ThreadId) => Effect.Effect<void>;
-    /** Undefined while the thread's session does not capture. */
-    readonly toolResultEpoch: (threadId: ThreadId) => Effect.Effect<number | undefined>;
+    readonly toolResultEpoch: (threadId: ThreadId) => Effect.Effect<number>;
     readonly recordToolResult: (
       threadId: ThreadId,
       toolName: string,
@@ -189,27 +133,10 @@ export class McpProviderSessions extends Context.Service<
       reported?: Record<string, unknown>,
     ) => Effect.Effect<Record<string, unknown> | undefined>;
     readonly clearToolResults: (threadId: ThreadId) => Effect.Effect<void>;
-    // A `run_code` result's envelope with every image it attached, inline or not, so the adapter
-    // can put them on the turn item whatever the provider kept of the result.
-    readonly recordRunCodeResult: (
-      threadId: ThreadId,
-      key: RunCodeResultKey,
-      envelope: RunCodeItemEnvelope,
-    ) => Effect.Effect<void>;
-    readonly takeRunCodeResult: (
-      threadId: ThreadId,
-      key: RunCodeResultKey,
-    ) => Effect.Effect<RunCodeItemEnvelope | undefined>;
-    // agy's current session mode as the adapter last learned it; `auto` may degrade to `default`.
-    readonly setLiveSessionMode: (
-      threadId: ThreadId,
-      modeId: string | undefined,
-    ) => Effect.Effect<void>;
-    readonly liveSessionMode: (threadId: ThreadId) => Effect.Effect<string | undefined>;
     // The provider's client hands an adapter a server name and the message. This is how the
-    // adapter learns a request is Onicode's own, and what it names, from Onicode: kept from when
-    // Onicode asks until it has the answer. Recording returns the request's own id, and only that
-    // id forgets it: two calls may ask the same thing at once, and one may outlive its session.
+    // adapter learns a request is Onicode's own, and what it names, from Onicode itself: kept from when
+    // Onicode asks until it has the answer. Recording returns the request's own id, and only that id
+    // forgets it: two calls may ask the same thing at once, and one may outlive its session.
     readonly recordApprovalRequest: (
       threadId: ThreadId,
       request: OniApprovalRequest,
@@ -219,8 +146,8 @@ export class McpProviderSessions extends Context.Service<
       message: string,
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
     readonly forgetApprovalRequest: (threadId: ThreadId, id: string) => Effect.Effect<void>;
-    // An adapter that shows Onicode's own requests says so for its provider instance and passes
-    // on each answer the person gave in the app. It is handed the message and no id, so the answer
+    // An adapter that shows Onicode's own requests says so for its provider instance and passes on
+    // each answer the person gave in the app. It is handed the message and no id, so the answer
     // counts for every request of the thread asking `message` that has none yet. For those
     // instances that answer, not the client's reply, is what Onicode goes by.
     readonly showsApprovalRequests: (providerInstanceId: ProviderInstanceId) => Effect.Effect<void>;
@@ -245,27 +172,6 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       id: string,
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
-    // A process that reads its credential once at spawn pins it: a re-issue then leaves the
-    // pinned credential valid, as a pending rotation, until a restarted process lists its tools.
-    readonly pinCredentialToProcess: (
-      threadId: ThreadId,
-      providerSessionId: string,
-    ) => Effect.Effect<void>;
-    readonly pinnedCredential: (threadId: ThreadId) => Effect.Effect<string | undefined>;
-    /**
-     * Records `oldId` as the pending rotation's until `deadline` (epoch milliseconds) and answers
-     * whether it did. One already pending for `oldId` keeps its deadline; one for an id whose
-     * process a restart replaced gives way.
-     */
-    readonly deferRevocation: (
-      threadId: ThreadId,
-      oldId: string,
-      deadline: number,
-    ) => Effect.Effect<boolean>;
-    readonly pendingRevocation: (threadId: ThreadId) => Effect.Effect<string | undefined>;
-    readonly rotationState: (threadId: ThreadId) => Effect.Effect<CredentialRotationState>;
-    /** Ends the rotation and returns the id to revoke, unless the pinned process still holds it. */
-    readonly rotationListed: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   }
 >()("@onicode/provider-core/server/McpProviderSessions") {}
 
@@ -363,41 +269,28 @@ const withinByteLimit = (kept: ReadonlyArray<KeptToolResult>): ReadonlyArray<Kep
   return rest;
 };
 
-const updateToolResults = (
-  sessions: ReadonlyMap<ThreadId, ProviderSession>,
-  threadId: ThreadId,
-  update: (current: ToolResults) => ToolResults,
-): ReadonlyMap<ThreadId, ProviderSession> => {
-  const session = sessions.get(threadId);
-  return session?.toolResults === undefined
-    ? sessions
-    : new Map(sessions).set(threadId, {
-        ...session,
-        toolResults: update(session.toolResults),
-      });
+const clearThreadToolResults = (state: ToolResultState, threadId: ThreadId): ToolResultState => {
+  const entries = new Map(state.entries);
+  entries.delete(threadId);
+  const epochs = new Map(state.epochs);
+  epochs.set(threadId, (state.epochs.get(threadId) ?? 0) + 1);
+  return { entries, epochs };
 };
 
 interface ThreadStoreState {
-  readonly sessions: ReadonlyMap<ThreadId, ProviderSession>;
+  readonly sessions: ReadonlyMap<ThreadId, McpProviderSessionConfig>;
   readonly htmlRenders: ReadonlyMap<ThreadId, ReadonlyArray<KeptHtmlRender>>;
+  readonly toolResultState: ToolResultState;
   readonly approvalRequests: ReadonlyMap<ThreadId, ReadonlyArray<KeptApprovalRequest>>;
-  readonly runCodeResults: ReadonlyMap<ThreadId, ReadonlyMap<string, RunCodeItemEnvelope>>;
-  readonly liveSessionModes: ReadonlyMap<ThreadId, string>;
-  readonly pinnedCredentials: ReadonlyMap<ThreadId, string>;
-  readonly rotations: ReadonlyMap<ThreadId, CredentialRotation>;
 }
 
 const make = Effect.gen(function* () {
   const failures = yield* SubscriptionRef.make<ReadonlyArray<StartupFailure>>([]);
-  // One Ref for all per-thread state so session swaps, clears, and rotations are atomic.
   const store = yield* Ref.make<ThreadStoreState>({
     sessions: new Map(),
     htmlRenders: new Map(),
+    toolResultState: { entries: new Map(), epochs: new Map() },
     approvalRequests: new Map(),
-    runCodeResults: new Map(),
-    liveSessionModes: new Map(),
-    pinnedCredentials: new Map(),
-    rotations: new Map(),
   });
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
@@ -424,9 +317,15 @@ const make = Effect.gen(function* () {
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
       function* (threadId, instanceId, name, status) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
-        const session = (yield* Ref.get(store)).sessions.get(threadId)?.config;
+        const session = (yield* Ref.get(store)).sessions.get(threadId);
         if (session?.subagent) return;
-        const { definedBy, projectId } = startupFailureScope(session, name);
+        const supplied = session?.tools?.servers.some((server) => server.name === name);
+        const definedBy = !supplied
+          ? "agent"
+          : session?.mcpProject?.servers.has(name)
+            ? "project"
+            : "settings";
+        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
         yield* SubscriptionRef.updateSome(failures, (current) => {
           const index = current.findIndex(
             (entry) =>
@@ -441,7 +340,6 @@ const make = Effect.gen(function* () {
           if (index < 0) return Option.some([...current, failure]);
           const previous = current[index]!;
           return previous.canDisable === failure.canDisable &&
-            previous.signIn?.threadId === failure.signIn?.threadId &&
             previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
             ? Option.none()
             : Option.some(current.with(index, failure));
@@ -457,36 +355,29 @@ const make = Effect.gen(function* () {
     }),
     set: Effect.fn("McpProviderSessions.set")(function (config) {
       return Ref.update(store, (current) => {
-        const existing = current.sessions.get(config.threadId);
-        const replaced = existing?.config.providerSessionId !== config.providerSessionId;
-        const sessions = new Map(current.sessions).set(config.threadId, {
-          config,
-          toolResults: replaced ? undefined : existing?.toolResults,
-        });
+        const replaced =
+          current.sessions.get(config.threadId)?.providerSessionId !== config.providerSessionId;
+        const sessions = new Map(current.sessions).set(config.threadId, config);
         if (!replaced) {
           return { ...current, sessions };
         }
         return {
-          ...current,
           sessions,
           htmlRenders: withoutThread(current.htmlRenders, config.threadId),
+          toolResultState: clearThreadToolResults(current.toolResultState, config.threadId),
           approvalRequests: withoutThread(current.approvalRequests, config.threadId),
-          runCodeResults: withoutThread(current.runCodeResults, config.threadId),
         };
       });
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
-      return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)?.config));
+      return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)));
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
       return Ref.update(store, (current) => ({
         sessions: withoutThread(current.sessions, threadId),
         htmlRenders: withoutThread(current.htmlRenders, threadId),
+        toolResultState: clearThreadToolResults(current.toolResultState, threadId),
         approvalRequests: withoutThread(current.approvalRequests, threadId),
-        runCodeResults: withoutThread(current.runCodeResults, threadId),
-        liveSessionModes: withoutThread(current.liveSessionModes, threadId),
-        pinnedCredentials: withoutThread(current.pinnedCredentials, threadId),
-        rotations: withoutThread(current.rotations, threadId),
       }));
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
@@ -534,52 +425,46 @@ const make = Effect.gen(function* () {
         });
       },
     ),
-    captureToolResults: Effect.fn("McpProviderSessions.captureToolResults")(function (threadId) {
-      return Ref.update(store, (current) => {
-        const session = current.sessions.get(threadId);
-        return session === undefined || session.toolResults !== undefined
-          ? current
-          : {
-              ...current,
-              sessions: new Map(current.sessions).set(threadId, {
-                ...session,
-                toolResults: { epoch: 0, kept: [] },
-              }),
-            };
-      });
-    }),
     toolResultEpoch: Effect.fn("McpProviderSessions.toolResultEpoch")(function (threadId) {
       return Ref.get(store).pipe(
-        Effect.map((current) => current.sessions.get(threadId)?.toolResults?.epoch),
+        Effect.map((current) => current.toolResultState.epochs.get(threadId) ?? 0),
       );
     }),
     recordToolResult: Effect.fn("McpProviderSessions.recordToolResult")(
       function (threadId, toolName, input, output, options) {
+        const providerSessionId = options?.providerSessionId;
+        const canonicalTool = resolveOniMcpToolId(toolName) ?? toolName;
+        const entry: KeptToolResult = {
+          toolName: canonicalTool,
+          inputHash: hashToolInput(input),
+          outputJson: stableStringify(output),
+          output,
+        };
+        const expectedEpoch = options?.epoch;
         return Ref.update(store, (current) => {
-          const session = current.sessions.get(threadId);
-          if (
-            session?.toolResults === undefined ||
+          if (providerSessionId !== undefined) {
+            const activeSession = current.sessions.get(threadId);
             // A handler finishing after session replacement must not populate the new session.
-            (options?.providerSessionId !== undefined &&
-              options.providerSessionId !== session.config.providerSessionId) ||
-            // A handler finishing after its turn closed must not populate the next turn.
-            (options?.epoch !== undefined && options.epoch !== session.toolResults.epoch)
-          ) {
+            if (
+              activeSession !== undefined &&
+              activeSession.providerSessionId !== providerSessionId
+            ) {
+              return current;
+            }
+          }
+          const state = current.toolResultState;
+          // A handler finishing after its turn closed must not populate the next turn.
+          if (expectedEpoch !== undefined && (state.epochs.get(threadId) ?? 0) !== expectedEpoch) {
             return current;
           }
-          const entry: KeptToolResult = {
-            toolName: resolveOniMcpToolId(toolName) ?? toolName,
-            inputHash: hashToolInput(input),
-            outputJson: stableStringify(output),
-            output,
-          };
-          return {
-            ...current,
-            sessions: updateToolResults(current.sessions, threadId, ({ epoch, kept }) => ({
-              epoch,
-              kept: withinByteLimit([...kept, entry].slice(-MAX_KEPT_TOOL_RESULTS)),
-            })),
-          };
+          const entries = new Map(state.entries);
+          entries.set(
+            threadId,
+            withinByteLimit(
+              [...(entries.get(threadId) ?? []), entry].slice(-MAX_KEPT_TOOL_RESULTS),
+            ),
+          );
+          return { ...current, toolResultState: { ...state, entries } };
         });
       },
     ),
@@ -587,75 +472,28 @@ const make = Effect.gen(function* () {
       function (threadId, toolName, input, reported) {
         const canonicalTool = resolveOniMcpToolId(toolName) ?? toolName;
         return Ref.modify(store, (current) => {
-          const kept = current.sessions.get(threadId)?.toolResults?.kept ?? [];
+          const state = current.toolResultState;
+          const kept = state.entries.get(threadId) ?? [];
           const index = matchingToolResultIndex(kept, canonicalTool, input, reported);
           if (index === -1) {
             return [undefined, current];
           }
-          return [
-            kept[index]!.output,
-            {
-              ...current,
-              sessions: updateToolResults(current.sessions, threadId, ({ epoch }) => ({
-                epoch,
-                kept: kept.filter((_, keptIndex) => keptIndex !== index),
-              })),
-            },
-          ];
+          const rest = kept.filter((_, keptIndex) => keptIndex !== index);
+          const entries = new Map(state.entries);
+          if (rest.length === 0) {
+            entries.delete(threadId);
+          } else {
+            entries.set(threadId, rest);
+          }
+          return [kept[index]!.output, { ...current, toolResultState: { ...state, entries } }];
         });
       },
     ),
     clearToolResults: Effect.fn("McpProviderSessions.clearToolResults")(function (threadId) {
       return Ref.update(store, (current) => ({
         ...current,
-        sessions: updateToolResults(current.sessions, threadId, ({ epoch }) => ({
-          epoch: epoch + 1,
-          kept: [],
-        })),
-        runCodeResults: withoutThread(current.runCodeResults, threadId),
+        toolResultState: clearThreadToolResults(current.toolResultState, threadId),
       }));
-    }),
-    recordRunCodeResult: Effect.fn("McpProviderSessions.recordRunCodeResult")(
-      function (threadId, key, envelope) {
-        return Ref.update(store, (current) => {
-          const kept = new Map(current.runCodeResults.get(threadId));
-          kept.delete(runCodeKey(key));
-          kept.set(runCodeKey(key), envelope);
-          while (kept.size > MAX_KEPT_RUN_CODE_RESULTS) kept.delete(kept.keys().next().value!);
-          return {
-            ...current,
-            runCodeResults: new Map(current.runCodeResults).set(threadId, kept),
-          };
-        });
-      },
-    ),
-    takeRunCodeResult: Effect.fn("McpProviderSessions.takeRunCodeResult")(function (threadId, key) {
-      return Ref.modify(store, (current) => {
-        const kept = current.runCodeResults.get(threadId);
-        const envelope = kept?.get(runCodeKey(key));
-        if (kept === undefined || envelope === undefined) return [undefined, current];
-        const rest = new Map(kept);
-        rest.delete(runCodeKey(key));
-        const runCodeResults =
-          rest.size === 0
-            ? withoutThread(current.runCodeResults, threadId)
-            : new Map(current.runCodeResults).set(threadId, rest);
-        return [envelope, { ...current, runCodeResults }];
-      });
-    }),
-    setLiveSessionMode: Effect.fn("McpProviderSessions.setLiveSessionMode")(
-      function (threadId, modeId) {
-        return Ref.update(store, (current) => ({
-          ...current,
-          liveSessionModes:
-            modeId === undefined
-              ? withoutThread(current.liveSessionModes, threadId)
-              : new Map(current.liveSessionModes).set(threadId, modeId),
-        }));
-      },
-    ),
-    liveSessionMode: Effect.fn("McpProviderSessions.liveSessionMode")(function (threadId) {
-      return Ref.get(store).pipe(Effect.map((current) => current.liveSessionModes.get(threadId)));
     }),
     recordApprovalRequest: Effect.fn("McpProviderSessions.recordApprovalRequest")(
       function (threadId, request) {
@@ -735,51 +573,6 @@ const make = Effect.gen(function* () {
       },
     ),
     takeApprovalRequest: Effect.fn("McpProviderSessions.takeApprovalRequest")(takeApprovalRequest),
-    pinCredentialToProcess: Effect.fn("McpProviderSessions.pinCredentialToProcess")(
-      function (threadId, providerSessionId) {
-        return Ref.update(store, (current) => ({
-          ...current,
-          pinnedCredentials: new Map(current.pinnedCredentials).set(threadId, providerSessionId),
-        }));
-      },
-    ),
-    pinnedCredential: Effect.fn("McpProviderSessions.pinnedCredential")(function (threadId) {
-      return Ref.get(store).pipe(Effect.map((current) => current.pinnedCredentials.get(threadId)));
-    }),
-    deferRevocation: Effect.fn("McpProviderSessions.deferRevocation")(
-      function (threadId, oldId, deadline) {
-        return Ref.modify(store, (current) =>
-          current.rotations.get(threadId)?.oldId === oldId
-            ? [false, current]
-            : [
-                true,
-                {
-                  ...current,
-                  rotations: new Map(current.rotations).set(threadId, { oldId, deadline }),
-                },
-              ],
-        );
-      },
-    ),
-    pendingRevocation: Effect.fn("McpProviderSessions.pendingRevocation")(function (threadId) {
-      return Ref.get(store).pipe(Effect.map((current) => current.rotations.get(threadId)?.oldId));
-    }),
-    rotationState: Effect.fn("McpProviderSessions.rotationState")(function* (threadId) {
-      const rotation = (yield* Ref.get(store)).rotations.get(threadId);
-      if (rotation === undefined) return "none";
-      return (yield* Clock.currentTimeMillis) >= rotation.deadline ? "expired" : "rotate";
-    }),
-    rotationListed: Effect.fn("McpProviderSessions.rotationListed")(function (threadId) {
-      return Ref.modify(store, (current) => {
-        const pinned = current.pinnedCredentials.get(threadId);
-        const rotation = current.rotations.get(threadId);
-        if (rotation === undefined || rotation.oldId === pinned) return [undefined, current];
-        return [
-          rotation.oldId,
-          { ...current, rotations: withoutThread(current.rotations, threadId) },
-        ];
-      });
-    }),
   });
 });
 

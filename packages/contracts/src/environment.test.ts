@@ -28,11 +28,7 @@ describe("ExecutionEnvironmentDescriptor", () => {
         }).capabilities.serverInstallation,
       ).toEqual(installation);
     }
-    const spaced = {
-      kind: "oni-launcher",
-      launcher: "/opt/bin/onicode ",
-      baseDir: " /data/onicode ",
-    };
+    const spaced = { kind: "oni-launcher", launcher: "/opt/bin/onicode ", baseDir: " /data/onicode " };
     expect(
       decodeDescriptor({
         ...descriptor,

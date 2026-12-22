@@ -1,6 +1,6 @@
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "~/icons";
+import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { useState, type CSSProperties } from "react";
 
@@ -56,7 +56,6 @@ export function MediaVideoPlayer({
   const [playing, setPlaying] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
-  const [recovered, setRecovered] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [preloadedSrc, setPreloadedSrc] = useState<string | null>(null);
   const src = playbackSource?.src ?? latestSrc;
@@ -143,7 +142,7 @@ export function MediaVideoPlayer({
         <span
           role="alert"
           className={cn(
-            "flex aspect-video max-h-full w-full flex-col items-center justify-center gap-3 rounded-lg border border-border p-4 text-center text-sm text-muted-foreground",
+            "flex aspect-video max-h-full w-full flex-col items-center justify-center gap-3 rounded-lg border border-border/40 bg-muted/40 p-4 text-center text-sm text-muted-foreground",
             stateClassName,
           )}
         >
@@ -197,15 +196,7 @@ export function MediaVideoPlayer({
           onError={() => {
             setPlaying(false);
             setPlaybackSource(null);
-            if (latestSrc !== null && src !== latestSrc) return;
-            // A signed URL dies with the file it was minted for, so a replaced file needs a
-            // new one. Once per player: a file that cannot play fails again on the new URL.
-            if (onRetry && !recovered) {
-              setRecovered(true);
-              void retry();
-            } else {
-              setFailedSrc(src);
-            }
+            if (latestSrc === null || src === latestSrc) setFailedSrc(src);
           }}
         />
       ) : (

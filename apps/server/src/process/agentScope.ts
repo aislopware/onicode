@@ -12,7 +12,6 @@ import {
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveCommandPath } from "@onicode/shared/shell";
 import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -36,12 +35,6 @@ export function ownedAgentSlice(stateDir: string): string {
   const hash = NodeCrypto.createHash("sha256").update(stateDir).digest("hex").slice(0, 12);
   return `app-onicode-agents-${hash}.slice`;
 }
-
-export const WindowsKillJobProvider = Context.Reference<
-  (pid: number) => WindowsKillJob | undefined
->("onicode/process/agentScope/WindowsKillJobProvider", {
-  defaultValue: () => windowsKillJob,
-});
 
 const GiB = 1024 ** 3;
 
@@ -112,53 +105,32 @@ const MAX_TRACKED_THREADS = 500;
 const unitName = (name: string, suffix: string) =>
   `onicode-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
 
-const MAX_STOPPED_WINDOWS_UNITS = 500;
-
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
-function makeWindows(createKillJob: (pid: number) => WindowsKillJob | undefined): AgentScopeShape {
+function makeWindows(): AgentScopeShape {
   const jobs = new Map<string, WindowsKillJob>();
-  // Units stopped before `hold` (for example an exit or scope close racing spawn).
-  // Bounded because a failed spawn can call `stop` without ever calling `hold`.
-  const stoppedUnits = new Set<string>();
-  const recordStopped = (unit: string) => {
-    stoppedUnits.delete(unit);
-    stoppedUnits.add(unit);
-    if (stoppedUnits.size > MAX_STOPPED_WINDOWS_UNITS) {
-      const oldest = stoppedUnits.values().next().value;
-      if (oldest !== undefined) stoppedUnits.delete(oldest);
-    }
-  };
   return {
     ...AgentScope.defaultValue(),
     wrap: ({ command, args, name }) =>
       Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
     hold: (unit, pid) =>
       Effect.sync(() => {
-        if (stoppedUnits.delete(unit)) {
-          createKillJob(pid)?.stop();
-          return;
-        }
         if (jobs.has(unit)) return;
-        const job = createKillJob(pid);
+        const job = windowsKillJob(pid);
         if (job !== undefined) jobs.set(unit, job);
       }),
     windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
     stop: (unit) =>
       Effect.sync(() => {
         const job = jobs.get(unit);
-        if (job !== undefined) {
-          jobs.delete(unit);
-          job.stop();
-          return;
-        }
-        recordStopped(unit);
+        jobs.delete(unit);
+        job?.stop();
       }),
   };
 }
 
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  if (platform === "win32") return makeWindows(yield* WindowsKillJobProvider);
+  if (platform === "win32") return makeWindows();
   if (platform === "darwin") {
     const clock = yield* Clock.Clock;
     const roots = new Map<number, AgentProcess>();
@@ -534,40 +506,23 @@ export const make = Effect.gen(function* () {
       if (controlGroup === undefined || controlGroup.length === 0) return undefined;
       sliceControlGroup = controlGroup;
     }
-    const slice = sliceControlGroup;
-    const ownedControlGroup = path.join(slice, ownedSlice);
-    const list = (controlGroup: string) =>
-      fileSystem
-        .readDirectory(path.join("/sys/fs/cgroup", controlGroup))
-        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    // Everything the slice's memory.pressure counts: persistent terminals beside the server
-    // slices, and the agents in each server slice.
-    const sliceEntries = yield* list(slice);
-    const groups = [
-      { controlGroup: slice, entries: sliceEntries },
-      ...(yield* Effect.forEach(
-        sliceEntries.filter((entry) => entry.endsWith(".slice")),
-        (entry) => {
-          const controlGroup = path.join(slice, entry);
-          return Effect.map(list(controlGroup), (entries) => ({ controlGroup, entries }));
-        },
-      )),
-    ];
+    const ownedControlGroup = path.join(sliceControlGroup, ownedSlice);
+    const entries = yield* fileSystem
+      .readDirectory(path.join("/sys/fs/cgroup", ownedControlGroup))
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     const threadByUnit = new Map(
       [...scopeByThread].flatMap(([threadId, tracked]) =>
         tracked.shared ? [] : [[tracked.unit, threadId] as const],
       ),
     );
     return {
-      slice,
-      scopes: groups.flatMap(({ controlGroup, entries }) =>
-        entries.flatMap((unit) => {
-          const agent = /^onicode-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
-          if (agent === undefined) return [];
-          const threadId = controlGroup === ownedControlGroup ? threadByUnit.get(unit) : undefined;
-          return [{ path: path.join(controlGroup, unit), threadId, agent }];
-        }),
-      ),
+      slice: sliceControlGroup,
+      scopes: entries.flatMap((unit) => {
+        const agent = /^onicode-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
+        return agent === undefined
+          ? []
+          : [{ path: path.join(ownedControlGroup, unit), threadId: threadByUnit.get(unit), agent }];
+      }),
     } satisfies AgentControlGroups;
   });
 

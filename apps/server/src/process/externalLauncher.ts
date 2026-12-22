@@ -18,13 +18,7 @@ import {
 import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@onicode/shared/editor";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { windowsEnvironmentVariable } from "@onicode/shared/windowsEnvironmentConfig";
 import { isCommandAvailable, resolveSpawnCommand } from "@onicode/shared/shell";
-import {
-  windowsPowerShellPath,
-  windowsRoot,
-  windowsSystem32Path,
-} from "@onicode/shared/windowsSystem";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -40,12 +34,13 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
-import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
+import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
+  ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherEditorSpawnError,
   ExternalLauncherNoDesktopSessionError,
@@ -109,10 +104,8 @@ const compactEnv = (input: Record<string, Option.Option<string>>): NodeJS.Proces
   );
 
 const BrowserLaunchEnvConfig = Config.all({
-  SystemRoot: Config.String("SystemRoot").pipe(Config.option),
   SYSTEMROOT: Config.String("SYSTEMROOT").pipe(Config.option),
   windir: Config.String("windir").pipe(Config.option),
-  WINDIR: Config.String("WINDIR").pipe(Config.option),
   WSL_DISTRO_NAME: Config.String("WSL_DISTRO_NAME").pipe(Config.option),
   WSL_INTEROP: Config.String("WSL_INTEROP").pipe(Config.option),
   SSH_CONNECTION: Config.String("SSH_CONNECTION").pipe(Config.option),
@@ -135,29 +128,8 @@ const CommandLookupEnvConfig = Config.all({
   "ProgramFiles(x86)": Config.String("ProgramFiles(x86)").pipe(Config.option),
 }).pipe(Config.map(compactEnv));
 
-// Windows names ignore case, which the config provider's copy of the environment does not.
-const withWindowsNames = Effect.fn("externalLauncher.withWindowsNames")(function* (
-  read: Effect.Effect<NodeJS.ProcessEnv>,
-  names: ReadonlyArray<string>,
-) {
-  const env = yield* read;
-  if ((yield* HostProcess.Platform) !== "win32") return env;
-  const found = yield* Effect.forEach(names, (name) =>
-    windowsEnvironmentVariable(name).pipe(
-      Effect.map((value) => (value === undefined ? [] : [[name, value] as const])),
-    ),
-  );
-  return { ...env, ...Object.fromEntries(found.flat()) };
-});
-
-const readBrowserLaunchEnv = withWindowsNames(
-  BrowserLaunchEnvConfig.pipe(Effect.orElseSucceed(() => ({}))),
-  ["SystemRoot", "windir"],
-);
-const readCommandLookupEnv = withWindowsNames(
-  CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({}))),
-  ["PATHEXT", "LOCALAPPDATA", "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"],
-);
+const readBrowserLaunchEnv = BrowserLaunchEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
+const readCommandLookupEnv = CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
 
 function parseTargetPathAndPosition(target: string): Option.Option<TargetPathAndPosition> {
   const match = TARGET_WITH_POSITION_PATTERN.exec(target);
@@ -242,6 +214,14 @@ function escapePowerShellStringLiteral(input: string): string {
   return `'${input.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
 }
 
+function resolveWindowsRoot(env: NodeJS.ProcessEnv): string {
+  return env.SYSTEMROOT || env.windir || String.raw`C:\Windows`;
+}
+
+function resolvePowerShellPath(env: NodeJS.ProcessEnv = {}): string {
+  return `${resolveWindowsRoot(env)}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+}
+
 function resolveWslPowerShellPath(): string {
   return "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 }
@@ -280,38 +260,6 @@ function resolveWindowsBrowserLaunch(
       stdout: "ignore",
       stderr: "ignore",
     },
-  };
-}
-
-function buildBrowserLaunch(
-  target: string,
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv = {},
-): ProcessLaunch {
-  if (platform === "darwin") {
-    return {
-      command: "open",
-      args: [target],
-      options: DETACHED_IGNORE_STDIO_OPTIONS,
-    };
-  }
-
-  if (platform === "win32") {
-    return resolveWindowsBrowserLaunch(
-      target,
-      windowsPowerShellPath(env),
-      WINDOWS_POWERSHELL_DETACHED,
-    );
-  }
-
-  if (shouldUseWindowsHostFromWsl(platform, env)) {
-    return resolveWindowsBrowserLaunch(target, resolveWslPowerShellPath(), true);
-  }
-
-  return {
-    command: "xdg-open",
-    args: [target],
-    options: DETACHED_IGNORE_STDIO_OPTIONS,
   };
 }
 
@@ -436,7 +384,7 @@ const fileManagerRevealKindForPlatform = Effect.fn(
 > {
   if (platform === "darwin") return "finder";
   if (platform === "win32") {
-    return (yield* isCommandAvailable(windowsPowerShellPath(env), { env }))
+    return (yield* isCommandAvailable(resolvePowerShellPath(env), { env }))
       ? "file-explorer"
       : undefined;
   }
@@ -489,6 +437,38 @@ export const resolveWslFileManagerPath = Effect.fn("externalLauncher.resolveWslF
       );
   },
 );
+
+function buildBrowserLaunch(
+  target: string,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv = {},
+): ProcessLaunch {
+  if (platform === "darwin") {
+    return {
+      command: "open",
+      args: [target],
+      options: DETACHED_IGNORE_STDIO_OPTIONS,
+    };
+  }
+
+  if (platform === "win32") {
+    return resolveWindowsBrowserLaunch(
+      target,
+      resolvePowerShellPath(env),
+      WINDOWS_POWERSHELL_DETACHED,
+    );
+  }
+
+  if (shouldUseWindowsHostFromWsl(platform, env)) {
+    return resolveWindowsBrowserLaunch(target, resolveWslPowerShellPath(), true);
+  }
+
+  return {
+    command: "xdg-open",
+    args: [target],
+    options: DETACHED_IGNORE_STDIO_OPTIONS,
+  };
+}
 
 const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors")(function* (
   platform: NodeJS.Platform,
@@ -658,7 +638,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
       ...powerShellFileManagerLaunch(
         fileManagerTarget,
         `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizeWindowsFileManagerPath(fileManagerTarget))}`,
-        windowsPowerShellPath(env),
+        resolvePowerShellPath(env),
       ),
       detached: WINDOWS_POWERSHELL_DETACHED,
     };
@@ -734,7 +714,7 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
       ...powerShellFileManagerLaunch(
         target,
         buildFileManagerRevealPowerShellSource(windowsTarget, path.dirname(windowsTarget)),
-        windowsPowerShellPath(env),
+        resolvePowerShellPath(env),
       ),
       detached: WINDOWS_POWERSHELL_DETACHED,
     };
@@ -823,10 +803,10 @@ const tryRevealLinuxItem = Effect.fn("externalLauncher.tryRevealLinuxItem")(
 );
 
 const queryWindowsRegistryValue = Effect.fn("externalLauncher.queryWindowsRegistryValue")(
-  function* (regPath: string, key: string, value: ReadonlyArray<string>) {
+  function* (systemRoot: string, key: string, value: ReadonlyArray<string>) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
-      ChildProcess.make(regPath, ["query", key, ...value], {
+      ChildProcess.make(`${systemRoot}\\System32\\reg.exe`, ["query", key, ...value], {
         stdin: "ignore",
         stderr: "ignore",
       }),
@@ -848,11 +828,11 @@ type WindowsFolderHandlers = ReadonlyMap<string, "stock" | "replaced">;
 
 // The same test the PowerShell reveal makes: a verb other than none whose handler is not Explorer.
 const windowsFolderHandler = Effect.fn("externalLauncher.windowsFolderHandler")(function* (
-  regPath: string,
+  systemRoot: string,
   folderClass: string,
 ) {
   const key = `HKCR\\${folderClass}\\shell`;
-  const verb = yield* queryWindowsRegistryValue(regPath, key, ["/ve"]);
+  const verb = yield* queryWindowsRegistryValue(systemRoot, key, ["/ve"]);
   if (verb === undefined) return undefined;
   // Folder\shell has no default on stock Windows, which reg.exe prints as a localized
   // "(value not set)"; the PowerShell reveal treats that and an empty verb as stock too.
@@ -860,8 +840,8 @@ const windowsFolderHandler = Effect.fn("externalLauncher.windowsFolderHandler")(
   const command = `${key}\\${verb}\\command`;
   const [handler, delegate] = yield* Effect.all(
     [
-      queryWindowsRegistryValue(regPath, command, ["/ve"]),
-      queryWindowsRegistryValue(regPath, command, ["/v", "DelegateExecute"]),
+      queryWindowsRegistryValue(systemRoot, command, ["/ve"]),
+      queryWindowsRegistryValue(systemRoot, command, ["/v", "DelegateExecute"]),
     ],
     { concurrency: "unbounded" },
   );
@@ -875,11 +855,11 @@ const windowsFolderHandler = Effect.fn("externalLauncher.windowsFolderHandler")(
 // lookup failed is left out. Reading stdout is about 600 ms faster than spawner.string here.
 const windowsFolderHandlers = Effect.fn("externalLauncher.windowsFolderHandlers")(
   function* () {
-    const regPath = windowsSystem32Path(yield* readBrowserLaunchEnv, "reg.exe");
+    const systemRoot = resolveWindowsRoot(yield* readBrowserLaunchEnv);
     const classes = ["Directory", "Drive", "Folder"];
     const handlers = yield* Effect.forEach(
       classes,
-      (folderClass) => windowsFolderHandler(regPath, folderClass),
+      (folderClass) => windowsFolderHandler(systemRoot, folderClass),
       { concurrency: "unbounded" },
     );
     return new Map(
@@ -896,9 +876,10 @@ const windowsFolderHandlers = Effect.fn("externalLauncher.windowsFolderHandlers"
 // Session 0 has no desktop: Explorer started there runs but never shows a window.
 const isWindowsServiceSession = Effect.fn("externalLauncher.isWindowsServiceSession")(
   function* () {
+    const systemRoot = resolveWindowsRoot(yield* readBrowserLaunchEnv);
     const output = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).string(
       ChildProcess.make(
-        windowsSystem32Path(yield* readBrowserLaunchEnv, "tasklist.exe"),
+        `${systemRoot}\\System32\\tasklist.exe`,
         ["/fi", `PID eq ${process.pid}`, "/fo", "csv", "/nh"],
         { stdin: "ignore", stderr: "ignore" },
       ),
@@ -914,7 +895,7 @@ const isWindowsServiceSession = Effect.fn("externalLauncher.isWindowsServiceSess
 const revealWindowsItem = Effect.fn("externalLauncher.revealWindowsItem")(function* (
   target: string,
 ) {
-  const command = `${windowsRoot(yield* readBrowserLaunchEnv)}\\explorer.exe`;
+  const command = `${resolveWindowsRoot(yield* readBrowserLaunchEnv)}\\explorer.exe`;
   const args = [`/select,"${normalizeWindowsFileManagerPath(target)}"`];
   yield* (yield* WindowsVerbatimSpawn)(command, args).pipe(
     Effect.mapError(
@@ -1095,7 +1076,7 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
     return yield* firstAttempt.failure;
   }
   // Custom automount roots: only wslpath knows where the Windows root is; PATH interop is last.
-  const mounted = yield* toHostDrivePath(windowsPowerShellPath(env));
+  const mounted = yield* toHostDrivePath(resolvePowerShellPath(env));
   if (mounted.startsWith("/") && mounted !== launch.command) {
     const mountedAttempt = yield* spawnBrowser(mounted).pipe(Effect.result);
     if (mountedAttempt._tag === "Success") return;

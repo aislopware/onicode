@@ -5,7 +5,7 @@ import {
 } from "@onicode/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 
-import { carryFanoutSelections } from "../components/chat/draftFanoutSelections";
+import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import {
   composerDraftHasUserContent,
   composerTargetKey,

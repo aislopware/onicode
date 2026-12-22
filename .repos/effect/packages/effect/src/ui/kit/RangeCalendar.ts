@@ -132,7 +132,7 @@
  * if (!/November 12, 2026"[^>]* data-range-start/.test(html)) throw new Error("the stay doesn't start on the 12th")
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as DateTime from "../../DateTime.ts"
@@ -164,7 +164,7 @@ import { isHover } from "./internal/interaction.ts"
  *   `firstDayOfWeek`, `locale`, `disabled` and `readOnly`. A disabled or
  *   read-only range calendar sets no anchor and shows no preview.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -178,7 +178,7 @@ export const RangeCalendarProps = Schema.Struct({
 /**
  * The props of a `RangeCalendar`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -193,7 +193,7 @@ export type RangeCalendarProps = typeof RangeCalendarProps.Type
  *   `end` in order.
  * - `RequestedMonth`: as `Calendar`'s.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -205,7 +205,7 @@ export const RangeCalendarEvents = UiSchema.TaggedEnum({
 /**
  * What a `RangeCalendar` emits.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -256,7 +256,7 @@ const inRange = (date: DateTime.Utc, range: Range | null): boolean =>
  *
  * History restore drops the range in progress.
  *
- * @stability experimental
+ * @stability unstable
  * @category components
  * @since 4.2.0
  */
@@ -294,6 +294,11 @@ export const RangeCalendar = Html.component({
       ? selected
       : rangeOf(draft.anchor, draft.target)
     const preview = (date: DateTime.Utc) => draft === null ? undefined : RangeCalendarMessage.PreviewedDay({ date })
+
+    const gridPart = p.part(
+      "table",
+      (b) => b.attr("aria-multiselectable", "true")
+    )
 
     const cellPart = p.part(
       "td",
@@ -345,7 +350,12 @@ export const RangeCalendar = Html.component({
         }
         const wrap = (month: typeof calendar.months[0]) => ({
           ...month,
-          grid: p.part(month.grid, (b) => b.attr("aria-multiselectable", "true")),
+          grid: View.wrapPart(
+            gridPart,
+            <B extends View.PartTarget<"table">>(
+              element: B
+            ): ReturnType<B["attr"]> => gridPart(month.grid(element))
+          ),
           cell: View.wrapPart(
             cellPart,
             <B extends Keyed<"td">>(

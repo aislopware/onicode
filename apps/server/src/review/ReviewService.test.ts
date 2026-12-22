@@ -171,9 +171,7 @@ describe("ReviewService", () => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const workspaceRoot = yield* fs.makeTempDirectoryScoped({
-          prefix: "oni-review-workspace-",
-        });
+        const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "oni-review-workspace-" });
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-review-base-" });
         const previous = yield* fs.makeTempDirectoryScoped({ prefix: "oni-review-old-worktrees-" });
         const outsideRoot = yield* fs.makeTempDirectoryScoped({ prefix: "oni-review-outside-" });
@@ -291,9 +289,7 @@ describe("ReviewService", () => {
       const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "oni-review-workspace-" });
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-review-base-" });
       const project = yield* fs.makeTempDirectoryScoped({ prefix: "oni-review-project-" });
-      const worktreesParent = yield* fs.makeTempDirectoryScoped({
-        prefix: "oni-review-worktrees-",
-      });
+      const worktreesParent = yield* fs.makeTempDirectoryScoped({ prefix: "oni-review-worktrees-" });
       const bound = `${worktreesParent}/bound`;
       const deleted = `${worktreesParent}/deleted`;
       const unbound = yield* fs.makeTempDirectoryScoped({ prefix: "oni-review-unbound-" });

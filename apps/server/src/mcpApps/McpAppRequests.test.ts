@@ -1,14 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
-  ContextTransferId,
   EventId,
-  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
-  RunId,
   ThreadId,
   TurnItemId,
   type McpAppRequestError,
@@ -17,16 +14,13 @@ import {
   type OrchestrationV2TurnItem,
 } from "@onicode/contracts";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
-import { runCodeItemOutput } from "@onicode/shared/toolOutput";
 import { assert, describe, it } from "@effect/vitest";
-import { McpSchema } from "effect/ai";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { UpstreamMcpPool } from "../codeMode/upstream/UpstreamMcpPool.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -45,7 +39,6 @@ const instanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.4" };
 const threadId = ThreadId.make("thread-app");
-const appRunId = RunId.make("run-app");
 const itemId = TurnItemId.make("item-app");
 const providerThreadId = ProviderThreadId.make("provider-thread-app");
 const providerSessionId = ProviderSessionId.make("provider-session-app");
@@ -56,7 +49,6 @@ const deepForkId = (depth: number) => ThreadId.make(`thread-deep-${depth}`);
 const makeAppThread = (
   id: ThreadId,
   lineage: OrchestrationV2AppThread["lineage"],
-  forkedFrom: OrchestrationV2AppThread["forkedFrom"] = null,
 ): OrchestrationV2AppThread => ({
   id,
   projectId,
@@ -71,7 +63,7 @@ const makeAppThread = (
   creationSource: "web",
   activeProviderThreadId: id === threadId ? providerThreadId : null,
   lineage,
-  forkedFrom,
+  forkedFrom: null,
   createdAt: now,
   updatedAt: now,
   archivedAt: null,
@@ -106,13 +98,10 @@ const app = {
   resourceUri: "ui://weather/dashboard",
 };
 
-const makeAppItem = (
-  output: unknown,
-  toolName = "weather.get_weather",
-): OrchestrationV2TurnItem => ({
+const appItem: OrchestrationV2TurnItem = {
   id: itemId,
   threadId,
-  runId: appRunId,
+  runId: null,
   nodeId: null,
   providerThreadId,
   providerTurnId: null,
@@ -125,68 +114,14 @@ const makeAppItem = (
   completedAt: null,
   updatedAt: now,
   type: "dynamic_tool",
-  toolName,
+  toolName: "weather.get_weather",
   input: {},
-  output,
-});
-
-const appItem = makeAppItem({ oniMcpApp: app });
-
-/** A script's item, whose envelope carries the app its hub call returned. */
-const scriptItem = makeAppItem(
-  runCodeItemOutput([{ type: "text", text: "[ok · 0.10 s · exec-1]" }], {
-    ok: true,
-    execId: "exec-1",
-    mcpApp: { oniMcpApp: app, arguments: {}, result: { content: [] } },
-  }),
-  "mcp__onicode__run_code",
-);
-
-const makeUpstreamMcpPool = (options: {
-  readonly calls: Array<{ server: string; tool: string }>;
-  readonly live?: boolean;
-}) => {
-  const unused = () => Effect.die("unused in McpAppRequests.test");
-  return Layer.succeed(
-    UpstreamMcpPool,
-    UpstreamMcpPool.of({
-      prime: unused,
-      tools: () =>
-        Effect.succeed([
-          new McpSchema.Tool({
-            name: "refresh",
-            inputSchema: { type: "object" },
-            annotations: { readOnlyHint: true },
-          }),
-          new McpSchema.Tool({
-            name: "model_only",
-            inputSchema: { type: "object" },
-            _meta: { ui: { visibility: ["model"] } },
-          }),
-        ]),
-      serversForThread: () => Effect.succeed(options.live === false ? [] : ["weather"]),
-      fingerprint: unused,
-      listed: () => new Map(),
-      call: (call) =>
-        Effect.sync(() => {
-          options.calls.push({ server: call.server, tool: call.tool });
-          return new McpSchema.CallToolResult({ content: [{ type: "text", text: "ok" }] });
-        }),
-      listResources: unused,
-      readResource: () => Effect.succeed({ contents: [] } as McpSchema.ReadResourceResult),
-      forgetThread: unused,
-      sessionEnded: unused,
-      execEnded: unused,
-      serverChanged: unused,
-      policyChanged: Effect.void,
-      threadChanged: unused,
-      signInTarget: unused,
-      statusForThread: unused,
-    }),
-  );
+  output: { oniMcpApp: app },
 };
 
-const makeAdapter = (): ProviderAdapter.ProviderAdapter["Service"] => ({
+const makeAdapter = (
+  mcpApps?: ProviderAdapter.ProviderAdapterMcpApps,
+): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId,
   driver,
   getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
@@ -219,61 +154,54 @@ const makeAdapter = (): ProviderAdapter.ProviderAdapter["Service"] => ({
       readThreadSnapshot: unsupported,
       rollbackThread: unsupported,
       forkThread: unsupported,
+      ...(mcpApps === undefined ? {} : { mcpApps }),
     };
     return Effect.succeed(runtime);
   },
 });
 
-const makeLayer = (options?: {
-  readonly calls?: Array<{ server: string; tool: string }>;
-  readonly live?: boolean;
-}) => {
-  const calls = options?.calls ?? [];
+const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps }) => {
   const layerDb = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.layerTest();
+  const layerProjection = ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(layerDb),
+  );
   const layerCore = ProviderReplayHarness.layerWithRegistry(
     { name: "mcp-app-requests" },
-    ProviderAdapterRegistry.layerFromAdapters([makeAdapter()]),
+    ProviderAdapterRegistry.layerFromAdapters([makeAdapter(options?.mcpApps)]),
     { databaseLayer: layerDb, runEffectWorker: false },
   );
   const layerThreads = ThreadManagementService.layer.pipe(
     Layer.provideMerge(layerCore),
-    Layer.provide(LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerCore))),
-    Layer.provide(CommandReceiptStore.layer),
+    Layer.provide(
+      LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerCore), Layer.provide(layerDb)),
+    ),
+    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDb))),
     Layer.provideMerge(layerSettings),
   );
-  const layerModelContext = McpAppModelContext.layer;
-  const layerPool = makeUpstreamMcpPool({
-    calls,
-    ...(options?.live === false ? { live: false } : {}),
-  });
-  const layerRequests = Layer.fresh(McpAppRequests.layer).pipe(
-    Layer.provide(Layer.mergeAll(layerCore, layerThreads, layerModelContext, layerPool)),
+  const layerModelContext = McpAppModelContext.layer.pipe(Layer.provide(layerDb));
+  const layerRequests = McpAppRequests.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerCore, layerThreads, layerModelContext)),
   );
-  return Layer.mergeAll(layerCore, layerThreads, layerModelContext, layerRequests).pipe(
-    Layer.provideMerge(layerDb),
-    Layer.provideMerge(NodeCrypto.layerDigest),
-  );
+  return Layer.mergeAll(layerCore, layerProjection, layerThreads, layerModelContext, layerRequests);
 };
 
 const seedAppThread = Effect.fn("seedAppThread")(function* (
   options: {
-    readonly item?: OrchestrationV2TurnItem;
     readonly live?: boolean;
     readonly seedLineage?: boolean;
-    readonly deleted?: ReadonlyArray<ThreadId>;
   } = {},
 ) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
-  const deleted = new Set(options.deleted ?? []);
   const putThread = (thread: OrchestrationV2AppThread) =>
     projections.apply({
       id: EventId.make(`event:thread:${thread.id}`),
       type: "thread.created",
       threadId: thread.id,
       occurredAt: now,
-      payload: deleted.has(thread.id) ? { ...thread, deletedAt: now } : thread,
+      payload: thread,
     });
   yield* putThread(
     makeAppThread(threadId, {
@@ -290,36 +218,11 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
     payload: appProviderThread,
   });
   yield* projections.apply({
-    id: EventId.make("event:run"),
-    type: "run.created",
-    threadId,
-    runId: appRunId,
-    occurredAt: now,
-    payload: {
-      id: appRunId,
-      threadId,
-      ordinal: 1,
-      providerInstanceId: instanceId,
-      modelSelection,
-      providerThreadId,
-      userMessageId: MessageId.make("msg-app"),
-      rootNodeId: null,
-      activeAttemptId: null,
-      status: "completed",
-      requestedAt: now,
-      startedAt: now,
-      completedAt: now,
-      checkpointId: null,
-      contextHandoffId: null,
-    },
-  });
-  yield* projections.apply({
     id: EventId.make("event:turn-item"),
     type: "turn-item.updated",
     threadId,
-    runId: appRunId,
     occurredAt: now,
-    payload: options.item ?? appItem,
+    payload: appItem,
   });
   if (options.live !== false) {
     yield* providerSessions.open({
@@ -334,45 +237,13 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
     });
   }
   if (options.seedLineage) {
-    const putFork = (childId: ThreadId, parentId: ThreadId) =>
-      Effect.gen(function* () {
-        yield* putThread(
-          makeAppThread(
-            childId,
-            {
-              parentThreadId: parentId,
-              relationshipToParent: "fork",
-              rootThreadId: threadId,
-            },
-            { type: "run", threadId: parentId, runId: appRunId },
-          ),
-        );
-        yield* projections.apply({
-          id: EventId.make(`event:transfer:${childId}`),
-          type: "context-transfer.created",
-          threadId: childId,
-          occurredAt: now,
-          payload: {
-            id: ContextTransferId.make(`transfer:${childId}`),
-            type: "fork",
-            sourceThreadId: parentId,
-            targetThreadId: childId,
-            sourcePoint: { threadId: parentId, runId: appRunId },
-            basePoint: null,
-            sourceProviderInstanceId: instanceId,
-            targetProviderInstanceId: instanceId,
-            targetRunId: null,
-            status: "consumed",
-            resolution: null,
-            createdBy: "user",
-            error: null,
-            createdAt: now,
-            updatedAt: now,
-            consumedAt: now,
-          },
-        });
-      });
-    yield* putFork(forkId, threadId);
+    yield* putThread(
+      makeAppThread(forkId, {
+        parentThreadId: threadId,
+        relationshipToParent: "fork",
+        rootThreadId: threadId,
+      }),
+    );
     yield* putThread(
       makeAppThread(unrelatedId, {
         parentThreadId: null,
@@ -381,7 +252,13 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
       }),
     );
     for (let depth = 1; depth <= 70; depth += 1) {
-      yield* putFork(deepForkId(depth), depth === 1 ? threadId : deepForkId(depth - 1));
+      yield* putThread(
+        makeAppThread(deepForkId(depth), {
+          parentThreadId: depth === 1 ? threadId : deepForkId(depth - 1),
+          relationshipToParent: "fork",
+          rootThreadId: threadId,
+        }),
+      );
     }
   }
 });
@@ -389,7 +266,7 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
 const storedTextFor = (targetThreadId: ThreadId, targetItemId: TurnItemId) =>
   Effect.gen(function* () {
     const modelContext = yield* McpAppModelContext.McpAppModelContext;
-    const entries = yield* modelContext.forThread(targetThreadId, RunId.make("run:check"));
+    const entries = yield* modelContext.forThread(targetThreadId);
     return entries.find((entry) => entry.itemId === targetItemId)?.text;
   });
 
@@ -400,10 +277,32 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
   );
 
 describe("McpAppRequests", () => {
-  it.effect("calls a script app's tools on its own server through code mode's connection", () => {
+  const makeMcpApps = () => {
     const calls: Array<{ server: string; tool: string }> = [];
+    const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
+      listTools: () =>
+        Effect.succeed([
+          { name: "refresh", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+          {
+            name: "model_only",
+            inputSchema: { type: "object" },
+            _meta: { ui: { visibility: ["model"] } },
+          },
+        ]),
+      callTool: (input) =>
+        Effect.sync(() => {
+          calls.push({ server: input.server, tool: input.tool });
+          return { content: [{ type: "text", text: "ok" }] };
+        }),
+      readResource: () => Effect.succeed({ contents: [] }),
+    };
+    return { calls, mcpApps };
+  };
+
+  it.effect("calls tools on the app's own server and reports their read-only hint", () => {
+    const { calls, mcpApps } = makeMcpApps();
     return Effect.gen(function* () {
-      yield* seedAppThread({ item: scriptItem });
+      yield* seedAppThread();
       const requests = yield* McpAppRequests.McpAppRequests;
       const result = yield* requests.callTool({
         threadId,
@@ -413,15 +312,20 @@ describe("McpAppRequests", () => {
       });
       assert.deepEqual(result, { content: [{ type: "text", text: "ok" }] });
       assert.deepEqual(calls.at(-1), { server: "weather", tool: "refresh" });
-      const info = yield* requests.toolInfo({ threadId, itemId, name: "refresh" });
-      assert.isTrue(info.callable);
-      assert.isTrue(info.readOnly);
-      assert.deepInclude(info.tool as object, { name: "refresh", inputSchema: { type: "object" } });
-    }).pipe(Effect.provide(makeLayer({ calls })));
+      assert.deepEqual(yield* requests.toolInfo({ threadId, itemId, name: "refresh" }), {
+        callable: true,
+        readOnly: true,
+        tool: {
+          name: "refresh",
+          inputSchema: { type: "object" },
+          annotations: { readOnlyHint: true },
+        },
+      });
+    }).pipe(Effect.provide(makeLayer({ mcpApps })));
   });
 
   it.effect("refuses tools hidden from apps or missing from the server", () => {
-    const calls: Array<{ server: string; tool: string }> = [];
+    const { calls, mcpApps } = makeMcpApps();
     return Effect.gen(function* () {
       yield* seedAppThread();
       const requests = yield* McpAppRequests.McpAppRequests;
@@ -433,19 +337,8 @@ describe("McpAppRequests", () => {
         );
       }
       assert.equal(calls.length, before);
-    }).pipe(Effect.provide(makeLayer({ calls })));
+    }).pipe(Effect.provide(makeLayer({ mcpApps })));
   });
-
-  it.effect("reports a thread whose session and scripts have ended as a stopped session", () =>
-    Effect.gen(function* () {
-      yield* seedAppThread({ live: false });
-      const requests = yield* McpAppRequests.McpAppRequests;
-      assert.equal(
-        yield* reason(requests.readResource({ threadId, itemId, uri: "ui://weather/app.html" })),
-        "session-stopped",
-      );
-    }).pipe(Effect.provide(makeLayer({ live: false }))),
-  );
 
   it.effect("keeps each app's latest model context, without a live session", () =>
     Effect.gen(function* () {
@@ -486,10 +379,9 @@ describe("McpAppRequests", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
-  it.effect("stores a fork's model context under the live fork, and refuses other threads", () =>
+  it.effect("stores a fork's model context under the fork, and refuses unrelated threads", () =>
     Effect.gen(function* () {
-      // The app's thread and a fork between it and the deep fork are deleted.
-      yield* seedAppThread({ live: false, seedLineage: true, deleted: [threadId, deepForkId(1)] });
+      yield* seedAppThread({ live: false, seedLineage: true });
       const requests = yield* McpAppRequests.McpAppRequests;
       const content = [{ type: "text", text: "Seen from the fork" }];
       yield* requests.updateModelContext({
@@ -518,18 +410,6 @@ describe("McpAppRequests", () => {
         content,
       });
       assert.equal(yield* storedTextFor(deepForkId(70), itemId), "Seen from the fork");
-      assert.equal(
-        yield* reason(
-          requests.updateModelContext({
-            threadId,
-            itemId,
-            conversationThreadId: deepForkId(1),
-            content,
-          }),
-        ),
-        "request-failed",
-      );
-      assert.isUndefined(yield* storedTextFor(deepForkId(1), itemId));
-    }).pipe(Effect.provide(makeLayer({ live: false }))),
+    }).pipe(Effect.provide(makeLayer())),
   );
 });

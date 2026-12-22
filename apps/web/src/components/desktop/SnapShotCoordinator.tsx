@@ -49,7 +49,6 @@ import {
 } from "../../questionAttachments";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
-import { countHeldComposerSlots } from "../chat/composerThreadImport";
 
 type CaptureTarget = DraftId | ScopedThreadRef;
 type CaptureFailure = "missing-project" | "delivery";
@@ -64,27 +63,19 @@ function resolveExistingSnapShotTarget(
   routeThreadRef: ScopedThreadRef | null,
 ): CaptureTarget | null {
   const store = useComposerDraftStore.getState();
-  let resolved: CaptureTarget = target;
-  if (typeof resolved === "string") {
-    const draftSession = store.getDraftSession(resolved);
-    if (draftSession?.promotedTo) {
-      resolved = draftSession.promotedTo;
-    } else if (draftSession) {
-      return resolved;
-    } else {
-      const redirect = store.getPromotedDraftRedirect(resolved);
-      if (redirect === null) return null;
-      resolved = redirect;
-    }
+  if (typeof target === "string") {
+    const draftSession = store.getDraftSession(target);
+    if (draftSession?.promotedTo) return draftSession.promotedTo;
+    return draftSession ? target : store.getPromotedDraftRedirect(target);
   }
   const targetIsCurrentRoute =
     routeThreadRef !== null &&
-    routeThreadRef.environmentId === resolved.environmentId &&
-    routeThreadRef.threadId === resolved.threadId;
+    routeThreadRef.environmentId === target.environmentId &&
+    routeThreadRef.threadId === target.threadId;
   return targetIsCurrentRoute ||
-    store.getDraftSessionByRef(resolved) !== null ||
-    readThreadShell(resolved) !== null
-    ? resolved
+    store.getDraftSessionByRef(target) !== null ||
+    readThreadShell(target) !== null
+    ? target
     : null;
 }
 
@@ -176,8 +167,8 @@ async function afterNextPaint(): Promise<void> {
 export async function deliverSnapShot(
   bridge: DesktopBridge,
   item: DesktopPendingSnapShot,
-  resolveTarget: () => CaptureTarget | null,
-): Promise<boolean> {
+  resolveTarget: () => CaptureTarget,
+): Promise<void> {
   const m = await getMessages();
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
@@ -201,10 +192,6 @@ export async function deliverSnapShot(
   const source = resizeSnapShotSource(capture.source, compressed.imageSize);
   const dataUrl = compressed.recompressed ? await readFileAsDataUrl(file) : capture.dataUrl;
   const target = resolveTarget();
-  if (target === null) {
-    await dismissSnapShotAnimation(item.id);
-    return false;
-  }
   const existingImage = store.getComposerDraft(target)?.images.find(({ id }) => id === capture.id);
   const image: ComposerImageAttachment = existingImage ?? {
     type: "image",
@@ -219,13 +206,12 @@ export async function deliverSnapShot(
   if (!existingImage) {
     const questionAttachmentCount =
       typeof target === "string" ? countQuestionRequestAttachments(target) : null;
-    const attachmentCount = questionAttachmentCount ?? countHeldComposerSlots(target);
     // Only question drafts may bypass addImage's thread-session gate.
     const added =
-      attachmentCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
-      (questionAttachmentCount === null
+      questionAttachmentCount === null
         ? store.addImage(target, image)
-        : store.addImages(target, [image]).includes(capture.id));
+        : questionAttachmentCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+          store.addImages(target, [image]).includes(capture.id);
     if (!added) throw new Error(m(msg("Remove an attachment, then try this capture again.")));
   }
   const persisted: PersistedComposerImageAttachment = {
@@ -255,7 +241,6 @@ export async function deliverSnapShot(
   }
   await bridge.acknowledgeSnapShot(capture.id);
   dispatchSnapShotComposerFocus();
-  return true;
 }
 
 function useSnapShotCaptureState() {
@@ -417,14 +402,14 @@ function Active({
           try {
             // Pending captures may have arrived without a requested event; pin before reading.
             resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, target);
-            // The draft may be sent or deleted while the capture is read, so resolve its target again.
-            const delivered = await deliverSnapShot(bridge, item, () => {
-              const currentTarget = resolveExistingSnapShotTarget(target, routeThreadRef);
-              return currentTarget
-                ? resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, currentTarget)
-                : null;
-            });
-            if (!delivered) continue;
+            // The draft may be sent while the capture is read, so resolve its target again.
+            await deliverSnapShot(bridge, item, () =>
+              resolveSnapShotAttachmentTarget(
+                questionPinsRef.current,
+                item.id,
+                resolveExistingSnapShotTarget(target, routeThreadRef) ?? target,
+              ),
+            );
             captureTargetsRef.current.delete(item.id);
             questionPinsRef.current.delete(item.id);
             soundedCaptureIdsRef.current.delete(item.id);

@@ -11,7 +11,6 @@ import {
   type EnvironmentId,
   WS_METHODS,
 } from "@onicode/contracts";
-import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { useMessages } from "gt-react";
 import * as Option from "effect/Option";
@@ -20,7 +19,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
-
+import type * as Cause from "effect/Cause";
 import { useEnvironmentQuery } from "./query";
 
 export const deviceEnvironment = createDeviceEnvironmentAtoms(connectionAtomRuntime);
@@ -119,12 +118,11 @@ export interface DeviceDetailKey {
 export interface DeviceDetailView {
   /** Settings the host last confirmed, by a read or by an action's answer. */
   readonly detail: DeviceDetail | null;
-  /** Worded where it renders, so it follows a language switch. */
-  readonly failure: Cause.Cause<unknown> | null;
+  readonly error: Cause.Cause<unknown> | null;
 }
 
 export const deviceDetailAtom = Atom.family((key: DeviceDetailKey) =>
-  Atom.make<DeviceDetailView>({ detail: null, failure: null }).pipe(
+  Atom.make<DeviceDetailView>({ detail: null, error: null }).pipe(
     Atom.withLabel(`device-detail:${key.hostId}:${key.deviceId}`),
   ),
 );
@@ -143,8 +141,12 @@ export const deviceDetailReadAtom = Atom.family((key: DeviceDetailKey) =>
       })
       .pipe(
         Effect.matchCause({
-          onSuccess: (detail) => get.set(deviceDetailAtom(key), { detail, failure: null }),
-          onFailure: (cause) => get.set(deviceDetailAtom(key), { detail: null, failure: cause }),
+          onSuccess: (detail) => get.set(deviceDetailAtom(key), { detail, error: null }),
+          onFailure: (cause) =>
+            get.set(deviceDetailAtom(key), {
+              detail: null,
+              error: cause,
+            }),
         }),
       ),
   ).pipe(Atom.withLabel(`device-detail-read:${key.hostId}:${key.deviceId}`)),
@@ -175,18 +177,13 @@ export const deviceEasAccountCheck = createEnvironmentRpcQueryAtomFamily(connect
   idleTtlMs: 0,
 });
 
-/** Checks Device Farm hub identity, version, fleet counts, and lease limits. */
-export const deviceFarmIdentityCheck = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "environment-data:device:farm-identity-check",
-  tag: WS_METHODS.deviceFarmIdentity,
-  staleTimeMs: 0,
-  idleTtlMs: 0,
-});
-
-/** Discovers Device Farm hubs configured on an environment (env, farm CLI config, local daemon). */
-export const deviceFarmDiscoverQuery = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "environment-data:device:farm-discover",
-  tag: WS_METHODS.deviceFarmDiscover,
-  staleTimeMs: 10_000,
-  idleTtlMs: 30_000,
-});
+/** Who a Simlock token is, checked as the host editor's URL and token fields change. */
+export const deviceSimlockIdentityCheck = createEnvironmentRpcQueryAtomFamily(
+  connectionAtomRuntime,
+  {
+    label: "environment-data:device:simlock-identity-check",
+    tag: WS_METHODS.deviceSimlockIdentity,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+  },
+);

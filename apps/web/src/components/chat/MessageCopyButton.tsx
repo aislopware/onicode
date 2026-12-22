@@ -1,6 +1,6 @@
 import { useMessages, useGT } from "gt-react";
 import { memo, useRef } from "react";
-import { CheckIcon, CopyIcon, type IconComponent } from "~/icons";
+import { CheckIcon, CopyIcon, type LucideIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import {
@@ -20,7 +20,7 @@ export const MessageCopyButton = memo(function MessageCopyButton({
 }: {
   text: string;
   label?: string;
-  icon?: IconComponent;
+  icon?: LucideIcon;
   extraFlavors?: Readonly<Record<string, string>>;
   size?: "xs" | "icon-xs";
   variant?: "outline" | "ghost";
@@ -41,11 +41,8 @@ export const MessageCopyButton = memo(function MessageCopyButton({
       render={
         <Button
           aria-label={label}
-          // aria-disabled, not disabled: disabling the focused button drops focus to the page.
-          aria-disabled={isCopied || undefined}
-          onClick={() => {
-            if (!isCopied) copyToClipboard(text);
-          }}
+          disabled={isCopied}
+          onClick={() => copyToClipboard(text)}
           ref={ref}
           type="button"
           size={size}
@@ -53,7 +50,11 @@ export const MessageCopyButton = memo(function MessageCopyButton({
           className={className}
         />
       }
-      label={label}
+      label={
+        <>
+          <p>{label}</p>
+        </>
+      }
     >
       {isCopied ? <CheckIcon className="size-3 text-primary" /> : <Icon className="size-3" />}
     </SharedTooltipTrigger>

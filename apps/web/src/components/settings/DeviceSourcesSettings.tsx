@@ -13,31 +13,22 @@ import {
   type DeviceServiceState,
   type EasDeviceHostConfig,
   type EnvironmentId,
-  type FarmDeviceHostConfig,
   type ServerSettingsPatch,
+  type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
 } from "@onicode/contracts";
-import { ChevronDownIcon, MoreVerticalIcon as MoreVertical, PlusIcon } from "~/icons";
+import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
-import {
-  environmentAtomList,
-  environmentIdsKey,
-} from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AndroidIcon, AppleIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import {
-  Popover,
-  PopoverDescription,
-  PopoverPopup,
-  PopoverTitle,
-  PopoverTrigger,
-} from "../ui/popover";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { incompleteListings } from "../device/DeviceSetup";
@@ -58,14 +49,14 @@ import {
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
-import { FarmDeviceHostEditor } from "./FarmDeviceHostEditor";
+import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
 import {
-  farmLeaseLimits,
-  newFarmDeviceHost,
-  planFarmDeviceHostSave,
-  updateFarmDeviceHosts,
-  type FarmTokenEntry,
-} from "./farmDeviceHostsSettings.logic";
+  newSimlockDeviceHost,
+  planSimlockDeviceHostSave,
+  simlockLeaseLimits,
+  updateSimlockDeviceHosts,
+  type SimlockTokenEntry,
+} from "./simlockDeviceHostsSettings.logic";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>
@@ -102,8 +93,8 @@ interface SourceRow {
   readonly description: ReactNode;
   readonly environments: ReadonlyArray<SourceEnvironment>;
   /**
-   * One machine or account every environment reaches the same way (an SSH host, Expo, a Device Farm
-   * hub), so its platforms are the same for all of them. Local simulators differ per machine.
+   * One machine or account every environment reaches the same way (an SSH host, Expo, a Simlock
+   * pool), so its platforms are the same for all of them. Local simulators differ per machine.
    */
   readonly shared: boolean;
   readonly actions?: ReactNode;
@@ -124,7 +115,7 @@ type Editing =
       /** Where the editor checks the Expo account: an environment that holds the host. */
       readonly environmentId: EnvironmentId;
     }
-  | { readonly kind: "farm"; readonly host: FarmDeviceHostConfig; readonly isNew: boolean };
+  | { readonly kind: "simlock"; readonly host: SimlockDeviceHostConfig; readonly isNew: boolean };
 
 /** What a configured host is doing on one environment, when it is not simply working. */
 function hostStatus(
@@ -169,7 +160,7 @@ const hostPlatforms = (state: DeviceServiceState | undefined, hostId: string) =>
  */
 export function DeviceSourcesSettings(props: {
   readonly supportsEas: boolean;
-  readonly supportsFarm: boolean;
+  readonly supportsSimlock: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -200,6 +191,7 @@ export function DeviceSourcesSettings(props: {
   });
   // Environments with devices off are left out: the switch above already says so.
   const active = members.filter((member) => member.settings?.enableDeviceSupport);
+  const simlockEnabled = members.some((member) => member.settings?.simlockDeviceHostsEnabled);
   // Like every scoped setting, a change reaches the connected environments and skips the rest.
   const disabled = projectScope || busy || members.length === 0;
 
@@ -297,35 +289,35 @@ export function DeviceSourcesSettings(props: {
     if (saved) setEditing(null);
   };
 
-  const farmEnvironments = members.map((member) => ({
+  const simlockEnvironments = members.map((member) => ({
     environmentId: member.environmentId,
     label: member.label,
-    hosts: member.settings?.farmDeviceHosts ?? [],
+    hosts: member.settings?.simlockDeviceHosts ?? [],
   }));
-  const saveFarm = async (
-    host: FarmDeviceHostConfig,
-    tokens: ReadonlyMap<EnvironmentId, FarmTokenEntry>,
+  const saveSimlock = async (
+    host: SimlockDeviceHostConfig,
+    tokens: ReadonlyMap<EnvironmentId, SimlockTokenEntry>,
   ) => {
-    const plan = planFarmDeviceHostSave(farmEnvironments, host, tokens, m);
+    const plan = planSimlockDeviceHostSave(simlockEnvironments, host, tokens, m);
     if ("problem" in plan) return;
     const saved = await write(
       plan.patches.map((patch) => ({
         environmentId: patch.environmentId,
-        patch: { farmDeviceHosts: patch.hosts },
+        patch: { simlockDeviceHosts: patch.hosts },
       })),
-      gt`Device Farm hub not saved everywhere`,
+      gt`Simlock host not saved everywhere`,
     );
     if (saved) setEditing(null);
   };
-  const removeFarm = (host: FarmDeviceHostConfig) =>
+  const removeSimlock = (host: SimlockDeviceHostConfig) =>
     void write(
-      farmEnvironments
+      simlockEnvironments
         .filter((environment) => environment.hosts.some((candidate) => candidate.id === host.id))
         .map((environment) => ({
           environmentId: environment.environmentId,
-          patch: { farmDeviceHosts: updateFarmDeviceHosts(environment.hosts, host, true) },
+          patch: { simlockDeviceHosts: updateSimlockDeviceHosts(environment.hosts, host, true) },
         })),
-      gt`Device Farm hub not removed everywhere`,
+      gt`Simlock host not removed everywhere`,
     );
 
   const [testingHosts, setTestingHosts] = useState<ReadonlySet<string>>(new Set());
@@ -346,7 +338,13 @@ export function DeviceSourcesSettings(props: {
     toastManager.add({
       type: failed.length ? "error" : "success",
       title: failed.length
-        ? gt`${plural({ count: failed.length }, { one: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed`, other: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed` })}`
+        ? gt`${plural(
+            { count: failed.length },
+            {
+              one: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed`,
+              other: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed`,
+            },
+          )}`
         : gt`${{ host: host.label }}: connection checks passed`,
       description: failed.length
         ? failed
@@ -532,58 +530,35 @@ export function DeviceSourcesSettings(props: {
     }
   }
 
-  if (props.supportsFarm) {
-    const farmHosts = new Map<string, FarmDeviceHostConfig>();
-    for (const environment of farmEnvironments)
+  if (props.supportsSimlock && simlockEnabled) {
+    const simlockHosts = new Map<string, SimlockDeviceHostConfig>();
+    for (const environment of simlockEnvironments)
       for (const host of environment.hosts)
-        if (!farmHosts.has(host.id)) farmHosts.set(host.id, host);
-    for (const host of farmHosts.values()) {
-      const edit = () => setEditing({ kind: "farm", host, isNew: false });
-      const liveSummary = active
-        .map((member) => member.state?.hosts.find((candidate) => candidate.id === host.id))
-        .find((candidate) => candidate?.kind === "farm");
-      const agentSummary =
-        liveSummary?.kind === "farm" && liveSummary.agents && liveSummary.agents.length > 0
-          ? gt`${plural({ count: liveSummary.agents.length }, { one: part`${{ count: liveSummary.agents.length }} agent`, other: part`${{ count: liveSummary.agents.length }} agents` })}`
-          : undefined;
-      const description = [
-        host.hubUrl.replace(/^https?:\/\//, "").replace(/\/+$/, ""),
-        agentSummary,
-        farmLeaseLimits(host, m),
-      ]
-        .filter((part): part is string => Boolean(part))
-        .join(" · ");
+        if (!simlockHosts.has(host.id)) simlockHosts.set(host.id, host);
+    for (const host of simlockHosts.values()) {
+      const edit = () => setEditing({ kind: "simlock", host, isNew: false });
       rows.push({
-        key: `farm:${host.id}`,
+        key: `simlock:${host.id}`,
         shared: true,
         title: host.label,
-        kind: "Device Farm",
-        description,
+        kind: "Simlock",
+        description: `${host.gatewayUrl.replace(/^https?:\/\//, "")} · ${simlockLeaseLimits(host, m)}`,
         environments: active.map((member) => {
-          const held = (member.settings?.farmDeviceHosts ?? []).find(
+          const held = (member.settings?.simlockDeviceHosts ?? []).find(
             (candidate) => candidate.id === host.id,
           );
           if (!held)
             return { environmentId: member.environmentId, label: member.label, added: false };
-          const status = hostStatus(member.state, host.id, m);
           return {
             environmentId: member.environmentId,
             label: member.label,
             added: true,
             platforms: hostPlatforms(member.state, host.id),
-            status:
-              status?.tone === "error" && member.state?.supportsHostRetry
-                ? {
-                    ...status,
-                    action: {
-                      label: gt`Retry`,
-                      run: () => retry(member.environmentId, host.id),
-                    },
-                  }
-                : status,
+            // A blank token can still resolve to the machine's own, so the host's answer decides.
+            status: hostStatus(member.state, host.id, m),
           };
         }),
-        actions: rowActions(edit, () => removeFarm(host)),
+        actions: rowActions(edit, () => removeSimlock(host)),
       });
     }
   }
@@ -623,13 +598,13 @@ export function DeviceSourcesSettings(props: {
             <T>Expo Simulators</T>
           </MenuItem>
         ) : null}
-        {props.supportsFarm ? (
+        {props.supportsSimlock && simlockEnabled ? (
           <MenuItem
             onClick={() =>
-              setEditing({ kind: "farm", host: newFarmDeviceHost(randomUUID()), isNew: true })
+              setEditing({ kind: "simlock", host: newSimlockDeviceHost(randomUUID()), isNew: true })
             }
           >
-            <T>Device Farm</T>
+            <T>Simlock pool (alpha)</T>
           </MenuItem>
         ) : null}
       </MenuPopup>
@@ -681,14 +656,14 @@ export function DeviceSourcesSettings(props: {
           onSave={(host) => void saveEas(host, false, editing.isNew ? undefined : editing.host)}
           onClose={() => setEditing(null)}
         />
-      ) : editing?.kind === "farm" ? (
-        <FarmDeviceHostEditor
+      ) : editing?.kind === "simlock" ? (
+        <SimlockDeviceHostEditor
           key={editing.host.id}
           host={editing.host}
           isNew={editing.isNew}
-          environments={farmEnvironments}
+          environments={simlockEnvironments}
           busy={busy}
-          onSave={(host, tokens) => void saveFarm(host, tokens)}
+          onSave={(host, tokens) => void saveSimlock(host, tokens)}
           onClose={() => setEditing(null)}
         />
       ) : null}
@@ -759,7 +734,7 @@ function PlatformIcon(props: {
             }
             className={cn(
               "relative grid size-6 shrink-0 place-items-center rounded-md focus-visible:outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              available ? "text-foreground" : "text-muted-foreground",
+              available ? "text-foreground" : "text-muted-foreground/45",
             )}
           />
         }
@@ -773,17 +748,17 @@ function PlatformIcon(props: {
         ) : null}
       </PopoverTrigger>
       <PopoverPopup side="top" align="end" width="sm">
-        <PopoverTitle>
+        <p className="text-sm font-medium">
           {available
             ? partial
               ? gt`${{ platform: props.label }} available on some`
               : gt`${{ platform: props.label }} available`
             : gt`${{ platform: props.label }} not available`}
-        </PopoverTitle>
+        </p>
         {props.row.shared ? (
           <>
             {uniform && !available && sharedAnswer?.reason ? (
-              <PopoverDescription>{sharedAnswer.reason}</PopoverDescription>
+              <p className="mt-1 text-xs text-muted-foreground">{sharedAnswer.reason}</p>
             ) : null}
             {several ? (
               <dl className="mt-2 space-y-1.5 text-xs">
@@ -838,9 +813,9 @@ function PlatformIcon(props: {
             })}
           </dl>
         ) : !available ? (
-          <PopoverDescription>
+          <p className="mt-1 text-xs text-muted-foreground">
             {availability(props.known[0]!)?.reason ?? gt`Not set up on this machine.`}
-          </PopoverDescription>
+          </p>
         ) : null}
       </PopoverPopup>
     </Popover>
@@ -857,12 +832,12 @@ function DeviceSourceRow(props: { row: SourceRow }) {
   const problems = issues.filter((environment) => environment.status.tone !== "pending");
   const pending = issues.find((environment) => environment.status.tone === "pending");
   return (
-    <div className="flex items-center gap-3 border-t border-border px-3 py-3 first:border-t-0 sm:px-4">
+    <div className="flex items-center gap-3 border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4">
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <p className="truncate text-sm font-medium">{row.title}</p>
           {row.kind ? (
-            <span className="shrink-0 rounded-sm border border-border px-1 text-3xs uppercase tracking-wide text-muted-foreground">
+            <span className="shrink-0 rounded border border-border px-1 text-3xs uppercase tracking-wide text-muted-foreground">
               {row.kind}
             </span>
           ) : null}

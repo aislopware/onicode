@@ -220,9 +220,12 @@ export function applyServerConfigProjection(
       const carriedSources = Option.isSome(current)
         ? current.value.config.usageLimitSources
         : undefined;
-      const carriedPressure = Option.isSome(current)
-        ? current.value.config.hostPressure
-        : undefined;
+      // A server without the event would never clear carried pressure.
+      const heldPressure = Option.isSome(current) ? current.value.config.hostPressure : undefined;
+      const carriedPressure =
+        heldPressure !== undefined && event.config.environment.capabilities.hostPressure === true
+          ? heldPressure
+          : undefined;
       const config: ServerConfig = {
         ...event.config,
         providers: withHeldProviderCatalogs(
@@ -316,30 +319,6 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
-    case "editorsUpdated":
-      return Option.map(current, (projection) => {
-        const {
-          availableEditors: _editors,
-          shellRevealInFileManager: _reveal,
-          shellRevealInFileManagerKind: _revealKind,
-          ...rest
-        } = projection.config;
-        const nextConfig: ServerConfig = {
-          ...rest,
-          availableEditors: event.payload.availableEditors,
-          ...(event.payload.shellRevealInFileManager === undefined
-            ? {}
-            : { shellRevealInFileManager: event.payload.shellRevealInFileManager }),
-          ...(event.payload.shellRevealInFileManagerKind === undefined
-            ? {}
-            : { shellRevealInFileManagerKind: event.payload.shellRevealInFileManagerKind }),
-        };
-        return {
-          config: reuseUnchanged(projection.config, nextConfig),
-          latestEvent: event,
-          source: "live",
-        };
-      });
     // Callers expand compact wire events first.
     case "compactSnapshot":
     case "settingsPatched":

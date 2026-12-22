@@ -1,26 +1,38 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { graphemeFloor } from "@onicode/shared/String";
 import { T, useGT, Var } from "gt-react";
-import { PlusIcon, SearchIcon } from "~/icons";
+import { PlusIcon, SearchIcon } from "lucide-react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { Button } from "../ui/button";
 import { PullRequestListGhost } from "./PullRequestGhosts";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 
+const queryGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function shortQuery(query: string): string {
+  if (query.length <= 48) return query;
+  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
+  let shown = "";
+  for (const { segment } of queryGraphemes.segment(query)) {
+    if (shown.length + segment.length > 48) break;
+    shown += segment;
+  }
+  return `${shown.trimEnd()}…`;
+}
+
 function BranchMark({ joined }: { joined: boolean }) {
   return (
     <svg
       aria-hidden
       viewBox="0 0 120 72"
-      className="h-20 w-32 text-muted-foreground"
+      className="h-20 w-32 text-muted-foreground/60"
       fill="none"
       stroke="currentColor"
       strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M10 58h100" className="text-muted-foreground" stroke="currentColor" />
+      <path d="M10 58h100" className="text-muted-foreground/30" stroke="currentColor" />
       <circle cx="10" cy="58" r="5" fill="currentColor" fillOpacity={0.25} />
       <circle cx="110" cy="58" r="5" fill="currentColor" fillOpacity={0.25} />
       {joined ? (
@@ -31,7 +43,7 @@ function BranchMark({ joined }: { joined: boolean }) {
           <path
             d="M90 58c0-18-8-26-24-26h-4"
             strokeDasharray="2 7"
-            className="text-muted-foreground"
+            className="text-muted-foreground/50"
           />
         </>
       )}
@@ -41,7 +53,7 @@ function BranchMark({ joined }: { joined: boolean }) {
         r={joined ? 5 : 4}
         fill={joined ? "currentColor" : "none"}
         fillOpacity={0.25}
-        className={joined ? undefined : "text-muted-foreground"}
+        className={joined ? undefined : "text-muted-foreground/45"}
       />
     </svg>
   );
@@ -71,8 +83,7 @@ export function PullRequestListEmptyState({
   onRefresh: () => void;
 }) {
   const gt = useGT();
-  const shownQuery =
-    query.length > 48 ? `${query.slice(0, graphemeFloor(query, 48)).trimEnd()}…` : query;
+  const shownQuery = shortQuery(query);
   if (!hasProjects) {
     return (
       <Empty>
@@ -128,7 +139,7 @@ export function PullRequestListEmptyState({
           </Button>
           <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
             <RefreshIcon size="sm" refreshing={refreshing} />
-            {refreshing ? gt`Checking…` : gt`Check again`}
+            {refreshing ? gt`Checking...` : gt`Check again`}
           </Button>
         </div>
       </Empty>
@@ -149,12 +160,12 @@ export function PullRequestListEmptyState({
       <div className="flex flex-wrap justify-center gap-2">
         {canLoadMore ? (
           <Button size="sm" variant="outline" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? gt`Loading…` : gt`Load more pull requests`}
+            {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
           </Button>
         ) : null}
         <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
           <RefreshIcon size="sm" refreshing={refreshing} />
-          {refreshing ? gt`Checking…` : gt`Check again`}
+          {refreshing ? gt`Checking...` : gt`Check again`}
         </Button>
       </div>
     </Empty>

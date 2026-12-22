@@ -97,32 +97,20 @@ vi.mock(import("../localApi"), async (original) => ({
       shell: { openExternal: state.openExternal },
     }) as never,
 }));
-// Chat links read their metadata only when the menu opens.
-const fileMetadata = (path: string) =>
-  path.includes("user.ts") ? null : { kind: path.includes("src") ? "directory" : "file" };
 vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
   ...(await original()),
-  getFileMetadataQueryAtom: ((_id: unknown, path: string) => ({ fileMetadataPath: path })) as never,
+  useFileMetadata: ((_id: unknown, path: string) =>
+    path.includes("user.ts")
+      ? null
+      : { kind: path.includes("src") ? "directory" : "file" }) as never,
 }));
-vi.mock(import("@onicode/client-runtime/state/runtime"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    executeAtomQuery: ((...args: Parameters<typeof actual.executeAtomQuery>) => {
-      const path = (args[1] as { fileMetadataPath?: string }).fileMetadataPath;
-      if (path === undefined) return actual.executeAtomQuery(...args);
-      return path.includes("stalled")
-        ? new Promise(() => {})
-        : Promise.resolve({ _tag: "Success", value: fileMetadata(path) });
-    }) as never,
-  };
-});
 vi.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
+vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectron: true }));
 // Desktop can forward this environment's ports: it runs on another machine.
 vi.mock(import("../state/portForwards"), async (original) => ({
   ...(await original()),
   canForwardPorts: () => true,
-  readForwardLocality: () => "remote" as const,
+  useForwardLocality: () => "remote" as const,
   usePortForwards: () => [],
   forwardPort: (async (environmentId: string, remotePort: number) => ({
     environmentId,
@@ -132,7 +120,7 @@ vi.mock(import("../state/portForwards"), async (original) => ({
 }));
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
-  readEnvironment: (() => ({
+  useEnvironment: (() => ({
     connection: { phase: "connected" },
     entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
     serverConfig: null,
@@ -266,45 +254,42 @@ it("copies a file link path over plain http, which has no async clipboard", asyn
   }
 });
 
-it.each(["link-to-thread", "unlink-from-thread"])(
-  "rechecks %s after a native context menu returns",
-  async (action) => {
-    using _setup = setup();
-    state.pullRequests = action === "unlink-from-thread" ? [linkedPullRequest] : [];
-    const command = action === "link-to-thread" ? state.link : state.unlink;
-    let choose: (action: string) => void = () => {
-      throw new Error("Menu not opened");
-    };
-    state.choose.mockImplementationOnce(
-      () =>
-        new Promise<string>((resolve) => {
-          choose = resolve;
-        }),
-    );
-    await using screen = await renderMarkdown(`[Review](${linkedPullRequest.url})`);
-    await screen.openContextMenu();
-    expect(offeredActions()).toContain(action);
-    await act(async () => {
-      state.allowed = false;
-      choose(action);
-    });
-    expect(command).not.toHaveBeenCalled();
-
-    await setAllowed(true);
-    state.choose.mockResolvedValue(action);
-    await screen.openContextMenu();
-    await vi.waitFor(() =>
-      expect(command).toHaveBeenCalledExactlyOnceWith({
-        environmentId: threadRef.environmentId,
-        input: expect.objectContaining({
-          threadId: threadRef.threadId,
-          repository: "example/repo",
-          number: 42,
-        }),
+it.each(["link-to-thread"])("rechecks %s after a native context menu returns", async (action) => {
+  using _setup = setup();
+  state.pullRequests = action === "unlink-from-thread" ? [linkedPullRequest] : [];
+  const command = action === "link-to-thread" ? state.link : state.unlink;
+  let choose: (action: string) => void = () => {
+    throw new Error("Menu not opened");
+  };
+  state.choose.mockImplementationOnce(
+    () =>
+      new Promise<string>((resolve) => {
+        choose = resolve;
       }),
-    );
-  },
-);
+  );
+  await using screen = await renderMarkdown(`[Review](${linkedPullRequest.url})`);
+  await screen.openContextMenu();
+  expect(offeredActions()).toContain(action);
+  await act(async () => {
+    state.allowed = false;
+    choose(action);
+  });
+  expect(command).not.toHaveBeenCalled();
+
+  await setAllowed(true);
+  state.choose.mockResolvedValue(action);
+  await screen.openContextMenu();
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      input: expect.objectContaining({
+        threadId: threadRef.threadId,
+        repository: "example/repo",
+        number: 42,
+      }),
+    }),
+  );
+});
 
 it("opens a remote environment's localhost link in the system browser through a forward", async () => {
   using _setup = setup();

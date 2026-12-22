@@ -156,9 +156,7 @@ export async function startDesktopAppControlServer(input: {
         return;
       }
 
-      // The completion IPC decodes (trims) ids, so " abc " and "abc" must not both be pending.
-      // Not decoded here: that would also trim a folder path that ends in a space.
-      if (!isDesktopAppActivationRequest(parsed) || parsed.requestId.trim() !== parsed.requestId) {
+      if (!isDesktopAppActivationRequest(parsed)) {
         pipe(
           requestIdFromUnknown(parsed),
           (requestId) => invalidResponse(requestId, "The desktop app request is invalid."),
@@ -311,7 +309,6 @@ export class DesktopAppActivation extends Context.Service<
   {
     readonly start: Effect.Effect<void, DesktopAppActivationStartError, Scope.Scope>;
     readonly setRendererReady: (ready: boolean) => Effect.Effect<void>;
-    readonly claim: (requestId: string) => Effect.Effect<boolean>;
     readonly complete: (response: DesktopAppActivationResponse) => Effect.Effect<void>;
   }
 >()("@onicode/desktop/app/DesktopAppActivation") {}
@@ -381,7 +378,7 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.asVoid),
     setRendererReady: Effect.fn("DesktopAppActivation.setRendererReady")(function* (ready) {
       if (!ready) {
-        broker.pauseRenderer();
+        clearRegisteredRenderer();
         return;
       }
       const main = yield* electronWindow.main;
@@ -412,10 +409,7 @@ export const make = Effect.gen(function* () {
         webContents.send(DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL, request);
       });
     }),
-    // The IPC handlers own the claim and completion spans.
-    claim: Effect.fnUntraced(function* (requestId) {
-      return yield* Effect.sync(() => broker.claim(requestId));
-    }),
+    // The IPC handler owns the activation-completion span.
     complete: Effect.fnUntraced(function* (response) {
       return yield* Effect.sync(() => broker.complete(response));
     }),

@@ -12,8 +12,6 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { windowsRoot, windowsSystem32Path } from "@onicode/shared/windowsSystem";
-import { WindowsRegistry } from "@onicode/shared/managedPolicyFile";
 import { buildRemoteNodeEnvScript } from "@onicode/ssh/tunnel";
 import { satisfiesSemverRange } from "@onicode/shared/semver";
 
@@ -181,25 +179,22 @@ const buildWslNodeEnvPreamble = (
 ensure_remote_node_path || true
 `;
 
-// By absolute path: a bare name is looked up in the working directory before PATH.
-const wslExe = Effect.map(HostProcess.Environment, (env) => windowsSystem32Path(env, "wsl.exe"));
-
 const runWslProcess = (
   args: ReadonlyArray<string>,
   stdin: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
   timeout: Duration.Duration,
 ): Effect.Effect<ShellResult, never, ChildProcessSpawner.ChildProcessSpawner> => {
   const spawner = ChildProcessSpawner.ChildProcessSpawner;
+  const command = ChildProcess.make("wsl.exe", args, {
+    stdin,
+    stdout: "pipe",
+    stderr: "pipe",
+    killSignal: "SIGTERM",
+    forceKillAfter: PROCESS_TERMINATE_GRACE,
+  });
 
   return Effect.scoped(
     Effect.gen(function* () {
-      const command = ChildProcess.make(yield* wslExe, args, {
-        stdin,
-        stdout: "pipe",
-        stderr: "pipe",
-        killSignal: "SIGTERM",
-        forceKillAfter: PROCESS_TERMINATE_GRACE,
-      });
       const spawnerService = yield* spawner;
       const spawnResult = yield* spawnerService.spawn(command).pipe(
         Effect.match({
@@ -253,12 +248,10 @@ const runWslShell = (
   } = {},
 ): Effect.Effect<ShellResult, never, ChildProcessSpawner.ChildProcessSpawner> => {
   const resolveNode = options.resolveNode !== false;
-  // A Windows ONICODE_HOME shared through WSLENV arrives as a /mnt/c path. Unset it before the
-  // login profile runs, so only a home the distro itself sets reaches the probes.
   return runWslProcess(
     resolveNode
-      ? [...buildDistroArgs(distro), "--", "env", "-u", "ONICODE_HOME", "bash", "-l", "-s"]
-      : [...buildDistroArgs(distro), "--exec", "env", "-u", "ONICODE_HOME", "sh", "-s"],
+      ? [...buildDistroArgs(distro), "--", "bash", "-l", "-s"]
+      : [...buildDistroArgs(distro), "--exec", "sh", "-s"],
     Stream.encodeText(
       Stream.make(
         resolveNode
@@ -568,8 +561,7 @@ export const parseResolvedPath = (stdout: string): string | null => {
 };
 
 // Relative values are ignored: the runtime scripts and the server would resolve them from different cwds.
-export const parseOniHome = (stdout: string): string | null =>
-  parseAbsolutePathField(stdout, "oniHome");
+const parseOniHome = (stdout: string): string | null => parseAbsolutePathField(stdout, "oniHome");
 
 const formatMissingToolsReason = (
   report: ToolchainReport,
@@ -966,7 +958,7 @@ const probeWslDistros: Effect.Effect<
 > = Effect.scoped(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const command = ChildProcess.make(yield* wslExe, ["--list", "--verbose"], {
+    const command = ChildProcess.make("wsl.exe", ["--list", "--verbose"], {
       stdin: "ignore",
       stdout: "pipe",
       stderr: "ignore",
@@ -1009,7 +1001,7 @@ const preWarmImpl = (
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const command = ChildProcess.make(yield* wslExe, [...buildDistroArgs(distro), "--", "true"], {
+      const command = ChildProcess.make("wsl.exe", [...buildDistroArgs(distro), "--", "true"], {
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
@@ -1031,7 +1023,7 @@ export const windowsToWslPathImpl = (
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const command = ChildProcess.make(
-        yield* wslExe,
+        "wsl.exe",
         // --exec skips the distro shell, which would expand `$`, `&` or `;` in folder names.
         [...buildDistroArgs(distro), "--exec", "wslpath", "-u", normalized],
         {
@@ -1066,7 +1058,7 @@ const getDistroIpImpl = (
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       // WSL2's first hostname -I address is reachable directly from Windows without wslhost forwarding.
       const command = ChildProcess.make(
-        yield* wslExe,
+        "wsl.exe",
         [...buildDistroArgs(distro), "--", "sh", "-c", "hostname -I"],
         {
           stdin: "ignore",
@@ -1097,7 +1089,7 @@ const getUserHomeImpl = (
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const command = ChildProcess.make(
-        yield* wslExe,
+        "wsl.exe",
         [
           ...buildDistroArgs(distro),
           "--",
@@ -1128,25 +1120,43 @@ const getUserHomeImpl = (
 
 // Store/MSI WSL registers WSLService and inbox WSL registers LxssManager; either key means installed.
 const WSL_SERVICE_KEYS = [
-  "SYSTEM\\CurrentControlSet\\Services\\WSLService",
-  "SYSTEM\\CurrentControlSet\\Services\\LxssManager",
+  "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSLService",
+  "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LxssManager",
 ] as const;
+// Always present; when reg.exe cannot read it (e.g. "Prevent access to registry editing tools"),
+// a failed service query says nothing about WSL, so fall back to trusting wsl.exe.
+const SERVICES_ROOT_KEY = "HKLM\\SYSTEM\\CurrentControlSet\\Services";
+const SERVICE_QUERY_TIMEOUT = Duration.seconds(5);
 
-// A key that cannot be read, say under a policy that blocks registry access, is no evidence
-// against WSL: only both keys being absent rules it out.
-const wslServiceRegistered = Effect.gen(function* () {
-  const registry = yield* WindowsRegistry;
-  const registered = yield* Effect.forEach(
-    WSL_SERVICE_KEYS,
-    (key) =>
-      registry.readMachineKey(key).pipe(
-        Effect.map((found) => found !== undefined),
-        Effect.orElseSucceed(() => true),
-      ),
-    { concurrency: "unbounded" },
-  );
-  return registered.some(Boolean);
-});
+const wslServiceRegistered = Effect.scoped(
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const [rootReadable, ...servicesFound] = yield* Effect.forEach(
+      [SERVICES_ROOT_KEY, ...WSL_SERVICE_KEYS],
+      (key) =>
+        spawner
+          .spawn(
+            ChildProcess.make("reg.exe", ["query", key], {
+              stdin: "ignore",
+              stdout: "ignore",
+              stderr: "ignore",
+              killSignal: "SIGTERM",
+              forceKillAfter: PROCESS_TERMINATE_GRACE,
+            }),
+          )
+          .pipe(
+            Effect.flatMap((handle) => handle.exitCode),
+            Effect.map((exitCode) => (exitCode as unknown as number) === 0),
+          ),
+      { concurrency: "unbounded" },
+    );
+    return rootReadable === false || servicesFound.includes(true);
+  }),
+).pipe(
+  Effect.timeoutOption(SERVICE_QUERY_TIMEOUT),
+  Effect.map(Option.getOrElse(() => false)),
+  Effect.orElseSucceed(() => false),
+);
 
 export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable")(function* (
   platform: NodeJS.Platform,
@@ -1154,15 +1164,12 @@ export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable"
 ): Effect.fn.Return<
   boolean,
   never,
-  FileSystem.FileSystem | Path.Path | DesktopManagedPolicy.DesktopManagedPolicy | WindowsRegistry
+  | FileSystem.FileSystem
+  | Path.Path
+  | DesktopManagedPolicy.DesktopManagedPolicy
+  | ChildProcessSpawner.ChildProcessSpawner
 > {
   if (platform !== "win32") return false;
-  // A server in WSL reads Linux's policy, never this machine's, so a managed machine runs none.
-  const managed = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
-    Effect.map((found) => found !== undefined),
-    Effect.orElseSucceed(() => true),
-  );
-  if (managed) return false;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const wslExePath = path.join(windir, "System32", "wsl.exe");
@@ -1170,7 +1177,12 @@ export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable"
     return false;
   }
   // System32\wsl.exe is also an install stub on Windows without WSL, so check for its service.
-  return yield* wslServiceRegistered;
+  if (!(yield* wslServiceRegistered)) return false;
+  // A server in WSL reads Linux's policy, never this machine's, so a managed machine runs none.
+  return yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
+    Effect.map((found) => found === undefined),
+    Effect.orElseSucceed(() => false),
+  );
 });
 
 export interface DesktopWslEnvironmentTestStub {
@@ -1266,7 +1278,8 @@ export const layer = Layer.effect(
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
-    const windir = windowsRoot(yield* HostProcess.Environment);
+    // Not Config: Windows variable names are case-insensitive only on the live process.env.
+    const windir = (yield* HostProcess.Environment).WINDIR ?? "C:\\Windows";
 
     const provideSpawner = <A, E>(
       effect: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>,
@@ -1276,7 +1289,7 @@ export const layer = Layer.effect(
     // Cache availability so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
     const wslAvailable = yield* makeIsAvailable(environment.platform, windir).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(WindowsRegistry, yield* WindowsRegistry),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(Path.Path, environment.path),
       Effect.provideService(
         DesktopManagedPolicy.DesktopManagedPolicy,

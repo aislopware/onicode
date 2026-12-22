@@ -164,43 +164,11 @@ describe("splitPullRequestBody", () => {
 
 describe("pullRequestMarkdownExtensions", () => {
   it("links the host's references in prose and leaves links and code alone", () => {
-    expect(
-      links(
-        'Fixes #12 in **abcdef1**. [#13](https://example.com) `#14` <code>#15</code> <a href="https://example.com">#16</a> #17',
-      ),
-    ).toEqual([
+    expect(links("Fixes #12 in **abcdef1**. [#13](https://example.com) `#14`")).toEqual([
       ["#12", "https://github.com/team/repo/issues/12", "reference"],
       ["abcdef1", "https://github.com/team/repo/commit/abcdef1", "commit"],
       ["#13", "https://example.com", undefined],
-      // Raw HTML anchors render as links of their own, never autolinked again.
-      ["#16", "https://example.com", undefined],
-      ["#17", "https://github.com/team/repo/issues/17", "reference"],
     ]);
-    expect(links('<code title="<!--">#19</code> <!--> <code>#20</code>')).toEqual([]);
-    expect(links("<!-- <code> -->\n\n#18")).toEqual([
-      ["#18", "https://github.com/team/repo/issues/18", "reference"],
-    ]);
-  });
-  it.each([
-    ["github", "https://github.com/team/repo/pull/8"],
-    ["gitlab", "https://gitlab.com/team/repo/-/merge_requests/8"],
-  ])("renders %s emoji shortcodes in prose and leaves code literal", (provider, url) => {
-    const extensions = pullRequestMarkdownExtensions({ provider, url });
-    const tree = wordsHast("Ship it :tada: :+1: `:tada:` Use <code>:smile:</code> here :smile:", {
-      math: false,
-      breaks: false,
-      escapeHtml: false,
-      insights: false,
-      extensions,
-    });
-    const text = (node: Root | Element | Root["children"][number]): string => {
-      if (node.type === "text") return node.value;
-      if (node.type === "element" && node.tagName === "code") {
-        return `\`${node.children.map(text).join("")}\``;
-      }
-      return "children" in node ? node.children.map(text).join("") : "";
-    };
-    expect(text(tree)).toBe("Ship it 🎉 👍 `:tada:` Use `:smile:` here 😄");
   });
 });
 
@@ -212,25 +180,6 @@ describe("pullRequestCommentPreview", () => {
       '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
       "Tasks keep the wrong computer",
     ],
-    [
-      "<details><summary>Review &amp; fixes</summary><p>First<br>Second</p></details>",
-      "Review & fixes First Second",
-    ],
-    ['<p title="value > limit">Keep <strong>this</strong> readable.</p>', "Keep this readable."],
-    [
-      "Use `<div>` and `Promise<void>`.\n\n```html\n<span>example</span>\n```",
-      "Use <div> and Promise<void>. <span>example</span>",
-    ],
-    ["![badge](https://example.com/badge.svg) **Review**", "badge Review"],
-    ["```md\n[!TIP]\n> [!WARNING]\n```\n\n    [!NOTE]", "[!TIP] > [!WARNING] [!NOTE]"],
-    [
-      "Review :codex-file-citation{purpose='output'} safely.",
-      "Review :codex-file-citation{purpose='output'} safely.",
-    ],
-    [":codex-followup[Prepare **print** version]", ":codex-followup[Prepare **print** version]"],
-    ["Approved :thumbsup: `:warning:`", "Approved 👍 :warning:"],
-    ["Approved :thumbsup:", "Approved 👍", "gitlab"],
-    ["Approved :thumbsup:", "Approved :thumbsup:", "bitbucket"],
     ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
     ['Linux<img src="linux.svg">Windows', "Linux Windows"],
     ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],

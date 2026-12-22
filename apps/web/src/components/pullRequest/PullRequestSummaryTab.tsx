@@ -1,6 +1,6 @@
 import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
 import { parsePullRequestAnchor } from "@onicode/shared/pullRequestAnchor";
-import { holdLinkedNodeInView, holdScrollTop, isScrollTopHeld } from "./holdLinkedNodeInView";
+import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -22,9 +22,9 @@ import {
   MessageSquarePlusIcon,
   TagIcon,
   UsersIcon,
-} from "~/icons";
+} from "lucide-react";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages, Var, plural, select, part, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, select, type Msg } from "gt-react";
 import {
   memo,
   useEffect,
@@ -42,7 +42,7 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
-import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";
+import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatFullTimestamp } from "~/timestampFormat";
@@ -99,7 +99,6 @@ import {
   type DescriptionDraft,
 } from "@onicode/client-runtime/pull-request-editing";
 import { setMarkdownTaskChecked } from "@onicode/shared/markdownTaskEdits";
-import { parseUrl } from "@onicode/shared/url";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
@@ -132,6 +131,7 @@ function CommentIdentity({
 }) {
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
+  const url = comment.url;
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const actor = comment.author;
   const profileUrl = actor
@@ -147,13 +147,16 @@ function CommentIdentity({
       />
       <SharedTooltipTrigger
         render={
-          comment.url ? (
+          url ? (
             <a
-              href={comment.url}
+              href={url}
               target="_blank"
               rel="noopener noreferrer"
               className="text-muted-foreground hover:text-foreground hover:underline"
-              {...anchorOpenHandlers(openLink, comment.url)}
+              onClick={(event) => {
+                event.preventDefault();
+                void openLink(url, { event }).catch(console.error);
+              }}
             />
           ) : (
             <span className="text-muted-foreground" />
@@ -162,7 +165,7 @@ function CommentIdentity({
         label={
           <>
             {formatFullTimestamp(comment.createdAt, timestampFormat)}
-            {comment.url ? ` · ${gt`Open comment on host`}` : ""}
+            {url ? ` · ${gt`Open comment on host`}` : ""}
           </>
         }
       >
@@ -342,13 +345,19 @@ function CollapsedComment({
   const statusTriggerRef = useRef<HTMLButtonElement>(null);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <article className="group rounded-lg border border-border [contain-intrinsic-block-size:44px] [content-visibility:auto]">
+      <article className="group rounded-lg border border-border/60 [contain-intrinsic-block-size:44px] [content-visibility:auto]">
         <div className="p-3">
           <div className="flex flex-wrap items-baseline gap-2">
             <CommentIdentity comment={comment} detail={detail} threadRef={editing.threadRef} />
             {replyCount > 0 ? (
               <span className="shrink-0 py-1 text-xs text-muted-foreground">
-                {gt`${plural({ count: replyCount }, { one: part`${{ count: replyCount }} reply`, other: part`${{ count: replyCount }} replies` })}`}
+                {gt`${plural(
+                  { count: replyCount },
+                  {
+                    one: part`${{ count: replyCount }} reply`,
+                    other: part`${{ count: replyCount }} replies`,
+                  },
+                )}`}
               </span>
             ) : null}
             {/* Collapsed, the status label already says "Resolved". It goes before the
@@ -356,7 +365,7 @@ function CollapsedComment({
             {open ? resolveButton : null}
             <CollapsibleTrigger
               ref={statusTriggerRef}
-              className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               {label}
               <ChevronDownIcon
@@ -486,7 +495,7 @@ export function PullRequestSection({
           <ChevronRightIcon
             aria-hidden
             className={cn(
-              "size-3.5 text-muted-foreground transition-transform",
+              "size-3.5 text-muted-foreground/60 transition-transform",
               open && "rotate-90",
             )}
           />
@@ -509,10 +518,6 @@ interface SummaryView {
 }
 // Session-only: switching right-panel tabs unmounts the Summary, which comes back as it was left.
 const summaryViewByScopeKey = new Map<string, SummaryView>();
-
-export function resetSummaryViewsForTests(): void {
-  summaryViewByScopeKey.clear();
-}
 
 const COMMENT_FILTER_STORAGE_KEY = "onicode:pull-request-comment-filter:v1";
 const CommentFilterSchema = Schema.Struct({ bots: Schema.Boolean, resolved: Schema.Boolean });
@@ -621,7 +626,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         className="w-full"
         onClick={() => setShown({ url: detail.url, count: shownConversations + COMMENT_PAGE })}
       >
-        {gt`${plural({ count: hiddenConversationCount }, { one: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} older conversation (${{ count: hiddenConversationCount }} hidden)`, other: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} older conversations (${{ count: hiddenConversationCount }} hidden)` })}`}
+        {gt`${plural(
+          { count: hiddenConversationCount },
+          {
+            one: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} older conversation (${{ count: hiddenConversationCount }} hidden)`,
+            other: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} older conversations (${{ count: hiddenConversationCount }} hidden)`,
+          },
+        )}`}
       </Button>
     ) : null;
   // Verdicts outside the visible comment window still count.
@@ -719,6 +730,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const checksReveals = currentReveals.checks;
   const descriptionReveals = currentReveals.description;
   const stopHolding = useRef<(() => void) | null>(null);
+  // A restore clamped by content still loading must not overwrite the saved position.
+  const restoringScroll = useRef(false);
   const revealSummary = useEffectEvent(() => {
     const root = scrollRef.current;
     if (revealUrl === undefined || !root) return;
@@ -760,7 +773,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   useLayoutEffect(() => {
     const scrollTop = summaryViewByScopeKey.get(viewKey)?.scrollTop ?? 0;
     if (!scrollRef.current || scrollTop === 0) return;
-    stopHolding.current = holdScrollTop(scrollRef.current, scrollTop);
+    restoringScroll.current = true;
+    stopHolding.current = holdScrollTop(scrollRef.current, scrollTop, () => {
+      restoringScroll.current = false;
+    });
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- restores once per mount
   }, []);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
@@ -866,9 +882,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     return (
       <article
         key={`${detail.url}:${comment.id}`}
-        className="group rounded-lg border border-border bg-background [contain-intrinsic-block-size:160px] [content-visibility:auto]"
+        className="group rounded-lg border border-border/60 bg-background [contain-intrinsic-block-size:160px] [content-visibility:auto]"
       >
-        <div className="flex flex-wrap items-baseline gap-2 rounded-t-lg bg-muted px-3 py-2.5">
+        <div className="flex flex-wrap items-baseline gap-2 rounded-t-lg bg-muted/25 px-3 py-2.5">
           <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
             <CommentIdentity comment={comment} detail={detail} threadRef={threadRef} />
             {outcome ? (
@@ -889,7 +905,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                 <HammerIcon className="size-3 self-center" />
                 <span>
                   {pendingFinding === pullRequestFindingKey(finding)
-                    ? gt`Preparing…`
+                    ? gt`Preparing...`
                     : fixFindingLabel}
                 </span>
               </span>
@@ -918,7 +934,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     const thread = item.kind === "thread" ? item.thread : undefined;
     const replies =
       item.kind === "thread" && item.replies.length > 0 ? (
-        <div className="ml-4 space-y-2 border-l-2 border-border pl-3">
+        <div className="ml-4 space-y-2 border-l-2 border-border/60 pl-3">
           {item.replies.map((reply) => renderCommentCard(reply, undefined, { reply: true }))}
         </div>
       ) : null;
@@ -968,10 +984,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         scrollerRef(node);
       }}
       onScroll={(event) => {
-        // A restore clamped by content still loading must not overwrite the saved position.
-        if (!isScrollTopHeld(event.currentTarget)) {
-          rememberView({ scrollTop: event.currentTarget.scrollTop });
-        }
+        if (!restoringScroll.current) rememberView({ scrollTop: event.currentTarget.scrollTop });
       }}
       tabIndex={-1}
       data-workspace-focus-default
@@ -1002,8 +1015,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                             className={cn(
                               "relative rounded-full hover:z-10",
                               entry.outcome
-                                ? // oxlint-disable-next-line shadcn/require-static-classes -- status colors come from data; the class lands on the rendered element
-                                  pullRequestReviewOutcomeRingClassName(entry.outcome, entry.stale)
+                                ? pullRequestReviewOutcomeRingClassName(entry.outcome, entry.stale)
                                 : undefined,
                             )}
                           />
@@ -1093,7 +1105,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               projectId: reference.projectId,
               repository: reference.repository,
               number: reference.number,
-              host: reference.host ?? parseUrl(detail.url)?.hostname,
+              host:
+                reference.host ??
+                (URL.canParse(detail.url) ? new URL(detail.url).hostname : undefined),
             },
           }}
         />
@@ -1115,8 +1129,22 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               environmentId={environmentId}
               completionScope={completionScope}
               threadRef={threadRef}
-              label={gt`${select({ term: changeRequestTermKind(terminology) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} description`}
-              placeholder={gt`Describe this ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`}
+              label={gt`${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "Merge request",
+                  cr: "Change request",
+                  other: "Pull request",
+                },
+              )} description`}
+              placeholder={gt`Describe this ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}`}
               saving={descriptionSaving}
               onSave={(body) => void saveBody(body)}
               onCancel={() => setBodyScope(null)}
@@ -1124,7 +1152,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           ) : (
             <div className="flex items-start gap-1" data-pr-description>
               <PullRequestMarkdown
-                className="min-w-0 flex-1 [&_:is(p,ul,ol,blockquote)]:max-w-[72ch]"
+                className="min-w-0 flex-1"
                 text={description.trim().length > 0 ? description : gt`_No description provided._`}
                 cwd={detail.workspaceRoot}
                 environmentId={environmentId}
@@ -1201,7 +1229,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                       >
                         <HammerIcon className="size-3" />
                         {pendingFinding === pullRequestFindingKey(finding)
-                          ? gt`Preparing…`
+                          ? gt`Preparing...`
                           : fixCheckLabel}
                       </Button>
                     ) : null}
@@ -1225,7 +1253,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               >
                 <ListFilterIcon aria-hidden className="size-3" />
                 {filteredOutCount > 0
-                  ? gt`${plural({ count: filteredOutCount }, { one: part`${{ count: filteredOutCount }} hidden`, other: part`${{ count: filteredOutCount }} hidden` })}`
+                  ? gt`${plural(
+                      { count: filteredOutCount },
+                      {
+                        one: part`${{ count: filteredOutCount }} hidden`,
+                        other: part`${{ count: filteredOutCount }} hidden`,
+                      },
+                    )}`
                   : gt({ context: "noun, filter menu" })`Filter`}
               </MenuTrigger>
               <MenuPopup align="end">
@@ -1285,7 +1319,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           <>
             {detail.commentsTruncated ? (
               <p className="mb-2 rounded-md border border-warning/30 bg-warning-surface px-2 py-1.5 text-xs">
-                {gt`${plural({ count: commentCount }, { one: part`This conversation is only partially loaded. ${{ count: commentCount }} comment is loaded; open it on the host to read the rest.`, other: part`This conversation is only partially loaded. ${{ count: commentCount }} comments are loaded; open it on the host to read the rest.` })}`}
+                {gt`${plural(
+                  { count: commentCount },
+                  {
+                    one: part`This conversation is only partially loaded. ${{ count: commentCount }} comment is loaded; open it on the host to read the rest.`,
+                    other: part`This conversation is only partially loaded. ${{ count: commentCount }} comments are loaded; open it on the host to read the rest.`,
+                  },
+                )}`}
               </p>
             ) : null}
             {items.length === 0 ? (
@@ -1296,7 +1336,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               <p className="py-2 text-xs text-muted-foreground">
                 {filteredOutCount === 1
                   ? gt`The only comment is hidden by the filter.`
-                  : gt`${plural({ count: filteredOutCount }, { one: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`, other: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.` })}`}
+                  : gt`${plural(
+                      { count: filteredOutCount },
+                      {
+                        one: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
+                        other: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
+                      },
+                    )}`}
               </p>
             ) : (
               <div className="space-y-3">

@@ -1,8 +1,8 @@
+import { graphemeSegmenter } from "./graphemes.ts";
+
 import { TextGenerationError } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { graphemeFloor } from "@onicode/shared/String";
-import { NEW_THREAD_TITLE } from "@onicode/shared/threadTitles";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
 const decodeJsonThreadTitle = Schema.decodeOption(
@@ -21,7 +21,19 @@ export function toJsonSchemaObject(schema: Schema.Top): unknown {
 
 export function limitSection(value: string, maxChars: number): string {
   if (value.length <= maxChars) return value;
-  return `${value.slice(0, graphemeFloor(value, maxChars))}\n\n[truncated]`;
+  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
+  const last = value.charCodeAt(maxChars - 1);
+  const truncated = value.slice(0, last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars);
+  return `${truncated}\n\n[truncated]`;
+}
+
+function sliceWholeGraphemes(value: string, maxUnits: number): string {
+  let result = "";
+  for (const { segment } of graphemeSegmenter().segment(value)) {
+    if (result.length + segment.length > maxUnits) break;
+    result += segment;
+  }
+  return result;
 }
 
 export function sanitizeCommitSubject(raw: string): string {
@@ -34,10 +46,7 @@ export function sanitizeCommitSubject(raw: string): string {
   if (withoutTrailingPeriod.length <= 72) {
     return withoutTrailingPeriod;
   }
-  return (
-    withoutTrailingPeriod.slice(0, graphemeFloor(withoutTrailingPeriod, 72)).trimEnd() ||
-    "Update project files"
-  );
+  return sliceWholeGraphemes(withoutTrailingPeriod, 72).trimEnd() || "Update project files";
 }
 
 export function sanitizePrTitle(raw: string): string {
@@ -63,15 +72,14 @@ export function sanitizeThreadTitle(raw: string): string {
     .replace(/\s+/g, " ");
 
   if (!normalized || normalized.trim().length === 0) {
-    return NEW_THREAD_TITLE;
+    return "New thread";
   }
 
   if (normalized.length <= MAX_THREAD_TITLE_CHARS) {
     return normalized;
   }
 
-  const end = graphemeFloor(normalized, MAX_THREAD_TITLE_CHARS - 3);
-  return `${normalized.slice(0, end).trimEnd()}...`;
+  return `${sliceWholeGraphemes(normalized, MAX_THREAD_TITLE_CHARS - 3).trimEnd()}...`;
 }
 
 function cliLabel(cliName: string): string {

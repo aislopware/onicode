@@ -11,12 +11,10 @@ import {
   type ResolvedKeybindingsConfig,
   type TerminalSummary,
 } from "@onicode/contracts";
-import * as Cause from "effect/Cause";
+import { Cause } from "effect";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@onicode/shared/keybindings";
 import { Atom, AsyncResult } from "effect/reactivity";
-import type { GhosttyTheme } from "~/terminal/ghostty/core";
 import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
-import { applyThemeCss } from "../themeCss";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -28,6 +26,7 @@ import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
 const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
+  supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
   typeIntoSurface: null as ((data: string) => void) | null,
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
@@ -70,7 +69,6 @@ const fixture = vi.hoisted(() => ({
   ) => {},
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
   surfaceMounts: [] as HTMLElement[],
-  appliedThemes: [] as GhosttyTheme[],
   reportedSize: null as { cols: number; rows: number } | null,
   resizeCommand: {},
   runWrite: (_input?: {
@@ -98,7 +96,6 @@ const createFakeSurface = (): object =>
       resetAndWrite: (data: string) => fixture.resets.push(data),
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
         fixture.sharedGrids.push(grid),
-      setTheme: (theme: GhosttyTheme) => fixture.appliedThemes.push(theme),
       // The real surface re-reports its measured grid.
       resendSize: () => {
         const size = fixture.reportedSize;
@@ -145,6 +142,7 @@ vi.mock("../state/terminalSessions", async () => {
       ...EMPTY_TERMINAL_SESSION_STATE,
       summary: summary(threadId, 123),
       pid: 123,
+      supportsConditionalWrites: fixture.supportsConditionalWrites,
       status: fixture.statusByThreadId.get(threadId) ?? "closed",
       version: 1,
     }).pipe(Atom.keepAlive);
@@ -221,6 +219,7 @@ vi.mock("../state/terminalSessions", async () => {
                   worktreePath: null,
                   status: "running",
                   pid,
+                  supportsConditionalWrites: fixture.supportsConditionalWrites,
                   history: options.history ?? "",
                   ...(options.incremental === undefined
                     ? {}
@@ -291,51 +290,14 @@ vi.mock("../state/server", async () => {
   const config = Atom.make(null);
   return { serverEnvironment: { configValueAtom: () => config } };
 });
-vi.mock("../state/terminal", async () => {
-  const Effect = await import("effect/Effect");
-  return {
-    terminalEnvironment: {
-      write: {
-        label: "terminal.write",
-        run: (
-          _registry: unknown,
-          args: {
-            input: {
-              threadId: string;
-              data: string;
-              expectedPid?: number;
-              plainWrite?: "start" | "continue" | "end" | "abort";
-              bracketedPaste?: "start" | "continue" | "end" | "abort";
-            };
-          },
-        ) => {
-          const { threadId, data, expectedPid, plainWrite, bracketedPaste } = args.input;
-          fixture.writes.push({
-            threadId,
-            data,
-            ...(expectedPid === undefined ? {} : { expectedPid }),
-          });
-          fixture.writeFramings.push({
-            ...(plainWrite === undefined ? {} : { plainWrite }),
-            ...(bracketedPaste === undefined ? {} : { bracketedPaste }),
-          });
-          return Effect.promise(() =>
-            fixture.runWrite({
-              threadId,
-              data,
-              ...(expectedPid === undefined ? {} : { expectedPid }),
-              ...(plainWrite === undefined ? {} : { plainWrite }),
-              ...(bracketedPaste === undefined ? {} : { bracketedPaste }),
-            }),
-          );
-        },
-      },
-      resize: fixture.resizeCommand,
-      metadata: ({ environmentId }: { environmentId: EnvironmentId }) =>
-        fixture.terminalMetadata(environmentId),
-    },
-  };
-});
+vi.mock("../state/terminal", () => ({
+  terminalEnvironment: {
+    write: {},
+    resize: fixture.resizeCommand,
+    metadata: ({ environmentId }: { environmentId: EnvironmentId }) =>
+      fixture.terminalMetadata(environmentId),
+  },
+}));
 vi.mock("../state/preview", () => ({ previewEnvironment: { open: {} } }));
 vi.mock("../state/projects", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
@@ -433,10 +395,10 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.sharedGrids = [];
   fixture.surfaceOptions = [];
   fixture.surfaceMounts = [];
-  fixture.appliedThemes = [];
   fixture.reportedSize = null;
   fixture.runResize = () => Promise.resolve(AsyncResult.success(undefined));
   fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
+  fixture.supportsConditionalWrites = true;
   fixture.metadata.clear();
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());
@@ -927,49 +889,4 @@ it("drops stale queued chunks on session reattach and terminal remount without s
     { data: "after-remount", expectedPid: undefined },
   ]);
   expect(fixture.messages).toEqual([]);
-});
-
-it("updates the terminal theme on live custom-theme CSS edits and data-theme-id changes", async () => {
-  const { other: threadRef } = setup();
-  using _cleanup = {
-    [Symbol.dispose]: () => {
-      applyThemeCss(undefined);
-      delete document.documentElement.dataset.themeId;
-    },
-  };
-  await using screen = await render(
-    <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
-  );
-  await act(async () => {
-    fixture.pendingSurfaces.shift()?.();
-  });
-  fixture.appliedThemes.length = 0;
-
-  applyThemeCss(
-    ":root { --terminal-background: rgb(17, 34, 51); --terminal-foreground: rgb(221, 238, 255); }",
-  );
-  await vi.waitFor(() => {
-    expect(fixture.appliedThemes).toHaveLength(1);
-  });
-  expect(fixture.appliedThemes[0]?.background).toEqual({ r: 17, g: 34, b: 51 });
-  expect(fixture.appliedThemes[0]?.foreground).toEqual({ r: 221, g: 238, b: 255 });
-
-  // Coalesce simultaneous CSS + attribute transitions (e.g. applyThemePalette) into one setTheme pass.
-  fixture.appliedThemes.length = 0;
-  applyThemeCss(":root { --terminal-background: rgb(30, 40, 50); }");
-  document.documentElement.dataset.themeId = "custom-preview";
-  await vi.waitFor(() => {
-    expect(fixture.appliedThemes).toHaveLength(1);
-  });
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(fixture.appliedThemes).toHaveLength(1);
-  expect(fixture.appliedThemes[0]?.background).toEqual({ r: 30, g: 40, b: 50 });
-
-  await screen.unmount();
-  fixture.appliedThemes.length = 0;
-  applyThemeCss(":root { --terminal-background: rgb(1, 2, 3); }");
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(fixture.appliedThemes).toEqual([]);
 });

@@ -2,7 +2,6 @@ import type {
   ConnectionRouteKind,
   EnvironmentConnectionPhase,
 } from "@onicode/client-runtime/connection";
-import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
 import { linkBackOffer } from "@onicode/client-runtime/link-batch";
 import { peerLinkHealth, type PeerLinkHealth } from "@onicode/client-runtime/state/peerLinks";
 import {
@@ -10,33 +9,12 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type PeerLinkSummary,
-  type ServerConfig,
 } from "@onicode/contracts";
 import type * as DateTime from "effect/DateTime";
 
-import type { MessageResolver } from "~/i18n/messages";
 import { normalizeSearchText } from "~/lib/utils";
 
 export const FLEET_CLIENT_NODE_ID = "client";
-
-export type FleetOutgoingOffReason = { readonly kind: "policy"; readonly message: string };
-
-/** Why a connected environment does not offer linked environments, or null when enabled or unknown. */
-export function resolveOutgoingOffReason(
-  config:
-    | (Pick<ServerConfig, "environment"> &
-        Partial<Pick<ServerConfig, "managedPolicy" | "settings">>)
-    | null
-    | undefined,
-  resolve?: MessageResolver,
-): FleetOutgoingOffReason | null {
-  if (!config) return null;
-  const policyDenial = managedCapabilityDenial(config.managedPolicy, "linkedEnvironments", resolve);
-  if (policyDenial !== undefined) {
-    return { kind: "policy", message: policyDenial };
-  }
-  return null;
-}
 
 /** What this client knows of the links an environment holds to others. */
 export type FleetOutgoingLinks =
@@ -44,7 +22,7 @@ export type FleetOutgoingLinks =
   | { readonly state: "loading" }
   | { readonly state: "error"; readonly message: string }
   /** Connected, but linked environments is off or unsupported there. */
-  | { readonly state: "off"; readonly reason?: FleetOutgoingOffReason }
+  | { readonly state: "off" }
   /** Not connected, or not allowed to read: it may hold links this client cannot see. */
   | { readonly state: "unknown" };
 
@@ -74,8 +52,14 @@ export interface FleetEnvironmentInput {
   readonly canWriteAccess: boolean;
   /** An address another machine can reach it at, so a link to it needs no typed address. */
   readonly hasLinkAddress: boolean;
-  /** It can get a pairing code from a machine it links to, for another environment's link. */
-  readonly offersLinkThrough: boolean;
+}
+
+/** A machine on the user's T3 Connect account that this client has not saved. */
+export interface FleetConnectMachineInput {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly machine: EnvironmentMachineKind | null;
+  readonly availability: "checking" | "online" | "offline" | "error";
 }
 
 /**
@@ -90,7 +74,9 @@ export type FleetRouteState =
   | "down"
   /** Not dialled: the environment is switched off, or needs an update first. */
   | "idle"
-  | "refused";
+  | "refused"
+  /** A T3 Connect machine this client could add; no route is saved yet. */
+  | "offered";
 
 /** Why an environment can or cannot be the source of a new link. */
 export type FleetLinking = "ready" | "disconnected" | "off" | "forbidden";
@@ -108,13 +94,19 @@ export type FleetNode =
       readonly routeCount: number;
       readonly outgoing: FleetOutgoingLinks["state"];
       readonly outgoingError: string | null;
-      readonly outgoingOffReason: FleetOutgoingOffReason | null;
       readonly linking: FleetLinking;
       /** The client can mint a pairing code there itself, so linking to it asks for none. */
       readonly mintable: boolean;
       readonly canWriteAccess: boolean;
       readonly hasLinkAddress: boolean;
-      readonly offersLinkThrough: boolean;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "connect";
+      readonly environmentId: EnvironmentId;
+      readonly label: string;
+      readonly machine: EnvironmentMachineKind | null;
+      readonly availability: FleetConnectMachineInput["availability"];
     }
   /** Seen only as another environment's link target; the client is not connected to it. */
   | {
@@ -185,12 +177,13 @@ function linking(environment: FleetEnvironmentInput): FleetLinking {
 
 /**
  * One node per machine however often it is named: an environment listed twice, a link repeated
- * in a list, and a link to a machine the client knows all land on the same node. Each saved
- * route is its own edge from the client.
+ * in a list, a T3 Connect machine the client also saved, and a link to a machine the client
+ * knows all land on the same node. Each saved route is its own edge from the client.
  */
 export function buildFleetGraph(input: {
   readonly clientLabel: string;
   readonly environments: ReadonlyArray<FleetEnvironmentInput>;
+  readonly connectMachines?: ReadonlyArray<FleetConnectMachineInput>;
   readonly now: DateTime.Utc;
 }): FleetGraph {
   const nodes = new Map<string, FleetNode>([
@@ -214,8 +207,6 @@ export function buildFleetGraph(input: {
       routeCount: environment.routes.length,
       outgoing: environment.outgoing.state,
       outgoingError: environment.outgoing.state === "error" ? environment.outgoing.message : null,
-      outgoingOffReason:
-        environment.outgoing.state === "off" ? (environment.outgoing.reason ?? null) : null,
       linking: linking(environment),
       mintable:
         environment.phase === "connected" &&
@@ -223,7 +214,6 @@ export function buildFleetGraph(input: {
         environment.hasLinkAddress,
       canWriteAccess: environment.canWriteAccess,
       hasLinkAddress: environment.hasLinkAddress,
-      offersLinkThrough: environment.offersLinkThrough,
     });
     for (const route of environment.routes) {
       const edgeId = `route:${id}:${route.id}`;
@@ -239,6 +229,27 @@ export function buildFleetGraph(input: {
         state: routeState(environment, route.id),
       });
     }
+  }
+  for (const machine of input.connectMachines ?? []) {
+    const id = fleetEnvironmentNodeId(machine.environmentId);
+    if (nodes.has(id)) continue;
+    nodes.set(id, {
+      id,
+      kind: "connect",
+      environmentId: machine.environmentId,
+      label: machine.label,
+      machine: machine.machine,
+      availability: machine.availability,
+    });
+    edges.set(`route:${id}:offer`, {
+      id: `route:${id}:offer`,
+      kind: "route",
+      from: FLEET_CLIENT_NODE_ID,
+      to: id,
+      routeId: "offer",
+      routeKind: "relay",
+      state: "offered",
+    });
   }
   for (const environment of environments) {
     if (environment.outgoing.state !== "loaded") continue;
@@ -302,11 +313,11 @@ export function fleetTwoWayLinks(graph: FleetGraph): ReadonlyMap<string, FleetTw
 export const fleetDrawnLinkId = (pairs: ReadonlyMap<string, FleetTwoWayLink>, edgeId: string) =>
   pairs.get(edgeId)?.forward.id ?? edgeId;
 
-/** Worst first: expired, version mismatch / failing, not answering, expiring soon, fine. */
+/** Worst first: expired, failing, not answering, expiring soon, fine. */
 export const linkTroubleRank = (health: PeerLinkHealth) =>
   health.kind === "expired"
     ? 0
-    : health.kind === "version_mismatch" || health.kind === "failing"
+    : health.kind === "failing"
       ? 1
       : health.kind === "unreachable"
         ? 2
@@ -386,7 +397,7 @@ const FLEET_LANE_PITCH = 12;
 const labelOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 /** Why an environment with no links is folded away: what the client knows of it, never a probe. */
-export type FleetFoldGroup = "offline" | "off" | "update";
+export type FleetFoldGroup = "offline" | "off" | "update" | "not-added";
 
 /**
  * Machines drawn as a single node, each still listed in the details. `targets` are machines
@@ -427,6 +438,7 @@ export const FLEET_STACK_SHOWN_MAX = 24;
 export const fleetMoreNodeId = (stackId: string) => `more:${stackId}`;
 
 function foldGroup(node: FleetNode): FleetFoldGroup | null {
+  if (node.kind === "connect") return "not-added";
   if (node.kind !== "environment") return null;
   if (node.phase === "unsupported") return "update";
   if (!node.enabled) return "off";
@@ -436,7 +448,7 @@ function foldGroup(node: FleetNode): FleetFoldGroup | null {
     : null;
 }
 
-const FOLD_ORDER: ReadonlyArray<FleetFoldGroup> = ["offline", "off", "update"];
+const FOLD_ORDER: ReadonlyArray<FleetFoldGroup> = ["offline", "off", "update", "not-added"];
 
 export function fleetStacks(graph: FleetGraph, expanded: ReadonlySet<string>): FleetStack[] {
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -502,7 +514,9 @@ export function fleetStacks(graph: FleetGraph, expanded: ReadonlySet<string>): F
       ),
     );
   }
-  const hosts = graph.nodes.filter((node) => node.kind === "environment");
+  const hosts = graph.nodes.filter(
+    (node) => node.kind === "environment" || node.kind === "connect",
+  );
   if (hosts.length <= FLEET_FOLD_ENVIRONMENTS_OVER) return stacks;
   const linked = new Set(links.flatMap((link) => [link.from, link.to]));
   const routesOf = new Map<string, string[]>();
@@ -669,8 +683,7 @@ export function fleetLinkOffer(
             node.id === edge.from &&
             node.kind === "environment" &&
             node.phase === "connected" &&
-            node.canWriteAccess &&
-            node.offersLinkThrough,
+            node.canWriteAccess,
         ),
     );
     // A link the source has keeps its own addresses, even if the client thinks it expired.
@@ -819,6 +832,7 @@ const PILL_OVERHANG = 9;
 const CARD = { height: 56, twoLines: 68, nameLine: 13 };
 /** Routes enter a card as one bundle: this far apart, and never wider than `spread`. */
 const ROUTE_ENTRY = { pitch: 4, spread: 10 };
+const OFFER = { height: 44 };
 const TARGET = { height: 44 };
 /** `partial` is the room a closed stack adds to say how many of its machines answer. */
 const STACK = { height: 50, partial: 20, lift: 8 };
@@ -1111,7 +1125,9 @@ function layoutFleetGraphAt(
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
   const folds = stacks.filter((stack) => stack.kind === "environments");
   const folded = new Set(folds.flatMap((stack) => stack.memberIds));
-  const hosts = graph.nodes.filter((node) => node.kind === "environment" && !folded.has(node.id));
+  const hosts = graph.nodes.filter(
+    (node) => (node.kind === "environment" || node.kind === "connect") && !folded.has(node.id),
+  );
   const hostIndex = new Map(hosts.map((host, index) => [host.id, index]));
   const indexOf = (hostId: string) => hostIndex.get(hostId) ?? 0;
   const routesOf = new Map<string, FleetRouteEdge[]>();
@@ -1244,7 +1260,11 @@ function layoutFleetGraphAt(
   // A card's size follows its name alone, so what attaches to it never stretches it. The name
   // is measured in characters against the narrowest card, so no height changes with the width.
   const cardHeight = (host: FleetNode) =>
-    host.label.length > CARD.nameLine ? CARD.twoLines : CARD.height;
+    host.kind === "connect"
+      ? OFFER.height
+      : host.label.length > CARD.nameLine
+        ? CARD.twoLines
+        : CARD.height;
   const routeEntryPitch = (hostId: string) =>
     routesInto(hostId) < 2
       ? 0
@@ -1739,15 +1759,13 @@ export type FleetLinkAction =
     }
   /**
    * None of the machines dropped on can be linked from here in one go: this client has no
-   * session on any of them, so each is linked alone. `machineIds` are the map's nodes, and
-   * `needCode` how many of them need a pairing code: the rest link through another environment.
+   * session on any of them, so each needs a pairing code. `machineIds` are the map's nodes.
    */
   | {
-      readonly kind: "one-by-one";
+      readonly kind: "code-only";
       readonly sourceId: string;
       readonly sourceEnvironmentId: EnvironmentId;
       readonly machineIds: ReadonlyArray<string>;
-      readonly needCode: number;
     }
   /** The single link flow; `offer` is null when no machine was named. */
   | {
@@ -1786,13 +1804,9 @@ export function fleetLinkAction(
     if (known) return { kind: "batch", sourceEnvironmentId, environmentIds: [...environmentIds] };
     const [only, ...rest] = machineIds;
     if (rest.length > 0 || only === undefined) {
-      const needCode = machineIds.filter((id) => {
-        const offer = fleetLinkOffer(graph, sourceId, id);
-        return offer.kind === "link" && offer.path === "pairing-code";
-      }).length;
-      return { kind: "one-by-one", sourceId: source.id, sourceEnvironmentId, machineIds, needCode };
+      return { kind: "code-only", sourceId: source.id, sourceEnvironmentId, machineIds };
     }
-    // One such machine is the single flow's, which asks for its code or links through another.
+    // One such machine is the single flow's, which asks for its code.
     const offer = fleetLinkOffer(graph, sourceId, only);
     return offer.kind === "link" ? { kind: "single", sourceEnvironmentId, offer } : null;
   };

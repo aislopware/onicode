@@ -3,7 +3,6 @@ import {
   latestRootProviderFailure,
   latestRootProviderFailureItem,
   latestUnheldRun,
-  runRanAfter,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
 } from "@onicode/shared/orchestrationV2ThreadError";
@@ -33,7 +32,6 @@ import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   isPullRequestWatchTask,
-  withOwedDelegateHolds,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -43,6 +41,7 @@ import {
   resolveSelectableModel,
   withLegacyUltracodeEffort,
 } from "@onicode/shared/model";
+import { unsentManualContinuationSource } from "@onicode/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
@@ -57,13 +56,12 @@ import {
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
-import { countSubagentsAwaitedFromEarlierRuns } from "./subagentRuntime.ts";
-import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
+import type { M } from "gt-i18n";
 
 const ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
 const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
-const ENDED_RUN_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled"]);
 // Preparing runs show their workspace setup instead.
 const PROVIDER_STARTING_RUN_STATUSES = new Set(["starting", "running"]);
 const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
@@ -124,7 +122,7 @@ export function deriveProviderExtensionStatuses(
 }
 
 function latestMatchingRun(
-  projection: Pick<ThreadStructure, "runs">,
+  projection: ThreadStructure,
   predicate: (run: OrchestrationV2ThreadProjection["runs"][number]) => boolean,
 ): OrchestrationV2ThreadProjection["runs"][number] | null {
   return projection.runs.reduce<OrchestrationV2ThreadProjection["runs"][number] | null>(
@@ -187,18 +185,14 @@ export function presentProviderStarting(input: {
   };
 }
 
-// A session shared by several threads names the one thread its phase describes. Older servers
-// keep the phase on a released session, which describes no start.
+// A session shared by several threads names the one thread its phase describes.
 function startupPhaseFor(
   projection: ThreadStructure,
   session: OrchestrationV2ProviderSession | undefined,
 ) {
-  if (session === undefined || session.status === "stopped" || session.status === "error") {
-    return undefined;
-  }
-  return session.startupPhaseThreadId === undefined ||
+  return session?.startupPhaseThreadId === undefined ||
     session.startupPhaseThreadId === projection.thread.id
-    ? session.startupPhase
+    ? session?.startupPhase
     : undefined;
 }
 
@@ -236,9 +230,6 @@ function summarizeThreadRun(
     (candidate) => candidate.providerInstanceId === run.providerInstanceId,
   );
   const phase = startupPhaseFor(projection, session);
-  const awaitedEarlierSubagents = ACTIVITY_RUN_STATUSES.has(run.status)
-    ? countSubagentsAwaitedFromEarlierRuns(projection.subagents, run.id)
-    : 0;
   return {
     runId: run.id,
     status: run.status,
@@ -263,7 +254,6 @@ function summarizeThreadRun(
           : providerStarting(run, session, phase, providers)
         : { turnEnded: true }),
     ...(run.sourcePlanRef === undefined ? {} : { sourcePlanRef: run.sourcePlanRef }),
-    ...(awaitedEarlierSubagents === 0 ? {} : { awaitedEarlierSubagents }),
   };
 }
 
@@ -464,21 +454,43 @@ export function formatProviderSubagentStatus(
     : resolve(msg`${{ label }} in ${{ elapsed }}`);
 }
 
-/**
- * The run a manual continuation resumes; the server holds the queue until it does. Every provider
- * qualifies: the server prompts one without native resume to continue where it left off.
- */
+/** The run a manual continuation resumes; the server holds the queue until it does. */
 export function deriveResumableRunId(
-  projection: Pick<ThreadStructure, "runs" | "turnItems">,
+  projection: Pick<
+    ThreadStructure,
+    "runs" | "turnItems" | "attempts" | "providerTurns" | "providerThreads" | "providerSessions"
+  >,
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
 ): RunId | null {
   const run = latestExecutedRun(projection.runs);
-  if (run?.status === "interrupted") return run.id;
-  return run?.status === "failed" &&
-    runtime?.lastErrorClass === "usage_limit" &&
-    latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit"
-    ? run.id
-    : null;
+  const resumable =
+    run?.status === "interrupted" ||
+    (run?.status === "failed" &&
+      runtime?.lastErrorClass === "usage_limit" &&
+      latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit");
+  if (!resumable) return null;
+  // Without native resume the server can only resend a message the provider never received.
+  if (
+    runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
+    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined
+  ) {
+    return null;
+  }
+  return run.id;
+}
+
+function runProviderSession(
+  projection: Pick<ThreadStructure, "providerThreads" | "providerSessions">,
+  run: ThreadStructure["runs"][number],
+) {
+  const sessionId = projection.providerThreads.find(
+    (thread) => thread.id === run.providerThreadId,
+  )?.providerSessionId;
+  return sessionId == null
+    ? projection.providerSessions.findLast(
+        (session) => session.providerInstanceId === run.providerInstanceId,
+      )
+    : projection.providerSessions.find((session) => session.id === sessionId);
 }
 
 /**
@@ -524,7 +536,7 @@ export function deriveThreadStructureRuntime(
     derivePendingBackgroundWork({
       latestRun: latestRunProjection,
       providerThreads: projection.providerThreads,
-      turnItems: withOwedDelegateHolds(projection),
+      turnItems: projection.turnItems,
       activeProviderThreadId: projection.thread.activeProviderThreadId,
       runs: projection.runs,
       pullRequests: projection.thread.pullRequests,
@@ -567,24 +579,26 @@ function threadErrorSource(
 ): string | null {
   const itemSource = (item: NonNullable<typeof failureItem>) =>
     `${item.id}@${isoOrEmpty(item.completedAt)}`;
-  if (sessionError === null) return failureItem === null ? null : itemSource(failureItem);
+  if (
+    failureItem !== null &&
+    (sessionError === null || sessionError === failureItem.failure.message)
+  ) {
+    return itemSource(failureItem);
+  }
+  if (sessionError === null) return null;
   let ended: ThreadStructure["runs"][number] | null = null;
   for (const run of projection.runs) {
-    if (!ENDED_RUN_STATUSES.has(run.status)) continue;
-    if ((run.status === "cancelled" || run.status === "interrupted") && run.startedAt === null) {
-      continue;
-    }
-    if (ended === null || runRanAfter(run, ended)) ended = run;
+    if (run.status !== "failed" && run.status !== "completed") continue;
+    if (ended === null || run.ordinal > ended.ordinal) ended = run;
   }
+  if (ended === null) return null;
   const endedFailure =
-    ended === null
-      ? null
-      : failureItem?.runId === ended.id
-        ? failureItem
-        : latestRootProviderFailureItem(ended, projection.turnItems);
-  if (endedFailure?.failure.message === sessionError) return itemSource(endedFailure);
-  if (failureItem?.failure.message === sessionError) return itemSource(failureItem);
-  return ended === null ? null : `${ended.id}@${isoOrEmpty(ended.completedAt)}`;
+    failureItem?.runId === ended.id
+      ? failureItem
+      : latestRootProviderFailureItem(ended, projection.turnItems);
+  return endedFailure?.failure.message === sessionError
+    ? itemSource(endedFailure)
+    : `${ended.id}@${isoOrEmpty(ended.completedAt)}`;
 }
 
 export interface UsageLimitNoticeRows {
@@ -682,20 +696,6 @@ export function limitRecoveryOwnsSnooze(input: {
   );
 }
 
-/** When turning auto-resume on would resume: the server waits out a snooze past the reset. */
-export function limitRecoveryResumeTiming(input: {
-  readonly resetAt: string;
-  readonly snoozedUntil: string | null | undefined;
-  readonly resetPassed: boolean;
-  readonly snoozePassed: boolean;
-}): "atReset" | "now" | "afterSnooze" {
-  const { resetAt, snoozedUntil, resetPassed, snoozePassed } = input;
-  if (snoozedUntil != null && !snoozePassed && Date.parse(snoozedUntil) > Date.parse(resetAt)) {
-    return "afterSnooze";
-  }
-  return resetPassed ? "now" : "atReset";
-}
-
 export function threadLimitRecoveryOwnsSnooze(thread: EnvironmentThreadShell): boolean {
   return (
     thread.runtime?.status === "failed" &&
@@ -726,32 +726,56 @@ const BACKGROUND_WORK_KINDS: Record<
   {
     readonly order: number;
     readonly singular: string;
-    readonly count: (count: number) => string | Msg;
+    readonly count: (values: { count: number }) => string | Msg;
   }
 > = {
   subagent: {
     order: 0,
     singular: msg("subagent"),
-    count: (count) =>
-      msg`${plural({ count }, { one: part`${{ count }} subagent`, other: part`${{ count }} subagents` })}`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} subagent`,
+          other: part`${{ count }} subagents`,
+        },
+      )}`,
   },
   command: {
     order: 1,
     singular: msg("command"),
-    count: (count) =>
-      msg`${plural({ count }, { one: part`${{ count }} command`, other: part`${{ count }} commands` })}`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} command`,
+          other: part`${{ count }} commands`,
+        },
+      )}`,
   },
   monitor: {
     order: 2,
     singular: msg("monitor"),
-    count: (count) =>
-      msg`${plural({ count }, { one: part`${{ count }} monitor`, other: part`${{ count }} monitors` })}`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} monitor`,
+          other: part`${{ count }} monitors`,
+        },
+      )}`,
   },
   background_task: {
     order: 3,
     singular: msg("background task"),
-    count: (count) =>
-      msg`${plural({ count }, { one: part`${{ count }} background task`, other: part`${{ count }} background tasks` })}`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} background task`,
+          other: part`${{ count }} background tasks`,
+        },
+      )}`,
   },
 };
 
@@ -772,8 +796,19 @@ export interface RunStopPresentation {
 export function presentRunStop(
   projection: Pick<ThreadStructure, "runs" | "turnItems">,
 ): RunStopPresentation | null {
-  const active = latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status));
-  const run = active ?? latestExecutedRun(projection.runs);
+  let active: ThreadStructure["runs"][number] | null = null;
+  let latest: ThreadStructure["runs"][number] | null = null;
+  for (const candidate of projection.runs) {
+    // Queued follow-ups never ran, so they hold no Stop of their own.
+    if (candidate.status !== "queued" && candidate.ordinal > (latest?.ordinal ?? -1))
+      latest = candidate;
+    if (
+      INTERRUPTIBLE_RUN_STATUSES.has(candidate.status) &&
+      candidate.ordinal > (active?.ordinal ?? -1)
+    )
+      active = candidate;
+  }
+  const run = active ?? latest;
   if (run === null) return null;
   let request:
     | Extract<ThreadStructure["turnItems"][number], { type: "run_interrupt_request" }>
@@ -913,7 +948,7 @@ export function presentPendingBackgroundWork(
   const counts = new Map<BackgroundWorkKind, number>();
   for (const item of items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
   const groups = joinWithAnd(
-    Array.from(counts, ([kind, count]) => resolve(BACKGROUND_WORK_KINDS[kind].count(count))),
+    Array.from(counts, ([kind, count]) => resolve(BACKGROUND_WORK_KINDS[kind].count({ count }))),
     resolve,
   );
   return {
@@ -1038,7 +1073,13 @@ export function presentProviderGoal(
   if (goal.checks !== undefined && goal.checks > 0) {
     usage.push(
       resolve(
-        msg`${plural({ count: goal.checks }, { one: part`${{ count: goal.checks }} check`, other: part`${{ count: goal.checks }} checks` })}`,
+        msg`${plural(
+          { count: goal.checks },
+          {
+            one: part`${{ count: goal.checks }} check`,
+            other: part`${{ count: goal.checks }} checks`,
+          },
+        )}`,
       ),
     );
   }

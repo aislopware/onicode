@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
+import * as NodeSea from "node:sea";
 
 export const Platform = Context.Reference<NodeJS.Platform>("@onicode/shared/HostProcess/Platform", {
   defaultValue: () => process.platform,
@@ -113,21 +114,8 @@ export const InvokedAs = Context.Reference<string>("@onicode/shared/HostProcess/
   defaultValue: () => process.argv0,
 });
 
-const isNodeSea = (): boolean => {
-  const sea = process.getBuiltinModule?.("node:sea") as { isSea?: () => boolean } | undefined;
-  return sea?.isSea?.() ?? false;
-};
-
-const isBunExecutable = (): boolean => {
-  if (!("bun" in process.versions)) return false;
-  const entry = process.argv[1];
-  return (
-    entry !== undefined && (entry.startsWith("/$bunfs/") || /^[A-Za-z]:[/\\]~BUN[/\\]/.test(entry))
-  );
-};
-
 export const IsExecutable = Context.Reference<boolean>("@onicode/shared/HostProcess/IsExecutable", {
-  defaultValue: () => isNodeSea() || isBunExecutable(),
+  defaultValue: () => NodeSea.isSea(),
 });
 
 export class HostnameLookupError extends Schema.TaggedError<HostnameLookupError>()(
@@ -161,6 +149,27 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
   },
 );
 
+/**
+ * Addresses on interfaces with no link-layer address: VPN and other tunnels
+ * (macOS utun, WireGuard, tun), which no LAN peer reaches.
+ */
+export const TunnelAddresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
+  "@onicode/shared/HostProcess/TunnelAddresses",
+  {
+    defaultValue: () =>
+      Effect.sync(
+        () =>
+          new Set(
+            Object.values(NodeOS.networkInterfaces())
+              .flat()
+              .flatMap((entry) =>
+                entry && entry.mac === "00:00:00:00:00:00" ? [entry.address] : [],
+              ),
+          ),
+      ),
+  },
+);
+
 export const NetworkInterfaces = Context.Reference<
   () => ReturnType<typeof NodeOS.networkInterfaces>
 >("@onicode/shared/HostProcess/NetworkInterfaces", {
@@ -173,6 +182,7 @@ export const TotalMemoryBytes = Context.Reference<() => number>(
     defaultValue: () => NodeOS.totalmem,
   },
 );
+
 export const UserId = Context.Reference<number | undefined>("@onicode/shared/HostProcess/UserId", {
   defaultValue: () => process.getuid?.(),
 });

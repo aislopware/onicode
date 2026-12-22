@@ -7,21 +7,21 @@ import {
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
-import { graphemeFloor, trimCutPrefix } from "@onicode/shared/String";
+import { graphemeCutIndex, trimCutPrefix } from "@onicode/shared/String";
 import { expandGithubEmojiAliases } from "@onicode/client-runtime/pull-request-markdown";
 
 import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
-import { EMOJI_SHORTCODE_PROVIDERS, PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
+import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
 } from "@onicode/client-runtime/source-control-clients";
-import { gitCommandErrorMessage } from "@onicode/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import type { AsyncResult } from "effect/reactivity";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  GitCommandError,
   PullRequestDetail,
   PullRequestOperationError,
   type PullRequestAction,
@@ -60,7 +60,6 @@ import type { MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
-import { rendersEmptyMarkdown } from "@onicode/shared/markdownComments";
 
 export const PULL_REQUEST_MERGE_METHOD_LABELS: Record<PullRequestMergeMethod, string> = {
   merge: msg("Merge"),
@@ -567,7 +566,7 @@ export function trimCommentBody(body: string): string {
 
 /** Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. */
 export function visibleBody(body: string): string | null {
-  return rendersEmptyMarkdown(body) ? null : trimCommentBody(body);
+  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : trimCommentBody(body);
 }
 
 function commentTimelineEvent(comment: PullRequestComment): PullRequestTimelineEvent {
@@ -825,8 +824,14 @@ function markdownExcerpt(
     return { excerpt: text, direction: markdownProseDirection(shown) };
   }
   // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  const end = graphemeFloor(text, LINK_EXCERPT_LENGTH - 1);
-  const kept = trimCutPrefix(text.slice(0, end), text.slice(end));
+  const characters = Array.from(text);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > LINK_EXCERPT_LENGTH - 1) break;
+  }
+  end = graphemeCutIndex(characters, end);
+  const kept = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   return {
     excerpt: `${kept}…`,
     direction: markdownProseDirection(shown.slice(0, kept.length)),
@@ -863,12 +868,10 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    // The comment renders GitHub/GitLab emoji shortcodes, so its excerpt does too.
+    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
     ...markdownExcerpt(
       found.body,
-      EMOJI_SHORTCODE_PROVIDERS.has(
-        sourceControlClients.parseChangeRequestUrl(url)?.definition.kind ?? "",
-      ),
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
     ),
   };
 }
@@ -1023,8 +1026,14 @@ function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
   // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  const end = graphemeFloor(trimmed, FINDING_BODY_MAX_LENGTH - 3);
-  return `${trimCutPrefix(trimmed.slice(0, end), trimmed.slice(end))}...`;
+  const characters = Array.from(trimmed);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > FINDING_BODY_MAX_LENGTH - 3) break;
+  }
+  end = graphemeCutIndex(characters, end);
+  return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
 function boundedField(value: string): string {
@@ -1446,8 +1455,14 @@ function remarkText(remark: string, review: ReadonlyArray<string>): string {
   );
   if (remark.length <= room) return `${remark}\n\n${after}`;
   // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  const end = graphemeFloor(remark, room);
-  const kept = trimCutPrefix(remark.slice(0, end), remark.slice(end));
+  const characters = Array.from(remark);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > room) break;
+  }
+  end = graphemeCutIndex(characters, end);
+  const kept = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   const omitted = remark.length - kept.length;
   return `${kept}\n… ${omitted} more characters of the review summary are omitted; read it at the review link.\n\n${after}`;
 }
@@ -1669,8 +1684,14 @@ export function readableFailure(failure: unknown, hint: string): string {
   return `${detail.slice(0, end).trimEnd()}…`;
 }
 
+const isGitCommandError = Schema.is(GitCommandError);
+
 export function checkoutFailureDescription(failure: unknown, m: M): string {
-  const description = gitCommandErrorMessage(failure, m) ?? failure;
+  const description = isGitCommandError(failure)
+    ? failure.reason === undefined
+      ? failure.detail
+      : `${failure.detail} (${failure.reason})`
+    : failure;
   return readableFailure(
     description,
     m(msg("Check that the branch still exists and is not checked out elsewhere, then try again.")),
@@ -1762,78 +1783,31 @@ const pullRequestDetailSnapshotKey = (
 
 const decodeDetailSnapshot = Schema.decodeUnknownOption(PullRequestDetail);
 
-const PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY = "onicode.pullRequests.recentDetails";
-const PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT = 20;
-const PULL_REQUEST_DETAIL_SNAPSHOT_CACHE_LIMIT = PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT * 2;
-
-interface CachedDetailSnapshot {
-  readonly raw: string;
-  readonly decoded: PullRequestDetail | null;
-}
-
-const decodedDetailSnapshotCache = new WeakMap<
-  SnapshotStorage,
-  Map<string, CachedDetailSnapshot>
->();
-
-function setDetailSnapshotCache(
-  storage: SnapshotStorage,
-  key: string,
-  entry: CachedDetailSnapshot,
-): void {
-  let cache = decodedDetailSnapshotCache.get(storage);
-  if (cache === undefined) {
-    cache = new Map();
-    decodedDetailSnapshotCache.set(storage, cache);
-  }
-  cache.delete(key);
-  cache.set(key, entry);
-  while (cache.size > PULL_REQUEST_DETAIL_SNAPSHOT_CACHE_LIMIT) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cache.delete(oldest);
-  }
-}
-
 export function readPullRequestDetailSnapshot(
   storage: SnapshotStorage | undefined,
   environmentId: string,
   reference: PullRequestDetailSnapshotRef,
 ): PullRequestDetail | null {
-  if (!storage) return null;
   try {
-    const cache = decodedDetailSnapshotCache.get(storage);
-    const primaryKey = pullRequestDetailSnapshotKey(environmentId, reference);
-    let key = primaryKey;
-    let raw = storage.getItem(primaryKey);
-    if (raw === null && reference.host !== undefined) {
-      cache?.delete(primaryKey);
-      key = pullRequestDetailSnapshotKey(environmentId, { ...reference, host: undefined });
-      raw = storage.getItem(key);
-    }
-    if (!raw) {
-      cache?.delete(key);
-      return null;
-    }
-    const cached = cache?.get(key);
-    if (cached !== undefined && cached.raw === raw) {
-      cache?.delete(key);
-      cache?.set(key, cached);
-      return resolveDisplayedPullRequestDetail({ live: null, cached: cached.decoded, reference });
-    }
-    let decoded: PullRequestDetail | null = null;
-    try {
-      const option = decodeDetailSnapshot(JSON.parse(raw));
-      decoded = option._tag === "Some" ? option.value : null;
-    } catch {
-      decoded = null;
-    }
-    setDetailSnapshotCache(storage, key, { raw, decoded });
-    return resolveDisplayedPullRequestDetail({ live: null, cached: decoded, reference });
+    const raw =
+      storage?.getItem(pullRequestDetailSnapshotKey(environmentId, reference)) ??
+      (reference.host === undefined
+        ? null
+        : storage?.getItem(
+            pullRequestDetailSnapshotKey(environmentId, { ...reference, host: undefined }),
+          ));
+    if (!raw) return null;
+    const decoded = decodeDetailSnapshot(JSON.parse(raw));
+    return decoded._tag === "Some"
+      ? resolveDisplayedPullRequestDetail({ live: null, cached: decoded.value, reference })
+      : null;
   } catch {
     return null;
   }
 }
+
+const PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY = "onicode.pullRequests.recentDetails";
+const PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT = 20;
 
 function readPullRequestDetailSnapshotIndex(storage: SnapshotStorage): string[] {
   try {
@@ -1854,17 +1828,14 @@ export function writePullRequestDetailSnapshot(
 ): void {
   if (!storage) return;
   try {
-    const cache = decodedDetailSnapshotCache.get(storage);
     const key = pullRequestDetailSnapshotKey(environmentId, reference);
     const recent = readPullRequestDetailSnapshotIndex(storage).filter((entry) => entry !== key);
     recent.push(key);
     for (const evicted of recent.splice(0, recent.length - PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT)) {
       storage.removeItem(evicted);
-      cache?.delete(evicted);
     }
     storage.setItem(PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY, JSON.stringify(recent));
     storage.setItem(key, JSON.stringify(detail));
-    cache?.delete(key);
   } catch {}
 }
 

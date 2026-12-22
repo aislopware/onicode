@@ -1,5 +1,4 @@
 import {
-  CLIENT_VERSION_HEADER,
   type EnvironmentId,
   OrchestratorMcpFailure,
   type PeerLinkError,
@@ -21,10 +20,9 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as ServerVersionPolicy from "../versionPolicy.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
-/** The only MCP protocol version an Onicode `/mcp` registers. */
+/** The only MCP protocol version a Onicode `/mcp` registers. */
 const PROTOCOL_VERSION = "2025-06-18";
 
 /** A title can be any length; the header carrying it stays well under HTTP header limits. */
@@ -82,14 +80,6 @@ const NOTHING_SENT =
 const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
-const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
-
-/** True when a peer call failed after leaving this machine, so the peer may have applied it. */
-export const outcomeMayHaveRun = (error: unknown): boolean =>
-  isOrchestratorMcpFailure(error) &&
-  error.code === "orchestration_error" &&
-  error.message.includes(OUTCOME_UNKNOWN);
-
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
  * was, whether the call can have run there, and whether to retry. All stay
@@ -101,12 +91,6 @@ export const transportFailure = {
     new OrchestratorMcpFailure({
       code: "orchestration_error",
       message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
-    }),
-  /** Its address answered with a certificate this machine rejects, so the token never left. */
-  certificateRejected: (rejected: string) =>
-    new OrchestratorMcpFailure({
-      code: "orchestration_error",
-      message: `${rejected} The call did not run there. Retrying will not help until the certificate is replaced or trusted on this machine: tell the user.`,
     }),
   /** The peer answered the reachability check, then no session started. */
   sessionNotStarted: new OrchestratorMcpFailure({
@@ -139,30 +123,24 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
 }) {}
 
 /** A peer link problem, as the agent that asked hears it. */
-const fromLinkError = (error: PeerLinkError) => {
-  if (error.reason === "unreachable") {
-    return error.certificate === undefined
-      ? transportFailure.unreachable(error.message)
-      : transportFailure.certificateRejected(error.message);
-  }
-  return new OrchestratorMcpFailure({
-    code:
-      error.reason === "unknown_link"
-        ? "invalid_request"
-        : error.reason === "expired" ||
-            error.reason === "incompatible" ||
-            error.reason === "version_mismatch"
-          ? "capability_denied"
-          : "orchestration_error",
-    message: error.message,
-  });
-};
+const fromLinkError = (error: PeerLinkError) =>
+  error.reason === "unreachable"
+    ? transportFailure.unreachable(error.message)
+    : new OrchestratorMcpFailure({
+        code:
+          error.reason === "unknown_link"
+            ? "invalid_request"
+            : error.reason === "expired" || error.reason === "incompatible"
+              ? "capability_denied"
+              : "orchestration_error",
+        message: error.message,
+      });
 
-/** A peer whose links are off by policy. Not final: a task there resumes once they are on. */
+/** A peer whose links are off, by policy or an older one's Labs beta. Not final: a task there resumes once they are on. */
 const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message:
-    "The linked environment has linked environments turned off by its organization's policy.",
+    "The linked environment has linked environments turned off, by its organization's policy or, on an older version, in its Settings → Labs.",
 });
 
 /** The body of an MCP response: JSON, or a single server-sent event carrying JSON. */
@@ -179,7 +157,6 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* ServerEnvironment.ServerEnvironment;
-  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
   // One MCP session per peer and address, reused across calls. The peer keeps
   // sessions in memory, so a restart there answers 404 and we start a new one.
   const sessions = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
@@ -190,7 +167,6 @@ const make = Effect.gen(function* () {
         HttpClientRequest.setHeaders({
           accept: "application/json, text/event-stream",
           authorization: `Bearer ${token}`,
-          [CLIENT_VERSION_HEADER]: versionPolicy.serverVersion,
           ...headers,
         }),
         HttpClientRequest.setBody(HttpBody.text(JSON.stringify(body), "application/json")),
@@ -237,13 +213,6 @@ const make = Effect.gen(function* () {
         limitHeader,
       );
       const sessionId = initialized.headers["mcp-session-id"];
-      if (initialized.status === 426) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message:
-            "The linked environment runs a different Onicode version. Update both environments to the same version.",
-        });
-      }
       if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
       if (initialized.status >= 500) {
         return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
@@ -345,13 +314,6 @@ const make = Effect.gen(function* () {
           code: "capability_denied",
           message:
             "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
-        });
-      }
-      if (response.status === 426) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message:
-            "The linked environment runs a different Onicode version. Update both environments to the same version.",
         });
       }
       if (response.status === 403) return yield* linkedEnvironmentsOffThere;

@@ -109,8 +109,6 @@ function buildDiffReviewLines(
   fileDiff: FileDiffMetadata,
   includeExpandedContext: boolean,
   slice?: { readonly startIndex: number; readonly endIndex: number },
-  // With whitespace hidden, a context row's sides can differ; split view shows each in its column.
-  contextFromOld = false,
 ): ReadonlyArray<DiffExcerptLine> {
   const rows: DiffExcerptLine[] = [];
   let rowIndex = 0;
@@ -129,9 +127,9 @@ function buildDiffReviewLines(
     for (let offset = firstOffset; offset <= lastOffset; offset += 1) {
       rows.push({
         change: "context",
-        oldLineNumber: oldStart + offset < 1 ? null : oldStart + offset,
+        oldLineNumber: oldStart + offset,
         newLineNumber: newStart + offset,
-        oldPosition: Math.max(1, oldStart + offset),
+        oldPosition: oldStart + offset,
         newPosition: newStart + offset,
         content: stripTrailingNewline(fileDiff.additionLines[newStart + offset - 1] ?? ""),
       });
@@ -143,10 +141,8 @@ function buildDiffReviewLines(
     if (includeExpandedContext) {
       const oldHunkStart = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
       const newHunkStart = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
-      // The diff view sizes a gap by its new side and ends it at the hunk. Only a guide excerpt's
-      // stand-in old side can be shorter, leaving its first lines without an old number.
-      const contextLines = newHunkStart - newContextStart;
-      pushContextGap(oldHunkStart - contextLines, newHunkStart - contextLines, contextLines);
+      const contextLines = Math.min(oldHunkStart - oldContextStart, newHunkStart - newContextStart);
+      pushContextGap(oldContextStart, newContextStart, contextLines);
     }
 
     // A side with no lines names the line before the hunk.
@@ -165,10 +161,7 @@ function buildDiffReviewLines(
             oldPosition: oldLineNumber,
             newPosition: newLineNumber,
             content: stripTrailingNewline(
-              (contextFromOld
-                ? fileDiff.deletionLines[deletionLineIndex]
-                : fileDiff.additionLines[additionLineIndex]) ??
-                fileDiff.additionLines[additionLineIndex] ??
+              fileDiff.additionLines[additionLineIndex] ??
                 fileDiff.deletionLines[deletionLineIndex] ??
                 "",
             ),
@@ -294,12 +287,11 @@ function findDiffReviewLineIndex(
       if (includeExpandedContext) {
         const oldContextEnd = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
         const newContextEnd = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
-        const contextLines = newContextEnd - newContextStart;
-        const contextIndex = findContextIndex(
-          oldContextEnd - contextLines,
-          newContextEnd - contextLines,
-          contextLines,
+        const contextLines = Math.min(
+          oldContextEnd - oldContextStart,
+          newContextEnd - newContextStart,
         );
+        const contextIndex = findContextIndex(oldContextStart, newContextStart, contextLines);
         if (contextIndex >= 0) return contextIndex;
         rowIndex += Math.max(0, contextLines);
       }
@@ -485,8 +477,6 @@ export function buildDiffReviewComment(input: {
   fileDiff: FileDiffMetadata;
   range: SelectedLineRange;
   text: string;
-  /** Split view shows a selection in the old column with that side's text. */
-  splitView?: boolean;
 }): ReviewCommentContext | null {
   const includeExpandedContext = !input.fileDiff.isPartial;
   const startIndex = findDiffReviewLineIndex(
@@ -511,14 +501,10 @@ export function buildDiffReviewComment(input: {
     startIndex > endIndex
       ? { start: input.range.end, side: endSide, end: input.range.start, endSide: startSide }
       : { start: input.range.start, side: startSide, end: input.range.end, endSide };
-  const selectedLines = buildDiffReviewLines(
-    input.fileDiff,
-    includeExpandedContext,
-    { startIndex: normalizedStartIndex, endIndex: normalizedEndIndex },
-    input.splitView === true &&
-      input.range.side === "deletions" &&
-      (input.range.endSide ?? input.range.side) === "deletions",
-  );
+  const selectedLines = buildDiffReviewLines(input.fileDiff, includeExpandedContext, {
+    startIndex: normalizedStartIndex,
+    endIndex: normalizedEndIndex,
+  });
   return {
     id: input.id,
     sectionId: input.sectionId,

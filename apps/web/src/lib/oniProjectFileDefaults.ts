@@ -33,11 +33,10 @@ function toOniProjectFile(
 // Matches the destination read bound used when a draft changes project or machine.
 const REFRESH_WAIT_MS = 5_000;
 
-/** With `refresh`, a cached copy does not answer: the read waits for the file again. */
 export async function readOniProjectFile(
   environmentId: EnvironmentId,
   workspaceRoot: string,
-  options: { readonly refresh?: boolean; readonly signal?: AbortSignal | undefined } = {},
+  signal?: AbortSignal,
 ): Promise<OniProjectFile | null> {
   const query = getProjectFileQueryAtom(environmentId, workspaceRoot, ONICODE_PROJECT_FILE_NAME);
   // A refresh that fails, or stalls on a reconnecting host, keeps the last file read.
@@ -46,11 +45,8 @@ export async function readOniProjectFile(
   const result = await executeAtomQuery(appAtomRegistry, query, {
     reportDefect: false,
     reportFailure: false,
-    refresh: options.refresh ?? false,
     signal:
-      lastRead === null
-        ? options.signal
-        : AbortSignal.any(options.signal ? [options.signal, refreshWait] : [refreshWait]),
+      lastRead === null ? signal : AbortSignal.any(signal ? [signal, refreshWait] : [refreshWait]),
   });
   return toOniProjectFile(
     environmentId,
@@ -59,24 +55,15 @@ export async function readOniProjectFile(
   );
 }
 
-const PROJECT_FILE_CURRENT_MS = 30_000;
-
-/**
- * The project's onicode.json from an earlier read, or `undefined` when none has loaded yet. A
- * copy that is refetching or older than `PROJECT_FILE_CURRENT_MS`, so the file may have changed, is
- * not `current`.
- */
+/** The project's settled onicode.json, or `undefined` while none has loaded or a refresh is in flight. */
 export function peekOniProjectFile(
   environmentId: EnvironmentId,
   workspaceRoot: string,
-): { readonly projectFile: OniProjectFile | null; readonly current: boolean } | undefined {
+): OniProjectFile | null | undefined {
   const result = appAtomRegistry.get(
     getProjectFileQueryAtom(environmentId, workspaceRoot, ONICODE_PROJECT_FILE_NAME),
   );
-  return AsyncResult.isSuccess(result)
-    ? {
-        projectFile: toOniProjectFile(environmentId, workspaceRoot, result.value),
-        current: !result.waiting && Date.now() - result.timestamp < PROJECT_FILE_CURRENT_MS,
-      }
+  return AsyncResult.isSuccess(result) && !result.waiting
+    ? toOniProjectFile(environmentId, workspaceRoot, result.value)
     : undefined;
 }

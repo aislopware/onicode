@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
 import { useEnvironmentScope } from "../../state/session";
@@ -13,7 +12,7 @@ import {
   SearchIcon,
   TriangleAlertIcon,
   XIcon,
-} from "~/icons";
+} from "lucide-react";
 import { useLocation } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
@@ -33,7 +32,6 @@ import {
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
-  type ResolvedKeybindingsConfig,
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
 } from "@onicode/contracts";
@@ -46,11 +44,11 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 
+import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
-import { profileSyncEnvironment } from "../../state/profileSync";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { Badge } from "../ui/badge";
@@ -89,13 +87,11 @@ import {
   commandLabel,
   commandMatchesQuery,
   DEFAULT_WHEN_VARIABLE,
-  isBareEscape,
   isKnownWhenVariable,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
   groupKeybindingRows,
-  selectKeybindingWriteTargets,
   type KeybindingCommandOption,
   type KeybindingGroup,
   type KeybindingRow,
@@ -110,7 +106,6 @@ import { keybindingSearchAnchorId, useSearchableSetting } from "./settingsSearch
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 function KeybindingPill({ shortcut }: { shortcut: KeybindingShortcut }) {
   const parts = formatShortcutKeyParts(shortcut);
@@ -147,7 +142,8 @@ function KeybindingsSearchInput({
         value={query}
         onChange={(event) => onChange(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (!isBareEscape(event) || isImeKeyDown(event.nativeEvent)) return;
+          if (!isBareEscape(event) || event.nativeEvent.isComposing || event.keyCode === 229)
+            return;
           event.preventDefault();
           if (query.length > 0 || event.repeat) {
             event.stopPropagation();
@@ -229,13 +225,11 @@ function WarningTooltipIcon({
   label,
   focusable = true,
   className,
-  description,
   children,
 }: {
   label: string;
   focusable?: boolean;
   className?: string | undefined;
-  description?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -245,13 +239,12 @@ function WarningTooltipIcon({
           tabIndex={focusable ? 0 : undefined}
           aria-label={label}
           className={cn(
-            "inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-warning outline-none transition-colors hover:bg-warning/10 focus-visible:outline-ring-inset",
+            "inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-warning outline-none transition-colors hover:bg-warning/10 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-warning/25",
             className,
           )}
         />
       }
       label={children}
-      description={description}
     >
       <TriangleAlertIcon className="size-3.5" />
     </SharedTooltipTrigger>
@@ -293,11 +286,8 @@ function KeybindingConflictWarning({ labels }: { labels: ReadonlyArray<string> }
         : gt`Conflicts with ${{ commands: labels.slice(0, 3).join(", ") }}.`;
 
   return (
-    <WarningTooltipIcon
-      label={description}
-      description={<T>The most recent matching binding wins when both conditions can apply.</T>}
-    >
-      {description}
+    <WarningTooltipIcon label={description}>
+      {description} <T>The most recent matching binding wins when both conditions can apply.</T>
     </WarningTooltipIcon>
   );
 }
@@ -391,7 +381,7 @@ function WhenExpressionNodeEditor({
       : [condition.identifier];
 
     return (
-      <div className="flex items-center gap-2 rounded-md border border-border bg-background/60 px-2 py-2">
+      <div className="flex items-center gap-2 rounded-md border border-border/70 bg-background/60 px-2 py-2">
         <Toggle
           pressed={condition.negated}
           onPressedChange={(pressed) => onChange(setConditionNegated(node, pressed))}
@@ -422,8 +412,8 @@ function WhenExpressionNodeEditor({
     return (
       <div
         className={cn(
-          "space-y-2 rounded-lg border border-border p-2",
-          depth > 0 && "bg-background/50",
+          "space-y-2 rounded-lg border border-border/70 bg-muted/20 p-2",
+          depth > 0 && "border-border/50 bg-background/50",
         )}
       >
         <div className="flex items-center gap-2">
@@ -446,8 +436,8 @@ function WhenExpressionNodeEditor({
           ) : null}
         </div>
         <div className="relative pl-4">
-          <span className="absolute top-0 bottom-0 left-1.5 w-px bg-border" aria-hidden />
-          <span className="absolute top-4 left-1.5 h-px w-2.5 bg-border" aria-hidden />
+          <span className="absolute top-0 bottom-0 left-1.5 w-px bg-border/70" aria-hidden />
+          <span className="absolute top-4 left-1.5 h-px w-2.5 bg-border/70" aria-hidden />
           <WhenExpressionNodeEditor
             node={node.node}
             variables={variables}
@@ -524,8 +514,8 @@ function WhenExpressionNodeEditor({
   return (
     <div
       className={cn(
-        "space-y-2 rounded-lg border border-border p-2",
-        depth > 0 && "bg-background/55",
+        "space-y-2 rounded-lg border border-border/60 bg-muted/10 p-2",
+        depth > 0 && "border-border/70 bg-background/55",
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -561,8 +551,20 @@ function WhenExpressionNodeEditor({
       <div className="space-y-2">
         {childEntries.map(({ child, key }) => (
           <div key={key} className="relative pl-4">
-            <span className="absolute top-0 bottom-0 left-1.5 w-px bg-border" aria-hidden />
-            <span className="absolute top-4 left-1.5 h-px w-2.5 bg-border" aria-hidden />
+            <span
+              className={cn(
+                "absolute top-0 bottom-0 left-1.5 w-px",
+                depth === 0 ? "bg-border" : "bg-border/70",
+              )}
+              aria-hidden
+            />
+            <span
+              className={cn(
+                "absolute top-4 left-1.5 h-px w-2.5",
+                depth === 0 ? "bg-border" : "bg-border/70",
+              )}
+              aria-hidden
+            />
             <WhenExpressionNodeEditor
               node={child}
               variables={variables}
@@ -696,7 +698,7 @@ function WhenExpressionBuilder({
               onRemove={() => updateExpressionValue(undefined)}
             />
           ) : (
-            <div className="rounded-md border border-dashed border-border p-3">
+            <div className="rounded-md border border-dashed border-border/80 bg-muted/15 p-3">
               <div className="flex flex-wrap gap-2">
                 <Button type="button" size="compact" onClick={addRootCondition}>
                   <PlusIcon className="size-3.5" />
@@ -749,6 +751,13 @@ function rowKeybindingTarget(row: KeybindingRow): ServerRemoveKeybindingInput {
     key: row.key,
     ...(row.when.trim().length > 0 ? { when: row.when } : {}),
   };
+}
+
+// Esc with a modifier is not a cancel.
+function isBareEscape(event: KeyboardEvent<HTMLInputElement>) {
+  return (
+    event.key === "Escape" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+  );
 }
 
 function useKeybindingRowEditor({
@@ -906,7 +915,7 @@ function KeybindingKeyControl({
                 : formatShortcutLabel(row.binding.shortcut),
           }}`}
           className={cn(
-            "inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border hover:bg-accent focus-visible:outline-ring-inset",
+            "inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/24",
             pillClassName,
           )}
         >
@@ -1078,7 +1087,7 @@ function KeybindingRowWhen({
   const m = useMessages();
   return (
     <span className="flex h-6 items-center gap-1.5">
-      <span className="text-xs leading-none text-muted-foreground">
+      <span className="text-xs leading-none text-muted-foreground/70">
         {gt({ context: "heading for keybinding conditions" })`When`}
       </span>
       <WhenClauseControl
@@ -1397,11 +1406,11 @@ function NewKeybindingSettingsRow(props: NewKeybindingProps) {
 
   return (
     <SettingsRow
-      className="bg-muted"
+      className="bg-muted/15"
       title={gt`New keybinding`}
       description={
         <span className="flex h-6 items-center gap-1.5">
-          <span className="text-xs leading-none text-muted-foreground">
+          <span className="text-xs leading-none text-muted-foreground/70">
             {gt({ context: "heading for keybinding conditions" })`When`}
           </span>
           <NewKeybindingWhen draft={draft} variables={variables} />
@@ -1466,6 +1475,26 @@ function KeybindingsGroupsSkeleton() {
   );
 }
 
+function BrowserKeybindingNotice() {
+  const gt = useGT();
+  const message = gt`The browser may claim some shortcuts first. The desktop app receives them all.`;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        delay={200}
+        render={
+          <Button size="icon-micro" variant="ghost-muted" aria-label={message}>
+            <TriangleAlertIcon className="size-3.5 text-warning" />
+          </Button>
+        }
+      />
+      <TooltipPopup side="top" className="max-w-72">
+        {message}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
 function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
   const ids = new Map<string, string>();
   const seen = new Set<KeybindingCommand>();
@@ -1478,8 +1507,9 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 }
 
 // Cache rows in a separate hook so the compiler does not rebuild them per search keystroke.
-function useKeybindingCatalog(serverKeybindings: ResolvedKeybindingsConfig | undefined) {
+function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
+  const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
   const m = useMessages();
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {
@@ -1498,48 +1528,9 @@ export function KeybindingsSettingsPanel() {
     AuthOrchestrationOperateScope,
   );
   const writableIds = useEnvironmentsWithScope(connectedEnvironments, AuthSettingsWriteScope);
-  const profileIdByEnvironment = useAtomValue(
-    profileSyncEnvironment.environmentProfileIdMapAtom(
-      connectedEnvironments.map((target) => target.environmentId),
-    ),
-  );
-  const keybindingWriteTargets = selectKeybindingWriteTargets({
-    connectedEnvironments,
-    primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
-    profileIdByEnvironment,
-    writableIds,
-  });
-  // Display bindings from the active writable gateway in primary's (profile, platform) bucket when
-  // primary is read-only, so displayed custom bindings always match the gateway receiving edits.
-  const primaryProfileId =
-    primaryEnvironment !== null
-      ? profileIdByEnvironment.has(primaryEnvironment.environmentId)
-        ? (profileIdByEnvironment.get(primaryEnvironment.environmentId) ?? null)
-        : (primaryEnvironment.serverConfig?.profileId ?? null)
-      : null;
-  const primaryPlatformBucket =
-    primaryEnvironment?.serverConfig?.environment?.platform?.os === "darwin" ? "mac" : "other";
-  const displayEnvironment =
-    primaryEnvironment !== null && writableIds.has(primaryEnvironment.environmentId)
-      ? primaryEnvironment
-      : (connectedEnvironments.find((env) => {
-          if (!keybindingWriteTargets.includes(env.environmentId)) return false;
-          const envProfileId = profileIdByEnvironment.has(env.environmentId)
-            ? (profileIdByEnvironment.get(env.environmentId) ?? null)
-            : (env.serverConfig?.profileId ?? null);
-          const envBucket =
-            env.serverConfig?.environment?.platform?.os === "darwin" ? "mac" : "other";
-          return (
-            primaryProfileId !== null &&
-            envProfileId === primaryProfileId &&
-            envBucket === primaryPlatformBucket
-          );
-        }) ?? primaryEnvironment);
-  const displayHasWritableGateway =
-    displayEnvironment !== null &&
-    (writableIds.has(displayEnvironment.environmentId) ||
-      keybindingWriteTargets.includes(displayEnvironment.environmentId));
-  const canWriteSettings = displayHasWritableGateway && keybindingWriteTargets.length > 0;
+  const canWriteSettings =
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every((target) => writableIds.has(target.environmentId));
   const keybindingsConfigPath = primaryEnvironment?.serverConfig?.keybindingsConfigPath ?? null;
   const availableEditors = primaryEnvironment?.serverConfig?.availableEditors ?? [];
   const upsertKeybinding = useAtomCommand(serverEnvironment.upsertKeybinding, {
@@ -1564,9 +1555,7 @@ export function KeybindingsSettingsPanel() {
     if (searchTargetId.startsWith("keybinding-")) setQuery("");
   }
   const whenVariables = buildWhenVariableOptions();
-  const { commandOptions, allRows } = useKeybindingCatalog(
-    displayEnvironment?.serverConfig?.keybindings,
-  );
+  const { commandOptions, allRows } = useKeybindingCatalog();
   const rows = filterKeybindingRows(allRows, query, m);
   const groups = groupKeybindingRows(rows);
   // Building every row takes a long frame, so the page opens at once and the list fills in
@@ -1599,11 +1588,13 @@ export function KeybindingsSettingsPanel() {
 
   // Only the new keybinding row's own save closes it; saving another row keeps its draft.
   const saveKeybinding = (input: ServerUpsertKeybindingInput, closesNewRow = false) => {
-    if (!displayHasWritableGateway) return;
-    const liveTargets = keybindingWriteTargets.filter((environmentId) =>
-      readEnvironmentScope(environmentId, AuthSettingsWriteScope),
-    );
-    if (liveTargets.length === 0) return;
+    if (
+      !primaryEnvironment ||
+      !connectedEnvironments.every((target) =>
+        readEnvironmentScope(target.environmentId, AuthSettingsWriteScope),
+      )
+    )
+      return;
     setSavingCommand(input.command);
     const payload: ServerUpsertKeybindingInput = {
       command: input.command,
@@ -1613,7 +1604,9 @@ export function KeybindingsSettingsPanel() {
     };
     void (async () => {
       const results = await Promise.all(
-        liveTargets.map((environmentId) => upsertKeybinding({ environmentId, input: payload })),
+        connectedEnvironments.map((target) =>
+          upsertKeybinding({ environmentId: target.environmentId, input: payload }),
+        ),
       );
       setSavingCommand(null);
       const failed = results.find((result) => result._tag === "Failure");
@@ -1636,17 +1629,19 @@ export function KeybindingsSettingsPanel() {
   };
 
   const removeKeybinding = (row: KeybindingRow) => {
-    if (!displayHasWritableGateway) return;
-    const liveTargets = keybindingWriteTargets.filter((environmentId) =>
-      readEnvironmentScope(environmentId, AuthSettingsWriteScope),
-    );
-    if (liveTargets.length === 0) return;
+    if (
+      !primaryEnvironment ||
+      !connectedEnvironments.every((target) =>
+        readEnvironmentScope(target.environmentId, AuthSettingsWriteScope),
+      )
+    )
+      return;
     setSavingCommand(row.command);
     void (async () => {
       const results = await Promise.all(
-        liveTargets.map((environmentId) =>
+        connectedEnvironments.map((target) =>
           removeKeybindingMutation({
-            environmentId,
+            environmentId: target.environmentId,
             input: rowKeybindingTarget(row),
           }),
         ),
@@ -1704,7 +1699,10 @@ export function KeybindingsSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection {...searchableSetting("keybindings")}>
+      <SettingsSection
+        {...searchableSetting("keybindings")}
+        headerAction={!isElectron ? <BrowserKeybindingNotice /> : null}
+      >
         <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4">
           <KeybindingsSearchInput query={query} onChange={setQuery} inputRef={searchInputRef} />
           <Button

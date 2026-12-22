@@ -26,7 +26,6 @@ import {
   createStagePatchedDependencies,
   createStageWorkspaceConfig,
   pruneOnnxBindings,
-  resolveCodeModeNativeDependencies,
   resolveFffNativeDependencies,
   STAGE_INSTALL_ARGS,
 } from "./build-desktop-artifact.ts";
@@ -164,11 +163,6 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
   const dependencies = {
     ...selectCliRuntimeExternalDependencies(serverDependencies),
     ...resolveFffNativeDependencies(input.platform, input.arch, fffNodeVersion),
-    ...resolveCodeModeNativeDependencies(
-      input.platform,
-      input.arch,
-      serverPackageJson.dependencies,
-    ),
   };
   const patchedDependencies = createStagePatchedDependencies(
     workspace.patchedDependencies ?? {},
@@ -452,9 +446,7 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
         entry.endsWith(".node") ||
         entry.endsWith(".dylib") ||
         entry.endsWith("spawn-helper") ||
-        entry.endsWith("oni-resource-monitor") ||
-        entry.endsWith("onicode-broker") ||
-        entry.endsWith("oni-secret"),
+        entry.endsWith("oni-resource-monitor"),
     )
     .map((entry) => path.join(input.contentDir, entry));
 
@@ -482,33 +474,15 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
     return;
   }
   // notarytool requires an archive; bare executables rely on online tickets because they cannot be stapled.
-  // Include all signed Mach-O binaries (CLI, secret-broker, resource-monitor, native addons) so Gatekeeper
-  // verifies every executable shipped inside the CLI tarball on macOS.
-  const notarizeStageDir = yield* fs.makeTempDirectory({ prefix: "oni-cli-notarize-" });
   const notarizeZip = path.join(path.dirname(input.executablePath), ".notarize-onicode.zip");
-  const submission = yield* Effect.gen(function* () {
-    for (const target of [...libraries, input.executablePath]) {
-      const rel = path.relative(input.contentDir, target);
-      const stagedTarget = path.join(notarizeStageDir, rel);
-      yield* fs.makeDirectory(path.dirname(stagedTarget), { recursive: true });
-      yield* fs.copyFile(target, stagedTarget);
-    }
-    yield* runCommand(
-      ChildProcess.make("ditto", ["-c", "-k", notarizeStageDir, notarizeZip]),
-      "ditto (notarization zip)",
-    );
-    return yield* notarytool(
-      ["submit", notarizeZip, ...(deferred === undefined ? ["--wait"] : [])],
-      credentials.value,
-    );
-  }).pipe(
-    Effect.ensuring(
-      Effect.all([
-        fs.remove(notarizeZip, { force: true }).pipe(Effect.ignore),
-        fs.remove(notarizeStageDir, { recursive: true, force: true }).pipe(Effect.ignore),
-      ]),
-    ),
+  yield* runCommand(
+    ChildProcess.make("ditto", ["-c", "-k", "--keepParent", input.executablePath, notarizeZip]),
+    "ditto (notarization zip)",
   );
+  const submission = yield* notarytool(
+    ["submit", notarizeZip, ...(deferred === undefined ? ["--wait"] : [])],
+    credentials.value,
+  ).pipe(Effect.ensuring(fs.remove(notarizeZip, { force: true }).pipe(Effect.ignore)));
   if (deferred === undefined) {
     yield* requireAccepted(submission);
     return;
@@ -630,7 +604,6 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly version: string;
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
-  readonly secretBrokerDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -662,10 +635,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     builtExecutable,
     `Run \`node apps/server/scripts/cli.ts build-exe${targetKey === hostKey ? "" : ` --target ${targetKey}`}\` first.`,
   );
-  yield* requireInput(
-    path.join(webClient, "index.html"),
-    "Run `vp run --filter onicode build` first.",
-  );
+  yield* requireInput(path.join(webClient, "index.html"), "Run `vp run --filter onicode build` first.");
   yield* requireInput(
     resourceMonitorDir,
     "Build the resource monitor or pass --resource-monitor-dir.",
@@ -680,27 +650,6 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
-  if (input.platform === "mac" || input.platform === "linux") {
-    const defaultSecretBrokerDir = path.join(serverDir, "dist/secret-broker");
-    const explicitSecretBrokerDir = Option.getOrUndefined(input.secretBrokerDir);
-    if (explicitSecretBrokerDir !== undefined) {
-      yield* requireInput(
-        explicitSecretBrokerDir,
-        "Build the secret broker or pass --secret-broker-dir.",
-      );
-      yield* fs.copy(explicitSecretBrokerDir, path.join(contentDir, "secret-broker"));
-    } else if (yield* fs.exists(defaultSecretBrokerDir)) {
-      yield* fs.copy(defaultSecretBrokerDir, path.join(contentDir, "secret-broker"));
-    }
-    const stagedBrokerBinaries = yield* fs
-      .readDirectory(path.join(contentDir, "secret-broker"), { recursive: true })
-      .pipe(Effect.orElseSucceed(() => [] as string[]));
-    for (const entry of stagedBrokerBinaries) {
-      if (entry.endsWith("onicode-broker") || entry.endsWith("oni-secret")) {
-        yield* fs.chmod(path.join(contentDir, "secret-broker", entry), 0o755);
-      }
-    }
-  }
   yield* stageRuntimeExternals({
     repoRoot,
     stageDir: contentDir,
@@ -786,12 +735,6 @@ const command = Command.make(
     resourceMonitorDir: Flag.String("resource-monitor-dir").pipe(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",
-      ),
-      Flag.optional,
-    ),
-    secretBrokerDir: Flag.String("secret-broker-dir").pipe(
-      Flag.withDescription(
-        "Optional directory containing onicode-broker and oni-secret binaries (macOS/Linux/WSL).",
       ),
       Flag.optional,
     ),

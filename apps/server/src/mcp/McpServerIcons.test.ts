@@ -3,10 +3,8 @@ import * as NodeHttp from "node:http";
 
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { FetchHttpClient } from "effect/http";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
 import { faviconCandidates, redirectAllowed } from "./McpServerIcons.ts";
@@ -109,58 +107,13 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
   Effect.gen(function* () {
     const { url } = yield* iconServer;
     const icons = yield* McpServerIcons.McpServerIcons;
-    assert.isTrue(Option.isNone(yield* icons.peekCached(url, true)));
     assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer oni-token" }), PIXEL);
-    assert.deepStrictEqual(yield* icons.peekCached(url, true), Option.some(PIXEL));
     assert.strictEqual(
       yield* icons.iconFor(url),
       `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,
-    );
-    assert.deepStrictEqual(
-      yield* icons.peekCached(url, false),
-      Option.some(`data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`),
     );
   }).pipe(
     Effect.scoped,
     Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
   ),
-);
-
-it.effect("uses seeded advertised icon without opening a second MCP handshake", () =>
-  Effect.gen(function* () {
-    const icons = yield* McpServerIcons.McpServerIcons;
-    // Unreachable port: if iconFor tried an MCP initialize handshake it would fail and return undefined.
-    const url = "http://127.0.0.1:1/mcp";
-    yield* icons.seedAdvertised(url, PIXEL, "server-a");
-    assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer a" }, "server-a"), PIXEL);
-    // Distinct server configuration sharing the same URL must not inherit another scope's seed.
-    assert.strictEqual(
-      yield* icons.iconFor(url, { authorization: "Bearer b" }, "server-b"),
-      undefined,
-    );
-  }).pipe(Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer)))),
-);
-
-it.effect("cleans up singleflight state on defect so waiting callers never deadlock", () =>
-  Effect.gen(function* () {
-    let calls = 0;
-    const flakyHttp = Layer.succeed(HttpClient.HttpClient, {
-      execute: () =>
-        Effect.suspend(() => {
-          calls += 1;
-          if (calls === 1) return Effect.die(new Error("boom"));
-          return Effect.fail(new Error("offline") as never);
-        }),
-    } as unknown as HttpClient.HttpClient);
-    const icons = yield* McpServerIcons.McpServerIcons.pipe(
-      Effect.provide(McpServerIcons.layer.pipe(Layer.provide(flakyHttp))),
-    );
-    const url = "https://defect.example/mcp";
-    const [first, second] = yield* Effect.all(
-      [icons.iconFor(url).pipe(Effect.exit), icons.iconFor(url).pipe(Effect.exit)],
-      { concurrency: "unbounded" },
-    );
-    assert.isTrue(Exit.isFailure(first) || Exit.isSuccess(first));
-    assert.isTrue(Exit.isSuccess(second));
-  }),
 );

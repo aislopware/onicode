@@ -429,9 +429,7 @@ export const make = Effect.gen(function* () {
       Effect.all(
         [
           recoverRead(cli.listNotes(input), { comments: [], truncated: true }),
-          // Not optional: a commit's diff is read only for a commit this list names. A host may
-          // cap its page below the size asked, so the list never claims to hold every commit.
-          cli.listCommits(input),
+          recoverRead(cli.listCommits(input), []),
           recoverRead(cli.listDiscussions(input), {
             threads: [],
             diffRefsByThreadId: new Map(),
@@ -528,8 +526,6 @@ export const make = Effect.gen(function* () {
 
     getDiffFileContents: (input) =>
       cli.getMergeRequestDiffFileContents(input).pipe(Effect.mapError(fail("getDiffFileContents"))),
-
-    hasCommit: (input) => cli.mergeRequestHasCommit(input).pipe(Effect.mapError(fail("hasCommit"))),
 
     getFileRevisions: (input) =>
       cli.getFileRevisions(input).pipe(

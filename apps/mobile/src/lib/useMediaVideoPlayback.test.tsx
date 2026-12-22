@@ -182,9 +182,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
                 resolvePlaybackUri={mocks.refresh}
               />
             ) : kind === "thread" ? (
-              <ThreadMediaVisibleContext
-                value={{ subscribe: () => () => {}, isVisible: () => visible }}
-              >
+              <ThreadMediaVisibleContext value={visible}>
                 <ThreadMarkdownVideo
                   source={{
                     type: "media",

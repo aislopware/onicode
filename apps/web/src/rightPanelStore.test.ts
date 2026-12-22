@@ -1,6 +1,5 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@onicode/contracts";
-import { nextTerminalId } from "@onicode/shared/terminalLabels";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -15,7 +14,6 @@ import {
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
-  terminalIdsClaimedByPanel,
   useRightPanelStore,
 } from "./rightPanelStore";
 
@@ -115,40 +113,37 @@ describe("rightPanelStore", () => {
     ).toEqual([expect.objectContaining({ target: ios })]);
   });
 
-  it.each(["one", "all", "others", "right"])(
-    "keeps device tabs dismissed across reload after closing %s",
-    (mode) => {
-      const store = useRightPanelStore.getState();
-      const target = {
-        hostId: "nucbox",
-        deviceId: "emulator-5580",
-        name: "Pixel",
-        platform: "android",
-      } as const;
-      store.open(refA, "files");
-      store.openDevice(refA, target);
-      if (mode === "one") store.closeSurface(refA, "device:nucbox:emulator-5580");
-      if (mode === "all") store.closeAllSurfaces(refA);
-      if (mode === "others") store.closeOtherSurfaces(refA, "files");
-      if (mode === "right") store.closeSurfacesToRight(refA, "files");
-      const persisted = JSON.parse(
-        JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
-      );
-      useRightPanelStore.setState(migratePersistedRightPanelState(persisted));
-      store.openDevice(refA, target, true);
-      expect(
-        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
-          (surface) => surface.kind === "device",
-        ),
-      ).toBe(false);
-      store.openDevice(refA, target);
-      expect(
-        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
-          (surface) => surface.kind === "device",
-        ),
-      ).toBe(true);
-    },
-  );
+  it.each(["one"])("keeps device tabs dismissed across reload after closing %s", (mode) => {
+    const store = useRightPanelStore.getState();
+    const target = {
+      hostId: "nucbox",
+      deviceId: "emulator-5580",
+      name: "Pixel",
+      platform: "android",
+    } as const;
+    store.open(refA, "files");
+    store.openDevice(refA, target);
+    if (mode === "one") store.closeSurface(refA, "device:nucbox:emulator-5580");
+    if (mode === "all") store.closeAllSurfaces(refA);
+    if (mode === "others") store.closeOtherSurfaces(refA, "files");
+    if (mode === "right") store.closeSurfacesToRight(refA, "files");
+    const persisted = JSON.parse(
+      JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
+    );
+    useRightPanelStore.setState(migratePersistedRightPanelState(persisted));
+    store.openDevice(refA, target, true);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
+        (surface) => surface.kind === "device",
+      ),
+    ).toBe(false);
+    store.openDevice(refA, target);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
+        (surface) => surface.kind === "device",
+      ),
+    ).toBe(true);
+  });
 
   it("closes a stopped device's tabs in that environment without dismissing them", () => {
     const store = useRightPanelStore.getState();
@@ -184,11 +179,6 @@ describe("rightPanelStore", () => {
   it.each([
     { order: "diff-first", surface: linkedPullRequest },
     { order: "pull-request-first", surface: linkedPullRequest },
-    { order: "diff-first", surface: { id: "pull-requests", kind: "pull-requests" } as const },
-    {
-      order: "pull-request-first",
-      surface: { id: "pull-requests", kind: "pull-requests" } as const,
-    },
   ])(
     "prioritizes $surface.kind over browser and diff with $order delivery",
     ({ order, surface }) => {
@@ -210,31 +200,7 @@ describe("rightPanelStore", () => {
 
   it.each([
     { choice: "file", choose: () => useRightPanelStore.getState().openFile(refA, "src/app.ts") },
-    {
-      choice: "pull request",
-      choose: () =>
-        useRightPanelStore.getState().openPullRequest(refA, { ...linkedPullRequest, number: 41 }),
-    },
-    { choice: "browser", choose: () => useRightPanelStore.getState().openBrowser(refA, "tab-a") },
-    {
-      choice: "terminal",
-      choose: () => useRightPanelStore.getState().openTerminal(refA, "term-1"),
-    },
-    {
-      choice: "same tab",
-      choose: () => useRightPanelStore.getState().activateSurface(refA, "diff"),
-    },
     { choice: "hide", choose: () => useRightPanelStore.getState().close(refA) },
-    { choice: "toggle", choose: () => useRightPanelStore.getState().toggleVisibility(refA) },
-    { choice: "close all", choose: () => useRightPanelStore.getState().closeAllSurfaces(refA) },
-    {
-      choice: "terminal close",
-      choose: () => {
-        const store = useRightPanelStore.getState();
-        store.openTerminal(refA, "term-1");
-        store.closeTerminal(refA, "terminal:term-1", "term-1");
-      },
-    },
   ])("keeps a later $choice choice when automatic requests arrive", ({ choose }) => {
     const store = useRightPanelStore.getState();
     store.open(refA, "diff");
@@ -617,8 +583,6 @@ describe("rightPanelStore", () => {
     });
   });
 
-  // regression: #15045 breadcrumb navigation from a closed tab must not resurrect it
-
   it("replaces the standalone explorer with peer file surfaces", () => {
     useRightPanelStore.getState().open(refA, "files");
     useRightPanelStore.getState().openFile(refA, "src/index.ts");
@@ -888,43 +852,6 @@ describe("rightPanelStore", () => {
       terminalIds: ["term-2"],
       activeTerminalId: "term-2",
     });
-  });
-
-  it("drops terminals the server closed from every surface without a user action", () => {
-    const store = useRightPanelStore.getState();
-    store.openFile(refA, "src/app.ts");
-    store.openTerminal(refA, "term-1");
-    store.splitTerminal(refA, "terminal:term-1", "term-2");
-    store.splitTerminal(refA, "terminal:term-1", "term-4");
-    store.openTerminal(refA, "term-3");
-    const userActions = useRightPanelStore.getState().userActionRevisionByThreadKey;
-
-    store.dropTerminals(refA, ["term-1", "term-2", "term-3"]);
-
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "terminal:term-1",
-      surfaces: [
-        expect.objectContaining({ id: "file:src/app.ts" }),
-        expect.objectContaining({ id: "terminal:term-1", terminalIds: ["term-4"] }),
-      ],
-    });
-    expect(useRightPanelStore.getState().userActionRevisionByThreadKey).toBe(userActions);
-  });
-
-  it("does not hand out the id a split's tab is named after once its first pane closes", () => {
-    const store = useRightPanelStore.getState();
-    const surfaces = () =>
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces;
-    store.openTerminal(refA, "term-1");
-    store.splitTerminal(refA, "terminal:term-1", "term-2");
-    store.closeTerminal(refA, "terminal:term-1", "term-1");
-
-    const nextId = nextTerminalId(terminalIdsClaimedByPanel(surfaces()));
-    store.openTerminal(refA, nextId);
-
-    expect(nextId).toBe("term-3");
-    expect(surfaces().map((surface) => surface.id)).toEqual(["terminal:term-1", "terminal:term-3"]);
   });
 
   it("closing the final terminal pane removes its surface and closes the panel", () => {

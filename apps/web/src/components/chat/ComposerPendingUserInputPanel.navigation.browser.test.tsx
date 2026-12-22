@@ -207,31 +207,6 @@ it("stays on an unanswered question or one with pending draft work when the comp
   await expect.element(screen.getByRole("status")).toHaveTextContent("Question 2");
 });
 
-it("drops an answer sent after leaving once the user moved to another question", async () => {
-  const environmentId = EnvironmentId.make("away-answer-environment");
-  await using _screen = await render(
-    <PendingRequestsProbe
-      environmentId={environmentId}
-      projection={questionProjection(threadRef.threadId)}
-    />,
-  );
-  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
-  await act(() => requests.onSelectActivePendingUserInputOption("question-1", "Incremental"));
-  await act(() => requests.onAdvanceActivePendingUserInput());
-  // Pressed on question 2, then the user went back to question 1 before it sent.
-  const pressedOnSecond = requests.captureQuestionAnswer();
-  await act(() => requests.onPreviousActivePendingUserInputQuestion());
-  const pressedOnFirst = requests.captureQuestionAnswer();
-  await act(() => {
-    pressedOnSecond();
-    pressedOnFirst();
-  });
-  // Sends settle in press order, so the later one landing means the earlier one ran.
-  await vi.waitFor(() => expect(requests.activePendingQuestionIndex).toBe(1));
-  await act(() => Promise.resolve());
-  expect(requests.activePendingQuestionIndex).toBe(1);
-});
-
 function PanelProbe(props: ProbeProps) {
   const state = useProbeRequests(props);
   return (

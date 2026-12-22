@@ -10,19 +10,10 @@ import type {
   RunId,
   ThreadId,
 } from "@onicode/contracts";
-import {
-  isOrchestrationV2WorkActive,
-  isProviderNativeSubagentThread,
-  RUN_CODE_TOOL_NAME,
-} from "@onicode/contracts";
-import { firstLineTitle } from "@onicode/shared/firstLineTitle";
-import {
-  resolveOniMcpToolDefinition,
-  resolveOniMcpToolId,
-} from "@onicode/shared/oniMcpToolPresentation";
-import { graphemeFloor } from "@onicode/shared/String";
-import { compactDynamicToolOutput } from "@onicode/shared/toolOutput";
-import { mSource, msg, plural, part, type M } from "gt-i18n";
+import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@onicode/contracts";
+import { graphemeCutIndex } from "@onicode/shared/String";
+import { mSource, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 export type RuntimeSubagentStatus =
   | "pending"
@@ -106,142 +97,12 @@ export function isTerminalSubagentStatus(status: RuntimeSubagentStatus): boolean
   return TERMINAL_STATUSES.has(status);
 }
 
-/**
- * True when a subagent is no longer actively executing: either terminal or Antigravity's
- * revivable `idle` state. Keep `isTerminalSubagentStatus` distinct for lifecycle transitions
- * where `idle` can still resume.
- */
-export function isSettledSubagentStatus(status: RuntimeSubagentStatus): boolean {
-  return TERMINAL_STATUSES.has(status) || status === "idle";
-}
-
 export function isActiveSubagentStatus(status: RuntimeSubagentStatus): boolean {
   return isOrchestrationV2WorkActive(status);
 }
 
 export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
-}
-
-/** Live subagents an earlier run launched that a wait call of run `runId` holds it on. */
-export function countSubagentsAwaitedFromEarlierRuns(
-  subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "runId" | "status" | "awaitedByRunId">>,
-  runId: RunId,
-): number {
-  let count = 0;
-  for (const subagent of subagents) {
-    if (
-      subagent.awaitedByRunId === runId &&
-      subagent.runId !== runId &&
-      isOrchestrationV2WorkActive(subagent.status)
-    )
-      count += 1;
-  }
-  return count;
-}
-
-/**
- * Live subagents the run's parent waits on: rows marked awaited anywhere in the run, and unflagged
- * rows (older servers) in its tail past task lists and delegate calls, plus `earlierAwaited`, the
- * awaited children of earlier runs. A finished reply there is the parent's status while shown as
- * its own row; zen hides it, so the live row shows it instead.
- */
-export function countSubagentsBlockingRun<Entry>(
-  entries: ReadonlyArray<Entry>,
-  runId: RunId,
-  // One item or a list, so a caller walking every entry of a long run allocates nothing.
-  turnItemsOf: (
-    entry: Entry,
-  ) => OrchestrationV2TurnItem | ReadonlyArray<OrchestrationV2TurnItem> | null,
-  repliesShown: boolean,
-  earlierAwaited = 0,
-): number {
-  let running = earlierAwaited;
-  let inTail = true;
-  let sawSubagent = false;
-  // False once the walk is done: another run's item, or a zen reply the live row shows.
-  const visit = (item: OrchestrationV2TurnItem): boolean => {
-    if (item.runId !== runId) return false;
-    if (item.type === "subagent") {
-      sawSubagent = true;
-      const waits = item.background === false || (inTail && item.background === undefined);
-      if (waits && isOrchestrationV2WorkActive(item.status)) running += 1;
-    } else if (!inTail) {
-      return true;
-    } else if (item.type === "assistant_message") {
-      if (!repliesShown && !sawSubagent) {
-        running = 0;
-        return false;
-      }
-      if (!repliesShown || sawSubagent || item.streaming) inTail = false;
-    } else if (item.type !== "todo_list" && !isDelegateLaunch(item)) {
-      inTail = false;
-    }
-    return true;
-  };
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const found = turnItemsOf(entries[index]!);
-    if (found === null) {
-      inTail = false;
-    } else if (!isTurnItemList(found)) {
-      if (!visit(found)) return running;
-    } else {
-      for (let itemIndex = found.length - 1; itemIndex >= 0; itemIndex -= 1) {
-        if (!visit(found[itemIndex]!)) return running;
-      }
-    }
-  }
-  return running;
-}
-
-const isTurnItemList = (
-  found: OrchestrationV2TurnItem | ReadonlyArray<OrchestrationV2TurnItem>,
-): found is ReadonlyArray<OrchestrationV2TurnItem> => Array.isArray(found);
-
-/** True when a completed non-error `run_code` item only delegated tasks and has their IDs. */
-export function codeModeDelegatedTaskIdsToDedupe(
-  item: OrchestrationV2TurnItem,
-  output = item.type === "dynamic_tool"
-    ? compactDynamicToolOutput(item.output, item.toolName)
-    : undefined,
-): ReadonlyArray<string> | null {
-  if (
-    item.type !== "dynamic_tool" ||
-    item.status !== "completed" ||
-    resolveOniMcpToolId(item.toolName) !== RUN_CODE_TOOL_NAME ||
-    output?.isError === true ||
-    output?.onlyDelegation !== true ||
-    output.delegatedTaskIds === undefined ||
-    output.delegatedTaskIds.length === 0
-  ) {
-    return null;
-  }
-  return output.delegatedTaskIds;
-}
-
-function isDelegateLaunch(item: OrchestrationV2TurnItem): boolean {
-  if (item.type !== "dynamic_tool" || (item.status !== "running" && item.status !== "completed")) {
-    return false;
-  }
-  const output = compactDynamicToolOutput(item.output, item.toolName);
-  if (output?.isError === true) return false;
-  if (resolveOniMcpToolDefinition(item.toolName)?.summaryAction === "delegate") {
-    return true;
-  }
-  if (resolveOniMcpToolId(item.toolName) !== RUN_CODE_TOOL_NAME) return false;
-  if (output?.onlyDelegation === true || (output?.delegatedTaskIds?.length ?? 0) > 0) {
-    return true;
-  }
-  if (
-    item.status === "running" &&
-    item.codeModeSummary &&
-    item.codeModeSummary.actions.length > 0
-  ) {
-    return item.codeModeSummary.actions.every(
-      (action) => action.kind === "oni_op" && action.op === "oni.tasks.delegate",
-    );
-  }
-  return false;
 }
 
 /** A child can finish after another prompt. Only join a wake to a known launching turn. */
@@ -276,7 +137,13 @@ export function createSubagentWakeMatcher() {
 
 export function waitingOnSubagentsLabel(count: number, resolve: M = mSource): string {
   return resolve(
-    msg`${plural({ count }, { "=1": "Waiting on a subagent", other: part`Waiting on ${{ count }} subagents` })}`,
+    msg`${plural(
+      { count },
+      {
+        "=1": "Waiting on a subagent",
+        other: part`Waiting on ${{ count }} subagents`,
+      },
+    )}`,
   );
 }
 
@@ -370,9 +237,14 @@ function workflowMembersToRuntime(
 }
 
 export function promptTitle(prompt: string): string {
-  const line = firstLineTitle(prompt) ?? "";
-  if (line.length <= 80) return line;
-  return `${line.slice(0, graphemeFloor(line, 77))}...`;
+  if (prompt.length <= 80) return prompt;
+  // The limit counts UTF-16 units, so find the last code point that fits.
+  const characters = Array.from(prompt.slice(0, 79));
+  let end = 0;
+  for (let units = 0; units + characters[end]!.length <= 77; end++) {
+    units += characters[end]!.length;
+  }
+  return `${characters.slice(0, graphemeCutIndex(characters, end)).join("")}...`;
 }
 
 export function workflowMemberModelSelection(
@@ -388,37 +260,6 @@ export function workflowMemberModelSelection(
       ...(member.speed ? [{ id: "fastMode", value: member.speed === "fast" }] : []),
     ],
   };
-}
-
-/**
- * The model a task runs on now. An app-owned task is its own thread, whose model and Fast mode
- * can change after the spawn-time record; a provider-native child thread only mirrors the provider.
- */
-export function currentSubagentModel(
-  agent: {
-    readonly origin: OrchestrationV2Subagent["origin"];
-    readonly model: string | null;
-    readonly providerInstanceId: ModelSelection["instanceId"];
-    readonly modelSelection?: ModelSelection | undefined;
-  },
-  childThread: { readonly modelSelection?: ModelSelection | undefined } | null | undefined,
-): {
-  readonly model: string | null;
-  readonly providerInstanceId: ModelSelection["instanceId"];
-  readonly modelSelection: ModelSelection | undefined;
-} {
-  const selection = agent.origin === "app_owned" ? childThread?.modelSelection : undefined;
-  return selection === undefined
-    ? {
-        model: agent.model,
-        providerInstanceId: agent.providerInstanceId,
-        modelSelection: agent.modelSelection,
-      }
-    : {
-        model: selection.model,
-        providerInstanceId: selection.instanceId,
-        modelSelection: selection,
-      };
 }
 
 export function projectedSubagentsToRuntime(
@@ -632,10 +473,10 @@ export function workflowOpeningParentThreadId(input: {
 }
 
 const WORKFLOW_AGENT_COUNTS = {
-  working: (count: number) => msg`${{ count }} working`,
-  done: (count: number) => msg`${{ count }} done`,
-  failed: (count: number) => msg`${{ count }} failed`,
-  stopped: (count: number) => msg`${{ count }} stopped`,
+  working: ({ count }: { count: number }) => msg`${{ count }} working`,
+  done: ({ count }: { count: number }) => msg`${{ count }} done`,
+  failed: ({ count }: { count: number }) => msg`${{ count }} failed`,
+  stopped: ({ count }: { count: number }) => msg`${{ count }} stopped`,
 };
 
 /** The opening block's heading: the workflow, what it does, and how its agents stand. */
@@ -671,11 +512,17 @@ export function workflowOpeningHeadline(
       ? null
       : [
           resolve(
-            msg`${plural({ count: members.length }, { one: part`${{ count: members.length }} agent`, other: part`${{ count: members.length }} agents` })}`,
+            msg`${plural(
+              { count: members.length },
+              {
+                one: part`${{ count: members.length }} agent`,
+                other: part`${{ count: members.length }} agents`,
+              },
+            )}`,
           ),
           ...(["working", "done", "failed", "stopped"] as const)
             .filter((key) => counts.has(key))
-            .map((key) => resolve(WORKFLOW_AGENT_COUNTS[key](counts.get(key)!))),
+            .map((key) => resolve(WORKFLOW_AGENT_COUNTS[key]({ count: counts.get(key)! }))),
         ].join(" · ");
   return {
     title,

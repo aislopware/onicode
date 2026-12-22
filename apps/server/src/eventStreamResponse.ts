@@ -4,7 +4,7 @@ import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpServerResponse } from "effect/http";
 
-// Proxies and tunnels between environments close streams that stay idle too long.
+// Cloudflare closes idle streams after about 100 seconds.
 const HEARTBEAT_INTERVAL = Duration.seconds(20);
 
 /** Server-sent events with a heartbeat, never cached or buffered on the way. */

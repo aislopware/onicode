@@ -1,20 +1,13 @@
-import type {
-  ModelSelection,
-  ProviderInstanceId,
-  RuntimeMode,
-  ThreadAccountRouting,
-} from "@onicode/contracts";
+import type { ModelSelection, ProviderInstanceId, RuntimeMode } from "@onicode/contracts";
 import { createModelSelection } from "@onicode/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
-import { SegmentedIndicator } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
-import type { KeybindingShortcut } from "@onicode/contracts";
 import { ComposerPrimaryActions, type ComposerStopHandle } from "./ComposerPrimaryActions";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
@@ -49,7 +42,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
     resolveRuntimeModeOption("approval-required", messages);
   const RuntimeModeIcon = runtimeModeOption.icon;
   // The chip opens the same Permissions toggle used in the model picker and the overflow menu.
-  const permissionsLabel = gt`Permissions: ${{ mode: runtimeModeOption.label }}`;
+  const permissionsTooltip = gt`Permissions: ${{ mode: runtimeModeOption.label }}. ${{ description: runtimeModeOption.description }}`;
   const permissionsChip = (
     <Menu
       open={open}
@@ -69,7 +62,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
                   size={size}
                   // Mirrors the model trigger's trailing pe-1 so the gaps on both sides of the chip match.
                   className="ps-1.5"
-                  aria-label={permissionsLabel}
+                  aria-label={gt`Permissions: ${{ mode: runtimeModeOption.label }}`}
                 />
               }
             />
@@ -88,9 +81,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
             {runtimeModeOption.label}
           </span>
         </TooltipTrigger>
-        <TooltipPopup side="top" description={runtimeModeOption.description}>
-          {permissionsLabel}
-        </TooltipPopup>
+        <TooltipPopup side="top">{permissionsTooltip}</TooltipPopup>
       </Tooltip>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         <ComposerPermissionsSection
@@ -134,12 +125,11 @@ export function ComposerPermissionsSection(props: {
       </div>
       <MenuPrimitive.RadioGroup
         aria-label={gt`Permissions`}
-        data-segmented
         value={props.runtimeMode}
         onValueChange={(value: RuntimeMode) => {
           if (value !== props.runtimeMode) props.onRuntimeModeChange(value);
         }}
-        className="relative isolate flex gap-0.5 rounded-lg bg-secondary p-0.5 dark:bg-white/4.5"
+        className="flex rounded-lg bg-input/40 p-0.5"
         // Menus navigate with Up/Down only; the row reads horizontally, so Left/Right move too.
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -171,13 +161,12 @@ export function ComposerPermissionsSection(props: {
               onPointerLeave={() => setPreviewMode(null)}
               onFocus={() => setPreviewMode(option.mode)}
               onBlur={() => setPreviewMode(null)}
-              className="flex h-6 flex-1 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none data-disabled:cursor-not-allowed data-disabled:opacity-55 data-checked:text-foreground data-highlighted:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2"
+              className="flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2"
             >
               <OptionIcon aria-hidden="true" className="size-3.5" />
             </MenuPrimitive.RadioItem>
           );
         })}
-        <SegmentedIndicator selected="data-checked" />
       </MenuPrimitive.RadioGroup>
       {/* Static per-mode descriptions for screen readers; the preview below is visual only. */}
       {props.runtimeModeOptions.map((option) => (
@@ -221,7 +210,6 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   runId: string | null;
   followUpBehavior: "queue" | "steer";
   canSteer: boolean;
-  alternateShortcuts?: ReadonlyArray<KeybindingShortcut> | undefined;
   alternateShortcutLabel: string | null;
   stopShortcutLabel?: string | null;
   voiceInputActive?: boolean;
@@ -254,7 +242,6 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         runId={props.runId}
         followUpBehavior={props.followUpBehavior}
         canSteer={props.canSteer}
-        alternateShortcuts={props.alternateShortcuts}
         alternateShortcutLabel={props.alternateShortcutLabel}
         stopShortcutLabel={props.stopShortcutLabel ?? null}
         voiceInputActive={props.voiceInputActive ?? false}
@@ -308,7 +295,7 @@ export function ComposerModelPicker({
   readonly onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean; accountRouting?: ThreadAccountRouting | null },
+    options?: { focusComposer?: boolean },
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
@@ -349,13 +336,9 @@ export function ComposerModelPicker({
             onToggleModel: toggleModel,
           }
         : {})}
-      onInstanceModelChange={(instanceId, model, accountRouting) => {
+      onInstanceModelChange={(instanceId, model) => {
         onMultipleModelSelectionsChange(null);
-        onProviderModelSelect(
-          instanceId,
-          model,
-          accountRouting !== undefined ? { accountRouting } : undefined,
-        );
+        onProviderModelSelect(instanceId, model);
       }}
     />
   );

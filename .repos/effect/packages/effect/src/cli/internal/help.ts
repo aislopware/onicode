@@ -12,8 +12,7 @@ import type { FlagDoc, HelpDoc } from "../HelpDoc.ts"
 import * as Param from "../Param.ts"
 import { toFlagDoc, toImpl } from "./command.ts"
 
-/** @internal */
-export const dedupeGlobalFlags = (
+const dedupeGlobalFlags = (
   flags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>
 ): ReadonlyArray<GlobalFlag.GlobalFlag<any>> => {
   const seen = new Set<GlobalFlag.GlobalFlag<any>>()

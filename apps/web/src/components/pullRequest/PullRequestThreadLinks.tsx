@@ -5,7 +5,7 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { visibleLinkedThreads } from "@onicode/client-runtime/state/threads";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestRef, ScopedThreadRef, ThreadId } from "@onicode/contracts";
-import { MessageSquareIcon } from "~/icons";
+import { MessageSquareIcon } from "lucide-react";
 import { useMessages, Select, msg, T, useGT, select, plural, part } from "gt-react";
 import { useState } from "react";
 
@@ -18,8 +18,8 @@ import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
   useQuietThreadShellSelector,
-  useServerConfig,
 } from "~/state/entities";
+import { environmentPresentations } from "~/state/presentation";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { environmentThreadShells } from "~/state/threads";
 import { useEnvironmentQuery } from "~/state/query";
@@ -44,9 +44,11 @@ interface PullRequestThreadLinksProps {
 }
 
 export function PullRequestThreadLinks(props: PullRequestThreadLinksProps) {
-  const supported = useServerConfig(
-    props.environmentId,
-    (config) => threadPullRequestLinkMode(config?.environment.capabilities) !== "unsupported",
+  const supported = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) =>
+      threadPullRequestLinkMode(configs.get(props.environmentId)?.environment.capabilities) !==
+      "unsupported",
   );
   if (!supported) {
     return null;

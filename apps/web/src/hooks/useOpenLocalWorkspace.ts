@@ -5,72 +5,55 @@ import {
 } from "@onicode/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
-import { msg, useMessages } from "gt-react";
+import { useMessages, msg } from "gt-react";
 
-import {
-  handleDesktopAppActivationRequest,
-  resolveLocalWorkspaceState,
-} from "../desktopAppActivation";
-import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
+
 import { newProjectId } from "../lib/utils";
 import { readProjects, waitForProject } from "../state/entities";
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  localEnvironmentDiscoverySettledAtom,
-  localEnvironmentIdAtom,
-} from "../state/primaryEnvironment";
+import { useEnvironment } from "../state/environments";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { projectEnvironment } from "../state/projects";
-import { environmentPresentations } from "../state/presentation";
-import { environmentShell } from "../state/shell";
+import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { reportProjectFailure } from "./useProjectGroupUpdate";
 import { useNewThreadHandler } from "./useHandleNewThread";
 
-let localEnvironmentOff: boolean | undefined;
-// Read per open, not per render: one drop opens its folders across several awaits.
-const localWorkspaceAtom = Atom.make((get) => {
-  // A sync IPC read; the setting only changes across a relaunch.
-  localEnvironmentOff ??= isLocalEnvironmentDisabled();
-  const environmentId = get(localEnvironmentIdAtom);
-  const environment =
-    environmentId === null ? null : get(environmentPresentations.presentationAtom(environmentId));
-  const state = resolveLocalWorkspaceState({
-    environmentId,
-    environment,
-    shellStatus: environmentId === null ? null : get(environmentShell.statusAtom(environmentId)),
-    discoverySettled: get(localEnvironmentDiscoverySettledAtom),
-    localEnvironmentOff,
-  });
-  const serverConfig = environment?.serverConfig ?? null;
-  return {
-    state,
-    target:
-      state === "ready" && environmentId !== null && serverConfig !== null
-        ? { environmentId, platform: serverConfig.environment.platform.os }
-        : null,
-  };
-}).pipe(Atom.withLabel("web-local-workspace"));
-
 /**
  * Opens a folder on this computer as a project in this computer's environment: an
  * existing project opens (and unarchives), a new one is added. Used by `onicode <dir>`
- * activations and folders dropped on the sidebar. See `resolveLocalWorkspaceState` for `state`.
+ * activations and folders dropped on the sidebar. `ready` is false until that
+ * environment's projects have loaded, so a known folder is not added twice.
  */
 export function useOpenLocalWorkspace() {
   const m = useMessages();
-  const { state } = useAtomValue(localWorkspaceAtom);
+  const localEnvironment = useEnvironment(useAtomValue(localEnvironmentIdAtom));
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
   const openThread = useNewThreadHandler();
+  const shellHasSnapshot = useEnvironmentShellHasSnapshot(localEnvironment?.environmentId ?? null);
+  const ready =
+    localEnvironment?.connection.phase === "connected" &&
+    localEnvironment.serverConfig !== null &&
+    shellHasSnapshot;
 
-  /** Callers run it through `queueDesktopAppActivation`. */
   const open = (request: DesktopAppActivationRequest) =>
     handleDesktopAppActivationRequest(request, {
-      getTarget: () => appAtomRegistry.get(localWorkspaceAtom).target,
+      getTarget: () => {
+        if (
+          localEnvironment?.connection.phase !== "connected" ||
+          localEnvironment.serverConfig === null
+        ) {
+          return null;
+        }
+        return {
+          environmentId: localEnvironment.environmentId,
+          platform: localEnvironment.serverConfig.environment.platform.os,
+        };
+      },
       findProject: (environmentId, workspaceRoot) =>
         findProjectByPath(
           readProjects().filter((project) => project.environmentId === environmentId),
@@ -118,5 +101,5 @@ export function useOpenLocalWorkspace() {
       },
     });
 
-  return { state, open };
+  return { ready, open };
 }

@@ -20,21 +20,13 @@ import {
   type ShortcutEventLike,
   type ShortcutMatchContext,
 } from "./keybindings";
-import type { ProviderSessionView } from "@onicode/client-runtime/provider-session-views";
-import { isImeKeyDown } from "./lib/imeKeyDown";
 
 export {
   detectComposerTrigger,
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@onicode/shared/composerTrigger";
-export type ComposerSlashCommand =
-  | "model"
-  | "side"
-  | "btw"
-  | "clear"
-  | "instructions"
-  | ProviderSessionView;
+export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export function isPathSuggestionCurrent(
@@ -71,22 +63,21 @@ export function composerSubmissionIntentForKey(input: {
   /** The when-clause context ChatView's shortcut listeners see, so both resolve Enter alike. */
   context: Partial<ShortcutMatchContext> | (() => Partial<ShortcutMatchContext>);
   platform?: string;
+  isSoftwareKeyboardOpen: boolean;
+  /** Whether the client can show a software keyboard at all, open or not. */
+  hasSoftwareKeyboard: boolean;
   isDraftThread: boolean;
   isRunning?: boolean;
-  isSoftwareKeyboardOpen?: boolean;
-  /** Whether the client can show a software keyboard at all, open or not. */
-  hasSoftwareKeyboard?: boolean;
   sendShortcut?: ClientSettings["sendShortcut"];
   prompt?: string;
 }): ComposerSubmissionIntent | null {
   const { event } = input;
-  if (isImeKeyDown(event) || event.repeat) return null;
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
   // A software keyboard's Enter has no physical key behind it, so its `code` is empty. Android
   // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
   // Dictation and macro tools on a computer inject Enter with an empty `code` too, and theirs sends.
   const isSoftwareKeyboardEnter =
-    input.isSoftwareKeyboardOpen === true ||
-    (input.hasSoftwareKeyboard === true && event.code === "");
+    input.isSoftwareKeyboardOpen || (input.hasSoftwareKeyboard && event.code === "");
   if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
   const command = resolveShortcutCommand(event, input.keybindings, {

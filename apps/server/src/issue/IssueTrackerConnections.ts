@@ -45,7 +45,7 @@ export class IssueTrackerConnections extends Context.Service<
     readonly list: Effect.Effect<IssueTrackerConnectionList, IssueTrackerConnectionError>;
     /**
      * Vets the credential with the tracker and stores it only when the tracker accepts it. A null
-     * token removes the stored one and unbinds projects.
+     * token removes the stored one and unbinds every project that pointed at the account.
      */
     readonly connect: (
       input: IssueTrackerConnectInput,
@@ -94,16 +94,13 @@ const make = Effect.gen(function* () {
   const disconnected = (
     api: StandaloneIssueTrackerApi,
     accountId: IssueTrackerAccountId | null,
-    detail: string | null = null,
-    fields?: Readonly<Record<string, string>>,
   ): IssueTrackerConnection => ({
     ...api.standalone,
     ...accountFields(accountId),
     connected: false,
     account: null,
-    detail,
+    detail: null,
     scopes: [],
-    ...(fields === undefined ? {} : { fields }),
   });
 
   const requireAccount = Effect.fn("IssueTrackerConnections.requireAccount")(function* (
@@ -127,9 +124,9 @@ const make = Effect.gen(function* () {
   const status = (
     api: StandaloneIssueTrackerApi,
     accountId: IssueTrackerAccountId | null,
-    stored: IssueTrackerCredential,
+    credential: IssueTrackerCredential,
   ) =>
-    api.probeCredential(stored).pipe(
+    api.probeCredential(credential).pipe(
       Effect.map((probe): IssueTrackerConnection => ({
         ...api.standalone,
         ...accountFields(accountId),
@@ -138,7 +135,7 @@ const make = Effect.gen(function* () {
         detail: null,
         ...(probe.workspace === undefined ? {} : { workspace: probe.workspace }),
         scopes: probe.scopes,
-        fields: stored.fields,
+        fields: credential.fields,
       })),
       Effect.catch((error) =>
         Effect.succeed<IssueTrackerConnection>({
@@ -148,45 +145,19 @@ const make = Effect.gen(function* () {
           account: null,
           detail: IssueService.trackerDetail(error),
           scopes: [],
-          fields: stored.fields,
+          fields: credential.fields,
         }),
       ),
     );
 
-  const readStored = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
-    secrets
-      .get(issueTrackerSecretName(api.kind, accountId))
-      .pipe(
-        Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
-        Effect.map(Option.map(decodeIssueTrackerCredential)),
-      );
-
   const current = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
-    readStored(api, accountId).pipe(
-      Effect.flatMap((stored) => {
-        if (Option.isNone(stored)) {
-          return Effect.succeed(disconnected(api, accountId));
-        }
-        if (stored.value.token.trim() === "") {
-          // Legacy reference-backed blobs stored `{ token: "", fields, secret }`.
-          // Fail closed as disconnected while keeping saved fields and project bindings intact
-          // until the user reconnects or disconnects under `accountLock`.
-          return Effect.succeed(
-            disconnected(
-              api,
-              accountId,
-              "Saved credential used a retired secret provider. Enter a token to reconnect.",
-              stored.value.fields,
-            ),
-          );
-        }
-        return status(api, accountId, stored.value);
-      }),
-    );
-
-  const storedFields = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
-    readStored(api, accountId).pipe(
-      Effect.map((stored) => (Option.isNone(stored) ? undefined : stored.value.fields)),
+    secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
+      Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
+      Effect.flatMap((stored) =>
+        Option.isNone(stored)
+          ? Effect.succeed(disconnected(api, accountId))
+          : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
+      ),
     );
 
   const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
@@ -290,36 +261,20 @@ const make = Effect.gen(function* () {
       );
     }
     const wanted = api.standalone.credential.fields ?? [];
-    const savedExisting = addAccount
-      ? Option.none<IssueTrackerCredential>()
-      : yield* readStored(api, input.accountId ?? null);
-    // A client from before the tracker had fields sends the token alone; replacing a saved
-    // account's token keeps the fields it was saved with.
-    const reusesSavedFields = input.fields === undefined && !addAccount && wanted.length > 0;
-    const fields = reusesSavedFields ? Option.getOrUndefined(savedExisting)?.fields : input.fields;
-    const missing = wanted.filter((field) => fields?.[field.key] === undefined);
-    if (missing.length > 0) {
-      const name = api.standalone.displayName;
-      const labels = missing.map((field) => field.label.toLowerCase());
+    const missing = wanted.find((field) => input.fields?.[field.key] === undefined);
+    if (missing !== undefined) {
       return yield* new IssueTrackerConnectionError({
         tracker: input.tracker,
         reason: "rejected",
-        detail:
-          input.fields === undefined
-            ? `${name} also needs its ${new Intl.ListFormat("en").format(labels)}, which this ` +
-              "version of the app can't send. " +
-              `Update the app, or connect ${name} from the desktop app.`
-            : `${name} needs its ${labels[0]} too.`,
+        detail: `${api.standalone.displayName} needs its ${missing.label.toLowerCase()} too.`,
       });
     }
-    const normalizedFields = Object.fromEntries(
-      wanted.map((field) => [field.key, fields![field.key]!]),
-    );
-
-    const toStore: IssueTrackerCredential = { token, fields: normalizedFields };
-
+    const credential: IssueTrackerCredential = {
+      token,
+      fields: Object.fromEntries(wanted.map((field) => [field.key, input.fields![field.key]!])),
+    };
     // The tracker is asked before the lock, so a slow probe never holds up other settings.
-    const probed = yield* api.probeCredential(toStore).pipe(
+    const probed = yield* api.probeCredential(credential).pipe(
       Effect.mapError(
         (error) =>
           new IssueTrackerConnectionError({
@@ -341,18 +296,7 @@ const make = Effect.gen(function* () {
                 ),
             )
           : yield* requireAccount(api.kind, input.accountId);
-        // The saved fields were read before the probe; another client may have changed them since.
-        if (reusesSavedFields) {
-          const current = yield* storedFields(api, accountId);
-          if (wanted.some((field) => current?.[field.key] !== normalizedFields[field.key])) {
-            return yield* new IssueTrackerConnectionError({
-              tracker: input.tracker,
-              reason: "failed",
-              detail: `This ${api.standalone.displayName} account changed while connecting. Try again.`,
-            });
-          }
-        }
-        if (yield* heldElsewhere(api, accountId, toStore)) {
+        if (yield* heldElsewhere(api, accountId, credential)) {
           return yield* new IssueTrackerConnectionError({
             tracker: input.tracker,
             reason: "failed",
@@ -360,7 +304,10 @@ const make = Effect.gen(function* () {
           });
         }
         yield* secrets
-          .set(issueTrackerSecretName(api.kind, accountId), encodeIssueTrackerCredential(toStore))
+          .set(
+            issueTrackerSecretName(api.kind, accountId),
+            encodeIssueTrackerCredential(credential),
+          )
           .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be stored.")));
         if (addAccount && accountId !== null) {
           const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -382,36 +329,27 @@ const make = Effect.gen(function* () {
       detail: null,
       ...(probed.workspace === undefined ? {} : { workspace: probed.workspace }),
       scopes: probed.scopes,
-      fields: toStore.fields,
+      fields: credential.fields,
     };
   });
 
   const bindProject: IssueTrackerConnections["Service"]["bindProject"] = Effect.fn(
     "IssueTrackerConnections.bindProject",
   )(function* (input) {
-    // Older clients cannot see a project bound with an added account and offer it as unbound; a
-    // request that does not name the binding's account leaves it alone.
-    const current = (yield* bindings
-      .list(input.projectId)
-      .pipe(
-        Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
-      )).get(input.projectId);
     if (input.binding === null) {
+      // Older clients cannot see a project bound with an added account and offer it as unbound;
+      // an unbind that does not name the binding's account leaves it alone.
+      const current = (yield* bindings
+        .list(input.projectId)
+        .pipe(
+          Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
+        )).get(input.projectId);
       if (current !== undefined && current.accountId !== input.accountId) return;
     } else {
-      const api = yield* requireTracker(input.binding.tracker);
-      if (
-        input.binding.accountId === undefined &&
-        current?.accountId !== undefined &&
-        current.accountId !== input.accountId
-      ) {
-        return yield* new IssueTrackerConnectionError({
-          tracker: api.kind,
-          reason: "failed",
-          detail: "This project is bound with another account. Update Onicode to change it.",
-        });
-      }
-      yield* requireAccount(api.kind, input.binding.accountId);
+      yield* requireAccount(
+        (yield* requireTracker(input.binding.tracker)).kind,
+        input.binding.accountId,
+      );
     }
     // Unbinding names no tracker; the first registered one carries any report.
     const tracker = input.binding?.tracker ?? anyTracker;

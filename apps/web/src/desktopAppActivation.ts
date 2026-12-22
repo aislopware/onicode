@@ -1,8 +1,5 @@
-import type { EnvironmentPresentation } from "@onicode/client-runtime/connection";
-import type { EnvironmentShellStatus } from "@onicode/client-runtime/state/shell";
 import type {
   DesktopAppActivationFailure,
-  DesktopBridge,
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
   EnvironmentId,
@@ -39,43 +36,6 @@ export interface DesktopAppActivationDependencies {
   ) => Promise<{ readonly threadId: ThreadId } | null>;
 }
 
-/**
- * `pending` holds requests until this computer's environment can take them. A project list that is
- * not live waits too: it can miss a project added elsewhere, and adding that folder would conflict.
- */
-export function resolveLocalWorkspaceState(input: {
-  readonly environmentId: EnvironmentId | null;
-  readonly environment: Pick<
-    EnvironmentPresentation,
-    "entry" | "connection" | "serverConfig"
-  > | null;
-  readonly shellStatus: EnvironmentShellStatus | null;
-  /** The connections and this computer's service ID are known. */
-  readonly discoverySettled: boolean;
-  /** With Local on, the primary joins the connections only once its server answers. */
-  readonly localEnvironmentOff: boolean;
-}): "ready" | "pending" | "unavailable" {
-  if (input.environmentId === null) {
-    return input.localEnvironmentOff && input.discoverySettled ? "unavailable" : "pending";
-  }
-  // A blocked connection retries when the window activates, which `onicode app` does; these never
-  // connect. With Local on, a saved connection only stands in until the primary registers.
-  if (
-    input.environment?.entry.enabled === false ||
-    input.environment?.connection.phase === "unsupported"
-  ) {
-    return input.localEnvironmentOff ||
-      input.environment.entry.target._tag === "PrimaryConnectionTarget"
-      ? "unavailable"
-      : "pending";
-  }
-  return input.environment?.connection.phase === "connected" &&
-    input.environment.serverConfig !== null &&
-    input.shellStatus === "live"
-    ? "ready"
-    : "pending";
-}
-
 function failure(
   requestId: string,
   code: DesktopAppActivationFailure["code"],
@@ -94,18 +54,6 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
 }
 
-let lastOpen: Promise<unknown> = Promise.resolve();
-
-/**
- * Runs folder opens one at a time, in the order they arrived, so the last one asked for is the one
- * left showing and each sees the projects the ones before it added.
- */
-export function queueDesktopAppActivation<T>(open: () => Promise<T>): Promise<T> {
-  const result = lastOpen.then(open);
-  lastOpen = result.catch(() => undefined);
-  return result;
-}
-
 export async function handleDesktopAppActivationRequest(
   request: DesktopAppActivationRequest,
   dependencies: DesktopAppActivationDependencies,
@@ -115,7 +63,7 @@ export async function handleDesktopAppActivationRequest(
     return failure(
       request.requestId,
       "environment-unavailable",
-      "This computer's Onicode server is not connected.",
+      "The desktop app's primary local environment is not connected.",
     );
   }
 
@@ -124,7 +72,7 @@ export async function handleDesktopAppActivationRequest(
     return failure(
       request.requestId,
       "platform-mismatch",
-      `The command path is for ${requestPlatform}, but this computer's Onicode server uses ${target.platform}. Cross-platform path mapping is not supported.`,
+      `The command path is for ${requestPlatform}, but the desktop app's primary environment uses ${target.platform}. Cross-platform path mapping is not supported.`,
     );
   }
 
@@ -168,69 +116,4 @@ export async function handleDesktopAppActivationRequest(
       errorMessage(error, "Onicode could not open a new thread for the project."),
     );
   }
-}
-
-type DesktopAppActivationHandler = (
-  request: DesktopAppActivationRequest,
-) => Promise<DesktopAppActivationResponse>;
-
-/**
- * Listens for the page's whole life, so a request sent while the handler remounts (leaving
- * /welcome) waits for it instead of reaching no listener.
- */
-export function createDesktopAppActivationReceiver(
-  activation: Pick<DesktopBridge["appActivation"], "onRequest" | "claim" | "complete">,
-) {
-  let handler: DesktopAppActivationHandler | null = null;
-  const waiters = new Set<() => void>();
-  const awaitHandler = async () => {
-    while (handler === null) {
-      await new Promise<void>((resolve) => waiters.add(resolve));
-    }
-    return handler;
-  };
-  activation.onRequest((request) => {
-    void queueDesktopAppActivation(async () => {
-      let handle: DesktopAppActivationHandler | null = null;
-      // A handler that left during the claim may come back after the command timed out.
-      while (handle === null) {
-        await awaitHandler();
-        // The command already has its answer; opening the folder now would surprise the user.
-        if (!(await activation.claim(request.requestId))) return;
-        handle = handler;
-      }
-      let response: DesktopAppActivationResponse;
-      try {
-        response = await handle(request);
-      } catch (error) {
-        response = failure(
-          request.requestId,
-          "internal-error",
-          errorMessage(error, "Onicode could not open the project."),
-        );
-      }
-      await activation.complete(response);
-    }).catch(() => undefined);
-  });
-  return {
-    setHandler: (next: DesktopAppActivationHandler | null) => {
-      handler = next;
-      if (next === null) return;
-      for (const wake of waiters) wake();
-      waiters.clear();
-    },
-  };
-}
-
-let receiver: ReturnType<typeof createDesktopAppActivationReceiver> | null = null;
-
-export function startDesktopAppActivationReceiver(): void {
-  const activation = window.desktopBridge?.appActivation;
-  if (activation !== undefined && receiver === null) {
-    receiver = createDesktopAppActivationReceiver(activation);
-  }
-}
-
-export function setDesktopAppActivationHandler(handler: DesktopAppActivationHandler | null): void {
-  receiver?.setHandler(handler);
 }

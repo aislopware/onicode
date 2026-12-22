@@ -1,12 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { fakeTimers } from "../../test/render";
-import {
-  createWorkspaceFocusController,
-  queueWorkspaceFocusFromPalette,
-  requestWorkspaceFocus,
-  restoreWorkspaceFocusFromPalette,
-  startWorkspaceFocus,
-} from "./workspaceFocus";
+import { createWorkspaceFocusController } from "./workspaceFocus";
 
 function setup() {
   const root = document.createElement("div");
@@ -65,25 +58,6 @@ describe("workspace area focus", () => {
     fixture.controller.move(1);
     expect(document.activeElement).toBe(sidebar.button);
     fixture.controller.move(-1);
-    expect(document.activeElement).toBe(panel.button);
-  });
-
-  it.each([
-    { after: "focus left it for the body", remount: false },
-    { after: "it remounted", remount: true },
-  ])("moves on from a side chat after $after", ({ remount }) => {
-    using fixture = setup();
-    fixture.area("composer", 2);
-    const panel = fixture.area("panel", 4);
-    const sideComposer = fixture.area("composer", 2, panel.element);
-    sideComposer.button.focus();
-    // The palette's "Focus Next Workspace Area" moves after its own focus has gone.
-    sideComposer.button.blur();
-    if (remount) {
-      sideComposer.element.remove();
-      fixture.area("composer", 2, panel.element);
-    }
-    fixture.controller.move(1);
     expect(document.activeElement).toBe(panel.button);
   });
 
@@ -146,6 +120,34 @@ describe("workspace area focus", () => {
     else control.remove();
     const expected = destination === "composer" ? composer.button : area.button;
     await vi.waitFor(() => expect(document.activeElement).toBe(expected));
+  });
+
+  it.each([
+    ["side chat prompt", "removed"],
+    ["side chat Send button", "disabled"],
+    ["main Send button", "disabled"],
+  ])("keeps recovery from a %s that is %s in its own chat", async (source, change) => {
+    using fixture = setup();
+    // The main chat comes first in DOM order; a side chat reuses its area names and labels.
+    const chat = (parent: HTMLElement) => {
+      const conversation = fixture.area("conversation", 1, parent);
+      const composer = fixture.area("composer", 2, parent);
+      const send = document.createElement("button");
+      send.setAttribute("aria-label", "Send message");
+      composer.element.append(send);
+      return { conversation, composer, send };
+    };
+    const main = chat(fixture.append("<div></div>"));
+    const pane = fixture.append("<div data-side-chat-pane></div>");
+    const side = chat(pane);
+    const own = source.startsWith("main") ? main : side;
+    const control = source.endsWith("prompt")
+      ? own.conversation.element.appendChild(document.createElement("button"))
+      : own.send;
+    control.focus();
+    if (change === "disabled") control.disabled = true;
+    else control.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(own.composer.button));
   });
 
   it("falls back to the main content when the whole area disappears", async () => {
@@ -217,115 +219,4 @@ describe("workspace area focus", () => {
     const list = fixture.area("pull-requests", 1);
     await vi.waitFor(() => expect(document.activeElement).toBe(list.button));
   });
-
-  it("drops the palette's queued area move for a focus request made after it", async () => {
-    using fixture = setup();
-    using _app = { [Symbol.dispose]: startWorkspaceFocus({ subscribe: () => () => {} } as never) };
-    using _frames = fakeTimers();
-    fixture.area("sidebar", 0).button.focus();
-    const terminal = fixture.area("terminal", 5);
-    fixture.area("panel", 6);
-    // "Focus Next Workspace Area" runs, then a shortcut opens the terminal before the palette closes.
-    queueWorkspaceFocusFromPalette(1);
-    requestWorkspaceFocus({ area: "terminal" });
-    restoreWorkspaceFocusFromPalette();
-    vi.advanceTimersToNextFrame();
-    expect(document.activeElement).toBe(terminal.button);
-  });
-
-  it("drops a request on a key that a shortcut stops at the window", async () => {
-    using fixture = setup();
-    using _frames = fakeTimers();
-    fixture.area("composer", 2);
-    fixture.controller.request({ area: "pull-requests" });
-    await Promise.resolve();
-    // Shortcuts such as Mod+B take the key at the window, so the document never sees it.
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "b" }));
-    const list = fixture.area("pull-requests", 1);
-    await Promise.resolve();
-    vi.advanceTimersToNextFrame();
-    expect(document.activeElement).not.toBe(list.button);
-  });
-
-  it("recovers focus inside the side chat that lost it", async () => {
-    using fixture = setup();
-    const composer = fixture.area("composer", 2);
-    const sideComposer = fixture.area("composer", 2, fixture.area("panel", 4).element);
-    const stop = () => {
-      const button = document.createElement("button");
-      button.setAttribute("aria-label", "Stop generation");
-      return button;
-    };
-    // The side chat's turn ends while the main chat's still runs, with the same Stop label.
-    composer.element.append(stop());
-    const sideStop = stop();
-    sideComposer.element.append(sideStop);
-    sideStop.focus();
-    sideStop.remove();
-    await vi.waitFor(() => expect(document.activeElement).toBe(sideComposer.button));
-  });
-
-  it.each([
-    ["side chat prompt", "removed"],
-    ["side chat Send button", "disabled"],
-    ["main Send button", "disabled"],
-  ])("keeps recovery from a %s that is %s in its own chat", async (source, change) => {
-    using fixture = setup();
-    const chat = (parent: HTMLElement) => {
-      const conversation = fixture.area("conversation", 1, parent);
-      const composer = fixture.area("composer", 2, parent);
-      const send = document.createElement("button");
-      send.setAttribute("aria-label", "Send message");
-      composer.element.append(send);
-      return { conversation, composer, send };
-    };
-    const main = chat(fixture.append("<div></div>"));
-    const side = chat(fixture.area("panel", 4).element);
-    const own = source.startsWith("main") ? main : side;
-    const control = source.endsWith("prompt")
-      ? own.conversation.element.appendChild(document.createElement("button"))
-      : own.send;
-    control.focus();
-    if (change === "disabled") control.disabled = true;
-    else control.remove();
-    await vi.waitFor(() => expect(document.activeElement).toBe(own.composer.button));
-  });
-
-  it.each([false, true])(
-    "returns to a file tree's row, not its shadow host (tree remounted: %s)",
-    async (remount) => {
-      using fixture = setup();
-      const sidebar = fixture.area("sidebar", 0);
-      const panel = fixture.area("panel", 4);
-      // Rows are named by file name, so only their path tells two index.ts rows apart.
-      const tree = () => {
-        const host = document.createElement("file-tree-container");
-        const rows = ["src/lib/index.ts", "src/index.ts"].map((path) => {
-          const row = document.createElement("button");
-          row.setAttribute("aria-label", "index.ts");
-          row.dataset.itemPath = path;
-          return row;
-        });
-        host.attachShadow({ mode: "open" }).append(...rows);
-        panel.element.append(host);
-        return { host, rows, row: rows[1]! };
-      };
-      const first = tree();
-      // Entering on one row and arrowing to the next stays inside the shadow root, so the
-      // document sees no focusin for the second row.
-      first.rows[0]!.focus();
-      first.row.focus();
-      // The page reports the host as focused, so that is what a caller saves.
-      const saved = document.activeElement as HTMLElement;
-      sidebar.button.focus();
-      // Unmounting the tree empties its shadow root before its host goes.
-      if (remount) {
-        first.host.shadowRoot!.replaceChildren();
-        first.host.remove();
-      }
-      const { host, row } = remount ? tree() : first;
-      fixture.controller.request({ area: "panel", returnTo: saved });
-      await vi.waitFor(() => expect(host.shadowRoot!.activeElement).toBe(row));
-    },
-  );
 });

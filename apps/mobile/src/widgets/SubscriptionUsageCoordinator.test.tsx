@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   installed: false,
   published: [] as unknown[],
+  republishedActivity: 0,
   presenceListeners: new Set<() => void>(),
   setInstalled(next: boolean) {
     if (next === this.installed) return;
@@ -63,16 +64,10 @@ vi.mock("../state/presentation", async () => {
   };
 });
 
-vi.mock("../i18n/I18nProvider", () => ({
-  useSettledLocale: () => "en",
-}));
-
-vi.mock("../i18n/formattingLocale", () => ({
-  useFormattingLocale: () => "en-US",
-}));
-
-vi.mock("../features/threads/useMessageTimeFormatter", () => ({
-  useSystem24HourClock: () => false,
+vi.mock("./publishAgentActivityWidget", () => ({
+  republishAgentActivityWidget: async () => {
+    harness.republishedActivity += 1;
+  },
 }));
 
 vi.mock("./publishSubscriptionUsage", () => ({
@@ -102,6 +97,7 @@ describe("SubscriptionUsageCoordinator", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     harness.installed = false;
     harness.published = [];
+    harness.republishedActivity = 0;
 
     const container = document.createElement("div");
     const root = createRoot(container);

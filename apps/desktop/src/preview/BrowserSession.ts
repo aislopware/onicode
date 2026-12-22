@@ -24,9 +24,9 @@ import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts
 const PREVIEW_PARTITION_PREFIX = "persist:onicode-preview-";
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
 const PREVIEW_EPHEMERAL_PARTITION_PREFIX = "onicode-preview-ephemeral-";
-const PARTITION_MARKERS = { profile: "profile-", tunnel: "tunnel-" } as const;
+const PROFILE_PARTITION_MARKER = "profile-";
 
-export type BrowserSessionPartitionNamespace = keyof typeof PARTITION_MARKERS;
+export type BrowserSessionPartitionNamespace = "profile";
 
 // Electron's clipboard API uses clipboard-sanitized-write and checks both permission handlers.
 const ALLOWED_PREVIEW_PERMISSIONS: ReadonlySet<string> = new Set([
@@ -110,20 +110,8 @@ const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
 
 const MAX_PROMPT_URL_LENGTH = 300;
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-/** Cuts on a grapheme boundary, so an emoji sequence or flag is never split. */
-const truncateText = (text: string, maxLength: number): string => {
-  if (text.length <= maxLength) return text;
-  let cut = 0;
-  for (const { index, segment } of graphemes.segment(text)) {
-    if (index + segment.length > maxLength) break;
-    cut = index + segment.length;
-  }
-  return `${text.slice(0, cut)}…`;
-};
-
-const truncateForPrompt = (text: string): string => truncateText(text, MAX_PROMPT_URL_LENGTH);
+const truncateForPrompt = (text: string): string =>
+  text.length > MAX_PROMPT_URL_LENGTH ? `${text.slice(0, MAX_PROMPT_URL_LENGTH)}…` : text;
 
 const permissionOrigin = (rawUrl: string | undefined): string | null => {
   if (!rawUrl) return null;
@@ -178,7 +166,7 @@ const CERTIFICATE_APPROVALS_FILE = "onicode-certificate-approvals.json";
 /** Server-chosen certificate names must not add lines or flood the prompt. */
 const promptCertificateName = (name: string): string => {
   const flat = name.replace(/\s+/g, " ").trim();
-  return truncateText(flat, 120);
+  return flat.length > 120 ? `${flat.slice(0, 120).replace(/\p{Surrogate}$/u, "")}…` : flat;
 };
 
 const promptCertificateDate = (seconds: number): string =>
@@ -707,7 +695,7 @@ ${{ url: truncateForPrompt(url) }}`),
       ),
     );
     const prefix = persistent ? PREVIEW_PARTITION_PREFIX : PREVIEW_EPHEMERAL_PARTITION_PREFIX;
-    return `${prefix}${namespace === undefined ? "" : PARTITION_MARKERS[namespace]}${Hex.encode(digest).slice(0, 20)}`;
+    return `${prefix}${namespace === "profile" ? PROFILE_PARTITION_MARKER : ""}${Hex.encode(digest).slice(0, 20)}`;
   });
 
   const getSession = Effect.fn("BrowserSession.getSession")(function* (

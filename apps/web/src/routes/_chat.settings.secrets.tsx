@@ -1,7 +1,7 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
 
 import { SecretsSettingsPanel } from "../components/settings/SecretsSettings";
-import { useHasSecretBrokerEnvironment } from "../components/settings/useAvailableSettingsSearchItems";
+import { useHasSecretProvidersEnvironment } from "../components/settings/useAvailableSettingsSearchItems";
 import { useEnvironments } from "../state/environments";
 
 export const Route = createFileRoute("/_chat/settings/secrets")({
@@ -9,8 +9,8 @@ export const Route = createFileRoute("/_chat/settings/secrets")({
 });
 
 function SecretsSettingsRoute() {
-  const enabled = useHasSecretBrokerEnvironment();
-  // Only redirect once every environment reported capabilities; one may enable the broker after another loads.
+  const enabled = useHasSecretProvidersEnvironment();
+  // Only redirect once every environment reported flags; one may enable them after another loads.
   const { isReady, environments } = useEnvironments();
   const allReported =
     isReady && environments.every((environment) => environment.serverConfig !== null);

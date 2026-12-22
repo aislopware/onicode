@@ -1,7 +1,7 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon } from "~/icons";
+import { CheckIcon } from "lucide-react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";

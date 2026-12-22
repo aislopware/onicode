@@ -33,9 +33,9 @@ export function threadSyncLabel(
 ): string {
   switch (phase) {
     case "loading":
-      return resolve(msg("Loading messages…"));
+      return resolve(msg("Loading messages..."));
     case "syncing":
-      return resolve(msg("Syncing messages…"));
+      return resolve(msg("Syncing messages..."));
     case "failed":
       return resolve(msg("Could not sync messages"));
   }

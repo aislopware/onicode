@@ -1,6 +1,7 @@
 import type { DevicePlatform, EnvironmentId } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
@@ -8,7 +9,6 @@ import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceShape } from "@onicode/client-runtime/device/shape-profile";
-import { resolveMarkedString } from "@onicode/client-runtime/errors";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
 import { DeviceDuoViewport } from "./DeviceDuoViewport";
@@ -35,7 +35,6 @@ const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>,
   Atom.withLabel("device-ax-elements:none"),
 );
 const CONTROLS_RAIL_WIDTH = 56;
-const FLAT_VIEW_MARGIN = 12;
 
 function screenAspect(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
   if (!screen) return platform === "ios" ? 9 / 19.5 : 9 / 20;
@@ -96,17 +95,12 @@ export function DeviceStreamView(props: {
   readonly axOverlay?: boolean;
   /** Lets a parent read this view's own stream state, such as its screen size. */
   readonly viewId?: string;
-  /** The host serves serve-sim's AVCC/MJPEG stream and input socket (Device Farm). */
+  /** The host serves only serve-sim's stream and input socket (Simlock). */
   readonly serveSimOnly?: boolean;
-  /** See `DeviceStreamTarget.allowMjpeg`. */
-  readonly allowMjpeg?: boolean;
-  /** See `DeviceStreamTarget.preferMjpeg`. */
-  readonly preferMjpeg?: boolean;
 }) {
   const model = deviceModel(props.platform, props.deviceName ?? "");
   const isDuo = model?.id === "iphone-duo";
   const gt = useGT();
-  const messages = useMessages();
   // The Duo's fold and stand controls exist only in 3D view, so it still opens there.
   const [presentation, setPresentation] = useState<"phone" | "flat">(isDuo ? "phone" : "flat");
   const [keyboardAttached, setKeyboardAttached] = useState(false);
@@ -120,19 +114,19 @@ export function DeviceStreamView(props: {
     cancelPhoneInputRef.current = cancel;
   };
   const access = useDeviceHubAccess(props.environmentId, props.hostId);
+  const resolve = useStableCallback(useMessages());
   const ownViewId = useId();
   const viewId = props.viewId ?? ownViewId;
   const session = useAtomValue(
     access && props.visible
       ? deviceStreamSessionAtom({
+          resolve,
           environmentId: props.environmentId,
           hostId: props.hostId,
           platform: props.platform,
           deviceId: props.deviceId,
           access,
           serveSimOnly: props.serveSimOnly === true,
-          ...(props.allowMjpeg ? { allowMjpeg: true } : {}),
-          ...(props.preferMjpeg ? { preferMjpeg: true } : {}),
           viewId,
         })
       : NO_SESSION_ATOM,
@@ -189,43 +183,24 @@ export function DeviceStreamView(props: {
     update();
     return observeResize(element, update);
   };
-  const flatMargin = props.allowPhoneView ? FLAT_VIEW_MARGIN : 0;
-  const frame = fitDeviceFrame(
-    aspect,
-    host.width - 2 * flatMargin,
-    host.height - 2 * flatMargin,
-    controlsInset,
-  );
-  const profile = resolveDeviceShape({
-    platform: props.platform,
-    name: props.deviceName ?? "",
-    portraitAspect: Math.min(aspect, 1 / aspect),
-  });
-  // Android frames carry black corner wedges that the mini player's radius also covers.
-  const flatRadius =
-    Math.min(frame.width, frame.height) *
-    (props.platform === "android" ? 0.14 : profile.screenRadius);
-  const flatClass = flatMargin > 0 && "overflow-hidden ring-1 ring-border";
+  const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
 
   const rotation = screenRotation(props.platform, screen);
 
   const sideways = rotation === 90 || rotation === -90;
-  const mediaStyle: React.CSSProperties = {
-    ...(flatMargin > 0 ? { borderRadius: flatRadius } : {}),
-    ...(sideways
-      ? {
-          width: frame.height,
-          height: frame.width,
-          left: (frame.width - frame.height) / 2,
-          top: (frame.height - frame.width) / 2,
-          transform: `rotate(${rotation}deg)`,
-        }
-      : {
-          width: frame.width,
-          height: frame.height,
-          ...(rotation ? { transform: `rotate(${rotation}deg)` } : {}),
-        }),
-  };
+  const mediaStyle: React.CSSProperties = sideways
+    ? {
+        width: frame.height,
+        height: frame.width,
+        left: (frame.width - frame.height) / 2,
+        top: (frame.height - frame.width) / 2,
+        transform: `rotate(${rotation}deg)`,
+      }
+    : {
+        width: frame.width,
+        height: frame.height,
+        ...(rotation ? { transform: `rotate(${rotation}deg)` } : {}),
+      };
 
   const axResult = useAtomValue(
     props.axOverlay && access && props.visible
@@ -276,6 +251,11 @@ export function DeviceStreamView(props: {
     }
     resetViewRef.current?.();
   };
+  const profile = resolveDeviceShape({
+    platform: props.platform,
+    name: props.deviceName ?? "",
+    portraitAspect: Math.min(aspect, 1 / aspect),
+  });
 
   return (
     <div
@@ -292,7 +272,7 @@ export function DeviceStreamView(props: {
             streaming: status === "streaming",
             phoneUnavailableReason,
             foldingControls:
-              props.platform === "android" && access && !props.serveSimOnly ? (
+              props.platform === "android" && access ? (
                 <DeviceAndroidFoldControls
                   key={`${props.hostId}:${props.deviceId}`}
                   access={access}
@@ -400,7 +380,7 @@ export function DeviceStreamView(props: {
         >
           <div
             ref={mountCanvas}
-            className={cn("absolute top-0 left-0", flatClass, mjpegUrl && "hidden")}
+            className={cn("absolute top-0 left-0", mjpegUrl && "hidden")}
             style={mediaStyle}
           />
           {props.visible && access && mjpegUrl ? (
@@ -409,7 +389,7 @@ export function DeviceStreamView(props: {
               ref={attachMjpegImage}
               alt=""
               draggable={false}
-              className={cn("absolute top-0 left-0 object-contain", flatClass)}
+              className="absolute top-0 left-0 object-contain"
               style={mediaStyle}
             />
           ) : null}
@@ -467,7 +447,7 @@ export function DeviceStreamView(props: {
           />
         ) : null}
         {props.allowPhoneView && !props.renderControls && status === "streaming" ? (
-          <div className="absolute top-3 left-3 flex gap-1 rounded-lg bg-popover p-1 shadow-raised">
+          <div className="absolute top-3 left-3 flex gap-1 rounded-lg border border-border/50 bg-background/90 p-1 shadow-sm">
             <Button
               variant={showPhone ? "secondary" : "ghost"}
               size="xs"
@@ -491,11 +471,9 @@ export function DeviceStreamView(props: {
         {status === "streaming" && !inputState.connected ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-2">
             <span className="rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
-              {inputState.unavailable
-                ? gt`View-only stream`
-                : inputState.detail
-                  ? gt`Input disconnected (${{ detail: resolveMarkedString(inputState.detail, messages) }}), reconnecting…`
-                  : gt`Input disconnected, reconnecting…`}
+              {inputState.detail
+                ? gt`Input disconnected (${{ detail: inputState.detail }}), reconnecting…`
+                : gt`Input disconnected, reconnecting…`}
             </span>
           </div>
         ) : null}
@@ -513,13 +491,7 @@ export function DeviceStreamView(props: {
               name={props.deviceName ?? gt`Device`}
               description={props.deviceDescription ?? ""}
               stage="stream"
-              message={
-                status === "error"
-                  ? detail === undefined
-                    ? gt`Stream failed.`
-                    : resolveMarkedString(detail, messages)
-                  : gt`Connecting video…`
-              }
+              message={status === "error" ? (detail ?? gt`Stream failed.`) : gt`Connecting video…`}
               error={status === "error"}
             >
               {status === "error" ? (

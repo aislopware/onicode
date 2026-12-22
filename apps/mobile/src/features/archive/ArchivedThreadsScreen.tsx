@@ -15,8 +15,7 @@ import { useNavigation } from "@react-navigation/native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar, listSearchMode } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { T, useGT, useMessages } from "gt-react-native";
-import { threadTitleText } from "@onicode/client-runtime/operations";
+import { T, useGT } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -31,11 +30,6 @@ import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "../../state/project-icon-fallbacks";
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
@@ -135,7 +129,6 @@ type ArchivedThreadListItem =
       readonly environmentMachine: EnvironmentMachineKind;
       readonly isFirstGroup: boolean;
       readonly project: EnvironmentProject;
-      readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject>;
     }
   | {
       readonly kind: "thread";
@@ -150,7 +143,6 @@ function ProjectGroupLabel(props: {
   readonly environmentLabel: string | null;
   readonly environmentMachine: EnvironmentMachineKind;
   readonly project: EnvironmentProject;
-  readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject>;
 }) {
   return (
     <View className="flex-row items-center gap-2.5 px-1 pb-2">
@@ -161,7 +153,6 @@ function ProjectGroupLabel(props: {
         projectTitle={props.project.title}
         size={18}
         workspaceRoot={props.project.workspaceRoot}
-        fallbackProjects={props.projectIconFallbacks}
       />
       <Text
         className="flex-1 text-xs font-oni-medium tracking-[0.5px] uppercase text-foreground-muted"
@@ -198,8 +189,6 @@ function ArchivedThreadRow(props: {
 }) {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
-  const m = useMessages();
-  const title = threadTitleText(props.thread.title, m);
   const cardColor = useUniwindTheme()["--color-grouped-card"];
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
@@ -227,7 +216,7 @@ function ArchivedThreadRow(props: {
             className="min-w-0 flex-1 text-base font-oni-bold leading-snug text-foreground"
             numberOfLines={1}
           >
-            {title}
+            {props.thread.title}
           </Text>
           <Text className="min-w-[30px] text-right text-xs tabular-nums text-foreground-tertiary">
             <RelativeTime timestamp={props.thread.archivedAt ?? props.thread.updatedAt} />
@@ -272,13 +261,13 @@ function ArchivedThreadRow(props: {
       onSwipeableClose={props.onSwipeableClose}
       onSwipeableWillOpen={props.onSwipeableWillOpen}
       primaryAction={{
-        accessibilityLabel: gt`Unarchive ${{ title }}`,
+        accessibilityLabel: gt`Unarchive ${{ title: props.thread.title }}`,
         icon: "arrow.uturn.backward",
         label: gt({ context: "verb, swipe action" })`Unarchive`,
         onPress: props.onUnarchive,
       }}
       simultaneousWith={props.simultaneousSwipeGesture}
-      threadTitle={title}
+      threadTitle={props.thread.title}
     >
       {() => rowContent}
     </ThreadSwipeable>
@@ -328,8 +317,6 @@ export function ArchivedThreadsScreen(props: {
     [props.environments],
   );
   const serverConfigs = useServerConfigs();
-  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
-  const projectIconFallbacksByKey = useProjectIconFallbacksByKey(sidebarProjectGroupingMode);
   const listItems = useMemo<ReadonlyArray<ArchivedThreadListItem>>(() => {
     const items: ArchivedThreadListItem[] = [];
     for (let groupIndex = 0; groupIndex < props.groups.length; groupIndex++) {
@@ -344,9 +331,6 @@ export function ArchivedThreadsScreen(props: {
         ),
         isFirstGroup: groupIndex === 0,
         project: group.project,
-        projectIconFallbacks:
-          projectIconFallbacksByKey.get(`${group.project.environmentId}:${group.project.id}`) ??
-          NO_PROJECT_ICON_FALLBACKS,
       });
 
       group.threads.forEach((thread, index) => {
@@ -361,7 +345,7 @@ export function ArchivedThreadsScreen(props: {
       });
     }
     return items;
-  }, [environmentLabelsById, projectIconFallbacksByKey, props.groups, serverConfigs]);
+  }, [environmentLabelsById, props.groups, serverConfigs]);
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current && openSwipeableRef.current !== methods) {
       openSwipeableRef.current.close();
@@ -383,7 +367,6 @@ export function ArchivedThreadsScreen(props: {
             environmentLabel={item.environmentLabel}
             environmentMachine={item.environmentMachine}
             project={item.project}
-            projectIconFallbacks={item.projectIconFallbacks}
           />
         </View>
       );
@@ -409,7 +392,7 @@ export function ArchivedThreadsScreen(props: {
         <View className="items-center py-16">
           <AppActivityIndicator colorClassName="accent-icon" />
           <Text className="mt-3 text-sm text-foreground-muted">
-            <T>Loading archive…</T>
+            <T>Loading archive...</T>
           </Text>
         </View>
       );
@@ -453,7 +436,6 @@ export function ArchivedThreadsScreen(props: {
             }}
             contentInsetAdjustmentBehavior="automatic"
             data={listItems}
-            recycleItems={false}
             estimatedItemSize={62}
             getItemType={(item) => item.kind}
             keyboardDismissMode="on-drag"

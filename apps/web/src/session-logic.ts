@@ -1,5 +1,4 @@
-import { makeTurnItemAttemptResolver } from "@onicode/client-runtime/work-log/turn-item-attempt";
-import type { ThreadStructureRuntime } from "@onicode/client-runtime/state/shell";
+import type { ThreadStructure, ThreadStructureRuntime } from "@onicode/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@onicode/client-runtime/state/models";
 import {
@@ -16,6 +15,7 @@ import {
   type ToolActivitySource,
   type ThreadId,
   type TurnItemId,
+  type OrchestrationV2RunStatus,
 } from "@onicode/contracts";
 import { extractToolActivityPresentation } from "@onicode/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@onicode/shared/toolActivity";
@@ -24,9 +24,9 @@ import type { HtmlRenderReference } from "@onicode/shared/htmlRender";
 import { turnItemDetailRevision } from "@onicode/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@onicode/shared/mcpApp";
 import {
-  htmlRendersFromToolItem,
+  homeWidgetIdFromToolItem,
+  htmlRenderFromToolItem,
   mcpAppFromToolItem,
-  runCodeShouldKeepCompanionRow,
   sentMessageFromToolItem,
 } from "@onicode/shared/toolOutput";
 import {
@@ -54,7 +54,7 @@ import {
   type SessionPhase,
   type TurnDiffSummary,
 } from "./types";
-import { type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
@@ -126,6 +126,13 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly htmlRender: HtmlRenderReference;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "home-widget";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly widgetId: string;
     }
   | {
       readonly id: string;
@@ -241,13 +248,57 @@ export function derivePendingUserInputs(
   return [...inputs].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
+export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
+
+const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+// Snapshots do not load plans in run order, so the run ordinal decides which list is newest.
+// The server never closes a todo list when its run ends, so a step of an ended run that was
+// still running is shown as not started. A later turn can update a list an earlier run wrote;
+// lists from older servers do not name that run, so they count as live while any run is.
+export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
+  if (projection === null) return null;
+  const runOrdinals = new Map<RunId | null, number>(
+    projection.runs.map((run) => [run.id, run.ordinal]),
+  );
+  let latest: TaskListPlan | null = null;
+  for (const plan of projection.plans) {
+    if (plan.kind !== "todo_list" || plan.status === "superseded") continue;
+    if (
+      latest === null ||
+      (runOrdinals.get(plan.runId) ?? -1) >= (runOrdinals.get(latest.runId) ?? -1)
+    ) {
+      latest = plan;
+    }
+  }
+  if (latest === null || latest.steps.length === 0) return null;
+  const isLive = (run: { readonly status: OrchestrationV2RunStatus }) =>
+    TASK_LIST_LIVE_RUN_STATUSES.has(run.status);
+  const reporterId = latest.reportedByRunId ?? latest.runId;
+  const reporter = projection.runs.find((run) => run.id === reporterId);
+  if (reporter === undefined || isLive(reporter)) return latest;
+  if (latest.reportedByRunId === undefined && projection.runs.some(isLive)) return latest;
+  return {
+    ...latest,
+    steps: latest.steps.map((step) =>
+      step.status === "running" ? { ...step, status: "pending" } : step,
+    ),
+  };
+}
+
 const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"]["type"]>([
   "fork",
   "handoff",
-  "thread_created",
   "run_interrupt_request",
   "run_interrupt_result",
   "secret_request",
+  "feedback_request",
   "handoff_request",
   "link_request",
   "subagent",
@@ -258,6 +309,7 @@ const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"
   "thread_created",
   // Still answerable after a steer supersedes the attempt that asked.
   "secret_request",
+  "feedback_request",
   "handoff_request",
   "link_request",
 ]);
@@ -329,21 +381,39 @@ function providerErrorPresentation(
     item.retry.maxAttempts === null
       ? `${item.retry.attempt}`
       : `${item.retry.attempt}/${item.retry.maxAttempts}`;
-  const attempt = item.retry.attempt;
+  const counts = { progress, attempt: item.retry.attempt };
   const label =
     item.status === "running"
       ? resolve(msg`Retrying provider (${{ progress }})`)
       : item.status === "completed"
         ? resolve(
-            msg`${plural({ attempt }, { one: part`Provider recovered (${{ progress }} retries)`, other: part`Provider recovered (${{ progress }} retries)` })}`,
+            msg`${plural(
+              { attempt: counts.attempt },
+              {
+                one: part`Provider recovered (${{ progress: counts.progress }} retries)`,
+                other: part`Provider recovered (${{ progress: counts.progress }} retries)`,
+              },
+            )}`,
           )
         : item.status === "failed"
           ? item.failure.class === "usage_limit"
             ? resolve(
-                msg`${plural({ attempt }, { one: part`Usage limit reached after ${{ progress }} retries`, other: part`Usage limit reached after ${{ progress }} retries` })}`,
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
+                    other: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
               )
             : resolve(
-                msg`${plural({ attempt }, { one: part`Provider error after ${{ progress }} retries`, other: part`Provider error after ${{ progress }} retries` })}`,
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Provider error after ${{ progress: counts.progress }} retries`,
+                    other: part`Provider error after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
               )
           : resolve(msg`Provider retry stopped (${{ progress }})`);
   const retryDelay =
@@ -414,7 +484,13 @@ function projectedWorkEntry(
           title ??
           (item.changes !== undefined && item.changes.length > 1
             ? resolve(
-                msg`${plural({ count: item.changes.length }, { one: part`Changed ${{ count: item.changes.length }} file`, other: part`Changed ${{ count: item.changes.length }} files` })}`,
+                msg`${plural(
+                  { count: item.changes.length },
+                  {
+                    one: part`Changed ${{ count: item.changes.length }} file`,
+                    other: part`Changed ${{ count: item.changes.length }} files`,
+                  },
+                )}`,
               )
             : resolve(msg`Changed ${{ fileName: item.fileName }}`)),
         changedFiles: item.changes?.length
@@ -552,9 +628,28 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
 ): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
-  const resolveAttempt: (item: OrchestrationV2TurnItem) => TimelineAttempt | undefined =
-    makeTurnItemAttemptResolver(input.attempts ?? [], input.nodes ?? []);
+  const attemptByRootNodeId = new Map(
+    (input.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
+  );
+  const nodeById = new Map((input.nodes ?? []).map((node) => [node.id, node] as const));
   const planById = new Map((input.plans ?? []).map((plan) => [plan.id, plan] as const));
+
+  const resolveAttempt = (item: OrchestrationV2TurnItem): TimelineAttempt | undefined => {
+    if (item.nodeId === null || item.runId === null) return undefined;
+    let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
+    const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
+    while (nodeId !== null && !visited.has(nodeId)) {
+      visited.add(nodeId);
+      const directAttempt = attemptByRootNodeId.get(nodeId);
+      if (directAttempt?.runId === item.runId) return directAttempt;
+      const node = nodeById.get(nodeId);
+      if (node === undefined) return undefined;
+      const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
+      if (rootAttempt?.runId === item.runId) return rootAttempt;
+      nodeId = node.parentNodeId;
+    }
+    return undefined;
+  };
 
   // An answer that started a later run stays a normal message at that run's position.
   const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
@@ -670,70 +765,54 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
-    const htmlRenders =
+    const htmlRender =
       item.type === "dynamic_tool" && item.status === "completed"
-        ? htmlRendersFromToolItem(item)
-        : [];
+        ? htmlRenderFromToolItem(item)
+        : undefined;
+    if (htmlRender !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "html-render",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        htmlRender,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const homeWidgetId =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? homeWidgetIdFromToolItem(item)
+        : undefined;
+    if (homeWidgetId !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "home-widget",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        widgetId: homeWidgetId,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
     const sentMessage =
       item.type === "dynamic_tool" && item.status === "completed"
         ? sentMessageFromToolItem(item)
         : undefined;
-    if (htmlRenders.length > 0 || sentMessage !== undefined) {
-      const keepWorkRow =
-        item.type === "dynamic_tool" &&
-        runCodeShouldKeepCompanionRow(item, {
-          htmlRenderCount: htmlRenders.length,
-          hasSentMessage: sentMessage !== undefined,
-        });
-      if (keepWorkRow) {
-        entries.push({
-          id: item.id,
-          kind: "work",
-          createdAt,
-          entry: projectedWorkEntry(row, input.resolve ?? mSource),
-          ...attemptMetadata,
-        });
-        const mcpApp = mcpAppFromToolItem(item);
-        if (mcpApp !== undefined) {
-          entries.push({
-            id: `mcp-app:${item.id}`,
-            kind: "mcp-app",
-            createdAt,
-            historyOrdinal: item.ordinal,
-            runId: item.runId,
-            sourceThreadId: row.sourceThreadId,
-            itemId: row.sourceItemId,
-            revision: turnItemDetailRevision(item),
-            mcpApp,
-            ...attemptMetadata,
-          });
-        }
-      }
-      htmlRenders.forEach((htmlRender, renderIndex) => {
-        entries.push({
-          id:
-            !keepWorkRow && renderIndex === 0 && sentMessage === undefined
-              ? item.id
-              : `${item.id}:html-render:${renderIndex}`,
-          kind: "html-render",
-          createdAt,
-          historyOrdinal: item.ordinal,
-          runId: item.runId,
-          htmlRender,
-          ...attemptMetadata,
-        });
+    if (sentMessage !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "sent-message",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        text: sentMessage,
+        ...attemptMetadata,
       });
-      if (sentMessage !== undefined) {
-        entries.push({
-          id: !keepWorkRow && htmlRenders.length === 0 ? item.id : `${item.id}:sent-message`,
-          kind: "sent-message",
-          createdAt,
-          historyOrdinal: item.ordinal,
-          runId: item.runId,
-          text: sentMessage,
-          ...attemptMetadata,
-        });
-      }
       continue;
     }
 
@@ -748,45 +827,11 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
-    const enrichedRow =
-      item.type === "todo_list"
-        ? (() => {
-            const plan = planById.get(item.planId);
-            if (plan?.kind !== "todo_list") return row;
-            const planStepsById = new Map(plan.steps.map((step) => [step.id, step] as const));
-            let changed = false;
-            const steps = item.steps.map((step) => {
-              const planStep = planStepsById.get(step.id);
-              if (planStep === undefined || planStep.text !== step.text) return step;
-              const nextDuration =
-                step.durationMs === undefined &&
-                planStep.status === step.status &&
-                planStep.durationMs !== undefined
-                  ? planStep.durationMs
-                  : step.durationMs;
-              const nextOutcome =
-                step.outcome === undefined &&
-                planStep.status === step.status &&
-                planStep.outcome !== undefined
-                  ? planStep.outcome
-                  : step.outcome;
-              if (nextDuration === step.durationMs && nextOutcome === step.outcome) return step;
-              changed = true;
-              return {
-                ...step,
-                ...(nextDuration === undefined ? {} : { durationMs: nextDuration }),
-                ...(nextOutcome === undefined ? {} : { outcome: nextOutcome }),
-              };
-            });
-            return changed ? { ...row, item: { ...item, steps } } : row;
-          })()
-        : row;
-
     entries.push({
       id: item.id,
       kind: "work",
       createdAt,
-      entry: projectedWorkEntry(enrichedRow, input.resolve ?? mSource, input.locale),
+      entry: projectedWorkEntry(row, input.resolve ?? mSource, input.locale),
       ...attemptMetadata,
     });
 
@@ -978,20 +1023,6 @@ export function isStreamingTurnItemTextUpdate(
  * Messages and question answers take part in cross-entry dedupe, and anchored
  * messages are placed by createdAt, so those changes rebuild.
  */
-function projectsMultipleDynamicToolEntries(item: OrchestrationV2TurnItem): boolean {
-  if (item.type !== "dynamic_tool") return false;
-  if (mcpAppFromToolItem(item) !== undefined) return true;
-  if (item.status !== "completed") return false;
-  const htmlRenders = htmlRendersFromToolItem(item);
-  const sentMessage = sentMessageFromToolItem(item);
-  if (htmlRenders.length === 0 && sentMessage === undefined) return false;
-  if (htmlRenders.length > 1 || (htmlRenders.length > 0 && sentMessage !== undefined)) return true;
-  return runCodeShouldKeepCompanionRow(item, {
-    htmlRenderCount: htmlRenders.length,
-    hasSentMessage: sentMessage !== undefined,
-  });
-}
-
 function canRederiveInPlace(
   input: TimelineEntriesInput,
   previousItem: OrchestrationV2ProjectedTurnItem,
@@ -1003,15 +1034,15 @@ function canRederiveInPlace(
     item.item.type !== "user_message" &&
     item.item.type !== "assistant_message" &&
     item.item.type !== "user_input_request" &&
-    // Multi-entry tool projections (MCP app or companion html-render / sent-message) rebuild.
-    !projectsMultipleDynamicToolEntries(previousItem.item) &&
-    !projectsMultipleDynamicToolEntries(item.item) &&
+    // An app call projects two entries; in-place reuse replaces one.
+    (previousItem.item.type !== "dynamic_tool" ||
+      mcpAppFromToolItem(previousItem.item) === undefined) &&
     ((input.anchoredMessages?.length ?? 0) === 0 ||
       projectedItemCreatedAt(item) === projectedItemCreatedAt(previousItem))
   );
 }
 
-/** Entries read each plan's status, and todo-list step metadata; streaming proposed plans rebuild artifacts with every delta. */
+/** Entries read only each plan's status; streaming plans rebuild artifacts with every delta. */
 function samePlanStatuses(
   next: TimelineEntriesInput["plans"],
   previous: TimelineEntriesInput["plans"],
@@ -1020,12 +1051,7 @@ function samePlanStatuses(
   if (next === undefined || previous === undefined || next.length !== previous.length) return false;
   return next.every((plan, index) => {
     const before = previous[index]!;
-    if (plan.id !== before.id || plan.kind !== before.kind || plan.status !== before.status) {
-      return false;
-    }
-    return plan.kind === "todo_list" && before.kind === "todo_list"
-      ? plan.steps === before.steps
-      : true;
+    return plan.id === before.id && plan.kind === before.kind && plan.status === before.status;
   });
 }
 

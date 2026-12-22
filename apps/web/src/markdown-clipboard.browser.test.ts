@@ -14,41 +14,11 @@ describe("restoring pasted Markdown links", () => {
       expected: "Guide: [Guide](https://example.com/start), [Guide](https://example.com/end).",
     },
     {
-      case: "line breaks within a link",
-      plain: "First\nSecond",
-      html: '<a href="https://example.com/">First<br>Second</a>',
-      expected: "[First](https://example.com/)\n[Second](https://example.com/)",
-    },
-    {
-      case: "a backslash immediately before a link",
-      plain: "\\Guide",
-      html: '\\<a href="https://example.com/">Guide</a>',
-      expected: "\\\\[Guide](https://example.com/)",
-    },
-    {
       case: "nested labels, punctuation and native clipboard line breaks",
       plain: "First line\n\nRead [the guide] & notes",
       html: '<p>First line</p><p>Read <a href="https://example.com/guide(part)?a=1&amp;b=2"><strong>[the guide]</strong></a> &amp; notes</p>',
       expected:
-        "First line\n\nRead [&#91;the guide&#93;](https://example.com/guide\\(part\\)?a=1&amp;b=2) & notes",
-    },
-    {
-      case: "visible labels surrounded by hidden content",
-      plain: "Read the guide.",
-      html: '<span hidden>Skip</span>Read <a href="https://example.com/guide">the <span style="display: none">hidden </span>guide</a>.',
-      expected: "Read [the guide](https://example.com/guide).",
-    },
-    {
-      case: "visible link overrides inside a hidden ancestor",
-      plain: "Guide",
-      html: '<span style="visibility:hidden">Skip <a style="visibility:visible" href="https://example.com/"><span style="display:none;visibility:visible">Skip </span>Guide</a></span>',
-      expected: "[Guide](https://example.com/)",
-    },
-    {
-      case: "destinations without an external link scheme and anchors with no label",
-      plain: "Local, unavailable, and !Guide",
-      html: '<a href="/local">Local</a>, <a>unavailable</a>, and !<a href="https://example.com/guide">Guide</a><a href="https://example.com/empty"></a>',
-      expected: "Local, unavailable, and \\![Guide](https://example.com/guide)",
+        "First line\n\nRead [\\[the guide\\]](https://example.com/guide\\(part\\)?a=1&amp;b=2) & notes",
     },
     {
       case: "linked identifiers inside code samples as code",
@@ -60,7 +30,7 @@ describe("restoring pasted Markdown links", () => {
       case: "mailto links whose address has spaces",
       plain: "Email Jane today",
       html: '<p><a href="mailto:Jane Doe &lt;jane@example.com&gt;">Email Jane</a> today</p>',
-      expected: "[Email Jane](mailto:Jane%20Doe%20%3Cjane@example.com%3E) today",
+      expected: "[Email Jane](mailto:Jane%20Doe%20<jane@example.com>) today",
     },
     {
       case: "query-like text outside a pasted link",
@@ -71,18 +41,10 @@ describe("restoring pasted Markdown links", () => {
     {
       case: "bare web addresses that URL normalization rewrites",
       plain:
-        "See https://example.com, https://de.wikipedia.org/wiki/Straße, https://EXAMPLE.COM/docs, https://example.com:443/docs, http://example.com:80/docs, https://example.com?q=1, and https://example.com#top.",
-      html: '<p>See <a href="https://example.com/">https://example.com</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://example.com/docs">https://EXAMPLE.COM/docs</a>, <a href="https://example.com/docs">https://example.com:443/docs</a>, <a href="http://example.com/docs">http://example.com:80/docs</a>, <a href="https://example.com/?q=1">https://example.com?q=1</a>, and <a href="https://example.com/#top">https://example.com#top</a>.</p>',
+        "See https://github.com/aislopware/onicode, https://de.wikipedia.org/wiki/Straße, https://Onicode.CODES/docs, https://github.com/aislopware/onicode:443/docs, http://t3.codes:80/docs, https://github.com/aislopware/onicode?q=1, and https://github.com/aislopware/onicode#top.",
+      html: '<p>See <a href="https://t3.codes/">https://github.com/aislopware/onicode</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://t3.codes/docs">https://Onicode.CODES/docs</a>, <a href="https://t3.codes/docs">https://github.com/aislopware/onicode:443/docs</a>, <a href="http://t3.codes/docs">http://t3.codes:80/docs</a>, <a href="https://t3.codes/?q=1">https://github.com/aislopware/onicode?q=1</a>, and <a href="https://t3.codes/#top">https://github.com/aislopware/onicode#top</a>.</p>',
       expected:
-        "See https://example.com, https://de.wikipedia.org/wiki/Straße, https://EXAMPLE.COM/docs, https://example.com:443/docs, http://example.com:80/docs, https://example.com?q=1, and https://example.com#top.",
-    },
-    {
-      case: "URL-shaped labels whose destination differs or cannot autolink bare",
-      plain:
-        "Check https://example.com, https://example.com/docs, http://example.com, https://EXAMPLE.COM/docs., and https://example.com/a b.",
-      html: '<p>Check <a href="https://example.org/other">https://example.com</a>, <a href="https://example.com/docs/">https://example.com/docs</a>, <a href="https://example.com/">http://example.com</a>, <a href="https://example.com/docs.">https://EXAMPLE.COM/docs.</a>, and <a href="https://example.com/a%20b">https://example.com/a b</a>.</p>',
-      expected:
-        "Check [https://example.com](https://example.org/other), [https://example.com/docs](https://example.com/docs/), [http://example.com](https://example.com/), [https://EXAMPLE.COM/docs.](https://example.com/docs.), and [https://example.com/a b](https://example.com/a%20b).",
+        "See https://github.com/aislopware/onicode, https://de.wikipedia.org/wiki/Straße, https://Onicode.CODES/docs, https://github.com/aislopware/onicode:443/docs, http://t3.codes:80/docs, https://github.com/aislopware/onicode?q=1, and https://github.com/aislopware/onicode#top.",
     },
     {
       case: "links inside a numbered list whose plain text writes the numbers",

@@ -43,7 +43,7 @@ dependencies {
   implementation project(':expo-modules-core')
   implementation 'com.facebook.react:react-android'
   testImplementation 'junit:junit:4.13.2'
-  testImplementation 'org.robolectric:robolectric:4.18'
+  testImplementation 'org.robolectric:robolectric:4.16.1'
 }
 
 tasks.withType(Test).configureEach {

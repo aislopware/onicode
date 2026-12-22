@@ -19,7 +19,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { compactColdPayloads } from "./ColdPayloadStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const layerDatabase = Layer.mergeAll(
@@ -291,25 +290,6 @@ it.effect.each(["sqlite"] as const)(
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, [oldRunId]), [item]);
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, [runId]), []);
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, []), []);
-      const importedItem = {
-        ...item,
-        id: TurnItemId.make("imported-turn-item"),
-        runId: null,
-        ordinal: 0,
-      };
-      yield* store.apply({
-        id: EventId.make("imported-turn-item-event"),
-        type: "turn-item.updated",
-        threadId,
-        occurredAt: now,
-        payload: importedItem,
-      });
-      assert.deepEqual(yield* store.getTurnStartHistory(threadId, [null]), [importedItem]);
-      assert.deepEqual(yield* store.getTurnStartHistory(threadId, [oldRunId, null]), [
-        importedItem,
-        item,
-      ]);
-      assert.deepEqual(yield* store.getTurnStartHistory(threadId, [oldRunId]), [item]);
       const resultId = TurnItemId.make("interrupt-result");
       assert.isTrue(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
       assert.isFalse(yield* store.hasUnpairedRunInterruptRequest(threadId, resultId, item.id));
@@ -509,47 +489,13 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
-      // A run_code item frees the images it attached and a recording its script returned.
-      const runCodeImageId = "thread-completion-reads-1b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f-png";
-      const runCodeRecordingId =
-        "thread-completion-reads-2b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f-webm";
-      yield* store.apply({
-        id: EventId.make("attachment:run-code-event"),
-        type: "turn-item.updated",
-        threadId,
-        runId: oldRunId,
-        occurredAt: now,
-        payload: {
-          ...item,
-          id: TurnItemId.make("attachment:run-code"),
-          type: "dynamic_tool",
-          toolName: "mcp__onicode__run_code",
-          input: { code: "return 1;" },
-          output: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                ok: true,
-                execId: "exec-1",
-                text: JSON.stringify({ id: runCodeRecordingId }),
-              }),
-            },
-            { type: "image", mimeType: "image/png", attachmentId: runCodeImageId },
-          ],
-        },
-      });
-      assert.deepEqual(
-        (yield* store.getThreadAttachmentIds(threadId)).toSorted(),
-        [
-          "answer-document",
-          "answer-image",
-          "attachment:old",
-          "message-file",
-          recordingId,
-          runCodeRecordingId,
-          runCodeImageId,
-        ].toSorted(),
-      );
+      assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
+        "answer-document",
+        "answer-image",
+        "attachment:old",
+        "message-file",
+        recordingId,
+      ]);
     }).pipe(Effect.provide(layerDatabase)),
 );
 
@@ -572,13 +518,7 @@ it.effect("reads only a run node's errors for the rejected-input check", () =>
       completedAt: now,
       updatedAt: now,
     };
-    const error = (
-      id: string,
-      runId: RunId,
-      nodeId: NodeId | null,
-      ordinal: number,
-      message = "invalid_encrypted_content",
-    ) => ({
+    const error = (id: string, runId: RunId, nodeId: NodeId, ordinal: number) => ({
       ...base,
       id: TurnItemId.make(id),
       runId,
@@ -589,13 +529,12 @@ it.effect("reads only a run node's errors for the rejected-input check", () =>
       type: "error" as const,
       failure: {
         class: "provider_error" as const,
-        message,
+        message: "invalid_encrypted_content",
         code: "invalid_encrypted_content",
         retryable: null,
       },
     });
     const wanted = error("item:root-error", runId, rootNodeId, 1);
-    const nullNodeError = error("item:null-node-error", runId, null, 5);
     const items = [
       wanted,
       error("item:child-error", runId, childNodeId, 2),
@@ -612,7 +551,6 @@ it.effect("reads only a run node's errors for the rejected-input check", () =>
         input: "ls",
         output: "",
       },
-      nullNodeError,
     ];
     for (const payload of items) {
       yield* store.apply({
@@ -625,74 +563,5 @@ it.effect("reads only a run node's errors for the rejected-input check", () =>
       });
     }
     assert.deepEqual(yield* store.getNodeErrorItems(threadId, runId, rootNodeId), [wanted]);
-    assert.deepEqual(yield* store.getNodeErrorItems(threadId, runId, null), [nullNodeError]);
-  }).pipe(Effect.provide(layerDatabase)),
-);
-
-it.effect("hydrates cold-compacted node error items in getNodeErrorItems", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const sql = yield* SqlClient.SqlClient;
-    const oldTime = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
-    const now = DateTime.makeUnsafe("2026-10-20T00:00:00.000Z");
-    const threadId = ThreadId.make("thread:cold-node-errors");
-    const runId = RunId.make("run:cold-node-errors");
-    const rootNodeId = NodeId.make("node:cold-node-errors-root");
-    const oldIso = DateTime.formatIso(oldTime);
-
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_threads (
-        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-        created_at, updated_at, payload_json
-      )
-      VALUES (
-        ${threadId}, 'proj:cold-errors', 'Old failed thread', 'codex', 'full-access', 'default',
-        ${oldIso}, ${oldIso}, '{}'
-      )
-    `;
-
-    const coldError = {
-      id: TurnItemId.make("item:cold-root-error"),
-      threadId,
-      runId,
-      nodeId: rootNodeId,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "failed" as const,
-      title: "Rejected",
-      type: "error" as const,
-      failure: {
-        class: "provider_error" as const,
-        message: "invalid_encrypted_content: " + "x".repeat(800),
-        code: "invalid_encrypted_content",
-        retryable: null,
-      },
-      startedAt: oldTime,
-      completedAt: oldTime,
-      updatedAt: oldTime,
-    };
-
-    yield* store.apply({
-      id: EventId.make("event:cold-root-error"),
-      type: "turn-item.updated",
-      threadId,
-      runId,
-      occurredAt: oldTime,
-      payload: coldError,
-    });
-
-    const compacted = yield* compactColdPayloads(sql, { coldPayloadsAfterDays: 7, now });
-    assert.strictEqual(compacted.compactedTurnItems, 1);
-
-    const storedRows = yield* sql<{ readonly payload_json: string }>`
-      SELECT payload_json FROM orchestration_v2_projection_turn_items
-      WHERE turn_item_id = ${coldError.id}
-    `;
-    assert.include(storedRows[0]!.payload_json, '"$cold"');
-
-    assert.deepEqual(yield* store.getNodeErrorItems(threadId, runId, rootNodeId), [coldError]);
   }).pipe(Effect.provide(layerDatabase)),
 );

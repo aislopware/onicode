@@ -1,9 +1,8 @@
 import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { PlusIcon, XIcon } from "~/icons";
+import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
-import { useHasJoinedSyncProfile } from "../../state/profileSync";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -27,14 +26,12 @@ import {
   configOf,
   draftOf,
   draftProblem,
-  keepsSavedClientSecret,
   keepsSavedValue,
-  mcpServerNeedsSignOut,
   newVariableDraft,
   type McpServerDraft,
   type McpServerDraftProblem,
   type McpVariableDraft,
-} from "@onicode/client-runtime/mcp-servers";
+} from "./mcpServerForm.logic";
 
 type Mode =
   | { readonly kind: "add" }
@@ -110,13 +107,11 @@ function McpServerForm({
   const gt = useGT();
   const m = useMessages();
   const formId = useId();
-  const hasJoinedSyncProfile = useHasJoinedSyncProfile();
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const [draft, setDraft] = useState(() => initialDraft(mode));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
   const [failure, setFailure] = useState<string | null>(null);
   const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
   // Another client or an agent can remove the server while this is open, and saving would add it
@@ -127,18 +122,14 @@ function McpServerForm({
 
   const update = (patch: Partial<McpServerDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
-  const updateOAuth = (patch: Partial<McpServerDraft["oauth"]>) =>
-    setDraft((current) => ({ ...current, oauth: { ...current.oauth, ...patch } }));
   const updateVariable = (id: number, patch: Partial<McpVariableDraft>) =>
-    setDraft((current) => ({
-      ...current,
-      variables: current.variables.map((variable) =>
+    update({
+      variables: draft.variables.map((variable) =>
         variable.id === id ? { ...variable, ...patch } : variable,
       ),
-    }));
+    });
 
   const submit = async () => {
-    if (savingRef.current) return;
     setAttempted(true);
     if (removed || draftProblem(draft, taken) !== undefined) return;
     const name = draft.name.trim();
@@ -151,15 +142,15 @@ function McpServerForm({
           ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
           : undefined,
     );
-    savingRef.current = true;
     setSaving(true);
     setFailure(null);
-    // Onicode's sign-in belongs to the server's address and OAuth client: changing either would
-    // strand the old grant out of reach of Sign out and Remove. So it goes first.
+    // Onicode's sign-in belongs to the server's address: a new one would strand the old grant, out of
+    // reach of Sign out and Remove, and moving back would revive it. So it goes first.
     const previous = mode.kind === "edit" ? mode.config.transport : undefined;
-    const signedOut = mcpServerNeedsSignOut(previous, config.transport)
-      ? await signOut({ environmentId, input: { server: name } })
-      : undefined;
+    const moved =
+      previous?.type === "http" &&
+      (config.transport.type !== "http" || config.transport.url !== previous.url);
+    const signedOut = moved ? await signOut({ environmentId, input: { server: name } }) : undefined;
     const result =
       signedOut?._tag === "Failure"
         ? signedOut
@@ -167,7 +158,6 @@ function McpServerForm({
             environmentId,
             input: { patch: { mcpServers: { [name]: config } } },
           });
-    savingRef.current = false;
     setSaving(false);
     if (result._tag === "Failure") {
       setFailure(formatEnvironmentQueryError(result.cause, m));
@@ -293,7 +283,6 @@ function McpServerForm({
               <VariableRow
                 key={variable.id}
                 variable={variable}
-                saved={keepsSavedValue(draft, variable)}
                 http={http}
                 problem={
                   problem?.field === "variable" && problem.id === variable.id ? problem : undefined
@@ -309,15 +298,6 @@ function McpServerForm({
                 Write <code>{"${NAME}"}</code> to read a value from the environment's variables
                 instead of saving it here.
               </T>
-              {hasJoinedSyncProfile ? (
-                <>
-                  {" "}
-                  <T>
-                    Sensitive values and OAuth sign-ins sync end-to-end encrypted across your synced
-                    machines.
-                  </T>
-                </>
-              ) : null}
             </p>
           </div>
           {http ? (
@@ -332,7 +312,7 @@ function McpServerForm({
                   onValueChange={(values) => {
                     const choice = values[0];
                     if (choice === "automatic" || choice === "manual") {
-                      updateOAuth({ manual: choice === "manual" });
+                      update({ oauth: { ...draft.oauth, manual: choice === "manual" } });
                     }
                   }}
                 >
@@ -368,7 +348,9 @@ function McpServerForm({
                       autoComplete="off"
                       spellCheck={false}
                       aria-invalid={problem?.field === "clientId"}
-                      onChange={(event) => updateOAuth({ clientId: event.target.value })}
+                      onChange={(event) =>
+                        update({ oauth: { ...draft.oauth, clientId: event.target.value } })
+                      }
                     />
                   </Field>
                   <Field label={<T>Client secret</T>}>
@@ -378,11 +360,13 @@ function McpServerForm({
                       autoComplete="off"
                       spellCheck={false}
                       placeholder={
-                        keepsSavedClientSecret(draft)
+                        draft.oauth.secretSaved
                           ? gt`Saved. Type to replace it.`
                           : gt`Only if the client has one`
                       }
-                      onChange={(event) => updateOAuth({ clientSecret: event.target.value })}
+                      onChange={(event) =>
+                        update({ oauth: { ...draft.oauth, clientSecret: event.target.value } })
+                      }
                     />
                   </Field>
                   <Field
@@ -396,7 +380,9 @@ function McpServerForm({
                       spellCheck={false}
                       placeholder="https://"
                       aria-invalid={problem?.field === "issuer"}
-                      onChange={(event) => updateOAuth({ issuer: event.target.value })}
+                      onChange={(event) =>
+                        update({ oauth: { ...draft.oauth, issuer: event.target.value } })
+                      }
                     />
                   </Field>
                   <Field
@@ -410,20 +396,9 @@ function McpServerForm({
                       spellCheck={false}
                       placeholder="https://"
                       aria-invalid={problem?.field === "tokenEndpoint"}
-                      onChange={(event) => updateOAuth({ tokenEndpoint: event.target.value })}
-                    />
-                  </Field>
-                  <Field
-                    label={<T>Callback port, if the client was registered with one</T>}
-                    problem={problem?.field === "callbackPort" ? problem : undefined}
-                  >
-                    <Input
-                      value={draft.oauth.callbackPort}
-                      inputMode="numeric"
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-invalid={problem?.field === "callbackPort"}
-                      onChange={(event) => updateOAuth({ callbackPort: event.target.value })}
+                      onChange={(event) =>
+                        update({ oauth: { ...draft.oauth, tokenEndpoint: event.target.value } })
+                      }
                     />
                   </Field>
                 </>
@@ -499,8 +474,6 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
       case "issuer":
       case "tokenEndpoint":
         return <T>Enter an http:// or https:// URL.</T>;
-      case "callbackPort":
-        return <T>Enter a port from 1 to 65535.</T>;
       case "variable":
         return problem.reason === "name" ? (
           <T>Give it a name without spaces.</T>
@@ -520,21 +493,19 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
 
 function VariableRow({
   variable,
-  saved,
   http,
   problem,
   onChange,
   onRemove,
 }: {
   readonly variable: McpVariableDraft;
-  /** Its saved secret stays when the value is left empty. */
-  readonly saved: boolean;
   readonly http: boolean;
   readonly problem: McpServerDraftProblem | undefined;
   readonly onChange: (patch: Partial<McpVariableDraft>) => void;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
+  const saved = keepsSavedValue(variable);
   return (
     <div className="grid gap-1">
       <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">

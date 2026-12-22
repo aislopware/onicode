@@ -4,7 +4,6 @@ import { createContext, use } from "react";
 import { resolveMobileSideThreadPresentation } from "@onicode/client-runtime/side-thread";
 
 import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
-import { isNearestThreadRoute, returnToThreadAction } from "./return-to-thread";
 
 export type ThreadInspectorMode = "route" | "git" | "files" | "agents" | "preview";
 
@@ -43,7 +42,7 @@ export function useOpenThreadInspector() {
     if (presentation === "full-screen") return false;
     if (openInInspector) openInInspector(target);
     else {
-      if (!isNearestThreadRoute(navigation.getState()?.routes, source)) return false;
+      if (!isNearestThreadRoute(navigation.getState(), source)) return false;
       navigation.dispatch(
         StackActions.popTo("Thread", { ...source, inspector: target }, { merge: true }),
       );
@@ -51,6 +50,7 @@ export function useOpenThreadInspector() {
     return true;
   };
 }
+
 /** A file opened from a thread preview belongs to the split already under the file stack. */
 export function fileReturnToThreadAction(
   state: NavigationState | undefined,
@@ -68,25 +68,48 @@ export function fileReturnToThreadAction(
         inspector.threadId === thread.threadId
       ) {
         // Not `pop`: the file screen's text-selection guard re-dispatches only non-back actions.
-        return {
-          action: StackActions.popTo("Thread", undefined, { merge: true }),
-          returnsToSplit: true,
-        };
+        return StackActions.popTo("Thread", undefined, { merge: true });
       }
     }
   }
-  return {
-    action: returnToThreadAction(state?.routes, thread),
-    returnsToSplit: false,
-  };
+  return StackActions.replace("Thread", thread);
 }
+
+/** Closes the screens above `thread`, or opens it when the nearest thread route is another one. */
+export function useReturnToThread() {
+  const navigation = useNavigation();
+  return (thread: { readonly environmentId: string; readonly threadId: string }) =>
+    navigation.dispatch(
+      isNearestThreadRoute(navigation.getState(), thread)
+        ? StackActions.popTo("Thread", thread, { merge: true })
+        : StackActions.replace("Thread", thread),
+    );
+}
+
 /** Goes back to `thread` when it is the nearest thread route, so it is not stacked twice. */
 export function useOpenThread() {
   const navigation = useNavigation();
   return (thread: { readonly environmentId: string; readonly threadId: string }) =>
     navigation.dispatch(
-      isNearestThreadRoute(navigation.getState()?.routes, thread)
+      isNearestThreadRoute(navigation.getState(), thread)
         ? StackActions.popTo("Thread", thread, { merge: true })
         : StackActions.push("Thread", thread),
     );
+}
+
+// `Thread` has no `getId`, so `popTo("Thread")` lands on the nearest one whatever thread it shows.
+function isNearestThreadRoute(
+  state:
+    | { readonly routes: ReadonlyArray<{ readonly name: string; readonly params?: object }> }
+    | undefined,
+  thread: { readonly environmentId: string; readonly threadId: string },
+) {
+  const params = state?.routes.findLast((route) => route.name === "Thread")?.params;
+  return (
+    params !== undefined &&
+    "environmentId" in params &&
+    params.environmentId === thread.environmentId &&
+    "threadId" in params &&
+    params.threadId === thread.threadId
+  );
 }

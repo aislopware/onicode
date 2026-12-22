@@ -96,7 +96,6 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
 
 function renderScreen() {
-  mocks.isFocused.mockReturnValue(true);
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);

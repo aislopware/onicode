@@ -275,33 +275,6 @@ export function ComposerDictationError(props: {
 }
 
 /**
- * Discard button shown beside the dictation control while preparing, recording, or transcribing.
- */
-export function ComposerDictationCancelAction(props: {
-  readonly size?: "regular" | "large";
-  readonly state: VoiceInputState;
-  readonly onCancel: () => void;
-}) {
-  const gt = useGT();
-  if (
-    props.state.phase !== "preparing" &&
-    props.state.phase !== "recording" &&
-    props.state.phase !== "transcribing" &&
-    props.state.phase !== "post-processing"
-  ) {
-    return null;
-  }
-  return (
-    <VoiceActionButton
-      size={props.size}
-      accessibilityLabel={gt`Cancel dictation`}
-      icon="xmark"
-      onPress={props.onCancel}
-    />
-  );
-}
-
-/**
  * Single-slot dictation button: mic when idle or errored, stop while recording,
  * and a non-tappable spinner while preparing or finishing.
  */

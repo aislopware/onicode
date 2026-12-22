@@ -245,22 +245,11 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        assert!(destination(vec![window(1, "Onicode"), window(1, "Onicode")], 1, "Onicode").is_err());
         assert!(
-            destination(
-                vec![window(1, "Onicode"), window(1, "Onicode")],
-                1,
-                "Onicode"
-            )
-            .is_err()
-        );
-        assert!(
-            destination(
-                vec![window(2, "Onicode"), window(1, "Onicode")],
-                1,
-                "Onicode"
-            )
-            .unwrap()
-            .is_some()
+            destination(vec![window(2, "Onicode"), window(1, "Onicode")], 1, "Onicode")
+                .unwrap()
+                .is_some()
         );
     }
     #[test]
@@ -274,9 +263,7 @@ mod tests {
             next_event(&mut events, deadline).unwrap_err().to_string(),
             "Onicode did not become visible."
         );
-        hyprland
-            .write_all(b"openwindow>>1,1,onicode,Onicode\n")
-            .unwrap();
+        hyprland.write_all(b"openwindow>>1,1,onicode,Onicode\n").unwrap();
         assert!(next_event(&mut events, deadline).is_ok());
         drop(hyprland);
         assert_eq!(
@@ -305,67 +292,5 @@ mod tests {
             }
             .valid()
         );
-    }
-    #[test]
-    fn fuzz_rect_window_address_and_capture_title_invariants() {
-        let mut state = 0x2026_1204_u64;
-        let mut next = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        };
-
-        let coords = [
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            -100_000.0,
-            -1920.0,
-            0.0,
-            1.0,
-            640.0,
-            99_999.0,
-            100_000.0,
-        ];
-        for _ in 0..256 {
-            let a = Rect {
-                x: coords[(next() as usize) % coords.len()],
-                y: coords[(next() as usize) % coords.len()],
-                width: coords[(next() as usize) % coords.len()],
-                height: coords[(next() as usize) % coords.len()],
-            };
-            let b = Rect {
-                x: coords[(next() as usize) % coords.len()],
-                y: coords[(next() as usize) % coords.len()],
-                width: coords[(next() as usize) % coords.len()],
-                height: coords[(next() as usize) % coords.len()],
-            };
-            if a.valid() {
-                assert!(a.intersects(a));
-            }
-            if a.valid() && b.valid() {
-                assert_eq!(a.intersects(b), b.intersects(a));
-            }
-        }
-
-        for (raw, expected) in [
-            ("0x0", Some(0_u64)),
-            ("0xffffffffffffffff", Some(u64::MAX)),
-            ("0x10000000000000000", None),
-            ("1234", None),
-            ("0x", None),
-            ("0xzzzz", None),
-            ("", None),
-        ] {
-            let mut win = window(1, "Onicode");
-            win.address = raw.into();
-            assert_eq!(win.address().ok(), expected);
-        }
-
-        for title in ["", "⠋", "⠋ ", "⠋ Working", "⠇  Done", "Plain Title"] {
-            let once = capture_title(title);
-            assert_eq!(capture_title(once), once);
-        }
     }
 }

@@ -1,4 +1,4 @@
-import { StoredClientSettingsSchema, type StoredClientSettings } from "@onicode/contracts";
+import { ClientSettingsSchema, type ClientSettings } from "@onicode/contracts";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
@@ -8,20 +8,20 @@ function hasWindow(): boolean {
   return typeof window !== "undefined";
 }
 
-export function readBrowserClientSettings(): StoredClientSettings | null {
+export function readBrowserClientSettings(): ClientSettings | null {
   if (!hasWindow()) {
     return null;
   }
 
-  return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, StoredClientSettingsSchema);
+  return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
 }
 
-export function writeBrowserClientSettings(settings: StoredClientSettings): void {
+export function writeBrowserClientSettings(settings: ClientSettings): void {
   if (!hasWindow()) {
     return;
   }
 
-  setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, StoredClientSettingsSchema);
+  setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
 }
 
 /** Storage events fire only for other tabs' writes; a null key means storage was cleared. */

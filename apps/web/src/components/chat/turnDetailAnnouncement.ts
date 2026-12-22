@@ -1,6 +1,5 @@
 import type { RunId, ScreenReaderAnnouncements } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
-import { graphemeFloor } from "@onicode/shared/String";
 import { workEntryFileAction } from "@onicode/client-runtime/work-log/presentation";
 import { searchToolLabelParts } from "@onicode/shared/toolActivity";
 import { type M, mSource, msg } from "gt-react";
@@ -37,13 +36,17 @@ export const NO_TURN_DETAIL: TurnDetail = { activity: null, messages: [], tailId
 const ACTIVITY_MAX_LENGTH = 120;
 // Parsing is synchronous, and nobody listens to a longer message through a live region.
 const MESSAGE_MAX_LENGTH = 2_000;
+const announcementGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** Up to `maxLength` code points of `text`, never inside a character, or null when it fits. */
+/** Up to `maxLength` code points of `text` without splitting a grapheme, or null when it fits. */
 function cutText(text: string, maxLength: number): string | null {
   if (text.length <= maxLength) return null;
-  const characters = Array.from(text);
-  if (characters.length <= maxLength) return null;
-  return text.slice(0, graphemeFloor(text, characters.slice(0, maxLength).join("").length));
+  let length = 0;
+  for (const { segment, index } of announcementGraphemes.segment(text)) {
+    length += [...segment].length;
+    if (length > maxLength) return text.slice(0, index);
+  }
+  return null;
 }
 
 // The app builds these labels as a whole "Searched ..." sentence: a web search from its search

@@ -7,6 +7,7 @@ import type {
 } from "@onicode/contracts";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@onicode/shared/speech";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   CircleAlertIcon,
@@ -16,7 +17,7 @@ import {
   PaperclipIcon,
   PlayIcon,
   XIcon,
-} from "~/icons";
+} from "lucide-react";
 import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
 
 import {
@@ -49,8 +50,8 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
-import { isFileUploadedToEnvironment } from "./composerAttachmentFiles";
 import { isQueuedFileAttachment } from "./queuedMessageEdit";
+import { fileFitsUploadLimit } from "./composerAttachmentFiles";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { PreparingComposerImage } from "./preparingComposerImages";
 import {
@@ -65,7 +66,6 @@ import {
   SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
   SnapShotAttachmentDetails,
 } from "./SnapShotAttachmentDetails";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAssetUrlState } from "../../assets/assetUrls";
@@ -179,7 +179,7 @@ function SnapShotAttachmentFrame({
       className={cn(
         animateArrival &&
           !animationId &&
-          "origin-center transition-[opacity,scale] duration-200 ease-drawer starting:scale-95 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-100 motion-reduce:starting:opacity-100",
+          "origin-center transition-[opacity,scale] duration-300 ease-drawer starting:scale-95 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-100 motion-reduce:starting:opacity-100",
         className,
       )}
       {...props}
@@ -274,7 +274,7 @@ export function ComposerAttachmentMediaRow({
                 "group/attachment shrink-0 snap-start bg-background",
                 source?.kind === "snap-shot"
                   ? SNAP_SHOT_ATTACHMENT_FRAME_CLASS
-                  : "relative h-16 w-16 overflow-hidden rounded-lg border border-border",
+                  : "relative h-16 w-16 overflow-hidden rounded-lg border border-border/80",
                 snapShotAnimationPending && "invisible",
               )}
             >
@@ -333,15 +333,17 @@ export function ComposerAttachmentMediaRow({
                     <span
                       role="img"
                       aria-label={gt`Draft attachment may not persist`}
-                      className="absolute left-1 top-1 inline-flex items-center justify-center rounded-sm bg-background/85 p-0.5 text-warning-foreground"
+                      className="absolute left-1 top-1 inline-flex items-center justify-center rounded bg-background/85 p-0.5 text-warning-foreground"
                     >
                       <CircleAlertIcon className="size-3" />
                     </span>
                   }
                   label={
-                    <T>
-                      Draft attachment could not be saved locally and may be lost on navigation.
-                    </T>
+                    <>
+                      <T>
+                        Draft attachment could not be saved locally and may be lost on navigation.
+                      </T>
+                    </>
                   }
                 />
               )}
@@ -417,8 +419,7 @@ export function ComposerAttachmentMediaRow({
       {videos.map((file) => {
         const fileCanUpload =
           supportsAttachmentUploads &&
-          ((maxFileAttachmentBytes !== null && file.sizeBytes <= maxFileAttachmentBytes) ||
-            isFileUploadedToEnvironment(file, environmentId, uploadsByImageId));
+          fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
         const upload = fileCanUpload ? uploadsByImageId[file.id] : undefined;
         const thumbnail = file.file ? (
           <ComposerVideoThumbnail file={file.file} />
@@ -433,7 +434,7 @@ export function ComposerAttachmentMediaRow({
         return (
           <div
             key={file.id}
-            className="relative h-16 w-16 shrink-0 snap-start overflow-hidden rounded-lg border border-border bg-black"
+            className="relative h-16 w-16 shrink-0 snap-start overflow-hidden rounded-lg border border-border/80 bg-black"
           >
             <button
               type="button"
@@ -534,8 +535,7 @@ export function ComposerAttachmentFileList({
       {files.map((file) => {
         const fileCanUpload =
           supportsAttachmentUploads &&
-          ((maxFileAttachmentBytes !== null && file.sizeBytes <= maxFileAttachmentBytes) ||
-            isFileUploadedToEnvironment(file, environmentId, uploadsByImageId));
+          fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
         const upload = fileCanUpload ? uploadsByImageId[file.id] : undefined;
         const needsReattach = composerFileNeedsReattach(file);
         const canReattachFile = fileStagingLimit !== null && file.sizeBytes <= fileStagingLimit;
@@ -549,7 +549,7 @@ export function ComposerAttachmentFileList({
               type="button"
               disabled={needsReattach}
               dir={textDirection(file.name)}
-              className="min-w-0 flex-1 truncate text-left outline-none hover:underline focus-visible:outline-ring-inset"
+              className="min-w-0 flex-1 truncate text-left hover:underline focus-visible:outline-2"
               onClick={() => onPreviewFile(file.id)}
             >
               {file.name}
@@ -565,10 +565,10 @@ export function ComposerAttachmentFileList({
                 <ComposerAttachmentUploadProgress
                   id={file.id}
                   upload={upload}
-                  fallback={formatAttachmentSize(file.sizeBytes, locale, messages)}
+                  fallback={formatAttachmentSize(file.sizeBytes, messages, locale)}
                 />
               ) : (
-                formatAttachmentSize(file.sizeBytes, locale, messages)
+                formatAttachmentSize(file.sizeBytes, messages, locale)
               )}
             </span>
             {!needsReattach && upload?.status === "failed" ? (
@@ -685,7 +685,7 @@ export function ComposerRestingImagePreviews({
         <button
           key={image.id}
           type="button"
-          className="relative size-7 shrink-0 cursor-zoom-in overflow-hidden rounded-md border border-border bg-muted/60"
+          className="relative size-7 shrink-0 cursor-zoom-in overflow-hidden rounded-md border border-border/70 bg-muted/60"
           aria-label={gt`Preview ${{ name: image.name }}`}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
@@ -735,8 +735,14 @@ export function ComposerRestingImagePreviews({
       {counts.overflowCount > 0 ? (
         <button
           type="button"
-          className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border bg-muted/60 font-medium text-secondary-label text-xs tabular-nums outline-none hover:bg-accent focus-visible:outline-ring-inset"
-          aria-label={gt`${plural({ count: counts.overflowCount }, { one: part`Show ${{ count: counts.overflowCount }} more image attachment`, other: part`Show ${{ count: counts.overflowCount }} more image attachments` })}`}
+          className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-muted/60 font-medium text-secondary-label text-xs tabular-nums outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          aria-label={gt`${plural(
+            { count: counts.overflowCount },
+            {
+              one: part`Show ${{ count: counts.overflowCount }} more image attachment`,
+              other: part`Show ${{ count: counts.overflowCount }} more image attachments`,
+            },
+          )}`}
           onPointerDown={(event) => event.preventDefault()}
           onClick={onShowMore}
         >
@@ -791,7 +797,7 @@ export function ComposerQueuedAttachmentRow({
         return (
           <div
             key={attachment.id}
-            className="relative h-16 w-16 overflow-hidden rounded-lg border border-border bg-background"
+            className="relative h-16 w-16 overflow-hidden rounded-lg border border-border/80 bg-background"
           >
             {attachment.type === "image" && url ? (
               <img src={url} alt={attachment.name} className="h-full w-full object-cover" />

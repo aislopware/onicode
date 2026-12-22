@@ -4,7 +4,6 @@ import {
   requiredScopesForProjectMutation,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import {
@@ -13,8 +12,7 @@ import {
   failEnvironmentInvalidRequest,
   requireEnvironmentScope,
 } from "../auth/http.ts";
-import * as RepoBindings from "../persistence/RepoBindings.ts";
-import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
+import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as ProjectCloneTracker from "./ProjectCloneTracker.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -43,8 +41,6 @@ export const layer = HttpApiBuilder.group(
     const projects = yield* ProjectService.ProjectService;
     const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
     const projectClones = yield* ProjectCloneTracker.ProjectCloneTracker;
-    const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
-    const repoBindingsOpt = yield* Effect.serviceOption(RepoBindings.RepoBindingRepository);
 
     return handlers
       .handle(
@@ -53,6 +49,7 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* projects.snapshot.pipe(
+            traceLocalHandlerWork,
             Effect.catch((cause) => failEnvironmentInternal("project_snapshot_failed", cause)),
           );
         }),
@@ -64,56 +61,10 @@ export const layer = HttpApiBuilder.group(
           for (const scope of requiredScopesForProjectMutation(args.payload)) {
             yield* requireEnvironmentScope(scope);
           }
-          const mutation = args.payload;
-          const previousWorkspaceRoot =
-            mutation.type === "project.update" && mutation.workspaceRoot !== undefined
-              ? yield* projects.getById(mutation.projectId).pipe(
-                  Effect.map((proj) => Option.getOrUndefined(proj)?.workspaceRoot),
-                  Effect.catch(() => Effect.undefined),
-                )
-              : undefined;
-          const operation = mutateProjectWithClone(projects, projectClones, mutation);
-          const result = yield* startup
+          const operation = mutateProjectWithClone(projects, projectClones, args.payload);
+          return yield* startup
             .enqueueCommand(operation)
-            .pipe(Effect.catch(failProjectMutation));
-          const bindingHookDeps = {
-            profileSync: profileSyncOpt,
-            repoBindings: repoBindingsOpt,
-          };
-          if (mutation.type === "project.create") {
-            yield* ProfileSyncService.applyProjectMutationBindingHook(
-              {
-                type: "created",
-                projectId: result.id,
-                workspaceRoot: result.workspaceRoot,
-                source: "user_add_folder",
-              },
-              bindingHookDeps,
-            );
-          } else if (
-            mutation.type === "project.update" &&
-            mutation.workspaceRoot !== undefined &&
-            previousWorkspaceRoot !== result.workspaceRoot
-          ) {
-            yield* ProfileSyncService.applyProjectMutationBindingHook(
-              {
-                type: "updated",
-                projectId: result.id,
-                previousWorkspaceRoot,
-                workspaceRoot: result.workspaceRoot,
-              },
-              bindingHookDeps,
-            );
-          } else if (mutation.type === "project.delete") {
-            yield* ProfileSyncService.applyProjectMutationBindingHook(
-              {
-                type: "deleted",
-                projectId: mutation.projectId,
-              },
-              bindingHookDeps,
-            );
-          }
-          return result;
+            .pipe(traceLocalHandlerWork, Effect.catch(failProjectMutation));
         }),
       );
   }),

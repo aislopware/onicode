@@ -4,6 +4,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
   type ThreadId,
+  type OrchestrationV2ThreadLinkMetadata,
   type OrchestrationGetTurnDiffResult,
   type OrchestrationV2GetTurnItemInput,
 } from "@onicode/contracts";
@@ -21,6 +22,7 @@ import {
 } from "./commandOutput.ts";
 
 import {
+  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
@@ -29,6 +31,8 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import * as ManagedRelayDpopSigner from "../relay/managedRelay.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
@@ -36,7 +40,7 @@ import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 export function createOrchestrationEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
   options: {
-    /** Re-checks `threadTitles` when one of their threads leaves the shell, and the archive when another thread does. */
+    /** Re-checks `threadTitles` when one of their threads leaves the shell, and the archive on any removal. */
     readonly shellState?: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<Pick<EnvironmentShellState, "removedAt">>;
@@ -89,12 +93,34 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       // A removal can also be an archive, so it only prompts a re-check.
       refreshTrigger: refreshThreadLookup,
     }),
-    threadLinkMetadata: createEnvironmentRpcQueryAtomFamily(runtime, {
+    threadLinkMetadata: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-link-metadata",
-      tag: ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
       staleTimeMs: 0,
       idleTtlMs: 0,
       refreshTrigger: refreshThreadLookup,
+      execute: Effect.fn("orchestration.threadLinkMetadata")(function* (input: {
+        readonly threadIds: ReadonlyArray<ThreadId>;
+      }) {
+        const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+        const session = yield* SubscriptionRef.get(supervisor.session);
+        if (Option.isNone(session)) {
+          return yield* new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            ...translatableMessage(msg("The environment has no session.")),
+          });
+        }
+        const config = yield* session.value.initialConfig;
+        if (config.threadLinkMetadata === true) {
+          return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, input);
+        }
+        const titles = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, input);
+        return Object.fromEntries(
+          Object.entries(titles).map(([id, title]) => [
+            id,
+            { title, projectId: null } satisfies OrchestrationV2ThreadLinkMetadata,
+          ]),
+        );
+      }),
     }),
     threadTranscript: createEnvironmentCommand(runtime, {
       label: "environment-data:orchestration:thread-transcript",
@@ -112,6 +138,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         return yield* fetchEnvironmentThreadTranscript({
           prepared: prepared.value,
           threadId: input.threadId,
+          signer: yield* Effect.serviceOption(ManagedRelayDpopSigner.ManagedRelayDpopSigner),
+          remoteAuthorization: yield* Effect.serviceOption(
+            RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+          ),
         });
       }),
     }),
@@ -217,13 +247,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
           compactIds: true,
           ...input,
         }),
-      // Re-read when another thread leaves the shell. Every shell event on an archived thread
-      // re-sends its removal, and the thread details panel keeps this whole archive mounted, so
-      // removal timestamps would refetch it on each one.
+      // The shell reports archiving a thread, and deleting or changing an archived one, as a removal,
+      // and replaces `removedAt` on each one.
       refreshTrigger: ({ environmentId }) => {
         if (shellState === undefined) return undefined;
         const state = shellState(environmentId);
-        return Atom.make((get) => get(state).removedAt.size);
+        return Atom.make((get) => get(state).removedAt);
       },
     }),
     threadFamily: createEnvironmentRpcQueryAtomFamily(runtime, {

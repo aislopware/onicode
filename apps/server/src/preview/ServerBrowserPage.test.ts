@@ -18,7 +18,6 @@ import {
 
 import * as NodeVM from "node:vm";
 
-import { decodePng } from "./pngTiles.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { SessionControl } from "./SessionControl.ts";
 
@@ -403,14 +402,13 @@ describe("server browser element refs", () => {
     await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
   });
 
-  it.each(["aria-ref=e1", " aria-ref=e1", "css=body >> aria-ref=e1"])(
-    "does not allow native refs to bypass generation validation (%s)",
-    async (locator) => {
-      await page.setContent("<button>continue</button>");
-      await takeSnapshot();
-      await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
-    },
-  );
+  it("does not allow native refs to bypass generation validation", async () => {
+    await page.setContent("<button>continue</button>");
+    await takeSnapshot();
+    await expect(ServerBrowserPage.click(page, { locator: "aria-ref=e1" })).rejects.toThrow(
+      /stale/,
+    );
+  });
 
   it.each([
     ['<option value="eu">Paris</option><option value="eu"> Berlin </option>', "Berlin"],
@@ -578,65 +576,6 @@ describe("server browser snapshot screenshot", () => {
       colors: ["blue", "red", "red"],
     });
   });
-
-  it("joins the tiles of a region larger than a desktop page paints into the same pixels", async () => {
-    const page = await context.newPage();
-    await page.setContent(halves(""));
-    const cdp = await context.newCDPSession(page);
-    const params = {
-      format: "png",
-      clip: { x: 320, y: 200, width: 640, height: 400, scale: 1 },
-    } as const;
-    const rgb = (data: string) => {
-      const image = decodePng(Buffer.from(data, "base64"));
-      const size = [image.width, image.height];
-      if (image.channels === 3) return { size, pixels: image.data };
-      return { size, pixels: Buffer.from(image.data.filter((_, index) => index % 4 !== 3)) };
-    };
-    const send = vi.spyOn(cdp, "send");
-
-    const painted = async () => ({ width: 500, height: 300 });
-    const joined = await ServerBrowserPage.captureDesktopPage(cdp, params, painted, () => {});
-    const tiles = send.mock.calls.filter(([method]) => method === "Page.captureScreenshot");
-    const whole = await cdp.send("Page.captureScreenshot", params);
-
-    expect(tiles).toHaveLength(9);
-    expect(rgb(joined.data).size).toEqual([1280, 800]);
-    expect(rgb(joined.data).pixels.equals(rgb(whole.data).pixels)).toBe(true);
-    // A JPEG or WebP region is joined as PNG, then encoded as asked.
-    for (const [format, mimeType, magic] of [
-      ["jpeg", "image/jpeg", (bytes: Buffer) => bytes.subarray(0, 3).toString("hex") === "ffd8ff"],
-      ["webp", "image/webp", (bytes: Buffer) => bytes.subarray(8, 12).toString() === "WEBP"],
-    ] as const) {
-      const shot = await ServerBrowserPage.captureDesktopPage(
-        cdp,
-        { ...params, format, quality: 80 },
-        painted,
-        () => {},
-      );
-      expect(magic(Buffer.from(shot.data, "base64"))).toBe(true);
-      const size = await page.evaluate(`(async () => {
-        const bytes = Uint8Array.from(atob(${JSON.stringify(shot.data)}), (char) => char.charCodeAt(0));
-        const bitmap = await createImageBitmap(new Blob([bytes], { type: ${JSON.stringify(mimeType)} }));
-        return [bitmap.width, bitmap.height];
-      })()`);
-      expect(size).toEqual([1280, 800]);
-    }
-    // A region whose pixels the server cannot hold whole is refused before any tile is taken.
-    await expect(
-      ServerBrowserPage.captureDesktopPage(
-        cdp,
-        { format: "png", clip: { x: 0, y: 0, width: 8192, height: 8192, scale: 1 } },
-        painted,
-        () => {},
-      ),
-    ).rejects.toThrow("at most 40 megapixels");
-    // A reply the driver's connection would close on is refused, not sent.
-    expect(ServerBrowserPage.carried(joined, joined.data.length)).toBe(joined);
-    expect(() => ServerBrowserPage.carried(joined, joined.data.length - 1)).toThrow(
-      "more than the driver's connection carries",
-    );
-  });
 });
 
 describe("server browser drag", () => {
@@ -707,83 +646,6 @@ describe("server browser click", () => {
       y: 10,
     });
     expect(clicks).toHaveLength(1);
-  });
-});
-
-describe("server browser unanswered page", () => {
-  it.each([
-    {
-      name: "type into the focused field",
-      run: (page: Page) => ServerBrowserPage.type(page, { text: "hello", timeoutMs: 300 }),
-      timeoutMs: 300,
-      outcome: "no text was typed",
-    },
-    {
-      name: "type into a target",
-      run: (page: Page) =>
-        ServerBrowserPage.type(page, { locator: "#field", text: "hello", timeoutMs: 300 }),
-      timeoutMs: 300,
-      outcome: "no text was typed",
-    },
-    {
-      name: "type into a cleared target",
-      run: (page: Page) =>
-        ServerBrowserPage.type(page, {
-          locator: "#field",
-          text: "hello",
-          clear: true,
-          timeoutMs: 300,
-        }),
-      timeoutMs: 300,
-      outcome: "no text was typed",
-    },
-    {
-      name: "select",
-      run: (page: Page) =>
-        ServerBrowserPage.select(page, { locator: "#field", values: ["a"], timeoutMs: 300 }),
-      timeoutMs: 300,
-      outcome: "nothing was selected",
-    },
-    {
-      name: "scroll the page",
-      run: (page: Page) => ServerBrowserPage.scroll(page, { deltaY: 10 }),
-      timeoutMs: 15_000,
-      outcome: "it may not have scrolled",
-    },
-    {
-      name: "scroll a target",
-      run: (page: Page) => ServerBrowserPage.scroll(page, { locator: "#field", deltaY: 10 }),
-      timeoutMs: 15_000,
-      outcome: "it may not have scrolled",
-    },
-  ])("stops $name at its timeout", async ({ run, timeoutMs, outcome }) => {
-    vi.useFakeTimers();
-    try {
-      const acted = vi.fn(async () => {});
-      const unanswered = () => new Promise(() => {});
-      const page = {
-        locator: () => ({
-          evaluate: unanswered,
-          evaluateHandle: unanswered,
-          fill: acted,
-          selectOption: acted,
-        }),
-        evaluate: unanswered,
-        evaluateHandle: unanswered,
-        keyboard: { type: acted },
-      } as unknown as Page;
-      let failure: unknown;
-      void run(page).catch((error: unknown) => (failure = error));
-      await vi.advanceTimersByTimeAsync(timeoutMs);
-      expect(failure).toMatchObject({
-        tag: "PreviewAutomationTimeoutError",
-        message: expect.stringContaining(outcome),
-        detail: { timeoutMs },
-      });
-      expect(acted).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

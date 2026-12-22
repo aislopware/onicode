@@ -26,7 +26,6 @@ import {
   resolveTerminalFontPreference,
   resolveTerminalFontSizePreference,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
-  BUNDLED_TERMINAL_FONT_FAMILY,
 } from "../../appearanceFonts";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./SettingsFontPreviews";
@@ -44,7 +43,6 @@ import {
   revealSettingsSearchTarget,
   useSearchableSetting,
 } from "./settingsSearch";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 let fontDefaultFamilies: { readonly sans: string | null; readonly code: string | null } | undefined;
 
@@ -189,12 +187,13 @@ function TerminalFontRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const defaults = useFontDefaultFamilies();
   return (
     <FontFamilySettingsRow
       {...searchableSetting("terminal-font")}
       resetLabel={gt`Reset terminal font to default`}
       description={gt`Terminal output, independent from code blocks and diffs.`}
-      defaultFamily={BUNDLED_TERMINAL_FONT_FAMILY}
+      defaultFamily={defaults.code}
       defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal}
       value={settings.fontFamilyTerminal}
       onValueChange={(fontFamilyTerminal) => updateSettings({ fontFamilyTerminal })}
@@ -518,7 +517,7 @@ function FontFamilySettingsRow({
           };
         }}
         onKeyDown={(event) => {
-          if (isImeKeyDown(event.nativeEvent)) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") flushDraft();
           if (
             event.key === "Escape" &&

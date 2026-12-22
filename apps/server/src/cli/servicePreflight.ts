@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import { Command, Flag } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { runServicePreflight } from "../service/servicePreflight.ts";
+import { runServicePreflight } from "../cloud/servicePreflight.ts";
 
 export const servicePreflightCommand = Command.make("__service-preflight", {
   databasePath: Flag.String("database-path"),

@@ -22,7 +22,7 @@ import { useMessages, useGT } from "gt-react-native";
 
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
-import { useServerConfig } from "../../state/entities";
+import { useServerConfigs } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   appendComposerDraftAttachments,
@@ -50,10 +50,7 @@ export function QuestionAttachments(props: {
   const navigation = useNavigation();
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
-  const capabilities = useServerConfig(
-    selectedThread?.environmentId,
-    (config) => config?.environment.capabilities,
-  );
+  const configs = useServerConfigs();
   const drafts = useAtomValue(composerDraftsAtom);
   const focusedRef = useRef(false);
   const onInputFocusChange = props.onInputFocusChange;
@@ -105,44 +102,39 @@ export function QuestionAttachments(props: {
       maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
     });
   };
-  const paste = useNativePaste((images) => {
+  const paste = useNativePaste((uris) => {
     const scope = pickerScope.current;
-    if (!selectedThread || props.disabled || capabilities === undefined) return;
+    if (!selectedThread || props.disabled || !configs.get(selectedThread.environmentId)) return;
     const key = questionAttachmentDraftKey(
       selectedThread.environmentId,
       selectedThread.id,
       props.requestId,
       props.question.id,
     );
-    const preparation = startQuestionImagePreparation(key, images);
-    return (uris) => {
-      if (uris.length === 0) {
-        preparation.finish();
-        return;
-      }
-      void loadResizeImageAttachments()
-        .then((resizeImages) => convertPastedImagesToAttachments({ uris, resizeImages }))
-        .then((result) =>
-          preparation.complete(result, {
-            isActive: () => scope.active,
-            append: (attachments) => append(key, attachments),
-          }),
-        )
-        .then(({ error, rejected }) => {
-          const problems = [
-            ...(error ? [error] : []),
-            ...(rejected > 0 ? [gt`Too many attachments.`] : []),
-          ];
-          if (problems.length) Dialog.alert(gt`Could not paste image`, problems.join("\n\n"));
-        })
-        .catch((error) =>
-          Dialog.alert(gt`Could not paste image`, errorDisplayMessage(error, m) ?? gt`Try again.`),
-        )
-        .finally(preparation.finish);
-    };
+    const preparation = startQuestionImagePreparation(key);
+    void loadResizeImageAttachments()
+      .then((resizeImages) => convertPastedImagesToAttachments({ uris, resizeImages }))
+      .then((result) =>
+        preparation.complete(result, {
+          isActive: () => scope.active,
+          append: (attachments) => append(key, attachments),
+        }),
+      )
+      .then(({ error, rejected }) => {
+        const problems = [
+          ...(error ? [error] : []),
+          ...(rejected > 0 ? [gt`Too many attachments.`] : []),
+        ];
+        if (problems.length) Dialog.alert(gt`Could not paste image`, problems.join("\n\n"));
+      })
+      .catch((error) =>
+        Dialog.alert(gt`Could not paste image`, errorDisplayMessage(error, m) ?? gt`Try again.`),
+      )
+      .finally(preparation.finish);
   });
   if (!selectedThread || props.question.allowCustomAnswer === false) return null;
   const { environmentId, id: threadId } = selectedThread;
+  const capabilities = configs.get(environmentId)?.environment.capabilities;
   const canAttach = capabilities !== undefined;
   const key = questionAttachmentDraftKey(
     environmentId,
@@ -158,7 +150,7 @@ export function QuestionAttachments(props: {
         key,
         kind,
         maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
-        loadResizeImages: loadResizeImageAttachments,
+        resizeImages: await loadResizeImageAttachments(),
         isActive: () => scope.active,
         append: (attachments) => append(key, attachments),
       });
@@ -204,7 +196,7 @@ export function QuestionAttachments(props: {
       />
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
       <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
-      <TextInputWrapper {...paste}>
+      <TextInputWrapper onPaste={paste}>
         <TextInput
           ref={inputRef}
           defaultValue={initialText}

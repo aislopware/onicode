@@ -11,15 +11,17 @@ import {
   resolvePullRequestAnchorRange,
   resolvePullRequestReviewAnchor,
 } from "@onicode/shared/pullRequestAnchor";
-import { parseUrl } from "@onicode/shared/url";
-import { T, useGT, useMessages, Var, plural, select, part, useLocale } from "gt-react-native";
+import { T, useGT, useMessages, useLocale, Var, plural, part, select } from "gt-react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { Chip } from "../../components/ui/Chip";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
-import { guideFocusedRows, type GuideDiffFocus } from "./guide/guideDiffFocus";
+import { guideFocusedRows, type GuideDiffFocus } from "@onicode/client-runtime/review-guide-tour";
 import { PullRequestGuideContent } from "./guide/PullRequestGuideScreen";
 import { useReviewGuidesEnabled } from "./guide/useReviewGuide";
-import { filterPullRequestActivity, type ActivityFilter } from "./pullRequestActivityFilter";
+import {
+  filterPullRequestActivity,
+  type ActivityFilter,
+} from "@onicode/client-runtime/pull-request-activity-filter";
 import { PullRequestActivityFilters } from "./PullRequestActivityFilters";
 import { usePullRequestActivityFilter } from "./usePullRequestActivityFilter";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -51,6 +53,7 @@ import {
   pullRequestDiffInitialPosition,
 } from "./pullRequestDiffDebug";
 import { usePullRequestDiffHighlightFiles } from "./usePullRequestDiffHighlightFiles";
+import { isTestChangedFile } from "@onicode/shared/changedFileKind";
 import {
   useFocusEffect,
   useNavigation,
@@ -60,7 +63,10 @@ import {
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
-import { pullRequestReviewKey, reviewDraftReplacement } from "./pullRequestReviewDrafts";
+import {
+  pullRequestReviewKey,
+  reviewDraftReplacement,
+} from "@onicode/client-runtime/pull-request-review-drafts";
 import { pullRequestReferenceHostTarget } from "@onicode/client-runtime/change-request-links";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import {
@@ -149,12 +155,6 @@ import { PullRequestStackCard } from "./PullRequestStackCard";
 import { usePullRequestStack, type PullRequestStackState } from "./usePullRequestStack";
 import { usePullRequestEnvironmentFallback } from "./usePullRequestEnvironmentFallback";
 import { subscribePullRequestFileJump } from "./pullRequestFileJump";
-import {
-  fileJumpHoldsThroughFilters,
-  fileKeptThroughFilter,
-  hidesTestFile,
-  type PullRequestFileFilterChoice,
-} from "./pullRequestFileFilters";
 import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
@@ -258,7 +258,13 @@ function PullRequestIdentity(props: {
         <PullRequestDiffStats additions={pr.additions ?? 0} deletions={pr.deletions ?? 0} compact />
         {"changedFiles" in pr && pr.changedFiles !== undefined ? (
           <Text className="text-2xs text-foreground-muted">
-            {gt`${plural({ count: pr.changedFiles }, { one: part`${{ count: pr.changedFiles }} file`, other: part`${{ count: pr.changedFiles }} files` })}`}
+            {gt`${plural(
+              { count: pr.changedFiles },
+              {
+                one: part`${{ count: pr.changedFiles }} file`,
+                other: part`${{ count: pr.changedFiles }} files`,
+              },
+            )}`}
           </Text>
         ) : (
           <View className="h-3 w-12 rounded bg-subtle-strong" />
@@ -407,7 +413,8 @@ function PullRequestOverview(props: {
             projectId: ProjectId.make(props.params.projectId),
             repository: props.params.repository,
             number: props.params.number,
-            host: props.params.host ?? parseUrl(pr.url)?.hostname,
+            host:
+              props.params.host ?? (URL.canParse(pr.url) ? new URL(pr.url).hostname : undefined),
           },
         }}
       />
@@ -434,8 +441,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   // Only iOS lists run under the bottom safe area; Android's floating toolbar pads its own.
   const contentBottomInset = Platform.OS === "ios" ? insets.bottom : 0;
   // A link's query lands on this route; only the pull request's own fields go further.
-  const routeParams = useMemo(() => pullRequestParams(route.params), [route.params]);
-  const params = usePullRequestEnvironmentFallback(routeParams);
+  const params = useMemo(() => pullRequestParams(route.params), [route.params]);
+  usePullRequestEnvironmentFallback(params);
   const connected = usePullRequestConnected(params.environmentId);
   const [chosenSection, setSection] = useState<"overview" | "activity" | "guide">(() => {
     const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
@@ -649,7 +656,14 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   };
   const verticalControls = usePullRequestVerticalControls();
   const pullRequestMenu: AppBarMenu = {
-    title: gt`${select({ term: changeRequestTermKind(terminology) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions`,
+    title: gt`${select(
+      { term: changeRequestTermKind(terminology) },
+      {
+        mr: "Merge request",
+        cr: "Change request",
+        other: "Pull request",
+      },
+    )} actions`,
     icon: "ellipsis",
     items: [
       ...(permissions.verdicts.length
@@ -1080,17 +1094,16 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       : undefined;
   const viewed = usePullRequestFilesViewed(route.params, commit ? null : detail.data);
   const reviewDraft = usePullRequestReviewDraft(route.params);
-  // Null until the reader jumps or changes a filter; the entry file or link holds the view until
-  // then. A pick of null means the filter left no file to hold.
-  const [pick, setPick] = useState<{ readonly path: string | null } | null>(null);
-  const pickedPath = pick?.path ?? null;
-  const includePath = linkPath ?? (route.params.path || undefined);
+  const [pickedPath, setJumpPath] = useState<string | null>(null);
   const filter = usePullRequestFileFilter(
     result.parsed,
     viewed,
-    includePath,
-    reviewDraft.draft.comments.map((comment) => comment.path),
-    pick === null ? route.params.path : pickedPath,
+    linkPath ?? (route.params.path || undefined),
+    [
+      route.params.path,
+      ...reviewDraft.draft.comments.map((comment) => comment.path),
+      ...(pickedPath ? [pickedPath] : []),
+    ],
   );
   const { refresh: refreshDetail } = detail;
   useFocusEffect(refreshDetail);
@@ -1183,7 +1196,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       : !jumpPath || requestedFile
         ? data.files[0]
         : undefined);
-  const linkRange = pick === null && linkAnchor?.kind === "diff" ? linkAnchor.range : null;
+  const linkRange = pickedPath === null && linkAnchor?.kind === "diff" ? linkAnchor.range : null;
   const range =
     linkRange &&
     resolvePullRequestAnchorRange(linkRange, (line) =>
@@ -1217,10 +1230,10 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const requestedFileId =
     (jumpPath ? data.files.find((file) => file.path === jumpPath)?.id : null) ?? null;
   // A linked file must stay open if its Viewed response arrives after the first native draw.
-  // A target hidden by the test-file filter keeps its reveal, so showing it again keeps its fold.
-  if (requestedFileId && requestedFileId !== revealedFileId) {
+  if (requestedFileId !== revealedFileId) {
     setRevealedFileId(requestedFileId);
-    setFoldChoices((current) => withFileDiffFold(current, requestedFileId, false));
+    if (requestedFileId)
+      setFoldChoices((current) => withFileDiffFold(current, requestedFileId, false));
   }
   const viewedIdSet = new Set(viewedIds);
   const collapsedIds = data.files
@@ -1229,28 +1242,20 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const [visibleFileId, setVisibleFileId] = useState<string | null>(null);
   const nativeView = useRef<NativeReviewDiffViewHandle>(null);
   // The filters the current jump was made under. Hiding or showing files replaces the rows,
-  // so a jump made before a filter changed the files shown has to run again. Native applies
-  // the entry destination before its first viewport, so the first one counts as made.
-  const filterChoice: PullRequestFileFilterChoice = {
+  // so a jump made under other filters has to run again. Native applies the entry
+  // destination before its first viewport, so the first one counts as made.
+  const filterChoice = {
     hideTestFiles: filter.hideTestFiles,
     hideViewedFiles: filter.hideViewedFiles,
   };
-  const jumpedUnder = useRef<PullRequestFileFilterChoice | null>(targetFile ? filterChoice : null);
-  const jumpStarted = () => {
-    const made = jumpedUnder.current;
-    if (
-      !made ||
-      !fileJumpHoldsThroughFilters(made, filterChoice, {
-        loaded: result.parsed.kind === "files" ? result.parsed.files : [],
-        includePath,
-        hiddenViewedPaths: filter.hiddenViewedPaths,
-      })
-    )
-      return false;
-    // The jump stands under the current filters, so a later page or viewed read can't undo it.
-    jumpedUnder.current = filterChoice;
-    return true;
-  };
+  const jumpedUnder = useRef<typeof filterChoice | null>(targetFile ? filterChoice : null);
+  const hasTestFiles =
+    result.parsed.kind === "files" &&
+    result.parsed.files.some((file) => isTestChangedFile(file.path));
+  const jumpStarted = () =>
+    jumpedUnder.current !== null &&
+    (!hasTestFiles || jumpedUnder.current.hideTestFiles === filter.hideTestFiles) &&
+    (!filter.viewedCount || jumpedUnder.current.hideViewedFiles === filter.hideViewedFiles);
   const scrollToFile = (fileId: string) => {
     if (!nativeView.current) return;
     jumpedUnder.current = filterChoice;
@@ -1260,7 +1265,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   };
   const routeKey = useRoute().key;
   const jumpToFile = useEffectEvent((path: string) => {
-    setPick({ path });
+    setJumpPath(path);
     setSelectedRowId(null);
     jumpedUnder.current = null;
     const file = data.files.find((entry) => entry.path === path);
@@ -1316,28 +1321,16 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     );
   };
   const visibleFile = data.files.find((file) => file.id === visibleFileId) ?? targetFile;
-  // Holds the view on the visible file, or the nearest one the new filter still shows.
-  const keepFileThroughFilter = (hides: (path: string) => boolean) => {
-    // Nothing drawn yet: the entry file or link target still holds the view.
-    if (!visibleFile) return;
-    const keptPath = fileKeptThroughFilter(
-      data.files.map((file) => file.path),
-      visibleFile.path,
-      hides,
-    );
-    setPick({ path: keptPath });
-    // Keeping the view in place is not a jump, so it leaves the kept file's fold alone.
-    if (result.parsed.kind === "files")
-      setRevealedFileId(result.parsed.files.find((file) => file.path === keptPath)?.id ?? null);
+  const keepVisibleFile = () => {
+    setJumpPath(visibleFile?.path ?? route.params.path);
     setSelectedRowId(null);
   };
   const toggleTestFiles = () => {
-    keepFileThroughFilter((path) => !filter.hideTestFiles && hidesTestFile(path, includePath));
+    keepVisibleFile();
     filter.toggle();
   };
   const toggleViewedFiles = () => {
-    const hidable = new Set(filter.hidableViewedPaths);
-    keepFileThroughFilter((path) => !filter.hideViewedFiles && hidable.has(path));
+    keepVisibleFile();
     filter.toggleViewedFiles();
   };
   const title = commit ? gt`Commit changes` : gt`Changes`;
@@ -1434,13 +1427,31 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     <View className="flex-1 android:bg-header ios:bg-screen">
       <AppBar
         title={title}
-        subtitle={`${commit ? commit.slice(0, 7) : `#${route.params.number}`} · ${gt`${plural({ count: Math.max(reportedFileCount ?? 0, data.files.length) }, { one: part`${{ count: Math.max(reportedFileCount ?? 0, data.files.length) }} file`, other: part`${{ count: Math.max(reportedFileCount ?? 0, data.files.length) }} files` })}`}${
+        subtitle={`${commit ? commit.slice(0, 7) : `#${route.params.number}`} · ${gt`${plural(
+          { count: Math.max(reportedFileCount ?? 0, data.files.length) },
+          {
+            one: part`${{ count: Math.max(reportedFileCount ?? 0, data.files.length) }} file`,
+            other: part`${{ count: Math.max(reportedFileCount ?? 0, data.files.length) }} files`,
+          },
+        )}`}${
           filter.hideTestFiles && filter.hiddenCount
-            ? ` · ${gt`${plural({ count: filter.hiddenCount }, { one: part`${{ count: filter.hiddenCount }} test hidden`, other: part`${{ count: filter.hiddenCount }} tests hidden` })}`}`
+            ? ` · ${gt`${plural(
+                { count: filter.hiddenCount },
+                {
+                  one: part`${{ count: filter.hiddenCount }} test hidden`,
+                  other: part`${{ count: filter.hiddenCount }} tests hidden`,
+                },
+              )}`}`
             : ""
         }${
           filter.hiddenViewedCount
-            ? ` · ${gt`${plural({ count: filter.hiddenViewedCount }, { one: part`${{ count: filter.hiddenViewedCount }} viewed hidden`, other: part`${{ count: filter.hiddenViewedCount }} viewed hidden` })}`}`
+            ? ` · ${gt`${plural(
+                { count: filter.hiddenViewedCount },
+                {
+                  one: part`${{ count: filter.hiddenViewedCount }} viewed hidden`,
+                  other: part`${{ count: filter.hiddenViewedCount }} viewed hidden`,
+                },
+              )}`}`
             : ""
         }`}
         onBack={() => navigation.goBack()}
@@ -1471,7 +1482,6 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
               jumpedUnder.current = null;
               setSelectedRowId(null);
               setFoldChoices(new Map());
-              setRevealedFileId(null);
             }}
           />
         </View>
@@ -1595,7 +1605,14 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
           ) : !result.isPending && !result.error && !seekingFile ? (
             <EmptyState
               title={gt`Diff unavailable`}
-              detail={gt`Open this ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} on its provider to view the changes.`}
+              detail={gt`Open this ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} on its provider to view the changes.`}
               variant="plain"
             />
           ) : null}

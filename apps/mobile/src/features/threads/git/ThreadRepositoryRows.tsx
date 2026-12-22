@@ -26,7 +26,6 @@ import {
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { memo, useState } from "react";
 
-import { useFormattingLocale } from "../../../i18n/formattingLocale";
 import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListRow } from "../../../components/ui/ListRow";
@@ -47,14 +46,19 @@ function repositoryRowDescription(
   summary: RepositorySectionSummary | null,
   error: string | null,
   resolve: MessageResolver,
-  locale: string,
 ): string {
   if (summary === null) return error ?? resolve(msg("Checking status"));
   if (!summary.isRepository) return resolve(msg("Not a Git repository"));
   const branch = summary.branch ?? resolve(msg("Detached HEAD"));
   if (summary.changedFiles === 0) return resolve(msg`${{ branch }} · Clean`);
   return resolve(
-    msg`${{ branch }} · ${plural({ count: summary.changedFiles }, { one: part`${{ count: summary.changedFiles }} file`, other: part`${{ count: summary.changedFiles }} files` })} · +${{ insertions: formatDiffCount(summary.insertions, locale) }} −${{ deletions: formatDiffCount(summary.deletions, locale) }}`,
+    msg`${{ branch }} · ${plural(
+      { count: summary.changedFiles },
+      {
+        one: part`${{ count: summary.changedFiles }} file`,
+        other: part`${{ count: summary.changedFiles }} files`,
+      },
+    )} · +${{ insertions: formatDiffCount(summary.insertions) }} −${{ deletions: formatDiffCount(summary.deletions) }}`,
   );
 }
 
@@ -73,12 +77,11 @@ const RepositoryRow = memo(function RepositoryRow(props: {
   );
   const summary = repositorySectionSummary(status.data);
   const resolve = useMessages();
-  const locale = useFormattingLocale();
   return (
     <ListRow
       icon="folder"
       label={props.section.name}
-      description={repositoryRowDescription(summary, status.error, resolve, locale)}
+      description={repositoryRowDescription(summary, status.error, resolve)}
       detail={
         summary?.isRepository && summary.pullRequest ? `#${summary.pullRequest.number}` : undefined
       }

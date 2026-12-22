@@ -1,20 +1,16 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ChangeRequestTerminology } from "@onicode/client-runtime/source-control-clients";
 import type { PullRequestActor } from "@onicode/contracts";
-import hugeiconsAlert02 from "@hugeicons/core-free-icons/Alert02Icon";
+import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import { Image } from "expo-image";
 import { useGT, select } from "gt-react-native";
 import { View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { createIcon } from "../../components/ui/createIcon";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { EmptyState } from "../../components/ui/EmptyState";
-
-const IconAlertTriangle = createIcon(hugeiconsAlert02);
 
 export function PullRequestReadStatus(props: {
   readonly pending: boolean;
@@ -60,22 +56,18 @@ export function PullRequestConflictBadge(props: { readonly surfaceClassName: str
 export function PullRequestAvatar(props: {
   readonly actor: PullRequestActor | null;
   readonly size?: number;
-  /** Beside the login in an accessible header, where reading it would repeat the name. */
-  readonly decorative?: boolean;
 }) {
   const size = props.size ?? 24;
   return props.actor?.avatarUrl ? (
     <Image
       source={{ uri: props.actor.avatarUrl }}
       recyclingKey={props.actor.avatarUrl}
-      accessibilityLabel={props.decorative ? undefined : props.actor.login}
+      accessibilityLabel={props.actor.login}
       style={{ width: size, height: size, borderRadius: size / 2 }}
       cachePolicy="memory-disk"
     />
   ) : (
     <View
-      accessibilityElementsHidden={props.decorative}
-      importantForAccessibility={props.decorative ? "no-hide-descendants" : "auto"}
       className="items-center justify-center rounded-full bg-grouped-card"
       style={{ width: size, height: size }}
     >
@@ -92,19 +84,16 @@ export function PullRequestDiffStats(props: {
   readonly compact?: boolean;
 }) {
   const textSize = props.compact ? "text-2xs" : "text-xs";
-  const locale = useFormattingLocale();
   return (
     <View className="shrink-0 flex-row items-center gap-2">
       {!props.compact || props.additions > 0 ? (
-        <Text
-          className={cn(textSize, "font-oni-medium tabular-nums text-adaptive-emerald-600-400")}
-        >
-          +{props.additions.toLocaleString(locale)}
+        <Text className={cn(textSize, "font-oni-medium tabular-nums text-adaptive-emerald-600-400")}>
+          +{props.additions.toLocaleString()}
         </Text>
       ) : null}
       {!props.compact || props.deletions > 0 ? (
         <Text className={cn(textSize, "font-oni-medium tabular-nums text-danger-foreground")}>
-          −{props.deletions.toLocaleString(locale)}
+          −{props.deletions.toLocaleString()}
         </Text>
       ) : null}
     </View>

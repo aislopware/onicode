@@ -45,15 +45,6 @@ describe("billable native turn usage", () => {
       outputTokens: 8,
       reasoningTokens: 0,
     });
-    // Signed wire counts never bill below zero.
-    const negative = makeCodexTurnTokenUsageState();
-    negative.activeTurnId = "turn";
-    accumulateCodexTurnTokenUsage(negative, "turn", update(breakdown(-5, -1, 3)));
-    expect(completeCodexTurnTokenUsage(negative, "turn", true)).toMatchObject({
-      inputTokens: 0,
-      cachedInputTokens: 0,
-      outputTokens: 3,
-    });
   });
 
   it("does not count a response twice after a late Codex snapshot from the previous turn", () => {
@@ -96,7 +87,7 @@ describe("billable native turn usage", () => {
     });
   });
 
-  it("counts Claude cached input inside total input, bounds thinking output and drops unsafe counts", () => {
+  it("counts Claude cached input inside total input and bounds thinking output", () => {
     expect(
       normalizeClaudeTurnTokenUsage(
         {
@@ -122,42 +113,6 @@ describe("billable native turn usage", () => {
       outputTokens: 20,
       reasoningTokens: 20,
     });
-    // Token schemas take safe integers only: an unsafe proxy count is unknown, sums saturate.
-    expect(
-      normalizeClaudeTurnTokenUsage(
-        {
-          subtype: "success",
-          usage: {
-            input_tokens: Number.MAX_SAFE_INTEGER,
-            cache_read_input_tokens: 2 ** 60,
-            cache_creation_input_tokens: 10,
-            output_tokens: 5,
-          },
-        },
-        false,
-        "completed",
-      ),
-    ).toEqual({
-      usageStatus: "partial",
-      usageScope: "main_agent",
-      hasSubagents: false,
-      cacheCreationTokens: 10,
-      outputTokens: 5,
-    });
-    // An unsafe count in a steered segment drops out of the sum, so the total is partial.
-    expect(
-      normalizeClaudeTurnTokenUsage(
-        { subtype: "success", usage: { input_tokens: 4, output_tokens: 2 } },
-        false,
-        "completed",
-        [{ input_tokens: 5, output_tokens: 2 ** 60 }],
-      ),
-    ).toMatchObject({ usageStatus: "partial", inputTokens: 9, outputTokens: 2 });
-    expect(
-      claudeModelLedger({
-        model: { inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 1, cacheReadInputTokens: 9 },
-      }),
-    ).toEqual(new Map([["model", { input: Number.MAX_SAFE_INTEGER, output: 1 }]]));
   });
 
   it.each(["failed", "interrupted", "completed"] as const)(
@@ -184,7 +139,7 @@ describe("billable native turn usage", () => {
     },
   );
 
-  it.each([undefined, null, {}])(
+  it.each([undefined])(
     "keeps unavailable Claude usage unavailable without measured segments (%s)",
     (usage) => {
       expect(

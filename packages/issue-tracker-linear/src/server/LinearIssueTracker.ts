@@ -163,7 +163,7 @@ function userName(user: LinearApi.LinearUser): string {
 }
 
 /** Linear's connections report no totals, so a listing shows no comment count. */
-function toSummary(issue: LinearApi.LinearIssueSummary, commentCount = 0): TrackerIssueSummary {
+function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssueSummary {
   return {
     key: issue.identifier,
     displayKey: issue.identifier,
@@ -332,60 +332,9 @@ const notFound = (operation: string) =>
 const failed = (operation: string, detail: string) =>
   new IssueTrackerError({ tracker: LinearApi.KIND, operation, reason: "failed", detail });
 
-const otherWorkspace = (operation: string) =>
-  new IssueTrackerError({
-    tracker: LinearApi.KIND,
-    operation,
-    reason: "not-found",
-    detail: "This issue link names another Linear workspace than the connected one.",
-  });
-
-function workspaceOfIssueUrl(url: string): string | undefined {
-  try {
-    return parseLinearIssueUrl(new URL(url))?.workspace;
-  } catch {
-    return undefined;
-  }
-}
-
 export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.LinearApi> =
   Effect.gen(function* () {
     const linear = yield* LinearApi.LinearApi;
-
-    /**
-     * Keys repeat across workspaces, so an issue outside the one its link named is not that issue.
-     * A link saved before the workspace was renamed names an old key, which Linear still redirects.
-     */
-    const requireWorkspace = Effect.fn("LinearIssueTracker.requireWorkspace")(function* (
-      operation: string,
-      issueUrl: string,
-      workspace: string | undefined,
-    ) {
-      if (workspace === undefined) return;
-      const wanted = workspace.toLowerCase();
-      const current = workspaceOfIssueUrl(issueUrl);
-      if (current?.toLowerCase() === wanted) return;
-      const connected = current === undefined ? null : yield* linear.workspace();
-      if (
-        connected?.current.toLowerCase() === current?.toLowerCase() &&
-        connected?.previous.some((key) => key.toLowerCase() === wanted)
-      ) {
-        return;
-      }
-      return yield* otherWorkspace(operation);
-    });
-
-    /** Team keys repeat across workspaces too: another workspace's team is not this one. */
-    const requireConnectedWorkspace = Effect.fn("LinearIssueTracker.requireConnectedWorkspace")(
-      function* (operation: string, workspace: string | undefined) {
-        if (workspace === undefined) return;
-        const wanted = workspace.toLowerCase();
-        const connected = yield* linear.workspace();
-        if ([connected.current, ...connected.previous].some((key) => key.toLowerCase() === wanted))
-          return;
-        return yield* otherWorkspace(operation);
-      },
-    );
 
     const requireIdentifier = (operation: string, key: string) => {
       const identifier = parseIdentifier(key);
@@ -398,17 +347,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
      */
     const requireTeamIssue = Effect.fn("LinearIssueTracker.requireTeamIssue")(function* (
       operation: string,
-      input: {
-        readonly scope: string;
-        readonly key: string;
-        readonly workspace?: string | undefined;
-      },
+      input: { readonly scope: string; readonly key: string },
     ) {
       const identifier = yield* requireIdentifier(operation, input.key);
       // One comment, not none: Linear refuses a page of zero.
       const issue = yield* linear.getIssue(identifier, 1);
       if (issue === null) return yield* notFound(operation);
-      yield* requireWorkspace(operation, issue.url, input.workspace);
       const team = input.scope.trim().toUpperCase();
       if (issue.team.key !== team) {
         return yield* failed(
@@ -546,7 +490,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       getIssue: Effect.fn("LinearIssueTracker.getIssue")(function* (input) {
         const identifier = yield* requireIdentifier("getIssue", input.key);
         // One read of the viewer: the id matches reactions, the handle is what the client sees.
-        // A missing issue, or one in another workspace, interrupts it rather than waiting for it.
+        // A missing issue interrupts it rather than waiting for it.
         const [issue, me] = yield* Effect.all(
           [
             linear.getIssue(identifier, COMMENTS_PAGE).pipe(
@@ -554,7 +498,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
                 (issue) => issue !== null,
                 () => notFound("getIssue"),
               ),
-              Effect.tap((issue) => requireWorkspace("getIssue", issue.url, input.workspace)),
             ),
             linear.viewer().pipe(
               Effect.map((data) => data.viewer),
@@ -580,15 +523,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         };
       }),
 
-      // Only the issue and its comment ids: a hover card shows a count, not the conversation.
-      getIssueSummary: Effect.fn("LinearIssueTracker.getIssueSummary")(function* (input) {
-        const identifier = yield* requireIdentifier("getIssueSummary", input.key);
-        const issue = yield* linear.getIssueSummary(identifier, COMMENTS_PAGE);
-        if (issue === null) return yield* notFound("getIssueSummary");
-        yield* requireWorkspace("getIssueSummary", issue.url, input.workspace);
-        return toSummary(issue, issue.comments.nodes.length);
-      }),
-
       getComments: Effect.fn("LinearIssueTracker.getComments")(function* (input) {
         const identifier = yield* requireIdentifier("getComments", input.key);
         const page = yield* linear.getComments({
@@ -596,7 +530,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           first: COMMENTS_PAGE,
           after: input.cursor,
         });
-        yield* requireWorkspace("getComments", page.url, input.workspace);
         const viewer = page.nodes.some((comment) => comment.reactions.length > 0)
           ? yield* viewerId
           : null;
@@ -626,13 +559,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       }),
 
       update: Effect.fn("LinearIssueTracker.update")(function* (input) {
-        // By id: the key could name another workspace's issue if the credential changed since.
-        const issue = yield* requireTeamIssue("update", input);
+        const { identifier } = yield* requireTeamIssue("update", input);
         const scope =
           input.labels !== undefined || input.assignees !== undefined
             ? yield* requireTeam("update", input.scope)
             : null;
-        yield* linear.updateIssue(issue.id, {
+        yield* linear.updateIssue(identifier, {
           ...(input.title === undefined ? {} : { title: input.title }),
           ...(input.body === undefined ? {} : { description: input.body }),
           ...(scope === null || input.labels === undefined
@@ -645,12 +577,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       }),
 
       setState: Effect.fn("LinearIssueTracker.setState")(function* (input) {
-        const issue = yield* requireTeamIssue("setState", input);
+        const { identifier } = yield* requireTeamIssue("setState", input);
         const scope = yield* requireTeam("setState", input.scope);
         const wanted = scope.team.states.nodes.find((state) => state.name === input.state);
         if (wanted === undefined)
           return yield* failed("setState", `This team's workflow has no "${input.state}" state.`);
-        yield* linear.updateIssue(issue.id, { stateId: wanted.id });
+        yield* linear.updateIssue(identifier, { stateId: wanted.id });
       }),
 
       setReaction: Effect.fn("LinearIssueTracker.setReaction")(function* (input) {
@@ -680,8 +612,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       }),
 
       listTemplates: (input) =>
-        requireConnectedWorkspace("listTemplates", input.workspace).pipe(
-          Effect.andThen(requireTeam("listTemplates", input.scope)),
+        requireTeam("listTemplates", input.scope).pipe(
           Effect.map((scope) => {
             const labelNames = new Map(
               [...scope.team.labels.nodes, ...scope.workspaceLabels].map((label) => [
@@ -702,8 +633,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         ),
 
       listCandidates: (input) =>
-        requireConnectedWorkspace("listCandidates", input.workspace).pipe(
-          Effect.andThen(requireTeam("listCandidates", input.scope)),
+        requireTeam("listCandidates", input.scope).pipe(
           Effect.map((scope) => ({
             labels: [...scope.team.labels.nodes, ...scope.workspaceLabels].map((label) => ({
               name: label.name,

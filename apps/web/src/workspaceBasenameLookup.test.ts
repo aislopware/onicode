@@ -23,8 +23,6 @@ describe("pickWorkspaceBasenameMatch", () => {
       "apps/web/src/components/ChatView.tsx",
     );
   });
-
-  // regression: #6297 a bare filename resolves to a file, never a same-named directory
 });
 
 describe("chat file links an agent shortened", () => {
@@ -67,39 +65,6 @@ describe("chat file links into another project", () => {
       ]),
     ).toBe("/home/user/app-b/src/api/rules/categories.ts");
   });
-
-  it.each([
-    { cited: "handoff.txt", other: "archive/handoff.txt", roots: 3 },
-    { cited: "HANDOFF.txt", other: "archive/Handoff.txt", roots: 3 },
-    // The outer project alone is ambiguous by case; only one nested project lists the file.
-    { cited: "HANDOFF.txt", other: "archive/Handoff.txt", roots: 2 },
-  ])(
-    "opens nothing when $roots overlapping projects also list $other",
-    ({ cited, other, roots }) => {
-      expect(
-        pickProjectLinkMatch(
-          "handoff.txt",
-          [
-            {
-              root: "/home/user/reports",
-              entries: [
-                { path: `team/docs/${cited}`, kind: "file" as const },
-                { path: other, kind: "file" as const },
-              ],
-            },
-            {
-              root: "/home/user/reports/team",
-              entries: [{ path: `docs/${cited}`, kind: "file" as const }],
-            },
-            {
-              root: "/home/user/reports/team/docs",
-              entries: [{ path: cited, kind: "file" as const }],
-            },
-          ].slice(0, roots),
-        ),
-      ).toBeNull();
-    },
-  );
 });
 
 // regression: #35337 a path the agent cited inside a checkout no project is rooted at
@@ -121,23 +86,20 @@ describe("agentWorkingDirectories", () => {
         "cd /work/repo-c && cd /work/repo-b && git diff",
         "git status",
         `/bin/zsh -lc "cd '/work/my repo'; ls"`,
-        'bash -ce "cd /work/repo-f && ls"',
+        'bash -ce "cd /work/repo-d && ls"',
         'sh -cl -- "cd /work/repo-e && ls"',
         'bash -- -ce "cd /work/ignored-after-dd"',
         'bash -co "cd /work/ignored-co"',
         "cd -P /work/repo-a # not this; cd /work/commented",
         'cat <<< "text"; cd /work/repo-c\npwd',
-        "cd /work/repo-d && cd packages/api/ && cd ../x",
         "cd ~/repo-f:1-2 && cd '~/quoted' && cd ~other/repo",
       ),
     ).toEqual([
       "/home/user/repo-f:1-2",
-      "/work/repo-d/packages/api",
-      "/work/repo-d",
       "/work/repo-c",
       "/work/repo-a",
       "/work/repo-e",
-      "/work/repo-f",
+      "/work/repo-d",
       "/work/my repo",
       "/work/repo-b",
     ]);

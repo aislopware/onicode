@@ -10,7 +10,6 @@ export interface DeferredStorage<TValue> {
   getItem: (name: string) => string | null | Promise<string | null>;
   setItem: (name: string, value: TValue) => void;
   removeItem: (name: string) => void;
-  cancel: () => void;
   /** Returns false when `serialize` deferred the pending write. */
   flush: () => boolean;
 }
@@ -96,13 +95,6 @@ export function createDeferredStorage<TValue>(
   };
   const debouncedSetItem = new Debouncer(writePending, { wait: debounceMs });
 
-  const cancel = () => {
-    debouncedSetItem.cancel();
-    // cancel() leaves the captured value in Pacer's lastArgs.
-    debouncedSetItem.reset();
-    pending = undefined;
-  };
-
   return {
     getItem: (name) => resolvedStorage.getItem(name),
     setItem: (name, value) => {
@@ -110,10 +102,10 @@ export function createDeferredStorage<TValue>(
       debouncedSetItem.maybeExecute();
     },
     removeItem: (name) => {
-      cancel();
+      debouncedSetItem.cancel();
+      pending = undefined;
       resolvedStorage.removeItem(name);
     },
-    cancel,
     flush: () => {
       debouncedSetItem.cancel();
       return writePending();

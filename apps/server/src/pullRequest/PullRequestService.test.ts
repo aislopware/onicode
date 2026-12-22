@@ -8,7 +8,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -18,7 +17,6 @@ import type {
   OrchestrationProjectShell,
   PullRequestReviewCapabilities,
   PullRequestReviewerCapabilities,
-  PullRequestUnavailableError,
 } from "@onicode/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import { ProjectId, PullRequestOperationError } from "@onicode/contracts";
@@ -27,10 +25,7 @@ import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import { driver as bitbucketDriver } from "@onicode/source-control-bitbucket/server/driver";
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
-import * as ProcessRunner from "../processRunner.ts";
-import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import {
-  fakeDiscovery,
   fakePullRequestProvider,
   fakeSourceControlProvider,
 } from "@onicode/source-control-testing/fakeSourceControlDriver";
@@ -325,11 +320,6 @@ it.effect(
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
-      // Tracked repositories stand in only for listing; callers get each stored project once.
-      assert.deepStrictEqual(
-        (yield* service.addressedProjects).map(({ id, workspaceRoot }) => `${id} ${workspaceRoot}`),
-        ["p1 /ws", "p2 /api"],
-      );
     }),
 );
 
@@ -388,12 +378,11 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
     assert.isTrue(yield* service.servesProject("p1" as ProjectId));
     assert.isFalse(yield* service.servesProject("p2" as ProjectId));
     // ...and those tools build PR URLs through the same refined forge.
-    const addressed = yield* service.addressedProject("p1" as ProjectId);
-    const target = yield* resolveTarget({ repository: "team/project", number: 42 }, addressed);
+    const target = yield* resolveTarget(
+      { repository: "team/project", number: 42 },
+      yield* service.addressedProject("p1" as ProjectId),
+    );
     assert.strictEqual(target.url, "https://code.example.test/team/project/pull/42");
-    // Passing only `number` defaults to the thread's own project repository.
-    const defaultRepoTarget = yield* resolveTarget({ number: 42 }, addressed);
-    assert.strictEqual(defaultRepoTarget.url, "https://code.example.test/team/project/pull/42");
   }),
 );
 
@@ -406,12 +395,7 @@ it.effect("reads nothing from a host with no implementation, but reports it", ()
     const listed: string[] = [];
     const service = yield* makeService({
       projects: [
-        project({
-          id: "p1",
-          title: "onicode",
-          workspaceRoot: "/a",
-          repository: "aislopware/onicode",
-        }),
+        project({ id: "p1", title: "onicode", workspaceRoot: "/a", repository: "aislopware/onicode" }),
         project({ id: "p2", title: "notes", workspaceRoot: "/b" }),
         project({
           id: "p3",
@@ -457,12 +441,7 @@ it.effect("says where each repository carries on, and from nothing it has run ou
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({
-          id: "p1",
-          title: "onicode",
-          workspaceRoot: "/a",
-          repository: "aislopware/onicode",
-        }),
+        project({ id: "p1", title: "onicode", workspaceRoot: "/a", repository: "aislopware/onicode" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
       ],
       providers: [
@@ -548,12 +527,7 @@ it.effect("keeps a row already sent at the boundary instant from arriving twice"
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({
-          id: "p1",
-          title: "onicode",
-          workspaceRoot: "/a",
-          repository: "aislopware/onicode",
-        }),
+        project({ id: "p1", title: "onicode", workspaceRoot: "/a", repository: "aislopware/onicode" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -774,97 +748,12 @@ it.effect("retains an unavailable host's summary when it is the only queried hos
   }),
 );
 
-it.effect("reads a checkout's own change request by the host its repository identity names", () =>
-  Effect.gen(function* () {
-    let reads = 0;
-    const service = yield* makeService({
-      projects: [
-        project({
-          id: "ssh",
-          title: "ssh",
-          workspaceRoot: "/ssh",
-          repository: "team/repo",
-          provider: "forgejo",
-          host: "ssh.forge.example",
-          remoteUrl: "ssh://git@ssh.forge.example:2222/team/repo.git",
-        }),
-      ],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("forgejo"), {
-          getChangeRequest: (input) => {
-            reads++;
-            assert.strictEqual(input.host, "forge.example:3000");
-            return Effect.succeed(hostedChangeRequest("Body"));
-          },
-        }),
-      ],
-      sourceControlRegistrations: [
-        {
-          kind: SourceControlProviderKind.make("forgejo"),
-          provider: fakeSourceControlProvider("forgejo", {
-            resolveRemoteWebHost: ({ cwd, context, resolveContext }) =>
-              context.remoteUrl.startsWith("ssh://")
-                ? resolveContext({
-                    cwd,
-                    context: {
-                      ...context,
-                      provider: {
-                        kind: SourceControlProviderKind.make("unknown"),
-                        name: "",
-                        baseUrl: "",
-                      },
-                    },
-                  }).pipe(
-                    Effect.map((resolved) =>
-                      resolved === null || resolved.provider.kind === "unknown"
-                        ? null
-                        : new URL(resolved.provider.baseUrl).host,
-                    ),
-                  )
-                : Effect.succeed(null),
-          }),
-          discovery: fakeDiscovery("forgejo"),
-        },
-      ],
-      resolveHandle: ({ context }) =>
-        Effect.succeed({
-          context: {
-            ...context!,
-            provider: {
-              kind: SourceControlProviderKind.make("forgejo"),
-              name: "Forgejo",
-              baseUrl: "http://forge.example:3000",
-            },
-          },
-          provider: undefined as never,
-        }),
-    });
-    // An issue names the host of the checkout's identity, not the server it was refined to.
-    for (const host of [undefined, "ssh.forge.example", "forge.example:3000"]) {
-      yield* service.detail({
-        projectId: "ssh" as ProjectId,
-        ...(host === undefined ? {} : { host }),
-        repository: "team/repo",
-        number: 1,
-        allowStale: false,
-      });
-    }
-    // All three name one pull request, so one read serves them.
-    assert.strictEqual(reads, 1);
-  }),
-);
-
 it.effect("reads a repository once when several worktrees share it", () =>
   Effect.gen(function* () {
     let calls = 0;
     const service = yield* makeService({
       projects: [
-        project({
-          id: "p1",
-          title: "onicode",
-          workspaceRoot: "/a",
-          repository: "aislopware/onicode",
-        }),
+        project({ id: "p1", title: "onicode", workspaceRoot: "/a", repository: "aislopware/onicode" }),
         project({
           id: "p2",
           title: "onicode worktree",
@@ -898,18 +787,8 @@ it.effect("keeps healthy repositories when one of them cannot be read", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({
-          id: "p1",
-          title: "onicode",
-          workspaceRoot: "/a",
-          repository: "aislopware/onicode",
-        }),
-        project({
-          id: "p2",
-          title: "broken",
-          workspaceRoot: "/b",
-          repository: "aislopware/broken",
-        }),
+        project({ id: "p1", title: "onicode", workspaceRoot: "/a", repository: "aislopware/onicode" }),
+        project({ id: "p2", title: "broken", workspaceRoot: "/b", repository: "aislopware/broken" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -1089,47 +968,38 @@ it.effect(
     }),
 );
 
-it.effect.each([false, true])(
-  "re-reads checks after a rerun instead of serving the failed ones (rerun fails: %s)",
-  (failAfterRerun) =>
-    Effect.gen(function* () {
-      let rerun = false;
-      const service = yield* makeService({
-        projects: [
-          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
-        ],
-        providers: [
-          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequestChecks: () =>
-              Effect.succeed({
-                state: "open" as const,
-                checks: [
-                  {
-                    name: "Test",
-                    status: rerun ? ("pending" as const) : ("failure" as const),
-                    description: null,
-                    url: null,
-                  },
-                ],
-              }),
-            // A failure can come after one run already restarted.
-            rerunChecks: (input) =>
-              Effect.suspend(() => {
-                rerun = true;
-                return failAfterRerun
-                  ? Effect.fail(requestFailed)
-                  : Effect.succeed(
-                      input.checks.map((check) => ({ ...check, rerun: true, detail: null })),
-                    );
-              }),
-          }),
-        ],
-      });
-      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-      assert.equal((yield* service.checks(reference))?.checks[0]?.status, "failure");
-      yield* service.rerunChecks(reference).pipe(Effect.ignore);
-      assert.equal((yield* service.checks(reference))?.checks[0]?.status, "pending");
-    }),
+it.effect("re-reads checks after a rerun instead of serving the failed ones", () =>
+  Effect.gen(function* () {
+    let rerun = false;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestChecks: () =>
+            Effect.succeed({
+              state: "open" as const,
+              checks: [
+                {
+                  name: "Test",
+                  status: rerun ? ("pending" as const) : ("failure" as const),
+                  description: null,
+                  url: null,
+                },
+              ],
+            }),
+          rerunChecks: (input) =>
+            Effect.sync(() => {
+              rerun = true;
+              return input.checks.map((check) => ({ ...check, rerun: true, detail: null }));
+            }),
+        }),
+      ],
+    });
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    assert.equal((yield* service.checks(reference))?.checks[0]?.status, "failure");
+    yield* service.rerunChecks(reference);
+    assert.equal((yield* service.checks(reference))?.checks[0]?.status, "pending");
+  }),
 );
 
 it.effect("refuses a merge or review whose head moved past expectedHeadSha and pins the host", () =>
@@ -1167,30 +1037,6 @@ it.effect("refuses a merge or review whose head moved past expectedHeadSha and p
     yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: head });
     yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0A1B2C3D4" });
     assert.deepStrictEqual(pinned, [head, head]);
-  }),
-);
-
-it.effect("re-reads the diff after a refused merge that already moved the head", () =>
-  Effect.gen(function* () {
-    let patch = "reviewed patch";
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getDiff: () => Effect.sync(() => ({ patch, truncated: false, nextCursor: null })),
-          // A GitLab rebase merge can rebase the branch and then refuse to merge the new head.
-          runAction: () =>
-            Effect.suspend(() => {
-              patch = "rebased patch";
-              return Effect.fail(requestFailed);
-            }),
-        }),
-      ],
-    });
-    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-    assert.strictEqual((yield* service.diff(reference)).patch, "reviewed patch");
-    yield* service.runAction({ ...reference, action: "merge" }).pipe(Effect.ignore);
-    assert.strictEqual((yield* service.diff(reference)).patch, "rebased patch");
   }),
 );
 
@@ -1453,12 +1299,7 @@ it.effect("refuses a repository that does not belong to the requested project", 
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({
-          id: "p1",
-          title: "onicode",
-          workspaceRoot: "/a",
-          repository: "aislopware/onicode",
-        }),
+        project({ id: "p1", title: "onicode", workspaceRoot: "/a", repository: "aislopware/onicode" }),
       ],
       providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
     });
@@ -1557,35 +1398,6 @@ it.effect("routes a hosted reference to another repository through a project on 
   }),
 );
 
-it.effect("marks a detail read through another repository's checkout as borrowed", () =>
-  Effect.gen(function* () {
-    const service = yield* makeService({
-      projects: [
-        project({ id: "frontend", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
-      ],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed(hostedChangeRequest("See src/index.ts")),
-        }),
-      ],
-    });
-    const own = yield* service.detail({
-      projectId: "frontend" as ProjectId,
-      repository: "acme/web",
-      number: 1,
-    });
-    assert.strictEqual(own.borrowedCheckout, undefined);
-    const other = yield* service.detail({
-      projectId: "frontend" as ProjectId,
-      host: "github.com",
-      repository: "acme/api",
-      number: 1,
-    });
-    assert.strictEqual(other.workspaceRoot, "/web");
-    assert.strictEqual(other.borrowedCheckout, true);
-  }),
-);
-
 it.effect("routes Azure reads and writes through the requested organization's checkout", () =>
   Effect.gen(function* () {
     const seen: string[] = [];
@@ -1627,73 +1439,54 @@ it.effect("routes Azure reads and writes through the requested organization's ch
   }),
 );
 
-// regression: #37633 any checkout on the host routes the read, so name the host, not the repository
-
-// regression: #17167 refresh linked PRs without a checkout
-
-it.effect.each(["list", "listStats"] as const)(
-  "retries a replacement %s read that joins a canceled lookup",
-  (operation) =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const stopping = yield* Deferred.make<void>();
-      const finishShutdown = yield* Deferred.make<void>();
-      let hostCalls = 0;
-      const lookup = Effect.gen(function* () {
-        if (++hostCalls !== 1) return;
-        yield* Deferred.succeed(started, undefined);
-        return yield* Effect.never.pipe(
-          Effect.onInterrupt(() =>
-            Deferred.succeed(stopping, undefined).pipe(
-              Effect.andThen(Deferred.await(finishShutdown)),
-            ),
+it.effect("retries a replacement list read that joins a canceled lookup", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const stopping = yield* Deferred.make<void>();
+    const finishShutdown = yield* Deferred.make<void>();
+    let hostCalls = 0;
+    const lookup = Effect.gen(function* () {
+      if (++hostCalls !== 1) return;
+      yield* Deferred.succeed(started, undefined);
+      return yield* Effect.never.pipe(
+        Effect.onInterrupt(() =>
+          Deferred.succeed(stopping, undefined).pipe(
+            Effect.andThen(Deferred.await(finishShutdown)),
           ),
-        );
-      });
-      const service = yield* makeService({
-        projects: [
-          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
-        ],
-        providers: [
-          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            listChangeRequests: () =>
-              lookup.pipe(
-                Effect.as({
-                  items: [changeRequest(1, "2026-07-02T00:00:00Z")],
-                  truncated: false,
-                  continues: false,
-                }),
-              ),
-            listChangeRequestStats: () =>
-              lookup.pipe(
-                Effect.as([{ repository: "acme/web", number: 1, additions: 3, deletions: 1 }]),
-              ),
-          }),
-        ],
-      });
-      const read =
-        operation === "list"
-          ? service
-              .list({ state: "open" })
-              .pipe(Effect.map((result) => result.entries.map((entry) => entry.number)))
-          : service
-              .listStats({
-                refs: [{ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }],
-              })
-              .pipe(Effect.map((result) => result.stats.map((entry) => entry.number)));
-      const original = yield* Effect.forkScoped(read);
-      yield* Deferred.await(started);
-      const cancellation = yield* Effect.forkScoped(Fiber.interrupt(original));
-      yield* Deferred.await(stopping);
-      const replacement = yield* Effect.forkScoped(read, { startImmediately: true });
-      yield* Deferred.succeed(finishShutdown, undefined);
-      yield* Fiber.join(cancellation);
-      const canceled = yield* Fiber.await(original);
-      assert.isTrue(Exit.isFailure(canceled));
-      if (Exit.isFailure(canceled)) assert.isTrue(Cause.hasInterruptsOnly(canceled.cause));
-      assert.deepStrictEqual(yield* Fiber.join(replacement), [1]);
-      assert.strictEqual(hostCalls, 2);
-    }),
+        ),
+      );
+    });
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            lookup.pipe(
+              Effect.as({
+                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              }),
+            ),
+        }),
+      ],
+    });
+    const read = service
+      .list({ state: "open" })
+      .pipe(Effect.map((result) => result.entries.map((entry) => entry.number)));
+    const original = yield* Effect.forkScoped(read);
+    yield* Deferred.await(started);
+    const cancellation = yield* Effect.forkScoped(Fiber.interrupt(original));
+    yield* Deferred.await(stopping);
+    const replacement = yield* Effect.forkScoped(read, { startImmediately: true });
+    yield* Deferred.succeed(finishShutdown, undefined);
+    yield* Fiber.join(cancellation);
+    const canceled = yield* Fiber.await(original);
+    assert.isTrue(Exit.isFailure(canceled));
+    if (Exit.isFailure(canceled)) assert.isTrue(Cause.hasInterruptsOnly(canceled.cause));
+    assert.deepStrictEqual(yield* Fiber.join(replacement), [1]);
+    assert.strictEqual(hostCalls, 2);
+  }),
 );
 
 it.effect("a listing narrowed to some projects is its own cache entry", () =>
@@ -1826,12 +1619,7 @@ it.effect("reads a host's repositories in one search, and files the rows back un
     const separately: string[] = [];
     const service = yield* makeService({
       projects: [
-        project({
-          id: "p1",
-          title: "onicode",
-          workspaceRoot: "/a",
-          repository: "aislopware/onicode",
-        }),
+        project({ id: "p1", title: "onicode", workspaceRoot: "/a", repository: "aislopware/onicode" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
         project({
           id: "p3",
@@ -1889,12 +1677,7 @@ it.effect("carries every repository of a slice on from the oldest row in it", ()
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({
-          id: "p1",
-          title: "onicode",
-          workspaceRoot: "/a",
-          repository: "aislopware/onicode",
-        }),
+        project({ id: "p1", title: "onicode", workspaceRoot: "/a", repository: "aislopware/onicode" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
         project({ id: "p3", title: "docs", workspaceRoot: "/c", repository: "acme/docs" }),
       ],
@@ -1978,7 +1761,14 @@ it.effect("asks on its own for a repository a search could not vouch for", () =>
           listChangeRequests: ({ repository }) => {
             separately.push(repository);
             return repository === "acme/docs"
-              ? Effect.fail(requestFailed)
+              ? Effect.fail(
+                  new PullRequestProviderError({
+                    provider: SourceControlProviderKind.make("github"),
+                    operation: "listChangeRequests",
+                    reason: "rate-limited",
+                    detail: "HTTP 429",
+                  }),
+                )
               : Effect.succeed({ items: [], truncated: false, continues: true });
           },
           listChangeRequestsAcross: () =>
@@ -1999,6 +1789,7 @@ it.effect("asks on its own for a repository a search could not vouch for", () =>
         projectId: "p2" as ProjectId,
         projectTitle: "docs",
         message: "acme/docs could not be read.",
+        reason: "rate-limited",
       },
     ]);
     assert.deepStrictEqual(
@@ -2156,15 +1947,11 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
           }),
         ],
       });
-      const readOperation = (
-        input: Parameters<typeof service.diff>[0],
-      ): Effect.Effect<void, PullRequestOperationError | PullRequestUnavailableError> =>
-        Effect.asVoid(
-          service[operation](input) as Effect.Effect<
-            unknown,
-            PullRequestOperationError | PullRequestUnavailableError
-          >,
-        );
+      const readOperation = (input: Parameters<typeof service.diff>[0]) =>
+        // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
+        Effect.gen(function* () {
+          yield* service[operation](input);
+        });
       const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
       yield* readOperation({ ...reference, expectedAccountId: "101" });
       failing = true;
@@ -2235,15 +2022,11 @@ it.effect("isolates routed caches for two credentials belonging to the same acco
           }),
         ],
       });
-      const readOperation = (
-        input: Parameters<typeof service.diff>[0],
-      ): Effect.Effect<void, PullRequestOperationError | PullRequestUnavailableError> =>
-        Effect.asVoid(
-          service[operation](input) as Effect.Effect<
-            unknown,
-            PullRequestOperationError | PullRequestUnavailableError
-          >,
-        );
+      const readOperation = (input: Parameters<typeof service.diff>[0]) =>
+        // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
+        Effect.gen(function* () {
+          yield* service[operation](input);
+        });
       const reference = {
         projectId: "p1" as ProjectId,
         repository: "acme/web",
@@ -2416,101 +2199,89 @@ it.effect("keeps a row of a host that ignored the filters if any name of a label
   }),
 );
 
-it.effect.each([false, true])(
-  "authorizes stack rebases and refreshes sibling layers (cross-host: %s)",
-  (crossHost) =>
-    Effect.gen(function* () {
-      let taken = 0;
-      let summaryReads = 0;
-      let mutationFails = false;
-      let stackRebase = true;
-      let stackActions = true;
-      const capabilities = {
-        diff: true,
-        comment: true,
-        actions: ["update-branch"] as const,
-        mergeMethods: ["merge"] as const,
-        updateMethods: ["rebase"] as const,
-        get stackActions() {
-          return stackActions;
-        },
-        search: true,
-        reactions: true,
-        review: FULL_REVIEW,
-        reviewers: FULL_REVIEWERS,
-      };
-      const service = yield* makeService({
-        projects: [
-          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
-          project({
-            id: "p2",
-            title: "enterprise",
-            workspaceRoot: "/b",
-            repository: "acme/web",
-            host: "enterprise.test",
-          }),
-        ],
-        providers: [
-          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            capabilities,
-            getViewerPermissions: () =>
-              Effect.succeed({
-                actions: [],
-                stackRebase,
-                comment: true,
-                resolve: false,
-                verdicts: [],
-                requestReviewers: false,
-              }),
-            getChangeRequestSummary: () =>
-              Effect.sync(() => {
-                summaryReads++;
-                return changeRequest(8, "2026-07-01T00:00:00Z");
-              }),
-            runAction: () =>
-              Effect.gen(function* () {
-                taken++;
-                if (mutationFails) return yield* requestFailed;
-              }),
-          }),
-        ],
-      });
-      const input = {
-        ...(crossHost ? { host: "enterprise.test" } : {}),
-        projectId: "p1" as ProjectId,
-        repository: "acme/web",
-        number: 3,
-        action: "update-branch" as const,
-        updateMethod: "rebase" as const,
-        stackNumber: 50,
-        expectedStackHeads: [{ number: 3, headSha: "ccc" }],
-      };
-      yield* service.runAction(input);
-      assert.strictEqual(taken, 1);
-      const unrelated = { ...input, number: 8 };
-      yield* service.summary(unrelated);
-      assert.strictEqual(summaryReads, 1);
-      stackRebase = false;
-      assert.strictEqual(
-        (yield* Effect.flip(service.runAction(input)))._tag,
-        "PullRequestOperationError",
-      );
-      stackRebase = true;
-      stackActions = false;
-      assert.strictEqual(
-        (yield* Effect.flip(service.runAction(input)))._tag,
-        "PullRequestOperationError",
-      );
-      assert.strictEqual(taken, 1);
-      yield* service.summary(unrelated);
-      assert.strictEqual(summaryReads, 1);
-      stackActions = true;
-      mutationFails = true;
-      yield* Effect.flip(service.runAction(input));
-      assert.strictEqual(taken, 2);
-      yield* service.summary(unrelated);
-      assert.strictEqual(summaryReads, 2);
-    }),
+it.effect("authorizes stack rebases and refreshes sibling layers", () =>
+  Effect.gen(function* () {
+    let taken = 0;
+    let summaryReads = 0;
+    let mutationFails = false;
+    let stackRebase = true;
+    let stackActions = true;
+    const capabilities = {
+      diff: true,
+      comment: true,
+      actions: ["update-branch"] as const,
+      mergeMethods: ["merge"] as const,
+      updateMethods: ["rebase"] as const,
+      get stackActions() {
+        return stackActions;
+      },
+      search: true,
+      reactions: true,
+      review: FULL_REVIEW,
+      reviewers: FULL_REVIEWERS,
+    };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          capabilities,
+          getViewerPermissions: () =>
+            Effect.succeed({
+              actions: [],
+              stackRebase,
+              comment: true,
+              resolve: false,
+              verdicts: [],
+              requestReviewers: false,
+            }),
+          getChangeRequestSummary: () =>
+            Effect.sync(() => {
+              summaryReads++;
+              return changeRequest(8, "2026-07-01T00:00:00Z");
+            }),
+          runAction: () =>
+            Effect.gen(function* () {
+              taken++;
+              if (mutationFails) return yield* requestFailed;
+            }),
+        }),
+      ],
+    });
+    const input = {
+      projectId: "p1" as ProjectId,
+      repository: "acme/web",
+      number: 3,
+      action: "update-branch" as const,
+      updateMethod: "rebase" as const,
+      stackNumber: 50,
+      expectedStackHeads: [{ number: 3, headSha: "ccc" }],
+    };
+    yield* service.runAction(input);
+    assert.strictEqual(taken, 1);
+    const unrelated = { ...input, number: 8 };
+    yield* service.summary(unrelated);
+    assert.strictEqual(summaryReads, 1);
+    stackRebase = false;
+    assert.strictEqual(
+      (yield* Effect.flip(service.runAction(input)))._tag,
+      "PullRequestOperationError",
+    );
+    stackRebase = true;
+    stackActions = false;
+    assert.strictEqual(
+      (yield* Effect.flip(service.runAction(input)))._tag,
+      "PullRequestOperationError",
+    );
+    assert.strictEqual(taken, 1);
+    yield* service.summary(unrelated);
+    assert.strictEqual(summaryReads, 1);
+    stackActions = true;
+    mutationFails = true;
+    yield* Effect.flip(service.runAction(input));
+    assert.strictEqual(taken, 2);
+    yield* service.summary(unrelated);
+    assert.strictEqual(summaryReads, 2);
+  }),
 );
 
 it.effect("keeps reading a host's thinned-out slices until a filtered page is full", () =>
@@ -2895,122 +2666,6 @@ it.effect("reads a commit's diff only for a commit the change request lists", ()
     yield* service.diff({ ...ref, commit: "AAAAAAA" });
     yield* service.diffFileContents({ ...ref, ...file, commit: "aaaaaaa" });
     assert.deepStrictEqual(read, [listed, listed]);
-  }),
-);
-
-it.effect.each([
-  { commitsTruncated: undefined, asks: true },
-  { commitsTruncated: true, asks: true },
-  { commitsTruncated: false, asks: false },
-])(
-  "asks the host about an unlisted commit unless the list holds every commit ($commitsTruncated)",
-  ({ commitsTruncated, asks }) =>
-    Effect.gen(function* () {
-      const older = "e".repeat(40);
-      const outsider = "d".repeat(40);
-      const unreadable = "c".repeat(40);
-      const asked: Array<string> = [];
-      const read: Array<string | undefined> = [];
-      const listing = activityListing("a".repeat(40), "b".repeat(40));
-      const service = yield* makeService({
-        projects: [
-          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
-        ],
-        providers: [
-          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequestActivity: (input, mode) =>
-              listing
-                .getChangeRequestActivity(input, mode)
-                .pipe(
-                  Effect.map((activity) =>
-                    commitsTruncated === undefined ? activity : { ...activity, commitsTruncated },
-                  ),
-                ),
-            hasCommit: (input) =>
-              Effect.suspend(() => {
-                asked.push(input.commit);
-                return input.commit === unreadable
-                  ? Effect.fail(
-                      new PullRequestProviderError({
-                        provider: SourceControlProviderKind.make("github"),
-                        operation: "hasCommit",
-                        reason: "failed",
-                        detail: "HTTP 502",
-                      }),
-                    )
-                  : Effect.succeed(input.commit === older);
-              }),
-            getDiff: (input) =>
-              Effect.sync(() => {
-                read.push(input.commit);
-                return {
-                  patch: "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n+x\n",
-                  truncated: false,
-                  nextCursor: null,
-                };
-              }),
-            getDiffFileContents: () => Effect.succeed({ oldContents: "old", newContents: "new" }),
-          }),
-        ],
-      });
-      const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-      const file = { changeType: "change" as const, oldPath: "a.ts", newPath: "a.ts" };
-
-      const found = yield* service.diff({ ...ref, commit: older.toUpperCase() }).pipe(Effect.exit);
-      assert.strictEqual(found._tag, asks ? "Success" : "Failure");
-      for (const commit of [outsider, older.slice(0, 7)]) {
-        const error = yield* service.diff({ ...ref, commit }).pipe(Effect.flip);
-        assert.strictEqual(error.reason, "not-found");
-      }
-      const failed = yield* service
-        .diffFileContents({ ...ref, ...file, commit: unreadable })
-        .pipe(Effect.flip);
-      assert.strictEqual(failed._tag, "PullRequestOperationError");
-      assert.strictEqual(
-        failed._tag === "PullRequestOperationError" ? failed.operation : null,
-        "diffFileContents",
-      );
-      assert.deepStrictEqual(asked, asks ? [older, outsider, unreadable] : []);
-      assert.deepStrictEqual(read, asks ? [older] : []);
-    }),
-);
-
-it.effect("serves a listed commit's cached diff past the activity's lifetime without it", () =>
-  Effect.gen(function* () {
-    const listed = "a".repeat(40);
-    let activityReads = 0;
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequestActivity: (input, mode) =>
-            ++activityReads === 1
-              ? activityListing(listed).getChangeRequestActivity(input, mode)
-              : Effect.die("A listed commit must not reread the activity"),
-          getDiff: () =>
-            Effect.succeed({
-              patch: "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n+x\n",
-              truncated: false,
-              nextCursor: null,
-            }),
-          getDiffFileContents: () => Effect.succeed({ oldContents: "old", newContents: "new" }),
-        }),
-      ],
-    });
-    const ref = {
-      projectId: "p1" as ProjectId,
-      repository: "acme/web",
-      number: 1,
-      commit: listed,
-    };
-    const file = { changeType: "change" as const, oldPath: "a.ts", newPath: "a.ts" };
-
-    yield* service.diff(ref);
-    yield* service.diffFileContents({ ...ref, ...file });
-    yield* TestClock.adjust("61 seconds");
-    yield* service.diff(ref);
-    yield* service.diffFileContents({ ...ref, ...file });
-    assert.strictEqual(activityReads, 1);
   }),
 );
 
@@ -4358,52 +4013,6 @@ it.effect(
       assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
-);
-
-it.effect(
-  "spawns no git processes across repeated sweeps for non-git and remote-less projects",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const realRunner = yield* ProcessRunner.ProcessRunner;
-      const nonGitDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "oni-pr-sweep-nongit-",
-      });
-      const noRemoteDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "oni-pr-sweep-noremote-",
-      });
-      yield* realRunner.run({ command: "git", args: ["-C", noRemoteDir, "init"] });
-
-      const spawns: Array<ReadonlyArray<string>> = [];
-      const resolver = yield* RepositoryIdentityResolver.make().pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: (input) =>
-            Effect.suspend(() => {
-              spawns.push(input.args);
-              return realRunner.run(input);
-            }),
-        }),
-      );
-
-      const service = yield* makeService({
-        projects: [
-          project({ id: "p-nongit", title: "Scratch", workspaceRoot: nonGitDir }),
-          project({ id: "p-noremote", title: "LocalRepo", workspaceRoot: noRemoteDir }),
-        ],
-        providers: [],
-        resolveRepositoryIdentity: resolver.resolve,
-      });
-
-      yield* service.addressedProjects;
-      expect(spawns.length).toBeGreaterThan(0);
-
-      spawns.length = 0;
-      for (let sweep = 0; sweep < 5; sweep++) {
-        yield* TestClock.adjust("65 seconds");
-        yield* service.addressedProjects;
-      }
-      expect(spawns).toEqual([]);
-    }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
 
 it.effect("pauses anonymous Bitbucket reads and resumes background reads after connecting", () =>

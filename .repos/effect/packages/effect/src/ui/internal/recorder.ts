@@ -154,7 +154,7 @@ export const make = (
           (inst.component as unknown as Component.Any).definition.collects !==
             undefined
         ) {
-          entry.collected = inst.providing!.collected
+          entry.collected = inst.owning!.collected
         }
         if (draft.model !== inst.model && origin !== undefined) {
           causes.set(inst, origin)

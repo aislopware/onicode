@@ -1,24 +1,19 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { converter } from "culori/fn";
-
-import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable } from "./lib/contextChipAccents";
 
 import {
-  contextChipVariables,
   getThemeColorsForMode,
   getThemeModes,
   getCustomThemes,
-  getStandardThemeColors,
   getStoredCustomThemeCollection,
   invalidateCustomThemes,
   installCustomTheme,
   parseThemeFile,
   removeCustomTheme,
   replaceCustomThemeCollection,
-  parseThemeHalves,
   resolveDesktopTheme,
   resolveThemeAppearance,
   serializeThemeFile,
+  T3_CHAT_THEME,
   updateCustomTheme,
   CUSTOM_THEMES_STORAGE_KEY,
   createVividThemeColors,
@@ -58,31 +53,6 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe("theme files", () => {
-  it("keeps the standard search pairs readable and distinct from inline code", () => {
-    const toOklab = converter("oklab");
-    const distance = (first: string, second: string) => {
-      const a = toOklab(first)!;
-      const b = toOklab(second)!;
-      return Math.hypot(a.l - b.l, a.a - b.a, a.b - b.b);
-    };
-    const palettes = [getStandardThemeColors("light"), getStandardThemeColors("dark")];
-    for (const colors of palettes) {
-      expect(
-        contrastRatio(colors.searchMatchForeground, colors.searchMatchBackground),
-      ).toBeGreaterThanOrEqual(4.5);
-      expect(
-        contrastRatio(colors.searchMatchActiveForeground, colors.searchMatchActiveBackground),
-      ).toBeGreaterThanOrEqual(4.5);
-      expect(
-        distance(colors.searchMatchBackground, colors.searchMatchActiveBackground),
-      ).toBeGreaterThan(0.14);
-      for (const background of [colors.muted, colors.messageSurface, colors.codeBackground]) {
-        expect(distance(colors.searchMatchBackground, background)).toBeGreaterThan(0.08);
-        expect(distance(colors.searchMatchActiveBackground, background)).toBeGreaterThan(0.08);
-      }
-    }
-  });
-
   it("gives canonically equivalent names the same id", () => {
     expect(themeIdFromName("Cafe\u0301 Noir")).toBe(themeIdFromName("Caf\u00e9 Noir"));
     expect(themeIdFromName("\u30c6\u3099\u30de")).toBe(themeIdFromName("\u30c7\u30de"));
@@ -209,6 +179,11 @@ describe("theme files", () => {
       canvas: canonical("#101827"),
       text: canonical("#eef5ff"),
     });
+    expect(getThemeModes(T3_CHAT_THEME)).toEqual(["light", "dark"]);
+    expect(resolveThemeAppearance(T3_CHAT_THEME.id, true, true)).toBe("dark");
+    expect(resolveDesktopTheme(T3_CHAT_THEME.id, true)).toBe("system");
+    expect(resolveThemeAppearance(T3_CHAT_THEME.id, false, false, "dark")).toBe("dark");
+    expect(resolveDesktopTheme(T3_CHAT_THEME.id, false, "dark")).toBe("dark");
     expect(JSON.parse(serializeThemeFile(theme)).variants.dark).toMatchObject({
       canvas: canonical("#101827"),
       text: canonical("#eef5ff"),
@@ -397,94 +372,5 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
-  });
-});
-
-describe("context chip colors", () => {
-  const toOklch = converter("oklch");
-  const toRgb = converter("rgb");
-  // Surfaces stay unrounded, as CSS paints them; the chip is the 8-bit hex the solver returns.
-  const paintedContrastRatio = (chip: string, surface: string, canvas: string) => {
-    const channels = (value: string) => {
-      const rgb = toRgb(value)!;
-      return [rgb.r, rgb.g, rgb.b].map((channel) => Math.min(1, Math.max(0, channel)));
-    };
-    const back = channels(canvas);
-    const alpha = toRgb(surface)!.alpha ?? 1;
-    const painted = channels(surface).map(
-      (channel, index) => back[index]! * (1 - alpha) + channel * alpha,
-    );
-    const luminance = (rgb: number[]) =>
-      rgb
-        .map((channel) =>
-          channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
-        )
-        .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index]!, 0);
-    const first = luminance(channels(asHex(chip)));
-    const second = luminance(painted);
-    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
-  };
-  const palettes = [getStandardThemeColors("light"), getStandardThemeColors("dark")];
-
-  it("reads at 5:1 on every chip surface of the built-in theme and keeps each hue", () => {
-    for (const colors of palettes) {
-      const variables = contextChipVariables(colors);
-      expect(variables["--context-chip-message"]).toBeUndefined();
-      for (const [kind, accent] of Object.entries(CONTEXT_CHIP_ACCENTS)) {
-        const chip =
-          variables[contextChipColorVariable(kind as keyof typeof CONTEXT_CHIP_ACCENTS)]!;
-        for (const surface of [
-          colors.canvas,
-          colors.surface,
-          colors.surfaceRaised,
-          colors.messageSurface,
-        ]) {
-          expect(paintedContrastRatio(chip, surface, colors.canvas)).toBeGreaterThanOrEqual(5);
-        }
-        const solved = toOklch(chip)!;
-        if ((solved.c ?? 0) > 0.04) {
-          const drift = Math.abs((((solved.h ?? 0) - toOklch(accent)!.h! + 540) % 360) - 180);
-          expect(drift).toBeLessThan(4);
-        }
-      }
-    }
-  });
-});
-
-describe("stored theme preferences", () => {
-  it("lets a configured half unlock an appearance the base theme lacks", () => {
-    const lightOnly = parseThemeFile({
-      version: THEME_FILE_VERSION,
-      id: "paper",
-      name: "Paper",
-      appearance: "light",
-      colors: { canvas: "#f8fbff" },
-    });
-    const darkOnly = parseThemeFile({
-      version: THEME_FILE_VERSION,
-      id: "charcoal",
-      name: "Charcoal",
-      appearance: "dark",
-      colors: { canvas: "#1c1210" },
-    });
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (key: string) =>
-          key === CUSTOM_THEMES_STORAGE_KEY ? JSON.stringify([lightOnly, darkOnly]) : null,
-      },
-    });
-    invalidateCustomThemes();
-    try {
-      expect(resolveThemeAppearance("paper", true, true)).toBe("light");
-      // A half that names a removed preset is dropped, not kept as a dangling id.
-      const halves = parseThemeHalves(JSON.stringify({ light: "sakura", dark: "charcoal" }));
-      expect(halves).toEqual({ dark: "charcoal" });
-      expect(resolveThemeAppearance("paper", true, true, undefined, halves)).toBe("dark");
-      expect(resolveThemeAppearance("paper", false, false, "dark", halves)).toBe("dark");
-      expect(resolveDesktopTheme("paper", true, undefined, halves)).toBe("system");
-    } finally {
-      vi.unstubAllGlobals();
-      invalidateCustomThemes();
-    }
   });
 });

@@ -15,10 +15,8 @@ import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
-  isTailscaleOperatorDenial,
   readTailscaleServeRootHolder,
   readTailscaleStatus,
-  tailscaleOperatorHint,
 } from "@onicode/tailscale";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -60,12 +58,16 @@ const TAILSCALE_PROBE_RETRY_DELAY = Duration.seconds(1);
 
 export type PairStateVariant = "userdata" | "dev";
 
+// Only devUrl's presence selects dev state; its value is unused.
+const DEV_VARIANT_PLACEHOLDER_URL = new URL("http://localhost");
+
 export class NoRunningServerError extends Schema.TaggedError<NoRunningServerError>()(
   "NoRunningServerError",
   {
     checkedStatePaths: Schema.Array(Schema.String),
     inLinkedWorktree: Schema.Boolean,
     serveCommand: Schema.String,
+    connectCommand: Schema.String,
   },
 ) {
   override get message(): string {
@@ -75,7 +77,7 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
       ...(this.inLinkedWorktree
         ? ["In a linked worktree, pass --base-dir to pair with a server outside it."]
         : []),
-      `Start one with \`${this.serveCommand}\`.`,
+      `Start one with \`${this.serveCommand}\`, or connect this machine with T3 Connect: \`${this.connectCommand}\`.`,
     ].join("\n");
   }
 }
@@ -146,7 +148,7 @@ export class TailscaleOperatorRequiredError extends Schema.TaggedError<Tailscale
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return tailscaleOperatorHint("run this command again");
+    return "Tailscale refused the Serve config because this user is not its operator. Run `sudo tailscale set --operator=$USER` once, then run this command again.";
   }
 }
 
@@ -164,7 +166,7 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
   { servePort: Schema.Number },
 ) {
   override get message(): string {
-    return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not an Onicode server. Pass --tailscale-serve-port to publish this one on another port.`;
+    return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not a Onicode server. Pass --tailscale-serve-port to publish this one on another port.`;
   }
 }
 
@@ -172,15 +174,37 @@ const resolveDirectPairingBaseUrl = (
   state: PersistedServerRuntimeState,
   platform: NodeJS.Platform,
 ): string =>
+  state.devUrl ??
   resolveHeadlessConnectionString(state.host, state.port, {
     privateNetworkOnly: state.privateNetworkOnly,
-    tailnetOnly: state.tailnetOnly,
     platform,
   });
 
-export const resolveTailscaleLocalTarget = (
+export class DevServerNotProxiableError extends Schema.TaggedError<DevServerNotProxiableError>()(
+  "DevServerNotProxiableError",
+  { devUrl: Schema.String },
+) {
+  override get message(): string {
+    return `Tailscale Serve can only proxy plain-HTTP local targets, and this dev server runs at ${this.devUrl}. Pair without --tailscale instead.`;
+  }
+}
+
+const isDevServerNotProxiableError = Schema.is(DevServerNotProxiableError);
+
+/** Publish the single-origin web dev port, which proxies the backend. Serve requires HTTP targets. */
+const resolveTailscaleLocalTarget = (
   state: PersistedServerRuntimeState,
-): { readonly localPort: number; readonly localHost?: string } => {
+): { readonly localPort: number; readonly localHost?: string } | DevServerNotProxiableError => {
+  if (state.devUrl !== undefined) {
+    const devUrl = new URL(state.devUrl);
+    if (devUrl.protocol !== "http:") {
+      return new DevServerNotProxiableError({ devUrl: state.devUrl });
+    }
+    const localPort = devUrl.port.length > 0 ? Number.parseInt(devUrl.port, 10) : 80;
+    return devUrl.hostname !== "[::1]" && isLoopbackHost(devUrl.hostname)
+      ? { localPort }
+      : { localPort, localHost: devUrl.hostname };
+  }
   if (state.host !== undefined && !isWildcardHost(state.host)) {
     return { localPort: state.port, localHost: formatHostForUrl(state.host) };
   }
@@ -198,7 +222,7 @@ const formatPairOutput = (input: {
   [
     `Pairing with ${input.serverLabel} (${input.origin}).`,
     "",
-    renderTerminalQrCode(buildPairingAppLink(input.pairingUrl)),
+    renderTerminalQrCode(input.pairingUrl),
     "",
     `Pairing URL: ${input.pairingUrl}`,
     `App link: ${buildPairingAppLink(input.pairingUrl)}`,
@@ -271,7 +295,11 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   const checkedStatePaths: Array<string> = [];
   for (const baseDir of new Set(bases)) {
     for (const variant of ["userdata", "dev"] as const) {
-      const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, variant === "dev", {});
+      const derivedPaths = yield* ServerConfig.deriveServerPaths(
+        baseDir,
+        variant === "dev" ? DEV_VARIANT_PLACEHOLDER_URL : undefined,
+        {},
+      );
       const statePath = derivedPaths.serverRuntimeStatePath;
       checkedStatePaths.push(statePath);
       const state = yield* readPersistedServerRuntimeState(statePath);
@@ -299,6 +327,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
     checkedStatePaths,
     inLinkedWorktree,
     serveCommand: (yield* resolveHostCliCommand("serve", baseDirArgs)).command,
+    connectCommand: (yield* resolveHostCliCommand("connect", baseDirArgs)).command,
   });
 });
 
@@ -308,7 +337,13 @@ const makePairServerConfig = Effect.fn(function* (input: {
   readonly logLevel: ServerConfig.ServerConfig["Service"]["logLevel"];
 }) {
   const { baseDir, variant, state } = input.target;
-  const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, variant === "dev", {});
+  // Worktree dev servers can use `userdata`; only the recorded devUrl marks a dev server.
+  const devUrl = state.devUrl !== undefined ? new URL(state.devUrl) : undefined;
+  const derivedPaths = yield* ServerConfig.deriveServerPaths(
+    baseDir,
+    variant === "dev" ? DEV_VARIANT_PLACEHOLDER_URL : undefined,
+    {},
+  );
   return ServerConfig.make({
     logLevel: input.logLevel,
     traceMinLevel: "Info",
@@ -323,23 +358,23 @@ const makePairServerConfig = Effect.fn(function* (input: {
     otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
     otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
     otelEnvironment: OtelEnvironment.none,
-    mode: "standalone",
+    mode: "web",
     port: state.port,
     host: state.host,
     cwd: process.cwd(),
     baseDir,
     ...derivedPaths,
-    // Worktree dev servers can use `userdata`; only the recorded flag marks a dev server.
-    dev: state.dev === true,
+    staticDir: undefined,
+    devUrl,
+    devAllowedOrigins: [],
+    noBrowser: true,
+    startupPresentation: "headless",
     desktopBootstrapToken: undefined,
     desktopTelemetryFd: undefined,
     desktopBrowserFd: undefined,
     desktopBrowserControlFd: undefined,
     desktopTelemetryControlFd: undefined,
     resourceMonitorPath: undefined,
-    secretBrokerPath: undefined,
-    secretShimPath: undefined,
-    secretApproverPath: undefined,
     autoBootstrapProjectFromCwd: false,
     logWebSocketEvents: false,
     tailscaleServeEnabled: false,
@@ -384,13 +419,19 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       if (existing.descriptor.environmentId !== input.target.descriptor.environmentId) {
         return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
       }
-      return { baseUrl, notes };
+      // A dev backend also answers /.well-known, but /pair needs the web origin.
+      if (input.target.state.devUrl === undefined) {
+        return { baseUrl, notes };
+      }
     }
     if (existing._tag === "not-a-oni-server") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
 
     const localTarget = resolveTailscaleLocalTarget(input.target.state);
+    if (isDevServerNotProxiableError(localTarget)) {
+      return yield* localTarget;
+    }
     // The probe above fails whenever this host cannot reach its own MagicDNS name, so the Serve
     // config, not the probe, decides whether the port is free.
     const platform = yield* HostProcess.Platform;
@@ -412,7 +453,8 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         if (diagnostic === "unsupported-target" && localTarget.localHost !== undefined) {
           return new TailscaleServeTargetRefusedError({ localHost: localTarget.localHost });
         }
-        if (isTailscaleOperatorDenial(cause, platform)) {
+        // Only Linux tailscaled has an operator; elsewhere a denial needs another fix.
+        if (diagnostic === "permission-denied" && platform === "linux") {
           return new TailscaleOperatorRequiredError({ cause });
         }
         return new TailscaleServeFailedError({ servePort: input.servePort, cause });
@@ -548,11 +590,14 @@ export const pairCommand = Command.make("pair", {
           notes.push(
             `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
           );
-        } else if (target.state.tailnetOnly) {
-          notes.push("This URL works only from devices on this machine's tailnet.");
         } else if (target.state.privateNetworkOnly) {
           notes.push(
-            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale.",
+            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or use T3 Connect.",
+          );
+        }
+        if (target.variant === "dev" && target.state.devUrl === undefined) {
+          notes.push(
+            "This dev server did not record its web URL; restart it so pairing can go through the web origin.",
           );
         }
       }

@@ -125,7 +125,7 @@
  * }
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -148,7 +148,7 @@ import * as ListNavigation from "./ListNavigation.ts"
 /**
  * The direction a toolbar's items run in, which picks its arrow keys.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -157,7 +157,7 @@ export const ToolbarOrientation = Schema.Literals(["horizontal", "vertical"])
 /**
  * The direction a toolbar's items run in.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -176,7 +176,7 @@ export type ToolbarOrientation = typeof ToolbarOrientation.Type
  * - `group`: the `value` of the entry in `groups` whose `group` part is drawn
  *   around the item, so a disabled group disables it.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -190,7 +190,7 @@ export const ToolbarItem = Schema.Struct({
 /**
  * One item of a toolbar.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -200,7 +200,7 @@ export type ToolbarItem = typeof ToolbarItem.Type
  * One group of a toolbar: the `value` its `group` part is drawn with, and
  * whether it disables the items inside.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -212,7 +212,7 @@ export const ToolbarGroup = Schema.Struct({
 /**
  * One group of a toolbar.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -232,7 +232,7 @@ export type ToolbarGroup = typeof ToolbarGroup.Type
  * - `loopFocus`: the arrow keys wrap from the last item to the first and
  *   back. On by default.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -247,7 +247,7 @@ export const ToolbarProps = Schema.Struct({
 /**
  * The props of a `Toolbar`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -352,7 +352,7 @@ type ToolbarUpdate =
 const keysOf = ($: ToolbarUpdate) =>
   ListNavigation.arrowKeys(
     $.props.orientation ?? "horizontal",
-    rightToLeft($.reads.direction, $.model.rtl)
+    rightToLeft($.reads.provider, $.model.rtl)
   )
 
 const targetOf = (
@@ -365,7 +365,7 @@ const targetOf = (
     at: items.findIndex((item) => item.value === value),
     last: items.length - 1,
     orientation: $.props.orientation ?? "horizontal",
-    rtl: rightToLeft($.reads.direction, $.model.rtl),
+    rtl: rightToLeft($.reads.provider, $.model.rtl),
     loop: $.props.loopFocus !== false ? "wrap" : "none"
   })
   const target = index === undefined ? undefined : items[index]
@@ -417,7 +417,7 @@ const moveTo = ($: ToolbarUpdate, target: ToolbarItem) =>
  * or `Select` its `orientation`. It follows the nearest
  * `DirectionProvider` above it or, without one, the root's CSS `direction`.
  *
- * @stability experimental
+ * @stability unstable
  * @category components
  * @since 4.2.0
  */
@@ -439,7 +439,7 @@ export const Toolbar = Html.component({
     schema: ToolbarShared
   },
   reads: {
-    direction: { provider: DirectionProvider, optional: true }
+    provider: { owner: DirectionProvider, optional: true }
   }
 }).make({
   init: () => ({ active: null, rtl: false }),
@@ -635,7 +635,7 @@ export const Toolbar = Html.component({
           "data-orientation": orientation,
           "data-disabled": flag(disabled)
         })
-        return p.reads.direction !== undefined ? root : root.onMount(
+        return p.reads.provider !== undefined ? root : root.onMount(
           TrackDirection().pipe(
             Mount.map((rtl) => ToolbarMessage.FoundDirection({ rtl }))
           )

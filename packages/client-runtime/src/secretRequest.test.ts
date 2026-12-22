@@ -1,5 +1,10 @@
-import { SecretRequestError } from "@onicode/contracts";
-import { mSource, type M } from "gt-i18n";
+import {
+  SecretProviderId,
+  SecretProviderKind,
+  SecretRequestError,
+  ThreadId,
+  TurnItemId,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,7 +12,9 @@ import {
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
+  secretRequestPrivacyNote,
   secretRequestReasonParts,
+  secretRequestSources,
 } from "./secretRequest.ts";
 
 describe("secretRequestDisplay", () => {
@@ -26,6 +33,7 @@ describe("secretRequestAnswerInput", () => {
   const single = { id: "item", threadId: "thread", label: "Token" } as const;
   const login = {
     ...single,
+    delivery: "file",
     fields: [
       { name: "email", label: "Email", secret: false },
       { name: "password", label: "Password" },
@@ -68,6 +76,13 @@ describe("secretRequestAnswerInput", () => {
   });
 });
 
+describe("secretRequestPrivacyNote", () => {
+  it("does not promise to hide a value that the agent's commands can read", () => {
+    expect(secretRequestPrivacyNote({})).toBe("Stored securely, never shown to the agent");
+    expect(secretRequestPrivacyNote({ delivery: "file" })).not.toContain("never shown");
+  });
+});
+
 describe("secretRequestLink", () => {
   it.each([
     [
@@ -75,48 +90,8 @@ describe("secretRequestLink", () => {
       "https://a.dev/x?s=1",
     ],
     ["Open [https://a.dev/x?s=1](https://a.dev/x?s=1) and sign in.", "https://a.dev/x?s=1"],
-    ["Open https://[2001:db8::1]:8443/setup to continue.", "https://[2001:db8::1]:8443/setup"],
-    [
-      "Visit https://example.org/setup?scope[]=repo to continue.",
-      "https://example.org/setup?scope[]=repo",
-    ],
-    ["Sign in at https://a.dev/login[1].", "https://a.dev/login"],
-    ["Sign in at **https://a.dev/login**[1][2]", "https://a.dev/login"],
-    ["Sign in at https://a.dev/x?s=1[1].", "https://a.dev/x?s=1"],
-    [
-      "Sign in at https://app.example.com/oauth?scope[read]",
-      "https://app.example.com/oauth?scope[read]",
-    ],
-    ["Open https://a.dev/x?ids[1] to continue.", "https://a.dev/x?ids[1]"],
-    ["Open https://a.dev/x?a=1&filter[status].", "https://a.dev/x?a=1&filter[status]"],
-    ["Open https://[2001:db8::1] to continue.", "https://[2001:db8::1]/"],
-    ["Open https://a.dev/x?filter[a[b]]=1 to continue.", "https://a.dev/x?filter[a[b]]=1"],
-    [
-      "Open [https://a.dev/x?scope[]=repo](https://a.dev/x?scope[]=repo) and sign in.",
-      "https://a.dev/x?scope[]=repo",
-    ],
-    ["Sign in [here](https://a.dev/login?state=abc(def)).", "https://a.dev/login?state=abc(def)"],
-    ["Sign in at https://a.dev/login?state=abc(def).", "https://a.dev/login?state=abc(def)"],
-    ["(Sign in at https://a.dev/login.)", "https://a.dev/login"],
     ["Open **https://a.dev/x?s=1** and sign in.", "https://a.dev/x?s=1"],
-    ["Open https://a.dev/x?state=u7o_ and sign in.", "https://a.dev/x?state=u7o_"],
-    ["**Sign in at https://a.dev/device**", "https://a.dev/device"],
-    ["_Open https://a.dev/device_.", "https://a.dev/device"],
-    ["_https://a.dev/x?state=u7o_&client_id=cli_", "https://a.dev/x?state=u7o_&client_id=cli"],
-    ["Use client_id acme at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Sign in_ at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Required_: Open https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["(**https://a.dev/login**)", "https://a.dev/login"],
-    ["Open ***https://a.dev/device***", "https://a.dev/device"],
-    ["Open **_https://a.dev/device_**", "https://a.dev/device"],
-    [
-      "Open [https://a.dev/x?s=u7o_](https://a.dev/x?s=u7o_) and sign in.",
-      "https://a.dev/x?s=u7o_",
-    ],
-    ["Open `https://a.dev/x?s=1.` and sign in.", "https://a.dev/x?s=1."],
-    ["Open https://a.dev/x?s=1, then if needed https://a.dev/x?s=1 again.", "https://a.dev/x?s=1"],
     ["Open https://a.dev or https://b.dev.", undefined],
-    ["Open https://a.dev (also written https://a.dev/).", "https://a.dev/"],
     ["Open [https://a.dev](https://b.dev).", undefined],
     ["Paste the code the CLI printed.", undefined],
   ])("finds the one link in a reason: %s", (reason, href) => {
@@ -197,35 +172,6 @@ describe("secretRequestReasonParts", () => {
       link: null,
       after: "",
     });
-    const citations = "[1]".repeat(4000);
-    expect(
-      secretRequestReasonParts({
-        url: "https://a.dev/keys",
-        reason: `Open https://a.dev/keys${citations}`,
-      }),
-    ).toEqual({
-      before: "Open ",
-      link: { href: "https://a.dev/keys", host: "a.dev" },
-      after: citations,
-    });
-    expect(
-      secretRequestReasonParts({
-        reason: "Open https://a.dev/keys?a=1&ids[1][2] and copy it.",
-      }),
-    ).toEqual({
-      before: "Open ",
-      link: { href: "https://a.dev/keys?a=1&ids[1][2]", host: "a.dev" },
-      after: " and copy it.",
-    });
-    expect(
-      secretRequestReasonParts({
-        reason: "Open https://a.dev/keys?a=1[1][2] and copy it.",
-      }),
-    ).toEqual({
-      before: "Open ",
-      link: { href: "https://a.dev/keys?a=1", host: "a.dev" },
-      after: "[1][2] and copy it.",
-    });
   });
 });
 
@@ -239,11 +185,51 @@ describe("secretRequestFailureMessage", () => {
     );
     expect(secretRequestFailureMessage(undefined)).toBe("Could not answer the request. Try again.");
   });
+});
 
-  it("shows an answer's failure in the active language", () => {
-    const resolve = ((message, options) => `[fr] ${mSource(message, options)}`) as M;
+describe("secretRequestSources", () => {
+  const onePassword = SecretProviderId.make("1password");
+  const providers = {
+    [onePassword]: {
+      kind: SecretProviderKind.make("one_password"),
+      label: "1Password",
+      config: { account: "my" },
+    },
+    [SecretProviderId.make("later")]: {
+      kind: SecretProviderKind.make("from_a_newer_build"),
+      label: "Later",
+      config: {},
+    },
+  };
+
+  it("answers with a reference only in the provider's syntax", () => {
+    const [source] = secretRequestSources({ secretRequestReferences: true }, providers);
+    if (source === undefined) throw new Error("expected a source");
+    const item = {
+      id: TurnItemId.make("item-1"),
+      threadId: ThreadId.make("thread-1"),
+      label: "Deploy token",
+    };
     expect(
-      secretRequestFailureMessage(new SecretRequestError({ reason: "agent_stopped" }), resolve),
-    ).toBe("[fr] The agent that asked has stopped, so this secret can't be used.");
+      secretRequestAnswerInput(item, {
+        type: "reference",
+        source,
+        reference: " op://vault/item/field ",
+      })?.answer,
+    ).toEqual({
+      type: "reference",
+      reference: { provider: onePassword, reference: "op://vault/item/field" },
+    });
+    expect(
+      secretRequestAnswerInput(item, { type: "reference", source, reference: "vault/item" }),
+    ).toBeNull();
+    // A reference answers one value, never a card with fields.
+    const fields = [{ name: "password", label: "Password" }];
+    expect(
+      secretRequestAnswerInput(
+        { ...item, fields },
+        { type: "reference", source, reference: "op://vault/item/field" },
+      ),
+    ).toBeNull();
   });
 });

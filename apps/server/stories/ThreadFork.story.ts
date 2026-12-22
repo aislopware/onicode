@@ -298,9 +298,6 @@ describe("Regressions: Fork Recovery", () => {
         Story.call(Provider.forkThread, { threadId: child }),
         Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
         Story.turnStarts(child, /REQUIREMENT_ALPHA[\s\S]*implement alpha/),
-        Story.projection(child, (p) => {
-          assert.match(p.providerThreads[0]?.nativeThreadRef?.nativeId ?? "", /:fresh:\d+$/);
-        }),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
       );

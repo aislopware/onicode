@@ -17,7 +17,6 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -55,6 +54,7 @@ const baseConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   env: { ELECTRON_RUN_AS_NODE: "1" },
   bootstrap: {
     mode: "desktop",
+    noBrowser: true,
     port: 3773,
     oniHome: "/tmp/onicode",
     host: "127.0.0.1",
@@ -317,77 +317,6 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
-  // The first probe's body stalls after the headers, or never ends past the 64 KiB read cap.
-  it.effect.each([
-    { body: "stalled" as const, proven: true, readyAfterProbes: 2 },
-    { body: "stalled" as const, proven: false, readyAfterProbes: 2 },
-    { body: "endless" as const, proven: true, readyAfterProbes: 1 },
-  ])(
-    "a $body probe body settles within its timeout (launch proof: $proven)",
-    ({ body, proven, readyAfterProbes }) =>
-      Effect.gen(function* () {
-        const probes = yield* Ref.make(0);
-        const probed = yield* Deferred.make<void>();
-        const ready = yield* Deferred.make<void>();
-        const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-        const proof = "proof-for-abc";
-        const firstBody = () =>
-          new ReadableStream<Uint8Array>({
-            start: (controller) => {
-              if (body === "endless") {
-                controller.enqueue(new TextEncoder().encode(proof.padEnd(70_000, "x")));
-              }
-            },
-          });
-        const instance = yield* makeTestInstance({
-          config: {
-            ...pollingConfig,
-            ...(proven
-              ? {
-                  readinessProbe: Effect.succeed({
-                    path: "/launch-proof?challenge=abc",
-                    accept: (text: string) =>
-                      Effect.succeed(
-                        text === proof || (text.startsWith(proof) && text.length === 64 * 1024),
-                      ),
-                  }),
-                }
-              : {}),
-          },
-          onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
-          spawnerLayer: Layer.succeed(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
-              Effect.acquireRelease(
-                Effect.succeed(makeProcess({ exitCode: Deferred.await(exit) })),
-                () => Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)),
-              ),
-            ),
-          ),
-          httpClientLayer: layerHttpClient((request) =>
-            Ref.getAndUpdate(probes, (count) => count + 1).pipe(
-              Effect.tap(() => Deferred.succeed(probed, undefined)),
-              Effect.map((count) =>
-                HttpClientResponse.fromWeb(
-                  request,
-                  new Response(count === 0 ? firstBody() : proof, { status: 200 }),
-                ),
-              ),
-            ),
-          ),
-        });
-        yield* instance.start;
-        yield* Deferred.await(probed);
-        // Past the probe timeout, then past the retry interval it starts.
-        yield* TestClock.adjust(Duration.seconds(1));
-        yield* TestClock.adjust(Duration.seconds(1));
-
-        yield* Deferred.await(ready);
-        assert.equal(yield* Ref.get(probes), readyAfterProbes);
-        yield* instance.stop();
-      }),
-  );
-
   it.effect("spawns the backend with fd3 bootstrap and fd4 telemetry", () =>
     Effect.gen(function* () {
       let spawnedCommand: ChildProcess.Command | undefined;
@@ -466,58 +395,6 @@ describe("DesktopBackendManager", () => {
         telemetryJson,
         '{"version":1,"type":"desktopTelemetryHello","electronPid":123}\n',
       );
-    }),
-  );
-
-  it.effect("finishes and forgets a run stopped while its ownership record is being written", () =>
-    Effect.gen(function* () {
-      const recording = yield* Deferred.make<void>();
-      const finishRecording = yield* Deferred.make<void>();
-      const childExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      const forgotten = yield* Ref.make(false);
-      const layerSpawner = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() =>
-          // Closing the run scope stops the child, as the Node spawner's SIGTERM does.
-          Effect.addFinalizer(() =>
-            Deferred.succeed(childExit, ChildProcessSpawner.ExitCode(143)).pipe(Effect.asVoid),
-          ).pipe(Effect.as(makeProcess({ exitCode: Deferred.await(childExit) }))),
-        ),
-      );
-      const runScope = yield* Scope.make("sequential");
-      const run = yield* DesktopBackendManager.runBackendProcess({
-        ...baseConfig,
-        desktopTelemetryStream: Stream.empty,
-        trackProcess: () =>
-          Deferred.succeed(recording, undefined).pipe(
-            Effect.andThen(Deferred.await(finishRecording)),
-            Effect.as(Ref.set(forgotten, true)),
-          ),
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            layerSpawner,
-            layerHealthyHttpClient,
-            Layer.mock(NetService.NetService, {}),
-          ),
-        ),
-        Scope.provide(runScope),
-        Effect.forkChild,
-      );
-
-      yield* Deferred.await(recording);
-      // The stop reaches the child without waiting for the recording.
-      yield* Scope.close(runScope, Exit.void);
-      assert.isFalse(yield* Ref.get(forgotten));
-      yield* Deferred.succeed(finishRecording, undefined);
-      const exit = yield* Fiber.await(run);
-      assert.deepEqual(
-        Exit.isSuccess(exit) ? exit.value : exit.cause,
-        { code: Option.some(ChildProcessSpawner.ExitCode(143)), reason: "code=143" },
-        "the stop re-raised the recording's interrupt",
-      );
-      // The child is gone, so the record must not outlive the run.
-      assert.isTrue(yield* Ref.get(forgotten));
     }),
   );
 
@@ -1156,95 +1033,5 @@ describe("DesktopBackendManager", () => {
       yield* Fiber.join(quitFiber);
       assert.isTrue(yield* Deferred.isDone(teardownFinished));
     }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  it.effect("emits state changes across preflight failure, retry, and ready flip", () =>
-    Effect.gen(function* () {
-      const attempts = yield* Ref.make(0);
-      const allowReady = yield* Deferred.make<void>();
-      const instance = yield* makeTestInstance({
-        configResolve: Ref.updateAndGet(attempts, (count) => count + 1).pipe(
-          Effect.map((attempt) =>
-            attempt === 1
-              ? {
-                  ...pollingConfig,
-                  preflightFailure: Option.some({ reason: "WSL starting", fatal: false }),
-                }
-              : pollingConfig,
-          ),
-        ),
-        spawnerLayer: Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() =>
-            Effect.gen(function* () {
-              const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-              const finish = Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)).pipe(
-                Effect.asVoid,
-              );
-              yield* Effect.addFinalizer(() => finish);
-              return makeProcess({
-                exitCode: Deferred.await(exit),
-                kill: () => finish,
-              });
-            }),
-          ),
-        ),
-        httpClientLayer: layerHttpClient((request) =>
-          Deferred.await(allowReady).pipe(Effect.as(responseForRequest(request, 200))),
-        ),
-      });
-
-      const observed = yield* Queue.unbounded<{
-        readonly hasPreflightFailure: boolean;
-        readonly restartScheduled: boolean;
-        readonly ready: boolean;
-      }>();
-      yield* Effect.forkScoped(
-        instance.changes.pipe(
-          Stream.runForEach(() =>
-            Effect.gen(function* () {
-              const config = yield* instance.currentConfig;
-              const snapshot = yield* instance.snapshot;
-              yield* Queue.offer(observed, {
-                hasPreflightFailure:
-                  Option.isSome(config) && Option.isSome(config.value.preflightFailure),
-                restartScheduled: snapshot.restartScheduled,
-                ready: snapshot.ready,
-              });
-            }),
-          ),
-        ),
-        { startImmediately: true },
-      );
-
-      // Initial subscription state.
-      assert.deepEqual(yield* Queue.take(observed), {
-        hasPreflightFailure: false,
-        restartScheduled: false,
-        ready: false,
-      });
-
-      // Transient preflight failure records failure and schedules a retry.
-      yield* instance.start;
-      let latest = yield* Queue.take(observed);
-      while (!latest.hasPreflightFailure || !latest.restartScheduled) {
-        latest = yield* Queue.take(observed);
-      }
-      assert.isFalse(latest.ready);
-
-      // Retry clears preflight failure; completing readiness flips ready -> true.
-      yield* TestClock.adjust(Duration.millis(500));
-      while (latest.hasPreflightFailure) {
-        latest = yield* Queue.take(observed);
-      }
-      assert.isFalse(latest.ready);
-
-      yield* Deferred.succeed(allowReady, undefined);
-      while (!latest.ready) {
-        latest = yield* Queue.take(observed);
-      }
-      assert.isTrue(latest.ready);
-      assert.isFalse(latest.hasPreflightFailure);
-    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 });

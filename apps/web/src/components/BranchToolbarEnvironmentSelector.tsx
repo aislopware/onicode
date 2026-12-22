@@ -4,7 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import type { EnvironmentId } from "@onicode/contracts";
-import { PlusIcon, ScaleIcon } from "~/icons";
+import { PlusIcon, ScaleIcon } from "lucide-react";
 import { Fragment, memo, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -85,7 +85,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
     const lockedRow = (
       <span
-        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground text-sm sm:h-6 sm:text-xs"
+        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
         data-composer-context-control
       >
         <EnvironmentMachineIcon
@@ -132,8 +132,12 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             data-composer-context-control
           />
         }
-        label={autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
-        shortcut={shortcutLabel}
+        label={
+          <>
+            {autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
+            {shortcutLabel ? ` · ${shortcutLabel}` : null}
+          </>
+        }
       >
         {autoEnvironmentLabel ? (
           <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />

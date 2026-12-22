@@ -22,13 +22,11 @@ import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composer
 import { formatInlineContextReference } from "./lib/composerContextReferences";
 import { threadContextReference } from "./lib/composerContextRecords";
 import {
-  captureQuestionAnswerSend,
   createPendingUserInputVoicePersistentDraft,
   questionAttachmentDraftId,
   changeQuestionAttachmentPreparation,
   clearQuestionAttachmentDraft,
   holdQuestionAttachmentPreparation,
-  onUnrestoredQuestionAttachments,
   setQuestionAttachmentsAside,
   trackPendingUserInputRequest,
   usePendingUserInputAnswers,
@@ -36,16 +34,8 @@ import {
   useQuestionAttachmentPreparation,
 } from "./questionAttachments";
 
-const { release, startUpload, awaitUploads } = vi.hoisted(() => ({
-  release: vi.fn(),
-  startUpload: vi.fn(),
-  awaitUploads: vi.fn<() => Promise<void>>(),
-}));
-vi.mock("./lib/attachmentUploadQueue", () => ({
-  releaseDraftAttachments: release,
-  startAttachmentUpload: startUpload,
-  awaitAttachmentUploads: awaitUploads,
-}));
+const release = vi.hoisted(() => vi.fn());
+vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
 const requestId = ApprovalRequestId.make("request-1");
@@ -55,8 +45,6 @@ beforeEach(() => {
   usePendingUserInputAnswers.setState({}, true);
   usePendingUserInputQuestionIndex.setState({}, true);
   release.mockClear();
-  startUpload.mockClear();
-  awaitUploads.mockReset().mockResolvedValue(undefined);
 });
 it("keeps question files separate from the normal draft and other questions", () => {
   const revoke = vi.spyOn(URL, "revokeObjectURL");
@@ -176,52 +164,6 @@ it.each([
   },
 );
 
-it("sets question attachments aside when neither the queued edit nor the thread has a stored draft yet", () => {
-  const store = useComposerDraftStore.getState();
-  const thread = { environmentId, threadId };
-  const queuedEdit = queuedRunEditDraftId(thread, "run-1");
-  const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
-  onTestFinished(() => {
-    cancelPreparingComposerImages(key);
-    cancelPreparingComposerImages(scopedThreadKey(thread));
-  });
-  addPreparingComposerImages(
-    scopedThreadKey(thread),
-    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, i) => ({
-      id: `thread-preparing-${i}`,
-      name: `thread-preparing-${i}.png`,
-      file: new File(["t"], `thread-preparing-${i}.png`),
-      hidden: false,
-    })),
-  );
-  store.addFiles(key, [
-    {
-      type: "file",
-      id: "ready-0",
-      name: "ready-0.txt",
-      mimeType: "text/plain",
-      sizeBytes: 1,
-      file: new File(["x"], "ready-0.txt", { type: "text/plain" }),
-    },
-  ]);
-  addPreparingComposerImages(key, [
-    {
-      id: "preparing-0",
-      name: "preparing-0.png",
-      file: new File(["p"], "preparing-0.png"),
-      hidden: false,
-    },
-  ]);
-  expect(store.getComposerDraft(queuedEdit)).toBeNull();
-  expect(store.getComposerDraft(thread)).toBeNull();
-
-  expect(setQuestionAttachmentsAside(key, queuedEdit, thread)).toEqual(["ready-0", "preparing-0"]);
-  expect(store.getComposerDraft(queuedEdit)?.files.map(({ id }) => id)).toEqual(["ready-0"]);
-  expect(countPreparingComposerImages(scopedThreadKey(thread))).toBe(
-    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  );
-});
-
 it("clears attachment drafts for requests the thread resolved, wherever they were answered", () => {
   const store = useComposerDraftStore.getState();
   const pending = RuntimeRequestId.make("pending");
@@ -256,7 +198,7 @@ it("clears attachment drafts for requests the thread resolved, wherever they wer
 });
 
 // Stop cancels an open question; a provider timeout expires it. Neither sends the answer.
-it.each(["cancelled", "expired"] as const)(
+it.each(["cancelled"] as const)(
   "returns typed answers and their thread chips to the thread draft when a question is %s",
   (status) => {
     const store = useComposerDraftStore.getState();
@@ -318,111 +260,6 @@ it.each(["cancelled", "expired"] as const)(
   },
 );
 
-it("names a stopped question's attachments the full thread draft could not take", () => {
-  const store = useComposerDraftStore.getState();
-  const request = RuntimeRequestId.make("stopped");
-  const file = (name: string) => ({
-    type: "file" as const,
-    id: name,
-    name,
-    mimeType: "text/plain",
-    sizeBytes: 1,
-    file: new File(["x"], name, { type: "text/plain" }),
-  });
-  store.addFiles(
-    { environmentId, threadId },
-    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => file(`${index}.txt`)),
-  );
-  store.addFiles(questionAttachmentDraftId(environmentId, threadId, request, "first"), [
-    file("notes.txt"),
-  ]);
-  const unrestored = vi.fn();
-  using _listener = { [Symbol.dispose]: onUnrestoredQuestionAttachments(unrestored) };
-
-  makeThreadRequestsResolvedAnnouncer(
-    environmentId,
-    threadId,
-  )([{ id: request, status: "cancelled" }]);
-
-  expect(unrestored).toHaveBeenCalledWith(["notes.txt"]);
-});
-
-it.each([
-  { settles: "never", sends: 1 },
-  { settles: "before it sends", sends: 0 },
-  { settles: "while its attachments upload", sends: 0 },
-])("a captured answer sends $sends times when its question settles $settles", async (row) => {
-  const captured = RuntimeRequestId.make(`captured-${row.settles}`);
-  const indexKey = userInputDraftKey(environmentId, threadId, captured);
-  const uploaded = Promise.withResolvers<void>();
-  awaitUploads.mockReturnValue(uploaded.promise);
-  const settle = () =>
-    makeThreadRequestsResolvedAnnouncer(
-      environmentId,
-      threadId,
-    )([{ id: captured, status: "resolved" }]);
-  const advance = vi.fn();
-  const send = captureQuestionAnswerSend({
-    environmentId,
-    threadId,
-    requestId: captured,
-    questionKeys: [questionAttachmentDraftId(environmentId, threadId, captured, "first")],
-    // Settling prunes the stored position, so a closed question reads as its first one.
-    questionIndex: () => usePendingUserInputQuestionIndex.getState()[indexKey] ?? 0,
-    advance,
-  });
-
-  if (row.settles === "before it sends") settle();
-  send();
-  if (row.settles === "while its attachments upload") settle();
-  uploaded.resolve();
-  await uploaded.promise;
-
-  expect(advance).toHaveBeenCalledTimes(row.sends);
-});
-
-it("a captured answer uploads the image and file that landed after its composer left", () => {
-  const captured = RuntimeRequestId.make("captured-late-attachments");
-  const key = questionAttachmentDraftId(environmentId, threadId, captured, "first");
-  const send = captureQuestionAnswerSend({
-    environmentId,
-    threadId,
-    requestId: captured,
-    questionKeys: [key],
-    questionIndex: () => 0,
-    advance: () => {},
-  });
-  const store = useComposerDraftStore.getState();
-  const file = (id: string, bytes: File | null) => ({
-    type: "file" as const,
-    id,
-    name: `${id}.txt`,
-    mimeType: "text/plain",
-    sizeBytes: 4,
-    file: bytes,
-  });
-  store.addImages(key, [
-    {
-      type: "image",
-      id: "late-image",
-      name: "late.png",
-      mimeType: "image/png",
-      sizeBytes: 5,
-      previewUrl: "blob:late-image",
-      file: new File(["image"], "late.png", { type: "image/png" }),
-    },
-  ]);
-  // A file whose bytes are gone waits to be attached again, so it cannot upload.
-  store.addFiles(key, [file("late-file", new File(["late"], "late.txt")), file("marker", null)]);
-
-  send();
-
-  expect(startUpload.mock.calls.map(([upload]) => upload.image.id)).toEqual([
-    "late-image",
-    "late-file",
-  ]);
-});
-
 it("persists question voice drafts while pending and stops writing once resolved", () => {
   const request = RuntimeRequestId.make("voice-question");
   const requestKey = userInputDraftKey(environmentId, threadId, request);
@@ -463,37 +300,4 @@ it("persists question voice drafts while pending and stops writing once resolved
   expect(draft.readStoredText()).toBeNull();
   draft.commitStoredText("ignored after resolved announcement");
   expect(usePendingUserInputAnswers.getState()[requestKey]).toBeUndefined();
-});
-
-it("routes late dictation for a cancelled question to the thread draft while keeping answers closed", () => {
-  const request = RuntimeRequestId.make("cancelled-voice-question");
-  const requestKey = userInputDraftKey(environmentId, threadId, request);
-  const question = {
-    id: "q1",
-    options: [{ label: "Option A", value: "a" }],
-  };
-  trackPendingUserInputRequest(environmentId, threadId, request);
-  const draft = createPendingUserInputVoicePersistentDraft({
-    environmentId,
-    threadId,
-    requestId: request,
-    question,
-    questionIndex: 0,
-    onOpen: vi.fn(),
-  });
-
-  makeThreadRequestsResolvedAnnouncer(
-    environmentId,
-    threadId,
-  )([{ id: request, status: "cancelled" }]);
-
-  expect(draft.retired()).toBe(true);
-  expect(draft.readStoredText()).toBe("");
-  draft.commitStoredText("late dictated answer");
-  expect(usePendingUserInputAnswers.getState()[requestKey]).toBeUndefined();
-  expect(
-    useComposerDraftStore.getState().getComposerDraft({ environmentId, threadId })?.prompt,
-  ).toBe("late dictated answer");
-  // Consumed once: subsequent reads treat the cancelled request as gone.
-  expect(draft.readStoredText()).toBeNull();
 });

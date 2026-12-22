@@ -1,4 +1,4 @@
-import { ThreadId } from "@onicode/contracts";
+import { RunId, ThreadId } from "@onicode/contracts";
 import { describe, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
@@ -7,11 +7,18 @@ const { Thread } = Story;
 const { THREAD_ID } = Thread;
 const THREAD = Thread.projection({ title: "Cached thread" });
 
+const paginatedServerConfig = {
+  threadResumeCompletionMarker: true,
+  threadSnapshotPagination: true,
+} as const;
+
 describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolution", () => {
   it.effect(
     "retains warm thread data across remounts and aborts in-flight history loads on unmount",
     () => {
-      const box = Thread.box("env-thread-warm-retention");
+      const box = Thread.box("env-thread-warm-retention", {
+        serverConfig: paginatedServerConfig,
+      });
 
       return Story.make({ name: "thread-warm-retention-and-abort", hosts: [box] })(
         Thread.open(box, {
@@ -71,7 +78,9 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
   it.effect(
     "opens from bounded socket snapshots without HTTP and merges older history pages",
     () => {
-      const box = Thread.box("env-thread-socket-snapshot");
+      const box = Thread.box("env-thread-socket-snapshot", {
+        serverConfig: paginatedServerConfig,
+      });
       const olderItem = Thread.workItem("socket-fallback-older-item", null, 1, {
         title: "Earlier command",
         input: "pwd",
@@ -125,7 +134,9 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
   it.effect(
     "orders mixed replay batches around a replacement snapshot and advances the resume cursor",
     () => {
-      const box = Thread.box("env-thread-replay-batch");
+      const box = Thread.box("env-thread-replay-batch", {
+        serverConfig: paginatedServerConfig,
+      });
       const batchThreadId = ThreadId.make("thread-replay-batch");
       const batchThread = Thread.projection({ threadId: batchThreadId, title: "Cached thread" });
 
@@ -181,6 +192,7 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
 
       return Story.make({ name: "deferred-targeted-jump-and-reconcile", hosts: [box] })(
         Thread.open(box, {
+          bounded: () => Thread.boundedSnapshot(20, initialProjection, 1200),
           history: (url) => {
             const matched = runs.find((run) => run.cursor === url.searchParams.get("cursor"));
             return matched === undefined
@@ -191,15 +203,11 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
                   gate: "run1",
                 });
           },
-          initialItems: () => [
-            Thread.snapshot(20, initialProjection, { latestLocalTurnOrdinal: 1200 }),
-            Thread.synced(),
-          ],
+          initialItems: () => [Thread.synced()],
           getTurnItem: (itemId) => (itemId === backgroundRunning.id ? backgroundCompleted : null),
         }),
         Thread.openLive(box, THREAD_ID),
         Thread.acceptSub(box),
-        Thread.await(box, THREAD_ID, { status: "live", sequence: 20 }),
 
         Thread.loadEarlier(box, THREAD_ID, {
           as: "jump1",
@@ -256,6 +264,7 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
 
       return Story.make({ name: "deferred-untargeted-jumps", hosts: [box] })(
         Thread.open(box, {
+          bounded: () => Thread.boundedSnapshot(20, initialProjection, 1200),
           history: (url) => {
             const matched = runs.find((run) => run.cursor === url.searchParams.get("cursor"));
             if (matched === undefined) return Thread.httpStatus(404, "Not found");
@@ -268,14 +277,10 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
               deferredTurn: true,
             });
           },
-          initialItems: () => [
-            Thread.snapshot(20, initialProjection, { latestLocalTurnOrdinal: 1200 }),
-            Thread.synced(),
-          ],
+          initialItems: () => [Thread.synced()],
         }),
         Thread.openLive(box, THREAD_ID),
         Thread.acceptSub(box),
-        Thread.await(box, THREAD_ID, { status: "live", sequence: 20 }),
 
         // Untargeted jump without runId caps at 2 folds (jump-5, jump-4).
         Thread.loadEarlier(box, THREAD_ID, {
@@ -356,6 +361,7 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
 
       return Story.make({ name: "deferred-replace-snapshot-abort", hosts: [box] })(
         Thread.open(box, {
+          bounded: () => Thread.boundedSnapshot(20, initialProjection, 360),
           history: () =>
             Thread.historyPage(20, [replaceRun.expandedAnchor, replaceRun.mid.item], {
               threadId: replaceThreadId,
@@ -363,14 +369,10 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
               deferredTurn: true,
               gate: "replace",
             }),
-          initialItems: () => [
-            Thread.snapshot(20, initialProjection, { latestLocalTurnOrdinal: 360 }),
-            Thread.synced(),
-          ],
+          initialItems: () => [Thread.synced()],
         }),
         Thread.openLive(box, replaceThreadId),
         Thread.acceptSub(box),
-        Thread.await(box, replaceThreadId, { status: "live", sequence: 20 }),
         Thread.loadEarlier(box, replaceThreadId, {
           as: "replaceJump",
           throughEntryId: "msg-replace-mid",
@@ -384,6 +386,306 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
         Thread.expect(box, replaceThreadId, {
           history: { loading: false, error: null },
           visibleItems: [replaceRun.final.item.id],
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "reloads without deferTurns on a downgraded server, pages off-window folds, and omits deferTurns afterwards",
+    () => {
+      const box = Thread.box("env-downgrade-window");
+      const windowThreadId = ThreadId.make("thread-downgrade-window");
+      const deferredCursor = Thread.cursor(windowThreadId, {
+        si: "item-window-work-2",
+        p: 3,
+        dt: true,
+      });
+      const legacyCursor = Thread.cursor(windowThreadId, { si: "item-window-work-2", p: 3 });
+      const olderCursor = Thread.cursor(windowThreadId, { si: "item-window-newer", p: 5 });
+      const windowRun = Thread.deferredRun("window", 1, {
+        threadId: windowThreadId,
+        cursor: deferredCursor,
+        legacyCursor,
+        itemCount: 3,
+        lastOrdinal: 3,
+        midOffset: 1,
+        finalOffset: 3,
+      });
+      const windowWork2 = Thread.workItem("item-window-work-2", windowRun.runId, 3, {
+        threadId: windowThreadId,
+      });
+      const newerRunId = RunId.make("run-window-newer");
+      const newerItem = Thread.workItem("item-window-newer", newerRunId, 5, {
+        threadId: windowThreadId,
+      });
+      const newerReply = Thread.turnMessage(
+        "item-window-newer-reply",
+        "msg-window-newer",
+        newerRunId,
+        6,
+        "Newer.",
+        windowThreadId,
+      );
+      const initialProjection = Thread.projection({
+        threadId: windowThreadId,
+        messages: [windowRun.final.message, newerReply.message],
+        turnItems: [windowRun.anchor, windowRun.final.item, newerItem, newerReply.item],
+      });
+      const reloadedProjection = Thread.projection({
+        threadId: windowThreadId,
+        messages: [newerReply.message],
+        turnItems: [newerItem, newerReply.item],
+      });
+
+      return Story.make({ name: "downgrade-window-recovery", hosts: [box] })(
+        Thread.open(box, {
+          bounded: (url) => {
+            const withoutDeferTurns = url.searchParams.get("deferTurns") !== "1";
+            return Thread.boundedSnapshot(
+              40,
+              withoutDeferTurns ? reloadedProjection : initialProjection,
+              6,
+              {
+                historyCursor: withoutDeferTurns ? olderCursor : null,
+                hasMoreHistory: withoutDeferTurns,
+              },
+            );
+          },
+          history: (url) => {
+            const cursor = url.searchParams.get("cursor");
+            if (cursor === deferredCursor || cursor === legacyCursor) {
+              return Thread.historyPage(40, [windowRun.expandedAnchor, windowWork2], {
+                threadId: windowThreadId,
+              });
+            }
+            if (cursor === olderCursor) {
+              return Thread.historyPage(
+                40,
+                [windowRun.legacyAnchor!, windowRun.mid.item, windowRun.final.item],
+                {
+                  threadId: windowThreadId,
+                  messages: [windowRun.mid.message, windowRun.final.message],
+                  nextCursor: "earlier-cursor",
+                  hasMoreHistory: true,
+                },
+              );
+            }
+            return Thread.historyPage(40, [], { threadId: windowThreadId });
+          },
+          initialItems: () => [Thread.synced()],
+        }),
+        Thread.openLive(box, windowThreadId),
+        Thread.loadEarlier(box, windowThreadId, {
+          workAnchorId: windowRun.anchorId,
+          expect: "loaded",
+        }),
+        Thread.expectHost(box, {
+          boundedDeferTurns: ["1", null],
+          historyCursors: [deferredCursor, olderCursor, legacyCursor],
+        }),
+        Thread.expect(box, windowThreadId, {
+          visibleItems: [
+            "item-window-anchor",
+            "item-window-mid",
+            "item-window-work-2",
+            "item-window-final",
+            "item-window-newer",
+            "item-window-newer-reply",
+          ],
+          messages: ["msg-window-mid", "msg-window-final", "msg-window-newer"],
+          expandedItems: ["item-window-anchor"],
+        }),
+        Thread.loadEarlier(box, windowThreadId, { expect: "loaded" }),
+        Thread.expectHost(box, {
+          lastHistoryParams: { cursor: "earlier-cursor", deferTurns: null },
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "ignores a stale downgrade-reload 404 after a newer WS snapshot replaces the thread",
+    () => {
+      const box = Thread.box("env-downgrade-stale-404");
+      const staleThreadId = ThreadId.make("thread-downgrade-stale-404");
+      const staleRun = Thread.deferredRun("stale404", 1, {
+        threadId: staleThreadId,
+        itemCount: 2,
+        lastOrdinal: 2,
+        finalOffset: 2,
+      });
+      const restored = Thread.turnMessage(
+        "item-stale404-restored",
+        "msg-stale404-restored",
+        staleRun.runId,
+        4,
+        "Restored.",
+        staleThreadId,
+      );
+      const initialProjection = Thread.projection({
+        threadId: staleThreadId,
+        messages: [staleRun.final.message],
+        turnItems: [staleRun.anchor, staleRun.final.item],
+      });
+      const restoredProjection = Thread.projection({
+        threadId: staleThreadId,
+        messages: [restored.message],
+        turnItems: [restored.item],
+      });
+
+      return Story.make({ name: "downgrade-stale-404", hosts: [box] })(
+        Thread.open(box, {
+          bounded: (url) =>
+            url.searchParams.get("deferTurns") !== "1"
+              ? Thread.httpJson(
+                  404,
+                  {
+                    _tag: "EnvironmentResourceNotFoundError",
+                    code: "not_found",
+                    reason: "thread_not_found",
+                    traceId: "trace-stale-downgrade-404",
+                  },
+                  { gate: "reload" },
+                )
+              : Thread.boundedSnapshot(50, initialProjection, 3),
+          history: () =>
+            Thread.historyPage(50, [staleRun.expandedAnchor], { threadId: staleThreadId }),
+          initialItems: () => [Thread.synced()],
+        }),
+        Thread.openLive(box, staleThreadId),
+        Thread.acceptSub(box),
+        Thread.loadEarlier(box, staleThreadId, { as: "expand", workAnchorId: staleRun.anchorId }),
+        Thread.awaitGate(box, "reload"),
+        Thread.push(box, Thread.snapshot(51, restoredProjection)),
+        Thread.await(box, staleThreadId, { turnItems: [restored.item.id] }),
+        Thread.releaseGate(box, "reload"),
+        Thread.awaitTask(box, "expand", { expect: "noop" }),
+        Thread.expect(box, staleThreadId, {
+          notStatus: "deleted",
+          turnItems: ["item-stale404-restored"],
+        }),
+        Thread.expectHost(box, { threadRemoves: 0 }),
+      );
+    },
+  );
+
+  it.effect(
+    "rewinds sequence under applyLock, invalidates prior stream attempt, and replays missed events on resubscribe",
+    () => {
+      const box = Thread.box("env-downgrade-rewind");
+      const rewindThreadId = ThreadId.make("thread-downgrade-rewind");
+      const rewindRun = Thread.deferredRun("rewind", 1, {
+        threadId: rewindThreadId,
+        itemCount: 3,
+        lastOrdinal: 3,
+        midOffset: 1,
+        finalOffset: 3,
+      });
+      const bgRunning1 = Thread.workItem("item-rewind-bg-1", rewindRun.runId, 5, {
+        threadId: rewindThreadId,
+        status: "running",
+      });
+      const bgCompleted1 = Thread.workItem("item-rewind-bg-1", rewindRun.runId, 5, {
+        threadId: rewindThreadId,
+      });
+      const bgRunning2 = Thread.workItem("item-rewind-bg-2", rewindRun.runId, 6, {
+        threadId: rewindThreadId,
+        status: "running",
+      });
+      // An active run suppresses cache persistence so reconcilePendingWork calls loadThread under applyLock.
+      const initialProjection = Thread.projection({
+        threadId: rewindThreadId,
+        activeRunId: "run-rewind-active",
+        messages: [rewindRun.final.message],
+        turnItems: [rewindRun.anchor, rewindRun.final.item, bgRunning1, bgRunning2],
+      });
+      const reloadedProjection = Thread.projection({
+        threadId: rewindThreadId,
+        activeRunId: "run-rewind-active",
+        messages: [rewindRun.mid.message, rewindRun.final.message],
+        turnItems: [
+          rewindRun.expandedAnchor,
+          rewindRun.mid.item,
+          rewindRun.final.item,
+          bgRunning1,
+          bgRunning2,
+        ],
+      });
+      const [event11, event12, event13, event14] = [11, 12, 13, 14].map((seq, idx) =>
+        Thread.workItemEvent(
+          rewindThreadId,
+          rewindRun.runId,
+          seq,
+          `item-rewind-live-${seq}`,
+          7 + idx,
+        ),
+      );
+      const replayableEvents = [event11!, event12!, event13!] as const;
+
+      return Story.make({ name: "downgrade-sequence-rewind", hosts: [box] })(
+        Thread.open(box, {
+          bounded: (url) =>
+            url.searchParams.get("deferTurns") !== "1"
+              ? Thread.boundedSnapshot(10, reloadedProjection, 6, { signal: "reloadResolved" })
+              : Thread.boundedSnapshot(10, initialProjection, 6),
+          history: () =>
+            Thread.historyPage(10, [rewindRun.expandedAnchor], { threadId: rewindThreadId }),
+          getTurnItem: (itemId) => (itemId === bgRunning1.id ? bgCompleted1 : bgRunning2),
+          initialItems: (input, attempt) => {
+            if (attempt === 1) return [Thread.synced()];
+            const afterSequence = input.afterSequence ?? 0;
+            const replayed = replayableEvents.filter(
+              (item) => item.kind === "event" && item.sequence > afterSequence,
+            );
+            return [...replayed, Thread.synced()];
+          },
+          gateStorageLoad: { threadId: rewindThreadId, gate: "lock", skipFirst: 1 },
+        }),
+        Thread.openLive(box, rewindThreadId),
+        Thread.acceptSub(box, { as: "first" }),
+        Thread.await(box, rewindThreadId, { sequence: 10 }),
+
+        Thread.pushOn(box, "first", event11!),
+        Thread.pushOn(box, "first", event12!),
+        Thread.await(box, rewindThreadId, { sequence: 12 }),
+
+        Thread.reconcilePendingWork(box, rewindThreadId, { as: "reconcile" }),
+        Thread.awaitGate(box, "lock"),
+        Thread.loadEarlier(box, rewindThreadId, { as: "expand", workAnchorId: rewindRun.anchorId }),
+        Thread.awaitGate(box, "reloadResolved"),
+        Thread.flushMicrotasks(),
+
+        Thread.pushOn(box, "first", event13!),
+        Thread.flushMicrotasks(),
+
+        Thread.releaseGate(box, "lock"),
+        Thread.awaitTask(box, "reconcile"),
+        Thread.awaitTask(box, "expand", { expect: "loaded" }),
+
+        Thread.acceptSub(box, { as: "second" }),
+        Thread.await(box, rewindThreadId, {
+          status: "live",
+          minSequence: 13,
+          visibleItemsInclude: [
+            "item-rewind-mid",
+            "item-rewind-live-11",
+            "item-rewind-live-12",
+            "item-rewind-live-13",
+          ],
+        }),
+        Thread.expectHost(box, {
+          subscribeInputs: [
+            { afterSequence: 10, acceptDeferredTurns: true },
+            { afterSequence: 10, acceptDeferredTurns: undefined },
+          ],
+        }),
+
+        Thread.pushOn(box, "second", event14!),
+        Thread.await(box, rewindThreadId, {
+          status: "live",
+          sequence: 14,
+          visibleItemsInclude: ["item-rewind-live-14"],
         }),
       );
     },

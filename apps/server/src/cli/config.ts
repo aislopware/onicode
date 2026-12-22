@@ -6,11 +6,8 @@ import {
   type SignalExport,
 } from "@onicode/shared/observability";
 import * as OtelEnvironment from "@onicode/shared/otelEnvironment";
-import {
-  noPersistedServerObservabilitySettings,
-  parsePersistedServerObservabilitySettings,
-} from "@onicode/shared/serverSettings";
-import { DesktopBackendBootstrap, SemverVersionString } from "@onicode/contracts";
+import { parsePersistedServerObservabilitySettings } from "@onicode/shared/serverSettings";
+import { DesktopBackendBootstrap } from "@onicode/contracts";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -18,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as LogLevel from "effect/LogLevel";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -25,12 +23,13 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as CliError from "effect/cli/CliError";
 
 import { readBootstrapEnvelope } from "../bootstrap.ts";
-import { resolveServiceLauncherMode } from "../service/serviceLauncherClient.ts";
+import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { isServerOwnershipHeld } from "../serverOwnership.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { readRunningServerState } from "./runningServer.ts";
-import { baseDirFlag, devFlag } from "./serverFlags.ts";
+import { baseDirFlag, devUrlFlag } from "./serverFlags.ts";
 export { baseDirFlag, sharedServerCommandFlags } from "./serverFlags.ts";
 
 export const traceFileConfig = Config.String("ONICODE_TRACE_FILE").pipe(
@@ -78,12 +77,17 @@ const EnvServerConfig = Config.all({
   port: Config.Port("ONICODE_PORT").pipe(Config.option, Config.map(Option.getOrUndefined)),
   host: Config.String("ONICODE_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
   oniHome: Config.String("ONICODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  dev: Config.Boolean("ONICODE_DEV").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  minClientVersion: Config.schema(SemverVersionString, "ONICODE_MIN_CLIENT_VERSION").pipe(
-    Config.option,
-    Config.map(Option.getOrUndefined),
+  devUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  devAllowedOrigins: Config.String("ONICODE_DEV_ALLOWED_ORIGINS").pipe(
+    Config.withDefault(""),
+    Config.map((value) =>
+      value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0),
+    ),
   ),
-  allowVersionMismatch: Config.Boolean("ONICODE_ALLOW_VERSION_MISMATCH").pipe(
+  noBrowser: Config.Boolean("ONICODE_NO_BROWSER").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
@@ -108,11 +112,27 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   lan: Config.Boolean("ONICODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  tailnetOnly: Config.Boolean("ONICODE_TAILNET_ONLY").pipe(
-    Config.option,
-    Config.map(Option.getOrUndefined),
-  ),
 });
+
+const DevAuthTokenConfig = Config.Redacted("ONICODE_DEV_AUTH_TOKEN").pipe(
+  Config.map((token) => Redacted.make(Redacted.value(token).trim())),
+  Config.mapEffect((token) =>
+    Redacted.value(token).length === 0 || Redacted.value(token).length >= 32
+      ? Effect.succeed(token)
+      : Effect.fail(
+          new Config.ConfigError(
+            new Schema.SchemaError(
+              new SchemaIssue.InvalidValue({
+                message: "ONICODE_DEV_AUTH_TOKEN must contain at least 32 characters.",
+              }),
+            ),
+          ),
+        ),
+  ),
+  Config.option,
+  Config.map(Option.filter((token) => Redacted.value(token).length > 0)),
+  Config.map(Option.getOrUndefined),
+);
 
 export interface CliServerFlags {
   readonly mode: Option.Option<ServerConfig.RuntimeMode>;
@@ -120,26 +140,24 @@ export interface CliServerFlags {
   readonly host: Option.Option<string>;
   readonly baseDir: Option.Option<string>;
   readonly cwd: Option.Option<string>;
-  readonly dev: Option.Option<boolean>;
-  readonly minClientVersion: Option.Option<string>;
-  readonly allowVersionMismatch: Option.Option<boolean>;
+  readonly devUrl: Option.Option<URL>;
+  readonly noBrowser: Option.Option<boolean>;
   readonly bootstrapFd: Option.Option<number>;
   readonly autoBootstrapProjectFromCwd: Option.Option<boolean>;
   readonly logWebSocketEvents: Option.Option<boolean>;
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
   readonly lan: Option.Option<boolean>;
-  readonly tailnetOnly: Option.Option<boolean>;
 }
 
 export interface CliAuthLocationFlags {
   readonly baseDir: Option.Option<string>;
-  readonly dev?: Option.Option<boolean>;
+  readonly devUrl?: Option.Option<URL>;
 }
 
 export const authLocationFlags = {
   baseDir: baseDirFlag,
-  dev: devFlag,
+  devUrl: devUrlFlag,
 } as const;
 
 export const projectLocationFlags = {
@@ -152,21 +170,30 @@ const resolveOptionPrecedence = <Value>(
 
 const loadPersistedObservabilitySettings = Effect.fn(function* (settingsPath: string) {
   const fs = yield* FileSystem.FileSystem;
-  const exists = yield* fs.exists(settingsPath).pipe(Effect.orElseSucceed(() => true));
+  const exists = yield* fs.exists(settingsPath).pipe(Effect.orElseSucceed(() => false));
   if (!exists) {
-    return noPersistedServerObservabilitySettings;
+    return { otlpTracesUrl: undefined, otlpMetricsUrl: undefined, otlpLogsUrl: undefined };
   }
 
-  // An unreadable file parses as invalid, which keeps error reporting off.
   const raw = yield* fs.readFileString(settingsPath).pipe(Effect.orElseSucceed(() => ""));
   return parsePersistedServerObservabilitySettings(raw);
 });
 
+export const normalizeServerCwdArgument = Effect.fn("config.normalizeServerCwdArgument")(function* (
+  argument: string,
+) {
+  const cwd = argument.trimEnd();
+  const trimmed = cwd.trimStart();
+  if (cwd === trimmed || trimmed === "." || trimmed === "..") return trimmed;
+  const path = yield* Path.Path;
+  return path.parse(yield* expandHomePath(trimmed)).root === "" ? cwd : trimmed;
+});
+
 export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(function* (
-  flags: Omit<CliServerFlags, "minClientVersion" | "allowVersionMismatch"> &
-    Partial<Pick<CliServerFlags, "minClientVersion" | "allowVersionMismatch">>,
+  flags: CliServerFlags,
   cliLogLevel: Option.Option<LogLevel.LogLevel>,
   options?: {
+    readonly startupPresentation?: ServerConfig.StartupPresentation;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
     readonly prepareDirectories?: boolean;
@@ -187,16 +214,14 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     host: flags.host ?? Option.none(),
     baseDir: flags.baseDir ?? Option.none(),
     cwd: flags.cwd ?? Option.none(),
-    dev: flags.dev ?? Option.none(),
-    minClientVersion: flags.minClientVersion ?? Option.none(),
-    allowVersionMismatch: flags.allowVersionMismatch ?? Option.none(),
+    devUrl: flags.devUrl ?? Option.none(),
+    noBrowser: flags.noBrowser ?? Option.none(),
     bootstrapFd: flags.bootstrapFd ?? Option.none(),
     autoBootstrapProjectFromCwd: flags.autoBootstrapProjectFromCwd ?? Option.none(),
     logWebSocketEvents: flags.logWebSocketEvents ?? Option.none(),
     tailscaleServeEnabled: flags.tailscaleServeEnabled ?? Option.none(),
     tailscaleServePort: flags.tailscaleServePort ?? Option.none(),
     lan: flags.lan ?? Option.none(),
-    tailnetOnly: flags.tailnetOnly ?? Option.none(),
   } satisfies CliServerFlags;
   const bootstrapFd = Option.getOrUndefined(normalizedFlags.bootstrapFd) ?? env.bootstrapFd;
   const bootstrapEnvelope =
@@ -211,32 +236,15 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       Option.fromUndefinedOr(env.mode),
       Option.fromUndefinedOr(bootstrap?.mode),
     ),
-    () => "standalone",
+    () => "web",
   );
 
-  const dev = Option.getOrElse(
-    resolveOptionPrecedence(normalizedFlags.dev, Option.fromUndefinedOr(env.dev)),
-    () => false,
+  const devUrl = Option.getOrElse(
+    resolveOptionPrecedence(normalizedFlags.devUrl, Option.fromUndefinedOr(env.devUrl)),
+    () => undefined,
   );
-  const minClientVersion = Option.getOrUndefined(
-    resolveOptionPrecedence(
-      normalizedFlags.minClientVersion,
-      Option.fromUndefinedOr(env.minClientVersion),
-    ),
-  );
-  const allowVersionMismatchRequested = Option.getOrElse(
-    resolveOptionPrecedence(
-      normalizedFlags.allowVersionMismatch,
-      Option.fromUndefinedOr(env.allowVersionMismatch),
-    ),
-    () => false,
-  );
-  if (allowVersionMismatchRequested && !dev) {
-    yield* Effect.logWarning(
-      "Ignoring --allow-version-mismatch / ONICODE_ALLOW_VERSION_MISMATCH because --dev mode is not enabled.",
-    );
-  }
-  const allowVersionMismatch = dev && allowVersionMismatchRequested;
+  const devAuthToken =
+    mode === "web" && devUrl !== undefined ? yield* DevAuthTokenConfig : undefined;
   const explicitBaseDir = resolveOptionPrecedence(
     normalizedFlags.baseDir,
     Option.fromUndefinedOr(env.oniHome),
@@ -246,24 +254,34 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       resolveOptionPrecedence(explicitBaseDir, Option.fromUndefinedOr(bootstrap?.oniHome)),
     ),
   );
-  const rawCwd = Option.getOrElse(normalizedFlags.cwd, () => process.cwd());
+  const rawCwd = Option.isSome(normalizedFlags.cwd)
+    ? yield* normalizeServerCwdArgument(normalizedFlags.cwd.value)
+    : process.cwd();
   const cwd = path.resolve(yield* expandHomePath(rawCwd));
-  const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, dev, {
+  const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
     baseDirIsExplicit: Option.isSome(explicitBaseDir),
   });
   // An interactive CLI must not start over a discovered server. Lifetime locking
   // and supervisor handoff are separate; this preflight cannot arbitrate two starts.
-  if (options?.rejectRunningServer && mode === "standalone") {
-    const runtime = yield* readRunningServerState(derivedPaths.serverRuntimeStatePath);
-    // A killed container can leave a record with the new server's own PID.
-    if (Option.isSome(runtime) && runtime.value.pid !== process.pid) {
+  if (options?.rejectRunningServer && mode === "web") {
+    const runtime = yield* readPersistedServerRuntimeState(derivedPaths.serverRuntimeStatePath);
+    // A killed container can leave a record whose PID is now ours or an unrelated process's.
+    // Lock-aware records are live only while their owner still holds the lock.
+    if (
+      Option.isSome(runtime) &&
+      runtime.value.pid > 0 &&
+      runtime.value.pid !== process.pid &&
+      isProcessAlive(runtime.value.pid) &&
+      (runtime.value.ownerId === undefined ||
+        isServerOwnershipHeld(derivedPaths.serverRuntimeStatePath))
+    ) {
       // Bare `onicode pair` prefers a linked worktree's `.onicode`, so always name this home.
       const { command: pairCommand } = yield* resolveHostCliCommand("pair", [
         "--base-dir",
         baseDir,
       ]);
       return yield* new CliError.UserError({
-        cause: `An Onicode server is already running for ${baseDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). To connect, run \`${pairCommand}\` and paste the pairing URL it prints into Add environment in the desktop or mobile app. To start another server, stop this one first or use a different --base-dir.`,
+        cause: `A Onicode server is already running for ${baseDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). To open it, run \`${pairCommand}\` and open the pairing URL it prints. To start another server, stop this one first or use a different --base-dir.`,
       });
     }
   }
@@ -276,6 +294,17 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const persistedObservabilitySettings = yield* loadPersistedObservabilitySettings(
     derivedPaths.settingsPath,
   );
+  const startupPresentation = options?.startupPresentation ?? "browser";
+  const isHeadlessStartup = startupPresentation === "headless";
+  const noBrowser = Option.getOrElse(
+    resolveOptionPrecedence(
+      isHeadlessStartup ? Option.some(true) : Option.none(),
+      normalizedFlags.noBrowser,
+      Option.fromUndefinedOr(env.noBrowser),
+      Option.fromUndefinedOr(bootstrap?.noBrowser),
+    ),
+    () => mode === "desktop",
+  );
   const desktopBootstrapToken = bootstrap?.desktopBootstrapToken;
   const desktopBootstrapSecret = bootstrap?.desktopBootstrapSecret;
   const desktopReadinessSecret = bootstrap?.desktopReadinessSecret;
@@ -286,23 +315,21 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const desktopBrowserFd = bootstrap?.desktopBrowserFd;
   const desktopBrowserControlFd = bootstrap?.desktopBrowserControlFd;
   const resourceMonitorPath = bootstrap?.resourceMonitorPath;
-  const secretBrokerPath = bootstrap?.secretBrokerPath;
-  const secretShimPath = bootstrap?.secretShimPath;
-  const secretApproverPath = bootstrap?.secretApproverPath;
   const autoBootstrapProjectFromCwd = Option.getOrElse(
     resolveOptionPrecedence(
       Option.fromUndefinedOr(options?.forceAutoBootstrapProjectFromCwd),
+      isHeadlessStartup ? Option.some(false) : Option.none(),
       normalizedFlags.autoBootstrapProjectFromCwd,
       Option.fromUndefinedOr(env.autoBootstrapProjectFromCwd),
     ),
-    () => mode === "standalone",
+    () => mode === "web",
   );
   const logWebSocketEvents = Option.getOrElse(
     resolveOptionPrecedence(
       normalizedFlags.logWebSocketEvents,
       Option.fromUndefinedOr(env.logWebSocketEvents),
     ),
-    () => dev,
+    () => Boolean(devUrl),
   );
   const tailscaleServeEnabled = Option.getOrElse(
     resolveOptionPrecedence(
@@ -320,6 +347,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ),
     () => 443,
   );
+  const staticDir = devUrl ? undefined : yield* ServerConfig.resolveStaticDir();
   const explicitHost = resolveOptionPrecedence(
     normalizedFlags.host,
     Option.fromUndefinedOr(env.host),
@@ -332,29 +360,21 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       return normalizeHostname(host) === "localhost" ? "127.0.0.1" : host;
     }),
   );
-  // Private networks only, so clients learn a LAN address. `onicode service install`
-  // writes ONICODE_LAN=false for a new service; one installed before ONICODE_LAN
-  // existed keeps listening.
+  // Private networks only, so clients learn a LAN address and prefer it over
+  // T3 Connect. `onicode service install` writes ONICODE_LAN=false for a new
+  // service; one installed before ONICODE_LAN existed keeps listening.
   const lan = resolveOptionPrecedence(normalizedFlags.lan, Option.fromUndefinedOr(env.lan));
   const privateNetworkOnly =
     Option.isNone(explicitHost) &&
-    mode === "standalone" &&
+    mode === "web" &&
     (Option.isSome(lan)
       ? lan.value
       : yield* resolveServiceLauncherMode().pipe(
           Effect.map((launcher) => launcher.managed),
           Effect.orElseSucceed(() => false),
         ));
-  const tailnetOnly = Option.getOrElse(
-    resolveOptionPrecedence(
-      normalizedFlags.tailnetOnly,
-      Option.fromUndefinedOr(env.tailnetOnly),
-      Option.fromUndefinedOr(bootstrap?.tailnetOnly),
-    ),
-    () => false,
-  );
   const host = Option.getOrElse(explicitHost, () =>
-    privateNetworkOnly || tailnetOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
+    privateNetworkOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
   );
   const port = yield* Option.match(
     resolveOptionPrecedence(
@@ -422,7 +442,6 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     otlpTracesExport: traces?.export ?? signalExport,
     otlpMetricsExport: metrics?.export ?? signalExport,
     otlpLogsExport: logs?.export ?? signalExport,
-    errorReportingEnabled: persistedObservabilitySettings.errorReporting,
     ...(traces !== undefined ? { otlpTracesSource: traces.source } : {}),
     ...(traces?.variable !== undefined ? { otlpTracesVariable: traces.variable } : {}),
     ...(metrics !== undefined ? { otlpMetricsSource: metrics.source } : {}),
@@ -438,10 +457,12 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     serverTracePath,
     host,
     ...(privateNetworkOnly ? { privateNetworkOnly } : {}),
-    ...(tailnetOnly ? { tailnetOnly } : {}),
-    dev,
-    ...(minClientVersion === undefined ? {} : { minClientVersion }),
-    ...(allowVersionMismatch ? { allowVersionMismatch } : {}),
+    staticDir,
+    devUrl,
+    ...(devAuthToken === undefined ? {} : { devAuthToken }),
+    devAllowedOrigins: env.devAllowedOrigins,
+    noBrowser,
+    startupPresentation,
     desktopBootstrapToken,
     ...(desktopBootstrapSecret === undefined ? {} : { desktopBootstrapSecret }),
     ...(desktopReadinessSecret === undefined ? {} : { desktopReadinessSecret }),
@@ -452,9 +473,6 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     desktopBrowserFd,
     desktopBrowserControlFd,
     resourceMonitorPath,
-    ...(secretBrokerPath === undefined ? {} : { secretBrokerPath }),
-    ...(secretShimPath === undefined ? {} : { secretShimPath }),
-    ...(secretApproverPath === undefined ? {} : { secretApproverPath }),
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,
     tailscaleServeEnabled,
@@ -476,16 +494,14 @@ export const resolveCliAuthConfig = (
       host: Option.none(),
       baseDir: flags.baseDir,
       cwd: Option.none(),
-      dev: flags.dev ?? Option.none(),
-      minClientVersion: Option.none(),
-      allowVersionMismatch: Option.none(),
+      devUrl: flags.devUrl ?? Option.none(),
+      noBrowser: Option.none(),
       bootstrapFd: Option.none(),
       autoBootstrapProjectFromCwd: Option.none(),
       logWebSocketEvents: Option.none(),
       tailscaleServeEnabled: Option.none(),
       tailscaleServePort: Option.none(),
       lan: Option.none(),
-      tailnetOnly: Option.none(),
     },
     cliLogLevel,
     options,

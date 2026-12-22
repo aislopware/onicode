@@ -96,7 +96,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
 }
 
 describe("manual usage refresh", () => {
-  it.each(["success", "failure"])("waits for the rescan after a pricing %s", async (result) => {
+  it.each(["success"])("waits for the rescan after a pricing %s", async (result) => {
     const {
       environments: [environment],
       refresh,

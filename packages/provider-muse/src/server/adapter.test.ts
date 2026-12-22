@@ -2,16 +2,19 @@ import { assert, describe, it } from "@effect/vitest";
 import { MspError } from "@muse-code/sdk";
 import {
   EnvironmentId,
+  MessageId,
   MUSE_DEFAULT_MODEL,
+  NodeId,
   type OrchestrationV2ProviderThread,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
+  RunId,
   ThreadId,
 } from "@onicode/contracts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
-import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import type { ProviderUsageLimitsReport } from "@onicode/provider-core/server/snapshot";
@@ -110,10 +113,10 @@ const awaitNext = <T extends ProviderAdapter.ProviderAdapterEvent["type"]>(
 ) => harness.awaitEventOf(type, (event) => !seen.has(event) && predicate(event));
 
 describe("MuseAdapter", () => {
-  it.effect("connects the thread's MCP servers on native start and resume", () =>
+  it.effect("connects the thread's MCP credential on native start and resume", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* sessions.set({
+      const baseConfig = {
         environmentId: EnvironmentId.make("test-environment"),
         threadId: THREAD_ID,
         providerSessionId: "test-session",
@@ -121,54 +124,45 @@ describe("MuseAdapter", () => {
         endpoint: "http://127.0.0.1:43210/mcp",
         authorizationHeader: "Bearer thread-scoped-test-token",
         browserToolsAvailable: true,
-        computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-      });
+      };
       for (const nativeId of [undefined, "saved-native-session"]) {
+        const browser = nativeId === undefined;
+        yield* sessions.set({ ...baseConfig, capabilities: new Set(browser ? ["preview"] : []) });
         const fake = yield* makeMuse();
         fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
-        yield* openMuse(fake, { initialNativeThreadId: nativeId });
+        const { harness, thread } = yield* openMuse(fake, { initialNativeThreadId: nativeId });
         const call = yield* fake.takeCall(nativeId ? "session/resume" : "session/start");
         assert.deepStrictEqual(call.params.config, {
           mcpServers: {
-            onicode: {
+            "onicode": {
               transport: "streamableHttp",
               mode: "optional",
               url: "http://127.0.0.1:43210/mcp",
               headers: { Authorization: "Bearer thread-scoped-test-token" },
             },
-            computer: {
-              transport: "stdio",
-              mode: "optional",
-              command: "cua-driver",
-              args: ["mcp"],
-              env: { CUA: "1" },
-            },
           },
         });
+        yield* sessions.clear(THREAD_ID);
+        yield* harness.session.startTurn({
+          appThread: thread.appThread,
+          threadId: thread.threadId,
+          runId: RunId.make("run-feedback-1"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("attempt-feedback-1"),
+          rootNodeId: NodeId.make("root-feedback-1"),
+          providerThread: thread.currentProviderThread(),
+          message: AdapterHarness.turnMessage("Hello Muse", {
+            messageId: MessageId.make("message-feedback-1"),
+          }),
+          modelSelection: MODEL_SELECTION,
+          runtimePolicy: harness.defaultRuntimePolicy,
+          agentFeedback: "auto",
+        });
+        const turnInputJson = JSON.stringify((yield* fake.takeCall("turn/start")).params.input);
+        assert.match(turnInputJson, /oni_feedback/);
+        assert.equal(turnInputJson.includes("## Onicode browser"), browser);
       }
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("gives a thread its linking instructions as run_code ops", () =>
-    Effect.gen(function* () {
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("test-environment"),
-        threadId: THREAD_ID,
-        providerSessionId: "test-session",
-        providerInstanceId: INSTANCE_ID,
-        endpoint: "http://127.0.0.1:43210/mcp",
-        authorizationHeader: "Bearer thread-scoped-test-token",
-        browserToolsAvailable: true,
-      });
-      const fake = yield* makeMuse();
-      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
-      const { thread } = yield* openMuse(fake);
-      yield* startTurn(thread, fake);
-      const turnStart = fake.calls.find((call) => call.method === "turn/start");
-      assert.include(
-        JSON.stringify(turnStart?.params.input),
-        JSON.stringify(CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS).slice(1, -1),
-      );
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
@@ -1163,124 +1157,6 @@ describe("MuseAdapter", () => {
         { nativeId: "child-session-1", roster: ["child-session-1"] },
         { nativeId: "child-session-1", roster: [] },
       ]);
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("sends memory notes and Onicode's instructions again after a compaction", () =>
-    Effect.gen(function* () {
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("test-environment"),
-        threadId: THREAD_ID,
-        providerSessionId: "test-session",
-        providerInstanceId: INSTANCE_ID,
-        endpoint: "http://127.0.0.1:43210/mcp",
-        authorizationHeader: "Bearer thread-scoped-test-token",
-        browserToolsAvailable: true,
-      });
-      const fake = yield* makeMuse();
-      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
-      const { harness, thread } = yield* openMuse(fake);
-      const notes = [{ key: "memory:release-day", text: "Releases ship on Tuesdays" }];
-      const turn = Effect.fnUntraced(function* (ordinal: number, compacts = false) {
-        const handle = yield* thread.startTurn("Hello Muse", { appContext: notes });
-        const call = yield* fake.takeCall("turn/start");
-        if (compacts) {
-          yield* fake.emit("item/completed", {
-            item: {
-              itemId: `auto-compact-${ordinal}`,
-              kind: "compaction",
-              revision: 1,
-              status: "completed",
-              turnId: call.commandId,
-              outcome: "compacted",
-            },
-          });
-        }
-        yield* fake.emit("turn/completed", { turnId: call.commandId, terminal: "completed" });
-        yield* handle.awaitTerminal();
-        const input = JSON.stringify(call.params.input);
-        return [
-          input.includes("Releases ship on Tuesdays"),
-          input.includes("Ordinary coding needs no Onicode tools"),
-        ];
-      });
-
-      assert.deepStrictEqual(
-        [yield* turn(1), yield* turn(2, true), yield* turn(3)],
-        [
-          [true, true],
-          [false, false],
-          [true, true],
-        ],
-      );
-
-      // One with no turn running has no turn to hold its item; the thread records it instead.
-      yield* fake.emit("item/completed", {
-        item: {
-          itemId: "idle-compact",
-          kind: "compaction",
-          revision: 1,
-          status: "completed",
-          turnId: "earlier-run",
-          outcome: "compacted",
-        },
-      });
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (event) => event.providerThread.nativeMetadata?.compactedAt !== undefined,
-      );
-      assert.deepStrictEqual(yield* turn(4), [true, true]);
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("opens a prompt-and-result child thread for a subagent outliving its turn", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeMuse();
-      const { harness, thread } = yield* openMuse(fake);
-      const { turn, nativeId } = yield* startTurn(thread, fake);
-      yield* fake.emit("item/started", {
-        turnId: nativeId,
-        item: subagentItem(nativeId, { objective: "Check the thing", role: "general-purpose" }),
-      });
-      const created = yield* harness.awaitEventOf("app_thread.created");
-      const childThreadId = created.appThread.id;
-      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
-      assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
-      yield* fake.emit("item/updated", {
-        turnId: nativeId,
-        item: subagentItem(nativeId, {
-          revision: 2,
-          controlStatus: "resultReady",
-          objective: "Check the thing",
-          result: { summary: "All done" },
-        }),
-      });
-      const completed = yield* harness.awaitEventOf(
-        "subagent.updated",
-        (event) => event.subagent.status === "completed",
-      );
-      assert.strictEqual(completed.subagent.title, created.appThread.title);
-      // The card settling can end the parent run's ingestion; the child must settle before it.
-      const events = harness.events();
-      const cardSettled = events.findIndex(
-        (event) =>
-          (event.type === "subagent.updated" && event.subagent.status === "completed") ||
-          (event.type === "turn_item.updated" &&
-            event.turnItem.type === "subagent" &&
-            event.turnItem.status === "completed"),
-      );
-      assert.deepStrictEqual(
-        events
-          .slice(0, cardSettled)
-          .flatMap((event) =>
-            event.type === "node.updated" && event.node.threadId === childThreadId
-              ? [`${event.node.kind}:${event.node.status}`]
-              : event.type === "message.updated" && event.message.threadId === childThreadId
-                ? [`${event.message.role}:${event.message.text}`]
-                : [],
-          ),
-        ["root_turn:running", "user:Check the thing", "root_turn:completed", "assistant:All done"],
-      );
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 });

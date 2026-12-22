@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import * as Struct from "effect/Struct";
 
 import {
   EnvironmentId,
@@ -22,22 +21,17 @@ import {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
-  OrchestrationV2RuntimeRequest,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2SubscribeThreadInput,
-  OrchestrationV2ThreadShell,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
-import { OniError } from "./codeMode.ts";
-import { ProviderMcpServer } from "./providerSession.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
-const decodeOniError = Schema.decodeSync(OniError);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
   OrchestrationV2ProviderThreadJson,
@@ -49,17 +43,9 @@ const decodeOrchestrationV2ProviderThread = Schema.decodeUnknownSync(Orchestrati
 const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
 );
-const decodeRuntimeRequestJson = Schema.decodeSync(
-  Schema.toCodecJson(OrchestrationV2RuntimeRequest),
-);
-const decodeMcpServer = Schema.decodeUnknownSync(ProviderMcpServer);
-// What a client from before code mode reads a server row with.
-const decodeMcpServerBeforeCodeMode = Schema.decodeUnknownSync(
-  ProviderMcpServer.mapFields(Struct.omit(["usedThroughCodeMode", "allowedInThread"])),
-);
 
 describe("orchestration V2 contracts", () => {
-  it("rejects unknown or malformed thread event types on the wire", () => {
+  it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
     );
@@ -75,21 +61,28 @@ describe("orchestration V2 contracts", () => {
       },
     });
 
-    expect(() =>
-      decodeWireItems([
-        {
-          kind: "event",
-          sequence: 2,
-          event: {
-            id: "event-2",
-            type: "run.from-a-future-server",
-            threadId: "thread-1",
-            occurredAt: DateTime.formatIso(now),
-            payload: { runId: "run-1" },
-          },
+    const items = decodeWireItems([
+      detached("event-1", 1),
+      {
+        kind: "event",
+        sequence: 2,
+        event: {
+          id: "event-2",
+          type: "run.from-a-future-server",
+          threadId: "thread-1",
+          occurredAt: DateTime.formatIso(now),
+          payload: { runId: "run-1" },
         },
-      ]),
-    ).toThrow();
+      },
+      detached("event-3", 3),
+    ]);
+
+    expect(items.map((item) => item.kind)).toEqual(["event", "unknown-event", "event"]);
+    expect(items[1]).toEqual({
+      kind: "unknown-event",
+      sequence: 2,
+      eventType: "run.from-a-future-server",
+    });
     expect(() =>
       decodeWireItems([
         { ...detached("event-4", 4), event: { ...detached("event-4", 4).event, payload: {} } },
@@ -97,7 +90,7 @@ describe("orchestration V2 contracts", () => {
     ).toThrow();
   });
 
-  it("skips unknown turn item types stored in snapshots and history pages while rejecting unknown live turn-item events", () => {
+  it("skips turn item types from a newer server in snapshots and turn-item events", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
     );
@@ -182,8 +175,9 @@ describe("orchestration V2 contracts", () => {
       },
     });
 
-    const [snapshot, knownEvent] = decodeWireItems([
+    const [snapshot, futureEvent, knownEvent] = decodeWireItems([
       { kind: "snapshot", snapshotSequence: 1, projection },
+      turnItemEvent(2, future),
       turnItemEvent(3, known),
     ]);
 
@@ -209,7 +203,11 @@ describe("orchestration V2 contracts", () => {
       },
     ]);
     expect(tabledSnapshot).toEqual(snapshot);
-    expect(() => decodeWireItems([turnItemEvent(2, future)])).toThrow();
+    expect(futureEvent).toEqual({
+      kind: "unknown-event",
+      sequence: 2,
+      eventType: "turn-item.updated",
+    });
     expect(knownEvent).toMatchObject({
       kind: "event",
       event: { type: "turn-item.updated", payload: { id: "item-known", type: "system_notice" } },
@@ -414,241 +412,6 @@ describe("orchestration V2 contracts", () => {
     expect(runtimeThread.contextUsage).toBeNull();
     expect(runtimeThread.nativeMetadata).toBeNull();
   });
-
-  it("sends code mode's cards and server rows in shapes older clients already decode", () => {
-    // A background script's upstream input card answers through `hub-exec:`, a plain session id.
-    const request = decodeRuntimeRequestJson({
-      id: "request-1",
-      nodeId: "node-1",
-      providerTurnId: null,
-      nativeRequestRef: null,
-      kind: "mcp-elicitation",
-      status: "pending",
-      responseCapability: {
-        type: "live",
-        providerSessionId: "hub-exec:exec_1",
-        supportsFeedback: false,
-      },
-      createdAt: "2026-04-20T00:00:00.000Z",
-      resolvedAt: null,
-    });
-    expect(request.responseCapability).toMatchObject({ providerSessionId: "hub-exec:exec_1" });
-    // Its card is an approval card older clients already render.
-    const card = decodeOrchestrationV2TurnItemJson({
-      id: "item-1",
-      threadId: "thread-1",
-      runId: "run-1",
-      nodeId: "node-1",
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: "item-exec",
-      ordinal: 2,
-      status: "waiting",
-      title: null,
-      startedAt: "2026-04-20T00:00:00.000Z",
-      completedAt: null,
-      updatedAt: "2026-04-20T00:00:00.000Z",
-      type: "approval_request",
-      requestId: "request-1",
-      requestKind: "mcp-elicitation",
-      appName: "linear",
-      prompt: "linear/create_issue asks: Which team?",
-      options: [
-        { decision: "cancel", label: "Cancel" },
-        { decision: "decline", label: "Decline" },
-        { decision: "accept", label: "Approve" },
-      ],
-    });
-    expect(card.type === "approval_request" ? card.options?.map((o) => o.decision) : []).toEqual([
-      "cancel",
-      "decline",
-      "accept",
-    ]);
-    // A client from before code mode drops the two markers and keeps the rest of the row.
-    const row = {
-      name: "linear",
-      status: "connected",
-      tools: [{ name: "create_issue" }],
-      usedThroughCodeMode: true,
-      allowedInThread: true,
-    };
-    expect(decodeMcpServerBeforeCodeMode(row)).toEqual({
-      name: "linear",
-      status: "connected",
-      tools: [{ name: "create_issue" }],
-    });
-    expect(decodeMcpServer(row)).toEqual(row);
-  });
-});
-
-describe("thread shell pull requests", () => {
-  it("omits endedWatch when encoding shell pull requests while still decoding it optionally", () => {
-    const codec = Schema.toCodecJson(
-      Schema.Struct({ pullRequests: OrchestrationV2ThreadShell.fields.pullRequests }),
-    );
-    const encode = Schema.encodeSync(codec);
-    const decode = Schema.decodeUnknownSync(codec);
-    const watch = {
-      startedAt: "2026-10-01T00:00:00.000Z",
-      headSha: "abc1234",
-      failedChecks: [],
-      passed: false,
-      passedChecks: ["ci/build"],
-      remarksThrough: "2026-10-01T00:00:00.000Z",
-      remarkIds: [],
-      conflicting: false,
-      wakes: 0,
-    };
-    const endedWatch = {
-      ...watch,
-      startedAt: "2026-09-30T00:00:00.000Z",
-      passed: true,
-    };
-    const link = {
-      host: "github.com",
-      repository: "acme/app",
-      number: 7,
-      url: "https://github.com/acme/app/pull/7",
-      source: "agent" as const,
-      linkedAt: "2026-10-01T00:00:00.000Z",
-      snapshot: null,
-      stack: null,
-      watch,
-      endedWatch,
-    };
-
-    const encoded = encode({ pullRequests: [link] }) as {
-      readonly pullRequests: ReadonlyArray<Record<string, unknown>>;
-    };
-    expect(encoded.pullRequests).toHaveLength(1);
-    expect("endedWatch" in encoded.pullRequests[0]!).toBe(false);
-    expect(encoded.pullRequests[0]?.watch).toEqual(watch);
-
-    // Decoding payloads without endedWatch succeeds, and older wire payloads carrying endedWatch still decode.
-    const { endedWatch: _omitted, ...withoutEndedWatch } = link;
-    expect(decode(encoded)).toEqual({ pullRequests: [withoutEndedWatch] });
-    expect(decode({ pullRequests: [link] })).toEqual({ pullRequests: [link] });
-  });
-});
-
-describe("code mode on clients from before it", () => {
-  const stored = (fields: Record<string, unknown>) => ({
-    id: "item-run-code",
-    threadId: "thread-1",
-    runId: null,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 2,
-    status: "completed",
-    title: null,
-    startedAt: null,
-    completedAt: null,
-    updatedAt: "2026-12-06T00:00:00.000Z",
-    ...fields,
-  });
-
-  it("an old mobile build shows a run_code card's prompt and decodes its result", () => {
-    // What an old mobile build decodes an approval with: it hides `prompt` when `pushHooks` is set.
-    const PreCodeModeApproval = Schema.Struct({
-      type: Schema.Literal("approval_request"),
-      requestId: Schema.String,
-      requestKind: Schema.Literals([
-        "command",
-        "file-read",
-        "file-change",
-        "mcp-elicitation",
-        "permission",
-      ]),
-      prompt: Schema.optional(Schema.String),
-      pushHooks: Schema.optional(Schema.Unknown),
-      options: Schema.optional(
-        Schema.Array(
-          Schema.Struct({
-            decision: Schema.Literals([
-              "accept",
-              "acceptForSession",
-              "acceptAlways",
-              "decline",
-              "cancel",
-            ]),
-            label: Schema.String,
-          }),
-        ),
-      ),
-    });
-    const decodePreCodeMode = Schema.decodeUnknownSync(PreCodeModeApproval);
-    const sendOverWire = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2TurnItem));
-    const prompt = 'Run this script?\n\nawait oni.fs.write({ path: "a.txt", content: "a" });';
-    // The thread allow for upstream servers rides an existing decision, so old builds offer it too.
-    const options = [
-      { decision: "decline", label: "Deny" },
-      { decision: "accept", label: "Allow once" },
-      { decision: "acceptForSession", label: "Allow linear in this thread" },
-    ] as const;
-    const card = decodeOrchestrationV2TurnItemJson(
-      stored({
-        type: "approval_request",
-        requestId: "request-1",
-        requestKind: "permission",
-        prompt,
-        codeMode: {
-          script: 'await oni.fs.write({ path: "a.txt", content: "a" });',
-          manifest: [
-            { op: "oni.fs.write", tool: "oni.fs.write", access: "write", disposition: "ask" },
-          ],
-        },
-        pushHooksByCwd: { "/repo": { branch: "main", files: [".husky/pre-push"], commands: [] } },
-        options,
-      }),
-    );
-    for (const encoded of [encodeOrchestrationV2TurnItemJson(card), sendOverWire(card)]) {
-      expect(decodePreCodeMode(encoded)).toEqual({
-        type: "approval_request",
-        requestId: "request-1",
-        requestKind: "permission",
-        prompt,
-        options,
-      });
-      expect(decodeOrchestrationV2TurnItemJson(encoded)).toEqual(card);
-    }
-
-    const result = decodeOrchestrationV2TurnItemJson(
-      stored({
-        type: "dynamic_tool",
-        toolName: "mcp__onicode__run_code",
-        input: { code: "return 1;" },
-        output: {
-          ok: false,
-          execId: "exec-1",
-          images: [
-            {
-              type: "image",
-              mimeType: "image/png",
-              attachmentId: "image-1",
-              name: "shot.png",
-              sizeBytes: 6,
-            },
-          ],
-          error: { code: "conflict", message: "Changed.", reason: "a_newer_servers_reason" },
-        },
-      }),
-    );
-    expect(result).toMatchObject({
-      type: "dynamic_tool",
-      output: {
-        images: [{ attachmentId: "image-1" }],
-        error: { reason: "a_newer_servers_reason" },
-      },
-    });
-    expect(
-      decodeOniError({ code: "conflict", message: "Changed.", reason: "a_newer_servers_reason" })
-        .reason,
-    ).toBe("a_newer_servers_reason");
-  });
 });
 
 describe("background work kinds from older or newer servers", () => {
@@ -833,7 +596,6 @@ describe("repositoryRewindCheckpoint", () => {
     { target: 0, restores: 1, why: "the baseline before the first change" },
     { target: 2, restores: 2, why: "the target run's own checkpoint" },
     { target: 3, restores: 5, why: "the baseline before the next change, past stale records" },
-    { target: 6, restores: 6, why: "the target run's own checkpoint" },
     { target: 7, restores: null, why: "nothing: the state before run 9 was never snapshotted" },
     { target: 10, restores: null, why: "nothing: run 11's failed snapshot hides what it changed" },
     {
@@ -856,79 +618,9 @@ describe("withMessageSenderNote", () => {
     senderThreadId: ThreadId.make("t"),
   } as const;
   it.each([
-    [
-      thread,
-      "Hi",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\nHi',
-    ],
-    [thread, "", '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]'],
+    [thread, "Hi", '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\nHi'],
     [thread, " /git/review staged", " /git/review staged"],
     [thread, "$deploy ship it", "$deploy ship it"],
-    [thread, "$deploy, ship it", "$deploy, ship it"],
-    [thread, "$pdf:pdf.", "$pdf:pdf."],
-    [thread, "/compact", "/compact"],
-    [thread, "/Review now", "/Review now"],
-    [thread, "$2spec draft", "$2spec draft"],
-    [
-      thread,
-      "$25k left",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$25k left',
-    ],
-    [
-      thread,
-      "$25k, left",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$25k, left',
-    ],
-    [
-      thread,
-      "$40mn raised",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$40mn raised',
-    ],
-    [
-      thread,
-      "£12bn target",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n£12bn target',
-    ],
-    [
-      thread,
-      "$3tn, total",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$3tn, total',
-    ],
-    [
-      thread,
-      "$HOME, is unset",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$HOME, is unset',
-    ],
-    [
-      thread,
-      "$1e3 remaining",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$1e3 remaining',
-    ],
-    [
-      thread,
-      "$_draft it",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$_draft it',
-    ],
-    [
-      thread,
-      "/Users/me/app crashes",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n/Users/me/app crashes',
-    ],
-    [
-      thread,
-      "$HOME is unset",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$HOME is unset',
-    ],
-    [
-      thread,
-      "$MY_VAR is unset",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$MY_VAR is unset',
-    ],
-    [
-      thread,
-      "$25 left",
-      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$25 left',
-    ],
     [
       {
         createdBy: "agent",
@@ -953,7 +645,6 @@ describe("withMessageSenderNote", () => {
       "[Onicode: this message came through Onicode's tools, not from the user typing in this chat.]\n\nHi",
     ],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
-    [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
   });

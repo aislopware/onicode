@@ -1,5 +1,4 @@
 import { useGT, useMessages } from "gt-react";
-import { XIcon } from "~/icons";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
@@ -20,7 +19,7 @@ import { VoiceLevelLine } from "./VoiceLevelLine";
 
 /**
  * Keeps the chosen destination's dictation alive across navigation and, while the draft it
- * records into is off screen, names that draft so it can be stopped, discarded, or returned to.
+ * records into is off screen, names that draft so it can be stopped or returned to.
  */
 export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean }) {
   const gt = useGT();
@@ -43,7 +42,6 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
-      {/* It floats over titlebar drag regions, and Electron's drag hit-testing ignores z-index. */}
       <div
         className={cn(
           VOICE_LEVEL_PILL_SURFACE,
@@ -129,23 +127,6 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             <Spinner aria-hidden size="sm" tone="muted" />
           </span>
         )}
-        {!heardNothing && state.phase !== "error" ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-sm-pill"
-                variant="ghost"
-                aria-label={gt`Discard recording`}
-                onClick={() => session.cancel()}
-                className="shrink-0"
-              />
-            }
-            label={gt`Discard recording`}
-          >
-            <XIcon />
-          </SharedTooltipTrigger>
-        ) : null}
         {state.phase === "post-processing" ? (
           <Button
             type="button"

@@ -10,9 +10,7 @@ import {
   type TurnItemId,
 } from "@onicode/contracts";
 import {
-  activeCodeExecOfTurnItem,
   backgroundWorkHoldsCompletion,
-  backgroundWorkTextPreview,
   isPullRequestWatchTask,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -26,8 +24,6 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { InlineButton } from "../ui/button";
 import { BackgroundWorkStatus } from "./AgentElapsed";
-import { backgroundTaskLaunch } from "./BackgroundWorkDetails.logic";
-import { CodeExecStopAction } from "./CodeExecStopAction";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -73,10 +69,19 @@ function buildBackgroundSections(
   return tasks
     .filter((task) => !isPullRequestWatchTask(task))
     .map((task) => {
-      const { item, command } = backgroundTaskLaunch(task, turnItems);
+      const itemKey = task.nativeItemId ?? task.taskId;
+      const item = turnItems.findLast((candidate) =>
+        task.itemId === undefined
+          ? candidate.id === itemKey ||
+            candidate.nativeItemRef?.nativeId === itemKey ||
+            (task.kind === "subagent" &&
+              candidate.type === "subagent" &&
+              candidate.subagentId === task.taskId)
+          : candidate.id === task.itemId,
+      );
+      const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
       const description = task.description?.trim();
-      const describedApart =
-        !!description && description !== backgroundWorkTextPreview(command?.trim() ?? "");
+      const describedApart = !!description && description !== command?.trim();
       const title = describedApart
         ? description
         : command
@@ -89,17 +94,14 @@ function buildBackgroundSections(
       const agent = task.kind === "subagent" && item?.type === "subagent" ? item : undefined;
       const childThreadId =
         task.kind === "subagent" ? (task.childThreadId ?? agent?.childThreadId) : undefined;
-      const activeExec = item === undefined ? undefined : activeCodeExecOfTurnItem(item);
       const addsToLine =
         (describedApart && description !== lineLabel) ||
         (!!command && command.trim() !== lineLabel) ||
         !!childThreadId ||
-        !!agent ||
-        !!activeExec;
+        !!agent;
       return {
         task,
         item,
-        activeExec,
         command,
         commandAsTitle: !!command && !describedApart,
         title,
@@ -313,77 +315,56 @@ function BackgroundWorkDetailsContent(
                 other.every((row) => row.task.kind === "command") ? gt`Commands` : gt`Tasks`
               }
             >
-              {other.map(
-                (
-                  { task, title, activeExec, command, commandAsTitle, outputItemId, item },
-                  index,
-                ) => {
-                  const isLast = index === other.length - 1 && watches.length === 0;
-                  const status = (
-                    <span className="ms-auto flex shrink-0 items-baseline gap-2">
-                      <BackgroundWorkStatus
-                        environmentId={props.environmentId}
-                        label={
-                          activeExec?.queued
-                            ? gt({ context: "status of background work" })`Queued`
-                            : (
-                                  item
-                                    ? item.status === "waiting"
-                                    : backgroundWorkHoldsCompletion([task])
-                                )
-                              ? gt({ context: "status of background work" })`Waiting`
-                              : gt({ context: "status of background work" })`Running`
-                        }
-                        timing={
-                          item?.startedAt
-                            ? {
-                                status: item.status,
-                                startedAt: DateTime.formatIso(item.startedAt),
-                                completedAt: null,
-                              }
-                            : null
-                        }
-                      />
-                      {activeExec && item ? (
-                        <CodeExecStopAction
-                          environmentId={props.environmentId}
-                          threadId={item.threadId}
-                          execId={activeExec.execId}
-                        />
+              {other.map(({ task, title, command, commandAsTitle, outputItemId, item }, index) => {
+                const isLast = index === other.length - 1 && watches.length === 0;
+                const status = (
+                  <BackgroundWorkStatus
+                    label={
+                      (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task]))
+                        ? gt({ context: "status of background work" })`Waiting`
+                        : gt({ context: "status of background work" })`Running`
+                    }
+                    timing={
+                      item?.startedAt
+                        ? {
+                            status: item.status,
+                            startedAt: DateTime.formatIso(item.startedAt),
+                            completedAt: null,
+                          }
+                        : null
+                    }
+                  />
+                );
+                return (
+                  <BackgroundWorkBranchRow key={task.taskId} isLast={isLast}>
+                    <div className="space-y-1 px-1.5 py-0.5 text-xs">
+                      {!commandAsTitle ? (
+                        <div className="flex items-baseline gap-2">
+                          <span className="font-medium text-muted-foreground wrap-anywhere">
+                            {title}
+                          </span>
+                          {status}
+                        </div>
                       ) : null}
-                    </span>
-                  );
-                  return (
-                    <BackgroundWorkBranchRow key={task.taskId} isLast={isLast}>
-                      <div className="space-y-1 px-1.5 py-0.5 text-xs">
-                        {!commandAsTitle ? (
-                          <div className="flex items-baseline gap-2">
-                            <span className="font-medium text-muted-foreground wrap-anywhere">
-                              {title}
-                            </span>
-                            {status}
-                          </div>
-                        ) : null}
-                        {command || outputItemId ? (
-                          <ShellCommandBlock
-                            command={command && commandDisplayText(command)}
-                            status={commandAsTitle ? status : null}
-                          >
-                            {outputItemId ? (
-                              <CommandOutputPanel
-                                environmentId={props.environmentId}
-                                threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
-                                itemId={outputItemId}
-                                resizable={props.tasks.length > 1 ? "compact" : "full"}
-                              />
-                            ) : null}
-                          </ShellCommandBlock>
-                        ) : null}
-                      </div>
-                    </BackgroundWorkBranchRow>
-                  );
-                },
-              )}
+                      {command || outputItemId ? (
+                        <ShellCommandBlock
+                          command={command && commandDisplayText(command)}
+                          status={commandAsTitle ? status : null}
+                        >
+                          {outputItemId ? (
+                            <CommandOutputPanel
+                              environmentId={props.environmentId}
+                              threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
+                              itemId={outputItemId}
+                              resizable={props.tasks.length > 1 ? "compact" : "full"}
+                            />
+                          ) : null}
+                        </ShellCommandBlock>
+                      ) : null}
+                    </div>
+                  </BackgroundWorkBranchRow>
+                );
+              })}
             </section>
           ) : null}
           {watches.length > 0 ? (

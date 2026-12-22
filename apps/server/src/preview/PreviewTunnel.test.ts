@@ -6,13 +6,9 @@ import { expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
-  CLIENT_VERSION_HEADER,
   type AuthEnvironmentScope,
   type ManagedPolicySummary,
 } from "@onicode/contracts";
-import packageJson from "../../package.json" with { type: "json" };
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- A server with production's WebSocket options.
-import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -81,14 +77,7 @@ const serveTunnel = (options?: {
     );
     const services = yield* Layer.build(
       HttpRouter.serve(PreviewTunnel.routeLayer, { disableListenLog: true }).pipe(
-        // As in production, so the route has to turn compression down itself.
-        Layer.provideMerge(
-          NodeHttpServer.layer(NodeHttp.createServer, {
-            host: "127.0.0.1",
-            port: 0,
-            websocket: { perMessageDeflate: true },
-          }),
-        ),
+        Layer.provideMerge(NodeHttpServer.layerTest),
         Layer.provideMerge(PreviewTunnel.layer.pipe(Layer.provideMerge(settingsLayer))),
         Layer.provideMerge(layerAuth),
       ),
@@ -118,17 +107,9 @@ const serveTunnel = (options?: {
     };
   });
 
-const openTunnel = (url: string, clientVersion: string | null = packageJson.version) =>
+const openTunnel = (url: string) =>
   Effect.acquireRelease(
-    Effect.sync(
-      () =>
-        new NodeWS.WebSocket(
-          url,
-          clientVersion === null
-            ? undefined
-            : { headers: { [CLIENT_VERSION_HEADER]: clientVersion } },
-        ),
-    ),
+    Effect.sync(() => new NodeWS.WebSocket(url)),
     (socket) => Effect.sync(() => socket.terminate()),
   );
 
@@ -154,7 +135,7 @@ it.effect("pipes bytes both ways between the WebSocket and the loopback port", (
     const upstreamReceived: number[] = [];
     const upstream = yield* listen((socket) => {
       socket.write(Uint8Array.of(0x10, 0x11));
-      socket.on("data", (chunk: Buffer) => {
+      socket.on("data", (chunk) => {
         upstreamReceived.push(...chunk);
         socket.write(Buffer.concat([Uint8Array.of(0xee), chunk]));
       });
@@ -173,8 +154,6 @@ it.effect("pipes bytes both ways between the WebSocket and the loopback port", (
       if (clientReceived.length === 6) done.resolve();
     });
     yield* Effect.promise(() => done.promise);
-    // Compression would queue frames past the TCP buffer that backpressure watches.
-    expect(client.extensions).toBe("");
     expect(upstreamReceived).toEqual([0x01, 0x02, 0x03]);
     expect(clientReceived).toEqual([0x10, 0x11, 0xee, 0x01, 0x02, 0x03]);
   }),
@@ -206,31 +185,10 @@ it.effect.each([
     const client = yield* openTunnel(
       `${tunnel.origin}/api/preview/tunnel?port=${port}&wsTicket=${issued}`,
     );
-    expect(yield* refusal(client)).toEqual({ status: 403, portRefused });
+    const response = yield* refusal(client);
+    expect(response).toEqual({ status: 403, portRefused });
     expect(dialled).toBe(0);
   }),
-);
-
-it.effect.each([
-  { case: "an IPv6 loopback address", host: "::1", status: 404 },
-  { case: "a non-loopback address", host: "192.168.1.20", status: 400 },
-] as const)(
-  "never dials 127.0.0.1 for $case, even when a server listens there",
-  ({ host, status }) =>
-    Effect.gen(function* () {
-      let dialled = 0;
-      const listed = yield* listen((socket) => {
-        dialled++;
-        socket.destroy();
-      });
-      const tunnel = yield* serveTunnel();
-      const { ticket } = yield* tunnel.ticketFor();
-      const client = yield* openTunnel(
-        `${tunnel.origin}/api/preview/tunnel?port=${listed.port}&host=${encodeURIComponent(host)}&wsTicket=${ticket}`,
-      );
-      expect((yield* refusal(client)).status).toBe(status);
-      expect(dialled).toBe(0);
-    }),
 );
 
 it.effect("closes an open tunnel when its session is revoked", () =>

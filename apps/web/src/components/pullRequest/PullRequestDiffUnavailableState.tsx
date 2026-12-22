@@ -1,8 +1,8 @@
 import type { ScopedThreadRef, SourceControlProviderKind } from "@onicode/contracts";
 import { T, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon, TriangleAlertIcon } from "~/icons";
+import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
 
-import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";
+import { useOpenLink } from "~/browser/useOpenLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { Button } from "../ui/button";
@@ -51,14 +51,11 @@ export function PullRequestDiffUnavailableState({
         <Button
           size="sm"
           variant="outline"
-          render={
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              {...anchorOpenHandlers(openLink, url)}
-            />
-          }
+          render={<a href={url} target="_blank" rel="noopener noreferrer" />}
+          onClick={(event) => {
+            event.preventDefault();
+            void openLink(url, { event }).catch(console.error);
+          }}
         >
           <ExternalLinkIcon aria-hidden />
           <T>
@@ -70,7 +67,7 @@ export function PullRequestDiffUnavailableState({
         <summary className="mx-auto w-fit cursor-pointer rounded-sm -outline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
           <T>Technical details</T>
         </summary>
-        <pre className="scrollbar-gutter-both mt-3 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border p-3 text-left font-mono text-xs">
+        <pre className="scrollbar-gutter-both mt-3 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 p-3 text-left font-mono text-xs">
           {error}
         </pre>
       </details>

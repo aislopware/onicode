@@ -1,7 +1,7 @@
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
-import { fileDisplayName } from "./path.ts";
+import { fileBasename } from "./path.ts";
 
 // A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
 export function resolveComposerChipRange(
@@ -47,9 +47,9 @@ export interface CollectComposerInlineTokensOptions {
 
 export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
 const SKILL_TRAILING_END = String.raw`\s|$|${SCRIPT_PUNCTUATION.source}`;
-export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace(/[\\\]^-]/g, "\\$&")}]+(?=${SKILL_TRAILING_END}))`;
+export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=${SKILL_TRAILING_END}))`;
 // Amounts and ranges of them (`$20k`, `$40mn`, `$50-100k`) are money, as in composerTrigger.ts.
-const AMOUNT = String.raw`[0-9][0-9_]*(?:[kK]|[mMbBtT][nN]?|[eE][0-9]+)?`;
+const AMOUNT = String.raw`[0-9][0-9_]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
 // Bold, italic and strikethrough markers may wrap a skill (`**$review**`), as they do a file link.
 const SKILL_MENTION_SOURCE = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
 // Keep bare `$name` and `$name:` unchipped at end-of-input while typing.
@@ -67,15 +67,12 @@ const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
-// An unescaped `[` in a label must close, as in ThreadSearch, so an unclosed one before a link
-// starts no label that would swallow the link. An entity is one unit against the length cap.
-const FILE_LINK_LABEL_CHAR = `(?:\\\\.|&#9[13];|&(?!#9[13];)|[^\\[\\]\\\\&])`;
 // Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`) or wrapping parentheses (`([a.md](a.md))`) or guillemets, single guillemets and German or Danish quotes (`«[a.md](a.md)»`, `‹[a.md](a.md)›`, `„[a.md](a.md)“`).
 // Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
 const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
 const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
 const FILE_LINK_OPEN_REGEX = new RegExp(
-  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:${FILE_LINK_LABEL_CHAR}|\\[${FILE_LINK_LABEL_CHAR}{0,${MAX_FILE_LINK_LABEL_LENGTH}}\\]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
+  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
   "gu",
 );
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
@@ -388,40 +385,15 @@ export function restoreTrailingTokenSpace(
   return !endsInToken(text) && endsInToken(`${text} `) ? `${text} ` : text;
 }
 
-/**
- * Shows each `@`-file link by its file name, as its composer chip does, for one-line previews.
- * With `findMath`, a link inside a formula stays formula source, as the composer reads it.
- */
-export function composerFileLinksToPlainText(text: string, findMath?: FindMathRanges): string {
-  // The composer reads a link as a mention only before whitespace, so one may end the text.
-  const links = collectMentionTokens(`${text} `).filter((token) => token.source.startsWith("["));
-  if (links.length === 0) return text;
-  // Formulas need a `$` or backslash delimiter or a math fence outside the links (whose
-  // labels escape `_`); skipping the parse keeps plain previews cheap.
-  const outsideLinks = links
-    .map((token, index) => text.slice(links[index - 1]?.end ?? 0, token.start))
-    .join(" ");
-  const math =
-    findMath &&
-    /[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(`${outsideLinks} ${text.slice(links.at(-1)!.end)}`)
-      ? composerMathRanges(text, findMath, links)
-      : [];
+/** Shows each `@`-file link by its file name, as its composer chip does, for one-line previews. */
+export function composerFileLinksToPlainText(text: string): string {
   let result = "";
   let cursor = 0;
-  for (const token of links) {
-    if (math.some((formula) => token.start < formula.end && token.end > formula.start)) continue;
-    result += text.slice(cursor, token.start) + fileDisplayName(token.value);
+  // The composer reads a link as a mention only before whitespace, so one may end the text.
+  for (const token of collectMentionTokens(`${text} `)) {
+    if (!token.source.startsWith("[")) continue;
+    result += text.slice(cursor, token.start) + fileBasename(token.value);
     cursor = token.end;
   }
   return result + text.slice(cursor);
-}
-
-/** A message's first non-empty line with file links shown by name, for a folded message's header. */
-export function composerFoldSummary(text: string, findMath?: FindMathRanges): string {
-  return (
-    composerFileLinksToPlainText(text, findMath)
-      .split(/\r?\n/)
-      .find((line) => line.trim().length > 0)
-      ?.trim() ?? ""
-  );
 }

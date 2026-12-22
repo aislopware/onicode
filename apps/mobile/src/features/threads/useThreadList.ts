@@ -3,7 +3,7 @@ import {
   resolveProjectFolderNewThreadProject,
   toProjectFolderGroups,
   type HomeProjectScope,
-} from "../home/homeThreadList";
+} from "@onicode/client-runtime/state/home-project-scopes";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -14,10 +14,9 @@ import {
 } from "@onicode/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@onicode/contracts";
 import type { SnoozePresetSetting } from "@onicode/contracts/settings";
-import { useMessages } from "gt-react-native";
+import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -31,7 +30,6 @@ import {
   type ThreadListItem,
 } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
-import { useSystem24HourClock } from "./useMessageTimeFormatter";
 
 /**
  * Screens' select handlers read the content-only key set; a fresh one per list rebuild gave
@@ -50,14 +48,13 @@ export function useThreadListSnoozePresets(
   now: string,
 ) {
   const resolve = useMessages();
-  const locale = useFormattingLocale();
-  const is24Hour = useSystem24HourClock();
+  const locale = useLocale();
   const minute = threadListMinute(now);
   const presetsByEnvironment = useMemo(
-    () => resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale, is24Hour),
-    [settings, minute, resolve, locale, is24Hour],
+    () => resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale),
+    [settings, minute, resolve, locale],
   );
-  return { locale, is24Hour, presetsByEnvironment };
+  return { locale, presetsByEnvironment };
 }
 
 function threadListMinute(now: string) {

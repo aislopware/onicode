@@ -506,7 +506,14 @@ export interface FakeClaudeQueryOptions {
   readonly onBackgroundTasks?: QueryHook<string, boolean>;
   readonly onForkSession?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["forkSession"];
   readonly mcp?: Partial<
-    Pick<ClaudeAdapter.ClaudeAgentSdkQuerySession, "mcpServerStatus" | "unavailableMcpServers">
+    Pick<
+      ClaudeAdapter.ClaudeAgentSdkQuerySession,
+      | "mcpServerStatus"
+      | "readMcpResource"
+      | "callMcpTool"
+      | "listPermissionRules"
+      | "unavailableMcpServers"
+    >
   >;
   readonly subagentLaunchToolUseId?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["subagentLaunchToolUseId"];
   readonly subagentModel?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["subagentModel"];
@@ -903,7 +910,6 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             Effect.andThen(
               options.onSetPermissionMode?.(mode, controller, processIndex) ?? Effect.void,
             ),
-            Effect.as(undefined),
           ),
         renameSession: (title) =>
           Effect.sync(() => {
@@ -922,15 +928,15 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             Effect.andThen(options.onStopTask?.(taskId, controller, processIndex) ?? Effect.void),
           ),
         mcpServerStatus: options.mcp?.mcpServerStatus ?? Effect.succeed([]),
+        readMcpResource:
+          options.mcp?.readMcpResource ??
+          (() => Effect.die("ClaudeQueryFake: unexpected readMcpResource")),
         mcpAuthenticate: () => Effect.succeed(null),
         mcpSubmitOAuthCallbackUrl: () => Effect.void,
         reconnectMcpServer: () => Effect.void,
-        getContextUsage: Effect.die("ClaudeQueryFake: unexpected getContextUsage"),
-        sessionDialog: (subtype) => Effect.die(`ClaudeQueryFake: unexpected ${subtype}`),
-        initializationResult: Effect.die("ClaudeQueryFake: unexpected initializationResult"),
-        reloadOutputStyles: Effect.die("ClaudeQueryFake: unexpected reloadOutputStyles"),
-        toggleMcpServer: () => Effect.void,
-        clearMcpServerAuth: () => Effect.void,
+        callMcpTool:
+          options.mcp?.callMcpTool ?? (() => Effect.die("ClaudeQueryFake: unexpected callMcpTool")),
+        listPermissionRules: options.mcp?.listPermissionRules ?? Effect.succeed([]),
         ...(options.mcp?.unavailableMcpServers === undefined
           ? {}
           : { unavailableMcpServers: options.mcp.unavailableMcpServers }),

@@ -67,7 +67,7 @@
     },
     {
       "driver": "antigravity",
-      "onicodeRange": ">=0.0.42 <0.12.0",
+      "onicodeRange": ">=0.0.42 <0.1.10",
       "versionPattern": "^(?:agy_acp_server_)?(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?$",
       "recommendedRange": "=1.4.5 || =1.4.1",
       "ranges": [
@@ -79,7 +79,7 @@
     },
     {
       "driver": "antigravity",
-      "onicodeRange": ">=0.12.0 <0.34.0",
+      "onicodeRange": ">=0.1.10",
       "versionPattern": "^(?:agy_acp_server_)?(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?$",
       "recommendedRange": ">=1.5.22 <2",
       "ranges": [
@@ -88,26 +88,10 @@
       ]
     },
     {
-      "driver": "antigravity",
-      "onicodeRange": ">=0.34.0",
-      "versionPattern": "^(?:agy_acp_server_)?(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?$",
-      "recommendedRange": ">=1.5.25 <2",
-      "ranges": [
-        { "range": ">=1.5.25 <2", "status": "supported" },
-        { "range": "<1.5.25", "status": "broken" }
-      ]
-    },
-    {
       "driver": "kiro",
       "onicodeRange": ">=0.0.46",
       "recommendedRange": ">=2.27.0",
       "ranges": [{ "range": ">=2.27.0", "status": "supported" }]
-    },
-    {
-      "driver": "commandCode",
-      "onicodeRange": ">=0.19.0",
-      "recommendedRange": ">=1.88.5",
-      "ranges": [{ "range": ">=1.88.5", "status": "supported" }]
     },
     {
       "driver": "pi",
@@ -216,12 +200,12 @@
                   },
                   {
                     "id": "medium",
-                    "label": "Medium"
+                    "label": "Medium",
+                    "isDefault": true
                   },
                   {
                     "id": "high",
-                    "label": "High",
-                    "isDefault": true
+                    "label": "High"
                   },
                   {
                     "id": "xhigh",
@@ -322,8 +306,8 @@
                 "type": "select",
                 "options": [
                   { "id": "low", "label": "Low" },
-                  { "id": "medium", "label": "Medium" },
-                  { "id": "high", "label": "High", "isDefault": true },
+                  { "id": "medium", "label": "Medium", "isDefault": true },
+                  { "id": "high", "label": "High" },
                   { "id": "xhigh", "label": "Extra High" },
                   { "id": "max", "label": "Max" },
                   {

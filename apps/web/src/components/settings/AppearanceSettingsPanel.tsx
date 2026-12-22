@@ -5,7 +5,6 @@ import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
   type ChatWidth,
-  currentEnvironmentIdentificationMode,
   type HtmlPreviewWidth,
   type EffortDisplay,
   type EnvironmentIdentificationMode,
@@ -16,9 +15,13 @@ import {
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
 } from "@onicode/contracts/settings";
-import { APP_STAGE_LABEL } from "../../branding";
+import {
+  resolveSidebarStageBackdropVariant,
+  type SidebarStageBackdropVariant,
+  useEnvironmentStageLabel,
+} from "../SidebarStageBackdrop";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
-import { useClientSettingsHydrated } from "../../hooks/useSettings";
+import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -36,28 +39,41 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
-import { SidebarSkyWeatherSettings } from "./SidebarSkyWeatherSettings";
-import { showsSidebarStageBackdrop } from "../SidebarStageBackdrop";
-import type { MessageResolver } from "~/i18n/messages";
 
-// The version pill names the build's stage, so it is only offered on builds that have one.
-// "dev-artwork" is what older settings saved for the same scenery.
-const ENVIRONMENT_IDENTIFICATION_OPTIONS: ReadonlyArray<
-  readonly [EnvironmentIdentificationMode, string]
-> = [
-  ["artwork", msg("Scenery")],
-  ...(APP_STAGE_LABEL === null ? [] : ([["pill", msg("Version pill")]] as const)),
-  ["none", msg("None")],
-];
+const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
+  artwork: msg("Artwork"),
+  "nightly-artwork": msg("Nightly artwork"),
+  "dev-artwork": msg("Dev artwork"),
+  pill: msg("Version pill"),
+  none: msg("None"),
+};
 
-function environmentIdentificationLabel(
-  mode: EnvironmentIdentificationMode,
-  resolve: MessageResolver,
-): string {
-  const shown = currentEnvironmentIdentificationMode(mode);
-  return resolve(
-    ENVIRONMENT_IDENTIFICATION_OPTIONS.find(([value]) => value === shown)?.[1] ?? msg("None"),
-  );
+// The default "artwork" follows the running channel, so it is labeled as that channel's art,
+// or as "None" on Latest. The other channel's art is offered as a fixed choice.
+function environmentIdentificationOptions(
+  stageVariant: SidebarStageBackdropVariant | null,
+): ReadonlyArray<readonly [EnvironmentIdentificationMode, string]> {
+  if (stageVariant === "dev") {
+    return [
+      ["artwork", msg("Dev artwork")],
+      ["nightly-artwork", msg("Nightly artwork")],
+      ["pill", msg("Version pill")],
+      ["none", msg("None")],
+    ];
+  }
+  if (stageVariant === "nightly") {
+    return [
+      ["artwork", msg("Nightly artwork")],
+      ["dev-artwork", msg("Dev artwork")],
+      ["pill", msg("Version pill")],
+      ["none", msg("None")],
+    ];
+  }
+  return [
+    ["artwork", msg("None")],
+    ["nightly-artwork", msg("Nightly artwork")],
+    ["dev-artwork", msg("Dev artwork")],
+  ];
 }
 
 const CHAT_WIDTH_LABELS: Record<ChatWidth, string | Msg> = {
@@ -93,9 +109,31 @@ export function AppearanceSettingsPanel() {
   const m = useMessages();
   const customThemes = useCustomThemes();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
-  const settingsHydrated = useClientSettingsHydrated();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const environmentStageLabel = useEnvironmentStageLabel();
+  const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
+  const environmentIdentificationOptionList =
+    environmentIdentificationOptions(environmentStageVariant);
+  const environmentIdentificationLabel = m(
+    environmentIdentificationOptionList.find(
+      ([value]) => value === settings.environmentIdentificationMode,
+    )?.[1] ?? ENVIRONMENT_IDENTIFICATION_LABELS[settings.environmentIdentificationMode],
+  );
+  const effectiveEnvironmentIdentificationMode = useEnvironmentIdentificationMode();
+  const themeHidesEnvironmentArtwork =
+    effectiveEnvironmentIdentificationMode === "pill" &&
+    resolveSidebarStageBackdropVariant(
+      environmentStageLabel,
+      settings.environmentIdentificationMode,
+    ) !== null;
+  const environmentIdentificationDescription = themeHidesEnvironmentArtwork
+    ? environmentStageVariant
+      ? gt`Only built-in themes show artwork, so this theme shows the version pill.`
+      : gt`Only built-in themes show artwork.`
+    : environmentStageVariant
+      ? gt`Choose how Dev and Nightly environments are identified.`
+      : gt`Show Dev or Nightly artwork in the sidebar header.`;
   const glassOpacityRatio =
     (settings.glassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
   const glassOpacitySliderStyle = {
@@ -156,7 +194,7 @@ export function AppearanceSettingsPanel() {
           control={
             <div className="flex w-full items-center gap-3 sm:w-52">
               <output
-                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center text-xs font-medium tabular-nums text-foreground"
+                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
                 htmlFor="appearance-contrast"
               >
                 {settings.appearanceContrast}%
@@ -202,7 +240,7 @@ export function AppearanceSettingsPanel() {
           control={
             <div className="flex w-full items-center gap-3 sm:w-52">
               <output
-                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center text-xs font-medium tabular-nums text-foreground"
+                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
                 htmlFor="glass-opacity"
               >
                 {settings.glassOpacity}%
@@ -368,8 +406,6 @@ export function AppearanceSettingsPanel() {
           targetIds={[
             searchableSetting("panel-animations").id,
             searchableSetting("environment-identification").id,
-            searchableSetting("sidebar-sky-weather").id,
-            searchableSetting("sidebar-sky-weather-location").id,
             searchableSetting("composer-context").id,
           ]}
         >
@@ -381,7 +417,7 @@ export function AppearanceSettingsPanel() {
                 <PanelAnimationsPreview durationMs={settings.panelAnimationDurationMs} />
                 <div className="flex w-full items-center gap-3">
                   <output
-                    className="min-w-16 rounded-md bg-muted px-2 py-1 text-center text-xs font-medium tabular-nums text-foreground"
+                    className="min-w-16 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
                     htmlFor="panel-animation-duration"
                   >
                     {settings.panelAnimationDurationMs} ms
@@ -426,12 +462,11 @@ export function AppearanceSettingsPanel() {
           />
           <SettingsRow
             {...searchableSetting("environment-identification")}
-            description={gt`A landscape behind the sidebar header that follows the time of day and weather.`}
+            description={environmentIdentificationDescription}
             resetAction={
-              currentEnvironmentIdentificationMode(settings.environmentIdentificationMode) !==
-              DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE ? (
+              settings.environmentIdentificationMode !== DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE ? (
                 <SettingResetButton
-                  ariaLabel={gt`Reset sidebar header to default`}
+                  ariaLabel={gt`Reset environment identification to default`}
                   onClick={() =>
                     updateSettings({
                       environmentIdentificationMode: DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
@@ -442,21 +477,23 @@ export function AppearanceSettingsPanel() {
             }
             control={
               <Select
-                value={currentEnvironmentIdentificationMode(settings.environmentIdentificationMode)}
+                value={settings.environmentIdentificationMode}
                 onValueChange={(value) => {
-                  const option = ENVIRONMENT_IDENTIFICATION_OPTIONS.find(
+                  const option = environmentIdentificationOptionList.find(
                     ([optionValue]) => optionValue === value,
                   );
                   if (option) updateSettings({ environmentIdentificationMode: option[0] });
                 }}
               >
-                <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Sidebar header`}>
-                  <SelectValue>
-                    {environmentIdentificationLabel(settings.environmentIdentificationMode, m)}
-                  </SelectValue>
+                <SelectTrigger
+                  size="sm"
+                  className="w-full sm:w-40"
+                  aria-label={gt`Environment identification`}
+                >
+                  <SelectValue>{environmentIdentificationLabel}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {ENVIRONMENT_IDENTIFICATION_OPTIONS.map(([value, label]) => (
+                  {environmentIdentificationOptionList.map(([value, label]) => (
                     <SelectItem hideIndicator key={value} value={value}>
                       {m(label)}
                     </SelectItem>
@@ -465,14 +502,6 @@ export function AppearanceSettingsPanel() {
               </Select>
             }
           />
-          {showsSidebarStageBackdrop(settings.environmentIdentificationMode) ? (
-            <SidebarSkyWeatherSettings
-              enabled={settings.sidebarSkyWeatherEnabled}
-              hydrated={settingsHydrated}
-              location={settings.sidebarSkyWeatherLocation}
-              onUpdate={(patch) => updateSettings(patch)}
-            />
-          ) : null}
           <SettingsRow
             {...searchableSetting("composer-context")}
             description={gt`Keep branch and worktree controls below the composer after a thread starts.`}

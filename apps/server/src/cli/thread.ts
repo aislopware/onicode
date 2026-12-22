@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   ModelSelection,
   NonNegativeInt,
@@ -19,7 +21,6 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { graphemeFloor } from "@onicode/shared/String";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -41,9 +42,9 @@ import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import { readRunningServerState } from "./runningServer.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -91,6 +92,17 @@ export class ThreadToolFailedError extends Schema.TaggedError<ThreadToolFailedEr
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
     return this.detail;
+  }
+}
+
+/** The server answered that it has no such tool: it predates the tool, or hides it from this session. */
+class ThreadToolMissingError extends Schema.TaggedError<ThreadToolMissingError>()(
+  "ThreadToolMissingError",
+  { tool: Schema.String },
+) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    return `This Onicode server has no ${this.tool} tool. Update Onicode, then retry.`;
   }
 }
 
@@ -142,6 +154,7 @@ const ThreadCliError = Schema.Union([
   ThreadServerNotRunningError,
   ThreadServerUnreachableError,
   ThreadToolFailedError,
+  ThreadToolMissingError,
   ThreadUsageError,
   ThreadProjectNotFoundError,
   ThreadNeedsInputError,
@@ -215,16 +228,21 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
       tool: string,
       args: Readonly<Record<string, unknown>>,
       schema: S,
-    ): Effect.fn.Return<S["Type"], ThreadServerUnreachableError | ThreadToolFailedError> {
-      const raw = yield* session
-        .call(tool, args)
-        .pipe(
-          Effect.mapError((cause) =>
-            cause.rpcError === undefined
-              ? new ThreadServerUnreachableError({ origin, cause })
+    ): Effect.fn.Return<
+      S["Type"],
+      ThreadServerUnreachableError | ThreadToolFailedError | ThreadToolMissingError
+    > {
+      const raw = yield* session.call(tool, args).pipe(
+        Effect.mapError((cause) =>
+          cause.rpcError === undefined
+            ? new ThreadServerUnreachableError({ origin, cause })
+            : // Effect's MCP server words an unknown or hidden tool exactly this way.
+              cause.rpcError.code === -32602 &&
+                cause.rpcError.message === `Tool '${tool}' not found`
+              ? new ThreadToolMissingError({ tool })
               : new ThreadToolFailedError({ tool, detail: rpcErrorDetail(cause.rpcError) }),
-          ),
-        );
+        ),
+      );
       const result = yield* decodeToolResult(raw).pipe(Effect.mapError(() => unexpected(tool)));
       if (result.isError === true) {
         return yield* new ThreadToolFailedError({ tool, detail: toolFailureDetail(result) });
@@ -245,14 +263,13 @@ export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSessio
 );
 
 /**
- * Signs in as a short-lived MCP client of the running server and revokes that
- * session when the command ends.
+ * Signs in as a short-lived MCP client of the running server, the same way an
+ * outside agent does, and revokes that session when the command ends.
  */
 export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function* <A, E, R>(
   flags: {
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
-    /** Names this session where Connections and answered questions show who acted. */
     readonly clientLabel?: string;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
@@ -261,7 +278,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
   return yield* Effect.gen(function* () {
-    const runtimeState = yield* readRunningServerState(config.serverRuntimeStatePath);
+    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
     if (Option.isNone(runtimeState)) {
       return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
     }
@@ -273,7 +290,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
-        purpose: "thread-cli",
+        peerLink: false,
         client: { deviceType: "bot" },
       }),
       (session) =>
@@ -416,13 +433,9 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     yield* HostProcess.WorkingDirectory,
     yield* expandHomePath(identifier),
   );
-  // A path through a regular file (ENOTDIR) or a symlink loop names nothing either.
   const resolveExisting = (value: string) =>
     fileSystem.realPath(value).pipe(
-      Effect.catchReasons("PlatformError", {
-        NotFound: () => Effect.undefined,
-        BadResource: () => Effect.undefined,
-      }),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);
@@ -737,17 +750,16 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
 });
 
 /**
- * Waits for this exact run and its restart continuation, so another client's message cannot
- * stand in for its result. `followWakes` follows a completed run to the runs its background
- * work wakes while no one else sends; without it, a run still owing its result is waited on
- * for that while turns after it run.
+ * Waits for this exact run, following a restart to its continuation, so a
+ * message another client sends meanwhile cannot stand in for its result.
+ * With `followWakes`, a completed run is followed further to the runs its
+ * background work wakes, as long as no one else sends to the thread.
  */
 export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
   runId: RunId,
   followWakes = false,
-  outputAsked = false,
 ) {
   const waitSlice = (timeoutMs: number, untilDelegatedWorkSettled?: true) =>
     tools.call(
@@ -787,26 +799,8 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
     }
   });
   const outcome = yield* ownRun;
-  if (outcome.type !== "ended" || outcome.status !== "completed") return outcome;
+  if (!followWakes || outcome.type !== "ended" || outcome.status !== "completed") return outcome;
   const finalRunId = outcome.runId ?? runId;
-  // A turn the work woke may have given or corrected the result after the run's own read.
-  const rereadOutput = (reported: Extract<WaitOutcome, { readonly type: "ended" }>) =>
-    Effect.map(waitSlice(1), (reread) =>
-      reread.output === undefined ? reported : { ...reported, output: reread.output },
-    );
-  if (!followWakes) {
-    if (!outputAsked || outcome.output !== undefined) return outcome;
-    // Work already running when this was sent is not this run's and must not hold its reply:
-    // the result is waited for one slice, and longer only while turns after the run are running.
-    while (true) {
-      const waited = yield* waitSlice(WAIT_SLICE_MS, true);
-      if (waited.output !== undefined) return { ...outcome, output: waited.output };
-      if (!waited.timedOut) break;
-      const after = yield* runsAfter(tools, threadId, finalRunId);
-      if (after.sent || after.later.every((run) => TERMINAL_RUN_STATUSES.has(run.status))) break;
-    }
-    return yield* rereadOutput(outcome);
-  }
   // A provider records the run that background work wakes only after that
   // work has ended, so the thread briefly looks settled in between.
   const wakeRunRecorded = Effect.gen(function* () {
@@ -818,7 +812,6 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
     }
     return false;
   });
-  let followed: WaitOutcome;
   let workOutlivedRun = false;
   while (true) {
     const waited = yield* waitSlice(WAIT_SLICE_MS, true);
@@ -827,29 +820,21 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
     // A later run can submit the result the asked run owes, so read it again.
     const settled = waited.output === undefined ? outcome : { ...outcome, output: waited.output };
     const after = yield* runsAfter(tools, threadId, finalRunId);
-    if (after.sent) {
-      followed = settled;
-      break;
-    }
+    if (after.sent) return settled;
     if (!waited.timedOut) {
       if (result !== undefined && after.later.some((run) => run.runId === result.runId)) {
         // A run that work woke was not asked for the result; the run before it holds it.
-        followed = {
+        return {
           type: "ended",
           runId: result.runId,
           status: result.status,
           ...(settled.output === undefined ? {} : { output: settled.output }),
         } satisfies WaitOutcome;
-        break;
       }
-      if (!workOutlivedRun) {
-        followed = settled;
-        break;
-      }
+      if (!workOutlivedRun) return settled;
       if (after.later.some((run) => !TERMINAL_RUN_STATUSES.has(run.status))) continue;
       if (after.later.length === 0 && (yield* wakeRunRecorded)) continue;
-      followed = settled;
-      break;
+      return settled;
     }
     workOutlivedRun = true;
     const { thread } = yield* tools.call(
@@ -858,13 +843,8 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       OrchestratorMcpThreadReadResult,
     );
     // Earlier runs have ended, so the request is on a run this one's work woke.
-    if (thread.pendingRequestCount > 0) {
-      followed = { type: "needs_input" } satisfies WaitOutcome;
-      break;
-    }
+    if (thread.pendingRequestCount > 0) return { type: "needs_input" } satisfies WaitOutcome;
   }
-  if (!outputAsked || followed.type !== "ended") return followed;
-  return yield* rereadOutput(followed);
 });
 
 /**
@@ -878,16 +858,9 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
     readonly runId: RunId;
     readonly json: boolean;
     readonly followWakes: boolean;
-    readonly outputAsked: boolean;
   },
 ) {
-  const outcome = yield* waitForRun(
-    tools,
-    input.threadId,
-    input.runId,
-    input.followWakes,
-    input.outputAsked,
-  );
+  const outcome = yield* waitForRun(tools, input.threadId, input.runId, input.followWakes);
   const runId = outcome.type === "ended" ? (outcome.runId ?? input.runId) : input.runId;
   const status = outcome.type === "ended" ? outcome.status : "waiting";
   const reply =
@@ -923,17 +896,6 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   }
 });
 
-/** Who wrote a message, as `thread show` labels it. Agents send messages to other threads. */
-export const messageRole = (item: {
-  readonly type: string;
-  readonly createdBy?: string | null | undefined;
-}) =>
-  item.type === "assistant_message"
-    ? "assistant"
-    : item.createdBy === "system" || item.createdBy === "agent"
-      ? item.createdBy
-      : "user";
-
 const titleFromMessage = (message: string) => {
   const firstLine =
     message
@@ -941,7 +903,20 @@ const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  return `${firstLine.slice(0, graphemeFloor(firstLine, TITLE_MAX_CHARS - 1)).trimEnd()}…`;
+  const kept: string[] = [];
+  let length = 0;
+  let next = "";
+  for (const { segment } of graphemeSegmenter().segment(firstLine)) {
+    if (length + segment.length > TITLE_MAX_CHARS - 1) {
+      next = segment;
+      break;
+    }
+    kept.push(segment);
+    length += segment.length;
+  }
+  // Some marks, such as Myanmar vowel signs, start their own grapheme; never cut one off its letter.
+  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
+  return `${kept.join("").trimEnd()}…`;
 };
 
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */
@@ -1085,16 +1060,12 @@ const threadListCommand = Command.make("list", {
         while (cursor !== null) {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
             "oni_thread_list",
-            {
-              projectId: project.id,
-              includeSubagents: false,
-              includeDelegated: true,
-              limit: 100,
-              cursor,
-            },
+            { projectId: project.id, includeSubagents: true, limit: 100, cursor },
             OrchestratorMcpThreadListResult,
           );
-          threads.push(...page.threads);
+          threads.push(
+            ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
+          );
           cursor = page.nextCursor;
         }
         if (flags.json) {
@@ -1182,7 +1153,6 @@ const threadStartCommand = Command.make("start", {
               runId: launched.runId,
               json: flags.json,
               followWakes: true,
-              outputAsked: "outputSchema" in output,
             });
           }
           yield* flags.json ? printJson(launched) : Console.log(launched.threadId);
@@ -1207,10 +1177,7 @@ const PendingQuestions = Schema.Struct({
     }),
   ),
 });
-const PendingRequestAnswered = Schema.Struct({
-  sequence: NonNegativeInt,
-  runId: Schema.optionalKey(RunId),
-});
+const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
 
 /**
  * The message as the question's answer, or null when it is not one. A question that takes typed
@@ -1248,7 +1215,6 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   tools: ThreadTools,
   threadId: ThreadId,
   message: string,
-  hasOutputSchema: boolean,
 ) {
   const { requestIds } = yield* tools.call(
     "oni_pending_request",
@@ -1257,11 +1223,6 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   );
   const [requestId, ...others] = requestIds;
   if (requestId === undefined) return null;
-  if (hasOutputSchema) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question; --output-schema only applies to a new turn. Answer the question first, then send with --output-schema.`,
-    });
-  }
   if (others.length > 0) {
     return yield* new ThreadUsageError({
       detail: `Thread ${threadId} is waiting on ${requestIds.length} questions. Answer them in Onicode.`,
@@ -1272,27 +1233,23 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
     { action: "read", threadId, requestId },
     PendingQuestions,
   );
-  const [question, ...extraQuestions] = questions;
-  if (question === undefined || extraQuestions.length > 0) {
+  if (questions.length > 1) {
     return yield* new ThreadUsageError({
-      detail:
-        questions.length > 1
-          ? `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in Onicode.`
-          : `Thread ${threadId} has a pending question that cannot be answered from the CLI. Answer it in Onicode.`,
+      detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in Onicode.`,
     });
   }
-  const answers = questions.map((entry) => [entry.id, messageAnswer(entry, message)]);
+  const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
   if (answers.some(([, answer]) => answer === null)) {
     return yield* new ThreadUsageError({
       detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in Onicode.`,
     });
   }
-  const answered = yield* tools.call(
+  yield* tools.call(
     "oni_pending_request",
     { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
     PendingRequestAnswered,
   );
-  return { requestId, runId: answered.runId };
+  return requestId;
 });
 
 const threadSendCommand = Command.make("send", {
@@ -1316,35 +1273,21 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const answered = yield* answerPendingQuestion(
-            tools,
-            threadId,
-            message,
-            "outputSchema" in output,
-          );
-          if (answered !== null) {
+          const requestId = yield* answerPendingQuestion(tools, threadId, message);
+          if (requestId !== null) {
             if (flags.wait) {
-              const runId =
-                answered.runId ??
-                (yield* tools
-                  .call(
-                    "oni_thread_read",
-                    { threadId, limit: 1, runLimit: 1 },
-                    OrchestratorMcpThreadReadResult,
-                  )
-                  .pipe(Effect.map(({ thread }) => thread.activeRunId ?? thread.latestRunId)));
+              const { thread } = yield* tools.call(
+                "oni_thread_read",
+                { threadId, limit: 1, runLimit: 1 },
+                OrchestratorMcpThreadReadResult,
+              );
+              const runId = thread.activeRunId ?? thread.latestRunId;
               if (runId !== null) {
-                return yield* finishRun(tools, {
-                  threadId,
-                  runId,
-                  json: flags.json,
-                  followWakes,
-                  outputAsked: false,
-                });
+                return yield* finishRun(tools, { threadId, runId, json: flags.json, followWakes });
               }
             }
             return yield* flags.json
-              ? printJson({ threadId, requestId: answered.requestId, delivery: "answered" })
+              ? printJson({ threadId, requestId, delivery: "answered" })
               : Console.log("Answered.");
           }
           const sent = yield* tools.call(
@@ -1358,7 +1301,6 @@ const threadSendCommand = Command.make("send", {
               runId: sent.runId,
               json: flags.json,
               followWakes,
-              outputAsked: "outputSchema" in output,
             });
           }
           yield* flags.json
@@ -1395,7 +1337,12 @@ const threadShowCommand = Command.make("show", {
           const messages = yield* Effect.forEach(latest, (item) =>
             readFullText(tools, threadId, item).pipe(
               Effect.map((text) => ({
-                role: messageRole(item),
+                role:
+                  item.type === "assistant_message"
+                    ? "assistant"
+                    : item.createdBy === "system"
+                      ? "system"
+                      : "user",
                 runId: item.runId,
                 text,
               })),

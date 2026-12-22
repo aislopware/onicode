@@ -1,3 +1,4 @@
+import { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -11,6 +12,7 @@ import {
   sanitizeLinkedPrompt,
   withoutPromptLinkParams,
 } from "./promptLinks.ts";
+import { hostedThreadLink } from "./threadLinks.ts";
 
 describe("sanitizeLinkedPrompt", () => {
   it("removes characters a reader cannot see and counts them", () => {
@@ -109,7 +111,7 @@ describe("thread links", () => {
 });
 
 describe("link round trips", () => {
-  it("builds an app link that parses back to the same prompt", () => {
+  it("builds a link that parses back to the same prompt", () => {
     const link = buildNewThreadLink({
       prompt: "Swear count & rating?",
       repository: {
@@ -120,9 +122,8 @@ describe("link round trips", () => {
       provider: "claudeAgent",
       model: "opus",
     });
-    expect(link.startsWith("onicode://new?")).toBe(true);
     const path = promptLinkAppPath(link);
-    expect(path).toBe(`/new${new URL(link).search}`);
+    expect(path).toBe(new URL(link).pathname + new URL(link).search);
     expect(new URL(link).searchParams.get("repo")).toBe("https://bitbucket.org/aislopware/onicode");
     const parsed = parseNewThreadLink(new URL(link).search, {
       ...noSourceControl,
@@ -133,32 +134,35 @@ describe("link round trips", () => {
     );
   });
 
-  it("builds a web link on the origin it is given", () => {
-    const link = buildNewThreadLink({ prompt: "hi", origin: "http://box.tailnet.ts.net:3773" });
-    expect(link).toBe("http://box.tailnet.ts.net:3773/new?prompt=hi");
-    expect(promptLinkAppPath(link, "http://box.tailnet.ts.net:3773")).toBe("/new?prompt=hi");
-    expect(promptLinkAppPath(link)).toBeNull();
-  });
-
-  it("round trips a thread path through the app scheme", () => {
-    const deepLink = promptLinkDeepLink("/env-1/mcp%3A1");
+  it("opens a copied thread link in the app at that thread", () => {
+    const link = hostedThreadLink({
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("mcp:1"),
+    });
+    const path = promptLinkAppPath(link);
+    expect(path).toBe("/env-1/mcp%3A1");
+    const deepLink = promptLinkDeepLink(path!);
     expect(deepLink).toBe("onicode://threads/env-1/mcp%3A1");
-    expect(promptLinkAppPath(deepLink)).toBe("/env-1/mcp%3A1");
+    expect(promptLinkAppPath(deepLink)).toBe(path);
   });
 
-  it("maps app scheme links and the given web app's links to in-app paths, and nothing else", () => {
-    const web = "https://box.tailnet.ts.net";
+  it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("onicode://new?prompt=hi")).toBe("/new?prompt=hi");
     expect(promptLinkAppPath("onicode-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");
-    expect(promptLinkAppPath(`${web}/env-1/thread-1?prompt=go`, web)).toBe(
+    expect(promptLinkAppPath("https://app.t3.codes/env-1/thread-1?prompt=go")).toBe(
       "/env-1/thread-1?prompt=go",
     );
-    expect(promptLinkAppPath(`${web}/threads/env-1/thread-1`, web)).toBe("/env-1/thread-1");
+    expect(promptLinkAppPath("https://app.t3.codes/threads/env-1/thread-1")).toBe(
+      "/env-1/thread-1",
+    );
+    expect(promptLinkAppPath("https://app.t3.codes/threads/env-1/thread-1?prompt=go")).toBe(
+      "/env-1/thread-1?prompt=go",
+    );
     // The web app's own thread route, reloaded, is no link.
-    expect(promptLinkAppPath(`${web}/env-1/thread-1`, web)).toBeNull();
-    expect(promptLinkAppPath(`${web}/threads/env-1`, web)).toBeNull();
-    expect(promptLinkAppPath(`${web}/settings/general`, web)).toBeNull();
-    expect(promptLinkAppPath("https://evil.test/new?prompt=hi", web)).toBeNull();
+    expect(promptLinkAppPath("https://app.t3.codes/env-1/thread-1")).toBeNull();
+    expect(promptLinkAppPath("https://app.t3.codes/threads/env-1")).toBeNull();
+    expect(promptLinkAppPath("https://app.t3.codes/settings/general")).toBeNull();
+    expect(promptLinkAppPath("https://evil.test/new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("onicode://app/index.html")).toBeNull();
   });
 
@@ -166,10 +170,8 @@ describe("link round trips", () => {
     const canParse = URL.canParse;
     Reflect.deleteProperty(URL, "canParse");
     try {
-      const web = "https://box.tailnet.ts.net";
-      expect(promptLinkAppPath(`${web}/new?prompt=hi`, web)).toBe("/new?prompt=hi");
-      expect(promptLinkAppPath("onicode://new?prompt=hi")).toBe("/new?prompt=hi");
-      expect(promptLinkAppPath(`${web}/`, web)).toBeNull();
+      expect(promptLinkAppPath("https://app.t3.codes/new?prompt=hi")).toBe("/new?prompt=hi");
+      expect(promptLinkAppPath("https://app.t3.codes/")).toBeNull();
       expect(promptLinkAppPath("not a url")).toBeNull();
     } finally {
       URL.canParse = canParse;

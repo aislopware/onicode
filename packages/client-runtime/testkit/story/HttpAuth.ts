@@ -3,6 +3,8 @@ import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   type EnvironmentId,
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   type OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
@@ -25,12 +27,14 @@ import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
+import { DpopConnectionCredential } from "../../src/connection/catalog.ts";
 import {
-  BearerConnectionTarget,
+  RelayConnectionTarget,
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "../../src/connection/model.ts";
 import * as Persistence from "../../src/platform/persistence.ts";
+import * as ManagedRelay from "../../src/relay/managedRelay.ts";
 import * as RpcHttp from "../../src/rpc/http.ts";
 import { fetchEnvironmentBoundedThreadSnapshot } from "../../src/state/boundedThreadSnapshotHttp.ts";
 import { resolveDeviceHubAccess } from "../../src/state/deviceHubAccess.ts";
@@ -45,7 +49,8 @@ import { fetchEnvironmentShellSnapshot } from "../../src/state/shellSnapshotHttp
 import { fetchEnvironmentThreadHistoryPage } from "../../src/state/threadHistoryHttp.ts";
 import * as ThreadSnapshotLoader from "../../src/state/threadSnapshotHttp.ts";
 import { fetchEnvironmentThreadTranscript } from "../../src/state/threadTranscriptHttp.ts";
-import type { FakeHost, FakeHostOptions } from "../FakeHost.ts";
+import type { FakeHost, FakeHostOptions, RecordedHostHttpRequest } from "../FakeHost.ts";
+import type { LinkedRelayEnvironment, RecordedDpopProof } from "../FakeRelay.ts";
 import { Client, Host, doStep, expectStep } from "./Actors.ts";
 import { createStoryStore, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
 
@@ -59,6 +64,8 @@ const encodeThreadTranscript = Schema.encodeSync(
 const AUTH = {
   policy: "remote-reachable",
   bootstrapMethods: ["one-time-token"],
+  sessionMethods: ["dpop-access-token"],
+  sessionCookieName: "oni_session",
 } satisfies AuthSessionState["auth"];
 const THREAD = {
   snapshotSequence: 2,
@@ -82,6 +89,7 @@ const FIXTURES = {
     authenticated: true,
     auth: AUTH,
     scopes: ["orchestration:read", "orchestration:operate"],
+    sessionMethod: "dpop-access-token",
   } satisfies AuthSessionState,
   UNAUTHENTICATED_SESSION: { authenticated: false, auth: AUTH } satisfies AuthSessionState,
   SHELL: {
@@ -127,6 +135,8 @@ type CallKind =
   | "detached-session";
 type RuntimeAuthInput = {
   readonly prepared: PreparedConnection;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<ReturnType<ClientStoryState["auth"]>>;
 };
 type LoaderDef = {
   readonly method: string;
@@ -199,6 +209,7 @@ type EndpointResponseMode =
       readonly kind: "reject-once-then-ok";
       readonly reason?: string;
       readonly rejection?: Record<string, unknown>;
+      readonly rotateRelayOriginOnReject?: string;
     }
   | { readonly kind: "reject-always"; readonly reason?: string }
   | { readonly kind: "scope-required"; readonly requiredScope: AuthEnvironmentScope }
@@ -209,7 +220,7 @@ type EndpointResponseMode =
   | { readonly kind: "status"; readonly status: number; readonly body: unknown };
 
 type FetchOptions = {
-  readonly auth?: "current-prepared" | "cookie" | "bearer";
+  readonly auth?: "stale-relay" | "current-prepared" | "cookie" | "bearer";
   readonly bearerToken?: string;
   readonly baseUrl?: string;
   readonly threadId?: ThreadId;
@@ -220,12 +231,18 @@ type FetchOptions = {
 type TokenExchangeArg =
   | Exclude<Parameters<FakeHost["setTokenExchangeBehavior"]>[0], { readonly gate: unknown }>
   | { readonly stall: true };
+type RelayConnectFaultArg =
+  | null
+  | { readonly kind: "stall" }
+  | Exclude<NonNullable<LinkedRelayEnvironment["connectFault"]>, { readonly kind: "gate" }>;
 type ObservedFetchCall = {
   readonly url: string;
   readonly credentials: RequestCredentials | undefined;
 };
 type CallStarts = {
   readonly hostReqStart: number;
+  readonly relayConnectStart: number;
+  readonly proofStart: number;
   readonly fetchCalls: ReadonlyArray<ObservedFetchCall>;
 };
 
@@ -243,6 +260,8 @@ const snapshotCall = (
     allHostRequests,
     targetRequests: allHostRequests.filter((r) => matchPath(r.pathname)),
     tokenExchanges: allHostRequests.filter((r) => r.pathname === "/oauth/token"),
+    relayConnects: state.relay.connectCalls.slice(starts.relayConnectStart),
+    dpopProofs: state.dpopSigner.proofs.slice(starts.proofStart),
     fetchCalls: starts.fetchCalls,
   };
 };
@@ -320,30 +339,24 @@ const credentialRejectedResponse = (reason = "invalid_credential") =>
     { status: 401 },
   );
 
-const getBearerPrepared = (
-  host: HostRef,
-  options?: {
-    readonly baseUrl?: string;
-    readonly httpAuthorization?: PreparedHttpAuthorization | null;
-  },
-): PreparedConnection => {
-  const httpBaseUrl = options?.baseUrl ?? FIXTURES.CURRENT_ORIGIN;
-  const target = new BearerConnectionTarget({
-    environmentId: host.environmentId,
-    label: "Remote environment",
-    connectionId: `bearer:${host.environmentId}:${httpBaseUrl}`,
-  });
-  return {
-    environmentId: target.environmentId,
-    label: target.label,
-    httpBaseUrl,
-    socketUrl: `${httpBaseUrl.replace(/^http/u, "ws")}/ws`,
-    httpAuthorization:
-      options !== undefined && Object.hasOwn(options, "httpAuthorization")
-        ? options.httpAuthorization!
-        : { _tag: "Bearer", token: "bearer-token" },
-    target,
-  };
+const getStaleRelayPrepared = (ctx: HttpAuthContext, host: HostRef): PreparedConnection => {
+  let prepared = ctx.stalePrepared.get(host.environmentId);
+  if (prepared === undefined) {
+    const target = new RelayConnectionTarget({
+      environmentId: host.environmentId,
+      label: "Remote environment",
+    });
+    prepared = {
+      environmentId: target.environmentId,
+      label: target.label,
+      httpBaseUrl: FIXTURES.PREVIOUS_ORIGIN,
+      socketUrl: "wss://previous.example.test/ws",
+      httpAuthorization: { _tag: "Dpop", accessToken: "expired-token", expiresAtEpochMs: 0 },
+      target,
+    };
+    ctx.stalePrepared.set(host.environmentId, prepared);
+  }
+  return prepared;
 };
 
 const makeObservedFetchLayer = (state: ClientStoryState) => {
@@ -363,31 +376,69 @@ const makeObservedFetchLayer = (state: ClientStoryState) => {
   };
 };
 
+const extractDpopToken = (authorizationHeader: string | undefined) => {
+  expect(authorizationHeader?.startsWith("DPoP ")).toBe(true);
+  return authorizationHeader!.slice("DPoP ".length);
+};
+
+const assertDpopProofs = (
+  proofs: ReadonlyArray<RecordedDpopProof>,
+  requests: ReadonlyArray<RecordedHostHttpRequest>,
+  method: string,
+  sameAccessToken = false,
+) => {
+  const firstToken = sameAccessToken
+    ? extractDpopToken(requests[0]?.headers.authorization)
+    : undefined;
+  const urls = new Set(requests.map((r) => r.url));
+  expect(proofs.filter((p) => urls.has(p.url))).toEqual(
+    requests.map((req) => ({
+      method,
+      url: req.url,
+      accessToken: firstToken ?? extractDpopToken(req.headers.authorization),
+    })),
+  );
+};
+
 const descriptorCount = (fakeHost: FakeHost) =>
   fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/onicode/environment").length;
 
 const buildRuntimeAuthInput = Effect.fn("HttpAuthStory.buildRuntimeAuthInput")(function* (
   state: ClientStoryState,
-  _ctx: HttpAuthContext,
+  ctx: HttpAuthContext,
   host: HostRef,
   options: FetchOptions,
 ): Effect.fn.Return<RuntimeAuthInput> {
-  const authMode = options.auth ?? "bearer";
+  const signer = Option.some(
+    Context.get(state.runtimeContext(), ManagedRelay.ManagedRelayDpopSigner),
+  );
+  const authMode = options.auth ?? "stale-relay";
   if (authMode === "cookie" || authMode === "bearer") {
     const httpAuthorization: PreparedHttpAuthorization | null =
       authMode === "cookie"
         ? null
         : { _tag: "Bearer", token: options.bearerToken ?? "bearer-token" };
     return {
-      prepared: getBearerPrepared(host, {
-        ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
+      prepared: {
+        ...getStaleRelayPrepared(ctx, host),
+        httpBaseUrl: options.baseUrl ?? FIXTURES.CURRENT_ORIGIN,
         httpAuthorization,
-      }),
+      },
+      signer: Option.none(),
     };
   }
-  const prepared = yield* state.currentPrepared(host.environmentId);
-  if (prepared === undefined) throw new Error(`No currentPrepared for '${host.environmentId}'`);
-  return { prepared };
+  if (authMode === "current-prepared") {
+    const prepared = yield* state.currentPrepared(host.environmentId);
+    if (prepared === undefined) throw new Error(`No currentPrepared for '${host.environmentId}'`);
+    return prepared.httpAuthorization?._tag === "Dpop"
+      ? { prepared, signer, remoteAuthorization: Option.some(state.auth()) }
+      : { prepared, signer: Option.none() };
+  }
+  return {
+    prepared: getStaleRelayPrepared(ctx, host),
+    signer,
+    remoteAuthorization: Option.some(state.auth()),
+  };
 });
 
 const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
@@ -400,6 +451,8 @@ const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
   const observed = makeObservedFetchLayer(state);
   const starts: CallStarts = {
     hostReqStart: state.host(host).httpRequests.length,
+    relayConnectStart: state.relay.connectCalls.length,
+    proofStart: state.dpopSigner.proofs.length,
     fetchCalls: observed.fetchCalls,
   };
   const runInRuntime = <A, E, R>(
@@ -412,7 +465,7 @@ const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
     return {
       starts,
       matchPath: (p: string) => p === BOUNDED_PATH,
-      effect: Effect.exit(loader.load(getBearerPrepared(host), THREAD_ID)),
+      effect: Effect.exit(loader.load(getStaleRelayPrepared(ctx, host), THREAD_ID)),
     };
   }
   if (kind === "device-hub") {
@@ -421,7 +474,7 @@ const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
       matchPath: (p: string) => p.startsWith("/api/auth/websocket-ticket"),
       effect: runInRuntime(
         resolveDeviceHubAccess({
-          prepared: getBearerPrepared(host),
+          prepared: getStaleRelayPrepared(ctx, host),
           hubBasePath: options.hubBasePath ?? "/api/preview-stream",
         }),
       ),
@@ -454,6 +507,7 @@ const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
         : executeAuthenticatedEnvironmentHttpRequest({
             ...base,
             prepared: prepared!,
+            signer: Option.none(),
             request: ({ client, headers }) => client.session({ headers }),
           }),
     );
@@ -483,14 +537,22 @@ const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
 type ExpectLastCallOptions = {
   readonly requestCount?: number;
   readonly hostRequestCount?: number;
+  readonly relayConnects?: number;
+  readonly totalRelayConnects?: number;
   readonly forbiddenOrigin?: string;
   readonly tokenExchanges?: number;
+  readonly dpopProofCount?: number;
   readonly urls?: ReadonlyArray<string>;
   readonly pathnameContains?: string;
   readonly authorizationHeader?: string | undefined;
   readonly fetchCredentials?: RequestCredentials | undefined;
+  readonly freshDpopTokenOnRetry?: boolean;
+  readonly distinctDpopProofs?: boolean;
   readonly preservedBody?: boolean;
+  readonly proofForLastUrl?: { readonly method: string };
+  readonly proofsForAllUrls?: { readonly method: string; readonly sameAccessToken?: boolean };
   readonly abortedFlags?: ReadonlyArray<boolean>;
+  readonly proofOriginsExcluded?: ReadonlyArray<string>;
 };
 
 export const HttpAuth = {
@@ -582,6 +644,9 @@ export const HttpAuth = {
                 return Response.json(attempt === 1 ? FIXTURES.UNAUTHENTICATED_SESSION : okResponse);
               case "reject-once-then-ok":
                 if (attempt > 1) return Response.json(okResponse);
+                if (mode.rotateRelayOriginOnReject !== undefined) {
+                  state.relay.linkHost(fakeHost, { httpBaseUrl: mode.rotateRelayOriginOnReject });
+                }
                 return mode.rejection !== undefined
                   ? Response.json(mode.rejection, { status: 401 })
                   : credentialRejectedResponse(mode.reason);
@@ -606,6 +671,44 @@ export const HttpAuth = {
                 : (behavior as Exclude<TokenExchangeArg, { stall: true }>),
             ),
       ),
+    ),
+
+  setRelayConnectFault: (host: HostRef, fault: RelayConnectFaultArg): StoryStep =>
+    step(`relay connect fault -> ${fault?.kind ?? "none"}`, (state, ctx) => {
+      const record = requireEntry(
+        state.relay.environments,
+        host.environmentId,
+        `No linked host '${host.environmentId}'`,
+      );
+      return updateStallGate(
+        ctx,
+        `relay:${host.environmentId}`,
+        fault?.kind === "stall",
+        (gate) => {
+          record.connectFault =
+            gate !== undefined
+              ? { kind: "gate", gate }
+              : (fault as Exclude<RelayConnectFaultArg, { readonly kind: "stall" }>);
+        },
+      );
+    }),
+
+  invalidateDpop: (host: HostRef, target: "cached" | "direct"): StoryStep =>
+    step(`invalidate ${target} DPoP credential`, (state) =>
+      Effect.gen(function* () {
+        if (target === "cached") {
+          state.storage.dpopTokens.delete(host.environmentId);
+          return;
+        }
+        const auth = (yield* state.currentPrepared(host.environmentId))?.httpAuthorization;
+        if (auth?._tag !== "Dpop" || auth.directConnection === undefined) {
+          throw new Error(`Expected direct DPoP connection for '${host.environmentId}'`);
+        }
+        state.storage.credentials.set(
+          auth.directConnection.connectionId,
+          new DpopConnectionCredential({ accessToken: auth.accessToken, expiresAtEpochMs: 0 }),
+        );
+      }),
     ),
 
   fetch: (host: HostRef, kind: CallKind, options: FetchOptions = {}): StoryStep =>
@@ -736,6 +839,50 @@ export const HttpAuth = {
       }),
     ),
 
+  expectDirectDpopPrepared: (host: HostRef): StoryStep =>
+    check("prepared is direct DPoP", (state) =>
+      Effect.gen(function* () {
+        const auth = (yield* state.currentPrepared(host.environmentId))?.httpAuthorization;
+        expect(auth?._tag === "Dpop" && auth.directConnection !== undefined).toBe(true);
+      }),
+    ),
+
+  expectLoaderAuthorizedViaRelay: (
+    host: HostRef,
+    kind: LoaderKind,
+    options: { readonly origin: string },
+  ): StoryStep =>
+    check(`${kind} authorized via relay at ${options.origin}`, (state, ctx) => {
+      const call = requireLastCall(ctx);
+      const loader = LOADER_BY_KIND[kind];
+      expect(Exit.isSuccess(call.outcome)).toBe(true);
+      if (Exit.isSuccess(call.outcome)) expect(call.outcome.value).toEqual(loader.expected);
+      expect(call.targetRequests).toHaveLength(1);
+      const req = call.targetRequests[0]!;
+      const url = new URL(req.url);
+      expect([url.origin, url.pathname, req.method]).toEqual([
+        options.origin,
+        loader.path,
+        loader.method,
+      ]);
+      expect(extractDpopToken(req.headers.authorization)).not.toBe("expired-token");
+      expect(req.headers.dpop).toBeDefined();
+      expect(call.fetchCalls.find((c) => c.url === req.url)).toMatchObject({
+        url: req.url,
+        credentials: undefined,
+      });
+      if (loader.path.startsWith("/api/orchestration/")) {
+        expect(req.headers[ORCHESTRATION_PROTOCOL_HEADER.toLowerCase()]).toBe(
+          ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+        );
+      }
+      if (kind === "thread-history") expect(url.searchParams.get("cursor")).toBe("older-page");
+      assertDpopProofs(state.dpopSigner.proofs, [req], loader.method);
+      expect(getStaleRelayPrepared(ctx, host).httpAuthorization).toMatchObject({
+        accessToken: "expired-token",
+      });
+    }),
+
   expectSuccess: (expected: unknown, options?: { readonly match?: boolean }): StoryStep =>
     check("last HTTP auth call succeeded", (_state, ctx) => {
       const { outcome } = requireLastCall(ctx);
@@ -775,16 +922,24 @@ export const HttpAuth = {
     }),
 
   expectLastCall: (options: ExpectLastCallOptions): StoryStep =>
-    check("last HTTP auth call transport assertions", (state, ctx) => {
+    check("last HTTP auth call transport and DPoP assertions", (state, ctx) => {
       const call = requireLastCall(ctx);
       const reqs = call.targetRequests;
       const [first, second] = reqs;
       for (const [actual, expected] of [
         [reqs, options.requestCount],
         [call.allHostRequests, options.hostRequestCount],
+        [call.relayConnects, options.relayConnects],
         [call.tokenExchanges, options.tokenExchanges],
+        [call.dpopProofs, options.dpopProofCount],
       ] as const) {
         if (expected !== undefined) expect(actual).toHaveLength(expected);
+      }
+      if (options.totalRelayConnects !== undefined) {
+        expect(state.relay.connectCalls).toHaveLength(options.totalRelayConnects);
+        if (options.totalRelayConnects > 0) {
+          expect(state.relay.connectCalls[0]?.environmentId).toBe(call.host.environmentId);
+        }
       }
       if (options.forbiddenOrigin !== undefined) {
         const forbidden = state
@@ -805,9 +960,34 @@ export const HttpAuth = {
         expect(call.fetchCalls).toHaveLength(1);
         expect(call.fetchCalls[0]!.credentials).toBe(options.fetchCredentials);
       }
+      if (options.freshDpopTokenOnRetry === true) {
+        expect(extractDpopToken(second?.headers.authorization)).not.toBe(
+          extractDpopToken(first?.headers.authorization),
+        );
+      }
+      if (options.distinctDpopProofs === true) {
+        expect(first?.headers.dpop).toBeDefined();
+        expect(second?.headers.dpop).toBeDefined();
+        expect(second?.headers.dpop).not.toBe(first?.headers.dpop);
+      }
       if (options.preservedBody === true) expect(second?.body).toEqual(first?.body);
+      if (options.proofForLastUrl !== undefined) {
+        assertDpopProofs(state.dpopSigner.proofs, [reqs.at(-1)!], options.proofForLastUrl.method);
+      }
+      if (options.proofsForAllUrls !== undefined) {
+        assertDpopProofs(
+          call.dpopProofs,
+          reqs,
+          options.proofsForAllUrls.method,
+          options.proofsForAllUrls.sameAccessToken === true,
+        );
+      }
       if (options.abortedFlags !== undefined) {
         expect(reqs.map((r) => r.aborted)).toEqual(options.abortedFlags);
+      }
+      if (options.proofOriginsExcluded !== undefined) {
+        const excluded = new Set(options.proofOriginsExcluded);
+        expect(call.dpopProofs.filter((p) => excluded.has(new URL(p.url).origin))).toEqual([]);
       }
     }),
 };

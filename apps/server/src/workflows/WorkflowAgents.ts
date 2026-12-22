@@ -14,11 +14,7 @@ import type { IssueAddress } from "./WorkflowForge.ts";
 
 export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
   "WorkflowAgentError",
-  {
-    reason: Schema.String,
-    /** The thread or the link to its environment is gone, so asking again cannot help. */
-    final: Schema.optional(Schema.Boolean),
-  },
+  { reason: Schema.String, final: Schema.optional(Schema.Boolean) },
 ) {
   override get message(): string {
     return this.reason;
@@ -122,10 +118,5 @@ export class WorkflowAgents extends Context.Service<
       },
       options?: { readonly once?: boolean },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
-    /** The model a thread runs, when it is in this environment and still there. */
-    readonly model: (thread: {
-      readonly threadId: string;
-      readonly environment?: string | undefined;
-    }) => Effect.Effect<AgentModel | undefined>;
   }
 >()("onicode/workflows/WorkflowAgents") {}

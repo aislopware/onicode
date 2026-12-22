@@ -1,4 +1,4 @@
-import { type M, mSource, getMessages, msg, type Msg } from "gt-react";
+import { mSource, getMessages, msg, type Msg } from "gt-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -7,11 +7,7 @@ import {
   type EnvironmentId,
 } from "@onicode/contracts";
 import { parseScopedThreadKey } from "@onicode/client-runtime/environment";
-import {
-  errorDisplayMessage,
-  errorI18nMessage,
-  translatableError,
-} from "@onicode/client-runtime/errors";
+import { translatableError, errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { resolveAssetUrl } from "@onicode/client-runtime/state/assets";
 import {
   attachmentUploadError,
@@ -192,20 +188,12 @@ function uploadBytes(input: {
 const canOperate = (environmentId: EnvironmentId) =>
   readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
-const uploadFailureReason = (reasonMessage: string | Msg) => ({
-  reason: mSource(reasonMessage),
+const uploadFailureReason = (reasonMessage: string) => ({
+  reason: reasonMessage,
   reasonMessage,
 });
 
 /** Records the failure the composer shows, then fails the upload with it. */
-/** One marked sentence stays marked so the composer shows it in the current language. */
-function uploadFailureText(error: Error, m: M): string | Msg {
-  const [sentence, ...rest] = errorI18nMessage(error) ?? [];
-  return sentence !== undefined && rest.length === 0
-    ? sentence
-    : msg`${{ reason: errorDisplayMessage(error, m) ?? error.message }}`;
-}
-
 const failUpload = (job: UploadJob, reasonMessage: string | Msg, attachmentId?: string) =>
   Effect.sync(() =>
     setUploadState(job.image.id, {
@@ -347,7 +335,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
           ? msg("Not connected")
           : msg("This connection cannot upload attachments.")
         : result.error instanceof Error
-          ? uploadFailureText(result.error, m)
+          ? msg`${{ reason: errorDisplayMessage(result.error, m) ?? result.error.message }}`
           : msg("Upload failed"),
     result.attachmentId ?? undefined,
   ).pipe(

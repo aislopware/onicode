@@ -1,6 +1,6 @@
 import { render, fakeTimers } from "../../../test/render";
 import { AuthFilesystemWriteScope, type AuthSessionState, EnvironmentId } from "@onicode/contracts";
-import * as Cause from "effect/Cause";
+import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -96,7 +96,7 @@ describe("file save sessions in React", () => {
   it("writes a draft that failed while disconnected once the environment reconnects", async () => {
     const session = {
       authenticated: true,
-      scopes: [AuthFilesystemWriteScope],
+      permissions: [AuthFilesystemWriteScope],
     } as unknown as AuthSessionState;
     const sessionAtom = sessionState.atom as Parameters<typeof appAtomRegistry.set>[0];
     appAtomRegistry.set(sessionAtom, AsyncResult.success(session));

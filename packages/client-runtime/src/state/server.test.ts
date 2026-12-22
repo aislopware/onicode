@@ -386,6 +386,10 @@ describe("server state projection", () => {
     expect(snapshotsFor(digested("d1", [{ name: "loaded" }]))).toEqual([claudeA]);
     expect(snapshotsFor(digested("d2"))).toBeUndefined();
 
+    // Older servers send every snapshot and every drop; their config stands.
+    const legacy = configWith(false, [provider(claude)]);
+    expect(withFetchedWorkspaceSnapshots(legacy, fetched)).toBe(legacy);
+
     // A fresh scan drops the cwd's other provider snapshots, as the server does.
     expect(record(fetched, claude, true, [])).toEqual([]);
   });

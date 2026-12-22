@@ -13,7 +13,6 @@ import {
   type PullRequestFilterOptionKind,
   type PullRequestFilterOptionsInput,
 } from "@onicode/contracts";
-import { boundedPullRequestHostSearch } from "@onicode/shared/pullRequestComposerTrigger";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
@@ -31,7 +30,6 @@ import {
   pullRequestLabelColors,
   toggledPullRequestLabels,
 } from "./pullRequestList";
-import { pullRequestFilterLabelColorsAtom } from "./pullRequestFilterLabelColors";
 import { PullRequestLabelDot } from "./PullRequestLabelDot";
 import { PullRequestSearchSheet } from "./PullRequestSearchSheet";
 import { usePullRequestListControls } from "./usePullRequestListControls";
@@ -44,6 +42,8 @@ export type PullRequestFilterSearchParams = {
   readonly environmentIds: readonly string[];
   /** What the loaded rows already carry, offered before the host has answered. */
   readonly suggestions: readonly string[];
+  /** Dot colors by lowercased label name, from the loaded rows. */
+  readonly labelColors?: Readonly<Record<string, string>>;
 };
 
 const optionsFamily = Atom.family((key: string) => {
@@ -66,9 +66,7 @@ export function PullRequestFilterSearchScreen({
 }: StaticScreenProps<PullRequestFilterSearchParams>) {
   const navigation = useNavigation();
   const gt = useGT();
-  const { kind, environmentId, environmentIds, suggestions } = route.params;
-  const labelColorsByEnvironment = useAtomValue(pullRequestFilterLabelColorsAtom);
-  const labelColors = labelColorsByEnvironment[environmentId ?? ""];
+  const { kind, environmentId, environmentIds, suggestions, labelColors } = route.params;
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
   const workspace = useWorkspaceTabs();
@@ -77,7 +75,7 @@ export function PullRequestFilterSearchScreen({
   const typedFilters = parsePullRequestQuery(typedQuery).filters;
   const menuFilters = pullRequestMenuFilters(typedFilters, controls.filters);
   const [query, setQuery] = useState("");
-  const typed = boundedPullRequestHostSearch(query.trim());
+  const typed = query.trim().slice(0, 100);
   const sent = useDebouncedValue(typed, 250);
   // Until the search catches up with the typing, the host's answers are for older text.
   const settled = sent === typed;

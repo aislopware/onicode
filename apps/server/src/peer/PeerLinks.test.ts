@@ -7,7 +7,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -32,7 +31,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   descriptorOf,
   layerLinkingEnvironment,
-  linkTo,
   servePeer,
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
@@ -318,319 +316,6 @@ it.effect("lists a peer asleep at every address as unreachable within one probe 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect(
-  "forgets a link without waiting out a sleeping peer, which ends the session once it answers",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const b = yield* serveB(box);
-        const a = yield* makeA(laptop);
-        yield* linkTo(a.links, b);
-
-        yield* Ref.set(b.asleep, true);
-        const forgetting = yield* a.links.unlink(box.environmentId).pipe(Effect.forkScoped);
-        yield* Queue.take(b.unanswered);
-        yield* TestClock.adjust(Duration.seconds(2));
-        expect(yield* Fiber.join(forgetting)).toEqual({ removed: true, endedThere: false });
-        expect(yield* a.links.list).toEqual([]);
-        expect(yield* linkedSessions(b)).toHaveLength(1);
-
-        yield* b.wakeUp;
-        while ((yield* Queue.take(b.served)) !== "/oauth/mcp/revoke");
-        expect(yield* linkedSessions(b)).toEqual([]);
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect(
-  "still ends the session there when the caller stops waiting while the link is forgotten",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const b = yield* serveB(box);
-        const holdReads = yield* Ref.make(false);
-        const reading = yield* Deferred.make<void>();
-        const read = yield* Deferred.make<void>();
-        const held = Layer.effect(
-          ServerSecretStore.ServerSecretStore,
-          Effect.map(ServerSecretStore.make, (store) =>
-            ServerSecretStore.ServerSecretStore.of({
-              ...store,
-              get: (name) =>
-                Effect.when(
-                  Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(read))),
-                  Ref.get(holdReads),
-                ).pipe(Effect.andThen(store.get(name))),
-            }),
-          ),
-        );
-        const a = yield* makeA(laptop, held);
-        yield* linkTo(a.links, b);
-
-        yield* Ref.set(holdReads, true);
-        const forgetting = yield* a.links.unlink(box.environmentId).pipe(Effect.forkScoped);
-        yield* Deferred.await(reading);
-        // Started at once, so the interrupt is sent before the read is let through.
-        const stopped = yield* Effect.forkScoped(Fiber.interrupt(forgetting), {
-          startImmediately: true,
-        });
-        yield* Deferred.succeed(read, undefined);
-        yield* Fiber.join(stopped);
-        expect(yield* a.links.list).toEqual([]);
-        while ((yield* Queue.take(b.served)) !== "/oauth/mcp/revoke");
-        expect(yield* linkedSessions(b)).toEqual([]);
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect(
-  "re-linking returns within the revoke wait on a sleeping peer and ends the replaced session once it wakes",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const b = yield* serveB(box);
-        const sleepOnRead = yield* Ref.make(false);
-        const wrappedSecrets = Layer.effect(
-          ServerSecretStore.ServerSecretStore,
-          Effect.map(ServerSecretStore.make, (store) =>
-            ServerSecretStore.ServerSecretStore.of({
-              ...store,
-              get: (name) =>
-                Effect.when(Ref.set(b.asleep, true), Ref.get(sleepOnRead)).pipe(
-                  Effect.andThen(store.get(name)),
-                ),
-            }),
-          ),
-        );
-        const a = yield* makeA(laptop, wrappedSecrets);
-        yield* linkTo(a.links, b);
-        expect(yield* linkedSessions(b)).toHaveLength(1);
-
-        const renewal = yield* b.auth.issuePairingCredential({
-          access: "read-only",
-          purpose: "peer-link",
-        });
-        yield* Ref.set(sleepOnRead, true);
-        const relinking = yield* a.links
-          .link({ url: b.url, pairingCode: renewal.credential, access: "read-only" })
-          .pipe(Effect.forkScoped);
-        yield* Queue.take(b.unanswered);
-        yield* TestClock.adjust(Duration.seconds(2));
-        expect(yield* Fiber.join(relinking)).toMatchObject({
-          environmentId: box.environmentId,
-          access: "read-only",
-        });
-        expect(yield* linkedSessions(b)).toHaveLength(2);
-
-        yield* b.wakeUp;
-        while ((yield* Queue.take(b.served)) !== "/oauth/mcp/revoke");
-        expect(yield* linkedSessions(b)).toHaveLength(1);
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect(
-  "re-linking still ends the replaced session there when the caller stops waiting while retiring the old secret",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const b = yield* serveB(box);
-        const holdReads = yield* Ref.make(false);
-        const reading = yield* Deferred.make<void>();
-        const releaseRead = yield* Deferred.make<void>();
-        const held = Layer.effect(
-          ServerSecretStore.ServerSecretStore,
-          Effect.map(ServerSecretStore.make, (store) =>
-            ServerSecretStore.ServerSecretStore.of({
-              ...store,
-              get: (name) =>
-                Effect.when(
-                  Deferred.succeed(reading, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseRead)),
-                  ),
-                  Ref.get(holdReads),
-                ).pipe(Effect.andThen(store.get(name))),
-            }),
-          ),
-        );
-        const a = yield* makeA(laptop, held);
-        yield* linkTo(a.links, b);
-
-        const renewal = yield* b.auth.issuePairingCredential({
-          access: "read-only",
-          purpose: "peer-link",
-        });
-        yield* Ref.set(holdReads, true);
-        const relinking = yield* a.links
-          .link({ url: b.url, pairingCode: renewal.credential, access: "read-only" })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(reading);
-        const stopped = yield* Effect.forkScoped(Fiber.interrupt(relinking), {
-          startImmediately: true,
-        });
-        yield* Deferred.succeed(releaseRead, undefined);
-        yield* Fiber.join(stopped);
-
-        while ((yield* Queue.take(b.served)) !== "/oauth/mcp/revoke");
-        expect(yield* linkedSessions(b)).toHaveLength(1);
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect(
-  "re-linking logs a warning, removes the replaced secret, and succeeds when reading the old secret fails",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const b = yield* serveB(box);
-        const failReads = yield* Ref.make(false);
-        const removedNames: Array<string> = [];
-        const warnings: Array<string> = [];
-        const failingSecrets = Layer.effect(
-          ServerSecretStore.ServerSecretStore,
-          Effect.map(ServerSecretStore.make, (store) =>
-            ServerSecretStore.ServerSecretStore.of({
-              ...store,
-              get: (name) =>
-                Ref.get(failReads).pipe(
-                  Effect.flatMap((shouldFail) =>
-                    shouldFail
-                      ? Effect.fail(
-                          new ServerSecretStore.SecretStoreReadError({
-                            resource: name,
-                            cause: new Error("keychain locked"),
-                          }),
-                        )
-                      : store.get(name),
-                  ),
-                ),
-              remove: (name) =>
-                Effect.sync(() => {
-                  removedNames.push(name);
-                }).pipe(Effect.andThen(store.remove(name))),
-            }),
-          ),
-        );
-        const logger = Logger.make(({ logLevel, message }) => {
-          if (logLevel === "Warn") warnings.push(String(message));
-        });
-        const a = yield* makeA(laptop, failingSecrets);
-        yield* linkTo(a.links, b);
-
-        const renewal = yield* b.auth.issuePairingCredential({
-          access: "read-only",
-          purpose: "peer-link",
-        });
-        yield* Ref.set(failReads, true);
-        const relinked = yield* a.links
-          .link({ url: b.url, pairingCode: renewal.credential, access: "read-only" })
-          .pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-        expect(relinked).toMatchObject({ environmentId: box.environmentId, access: "read-only" });
-        expect(removedNames).toHaveLength(1);
-        expect(warnings.some((entry) => /replaced peer/i.test(entry))).toBe(true);
-
-        yield* Ref.set(failReads, false);
-        expect((yield* probe(a)).modes).toBe("approval-required/default");
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect(
-  "re-linking with expectedEnvironmentId at a new address never sends the replaced token to the new address",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const b = yield* serveApart(box);
-        const a = yield* makeA(laptop);
-        yield* linkTo(a.links, b);
-        // Make the previous address answer as another environment so revocation at previousUrls
-        // finishes immediately without matching and would fall through to any extra URLs mistakenly
-        // appended to the revocation target list.
-        yield* Ref.set(b.descriptor, descriptorOf("environment-other", "Other"));
-
-        const replacement = yield* serveApart(box);
-        const pairing = yield* replacement.auth.issuePairingCredential({
-          access: "read-only",
-          purpose: "peer-link",
-        });
-        const relinked = yield* a.links.link({
-          url: replacement.url,
-          pairingCode: pairing.credential,
-          access: "read-only",
-          expectedEnvironmentId: box.environmentId,
-        });
-        expect(relinked).toMatchObject({
-          environmentId: box.environmentId,
-          urls: [replacement.url],
-          access: "read-only",
-        });
-        // link() awaits revocation completion up to UNLINK_REVOKE_WAIT; since previous peer
-        // immediately answered as another environment, any stray revocation to replacement would
-        // already have landed.
-        const servedPaths = yield* Queue.takeAll(replacement.served);
-        expect(servedPaths).not.toContain("/oauth/mcp/revoke");
-        expect(yield* Ref.get(replacement.bearers)).toEqual([]);
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("sends the revocation to one address at a time, the next only after one refuses", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const b = yield* serveB(box);
-      const described = yield* HttpClient.get(`${b.url}/.well-known/onicode/environment`).pipe(
-        Effect.flatMap((response) => response.text),
-        Effect.provide(FetchHttpClient.layer),
-      );
-      // Other addresses of the same machine, each holding its revocation until the test answers.
-      const firstAnswered = yield* Ref.make(false);
-      const revokes = yield* Queue.unbounded<{
-        readonly at: string;
-        readonly afterFirstAnswered: boolean;
-        readonly answer: Deferred.Deferred<number>;
-      }>();
-      const holding = (at: string) =>
-        serveRaw((request) =>
-          request.url === "/oauth/mcp/revoke"
-            ? Effect.gen(function* () {
-                const answer = yield* Deferred.make<number>();
-                const afterFirstAnswered = yield* Ref.get(firstAnswered);
-                yield* Queue.offer(revokes, { at, afterFirstAnswered, answer });
-                return HttpServerResponse.empty({ status: yield* Deferred.await(answer) });
-              })
-            : Effect.succeed(
-                HttpServerResponse.text(described, { contentType: "application/json" }),
-              ),
-        );
-      const one = yield* holding("one");
-      const two = yield* holding("two");
-      const a = yield* makeA(laptop);
-      const pairing = yield* b.auth.issuePairingCredential();
-      yield* a.links.link({
-        url: b.url,
-        alternateUrls: [one, two],
-        pairingCode: pairing.credential,
-        access: "auto",
-      });
-      yield* Ref.set(b.asleep, true);
-
-      const forgetting = yield* a.links.unlink(box.environmentId).pipe(Effect.forkScoped);
-      const first = yield* Queue.take(revokes);
-      yield* Ref.set(firstAnswered, true);
-      yield* Deferred.succeed(first.answer, 500);
-      const second = yield* Queue.take(revokes);
-      expect(second).toMatchObject({ afterFirstAnswered: true });
-      expect(second.at).not.toBe(first.at);
-      yield* Deferred.succeed(second.answer, 200);
-      expect(yield* Fiber.join(forgetting)).toEqual({ removed: true, endedThere: true });
-      expect((yield* Ref.get(b.requested)).filter((url) => url === "/oauth/mcp/revoke")).toEqual(
-        [],
-      );
-      yield* b.wakeUp;
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
 /** The served peer's address under a host name that is not this machine's own `localhost`. */
 const byHostName = (peer: ServedPeer) => peer.url.replace("127.0.0.1", "localhost.");
 
@@ -791,9 +476,12 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
       });
 
       yield* Ref.set(b.asleep, true);
-      // The clock never moves: a resolve that waits out the sleeping address never returns, and
-      // moving it would time out the other address too while its real answer is in flight. Nor
-      // does it wait to see the sleeping address asked, as an answer elsewhere can cancel that.
+      const first = yield* a.links.resolve(box.environmentId).pipe(Effect.forkScoped);
+      yield* Queue.take(b.unanswered);
+      yield* TestClock.adjust(Duration.seconds(3));
+      expect((yield* Fiber.join(first)).url).toBe(elsewhere);
+
+      // The clock no longer moves: a resolve that probes the sleeping address first never returns.
       expect((yield* a.links.resolve(box.environmentId)).url).toBe(elsewhere);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -819,10 +507,18 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
         pairingCode: (yield* b.auth.issuePairingCredential()).credential,
         access: "auto",
       });
+      // A link made with a peer that later answers without the fence, as
+      // one made before the fence or a peer moved back to such a version.
+      yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
+      yield* Ref.set(b.bearers, []);
+      const unfenced = yield* probe(a).pipe(Effect.flip);
+      expect(unfenced.code).toBe("capability_denied");
+      expect(unfenced.message).toContain("cannot keep a linked agent's limits");
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+      yield* Ref.set(b.descriptor, box);
 
       // A link stored before links were marked: its session there is not a
       // link's, so the peer would not fence its work even though it can.
-      yield* Ref.set(b.bearers, []);
       yield* a.sql`UPDATE peer_environment_links SET fenced = 0`;
       // Linking again is its only way back, as for an expired link.
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
@@ -849,41 +545,55 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("refuses to link itself or plain http off this machine and the tailnet", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const b = yield* serveB(box);
-      const a = yield* makeA(laptop);
-      const pairing = yield* b.auth.issuePairingCredential();
+it.effect(
+  "refuses to link itself, plain http off this machine and the tailnet, or a peer that cannot hold a linked agent to its limits",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(
+          descriptorOf("environment-box", "Box", { mcpModeLimitHeader: false }),
+        );
+        const a = yield* makeA(laptop);
+        const pairing = yield* b.auth.issuePairingCredential();
+        const older = yield* a.links
+          .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
+          .pipe(Effect.flip);
+        expect(older.reason).toBe("incompatible");
+        // Nor one whose link's work could reach the user's own threads there.
+        yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
+        const unfenced = yield* a.links
+          .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
+          .pipe(Effect.flip);
+        expect(unfenced.reason).toBe("incompatible");
 
-      // Plain http to a LAN address would carry the code and token in clear.
-      const lan = yield* a.links
-        .link({
-          url: "http://192.168.1.20:3773",
-          pairingCode: pairing.credential,
-          access: "auto",
-        })
-        .pipe(Effect.flip);
-      expect(lan.message).toContain("plain http");
-      const lanAlternate = yield* a.links
-        .link({
-          url: b.url,
-          alternateUrls: ["http://192.168.1.20:3773"],
-          pairingCode: pairing.credential,
-          access: "auto",
-        })
-        .pipe(Effect.flip);
-      expect(lanAlternate.message).toContain("plain http");
+        // Plain http to a LAN address would carry the code and token in clear.
+        const lan = yield* a.links
+          .link({
+            url: "http://192.168.1.20:3773",
+            pairingCode: pairing.credential,
+            access: "auto",
+          })
+          .pipe(Effect.flip);
+        expect(lan.message).toContain("plain http");
+        const lanAlternate = yield* a.links
+          .link({
+            url: b.url,
+            alternateUrls: ["http://192.168.1.20:3773"],
+            pairingCode: pairing.credential,
+            access: "auto",
+          })
+          .pipe(Effect.flip);
+        expect(lanAlternate.message).toContain("plain http");
 
-      yield* Ref.set(b.descriptor, laptop);
-      const self = yield* a.links
-        .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
-        .pipe(Effect.flip);
-      expect(self.reason).toBe("self");
-      // Neither attempt spent the pairing code on a session.
-      expect(yield* linkedSessions(b)).toEqual([]);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+        yield* Ref.set(b.descriptor, laptop);
+        const self = yield* a.links
+          .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
+          .pipe(Effect.flip);
+        expect(self.reason).toBe("self");
+        // Neither attempt spent the pairing code on a session.
+        expect(yield* linkedSessions(b)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect(
@@ -925,11 +635,6 @@ it.effect(
           .link({ url: impostor.url, pairingCode: second.credential, access: "auto" })
           .pipe(Effect.flip);
         expect(taken.message).toContain("already linked");
-        // The CLI's batch link keeps a current link, but not at an address it never had.
-        const kept = yield* a.links
-          .linkUnlessLinked({ url: impostor.url, pairingCode: second.credential, access: "auto" })
-          .pipe(Effect.flip);
-        expect(kept.message).toBe(taken.message);
         expect(yield* linkedSessions(impostor)).toEqual([]);
         expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))?.urls).toEqual([b.url]);
         // The address the link already has still renews it.
@@ -940,68 +645,3 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
-
-it.live("linking an address with nothing listening says so, unlike one that is not Onicode", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      // Any test worker can reuse a closed ephemeral port; port 2 is privileged and outside that range.
-      const closed = "http://127.0.0.1:2";
-      const notOni = yield* serveRaw(() =>
-        Effect.succeed(
-          HttpServerResponse.text("<h1>Not Found</h1>", { status: 404, contentType: "text/html" }),
-        ),
-      );
-      const a = yield* makeA(laptop);
-      const linking = (url: string) =>
-        a.links.link({ url, pairingCode: "unused", access: "auto" }).pipe(Effect.flip);
-      expect((yield* linking(closed)).message).toBe(`${closed} did not answer (ECONNREFUSED).`);
-      expect((yield* linking(notOni)).message).toBe(
-        `${notOni} answered, but not as an Onicode environment this version understands.`,
-      );
-      expect(yield* a.links.list).toEqual([]);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("refuses linking, resolving, and marks version_mismatch when peer version differs", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const b = yield* serveB(box);
-      const a = yield* makeA(laptop);
-      const pairing = yield* b.auth.issuePairingCredential();
-
-      // Linking fails when peer is older or newer, without burning the pairing code.
-      yield* Ref.set(b.descriptor, { ...box, serverVersion: "0.1.0", minClientVersion: "0.1.0" });
-      const olderErr = yield* a.links
-        .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
-        .pipe(Effect.flip);
-      expect(olderErr.reason).toBe("version_mismatch");
-      expect(olderErr.outdatedSide).toBe("peer");
-
-      yield* Ref.set(b.descriptor, { ...box, serverVersion: "99.0.0", minClientVersion: "99.0.0" });
-      const newerErr = yield* a.links
-        .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
-        .pipe(Effect.flip);
-      expect(newerErr.reason).toBe("version_mismatch");
-      expect(newerErr.outdatedSide).toBe("local");
-      expect(yield* linkedSessions(b)).toEqual([]);
-
-      // Link succeeds once versions match, then version drift marks list status and blocks resolve.
-      yield* Ref.set(b.descriptor, box);
-      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
-
-      yield* Ref.set(b.descriptor, { ...box, serverVersion: "99.0.0", minClientVersion: "99.0.0" });
-      const listed = yield* a.links.list;
-      expect(listed[0]).toMatchObject({
-        environmentId: box.environmentId,
-        status: "version_mismatch",
-        peerVersion: "99.0.0",
-      });
-      const resolvedErr = yield* a.links.resolve(box.environmentId).pipe(Effect.flip);
-      expect(resolvedErr.reason).toBe("version_mismatch");
-      expect(resolvedErr.outdatedSide).toBe("local");
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-/** An https listener whose certificate this machine does not trust. */

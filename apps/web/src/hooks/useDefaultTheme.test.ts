@@ -20,7 +20,6 @@ vi.mock(import("../state/server"), async () => {
     accent: "#7aa2f7",
   } as const;
   return {
-    profileGatewayEnvironmentIdAtom: Atom.make<string | null>("env-1"),
     themeServerSettingsAtom: server.settings,
     environmentServerConfigsAtom: server.configs,
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
@@ -52,14 +51,11 @@ vi.mock(import("../state/primaryEnvironment"), async () => {
   return { localEnvironmentIdAtom: Atom.make<string | null>("env-1") } as never;
 });
 
-import { BUILT_IN_THEME_ID } from "@onicode/shared/themePalettes";
-
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "../themePalette";
 import {
   defaultThemeGeneration,
-  defaultThemeSelection,
   defaultThemeToApply,
   startDefaultThemeAdoption,
 } from "./useDefaultTheme";
@@ -77,12 +73,6 @@ describe("default theme adoption", () => {
   it("does not replay a generation it already applied", () => {
     const generation = defaultThemeGeneration(BASE.defaultTheme, BASE.defaultThemeSetAt);
     expect(defaultThemeToApply({ ...BASE, appliedGeneration: generation })).toBe(null);
-  });
-
-  it("returns to the standard look for the built-in id and ignores a removed preset", () => {
-    expect(defaultThemeSelection("onicode", "dark")).toBe("dark");
-    expect(defaultThemeSelection("onicode", "system")).toBe("system");
-    expect(defaultThemeSelection("sakura", "dark")).toBe(null);
   });
 });
 
@@ -129,13 +119,6 @@ describe("adopting both defaults together", () => {
       defaultAppearance: "light" as const,
       defaultAppearanceSetAt: "2026-11-13T09:00:00.000Z",
       expected: { theme: "nightfall", appearanceMode: "dark" },
-    },
-    {
-      name: "the stock theme takes the mode set with it",
-      defaultTheme: BUILT_IN_THEME_ID,
-      defaultAppearance: "dark" as const,
-      defaultAppearanceSetAt: "2026-11-13T10:00:00.000Z",
-      expected: { theme: "dark", appearanceMode: "dark" },
     },
   ])("$name", ({ expected, name: _name, ...defaults }) => {
     expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);

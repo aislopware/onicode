@@ -25,12 +25,6 @@ export * as HttpApiClient from "./HttpApiClient.ts"
 
 /**
  * @stability unstable
- * @since 4.2.1
- */
-export * as HttpApiClientError from "./HttpApiClientError.ts"
-
-/**
- * @stability unstable
  * @since 4.0.0
  */
 export * as HttpApiEndpoint from "./HttpApiEndpoint.ts"

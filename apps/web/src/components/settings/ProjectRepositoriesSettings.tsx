@@ -15,7 +15,7 @@ import {
   type ProjectTrackedFolder,
   type WorkspaceFolderState,
 } from "@onicode/contracts";
-import { FolderIcon, PlusIcon } from "~/icons";
+import { FolderIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useId, useState } from "react";
 
@@ -61,10 +61,7 @@ export function ProjectRepositoriesSettings({
 }: {
   members: ReadonlyArray<SidebarProjectGroupMember>;
 }) {
-  // A server that sends no folder list has no repositories to manage.
-  const checkouts = members.filter(
-    (member) => !member.isScratch && member.trackedFolders !== undefined,
-  );
+  const checkouts = members.filter((member) => !member.isScratch);
   const gt = useGT();
   if (checkouts.length === 0) return null;
   return (
@@ -89,7 +86,6 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
     access.canReadFiles
       ? filesystemEnvironment.listFolders({ environmentId, input: { projectId: member.id } })
       : null,
-    useMessages(),
   );
   const waitList = useAtomQueryRunner(filesystemEnvironment.listFolders, { reportFailure: false });
   const folders: ReadonlyArray<ProjectTrackedFolder & { state?: WorkspaceFolderState }> =
@@ -290,7 +286,6 @@ function AddTrackedFolderDialog(props: {
           input: { partialPath: browsePath.directoryPath, cwd: props.workspaceRoot },
         })
       : null,
-    useMessages(),
   );
   const { visibleEntries, exactEntry } = filterFilesystemBrowseEntries(
     browseQuery.data?.entries ?? [],

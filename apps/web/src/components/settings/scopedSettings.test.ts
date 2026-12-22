@@ -2,7 +2,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentAuthorizationError,
   EnvironmentId,
-  ProfileId,
   ProjectId,
   ProviderInstanceId,
   type ServerSettings,
@@ -27,7 +26,6 @@ import {
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
   scopedSettingsAreMixed,
-  scopedSettingFieldSource,
   scopedSettingsSource,
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";
@@ -50,20 +48,14 @@ vi.mock(import("../../state/environments"), async (original) => ({
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
-  useEnvironmentsWithScope: ((envs: readonly { readonly environmentId: EnvironmentId }[]) =>
-    new Set(envs.map((env) => env.environmentId))) as never,
 }));
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
-  useSettingsScope: (() => {
-    const envs = [environment("Server", { settings: hook.settings! })];
-    return {
-      scope: hook.scope,
-      environments: envs,
-      connectedEnvironments: envs,
-      deviceOnly: false,
-    };
-  }) as never,
+  useSettingsScope: (() => ({
+    scope: hook.scope,
+    environments: [environment("Server", { settings: hook.settings! })],
+    deviceOnly: false,
+  })) as never,
 }));
 
 function environment(
@@ -180,38 +172,6 @@ describe("scoped settings targets", () => {
     expect(scopedSettingsSource(targets, ["enableProviderUpdateChecks"])).toBe("environment");
     expect(scopedSettingsAreMixed(targets, ["defaultAutoPull"])).toBe(true);
   });
-
-  it("downgrades a mixed project override source when no target changes the row's field", () => {
-    const overridden = environment("Server", {
-      settings: {
-        projectSettingsOverrides: {
-          [projectId]: {
-            sourceControlWritingStyle: {
-              ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
-              mode: "conventional_commits",
-            },
-          },
-        },
-      },
-    });
-    const targets = resolveScopedSettingsTargets(project, [laptop, overridden]);
-    const envSettings = new Map([
-      [laptop.environmentId, laptop.serverConfig!.settings],
-      [overridden.environmentId, overridden.serverConfig!.settings],
-    ]);
-    expect(scopedSettingsSource(targets, ["sourceControlWritingStyle"])).toBe("mixed");
-    expect(
-      scopedSettingFieldSource(
-        targets,
-        ["sourceControlWritingStyle"],
-        envSettings,
-        "followChangeRequestTemplates",
-      ),
-    ).toBe("environment");
-    expect(
-      scopedSettingFieldSource(targets, ["sourceControlWritingStyle"], envSettings, "mode"),
-    ).toBe("mixed");
-  });
 });
 
 describe("scoped settings writes", () => {
@@ -279,6 +239,68 @@ describe("scoped settings writes", () => {
     expect(persistClient).not.toHaveBeenCalled();
   });
 
+  describe("an environment that saves but drops keys it does not know", () => {
+    const upgradedLaptop = (saved: Partial<ServerSettings>) =>
+      vi.fn(async ({ environmentId }: { environmentId: EnvironmentId }) => ({
+        _tag: "Success" as const,
+        value: {
+          ...DEFAULT_SERVER_SETTINGS,
+          ...(environmentId === laptop.environmentId ? saved : {}),
+        },
+      }));
+    const outcome = async (
+      plan: ReturnType<typeof planScopedSettingsPatch>,
+      persistServer: Parameters<typeof persistScopedSettingsPatch>[1],
+    ) => {
+      const result = await persistScopedSettingsPatch(plan, persistServer, vi.fn());
+      return {
+        saved: result.savedEnvironments.map(({ label }) => label),
+        failed: result.failedEnvironments.map(({ label, message }) => ({ label, message })),
+      };
+    };
+    const unsupported = [
+      {
+        label: server.label,
+        message: "This environment does not support this setting. Update Onicode on it.",
+      },
+    ];
+
+    it("reports a dropped toggle", async () => {
+      expect(
+        await outcome(
+          planScopedSettingsPatch(all, environments, { reviewGuidesEnabled: true }),
+          upgradedLaptop({ reviewGuidesEnabled: true }),
+        ),
+      ).toEqual({ saved: [laptop.label], failed: unsupported });
+    });
+
+    it("does not tell the user to update an environment newer than this app", async () => {
+      // A newer server drops a key retired after this client shipped.
+      const newerServer = {
+        ...server,
+        serverConfig: {
+          ...server.serverConfig!,
+          environment: { serverVersion: "999.0.0" },
+        },
+      };
+      const result = await outcome(
+        planScopedSettingsPatch(all, [laptop, newerServer], { reviewGuidesEnabled: true }),
+        upgradedLaptop({ reviewGuidesEnabled: true }),
+      );
+      expect(result.failed).toHaveLength(1);
+      expect(result.failed[0]!.message).not.toContain("Update Onicode on it");
+    });
+
+    it("accepts a write that matches what the environment already had", async () => {
+      expect(
+        await outcome(
+          planScopedSettingsPatch(all, environments, { reviewGuidesEnabled: false }),
+          upgradedLaptop({}),
+        ),
+      ).toEqual({ saved: [laptop.label, server.label], failed: [] });
+    });
+  });
+
   it("persists client keys locally at any scope alongside server keys", async () => {
     const persistServer = vi.fn().mockResolvedValue({ _tag: "Success" });
     const persistClient = vi.fn();
@@ -313,8 +335,8 @@ describe("scoped settings writes", () => {
         label: server.label,
         previous: expect.anything(),
         patch: {
-          projectSettingsOverrideKeys: {
-            [projectId]: { set: { defaultAutoPull: true }, unset: [] },
+          projectSettingsOverrides: {
+            [projectId]: { enableAgentBrowserAccess: false, defaultAutoPull: true },
           },
         },
       },
@@ -322,11 +344,7 @@ describe("scoped settings writes", () => {
         environmentId: laptop.environmentId,
         label: laptop.label,
         previous: expect.anything(),
-        patch: {
-          projectSettingsOverrideKeys: {
-            [laptopProjectId]: { set: { defaultAutoPull: true }, unset: [] },
-          },
-        },
+        patch: { projectSettingsOverrides: { [laptopProjectId]: { defaultAutoPull: true } } },
       },
     ]);
     expect(
@@ -369,63 +387,48 @@ describe("scoped settings writes", () => {
       worktreeCleanup: { mode: "custom", rules: { worktreeSettledAfterDays: 0 } },
     });
     expect(
-      settledPlan.serverWrites.map((write) => write.patch.projectSettingsOverrideKeys),
+      settledPlan.serverWrites.map((write) => write.patch.projectSettingsOverrides),
     ).toMatchObject([
-      {
-        [projectId]: {
-          set: { worktreeCleanup: { rules: { worktreeSettledAfterDays: 0 } } },
-          unset: [],
-        },
-      },
-      {
-        [laptopProjectId]: {
-          set: { worktreeCleanup: { rules: { worktreeSettledAfterDays: 0 } } },
-          unset: [],
-        },
-      },
+      { [projectId]: { worktreeCleanup: { rules: { worktreeSettledAfterDays: 0 } } } },
+      { [laptopProjectId]: { worktreeCleanup: { rules: { worktreeSettledAfterDays: 0 } } } },
     ]);
-    expect(plan.serverWrites.map((write) => write.patch.projectSettingsOverrideKeys)).toEqual([
+    expect(plan.serverWrites.map((write) => write.patch.projectSettingsOverrides)).toEqual([
       {
         [projectId]: {
-          set: {
-            worktreeCleanup: {
-              mode: "custom",
-              rules: {
-                worktreeAfterDays: 8,
-                worktreeSettledAfterDays: null,
-                worktreeOnDelete: true,
-                worktreeOnMerge: true,
-                worktreeUnchanged: false,
-                worktreeKeepWhen: "uncommitted-changes",
-              },
+          defaultAutoPull: true,
+          worktreeCleanup: {
+            mode: "custom",
+            rules: {
+              worktreeAfterDays: 8,
+              worktreeSettledAfterDays: null,
+              worktreeOnDelete: true,
+              worktreeOnMerge: true,
+              worktreeUnchanged: false,
+              worktreeKeepWhen: "uncommitted-changes",
             },
           },
-          unset: [],
         },
       },
       {
         [laptopProjectId]: {
-          set: {
-            worktreeCleanup: {
-              mode: "custom",
-              rules: {
-                worktreeAfterDays: 30,
-                worktreeSettledAfterDays: null,
-                worktreeOnDelete: true,
-                worktreeOnMerge: false,
-                worktreeUnchanged: false,
-                worktreeKeepWhen: "uncommitted-changes",
-              },
+          worktreeCleanup: {
+            mode: "custom",
+            rules: {
+              worktreeAfterDays: 30,
+              worktreeSettledAfterDays: null,
+              worktreeOnDelete: true,
+              worktreeOnMerge: false,
+              worktreeUnchanged: false,
+              worktreeKeepWhen: "uncommitted-changes",
             },
           },
-          unset: [],
         },
       },
     ]);
     expect(
       planScopedSettingsClear(checkout, [customized], ["worktreeCleanup"]).serverWrites[0]?.patch,
     ).toEqual({
-      projectSettingsOverrideKeys: { [projectId]: { set: {}, unset: ["worktreeCleanup"] } },
+      projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
     });
     expect(
       planScopedSettingsPatch(project, [machine, customized], {
@@ -433,8 +436,6 @@ describe("scoped settings writes", () => {
       }).serverWrites,
     ).toEqual([]);
   });
-
-  // regression: #11541 device settings were written to the wrong scope
 
   it("refuses environment-wide keys at project scope", () => {
     expect(
@@ -484,9 +485,7 @@ describe("scoped settings writes", () => {
         environmentId: server.environmentId,
         label: server.label,
         previous: expect.anything(),
-        patch: {
-          projectSettingsOverrideKeys: { [projectId]: { set: {}, unset: ["defaultAutoPull"] } },
-        },
+        patch: { projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } } },
       },
     ]);
     expect(
@@ -495,11 +494,7 @@ describe("scoped settings writes", () => {
         [laptop, withOverrides],
         ["defaultAutoPull", "enableAgentBrowserAccess"],
       ).serverWrites[0]?.patch,
-    ).toEqual({
-      projectSettingsOverrideKeys: {
-        [projectId]: { set: {}, unset: ["defaultAutoPull", "enableAgentBrowserAccess"] },
-      },
-    });
+    ).toEqual({ projectSettingsOverrides: { [projectId]: null } });
   });
 
   it("resets one field of an object override and keeps the project's other fields", () => {
@@ -527,16 +522,13 @@ describe("scoped settings writes", () => {
       ).serverWrites[0]?.patch;
 
     expect(clear(customized)).toEqual({
-      projectSettingsOverrideKeys: {
+      projectSettingsOverrides: {
         [projectId]: {
-          set: {
-            sourceControlWritingStyle: {
-              mode: "custom",
-              customInstructions: "Keep it short.",
-              followChangeRequestTemplates: true,
-            },
+          sourceControlWritingStyle: {
+            mode: "custom",
+            customInstructions: "Keep it short.",
+            followChangeRequestTemplates: true,
           },
-          unset: [],
         },
       },
     });
@@ -581,16 +573,13 @@ describe("scoped settings writes", () => {
         writingRow,
       ).serverWrites[0]?.patch,
     ).toEqual({
-      projectSettingsOverrideKeys: {
+      projectSettingsOverrides: {
         [projectId]: {
-          set: {
-            sourceControlWritingStyle: {
-              mode: "repo_conventions",
-              customInstructions: "",
-              followChangeRequestTemplates: false,
-            },
+          sourceControlWritingStyle: {
+            mode: "repo_conventions",
+            customInstructions: "",
+            followChangeRequestTemplates: false,
           },
-          unset: [],
         },
       },
     });
@@ -695,26 +684,6 @@ describe("scoped settings writes", () => {
         defaultAutoPull: true,
         removeAgentCreditsOnMerge: true,
         defaultThreadEnvMode: "worktree",
-      });
-    });
-
-    it("keeps another device's key when this device saves from a copy that predates it", async () => {
-      const host = saving(DEFAULT_SERVER_SETTINGS);
-      const deviceWrite = (patch: ServerSettingsPatch) =>
-        persistScopedSettingsPatch(
-          planScopedSettingsPatch(
-            checkout,
-            [environment("Server", { settings: DEFAULT_SERVER_SETTINGS })],
-            patch,
-          ),
-          host.persistServer,
-          vi.fn(),
-        );
-      await deviceWrite({ defaultThreadEnvMode: "worktree" });
-      await deviceWrite({ defaultAutoPull: true });
-      expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
-        defaultThreadEnvMode: "worktree",
-        defaultAutoPull: true,
       });
     });
 
@@ -850,11 +819,7 @@ describe("scoped settings writes", () => {
       expect(hook.persistServer).toHaveBeenLastCalledWith({
         environmentId: server.environmentId,
         input: {
-          patch: {
-            projectSettingsOverrideKeys: {
-              [projectId]: { set: { removeAgentCreditsOnMerge: true }, unset: [] },
-            },
-          },
+          patch: { projectSettingsOverrides: { [projectId]: { removeAgentCreditsOnMerge: true } } },
         },
       });
       expect(shown()).toEqual({ removeAgentCreditsOnMerge: true, enableAgentBrowserAccess: true });
@@ -913,16 +878,13 @@ describe("partial object patches at project scope", () => {
       { sourceControlWritingStyle: { customInstructions: "Be terse." } },
     );
     expect(plan.serverWrites[0]?.patch).toEqual({
-      projectSettingsOverrideKeys: {
+      projectSettingsOverrides: {
         [projectId]: {
-          set: {
-            sourceControlWritingStyle: {
-              mode: "custom",
-              customInstructions: "Be terse.",
-              followChangeRequestTemplates: false,
-            },
+          sourceControlWritingStyle: {
+            mode: "custom",
+            customInstructions: "Be terse.",
+            followChangeRequestTemplates: false,
           },
-          unset: [],
         },
       },
     });
@@ -958,174 +920,11 @@ describe("model selection patches at project scope", () => {
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
-    expect(plan.serverWrites[0]?.patch.projectSettingsOverrideKeys?.[projectId]).toEqual({
-      set: {
-        defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
-        sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
-        reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
-        textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
-      },
-      unset: [],
+    expect(plan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toEqual({
+      defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
+      sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
+      reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
+      textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
-  });
-});
-
-describe("sync profile leader selection", () => {
-  it("picks a writable connected member as leader before dropping same-profile peers", () => {
-    const profileA = ProfileId.make("profile-a");
-    const readOnlyPeer = environment("ReadOnly");
-    const writablePeer = environment("Writable");
-    const standalone = environment("Standalone");
-    const envs = [readOnlyPeer, writablePeer, standalone];
-    const scopeAll = resolveSettingsScope({}, [], envs);
-
-    const plan = planScopedSettingsPatch(
-      scopeAll,
-      envs,
-      { defaultAutoPull: true },
-      {
-        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>([
-          [readOnlyPeer.environmentId, profileA],
-          [writablePeer.environmentId, profileA],
-          [standalone.environmentId, null],
-        ]),
-        writableEnvironmentIds: new Set([writablePeer.environmentId, standalone.environmentId]),
-      },
-    );
-
-    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
-      writablePeer.environmentId,
-      standalone.environmentId,
-    ]);
-  });
-
-  it("prefers a writable member without machine overrides for the edited key as leader", () => {
-    const profileA = ProfileId.make("profile-a");
-    const overriddenPeer = environment("OverriddenPeer");
-    const cleanPeer = environment("CleanPeer");
-    const envs = [overriddenPeer, cleanPeer];
-    const scopeAll = resolveSettingsScope({}, [], envs);
-
-    const plan = planScopedSettingsPatch(
-      scopeAll,
-      envs,
-      { defaultAutoPull: true },
-      {
-        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>([
-          [overriddenPeer.environmentId, profileA],
-          [cleanPeer.environmentId, profileA],
-        ]),
-        writableEnvironmentIds: new Set([overriddenPeer.environmentId, cleanPeer.environmentId]),
-        machineOverridesByEnvironment: new Map([
-          [overriddenPeer.environmentId, new Set(["settings/defaultAutoPull"])],
-          [cleanPeer.environmentId, new Set()],
-        ]),
-      },
-    );
-
-    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
-      cleanPeer.environmentId,
-    ]);
-  });
-
-  it("maps synthetic model preference patch ops and checks non-settings machine override namespaces", () => {
-    const profileA = ProfileId.make("profile-a");
-    const overriddenPeer = environment("OverriddenFavs");
-    const cleanPeer = environment("CleanFavs");
-    const envs = [overriddenPeer, cleanPeer];
-    const scopeAll = resolveSettingsScope({}, [], envs);
-    const claudeId = ProviderInstanceId.make("claudeAgent");
-
-    const plan = planScopedSettingsPatch(
-      scopeAll,
-      envs,
-      {
-        setModelFavorites: [{ provider: claudeId, model: "claude-opus-5-5", favorite: true }],
-      },
-      {
-        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>([
-          [overriddenPeer.environmentId, profileA],
-          [cleanPeer.environmentId, profileA],
-        ]),
-        writableEnvironmentIds: new Set([overriddenPeer.environmentId, cleanPeer.environmentId]),
-        machineOverridesByEnvironment: new Map([
-          [overriddenPeer.environmentId, new Set([`model-favorite/${claudeId}/claude-opus-5-5`])],
-          [cleanPeer.environmentId, new Set()],
-        ]),
-      },
-    );
-
-    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
-      cleanPeer.environmentId,
-    ]);
-    expect(plan.sharedSyncWarning).toBeNull();
-  });
-
-  it("writes to all connected machines and warns when every connected machine in a profile overrides a shared key in All machines scope", () => {
-    const profileA = ProfileId.make("profile-a");
-    const macMini = environment("Mac Mini");
-    const macBook = environment("MacBook Pro");
-    const envs = [macMini, macBook];
-    const scopeAll = resolveSettingsScope({}, [], envs);
-
-    const plan = planScopedSettingsPatch(
-      scopeAll,
-      envs,
-      { defaultAutoPull: true },
-      {
-        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>([
-          [macMini.environmentId, profileA],
-          [macBook.environmentId, profileA],
-        ]),
-        writableEnvironmentIds: new Set([macMini.environmentId, macBook.environmentId]),
-        machineOverridesByEnvironment: new Map([
-          [macMini.environmentId, new Set(["settings/defaultAutoPull"])],
-          [macBook.environmentId, new Set(["settings/defaultAutoPull"])],
-        ]),
-      },
-    );
-
-    // Neither machine can publish to the shared profile, so both must receive the local write
-    // AND the user must be warned instead of silently dropping the shared profile update.
-    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
-      macMini.environmentId,
-      macBook.environmentId,
-    ]);
-    expect(plan.sharedSyncWarning).toContain("Mac Mini, MacBook Pro");
-    expect(plan.sharedSyncWarning).toContain("shared profile was not updated");
-  });
-
-  it("skips read-only peers in an overridden profile and falls back to serverConfig.profileId when status map omits a peer", () => {
-    const profileA = ProfileId.make("profile-a");
-    const baseWritable = environment("Overridden Writable");
-    const baseReadOnly = environment("Read-only Peer");
-    const overriddenWritable = {
-      ...baseWritable,
-      serverConfig: { ...baseWritable.serverConfig!, profileId: profileA },
-    };
-    const readOnlyPeer = {
-      ...baseReadOnly,
-      serverConfig: { ...baseReadOnly.serverConfig!, profileId: profileA },
-    };
-    const envs = [overriddenWritable, readOnlyPeer];
-    const scopeAll = resolveSettingsScope({}, [], envs);
-
-    const plan = planScopedSettingsPatch(
-      scopeAll,
-      envs,
-      { defaultAutoPull: true },
-      {
-        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>(),
-        writableEnvironmentIds: new Set([overriddenWritable.environmentId]),
-        machineOverridesByEnvironment: new Map([
-          [overriddenWritable.environmentId, new Set(["settings/defaultAutoPull"])],
-        ]),
-      },
-    );
-
-    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
-      overriddenWritable.environmentId,
-    ]);
-    expect(plan.sharedSyncWarning).toContain("Overridden Writable");
   });
 });

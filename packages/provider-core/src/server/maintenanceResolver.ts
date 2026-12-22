@@ -13,7 +13,7 @@ import {
   type ServerProvider,
   type ServerProviderVersionAdvisory,
 } from "@onicode/contracts";
-import { mergeAppImageFreeEnv, scrubAppImageEnvOverlay } from "@onicode/shared/appImageRuntimeEnv";
+import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import { compareSemverVersions, satisfiesSemverRange } from "@onicode/shared/semver";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { causeErrorTag } from "@onicode/shared/observability";
@@ -328,7 +328,7 @@ function isChocolateyClaudeCommandPath(commandPath: string, env: NodeJS.ProcessE
 }
 
 /** `choco search --exact --limit-output` prints `<id>|<version>` for a match and nothing otherwise. */
-export function parseChocolateyLatestVersion(output: string, packageId: string): string | null {
+function parseChocolateyLatestVersion(output: string, packageId: string): string | null {
   for (const line of output.split(/\r?\n/)) {
     const [id, version] = line.trim().split("|", 2);
     if (id?.toLowerCase() === packageId.toLowerCase()) return nonEmptyString(version);
@@ -426,9 +426,8 @@ const runProbe = Effect.fn("runProbe")(function* (
   timeoutMs: number | null = PROBE_TIMEOUT_MS,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // Callers may pass only PATH (including unscrubbed host PATH), so the server's AppImage runtime
-  // is removed from both the host env and the overlay here.
-  const probeEnv = mergeAppImageFreeEnv(yield* HostProcess.Environment, env);
+  // Callers may pass only PATH, so the server's AppImage runtime is removed here.
+  const probeEnv = { ...stripAppImageRuntimeEnv(yield* HostProcess.Environment), ...env };
   const collect = Effect.gen(function* () {
     // Windows package managers are `.cmd` shims that need the shell.
     const resolved = yield* resolveSpawnCommand(command, args, { env: probeEnv, extendEnv: true });
@@ -497,7 +496,7 @@ const resolvePnpmGlobalLatestVersion = Effect.fn("resolvePnpmGlobalLatestVersion
 ) {
   // Match the updater's pnpm and environment.
   const pnpmPath = yield* resolveCommandPath("pnpm", {
-    env: mergeAppImageFreeEnv(yield* HostProcess.Environment, env),
+    env: { ...(yield* HostProcess.Environment), ...env },
   });
   if (!pnpmPath) return null;
   // Silent reporting keeps project package-manager warnings out of the JSON.
@@ -553,37 +552,22 @@ const runNpmGlobalLatestVersions = Effect.fn("runNpmGlobalLatestVersions")(funct
   );
   const packageNames = [packageName, ...others];
   const versions = new Map<string, string | null>(packageNames.map((name) => [name, null]));
-  const readOutdated = (names: ReadonlyArray<string>) =>
-    runProbe(
-      npmPath,
-      ["outdated", "-g", "--prefix", npmPrefix, "--json", ...names],
-      env,
-      // npm outdated exits 1 when updates are available.
-      [0, 1],
-      NPM_REGISTRY_PROBE_TIMEOUT,
-    ).pipe(
-      Effect.map((outdated) => {
-        const entries = outdated ? Option.getOrUndefined(decodeOutdated(outdated)) : undefined;
-        // npm prints failures such as an unreachable registry as `{"error": ...}`, also exiting 1.
-        return entries && !("error" in entries) ? entries : null;
-      }),
-    );
-  const combined = yield* readOutdated(packageNames);
-  // One package failing, such as a scoped registry refusing its token, fails the whole run.
-  const answers =
-    combined !== null || packageNames.length === 1
-      ? packageNames.map((name) => [name, combined] as const)
-      : yield* Effect.forEach(packageNames, (name) =>
-          readOutdated([name]).pipe(Effect.map((entries) => [name, entries] as const)),
-        );
-  // An empty result means the installed version is still the eligible release.
-  const current: Array<string> = [];
-  for (const [name, entries] of answers) {
-    if (entries === null) continue;
-    const latest = outdatedLatest(entries[name]);
-    versions.set(name, latest);
-    if (latest === null) current.push(name);
+  const outdated = yield* runProbe(
+    npmPath,
+    ["outdated", "-g", "--prefix", npmPrefix, "--json", ...packageNames],
+    env,
+    // npm outdated exits 1 when updates are available.
+    [0, 1],
+    NPM_REGISTRY_PROBE_TIMEOUT,
+  );
+  const outdatedEntries = outdated ? Option.getOrUndefined(decodeOutdated(outdated)) : undefined;
+  // npm prints failures such as an unreachable registry as `{"error": ...}`, also exiting 1.
+  if (!outdatedEntries || "error" in outdatedEntries) return versions;
+  for (const name of packageNames) {
+    versions.set(name, outdatedLatest(outdatedEntries[name]));
   }
+  // An empty result means the installed version is still the eligible release.
+  const current = packageNames.filter((name) => versions.get(name) === null);
   if (current.length === 0) return versions;
   const listed = yield* runProbe(
     npmPath,
@@ -606,7 +590,7 @@ const resolveNpmGlobalLatestVersion = Effect.fn("resolveNpmGlobalLatestVersion")
 ): Effect.fn.Return<string | null, never, ProviderMaintenanceResolverServices> {
   // Match the updater's npm and environment.
   const npmPath = yield* resolveCommandPath("npm", {
-    env: mergeAppImageFreeEnv(yield* HostProcess.Environment, env),
+    env: { ...(yield* HostProcess.Environment), ...env },
   });
   if (!npmPath) return null;
   // Claude's driver sets its own variables and drops ELECTRON_RUN_AS_NODE; npm reads neither.
@@ -706,7 +690,7 @@ const resolveBunGlobalLatestVersion = Effect.fn("resolveBunGlobalLatestVersion")
 ) {
   // Match the updater's bun and environment.
   const bunPath = yield* resolveCommandPath("bun", {
-    env: mergeAppImageFreeEnv(yield* HostProcess.Environment, env),
+    env: { ...(yield* HostProcess.Environment), ...env },
   });
   if (!bunPath) return null;
   // FORCE_COLOR=1 draws the table with box characters and splits versions with ANSI codes.
@@ -1227,7 +1211,6 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
         updateArgs: args,
         updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
         updateCommand: ["brew", ...args].join(" "),
-        env: context.env,
         // Brew's release can lag npm; only its own channel can say what upgrade installs.
         latestVersion: null,
         lookupLatestVersion: runProbe(
@@ -1241,27 +1224,21 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
       }),
       // `brew info` reads local metadata that only `brew update` refreshes, as `brew upgrade`
       // does first. Every keg of this brew shares the one update lock, hence the one key.
-      // Omit when the instance env itself opts out so an opted-out instance cannot overwrite an
-      // eligible instance's callback under the shared brewPath key.
-      ...(context.env.HOMEBREW_NO_AUTO_UPDATE
-        ? {}
-        : {
-            refreshLatestVersionSource: {
-              key: ["homebrew-update", brewPath].join("\0"),
-              run: Effect.gen(function* () {
-                // Brew reports the opt-out itself, since brew.env can set it too.
-                const config = yield* runProbe(brewPath, ["config"], context.env);
-                if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
-                yield* runProbe(
-                  brewPath,
-                  ["update", "--auto-update"],
-                  context.env,
-                  [0],
-                  HOMEBREW_UPDATE_TIMEOUT_MS,
-                );
-              }).pipe(Effect.provideContext(services)),
-            },
-          }),
+      refreshLatestVersionSource: {
+        key: ["homebrew-update", brewPath].join("\0"),
+        run: Effect.gen(function* () {
+          // Brew reports the opt-out itself, since brew.env can set it too.
+          const config = yield* runProbe(brewPath, ["config"], context.env);
+          if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
+          yield* runProbe(
+            brewPath,
+            ["update", "--auto-update"],
+            context.env,
+            [0],
+            HOMEBREW_UPDATE_TIMEOUT_MS,
+          );
+        }).pipe(Effect.provideContext(services)),
+      },
     };
   },
 );
@@ -1307,15 +1284,11 @@ export const resolveMacPortsOwner = Effect.fn("resolveMacPortsOwner")(function* 
   }
   for (const portPath of portPaths) {
     if (!(yield* fileSystem.exists(portPath).pipe(Effect.orElseSucceed(() => false)))) continue;
-    const prefixDir = path.dirname(path.dirname(portPath));
-    const prefix = `${normalizeCommandPath(prefixDir)}/`;
+    const prefix = `${normalizeCommandPath(path.dirname(path.dirname(portPath)))}/`;
     const owned = commandPaths.filter((commandPath) =>
       normalizeCommandPath(commandPath).startsWith(prefix),
     );
     if (owned.length === 0) continue;
-    // Any `bin/port` on the way up, such as a script in ~/bin, is MacPorts only with its registry.
-    const registry = path.join(prefixDir, "var", "macports", "registry");
-    if (!(yield* fileSystem.exists(registry).pipe(Effect.orElseSucceed(() => false)))) continue;
     const output = yield* runProbe(portPath, ["provides", ...owned], context.env);
     // A failed registry lookup is no proof that the files are free to update.
     if (output === null) return "";
@@ -1424,7 +1397,10 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   if (!packageName || capabilities.latestVersion !== undefined) {
     return capabilities;
   }
-  const env = mergeAppImageFreeEnv(yield* HostProcess.Environment, capabilities.update?.env);
+  const env = {
+    ...stripAppImageRuntimeEnv(yield* HostProcess.Environment),
+    ...capabilities.update?.env,
+  };
   const npmPath = yield* resolveCommandPath("npm", { env });
   if (!npmPath) return capabilities;
   const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
@@ -1529,8 +1505,7 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
       return yield* resolver.resolve(null);
     }
 
-    const rawEnv = options?.env ?? (yield* readCommandLookupEnv);
-    const env = scrubAppImageEnvOverlay(yield* HostProcess.Environment, rawEnv);
+    const env = options?.env ?? (yield* readCommandLookupEnv);
     const resolvedCommandPath = yield* resolveCommandPath(binaryPath, { env });
     if (!resolvedCommandPath) {
       return yield* resolver.resolve(null);

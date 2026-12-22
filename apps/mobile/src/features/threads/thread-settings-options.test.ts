@@ -17,8 +17,8 @@ import {
 } from "../../lib/providerOptions";
 import {
   RUNTIME_MODE_CHOICES,
-  compatibleRuntimeModeForChoices,
   resolveNewThreadRuntimeMode,
+  compatibleRuntimeModeForChoices,
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
 } from "./thread-settings-options";
@@ -72,31 +72,14 @@ const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = 
 };
 
 describe("runtime choices when switching models", () => {
-  it("keeps supported modes and steps down when auto is unavailable", () => {
+  it("keeps supported modes and falls back to supervised when auto is unavailable", () => {
     const choices = runtimeModeChoicesForSupportedModes([
       "approval-required",
       "auto-accept-edits",
       "full-access",
     ]);
-    expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("auto-accept-edits");
+    expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("approval-required");
     expect(compatibleRuntimeModeForChoices("full-access", choices)).toBe("full-access");
-  });
-
-  it("steps down unavailable modes to the highest enabled choice while preserving selected modes", () => {
-    const capped = [
-      { mode: "approval-required" as const },
-      { mode: "auto-accept-edits" as const, disabledReason: "Capped by policy" },
-      { mode: "full-access" as const, disabledReason: "Capped by policy" },
-    ];
-    expect(compatibleRuntimeModeForChoices("auto", capped)).toBe("approval-required");
-    expect(compatibleRuntimeModeForChoices("auto-accept-edits", capped)).toBe("auto-accept-edits");
-
-    const uncapped = [
-      { mode: "approval-required" as const },
-      { mode: "auto-accept-edits" as const },
-      { mode: "full-access" as const },
-    ];
-    expect(compatibleRuntimeModeForChoices("auto", uncapped)).toBe("auto-accept-edits");
   });
 });
 

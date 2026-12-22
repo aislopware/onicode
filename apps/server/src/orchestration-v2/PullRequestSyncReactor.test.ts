@@ -171,14 +171,6 @@ function makeSummary(
   };
 }
 
-const missingSummary = Effect.fail(
-  new PullRequestOperationError({
-    operation: "summary",
-    detail: "Pull request not found",
-    reason: "not-found",
-  }),
-);
-
 interface HarnessOptions {
   readonly invalidate?: PullRequestService.PullRequestService["Service"]["invalidate"];
   readonly batchesReads?: (input: PullRequestRef) => boolean;
@@ -889,72 +881,6 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
-  it.effect.each([
-    ["missing", missingSummary],
-    ["backed-off failing", Effect.fail(gitLabCliFailure)],
-  ] as const)(
-    "holds %s links through sibling and link updates but honors a reader refresh",
-    ([, failure]) =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse(NOW));
-        const fixture = yield* makeHarness({
-          threads: [makeThread("missing", { pullRequests: [makeLink(9)] })],
-          summary: (input) => (input.number === 9 ? failure : Effect.succeed(makeSummary(input))),
-        });
-        const missingReads = Ref.get(fixture.summaryCalls).pipe(
-          Effect.map((calls) => calls.filter((call) => call.number === 9).length),
-        );
-        yield* Effect.gen(function* () {
-          const eventSink = yield* EventSink.EventSinkV2;
-          const reactor = yield* startAndSweep(fixture);
-          const linked = makeThread("missing", { pullRequests: [makeLink(9), makeLink(8)] });
-          const syncedEvent: OrchestrationV2DomainEvent = {
-            type: "thread.pull-request-synced",
-            id: EventId.make("sibling-synced"),
-            threadId: linked.id,
-            occurredAt: DateTime.makeUnsafe(NOW),
-            payload: toStoredThread(linked),
-          };
-          yield* eventSink.write({ events: [syncedEvent] });
-          yield* Queue.offer(fixture.domainEvents, syncedEvent);
-          yield* Queue.take(fixture.snapshotReads);
-          yield* reactor.drain;
-          const afterSiblingSync = yield* missingReads;
-          assert.deepStrictEqual(
-            (yield* Ref.get(fixture.syncCommands)).map((command) => command.number),
-            [8],
-          );
-
-          yield* Queue.offer(fixture.domainEvents, {
-            type: "thread.pull-request-link-updated",
-            id: EventId.make("missing-link-updated"),
-            threadId: linked.id,
-            occurredAt: DateTime.makeUnsafe(NOW),
-            payload: makeLink(9),
-          });
-          // Let the event consumer finish even when it correctly queues no sweep.
-          yield* TestClock.adjust(0);
-          yield* reactor.drain;
-          const afterLinkUpdate = yield* missingReads;
-
-          yield* Queue.offer(fixture.stateChanges, makeLink(9));
-          yield* TestClock.adjust(0);
-          yield* reactor.drain;
-          const afterReaderRefresh = yield* missingReads;
-          yield* sweepAgain(fixture, reactor);
-          assert.deepStrictEqual(
-            {
-              afterSiblingSync,
-              afterLinkUpdate,
-              afterReaderRefresh,
-              afterSweep: yield* missingReads,
-            },
-            { afterSiblingSync: 1, afterLinkUpdate: 1, afterReaderRefresh: 2, afterSweep: 2 },
-          );
-        }).pipe(Effect.provide(fixture.layer));
-      }),
-  );
-
   it.effect(
     "caps the failed-read backoff at the slow cadence and restarts it after a success",
     () =>
@@ -1025,12 +951,9 @@ describe("PullRequestSyncReactor", () => {
     ),
   );
 
-  it.effect.each([
-    "gh pr merge 7 --squash 2>&1 | tail -3",
-    "cafe pr merge 7 --squash",
-    "az repos pr update --id 7 --status completed",
-  ])("reads open links fresh only for a thread that ran `%s`", (mergeCommand) =>
+  it.effect("reads open links fresh only for a thread that ran a merge command", () =>
     Effect.gen(function* () {
+      const mergeCommand = "gh pr merge 7 --squash 2>&1 | tail -3";
       yield* TestClock.setTime(Date.parse(NOW));
       const state = yield* Ref.make<PullRequestSummary["state"]>("open");
       const invalidated = yield* Ref.make<ReadonlyArray<number>>([]);
@@ -1163,31 +1086,11 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
-      name: "a Codex script quoted in pieces around a heredoc",
-      input:
-        "/bin/zsh -lc \"cat > /tmp/body.md <<'EOF'\nSet the \"'`hidden`'\" flag.\nEOF\ngh pr create --fill --body-file /tmp/body.md\"",
-      output: "https://github.com/owner/repository/pull/62\n",
-      linked: [62],
-    },
-    {
       name: "an older pull request read in the same command",
       input: "gh pr view 120 --json url --jq .url && gh pr create --fill",
       output:
         "https://github.com/owner/repository/pull/120\nhttps://github.com/owner/repository/pull/124",
       linked: [124],
-    },
-    {
-      name: "both layers of a stack",
-      input: "gh pr create --base main --head a --fill && gh pr create --base a --head b --fill",
-      output:
-        "https://github.com/owner/repository/pull/124\nhttps://github.com/owner/repository/pull/125",
-      linked: [124, 125],
-    },
-    {
-      name: "the first pull request of a new repository",
-      input: "cargo test 2>&1 | tail -1 && timeout 60 gh pr create -R owner/repository --fill",
-      output: "test result: ok\nhttps://github.com/owner/repository/pull/1",
-      linked: [1],
     },
     {
       name: "a GitLab merge request",
@@ -1197,166 +1100,11 @@ describe("PullRequestSyncReactor", () => {
       linked: [3],
     },
     {
-      name: "a new pull request whose number appears in the create command",
-      input: "timeout 60 gh pr create --fill",
-      output: "https://github.com/owner/repository/pull/60",
-      linked: [60],
-    },
-    {
-      name: "a create subcommand that does not end its shell word",
-      input: "gh pr create#typo; gh pr view --json url --jq .url",
-      output: "https://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create after an empty heredoc",
-      input: "cat > /tmp/notes.md <<'EOF'\nEOF\ngh pr create --fill",
-      output: "https://github.com/owner/repository/pull/124",
-      linked: [124],
-    },
-    {
-      name: "a create after quoted heredoc text",
-      input: "echo '<<EOF'; gh pr create --fill\ntrue",
-      output: "<<EOF\nhttps://github.com/owner/repository/pull/31",
-      linked: [31],
-    },
-    {
-      name: "a create on the line that opens a heredoc",
-      input: "cat <<EOF > body.md && gh pr create --fill --body-file body.md\nThe body.\nEOF\n",
-      output: "https://github.com/owner/repository/pull/33",
-      linked: [33],
-    },
-    {
-      name: "a create after a quote inside a quoted command substitution",
-      input: `echo "$(printf '%s' "it's")" && gh pr create --fill`,
-      output: "it's\nhttps://github.com/owner/repository/pull/34",
-      linked: [34],
-    },
-    {
-      name: "a create after a here-string",
-      input: "cat <<<hello\ngh pr create --fill",
-      output: "hello\nhttps://github.com/owner/repository/pull/35",
-      linked: [35],
-    },
-    {
-      name: "a create after a shift in arithmetic expansion",
-      input: "echo $((1<<2))\ngh pr create --fill\n2",
-      output: "4\nhttps://github.com/owner/repository/pull/36",
-      linked: [36],
-    },
-    {
-      name: "a create after a shift in an arithmetic command",
-      input: "(( x << 2 ))\ngh pr create --fill\n2",
-      output: "https://github.com/owner/repository/pull/37",
-      linked: [37],
-    },
-    {
-      name: "a create after a quote and a shift inside a quoted command substitution",
-      input: `echo "$(printf '%s' "it's"; echo $((1<<2))\necho)"\ngh pr create --fill\n2`,
-      output: "it's4\nhttps://github.com/owner/repository/pull/38",
-      linked: [38],
-    },
-    {
-      name: "a create whose heredoc body mentions its number",
-      input: 'gh pr create --title "Fix" --body-file - <<EOF\nCloses #33\nEOF',
-      output: "https://github.com/owner/repository/pull/33",
-      linked: [33],
-    },
-    {
-      name: "a create after a heredoc whose delimiter is partly escaped",
-      input: "cat <<E\\OF\nbody\nEOF\ngh pr create --fill",
-      output: "body\nhttps://github.com/owner/repository/pull/39",
-      linked: [39],
-    },
-    {
-      name: "a create after heredocs whose delimiters are ANSI-C quoted or split by a line continuation",
-      input: "cat <<$'EOF'\nbody\nEOF\ncat <<E\\\nOF\nbody\nEOF\ngh pr create --fill",
-      output: "body\nbody\nhttps://github.com/owner/repository/pull/45",
-      linked: [45],
-    },
-    {
-      name: "a create after a shift beside a quoted parenthesis in arithmetic",
-      input: `echo $(( $(echo "1" | tr -d '))') << 2 ))\ngh pr create --fill\n2`,
-      output: "4\nhttps://github.com/owner/repository/pull/40",
-      linked: [40],
-    },
-    {
-      name: "a create after a shift beside a commented parenthesis in arithmetic",
-      input: `echo $(( $(echo "a" # )\n) << 2 ))\ngh pr create --fill\n2`,
-      output: "0\nhttps://github.com/owner/repository/pull/44",
-      linked: [44],
-    },
-    {
-      name: "a create after a comment with an apostrophe inside a quoted command substitution",
-      input: `echo "$(\n# don't\necho ok\n)" && gh pr create --fill`,
-      output: "ok\nhttps://github.com/owner/repository/pull/41",
-      linked: [41],
-    },
-    {
-      name: "a create after an ANSI-C quote inside a quoted command substitution",
-      input: `echo "$(printf '%s' $'it\\'s')" && gh pr create --fill`,
-      output: "it's\nhttps://github.com/owner/repository/pull/43",
-      linked: [43],
-    },
-    {
-      name: "a create after a comment mentioning a heredoc",
-      input: "# <<EOF\ngh pr create --fill\ntrue",
-      output: "https://github.com/owner/repository/pull/32",
-      linked: [32],
-    },
-    {
       name: "a create whose quoted heredoc body has a lone quote and mentions a listing command",
       input:
         'gh pr create --title "x" --body "$(cat <<\'EOF\'\nA 5" margin; see gh pr status\nuses gh api\nEOF\n)"',
       output: "https://github.com/owner/repository/pull/42",
       linked: [42],
-    },
-    {
-      name: "a create whose multiline quoted heredoc body has a lone quote and mentions a listing command",
-      input:
-        'gh pr create --title "x" --body "$(\ncat <<\'EOF\'\nA 5" margin; see gh pr status\nuses gh api\nEOF\n)"',
-      output: "https://github.com/owner/repository/pull/42",
-      linked: [42],
-    },
-    {
-      name: "a create whose body quote never closes around repeated heredoc substitutions",
-      input: `gh pr create --body "${"$(<<A\nA\n".repeat(200)}`,
-      output: "https://github.com/owner/repository/pull/42",
-      linked: [42],
-    },
-    {
-      // Rereading from each `((` once it proves to be subshells takes minutes here.
-      name: "a create after deeply nested subshells, bare and in a quoted command substitution, in one pass",
-      input: `${"(".repeat(200_000)}true${") ".repeat(200_000)}\necho "$(${"(".repeat(200_000)}true${") ".repeat(200_000)})"\ngh pr create --fill`,
-      output: "https://github.com/owner/repository/pull/46",
-      linked: [46],
-    },
-    {
-      name: "a create piped from a heredoc that mentions an older pull request",
-      input:
-        "cat <<'EOF' | gh pr create --body-file -\nSupersedes https://github.com/owner/repository/pull/120\nbody with gh pr list\nEOF",
-      output:
-        "https://github.com/owner/repository/pull/120\nhttps://github.com/owner/repository/pull/124",
-      linked: [124],
-    },
-    {
-      name: "a create chained after multiple heredocs on the opener line",
-      input: "diff <<'A' <<-'B' && gh pr create --fill\nB\ngh pr list\nA\n\tgh pr list\n\tB",
-      output: "https://github.com/owner/repository/pull/125",
-      linked: [125],
-    },
-    {
-      name: "a create after a here-string writes its body file",
-      input:
-        'base64 --decode <<<VXBkYXRlCg== > /tmp/body.md\ngh pr create --repo owner/another-repository --head feature --title "Update" --body-file /tmp/body.md',
-      output: "https://github.com/owner/another-repository/pull/124",
-      linked: [124],
-    },
-    {
-      name: "an escaped < before a heredoc keeps its create as data",
-      input: 'printf "%s\\n" "$PR_URL" \\<<<EOF\ngh pr create --fill\nEOF',
-      output: "https://github.com/owner/repository/pull/124\n<",
-      linked: [],
     },
     {
       name: "a read with no create",
@@ -1365,129 +1113,10 @@ describe("PullRequestSyncReactor", () => {
       linked: [],
     },
     {
-      name: "a create command quoted in another program's query",
-      input: `sqlite3 audit.db "select output from items where input like '%gh pr create%'"`,
-      output: "https://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command with a separator inside quotes",
-      input: "echo 'example: gh pr create; gh pr create --fill' && gh pr view --json url --jq .url",
-      output: "https://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
       name: "more URLs than create commands",
       input: "gh pr view --json url --jq .url && gh pr create --fill",
       output:
         "https://github.com/owner/repository/pull/120\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command only in heredoc text",
-      input:
-        "cat > notes.md <<'EOF'\nOpen it with gh pr create.\nEOF\ngh pr list --json url --jq '.[].url'",
-      output: "https://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command in heredoc text beside escaped quotes",
-      input: "echo \\' <<EOF \\'\ngh pr create --fill\nEOF\ngh pr view --json url --jq .url",
-      output: "' '\nhttps://github.com/owner/repository/pull/31",
-      linked: [],
-    },
-    {
-      name: "a create command in the text of a heredoc with an escaped delimiter",
-      input: "cat <<\\EOF\ngh pr create --fill\nEOF\ngh pr view --json url --jq .url",
-      output: "gh pr create --fill\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command in heredoc text with a quoted hyphenated delimiter",
-      input: "cat <<'END-BODY'\ngh pr create --fill\nEND-BODY\ngh pr view --json url --jq .url",
-      output: "gh pr create --fill\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command in heredoc text with an empty delimiter",
-      input: 'cat <<""\ngh pr create --fill\n\ngh pr view --json url --jq .url',
-      output: "gh pr create --fill\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command in heredoc text after an indented delimiter",
-      input: "cat <<EOF\n\tEOF\ngh pr create --fill\nEOF\ngh pr view --json url --jq .url",
-      output: "\tEOF\ngh pr create --fill\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command in tab-stripped heredoc text after a space-indented delimiter",
-      input: "cat <<-EOF\n\t EOF\ngh pr create --fill\nEOF\ngh pr view --json url --jq .url",
-      output: " EOF\ngh pr create --fill\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command quoted in nested subshells",
-      input: '((echo "x; gh pr create --fill"); true)\ngh pr view --json url --jq .url',
-      output: "x; gh pr create --fill\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command in heredoc text after nested quotes in arithmetic",
-      input: `echo $(( $(echo "$(printf '"'))") << 2 ))\ncat <<EOF\ngh pr create --fill\nEOF\ngh pr view --json url --jq .url`,
-      output: "0\ngh pr create --fill\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command in heredoc text after an ANSI-C quote",
-      input:
-        "printf '%s\\n' $'it\\'s'; cat <<EOF\n'\ngh pr create --fill\nEOF\ngh pr view --json url --jq .url",
-      output: "it's\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create command in heredoc text after an escaped space before #",
-      input: "echo \\ # <<EOF\ngh pr create --fill\nEOF\ngh pr view --json url --jq .url",
-      output: " #\nhttps://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create beside a named read after a comment with an apostrophe",
-      input:
-        "# don't treat <<EOF as code\ngh pr create --fill >/dev/null\ngh pr view 31 --json url --jq .url",
-      output: "https://github.com/owner/repository/pull/31",
-      linked: [],
-    },
-    {
-      name: "a create beside a named read after heredoc text with an apostrophe",
-      input:
-        "echo '<<FAKE'; cat <<EOF\n'\nEOF\ngh pr create --fill >/dev/null\ngh pr view 31 --json url --jq .url",
-      output: "<<FAKE\n'\nhttps://github.com/owner/repository/pull/31",
-      linked: [],
-    },
-    {
-      name: "a create command after a comment that starts at a separator",
-      input: "gh pr view --json url --jq .url;# note; gh pr create --fill",
-      output: "https://github.com/owner/repository/pull/124",
-      linked: [],
-    },
-    {
-      name: "a create beside a command that lists other pull requests",
-      input: "gh pr list --json url --jq '.[].url' && gh pr create --fill > /dev/null",
-      output: "https://github.com/owner/repository/pull/120",
-      linked: [],
-    },
-    {
-      name: "another host's URL beside a create command",
-      input: "gh pr create --fill",
-      output: "https://gitlab.com/owner/repository/-/merge_requests/3",
-      linked: [],
-    },
-    {
-      name: "an existing pull request quoted in another command",
-      input:
-        "printf '%s\\n' 'https://github.com/owner/repository/pull/120'; gh pr create --fill > /dev/null",
-      output: "https://github.com/owner/repository/pull/120",
       linked: [],
     },
   ])("links what the command created: $name", ({ input, output, linked }) =>

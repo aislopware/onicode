@@ -1,5 +1,5 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ChevronDownIcon } from "~/icons";
+import { ChevronDownIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { useState, type ReactNode } from "react";
@@ -241,7 +241,7 @@ function itemSummary({
           <T>
             <Var>{item.label}</Var> is not authenticated on this server. Sign in or configure
             credentials using the{" "}
-            <code className="rounded-sm bg-muted px-1 py-px text-2xs">
+            <code className="rounded bg-muted px-1 py-px text-2xs">
               <Var>{item.executable}</Var>
             </code>{" "}
             tool on the server host to enable change request features.
@@ -299,7 +299,7 @@ function DiscoveryItemRow({
   return (
     <div
       className={cn(
-        "first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-accent/60",
+        "first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20",
         isVcsNotReady(item) && "opacity-80",
       )}
     >
@@ -321,7 +321,7 @@ function DiscoveryItemRow({
                 </Badge>
               ) : null}
             </div>
-            <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-normal text-muted-foreground">
+            <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-normal text-muted-foreground/80">
               {itemSummary({ item, auth, authAccount, resolve: messages })}
             </p>
           </div>

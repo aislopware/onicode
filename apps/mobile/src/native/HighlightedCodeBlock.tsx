@@ -1,13 +1,13 @@
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useState, type ReactNode } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { useState } from "react";
+import { Pressable, ScrollView, Text } from "react-native";
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 
 import { Menu } from "../components/ui/Menu";
 import { CopyTextButton } from "../features/threads/CopyTextButton";
 import { useMarkdownCodeHighlight } from "../features/threads/markdownCodeHighlightState";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
-import type { HighlightedLines, HighlightedToken, HighlightScheme } from "../lib/highlights";
+import { type HighlightScheme, withTokenStarts } from "../lib/highlights";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
 import { CodeBlockFrame, CodeBlockHeaderButton } from "./CodeBlockFrame";
 import { fencedCodeMarkdown } from "./codeBlockMarkdown";
@@ -21,7 +21,6 @@ const FENCE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   cs: "C#",
   csharp: "C#",
   graphql: "GraphQL",
-  md: "Markdown",
   objc: "Objective-C",
   objectivec: "Objective-C",
   php: "PHP",
@@ -31,20 +30,6 @@ const FENCE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   toml: "TOML",
   xml: "XML",
 };
-
-/** Tokens keyed by their character offset, with `null` for each line break. */
-function keyedTokens(lines: HighlightedLines) {
-  const tokens: Array<{ readonly key: number; readonly token: HighlightedToken | null }> = [];
-  let offset = 0;
-  for (const [lineIndex, line] of lines.entries()) {
-    if (lineIndex > 0) tokens.push({ key: offset++, token: null });
-    for (const token of line) {
-      tokens.push({ key: offset, token });
-      offset += token.content.length;
-    }
-  }
-  return tokens;
-}
 
 // The native block's long-press menu, with its labels and iOS symbols.
 const CODE_MENU_ACTIONS = [
@@ -56,26 +41,21 @@ const CODE_MENU_ACTIONS = [
   { id: "copy-markdown", title: msg("Copy as Markdown"), image: "doc.text" },
 ];
 
-/** A fence drawn like its native block: code the library cannot colour, or a previewable one. */
+/** A fence in a language enriched-markdown cannot colour, drawn like its native block. */
 export function HighlightedCodeBlock(props: {
   readonly code: string;
   readonly fence: string;
   readonly language: string;
-  /** False while a streaming reply has not closed this fence yet; highlighting waits for it. */
+  /** False only while the library withholds an unclosed fence (`streamingAnimation`, which Onicode never enables, so always true today); highlighting waits for it. */
   readonly complete: boolean;
   readonly scheme: HighlightScheme;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly codeStyle: NonNullable<MarkdownStyle["codeBlock"]>;
-  /** A rendered view of the code, offered by a header toggle once the fence closes. */
-  readonly preview?: () => ReactNode;
 }) {
   const { code, codeStyle, textStyle } = props;
   const gt = useGT();
   const resolve = useMessages();
   const [wrapped, setWrapped] = useState(false);
-  const [showPreview, setShowPreview] = useState(false);
-  const previewing = showPreview && props.complete && props.preview !== undefined;
-  const previewLabel = previewing ? gt`Show markdown source` : gt`Show rendered markdown`;
   const lines = useMarkdownCodeHighlight({
     code,
     language: props.language,
@@ -93,17 +73,19 @@ export function HighlightedCodeBlock(props: {
         lineHeight: codeStyle.lineHeight,
       }}
     >
-      {lines
-        ? keyedTokens(lines).map(({ key, token }) =>
-            token === null ? (
-              "\n"
-            ) : (
-              <Text key={key} style={token.color ? { color: token.color } : undefined}>
+      {(lines ? withTokenStarts(lines) : undefined)?.flatMap((line, lineIndex) => {
+        const separator = lineIndex > 0 ? "\n" : "";
+        return [
+          separator,
+          ...line.map(({ token, start }) => {
+            return (
+              <Text key={start} style={token.color ? { color: token.color } : undefined}>
                 {token.content}
               </Text>
-            ),
-          )
-        : code}
+            );
+          }),
+        ];
+      }) ?? code}
     </Text>
   );
   // Inside the scroller: on iOS an ancestor JS responder disables a ScrollView's panning.
@@ -127,23 +109,13 @@ export function HighlightedCodeBlock(props: {
       textStyle={textStyle}
       actions={
         <>
-          {props.preview && props.complete ? (
-            <CodeBlockHeaderButton
-              icon={previewing ? "chevron.left.forwardslash.chevron.right" : "eye"}
-              label={previewLabel}
-              textStyle={textStyle}
-              onPress={() => setShowPreview((value) => !value)}
-            />
-          ) : null}
-          {previewing ? null : (
-            <CodeBlockHeaderButton
-              icon="text.alignleft"
-              label={wrapped ? gt`Disable line wrap` : gt`Wrap lines`}
-              textStyle={textStyle}
-              active={wrapped}
-              onPress={() => setWrapped((value) => !value)}
-            />
-          )}
+          <CodeBlockHeaderButton
+            icon="text.alignleft"
+            label={wrapped ? gt`Disable line wrap` : gt`Wrap lines`}
+            textStyle={textStyle}
+            active={wrapped}
+            onPress={() => setWrapped((value) => !value)}
+          />
           <CopyTextButton
             accessibilityLabel={gt`Copy code`}
             text={code}
@@ -155,9 +127,7 @@ export function HighlightedCodeBlock(props: {
         </>
       }
     >
-      {previewing ? (
-        <View style={{ padding: codeStyle.padding }}>{props.preview?.()}</View>
-      ) : wrapped ? (
+      {wrapped ? (
         content
       ) : (
         <ScrollView

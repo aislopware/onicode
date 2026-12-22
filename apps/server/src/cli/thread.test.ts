@@ -21,16 +21,12 @@ import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProcessRunner from "../processRunner.ts";
-import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import {
   launchModelSelection,
-  messageRole,
   readLatestMessages,
   resolveProject,
   threadCommand,
@@ -42,44 +38,20 @@ import {
 const provideToolSession = (call: McpToolSession["call"]) =>
   Effect.provideService(ThreadToolSessionConnector, () => Effect.succeed({ call }));
 
-const acquireOwnedServer = Effect.fn("thread.test.acquireOwnedServer")(function* (
-  statePath: string,
-) {
-  const path = yield* Path.Path;
-  // A live server creates and migrates its SQLite database before holding the ownership lock.
-  yield* Effect.void.pipe(
-    Effect.provide(
-      SqlitePersistence.layerFromPath(path.join(path.dirname(statePath), "statev2.sqlite")),
-    ),
-  );
-  yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-    Effect.provide(ProcessRunner.layer),
-  );
-});
-
 const threadId = ThreadId.make("thread-1");
 const runId = RunId.make("run-1");
 
-it.effect("list includes delegated threads and leaves out subagents", () =>
+it.effect("list includes delegated threads across pages and still leaves out subagents", () =>
   Effect.gen(function* () {
-    const calls = [
-      { includeSubagents: false, includeDelegated: true, cursor: 0 },
-      { includeSubagents: false, includeDelegated: true, cursor: 2 },
-    ] as const;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-list-" });
-    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-    yield* acquireOwnedServer(statePath);
     yield* persistServerRuntimeState({
-      path: statePath,
-      state: {
-        ...(yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", dev: false },
-          port: 3_773,
-        })),
-        ownerId: "test-owner",
-      },
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
     });
     const projectId = ProjectId.make("project-1");
     const item = (id: string) => ({
@@ -110,13 +82,7 @@ it.effect("list includes delegated threads and leaves out subagents", () =>
       ...item("delegated"),
       delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
     };
-    const subagent = {
-      ...item("child"),
-      parentThreadId: "root",
-      relationshipToParent: "subagent",
-    };
-    const delegatedLater = { ...delegated, threadId: "delegated-later" };
-    const listCalls: Array<Record<string, unknown>> = [];
+    const subagent = { ...item("child"), parentThreadId: "root", relationshipToParent: "subagent" };
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--project",
@@ -134,12 +100,7 @@ it.effect("list includes delegated threads and leaves out subagents", () =>
             },
           });
         if (tool === "oni_thread_list") {
-          listCalls.push(args);
-          const all = args.includeSubagents
-            ? [root, subagent, delegated, delegatedLater]
-            : args.includeDelegated
-              ? [root, delegated, delegatedLater]
-              : [root];
+          const all = args.includeSubagents ? [root, subagent, delegated] : [root];
           const cursor = Number(args.cursor);
           return Effect.succeed({
             structuredContent: {
@@ -159,16 +120,7 @@ it.effect("list includes delegated threads and leaves out subagents", () =>
     }>;
     assert.deepStrictEqual(
       listed.map((entry) => entry.threadId),
-      ["root", "delegated", "delegated-later"],
-    );
-    // On a current server, pages hold only rows the CLI shows: subagents never cost a page.
-    assert.deepStrictEqual(
-      listCalls.map(({ includeSubagents, includeDelegated, cursor }) => ({
-        includeSubagents,
-        includeDelegated,
-        cursor,
-      })),
-      [...calls],
+      ["root", "delegated"],
     );
   }).pipe(
     Effect.scoped,
@@ -188,17 +140,12 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-list-prs-" });
-    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-    yield* acquireOwnedServer(statePath);
     yield* persistServerRuntimeState({
-      path: statePath,
-      state: {
-        ...(yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", dev: false },
-          port: 3_773,
-        })),
-        ownerId: "test-owner",
-      },
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
     });
     const projectId = ProjectId.make("project-1");
     const numbers = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -302,17 +249,12 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-list-" });
-    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-    yield* acquireOwnedServer(statePath);
     yield* persistServerRuntimeState({
-      path: statePath,
-      state: {
-        ...(yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", dev: false },
-          port: 3_773,
-        })),
-        ownerId: "test-owner",
-      },
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
     });
     const projectId = ProjectId.make("project-1");
     const asking = {
@@ -389,17 +331,12 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-send-" });
-    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-    yield* acquireOwnedServer(statePath);
     yield* persistServerRuntimeState({
-      path: statePath,
-      state: {
-        ...(yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", dev: false },
-          port: 3_773,
-        })),
-        ownerId: "test-owner",
-      },
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
     let questions: ReadonlyArray<Record<string, unknown>> = [];
@@ -482,257 +419,6 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         requestId: "request-1",
       });
     }
-
-    // A single request with multiple questions cannot be answered with one shared message.
-    calls.length = 0;
-    const withMultiSession = provideToolSession((tool, args) => {
-      calls.push({ tool, args });
-      if (tool !== "oni_pending_request") return Effect.die(`unexpected ${tool} call`);
-      const action = (args as { readonly action: string }).action;
-      return Effect.succeed({
-        structuredContent:
-          action === "list"
-            ? { requestIds: ["request-2"] }
-            : action === "read"
-              ? {
-                  requestId: "request-2",
-                  questions: [
-                    { id: "color", options: [] },
-                    { id: "destination", options: [] },
-                  ],
-                }
-              : Effect.die("must not respond to multi-question request"),
-      });
-    });
-    const multiError = yield* Effect.flip(
-      Command.runWith(threadCommand, { version: "0.0.0" })([
-        "send",
-        threadId,
-        "blue",
-        "--base-dir",
-        baseDir,
-      ]).pipe(withMultiSession),
-    );
-    assert.strictEqual(multiError._tag, "ThreadUsageError");
-    assert.include(multiError.message, "waiting on 2 questions");
-    assert.isFalse(
-      calls.some(
-        (entry) =>
-          entry.tool === "oni_pending_request" &&
-          (entry.args as { readonly action?: string }).action === "respond",
-      ),
-    );
-
-    // --output-schema only applies to a new turn, so it must fail before answering a question.
-    const schemaPath = path.join(baseDir, "schema.json");
-    yield* fs.writeFileString(
-      schemaPath,
-      JSON.stringify({ type: "object", properties: { ok: { type: "boolean" } } }),
-    );
-    calls.length = 0;
-    const schemaError = yield* Effect.flip(
-      Command.runWith(threadCommand, { version: "0.0.0" })([
-        "send",
-        threadId,
-        "blue",
-        "--output-schema",
-        schemaPath,
-        "--base-dir",
-        baseDir,
-      ]).pipe(withSession),
-    );
-    assert.strictEqual(schemaError._tag, "ThreadUsageError");
-    assert.include(schemaError.message, "--output-schema");
-    assert.deepStrictEqual(calls, [
-      { tool: "oni_pending_request", args: { action: "list", threadId } },
-    ]);
-
-    // send --wait prefers the answering runId returned by respond even if a queued run starts first.
-    const makeReadResult = (
-      activeRunId: string | null,
-      latestRunId: string | null,
-      reply?: { readonly runId: string; readonly text: string },
-    ) => ({
-      thread: {
-        threadId,
-        projectId: ProjectId.make("project-1"),
-        title: "Waiting thread",
-        createdBy: "user",
-        creationSource: "web",
-        status: activeRunId === null ? "completed" : "running",
-        latestRunId,
-        activeRunId,
-        providerInstanceId: "codex",
-        model: "gpt-6.1-sol",
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        linkedPullRequest: null,
-        titleRegeneration: null,
-        branch: null,
-        worktreePath: null,
-        parentThreadId: null,
-        relationshipToParent: null,
-        runCount: 1,
-        itemCount: reply === undefined ? 0 : 1,
-        pendingRequestCount: 0,
-        archived: false,
-        settled: false,
-        settledAt: null,
-        snoozed: false,
-        snoozedUntil: null,
-        createdAt: "2026-12-10T00:00:00.000Z",
-        updatedAt: "2026-12-10T00:00:00.000Z",
-      },
-      recentRuns: [],
-      items:
-        reply === undefined
-          ? []
-          : [
-              {
-                position: 1,
-                visibility: "local",
-                sourceThreadId: threadId,
-                itemId: "item-reply",
-                runId: reply.runId,
-                messageId: null,
-                createdBy: "agent",
-                creationSource: "provider",
-                type: "assistant_message",
-                status: "completed",
-                title: null,
-                text: reply.text,
-                textTruncated: false,
-                updatedAt: "2026-12-10T00:00:01.000Z",
-              },
-            ],
-      nextPosition: null,
-      hasMore: false,
-    });
-    calls.length = 0;
-    const withWaitRunIdSession = provideToolSession((tool, args) => {
-      calls.push({ tool, args });
-      if (tool === "oni_pending_request") {
-        const action = (args as { readonly action: string }).action;
-        return Effect.succeed({
-          structuredContent:
-            action === "list"
-              ? { requestIds: ["request-3"] }
-              : action === "read"
-                ? { requestId: "request-3", questions: [{ id: "color", options: [] }] }
-                : { sequence: 9, runId: "run-answered" },
-        });
-      }
-      if (tool === "oni_thread_read") {
-        const readArgs = args as { readonly limit?: number };
-        if (readArgs.limit === 1) {
-          // Simulates a queued run already active when post-respond reads run.
-          return Effect.succeed({
-            structuredContent: makeReadResult("run-queued", "run-queued"),
-          });
-        }
-        return Effect.succeed({
-          structuredContent: makeReadResult("run-queued", "run-queued", {
-            runId: "run-answered",
-            text: "Answered reply",
-          }),
-        });
-      }
-      if (tool === "oni_thread_wait") {
-        const waitArgs = args as { readonly runId?: string };
-        return Effect.succeed({
-          structuredContent: {
-            threadId,
-            runId: waitArgs.runId ?? null,
-            status: waitArgs.runId === undefined ? "waiting" : "completed",
-            timedOut: waitArgs.runId === undefined,
-          },
-        });
-      }
-      return Effect.die(`unexpected ${tool} call`);
-    });
-    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "send",
-      threadId,
-      "blue",
-      "--wait",
-      "--base-dir",
-      baseDir,
-    ]).pipe(withWaitRunIdSession);
-    assert.deepStrictEqual(
-      calls.find(
-        (entry) =>
-          entry.tool === "oni_thread_wait" &&
-          (entry.args as { readonly runId?: string }).runId !== undefined,
-      ),
-      {
-        tool: "oni_thread_wait",
-        args: { threadId, runId: "run-answered", timeoutMs: 15_000 },
-      },
-    );
-    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered reply");
-
-    // Older servers omit runId from respond; send --wait falls back to activeRunId ?? latestRunId.
-    calls.length = 0;
-    const withWaitFallbackSession = provideToolSession((tool, args) => {
-      calls.push({ tool, args });
-      if (tool === "oni_pending_request") {
-        const action = (args as { readonly action: string }).action;
-        return Effect.succeed({
-          structuredContent:
-            action === "list"
-              ? { requestIds: ["request-4"] }
-              : action === "read"
-                ? { requestId: "request-4", questions: [{ id: "color", options: [] }] }
-                : { sequence: 10 },
-        });
-      }
-      if (tool === "oni_thread_read") {
-        const readArgs = args as { readonly limit?: number };
-        if (readArgs.limit === 1) {
-          return Effect.succeed({
-            structuredContent: makeReadResult("run-fallback", "run-fallback"),
-          });
-        }
-        return Effect.succeed({
-          structuredContent: makeReadResult("run-fallback", "run-fallback", {
-            runId: "run-fallback",
-            text: "Fallback reply",
-          }),
-        });
-      }
-      if (tool === "oni_thread_wait") {
-        const waitArgs = args as { readonly runId?: string };
-        return Effect.succeed({
-          structuredContent: {
-            threadId,
-            runId: waitArgs.runId ?? null,
-            status: waitArgs.runId === undefined ? "waiting" : "completed",
-            timedOut: waitArgs.runId === undefined,
-          },
-        });
-      }
-      return Effect.die(`unexpected ${tool} call`);
-    });
-    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "send",
-      threadId,
-      "blue",
-      "--wait",
-      "--base-dir",
-      baseDir,
-    ]).pipe(withWaitFallbackSession);
-    assert.deepStrictEqual(
-      calls.find(
-        (entry) =>
-          entry.tool === "oni_thread_wait" &&
-          (entry.args as { readonly runId?: string }).runId !== undefined,
-      ),
-      {
-        tool: "oni_thread_wait",
-        args: { threadId, runId: "run-fallback", timeoutMs: 15_000 },
-      },
-    );
-    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Fallback reply");
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -768,11 +454,6 @@ it.effect(
       yield* fs.makeDirectory(outsideDir);
       yield* fs.makeDirectory(cwd);
       yield* Effect.promise(() => NodeFSP.symlink(workspaceRoot, aliasRoot, "junction"));
-      const appRoot = path.join(nestedRoot, "app");
-      yield* fs.makeDirectory(appRoot);
-      yield* Effect.promise(() =>
-        NodeFSP.symlink(appRoot, path.join(home, "app-link"), "junction"),
-      );
       yield* Effect.promise(() =>
         NodeFSP.symlink(linkedModels, path.join(cwd, "models"), "junction"),
       );
@@ -802,17 +483,12 @@ it.effect(
         },
         { id: ProjectId.make("~/literal-id"), title: "Exact id", workspaceRoot: cwd },
       ];
-      const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-      yield* acquireOwnedServer(statePath);
       yield* persistServerRuntimeState({
-        path: statePath,
-        state: {
-          ...(yield* makePersistedServerRuntimeState({
-            config: { host: "127.0.0.1", dev: false },
-            port: 3_773,
-          })),
-          ownerId: "test-owner",
-        },
+        path: path.join(baseDir, "userdata", "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3_773,
+        }),
       });
       const withSession = provideToolSession((tool, args) => {
         switch (tool) {
@@ -839,8 +515,6 @@ it.effect(
         [path.join(aliasRoot, "absent", "plan.ts"), "absent-project"],
         [path.join(aliasRoot, "absent"), "absent-project"],
         [path.join(workspaceRoot, "absent", "plan.ts"), "physical-absent-project"],
-        // A link inside an existing project resolves where it points, as for existing files.
-        [path.join(home, "app-link", "plan.ts"), "nested-project"],
         [path.join(cwd, "outside", "absent", "new.ts"), "outside-absent-project"],
         [path.join(cwd, "models", "new.ts"), "intended-project"],
         [".", "current-project"],
@@ -868,27 +542,35 @@ it.effect(
         );
       }
 
-      yield* fs.writeFileString(path.join(workspaceRoot, "notes.md"), "");
-      for (const identifier of [
+      const outsideError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "start",
         path.join(cwd, "outside", "new.ts"),
-        path.join(workspaceRoot, "notes.md", "child.ts"),
+        "Inspect this project",
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        withSession,
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.WorkingDirectory, cwd),
+        Effect.flip,
+      );
+      assert.strictEqual(outsideError._tag, "ThreadProjectNotFoundError");
+
+      const unknownIdError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "start",
         "00000000-0000-4000-8000-000000000000",
-      ]) {
-        const notFound = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-          "start",
-          identifier,
-          "Inspect this project",
-          "--json",
-          "--base-dir",
-          baseDir,
-        ]).pipe(
-          withSession,
-          Effect.provideService(HostProcess.HomeDirectory, home),
-          Effect.provideService(HostProcess.WorkingDirectory, cwd),
-          Effect.flip,
-        );
-        assert.strictEqual(notFound._tag, "ThreadProjectNotFoundError", identifier);
-      }
+        "Inspect this project",
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        withSession,
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.WorkingDirectory, cwd),
+        Effect.flip,
+      );
+      assert.strictEqual(unknownIdError._tag, "ThreadProjectNotFoundError");
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -900,58 +582,6 @@ it.effect(
         ),
       ),
     ),
-);
-
-// The lock is free in every row; a live pid stands in for one reused by another process.
-it.effect.each([
-  // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
-  { name: "a dead pid", pid: 4_194_305 },
-  { name: "a live pid", pid: process.pid },
-  // A pre-lock record has no owner id; this process started after it was written, so it reused the pid.
-  { name: "a pre-lock record's reused pid", pid: process.pid, preLock: true },
-])("does not sign in to whatever took over a dead server's port with $name", ({ pid, ...row }) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-dead-server-" });
-    const state = yield* makePersistedServerRuntimeState({
-      config: { host: "127.0.0.1", dev: false },
-      port: 3_773,
-    });
-    yield* persistServerRuntimeState({
-      path: path.join(baseDir, "userdata", "server-runtime.json"),
-      // An owner id skips the legacy liveness probe, so only the lock decides.
-      state:
-        "preLock" in row
-          ? { ...state, pid, startedAt: "2000-01-01T00:00:00.000Z" }
-          : { ...state, pid, ownerId: "crashed-owner" },
-    });
-    let sessionOpened = false;
-    const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "list",
-      "--base-dir",
-      baseDir,
-    ]).pipe(
-      Effect.provideService(ThreadToolSessionConnector, () => {
-        sessionOpened = true;
-        return Effect.die("no session should open");
-      }),
-      Effect.flip,
-    );
-
-    assert.strictEqual(error._tag, "ThreadServerNotRunningError");
-    assert.isFalse(sessionOpened);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ONICODE_PORT: "3773" } })),
-      ),
-    ),
-  ),
 );
 
 /** Answers each tool call with the next scripted response for that tool. */
@@ -993,121 +623,50 @@ it.effect("--wait follows the sent run to its continuation's terminal status", (
 const laterRunReads = (
   laterRun: RunId,
   items: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>,
-  status = "completed",
 ) => [
   {
     recentRuns: [
-      { runId, ordinal: 1, status: "completed" },
-      { runId: laterRun, ordinal: 2, status },
+      { runId, ordinal: 1 },
+      { runId: laterRun, ordinal: 2 },
     ],
   },
   { thread: {}, items, nextPosition: null, hasMore: false },
 ];
 
-it.effect.each([
-  { thread: "idle", followWakes: true, reportedRunId: RunId.make("run-2"), given: undefined },
-  // The run gave a result before it ended, and the turn its work woke corrected it.
-  {
-    thread: "idle",
-    followWakes: true,
-    reportedRunId: RunId.make("run-2"),
-    given: { head: "draft" },
-  },
-  // Work already running is not the sent run's, but the result a turn it woke gives still is.
-  { thread: "busy", followWakes: false, reportedRunId: runId, given: undefined },
-])(
-  "--wait on the $thread thread lasts until background work the agent waits on wakes it and that run ends",
-  ({ followWakes, reportedRunId, given }) =>
-    Effect.gen(function* () {
-      const wakeRun = RunId.make("run-2");
-      const { tools, calls } = scriptedTools({
-        oni_thread_wait: [
-          {
-            threadId,
-            runId,
-            status: "completed",
-            timedOut: false,
-            ...(given === undefined ? {} : { output: given }),
-          },
-          {
-            threadId,
-            runId,
-            status: "completed",
-            timedOut: false,
-            resultRun: { runId: wakeRun, status: "completed" },
-          },
-          // The wake run gave the result the sent run was asked for.
-          { threadId, runId, status: "completed", timedOut: false, output: { head: "abc" } },
-        ],
-        // The wake run starts from a notification, which the messages view leaves out.
-        oni_thread_read: laterRunReads(wakeRun, []),
-      });
-
-      const outcome = yield* waitForRun(tools, threadId, runId, followWakes, true);
-
-      assert.deepStrictEqual(
-        calls.filter((entry) => entry.tool === "oni_thread_wait").map((entry) => entry.args),
-        [
-          { threadId, runId, timeoutMs: 15_000 },
-          { threadId, runId, timeoutMs: 15_000, untilDelegatedWorkSettled: true },
-          { threadId, runId, timeoutMs: 1 },
-        ],
-      );
-      assert.deepStrictEqual(outcome, {
-        type: "ended",
-        runId: reportedRunId,
-        status: "completed",
-        output: { head: "abc" },
-      });
-    }),
-);
-
-/** A slice of a wait on the sent run after it completed. */
-const completedSlice = (slice: { readonly timedOut: boolean; readonly output?: unknown }) => ({
-  threadId,
-  runId,
-  status: "completed",
-  ...slice,
-});
-
-it.effect.each([
-  {
-    name: "takes the result from a slice the thread's other work outlasts",
-    slices: [{ timedOut: true, output: { head: "abc" } }],
-    reads: [],
-    output: { head: "abc" },
-  },
-  {
-    name: "waits for the result while a turn after the run is running",
-    slices: [{ timedOut: true }, { timedOut: true }, { timedOut: false, output: { head: "abc" } }],
-    reads: [
-      ...laterRunReads(RunId.make("run-2"), [], "running"),
-      ...laterRunReads(RunId.make("run-2"), []),
-    ],
-    output: { head: "abc" },
-  },
-  {
-    // Work already running outlasts the slice; it and the request it waits on are not the run's.
-    name: "returns without the result once no turn after the run is running",
-    slices: [{ timedOut: true }, { timedOut: false }],
-    reads: [
-      { recentRuns: [{ runId, ordinal: 1, status: "completed" }] },
-      { thread: { pendingRequestCount: 1 } },
-    ],
-    output: undefined,
-  },
-])("--wait on a busy thread $name", ({ slices, reads, output }) =>
+it.effect("--wait lasts until background work the agent waits on wakes it and that run ends", () =>
   Effect.gen(function* () {
-    const { tools } = scriptedTools({
-      oni_thread_wait: [completedSlice({ timedOut: false }), ...slices.map(completedSlice)],
-      oni_thread_read: reads,
+    const wakeRun = RunId.make("run-2");
+    const { tools, calls } = scriptedTools({
+      oni_thread_wait: [
+        { threadId, runId, status: "completed", timedOut: false },
+        {
+          threadId,
+          runId,
+          status: "completed",
+          timedOut: false,
+          resultRun: { runId: wakeRun, status: "completed" },
+          // The wake run submits the result the first run owes, which the server stores there.
+          output: { head: "abc" },
+        },
+      ],
+      // The wake run starts from a notification, which the messages view leaves out.
+      oni_thread_read: laterRunReads(wakeRun, []),
     });
 
-    assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId, false, true), {
+    const outcome = yield* waitForRun(tools, threadId, runId, true);
+
+    assert.deepStrictEqual(
+      calls.filter((entry) => entry.tool === "oni_thread_wait").map((entry) => entry.args),
+      [
+        { threadId, runId, timeoutMs: 15_000 },
+        { threadId, runId, timeoutMs: 15_000, untilDelegatedWorkSettled: true },
+      ],
+    );
+    assert.deepStrictEqual(outcome, {
       type: "ended",
-      runId,
+      runId: wakeRun,
       status: "completed",
-      ...(output === undefined ? {} : { output }),
+      output: { head: "abc" },
     });
   }),
 );
@@ -1201,32 +760,17 @@ it.effect("start sends each --option as a typed model option", () =>
   }),
 );
 
-it.each([
-  [{ type: "assistant_message" }, "assistant"],
-  [{ type: "user_message", createdBy: "user" }, "user"],
-  [{ type: "user_message", createdBy: "agent" }, "agent"],
-  [{ type: "user_message", createdBy: "system" }, "system"],
-  [{ type: "user_message" }, "user"],
-] as const)("show labels %j as %s", (item, role) => {
-  assert.strictEqual(messageRole(item), role);
-});
-
 it.effect("configure sets the model, then prints what the thread now uses", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-configure-" });
-    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-    yield* acquireOwnedServer(statePath);
     yield* persistServerRuntimeState({
-      path: statePath,
-      state: {
-        ...(yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", dev: false },
-          port: 3_773,
-        })),
-        ownerId: "test-owner",
-      },
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
     });
     const calls: Array<unknown> = [];
     let modelSelection: unknown = { instanceId: "codex", model: "gpt-5.4" };
@@ -1455,18 +999,6 @@ it.live("resolves a path inside a git worktree of the project's repository to th
       yield* resolveFrom([sample], worktreeAlias, "pkg/not-created/yet.ts"),
       sample,
     );
-    // A link inside another project's folder resolves where it points, created or not.
-    const host = project("project-host", path.join(root, "host"));
-    yield* fileSystem.makeDirectory(host.workspaceRoot);
-    const hostLink = path.join(yield* fileSystem.realPath(host.workspaceRoot), "worktree-link");
-    yield* Effect.promise(() => NodeFSP.symlink(worktree, hostLink, "junction"));
-    for (const file of ["index.ts", "not-created.ts"]) {
-      assert.deepStrictEqual(
-        yield* resolveFrom([sample, host], root, path.join(hostLink, "pkg", file)),
-        sample,
-        file,
-      );
-    }
     assert.deepStrictEqual(yield* resolveFrom([featureProject], featureWorktree), featureProject);
     const ambiguous = yield* Effect.flip(resolveFrom([sample, featureProject], featureWorktree));
     assert.strictEqual(ambiguous._tag, "ThreadUsageError");

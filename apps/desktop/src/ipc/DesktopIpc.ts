@@ -1,4 +1,3 @@
-import { routineSpan } from "@onicode/shared/routineSpan";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -123,10 +122,7 @@ export const make = (
                     return yield* new DesktopIpcUntrustedSenderError({ channel });
                   }
                   return yield* handler(raw, event);
-                }).pipe(
-                  Effect.annotateLogs({ channel }),
-                  Effect.withSpan("desktop.ipc.invoke", { attributes: routineSpan }),
-                ),
+                }).pipe(Effect.annotateLogs({ channel }), Effect.withSpan("desktop.ipc.invoke")),
               ),
             );
           },
@@ -167,9 +163,7 @@ export const make = (
                 }).pipe(
                   Effect.annotateLogs({ channel }),
                   trace
-                    ? Effect.withSpan("desktop.ipc.invokeSync", {
-                        attributes: { ...routineSpan, channel },
-                      })
+                    ? Effect.withSpan("desktop.ipc.invokeSync", { attributes: { channel } })
                     : Effect.withTracerEnabled(false),
                 ),
               );
@@ -276,9 +270,7 @@ export const makeIpcMethod = <
       decode(raw).pipe(
         Effect.flatMap((input) => method.handler(input, event)),
         Effect.flatMap(encode),
-        Effect.withSpan("desktop.ipc.method", {
-          attributes: { ...routineSpan, channel: method.channel },
-        }),
+        Effect.withSpan("desktop.ipc.method", { attributes: { channel: method.channel } }),
       ),
   };
 };
@@ -329,7 +321,7 @@ export const makeSyncIpcMethod = <
       const encoded = Effect.flatMap(method.handler(), encode);
       return trace
         ? Effect.withSpan(encoded, "desktop.ipc.method", {
-            attributes: { ...routineSpan, channel: method.channel },
+            attributes: { channel: method.channel },
           })
         : encoded;
     },

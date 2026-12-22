@@ -183,7 +183,6 @@ class WorkerChild
   spawned = false;
   exited = false;
   killsTree = false;
-  killSignal: NodeJS.Signals | number = "SIGTERM";
   readonly #writes = new Map<number, Array<(error?: Error | null) => void>>();
   readonly #finals = new Map<number, (error?: Error | null) => void>();
   readonly #paused = new Set<number>();
@@ -271,11 +270,8 @@ class WorkerChild
   kill(signal: NodeJS.Signals | number = "SIGTERM"): boolean {
     if (this.exited) return false;
     this.killed = true;
-    this.killSignal = signal;
-    // Before the spawn ack the CLI may already run its shells; the ack ends the tree instead.
-    if (this.killsTree) {
-      if (this.pid !== undefined) this.worker.pool.killTree(this.pid, () => {});
-    } else this.worker.post({ type: "kill", id: this.id, signal });
+    if (this.killsTree && this.pid !== undefined) this.worker.pool.killTree(this.pid, () => {});
+    else this.worker.post({ type: "kill", id: this.id, signal });
     return true;
   }
 
@@ -328,9 +324,7 @@ class SpawnWorker {
     });
     this.threadId = this.worker.threadId;
     this.worker.on("message", (message: FromWorker) => this.onMessage(message));
-    this.worker.on("error", (error) =>
-      this.fail(error instanceof Error ? error : new Error(String(error))),
-    );
+    this.worker.on("error", (error) => this.fail(error));
     this.worker.on("exit", () => this.fail(new Error("The process launcher thread exited.")));
     this.worker.unref();
   }
@@ -368,8 +362,7 @@ class SpawnWorker {
       command,
       args: [...args],
       // A worker's process.env is a copy from when it started; children get the server's current one.
-      // The copy is also what lets an environment view (a Proxy) through the structured clone.
-      options: { ...rest, stdio, env: { ...(rest.env ?? process.env) } },
+      options: { ...rest, stdio, env: rest.env ?? { ...process.env } },
     });
     return child;
   }
@@ -389,12 +382,6 @@ class SpawnWorker {
       case "spawn":
         this.launching--;
         child.spawned = true;
-        // A spawn listener's kill finds the pid itself; end only a kill sent before the ack.
-        if (child.killed && child.killsTree && !child.exited) {
-          if (message.pid === undefined) {
-            this.post({ type: "kill", id: child.id, signal: child.killSignal });
-          } else this.pool.killTree(message.pid, () => {});
-        }
         child.pid = message.pid;
         child.emit("spawn");
         break;

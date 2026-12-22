@@ -1,8 +1,9 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
+import * as Option from "effect/Option";
 import { AuthProvidersManageScope } from "@onicode/contracts";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -15,6 +16,9 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@onicode/contracts";
+import { codexAuthHandoffUrl } from "@onicode/shared/codexAuthHandoff";
+import { providerAuthReturnUrl } from "@onicode/shared/providerAuthReturnUrl";
+import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -32,7 +36,11 @@ import { Input } from "../ui/input";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsRow } from "./settingsLayout";
 import { AddCodexAccountDialog } from "./AddCodexAccountDialog";
-import { readChatGptSignInRouting } from "./providerSignInRouting";
+import {
+  isLocalConnection,
+  prefersClientCallback,
+  readChatGptSignInRouting,
+} from "./providerSignInRouting";
 import {
   settleAuthorizationPage,
   settleHandoffAuthorizationPage,
@@ -154,6 +162,7 @@ function ManagedCodexSetup({
   const hasSavedAccount = auth?.methods?.some((method) => method.id.startsWith("chatgpt-profile:"));
   const url = auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl;
   const installation = installQuery.data;
+  const local = isLocalConnection(Option.getOrNull(usePreparedConnection(environmentId)));
   const options = { reportFailure: false, reportDefect: false };
   const startAuth = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, options);
@@ -168,8 +177,17 @@ function ManagedCodexSetup({
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
   const reconnectProfile = useAtomCommand(serverEnvironment.chatGptReconnectProfile, options);
   const importProfile = useAtomCommand(serverEnvironment.chatGptImportProfile, options);
-  // A handoff's callback reaches the local environment's server, not the desktop shell.
-  const clientCallback = !handoff;
+  const clientCallback = !handoff && prefersClientCallback(local);
+  const remoteWeb = clientCallback && !window.desktopBridge;
+  const returnUrl = new URL(window.location.href);
+  if (returnUrl.pathname === "/welcome") returnUrl.hash = `agents:${environmentId}`;
+  if (returnUrl.pathname === "/settings/providers")
+    returnUrl.searchParams.set("instanceId", instanceId);
+  const needsManualCallback = remoteWeb;
+  const callbackHelpId = useId();
+  const [callbackHelpOpen, setCallbackHelpOpen] = useState(false);
+  const [callbackDraft, setCallbackDraft] = useState({ flowId: "", value: "" });
+  const callbackUrl = callbackDraft.flowId === auth?.flowId ? callbackDraft.value : "";
   const [pending, setPending] = useState(false);
   const [awaitingProvider, setAwaitingProvider] = useState<"sign-in" | "handoff" | null>(null);
   const pendingRef = useRef(false);
@@ -207,7 +225,7 @@ function ManagedCodexSetup({
     setAwaitingProvider(null);
   }
   // The server does not refresh the provider snapshot when a sign-in flow
-  // succeeds, and the flow can finish elsewhere (the desktop callback or a handoff).
+  // succeeds, and the flow can finish elsewhere (callback, pasted redirect URL).
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- asks the server to refresh the provider snapshot once the sign-in flow succeeds
   useEffect(() => {
     if (awaitingProvider && auth?.phase === "succeeded") {
@@ -344,7 +362,12 @@ function ManagedCodexSetup({
     if (pendingRef.current) return;
     setTransferFailed(false);
     setRequestedMethodId(methodId);
-    const { primaryAuthEnvironmentId } = readChatGptSignInRouting(environmentId);
+    const returnUrl = new URL(window.location.href);
+    if (returnUrl.pathname === "/welcome") returnUrl.hash = `agents:${environmentId}`;
+    if (returnUrl.pathname === "/settings/providers")
+      returnUrl.searchParams.set("instanceId", instanceId);
+    const { clientCallback, remoteWeb, primaryAuthEnvironmentId } =
+      readChatGptSignInRouting(environmentId);
     if (primaryAuthEnvironmentId) {
       const attemptId = `${handoffId}:${++handoffSequence.current}`;
       await run(
@@ -356,8 +379,7 @@ function ManagedCodexSetup({
               instanceId,
               environmentId,
               attemptId,
-              // The browser's last page opens this to bring the app forward.
-              returnUrl: `${window.location.protocol}//app/`,
+              returnUrl: returnUrl.toString(),
               profile,
             },
           };
@@ -378,12 +400,18 @@ function ManagedCodexSetup({
       () =>
         startAuth({
           environmentId,
-          input: { instanceId, methodId, callbackMode: "client" },
+          input: {
+            instanceId,
+            methodId,
+            returnUrl: returnUrl.toString(),
+            callbackMode: clientCallback ? "client" : "server",
+          },
         }),
       (started) => {
         setAwaitingProvider("sign-in");
         const startedFlowId = started.flowId;
-        if (startedFlowId === null) return;
+        // A remote browser cannot receive the callback, so the user opens the page from the card.
+        if (remoteWeb || startedFlowId === null) return;
         const startedPage = settleAuthorizationPage(started, startedFlowId);
         void (
           startedPage !== undefined
@@ -395,7 +423,7 @@ function ManagedCodexSetup({
                 signal,
               })
         ).then((page) => {
-          if (page && !signal.aborted) void openPage(page, startedFlowId, true);
+          if (page && !signal.aborted) void openPage(page, startedFlowId, clientCallback);
         });
       },
     );
@@ -471,7 +499,7 @@ function ManagedCodexSetup({
                 : gt`Managed by Onicode.`
             : (installation?.message ?? gt`Onicode downloads and manages Codex for you.`);
   const accountDescription = finishingSignIn ? (
-    gt`Finishing sign-in…`
+    gt`Finishing sign-in...`
   ) : installActive ? (
     runtimeDescription
   ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
@@ -501,10 +529,23 @@ function ManagedCodexSetup({
     (reconnectEmail ?? gt`Use your ChatGPT subscription.`)
   );
 
+  const handoffUrl =
+    needsManualCallback && url && auth?.flowId && providerAuthReturnUrl(returnUrl.toString())
+      ? codexAuthHandoffUrl(
+          {
+            authorizationUrl: url,
+            returnUrl: returnUrl.toString(),
+            environmentId,
+            instanceId,
+            flowId: auth.flowId,
+          },
+          import.meta.env.DEV,
+        )
+      : null;
   const waitingControl = (
     <Button
       size="sm"
-      variant="outline"
+      variant={remoteWeb ? "default" : "outline"}
       disabled={
         handoffQuery.data?.phase === "finished"
           ? pending || !transferFailed
@@ -517,16 +558,107 @@ function ManagedCodexSetup({
       }}
     >
       {finishingSignIn
-        ? gt`Finishing sign-in…`
+        ? gt`Finishing sign-in...`
         : handoffQuery.data?.phase === "finished"
           ? transferFailed
             ? gt`Retry connection`
-            : gt`Finishing sign-in…`
+            : gt`Finishing sign-in...`
           : auth?.phase === "waiting"
-            ? gt`Open sign-in page`
-            : gt`Signing in…`}
+            ? remoteWeb
+              ? gt`Open ChatGPT sign-in`
+              : gt`Open sign-in page`
+            : gt`Signing in...`}
     </Button>
   );
+  const callbackCompletion =
+    !handoff && auth?.phase === "waiting" && url ? (
+      <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
+        <p>
+          <T>If sign-in doesn't return to Onicode, paste the URL from the final localhost page.</T>
+        </p>
+        <form
+          className="flex flex-col gap-2 sm:flex-row sm:items-center"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!auth.flowId || !callbackUrl.trim()) return;
+            const value = callbackUrl.trim();
+            const submittedFlowId = auth.flowId;
+            void run(() =>
+              completeAuth({
+                environmentId,
+                input: { instanceId, flowId: submittedFlowId, callbackUrl: value },
+              }),
+            ).then((connected) => {
+              if (connected) setCallbackDraft({ flowId: submittedFlowId, value: "" });
+            });
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <Input
+              aria-label={gt`ChatGPT sign-in redirect URL`}
+              type="password"
+              autoComplete="off"
+              placeholder={gt`Paste the URL from the sign-in tab`}
+              value={callbackUrl}
+              maxLength={16_384}
+              disabled={pending || readOnly}
+              onChange={(event) =>
+                setCallbackDraft({ flowId: auth.flowId ?? "", value: event.target.value })
+              }
+            />
+          </div>
+          <Button
+            variant="outline"
+            type="submit"
+            disabled={pending || readOnly || !callbackUrl.trim()}
+          >
+            <T>Connect</T>
+          </Button>
+        </form>
+        {!remoteWeb ? (
+          <div>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => void ensureLocalApi().shell.openExternal(url)}
+            >
+              <T>Try sign-in in your browser</T>
+              <ExternalLinkIcon className="size-3.5" />
+            </Button>
+          </div>
+        ) : null}
+        {handoffUrl ? (
+          <details>
+            <summary className="cursor-pointer">
+              <T>Other ways to connect</T>
+            </summary>
+            <Button className="mt-2" size="sm" variant="outline" render={<a href={handoffUrl} />}>
+              <T>Use Onicode desktop for automatic return</T>
+            </Button>
+          </details>
+        ) : null}
+      </div>
+    ) : null;
+  const callbackHelpContent =
+    callbackCompletion && callbackHelpOpen ? (
+      <div id={callbackHelpId} className="w-full border-t border-border/50 pt-3">
+        {callbackCompletion}
+      </div>
+    ) : null;
+  const callbackFallback = needsManualCallback ? (
+    callbackCompletion
+  ) : callbackCompletion ? (
+    <div className="space-y-3 text-xs leading-relaxed text-muted-foreground">
+      <CodexSignInDescription
+        label={gt`Having trouble signing in?`}
+        expanded={callbackHelpOpen}
+        controls={callbackHelpId}
+        onToggle={() => setCallbackHelpOpen((open) => !open)}
+      />
+      {callbackHelpContent}
+    </div>
+  ) : null;
+
   const accountPicker = (
     <ChatGptAccountPicker
       open={accountPickerOpen}
@@ -553,7 +685,7 @@ function ManagedCodexSetup({
     auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.") ? auth.message : null;
 
   return (
-    <section aria-label={gt`Codex setup`} className="divide-y divide-border">
+    <section aria-label={gt`Codex setup`} className="divide-y divide-border/50">
       {accountPicker}
       <SettingsRow
         title={gt`ChatGPT account`}
@@ -643,7 +775,7 @@ function ManagedCodexSetup({
                   }}
                 >
                   {pending
-                    ? gt`Setting up…`
+                    ? gt`Setting up...`
                     : hasSavedAccount
                       ? gt`Reconnect account`
                       : gt`Continue with ChatGPT`}
@@ -683,6 +815,7 @@ function ManagedCodexSetup({
           {logoutWarning}
         </p>
       ) : null}
+      {callbackFallback ? <div className="px-3 py-3 sm:px-4">{callbackFallback}</div> : null}
       {error || authQuery.error || installQuery.error || installation?.phase === "failed" ? (
         <p role="alert" className="px-3 py-2 text-xs text-destructive sm:px-4">
           {error ??
@@ -721,7 +854,6 @@ export function CodexManagedRuntimeFields({
         control={
           <div className="w-full sm:w-80">
             <Input
-              size="sm"
               aria-label={gt`Codex binary path`}
               value={executablePath}
               title={executablePath}
@@ -737,7 +869,6 @@ export function CodexManagedRuntimeFields({
         control={
           <div className="w-full sm:w-80">
             <Input
-              size="sm"
               aria-label={gt`Codex home path`}
               value={provider?.runtimePaths?.homePath ?? ""}
               title={provider?.runtimePaths?.homePath}
@@ -757,7 +888,6 @@ export function CodexManagedRuntimeFields({
         control={
           <div className="w-full sm:w-80">
             <Input
-              size="sm"
               aria-label={gt`Codex shadow home path`}
               value={provider?.runtimePaths?.shadowHomePath ?? ""}
               title={provider?.runtimePaths?.shadowHomePath ?? undefined}
@@ -772,5 +902,34 @@ export function CodexManagedRuntimeFields({
         }
       />
     </>
+  );
+}
+
+function CodexSignInDescription({
+  label: labelOverride,
+  expanded = false,
+  controls,
+  onToggle,
+}: {
+  readonly label?: string;
+  readonly expanded?: boolean;
+  readonly controls?: string;
+  readonly onToggle?: () => void;
+}) {
+  const gt = useGT();
+  const label = labelOverride ?? gt`Complete sign-in in your browser.`;
+  if (!onToggle) return <div className="leading-relaxed">{label}</div>;
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1.5 rounded-sm text-left leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      aria-label={gt`Having trouble signing in?`}
+      aria-expanded={expanded}
+      aria-controls={controls}
+      onClick={onToggle}
+    >
+      {label}
+      <ChevronRightIcon aria-hidden className={`size-3 shrink-0 ${expanded ? "rotate-90" : ""}`} />
+    </button>
   );
 }

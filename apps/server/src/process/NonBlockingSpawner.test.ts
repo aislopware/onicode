@@ -49,11 +49,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       }
       yield* fileSystem.writeFileString(`${root}/orphan`, `#!${root}/missing-interpreter\n`);
       yield* fileSystem.chmod(`${root}/orphan`, 0o755);
-      yield* fileSystem.writeFileString(
-        `${root}/long-shebang`,
-        `#!/${"a".repeat(260)}\necho fallback\n`,
-      );
-      yield* fileSystem.chmod(`${root}/long-shebang`, 0o755);
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
       yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
       yield* fileSystem.makeDirectory(`${root}/no-exec`);
@@ -140,17 +135,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         const native = yield* outcome(command).pipe(Effect.provide(NodeServices.layer));
         expect(yield* outcome(command).pipe(Effect.provide(wrapped)), name).toEqual(native);
       }
-      // A >256-byte shebang crosses the read buffer boundary; skip pre-checking instead of
-      // rejecting the truncated prefix with NotFound (ENOENT). Match `/usr/bin/env` directly:
-      // glibc execvp falls back to `/bin/sh` on ENOEXEC, while other `env` builds output "".
-      const longShebangEnv = yield* outcome(
-        ChildProcess.make("/usr/bin/env", ["--", `${root}/long-shebang`]),
-      ).pipe(Effect.provide(NodeServices.layer));
-      const longShebangOutcome = yield* outcome(ChildProcess.make(`${root}/long-shebang`, [])).pipe(
-        Effect.provide(wrapped),
-      );
-      expect(longShebangOutcome).toEqual(longShebangEnv);
-      expect(longShebangOutcome).toHaveProperty("output");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

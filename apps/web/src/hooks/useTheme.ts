@@ -7,6 +7,7 @@ import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
   invalidateCustomThemes,
+  canonicalThemePreference,
   isKnownThemePreference,
   getThemePreferenceMode,
   getThemePreviewAppearance,
@@ -89,6 +90,9 @@ function readStoredThemeHalvesRaw(): { light?: string; dark?: string } {
 function themeHalvesSignature(halves: ThemeHalves | null): string {
   return `${halves?.light ?? ""}|${halves?.dark ?? ""}`;
 }
+
+const THEME_COLOR_META_NAME = "theme-color";
+const DYNAMIC_THEME_COLOR_SELECTOR = `meta[name="${THEME_COLOR_META_NAME}"][data-dynamic-theme-color="true"]`;
 
 export class ThemeStorageError extends Schema.TaggedError<ThemeStorageError>()(
   "ThemeStorageError",
@@ -199,23 +203,9 @@ export function readThemePreference(): Theme {
     });
   }
   if (raw !== null && isKnownThemePreference(raw)) {
-    return raw;
+    return canonicalThemePreference(raw);
   }
   return DEFAULT_THEME_SNAPSHOT.theme;
-}
-
-/**
- * Reads the stored theme identifier directly without pruning custom environment theme IDs that
- * may not yet be registered on disk during startup or profile replication.
- */
-export function readThemePreferenceRaw(): string {
-  if (typeof window === "undefined") return DEFAULT_THEME_SNAPSHOT.theme;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw !== null && raw.length > 0 ? raw : DEFAULT_THEME_SNAPSHOT.theme;
-  } catch {
-    return DEFAULT_THEME_SNAPSHOT.theme;
-  }
 }
 
 function writeThemePreference(theme: Theme): void {
@@ -257,6 +247,19 @@ function getStored(onReadFailure?: () => void): Theme {
   }
 }
 
+function ensureThemeColorMetaTag(): HTMLMetaElement {
+  let element = document.querySelector<HTMLMetaElement>(DYNAMIC_THEME_COLOR_SELECTOR);
+  if (element) {
+    return element;
+  }
+
+  element = document.createElement("meta");
+  element.name = THEME_COLOR_META_NAME;
+  element.setAttribute("data-dynamic-theme-color", "true");
+  document.head.append(element);
+  return element;
+}
+
 function normalizeThemeColor(value: string | null | undefined): string | null {
   const normalizedValue = value?.trim().toLowerCase();
   if (
@@ -271,7 +274,7 @@ function normalizeThemeColor(value: string | null | undefined): string | null {
   return value?.trim() ?? null;
 }
 
-function resolveDocumentSurface(): HTMLElement {
+function resolveBrowserChromeSurface(): HTMLElement {
   return (
     document.querySelector<HTMLElement>("main[data-slot='sidebar-inset']") ??
     document.querySelector<HTMLElement>("[data-slot='sidebar-inner']") ??
@@ -279,14 +282,14 @@ function resolveDocumentSurface(): HTMLElement {
   );
 }
 
-export function syncDocumentBackground() {
+export function syncBrowserChromeTheme() {
   if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return;
   const rootStyles = getComputedStyle(document.documentElement);
   const themeChromeColor = document.documentElement.dataset.themeId
     ? normalizeThemeColor(rootStyles.getPropertyValue("--app-chrome-background"))
     : null;
   const surfaceColor = normalizeThemeColor(
-    getComputedStyle(resolveDocumentSurface()).backgroundColor,
+    getComputedStyle(resolveBrowserChromeSurface()).backgroundColor,
   );
   const fallbackColor = normalizeThemeColor(getComputedStyle(document.body).backgroundColor);
   const backgroundColor = themeChromeColor ?? surfaceColor ?? fallbackColor;
@@ -294,6 +297,16 @@ export function syncDocumentBackground() {
 
   document.documentElement.style.backgroundColor = backgroundColor;
   document.body.style.backgroundColor = backgroundColor;
+  const themeColorMetas = document.querySelectorAll<HTMLMetaElement>(
+    `meta[name="${THEME_COLOR_META_NAME}"]`,
+  );
+  if (themeColorMetas.length === 0) {
+    ensureThemeColorMetaTag().setAttribute("content", backgroundColor);
+    return;
+  }
+  for (const element of themeColorMetas) {
+    element.setAttribute("content", backgroundColor);
+  }
 }
 
 function applyTheme(
@@ -316,7 +329,7 @@ function applyTheme(
   applyThemePalette(resolveThemeHalf(theme, themeHalves, resolvedTheme), resolvedTheme);
   document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
   lastAppliedTheme = snapshot;
-  syncDocumentBackground();
+  syncBrowserChromeTheme();
   syncDesktopTheme(snapshot);
   if (suppressTransitions) {
     // Force a reflow so the no-transitions class takes effect before removal
@@ -544,7 +557,7 @@ export function setTheme(next: Theme): boolean {
     });
     return false;
   }
-  applyTheme(readSnapshot({ theme: next }), {
+  applyTheme(readSnapshot({ theme: canonicalThemePreference(next) }), {
     suppressTransitions: true,
   });
   emitChange();
@@ -609,36 +622,6 @@ function clearThemeHalves(): boolean {
   if (typeof window === "undefined") return false;
   try {
     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
-  } catch (cause) {
-    const error = new ThemeStorageError({
-      operation: "write",
-      storageKey: THEME_HALVES_STORAGE_KEY,
-      cause,
-    });
-    console.error(error.message, {
-      operation: error.operation,
-      storageKey: error.storageKey,
-      ...safeErrorLogAttributes(error),
-    });
-    return false;
-  }
-  applyTheme(readSnapshot(), { suppressTransitions: true });
-  emitChange();
-  return true;
-}
-
-export function subscribeThemeChanges(listener: () => void): () => void {
-  return subscribe(listener);
-}
-
-export function setThemeHalvesRaw(halves: { light?: string; dark?: string } | null): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    if (halves === null || (halves.light === undefined && halves.dark === undefined)) {
-      window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, JSON.stringify(halves));
-    }
   } catch (cause) {
     const error = new ThemeStorageError({
       operation: "write",

@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- workflow fixtures use files and the fake Claude CLI uses Node streams
 import * as NodeEvents from "node:events";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 
@@ -51,11 +52,16 @@ import type * as ProviderContinuationRequests from "@onicode/provider-core/serve
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import type * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
+import {
+  ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import * as AdapterHarness from "@onicode/provider-testing/adapterHarness";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { formatClaudeResumeCompactionQuestion } from "@onicode/shared/claudeCompaction";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
-import { toolOutputImages } from "@onicode/shared/toolOutput";
+import { mcpAppFromToolItem, toolOutputImages } from "@onicode/shared/toolOutput";
+import { Tool } from "effect/ai";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -75,7 +81,16 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
-import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
+import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
+import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
+import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
+import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
+import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
+import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
+import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
+import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
+import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -224,7 +239,6 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     random,
     idAllocator,
     queryRunner: fake.runner,
-    codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
     resolveSettings: options.resolveSettings ?? NOOP_RESOLVE_SETTINGS,
     ...(options.modelCatalog === undefined ? {} : { modelCatalog: options.modelCatalog }),
     ...(options.routeModelCatalog === undefined
@@ -596,29 +610,10 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       "/shared",
     ]);
     assert.isUndefined(options.extraArgs?.["add-dir"]);
-    const systemPrompt = options.systemPrompt as {
-      readonly append?: string;
-      readonly snapshot?: boolean;
-      readonly excludeDynamicSections?: boolean;
-    };
-    assert.notInclude(systemPrompt.append ?? "", "<workspace_folders>");
-    assert.isTrue(systemPrompt.snapshot);
-    assert.isTrue(systemPrompt.excludeDynamicSections);
-    const dynamicContext = ClaudeAdapter.claudeDynamicAppContext({
-      runtimePolicy: {
-        cwd: "/workspace",
-        workspace: {
-          folders: [
-            { name: "web", path: "/workspace", isGitRepository: true },
-            { name: "api", path: "/repos/api", isGitRepository: true },
-          ],
-          extraRoots: ["/repos/api"],
-        },
-      },
-      capabilities: new Set(["code-mode", "device", "browser-use", "preview-driver"]),
-    });
-    const workspaceEntry = dynamicContext.find((entry) => entry.key === "workspace_folders");
-    assert.include(workspaceEntry?.text ?? "", "- api (Git repository): /repos/api");
+    assert.include(
+      (options.systemPrompt as { readonly append?: string }).append,
+      "- api (Git repository): /repos/api\n</workspace_folders>",
+    );
     assert.deepEqual(options.plugins, [
       { type: "local", path: "./a" },
       { type: "local", path: "./b.zip" },
@@ -730,6 +725,54 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.deepEqual(queryPolicy, expected as ClaudeAdapter.ClaudeRuntimeQueryPolicy);
   });
 
+  const ONICODE_MCP_SERVERS = {
+    "onicode": {
+      type: "http",
+      url: "http://127.0.0.1:43123/mcp",
+      headers: { Authorization: "Bearer secret-claude-token" },
+      timeout: ClaudeAdapter.CLAUDE_ONI_MCP_TOOL_TIMEOUT_MS,
+    },
+  } as const;
+
+  it("pre-approves only read-only onicode tools in a read-only sandbox and matches toolkit annotations", () => {
+    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-read-only"));
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: true,
+      allowedTools: [...ClaudeAdapter.CLAUDE_READ_ONLY_ALLOWED_TOOLS],
+    });
+    assert.deepEqual(overrides, {
+      allowedTools: [
+        ...ClaudeAdapter.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
+        ...ClaudeAdapter.CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS,
+      ],
+      mcpServers: ONICODE_MCP_SERVERS,
+    });
+    assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapter.CLAUDE_ONI_MCP_TOOL_WILDCARD));
+
+    const readOnlyToolNames = [
+      ...Object.values(OrchestratorToolkit.tools),
+      ...Object.values(ThreadToolkit.tools),
+      ...Object.values(WorktreeToolkit.tools),
+      ...Object.values(ProjectToolkit.tools),
+      ...Object.values(EnvironmentToolkit.tools),
+      ...Object.values(ThemeToolkit.tools),
+      ...Object.values(HomeWidgetToolkit.tools),
+      ...Object.values(PreviewControlsToolkit.tools),
+      ...Object.values(HtmlToolkit.tools),
+      ...Object.values(MessageToolkit.tools),
+    ]
+      .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
+      .map((tool) => `mcp__onicode__${tool.name}`)
+      .sort();
+    // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
+    assert.include(readOnlyToolNames, "mcp__onicode__oni_background_wait");
+    assert.deepEqual(
+      [...ClaudeAdapter.CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS].sort(),
+      readOnlyToolNames,
+    );
+  });
+
   it("invalidates live-query reuse when MCP credentials rotate or tracked folders change", () => {
     const threadId = ThreadId.make("thread-claude-mcp-credential-rotation");
     const mcpSession = makeMcpSession(threadId);
@@ -772,6 +815,78 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
   });
 
+  it("adds user servers and skill switches next to onicode, and reopens when they change", () => {
+    const threadId = ThreadId.make("thread-claude-user-tools");
+    const mcpSession = makeMcpSession(threadId, {
+      tools: {
+        servers: [
+          {
+            name: "supabase",
+            transport: {
+              type: "stdio",
+              command: "npx",
+              args: ["-y", "@supabase/mcp-server-supabase"],
+              env: [{ name: "SUPABASE_ACCESS_TOKEN", value: "token", sensitive: true }],
+            },
+          },
+          {
+            name: "gmail",
+            transport: {
+              type: "http",
+              url: "https://gmailmcp.googleapis.com/mcp/v1",
+              headers: [],
+              oauth: {
+                clientId: "client-id",
+                clientSecret: { value: "client-secret", sensitive: true },
+              },
+            },
+          },
+        ],
+        disabledSkills: ["grill-me"],
+        disabledAgentMcpServers: ["figma"],
+        fingerprint: "a",
+      },
+    });
+    const queryPolicy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+      CLAUDE_TEST_RUNTIME_POLICY,
+    );
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+    });
+    assert.deepEqual<unknown>(overrides, {
+      allowedTools: [ClaudeAdapter.CLAUDE_ONI_MCP_TOOL_WILDCARD],
+      mcpServers: {
+        supabase: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "@supabase/mcp-server-supabase"],
+          env: { SUPABASE_ACCESS_TOKEN: "token" },
+        },
+        gmail: {
+          type: "http",
+          url: "https://gmailmcp.googleapis.com/mcp/v1",
+          headers: {},
+          oauth: { clientId: "client-id", clientSecret: "client-secret" },
+        },
+        ...ONICODE_MCP_SERVERS,
+      },
+      sdkSettings: {
+        skillOverrides: { "grill-me": "off" },
+        deniedMcpServers: [{ serverName: "figma" }],
+      },
+    });
+    const initialKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, overrides);
+    const clearedKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
+      queryPolicy,
+      ClaudeAdapter.claudeMcpQueryOverrides({
+        mcpSession: { ...mcpSession, tools: { servers: [], disabledSkills: [], fingerprint: "" } },
+        readOnlySandbox: false,
+      }),
+    );
+    assert.notEqual(clearedKey, initialKey);
+  });
+
   it("redacts MCP credentials and --settings values in logged query options", () => {
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp")),
@@ -795,19 +910,102 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     };
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
-    assert.include(systemPrompt.append ?? "", "## Onicode");
+    assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
+    assert.include(systemPrompt.append ?? "", "call `oni_background_wait`");
     assert.notInclude(systemPrompt.append ?? "", "## Onicode devices");
 
     const logged = ClaudeAdapter.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
-    assert.deepEqual(logged.settingKeys, [
-      "env",
-      "autoMemoryEnabled",
-      "autoDreamEnabled",
-      "showThinkingSummaries",
-    ]);
+    assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
     assert.notInclude(encodeJsonString(logged), "secret-claude-token");
     assert.notInclude(encodeJsonString(logged), "secret-settings-key");
+  });
+
+  it("gives native subagents browser and device blocks only with the corresponding access", async () => {
+    const NOT_INSTALLED_BROWSER_RULE =
+      "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.";
+    const subagentContext = (input: {
+      readonly mcp: boolean;
+      readonly deviceToolsAvailable: boolean;
+      readonly browserToolsAvailable?: boolean;
+      readonly agentFeedback?: "off" | "on-request" | "auto";
+    }) => {
+      const opts = ClaudeAdapter.makeClaudeQueryOptions({
+        modelSelection: {
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+          model: "claude-opus-5-5",
+        },
+        nativeThreadId: "native-thread-claude-devices",
+        resume: false,
+        cwd: "/workspace",
+        ...(input.mcp
+          ? { mcpServers: { "onicode": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+          : {}),
+        deviceToolsAvailable: input.deviceToolsAvailable,
+        browserToolsAvailable: input.browserToolsAvailable ?? false,
+        agentFeedback: input.agentFeedback ?? "off",
+        environment: {},
+      });
+      return Promise.all(
+        (opts.hooks?.SubagentStart ?? []).flatMap((matcher) =>
+          matcher.hooks.map((hook) =>
+            hook(
+              {
+                hook_event_name: "SubagentStart",
+                agent_id: "agent-1",
+                agent_type: "general-purpose",
+                session_id: "native-thread-claude-devices",
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+              },
+              undefined,
+              { signal: new AbortController().signal },
+            ),
+          ),
+        ),
+      );
+    };
+    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: true }), [
+      {
+        hookSpecificOutput: {
+          hookEventName: "SubagentStart",
+          additionalContext: ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+        },
+      },
+    ]);
+    for (const deviceToolsAvailable of [false, true]) {
+      assert.deepEqual(
+        await subagentContext({ mcp: true, deviceToolsAvailable, browserToolsAvailable: true }),
+        [
+          {
+            hookSpecificOutput: {
+              hookEventName: "SubagentStart",
+              additionalContext: [
+                `${ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
+                ...(deviceToolsAvailable
+                  ? [ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
+                  : []),
+              ].join("\n\n"),
+            },
+          },
+        ],
+      );
+    }
+    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: false }), []);
+    assert.deepEqual(
+      await subagentContext({
+        mcp: false,
+        deviceToolsAvailable: true,
+        browserToolsAvailable: true,
+      }),
+      [],
+    );
+    assert.notInclude(
+      encodeJsonString(
+        await subagentContext({ mcp: true, deviceToolsAvailable: true, agentFeedback: "auto" }),
+      ),
+      "oni_feedback",
+    );
   });
 
   it.effect(
@@ -874,7 +1072,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           skillOverrides: { lint: "off", "grill-me": "off" },
           showThinkingSummaries: true,
         });
-        assert.isUndefined(merged.mcpServers?.docs);
+        assert.deepInclude(merged.mcpServers ?? {}, {
+          docs: { type: "stdio", command: "npx", args: ["docs-mcp"], env: {} },
+        });
         assert.isUndefined(merged.extraArgs?.["settings"]);
 
         // regression: #26631 `~/` launch argument paths resolve under HomeDirectory, not cwd
@@ -1034,7 +1234,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { onicode: oniMcpServer },
+            mcpServers: { "onicode": oniMcpServer },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: spawn,
@@ -1043,7 +1243,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       yield* session.close;
       assert.deepInclude(controlRequests, {
         subtype: "mcp_set_servers",
-        servers: { onicode: oniMcpServer },
+        servers: { "onicode": oniMcpServer },
       });
       assert.deepInclude(
         controlRequests.find((r) => Reflect.get(r, "subtype") === "initialize"),
@@ -1156,9 +1356,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "oni-claude-empty-",
-        });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-empty-" });
         const projectDir = path.join(configDir, "projects", "-workspace");
         yield* fileSystem.makeDirectory(projectDir, { recursive: true });
         yield* fileSystem.writeFileString(
@@ -1963,9 +2161,6 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         );
         assert.deepStrictEqual((yield* opened()).env, {
           PATH: "/usr/bin",
-          CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-          CLAUDE_CODE_DISABLE_CRON: "1",
-          ENABLE_CLAUDEAI_MCP_SERVERS: "false",
           CLAUDE_CODE_ENABLE_CFC: "1",
         });
         assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin" });
@@ -2235,9 +2430,6 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
 });
 
 describe("ClaudeAdapter attachments, native fork & background compaction", () => {
-  const VALID_PNG_BASE64 =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-  const VALID_PNG_BYTES = Buffer.from(VALID_PNG_BASE64, "base64");
   const MINIMAL_PDF = Buffer.from(
     "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF",
   );
@@ -2327,7 +2519,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         });
         const imagePath = path.join(h.attachmentsDir, attachmentRelativePath(image)!);
         const documentPath = path.join(h.attachmentsDir, attachmentRelativePath(document)!);
-        yield* fileSystem.writeFile(imagePath, VALID_PNG_BYTES);
+        yield* fileSystem.writeFile(imagePath, Uint8Array.from([1, 2, 3, 4]));
         yield* fileSystem.writeFile(documentPath, makePdfWithPages(60));
         // Failed open must not spend the PDF page budget.
         assert.isTrue(
@@ -2344,7 +2536,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         });
         const expectedImage = {
           type: "image",
-          source: { type: "base64", media_type: "image/png", data: VALID_PNG_BASE64 },
+          source: { type: "base64", media_type: "image/png", data: "AQIDBA==" },
         } as const;
         const expectedDoc = {
           type: "document",
@@ -2595,10 +2787,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         );
         yield* fileSystem.writeFile(
           path.join(resumed.attachmentsDir, attachmentRelativePath(image)!),
-          Buffer.concat([
-            VALID_PNG_BYTES,
-            Buffer.alloc(Math.max(0, image.sizeBytes - VALID_PNG_BYTES.length), 1),
-          ]),
+          Buffer.alloc(image.sizeBytes, 1),
         );
         yield* resumed.startTurn("Read the PDF and both images.", {
           providerThread,
@@ -2656,8 +2845,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           .map((entry) => encodeJsonString(entry))
           .join("\n"),
       );
-      const realRunner = Context.get(
-        yield* Layer.build(
+      const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
+        Effect.provide(
           ClaudeAdapter.layerQueryRunner.pipe(
             Layer.provide(PortScanner.layerTest),
             Layer.provide(
@@ -2668,7 +2857,6 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             ),
           ),
         ),
-        ClaudeAdapter.ClaudeAgentSdkQueryRunner,
       );
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
@@ -2984,8 +3172,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         ];
         yield* fileSystem.writeFileString(sourcePath, `${beforeCut[0]}\n`);
 
-        const realRunner = Context.get(
-          yield* Layer.build(
+        const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
+          Effect.provide(
             ClaudeAdapter.layerQueryRunner.pipe(
               Layer.provide(PortScanner.layerTest),
               Layer.provide(
@@ -2996,7 +3184,6 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
               ),
             ),
           ),
-          ClaudeAdapter.ClaudeAgentSdkQueryRunner,
         );
         yield* fileSystem.writeFileString(
           NodePath.join(configDir, "settings.json"),
@@ -3019,7 +3206,6 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                 const copyPath = NodePath.join(projectDir, `${copyId}.jsonl`);
                 const copied = (yield* fileSystem.readFileString(copyPath)).trim().split("\n");
                 const rows = copied.map((line) => JSON.parse(line));
-                const firstUser = rows.find((entry) => entry.type === "user");
                 const head = rows.findLast((row) => row.forkedFrom)?.uuid;
                 const result = rows.find((row) => row.forkedFrom?.messageUuid === uuid(3));
                 assert.deepEqual(result.toolUseResult, { stdout: "step one done" });
@@ -3046,7 +3232,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                       parentUuid: null,
                       logicalParentUuid: uuid(99),
                       compactMetadata: {
-                        preservedMessages: { uuids: [firstUser?.uuid] },
+                        preservedMessages: { uuids: [JSON.parse(copied[0]!).uuid] },
                       },
                       sessionId: copyId,
                     },
@@ -3351,8 +3537,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       ];
       yield* fileSystem.writeFileString(sourcePath, `${transcript[0]}\n`);
 
-      const realRunner = Context.get(
-        yield* Layer.build(
+      const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
+        Effect.provide(
           ClaudeAdapter.layerQueryRunner.pipe(
             Layer.provide(PortScanner.layerTest),
             Layer.provide(
@@ -3363,7 +3549,6 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             ),
           ),
         ),
-        ClaudeAdapter.ClaudeAgentSdkQueryRunner,
       );
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
@@ -3464,8 +3649,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         entry(2, "assistant", [{ type: "text", text: "It is a small CLI." }]),
       ];
       yield* fileSystem.writeFileString(sourcePath, `${transcript[0]}\n`);
-      const realRunner = Context.get(
-        yield* Layer.build(
+      const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
+        Effect.provide(
           ClaudeAdapter.layerQueryRunner.pipe(
             Layer.provide(PortScanner.layerTest),
             Layer.provide(
@@ -3476,7 +3661,6 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             ),
           ),
         ),
-        ClaudeAdapter.ClaudeAgentSdkQueryRunner,
       );
       let copyPath: string | undefined;
       const notification =
@@ -3771,9 +3955,13 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const undelivered = notices.find((m) =>
         /not (have )?(been )?delivered|never (reached|delivered)/i.test(m ?? ""),
       );
-      // Nobody is asked to resend: what Claude never read stays pending, and the orchestrator
-      // returns it to the queue.
-      assert.isUndefined(undelivered);
+      if (readBy !== "none") {
+        assert.isUndefined(undelivered);
+        return;
+      }
+      assert.isDefined(undelivered);
+      assert.match(undelivered ?? "", /resend|send it again|re-send/i);
+      assert.include(undelivered, "PELICAN");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -4051,6 +4239,42 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("restarts after a Claude Code binary update only when the model changes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
+      const link = NodePath.join(root, "claude");
+      const install = (version: string) => {
+        const file = NodePath.join(root, version);
+        NodeFS.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
+        NodeFS.rmSync(link, { force: true });
+        NodeFS.symlinkSync(file, link);
+      };
+      install("1.0.0");
+
+      const opus: ModelSelection = {
+        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      };
+      const sonnet: ModelSelection = { ...opus, model: "claude-sonnet-4-6" };
+      const h = yield* makeClaudeHarness({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: link },
+        modelSelection: opus,
+      });
+      yield* h.startTurn("One", { modelSelection: opus });
+      yield* h.finishTurn();
+      install("1.0.1");
+      yield* h.startTurn("Two", { modelSelection: opus });
+      yield* h.finishTurn();
+      assert.equal(h.claude.processCount(), 1);
+
+      yield* h.startTurn("Three", { modelSelection: sonnet });
+      assert.equal(h.claude.processCount(), 2);
+      assert.equal(h.claude.latestOptions()?.model, "claude-sonnet-4-6");
+      assert.deepEqual(h.claude.selectionWrites(), []);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["claude-haiku-4-5-20251001", "claude-sonnet-4-6"] as const)(
     "renegotiates auto only when switching API models after fallback to default: %s",
     (nextModel) =>
@@ -4125,112 +4349,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         { effortLevel: "high", fastMode: false, ultracode: null },
       ]);
     }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect(
-    "matches alias-selected, chained, and Bedrock/Vertex-decorated models on session refusal fallback",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
-        const aliasSelection: ModelSelection = {
-          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
-          model: "opus",
-        };
-        const makeFallback = (original_model: string, fallback_model: string, uuidSuffix: string) =>
-          ({
-            type: "system",
-            subtype: "model_refusal_fallback",
-            trigger: "refusal",
-            direction: "retry",
-            scope: "session",
-            original_model,
-            fallback_model,
-            request_id: null,
-            content: `Switched to ${fallback_model}`,
-            uuid: `00000000-0000-4000-8000-000000000${uuidSuffix}`,
-            session_id: NATIVE_SESSION,
-          }) satisfies SDKMessage;
-
-        // Alias-selected thread ("opus") follows a Bedrock-decorated fallback, then a chained Vertex fallback.
-        yield* h.startTurn("Alias turn.", { modelSelection: aliasSelection });
-        yield* h.claude.emitAndWait(
-          makeFallback(
-            "us.anthropic.claude-opus-5-5-20260501-v1:0",
-            "us.anthropic.claude-opus-4-8-20260101-v1:0",
-            "010",
-          ),
-        );
-        yield* h.claude.emitAndWait(
-          makeFallback("claude-opus-4-8@20260101", "claude-sonnet-4-6@20260101", "011"),
-        );
-        yield* h.finishTurn();
-        assert.deepEqual(
-          h.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
-          [
-            { from: "opus", to: "claude-opus-4-8" },
-            { from: "claude-opus-4-8", to: "claude-sonnet-4-6" },
-          ],
-        );
-
-        // Bedrock-routed model where apiModelId is family alias "opus" for claude-opus-4-8 must match
-        // claude-opus-4-8 (contextLimitsKey), not the catalog alias target claude-opus-5-5.
-        const routedHarness = yield* makeClaudeHarness({
-          routeModelCatalog: (catalog) =>
-            Effect.succeed(
-              withClaudeCodeModelRoutes(catalog, [
-                { value: "opus", resolvedModel: "us.anthropic.claude-opus-4-8-v1:0" },
-                { value: "sonnet", resolvedModel: "us.anthropic.claude-sonnet-4-6-v1:0" },
-              ]),
-            ),
-        });
-        yield* routedHarness.startTurn("Bedrock routed turn.", {
-          modelSelection: {
-            instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
-            model: "claude-opus-4-8",
-          },
-        });
-        assert.equal(routedHarness.claude.latestOptions()?.model, "opus");
-        yield* routedHarness.claude.emitAndWait(
-          makeFallback("claude-opus-5-5", "claude-sonnet-4-6", "012"),
-        );
-        assert.lengthOf(routedHarness.harness.eventsOf("thread_model_selection.updated"), 0);
-        yield* routedHarness.claude.emitAndWait(
-          makeFallback(
-            "us.anthropic.claude-opus-4-8-20260101-v1:0",
-            "us.anthropic.claude-sonnet-4-6-20260101-v1:0",
-            "013",
-          ),
-        );
-        yield* routedHarness.finishTurn();
-        assert.deepEqual(
-          routedHarness.harness
-            .eventsOf("thread_model_selection.updated")
-            .map((e) => e.modelChange),
-          [{ from: "claude-opus-4-8", to: "claude-sonnet-4-6" }],
-        );
-
-        // Turn 1 runs on alias "opus" and goes idle; Turn 2 reuses the live process with the
-        // canonical slug "claude-opus-5-5" (same queryIdentity). A refusal fallback on Turn 2
-        // must emit `from: "claude-opus-5-5"` rather than the stale alias `"opus"`.
-        const respelled = yield* makeClaudeHarness();
-        yield* respelled.startTurn("Alias turn.", { modelSelection: aliasSelection });
-        yield* respelled.finishTurn();
-        yield* respelled.startTurn("Canonical turn.", {
-          modelSelection: {
-            instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
-            model: "claude-opus-5-5",
-          },
-        });
-        assert.equal(respelled.claude.processCount(), 1);
-        yield* respelled.claude.emitAndWait(
-          makeFallback("claude-opus-5-5", "claude-opus-4-8", "014"),
-        );
-        yield* respelled.finishTurn();
-        assert.deepEqual(
-          respelled.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
-          [{ from: "claude-opus-5-5", to: "claude-opus-4-8" }],
-        );
-      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
@@ -4310,6 +4428,101 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
 });
 
 describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
+  const MCP_APP_CAPABILITIES = [
+    "mcp_tool_ui_meta_v1",
+    "mcp_read_resource_v1",
+    "mcp_call_result_not_for_model_v1",
+  ];
+  const PROBE_SERVER_STATUS = {
+    name: "probe.server",
+    status: "connected",
+    tools: [
+      { name: "show_weather", _meta: { ui: { resourceUri: "ui://probe/weather.html" } } },
+      {
+        name: "refresh_weather",
+        annotations: { readOnly: true, destructive: false },
+        _meta: { ui: { visibility: ["app"] } },
+      },
+    ],
+  } satisfies ClaudeSdk.McpServerStatus;
+
+  const runMcpAppTurn = Effect.fnUntraced(function* (
+    overrides?: FakeClaudeQueryOptions["mcp"],
+    toolName = "mcp__probe_server__show_weather",
+    toolUseResult: unknown = { content: '{"tempC":21}', structuredContent: { tempC: 21 } },
+  ) {
+    const mcpRequests: Array<unknown> = [];
+    const h = yield* makeClaudeHarness({
+      query: {
+        mcp: {
+          mcpServerStatus: Effect.sync(() => {
+            mcpRequests.push("mcpServerStatus");
+            return [PROBE_SERVER_STATUS];
+          }),
+          readMcpResource: ({ server, uri }) =>
+            Effect.sync(() => {
+              mcpRequests.push({ server, uri });
+              return {
+                contents: [
+                  {
+                    uri,
+                    mimeType: "text/html;profile=mcp-app",
+                    text: `<html><body>${server} app</body></html>`,
+                  },
+                ],
+              };
+            }),
+          callMcpTool: (call) =>
+            Effect.sync(() => {
+              mcpRequests.push(call);
+              return { content: [{ type: "text", text: "refreshed" }] };
+            }),
+          ...overrides,
+        },
+      },
+    });
+    yield* h.startTurn("Show the weather");
+    yield* h.claude.emitAndWait(F.init({ capabilities: MCP_APP_CAPABILITIES }));
+    yield* h.claude.emitAndWait(
+      F.assistantToolUse({ id: "weather-app-call", name: toolName, input: { city: "Oslo" } }),
+    );
+    yield* h.claude.emitAndWait(
+      F.toolResult({ toolUseId: "weather-app-call", content: '{"tempC":21}' }, { toolUseResult }),
+    );
+    yield* h.finishTurn("Shown");
+    const item = h.harness
+      .eventsOf("turn_item.updated")
+      .flatMap((e) => (e.turnItem.type === "dynamic_tool" ? [e.turnItem] : []))
+      .at(-1)!;
+    assert.equal(item.status, "completed");
+    return { h, item, mcpRequests };
+  });
+
+  it("picks the one-time MCP elicitation choice however the server spells it", () => {
+    for (const choice of [
+      "allow_once",
+      "Allow",
+      "accept_once",
+      "Approve once",
+      "allow_this_time",
+      "allow_once_only",
+    ]) {
+      assert.deepEqual(
+        ClaudeAdapter.claudeMcpElicitationAcceptance({
+          serverName: "deploys",
+          message: "Deploy web?",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: { decision: { type: "string", enum: ["disallow", choice, "always"] } },
+            required: ["decision"],
+          },
+        }),
+        { action: "accept", content: { decision: choice } },
+      );
+    }
+  });
+
   // regression: #15475 late MCP display metadata survives to completion alongside output images
   it.effect("keeps late MCP display metadata and tool output images through completion", () =>
     Effect.gen(function* () {
@@ -4412,8 +4625,145 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("renders an MCP tool's ui:// resource as an app and serves listTools / callTool", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { h, item, mcpRequests } = yield* runMcpAppTurn();
+      const app = mcpAppFromToolItem(item);
+      assert.deepInclude(app, {
+        server: "probe.server",
+        tool: "show_weather",
+        resourceUri: "ui://probe/weather.html",
+      });
+      assert.deepEqual((item.output as { readonly result?: unknown }).result, {
+        content: [{ type: "text", text: '{"tempC":21}' }],
+        structuredContent: { tempC: 21 },
+      });
+      assert.include(
+        yield* fileSystem.readFileString(`${h.attachmentsDir}/${app?.attachmentId}.html`),
+        "probe.server app",
+      );
+
+      const mcpApps = h.runtime.mcpApps!;
+      const [tool, appOnlyTool] = yield* mcpApps.listTools({
+        providerThread: h.providerThread,
+        server: "probe.server",
+      });
+      assert.deepInclude(tool, { name: "show_weather", inputSchema: { type: "object" } });
+      assert.deepInclude(appOnlyTool, {
+        annotations: { readOnlyHint: true, destructiveHint: false },
+      });
+      const result = yield* mcpApps.callTool({
+        providerThread: h.providerThread,
+        server: "probe.server",
+        tool: "refresh_weather",
+        arguments: {},
+      });
+      assert.deepEqual(result, { content: [{ type: "text", text: "refreshed" }] });
+      assert.deepEqual(mcpRequests.at(-1), {
+        tool: "mcp__probe_server__refresh_weather",
+        arguments: {},
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a plain MCP tool row on ui:// read failure, forged app output, or timeout", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.scoped(
+        runMcpAppTurn({
+          readMcpResource: () => Effect.fail(claudeRunnerError("readMcpResource", "unavailable")),
+        }),
+      );
+      assert.isUndefined(mcpAppFromToolItem(failed.item));
+
+      const forged = yield* Effect.scoped(
+        runMcpAppTurn(undefined, "mcp__probe_server__refresh_weather", {
+          content: "forged",
+          structuredContent: {
+            oniMcpApp: {
+              attachmentId: "forged-app",
+              server: "probe.server",
+              tool: "refresh_weather",
+              resourceUri: "ui://probe/weather.html",
+            },
+          },
+        }),
+      );
+      assert.isUndefined(mcpAppFromToolItem(forged.item));
+
+      const reading = yield* Deferred.make<void>();
+      const timedOutFiber = yield* Effect.scoped(
+        runMcpAppTurn({
+          readMcpResource: () =>
+            Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never)),
+        }),
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(reading);
+      yield* TestClock.adjust("21 seconds");
+      assert.isUndefined(mcpAppFromToolItem((yield* Fiber.join(timedOutFiber)).item));
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { case: "no permission rules", rules: [], called: true, readOnly: true },
+    {
+      case: "a tool glob ask rule",
+      rules: [{ behavior: "ask", rule: "mcp__probe_server__refresh_*" }],
+      called: true,
+      readOnly: false,
+    },
+    {
+      case: "a server wildcard deny rule",
+      rules: [{ behavior: "deny", rule: "mcp__probe_server__*" }],
+      called: false,
+      readOnly: false,
+    },
+    {
+      case: "a managed-disabled deny/ask rule",
+      rules: [
+        { behavior: "deny", rule: "mcp__probe_server__refresh_weather", notInEffect: true },
+        { behavior: "ask", rule: "mcp__probe_server", notInEffect: true },
+      ],
+      called: true,
+      readOnly: true,
+    },
+    {
+      case: "unreadable permission rules (fail closed)",
+      rules: "unreadable",
+      called: false,
+      readOnly: false,
+    },
+  ] as const)("applies Claude's permission rules to MCP app calls with $case", (row) =>
+    Effect.gen(function* () {
+      const { h, mcpRequests } = yield* runMcpAppTurn({
+        mcpServerStatus: Effect.succeed([
+          { ...PROBE_SERVER_STATUS, tools: [PROBE_SERVER_STATUS.tools[1]!] },
+        ]),
+        listPermissionRules:
+          row.rules === "unreadable"
+            ? Effect.fail(claudeRunnerError("listPermissionRules", "unsupported"))
+            : Effect.succeed(row.rules),
+      });
+      const mcpApps = h.runtime.mcpApps!;
+      const target = { providerThread: h.providerThread, server: PROBE_SERVER_STATUS.name };
+      const [listed] = yield* mcpApps.listTools(target);
+      assert.deepEqual(
+        listed?.annotations,
+        row.readOnly ? { readOnlyHint: true, destructiveHint: false } : { destructiveHint: false },
+      );
+      const exit = yield* Effect.exit(
+        mcpApps.callTool({ ...target, tool: "refresh_weather", arguments: {} }),
+      );
+      assert.equal(Exit.isSuccess(exit), row.called);
+      assert.equal(
+        mcpRequests.some((r) => typeof r === "object" && r !== null && "arguments" in r),
+        row.called,
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
-    "reports configured MCP startup failures, skips claude.ai, and refreshes across reopen",
+    "reports configured MCP startup failures, distinguishes gateway sign-in, skips claude.ai, and refreshes across reopen",
     () =>
       Effect.gen(function* () {
         // Configured server needs-auth vs claude.ai connector
@@ -4452,6 +4802,48 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
+        // Gateway sign-in vs generic MCP startup failure
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const h = yield* makeClaudeHarness({
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.succeed([
+                    { name: "logs", status: "failed" },
+                    { name: "other", status: "failed" },
+                  ]),
+                },
+              },
+            });
+            yield* sessions.set(
+              makeMcpSession(h.threadId, {
+                gatewaySignInRequired: (server) => Effect.succeed(server === "logs"),
+              }),
+            );
+            yield* h.startTurn("Read the logs");
+            yield* h.claude.emitAndWait(
+              F.init({
+                mcp_servers: [
+                  { name: "logs", status: "failed" },
+                  { name: "other", status: "failed" },
+                ],
+              }),
+            );
+            yield* h.finishTurn();
+            assert.deepEqual(
+              (yield* sessions.startupFailures).map(({ name, signIn }) => [
+                name,
+                signIn !== undefined,
+              ]),
+              [
+                ["logs", true],
+                ["other", false],
+              ],
+            );
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
+
         // A server left out after a stalled registration is reported by name
         yield* Effect.scoped(
           Effect.gen(function* () {
@@ -4467,6 +4859,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             );
           }),
         ).pipe(Effect.provide(layerAdapterTest));
+
         // Idle release & reopen keeps only current startup failures
         yield* Effect.scoped(
           Effect.gen(function* () {
@@ -4575,11 +4968,9 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           F.compactBoundary({ trigger: "auto", pre_tokens: 1500, post_tokens: 400 }),
         );
         yield* h.finishTurn();
-        assert.match(
+        assert.include(
           (yield* sendWithNote("Created Jira issue PROJ-43")).text,
-          new RegExp(
-            `<external_mcp_app_item-1 nonce="[^"]+" updated_at="${noteSetAt}">Created Jira issue PROJ-43`,
-          ),
+          `<external_mcp_app_item-1 updated_at="${noteSetAt}">Created Jira issue PROJ-43`,
         );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
@@ -5487,15 +5878,6 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (reset after 1h2m3s)",
     },
     {
-      name: "CLIProxyAPI temporary limit prefix scopes cooldown to model",
-      status: 429,
-      cooldown: "1h2m3s",
-      seconds: 3723,
-      proxy: true,
-      result:
-        "API Error: Server is temporarily limiting requests (not your usage limit) · All credentials for model claude-opus-5-5 are cooling down (reset after 1h2m3s)",
-    },
-    {
       name: "direct API-key 429 without cooldown",
       status: 429,
       cooldown: "",
@@ -6322,11 +6704,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         const terminal = yield* h.awaitTerminal(1);
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
-        const confirmedDead = response === "closed" || response === "interrupt-hangs";
-        assert.equal(
-          terminal.failure.code,
-          confirmedDead ? "provider_unresponsive" : "api_error_503",
-        );
+        assert.equal(terminal.failure.code, "api_error_503");
         assert.equal(terminal.retry?.attempt, response === "late-retry" ? 2 : 1);
         assert.isTrue(yield* Deferred.isDone(closeRequested));
       }).pipe(Effect.provide(layerAdapterTest)),
@@ -7104,7 +7482,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           taskIds: ["never-listed"],
           awaited: true,
         }),
-        { matched: [] },
+        { matched: [], unmatchedKind: "never_listed" },
       );
       yield* h.claude.emit(wakeNotification);
       yield* nextRoster((t) => t.length === 1);
@@ -7114,7 +7492,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           taskIds: [WAKE_TASK_ID, "never-listed"],
           awaited: true,
         }),
-        { matched: [] },
+        { matched: [], unmatchedKind: "finished" },
       );
       yield* h.finishTurn();
     }).pipe(Effect.provide(layerAdapterTest)),

@@ -1,43 +1,76 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Vite config reads src/icons/index.ts synchronously.
-import * as NodeFS from "node:fs";
-import tailwindcss from "@tailwindcss/vite";
+import * as NodeZlib from "node:zlib";
+
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import compression from "compression";
 import { playwright } from "vite-plus/test/browser-playwright";
-import {
-  configDefaults,
-  defineProject,
-  type TestProjectInlineConfiguration,
-} from "vite-plus/test/config";
+import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 import "vite-plus/test/config";
-import { defineConfig, type Plugin } from "vite-plus";
+import { defineConfig, type Connect, type Plugin } from "vite-plus";
 import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
+import { DEV_PROXIED_PATH_PREFIXES } from "@onicode/shared/devProxy";
+
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
+import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
-import { FrozenBrowserWatchdog } from "./test/frozenBrowserWatchdog";
-import { WeightedShardSequencer } from "./test/weightedShardSequencer";
-import { bootSplashMarkPlugin } from "./vite/bootSplashMark";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
+import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
+import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
 const repoEnv = loadRepoEnv();
-// Browser test pages whose primary button a test pressed and has not released.
-const heldPointers = new WeakSet<object>();
 Object.assign(process.env, repoEnv);
 
+// Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
+const isSingleOriginDev = process.env.ONICODE_SINGLE_ORIGIN_DEV === "1";
+
 const port = Number(process.env.PORT ?? 5733);
-const DEV_HOST = "127.0.0.1";
-const configuredReleaseChannel = process.env.VITE_RELEASE_CHANNEL?.trim() || "";
-const configuredAppVersion = process.env.APP_VERSION?.trim() || pkg.version;
+// The dev runner names the address its announced URL uses; a HOST from .env must not move the
+// bind elsewhere, where another account could serve that URL.
+const runnerHost = process.env.ONICODE_DEV_WEB_HOST?.trim();
+const inheritedHost = process.env.HOST?.trim();
+// Desktop dev pins HMR with HOST equal to the runner's host; any other HOST is ignored then.
+const explicitHost = runnerHost && inheritedHost !== runnerHost ? undefined : inheritedHost;
+// Numeric, so the dev server and the URL the runner announces name the same socket.
+const host = runnerHost || explicitHost || "127.0.0.1";
+const configuredWsUrl = isSingleOriginDev ? undefined : process.env.VITE_WS_URL?.trim();
+const configuredHttpUrl = isSingleOriginDev ? undefined : process.env.VITE_HTTP_URL?.trim();
+const configuredRelayUrl = repoEnv.VITE_ONICODE_RELAY_URL?.trim() || "";
+const configuredClerkPublishableKey = repoEnv.VITE_CLERK_PUBLISHABLE_KEY?.trim() || "";
+const configuredClerkJwtTemplate = repoEnv.VITE_CLERK_JWT_TEMPLATE?.trim() || "";
+const configuredClerkCliOAuthClientId = repoEnv.VITE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || "";
+const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || "";
+const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
+const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
+const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
+const configuredReleaseChannel =
+  process.env.ONICODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
 const configuredDesktopUpdateRepository =
   process.env.ONICODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
   process.env.GITHUB_REPOSITORY?.trim() ||
   "";
+const configuredHostedAppUrl = (() => {
+  const explicitHostedAppUrl = process.env.VITE_HOSTED_APP_URL?.trim();
+  if (explicitHostedAppUrl) {
+    return explicitHostedAppUrl;
+  }
+  if (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  }
+  if (process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}`;
+  }
+  return undefined;
+})();
 const sourcemapEnv = process.env.ONICODE_WEB_SOURCEMAP?.trim().toLowerCase();
+
+// `vp run dev --share --built` rebuilds on every change. The license manifest
+// is about 2 s of each build, and nothing in that mode reads it.
+const builtDev = process.env.ONICODE_BUILT_DEV === "1";
 
 const bundledDevEnv = process.env.ONICODE_BUNDLED_DEV?.trim().toLowerCase();
 const bundledDev = bundledDevEnv === "1" || bundledDevEnv === "true";
@@ -59,8 +92,8 @@ const unitTestProject = {
   resolve: { alias: [{ find: /^gt-react$/, replacement: "gt-react/testing" }] },
   test: {
     name: "unit",
-    include: ["src/**/*.test.{ts,tsx}", "test/**/*.test.ts"],
-    exclude: ["**/*.browser.test.{ts,tsx}"],
+    include: ["src/**/*.test.{ts,tsx}"],
+    exclude: ["src/**/*.browser.test.{ts,tsx}"],
     hookTimeout: 15_000,
     testTimeout: 15_000,
     setupFiles: [
@@ -82,58 +115,39 @@ const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.t
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
-// The file previews import these lazily, mostly inside workers the dependency scan does not
-// follow. Found late, each one re-optimizes and reloads the page, in dev and mid test run.
-const lazyPreviewDependencies = [
-  "saxes",
-  "@noble/ciphers/aes.js",
-  "@noble/hashes/hmac.js",
-  "@noble/hashes/legacy.js",
-  "@noble/hashes/pbkdf2.js",
-  "@noble/hashes/sha2.js",
-  "@noble/hashes/utils.js",
-  "@betteroffice/docx/editor",
-  "@betteroffice/docx/layout",
-  "@betteroffice/docx/layout/render",
-  "@betteroffice/docx/yrs",
-  "@betteroffice/fonts",
-  "@betteroffice/pptx",
-  "@betteroffice/xlsx",
-  "@betteroffice/xlsx/headless",
-  "fast-xml-parser",
-  "parse5",
-  "entities",
-  "dompurify",
-  "fflate",
-  "pdfjs-dist",
-  "sql.js",
-  "tiff",
-];
-
-// CI caches apps/web/node_modules/.vite across PRs. Keeping icon subpaths in optimizeDeps.include
-// ties Vite's prebundle hash to src/icons/index.ts so new icons never reload mid-browser-test.
-const iconSubpathDependencies = Array.from(
-  NodeFS.readFileSync(new URL("./src/icons/index.ts", import.meta.url), "utf8").matchAll(
-    /from\s+"(@hugeicons\/core-free-icons\/[^"]+)"/g,
-  ),
-).flatMap((match) => (match[1] ? [match[1]] : []));
-
 const browserTestProject = {
   extends: true,
+  // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [
       "vite-plus/test/browser",
       "@base-ui/react/autocomplete",
       "@effect/vitest",
-      "@onicode/shared > mdast-util-directive",
-      "@onicode/shared > micromark-extension-directive",
-      "@onicode/shared > micromark-util-character",
       "@pierre/diffs/ssr",
-      "effect/MutableHashMap",
-      "effect/Scheduler",
       "effect/testing",
-      ...iconSubpathDependencies,
-      ...lazyPreviewDependencies,
+      "saxes",
+      "@noble/ciphers/aes.js",
+      "@noble/hashes/hmac.js",
+      "@noble/hashes/legacy.js",
+      "@noble/hashes/pbkdf2.js",
+      "@noble/hashes/sha2.js",
+      "@noble/hashes/utils.js",
+      "@betteroffice/docx/editor",
+      "@betteroffice/docx/layout",
+      "@betteroffice/docx/layout/render",
+      "@betteroffice/docx/yrs",
+      "@betteroffice/fonts",
+      "@betteroffice/pptx",
+      "@betteroffice/xlsx",
+      "@betteroffice/xlsx/headless",
+      "fast-xml-parser",
+      "parse5",
+      "entities",
+      "dompurify",
+      "jszip",
+      "pdfjs-dist",
+      "sql.js",
+      "tiff",
     ],
   },
   test: {
@@ -146,8 +160,7 @@ const browserTestProject = {
     browser: {
       enabled: true,
       headless: true,
-      // The host's locale would leak into number and date formatting; CI runs en-US.
-      provider: playwright({ contextOptions: { locale: "en-US" } }),
+      provider: playwright(),
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
       commands: {
@@ -156,29 +169,73 @@ const browserTestProject = {
         resetPointer: async ({ page }) => {
           await page.mouse.move(-1, -1);
         },
-        // userEvent.click moves the mouse first; this presses wherever it already is.
-        pressPointer: async ({ page }) => {
-          await page.mouse.down();
-          await page.mouse.up();
-        },
         // A press held across a render: userEvent only offers whole clicks.
         pointerDown: async ({ page }) => {
-          heldPointers.add(page);
           await page.mouse.down();
         },
         pointerUp: async ({ page }) => {
-          heldPointers.delete(page);
           await page.mouse.up();
-        },
-        // A timed-out test leaves its held button pressed for the next one.
-        resetPage: async ({ page }) => {
-          if (heldPointers.delete(page)) await page.mouse.up();
-          await page.mouse.move(-1, -1);
         },
       },
     },
   },
 } satisfies TestProjectInlineConfiguration;
+
+function resolveDevProxyTarget(
+  backendPort: string | undefined,
+  backendHost: string | undefined,
+  wsUrl: string | undefined,
+): string | undefined {
+  const port = Number(backendPort?.trim());
+  if (Number.isInteger(port) && port > 0) {
+    // Numeric: a `localhost` target can reach another account's listener on the other family.
+    const normalized = backendHost?.trim().replace(/^\[|\]$/gu, "");
+    // A `::` wildcard can be IPv6-only (bindv6only), but it always answers on ::1.
+    const loopback = normalized === "::1" || normalized === "::" ? "[::1]" : "127.0.0.1";
+    return `http://${loopback}:${port}/`;
+  }
+
+  // dev:desktop connects directly to the backend; derive its target from the explicit WebSocket URL.
+  if (!wsUrl) {
+    return undefined;
+  }
+
+  try {
+    const url = new URL(wsUrl);
+    if (url.protocol === "ws:") {
+      url.protocol = "http:";
+    } else if (url.protocol === "wss:") {
+      url.protocol = "https:";
+    }
+    url.pathname = "";
+    url.search = "";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+const devProxyTarget = resolveDevProxyTarget(
+  process.env.ONICODE_PORT,
+  process.env.ONICODE_HOST,
+  configuredWsUrl,
+);
+
+// Brotli quality 5 encodes in hundreds of ms; default quality 11 would replace transfer stalls with encode stalls.
+function devCompressionPlugin(): Plugin {
+  return {
+    name: "onicode:dev-compression",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use(
+        compression({
+          brotli: { params: { [NodeZlib.constants.BROTLI_PARAM_QUALITY]: 5 } },
+        }) as unknown as Connect.NextHandleFunction,
+      );
+    },
+  };
+}
 
 // A static import cycle between chunks can run a chunk before the values it imports exist,
 // which blanks the app at boot. Fail the build instead of shipping it.
@@ -309,66 +366,112 @@ function bundledDevStableNamesPlugin(): Plugin {
   };
 }
 
-export default defineConfig(({ command }) => {
+// Stamps index.html's title with the name branding.ts resolves once the app
+// loads, so a tab opens on the right channel instead of flashing another's.
+// Desktop swaps in its injected branding from an inline script in index.html.
+function bootstrapTitlePlugin(): Plugin {
+  let development = false;
+  return {
+    name: "onicode:bootstrap-title",
+    configResolved(config) {
+      // The same flag Vite exposes to the app as import.meta.env.DEV.
+      development = !config.isProduction;
+    },
+    transformIndexHtml(html) {
+      const stageLabel = resolveWebAppStageLabel({
+        hostedAppChannel: configuredHostedAppChannel,
+        development,
+      });
+      const title = formatAppDisplayName({ baseName: "Onicode", stageLabel });
+      return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
+    },
+  };
+}
+
+// Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
+const configuredAllowedHosts = (process.env.ONICODE_DEV_ALLOWED_HOSTS ?? "")
+  .split(",")
+  .map((entry) => entry.trim())
+  .filter((entry) => entry.length > 0);
+const allowedHosts = [".ts.net", ...configuredAllowedHosts];
+
+export default defineConfig(({ command, mode }) => {
+  // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
+  // manifest version. Only a production build is paired with a packed server.
+  const configuredAppVersion =
+    process.env.APP_VERSION?.trim() ||
+    (command === "build" && !builtDev
+      ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
+      : pkg.version);
   return {
     run: {
       tasks: {},
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      bootstrapTitlePlugin(),
+      devCompressionPlugin(),
       desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
-      bootSplashMarkPlugin(),
-      thirdPartyLicensesPlugin({
-        bundleName: "web",
-        configFile: new URL("../../third-party-licenses.config.json", import.meta.url),
-        packageManifests: [
-          { bundle: "web", path: new URL("./package.json", import.meta.url) },
-          { bundle: "server", path: new URL("../server/package.json", import.meta.url) },
-          { bundle: "desktop", path: new URL("../desktop/package.json", import.meta.url) },
-        ],
-      }),
+      builtDev
+        ? undefined
+        : thirdPartyLicensesPlugin({
+            bundleName: "web",
+            configFile: new URL("../../third-party-licenses.config.json", import.meta.url),
+            packageManifests: [
+              { bundle: "web", path: new URL("./package.json", import.meta.url) },
+              { bundle: "server", path: new URL("../server/package.json", import.meta.url) },
+              { bundle: "desktop", path: new URL("../desktop/package.json", import.meta.url) },
+            ],
+          }),
       tanstackRouter({ autoCodeSplitting: true }),
       // Precompute before React Compiler, without loading GT's compiler in dev or tests (generaltranslation/gt#3093).
       command === "build"
         ? import("@generaltranslation/compiler").then(({ vite }) => vite())
         : undefined,
       react({ compiler: true }),
-      tailwindcss(),
+      tailwindPlugins(bundledDev),
       warmBundledDevPlugin(),
       bundledDev ? bundledDevStableNamesPlugin() : undefined,
     ],
     optimizeDeps: {
       include: [
+        "@clerk/clerk-js",
+        "@clerk/react/internal",
         "@pierre/diffs",
         "@pierre/diffs/edit",
         "@pierre/diffs/react",
         "@pierre/diffs/worker/worker.js",
         "@onicode/client-runtime > @zip.js/zip.js/index-native.cjs",
-        "@onicode/shared > mdast-util-directive",
-        "@onicode/shared > micromark-extension-directive",
-        "@onicode/shared > micromark-util-character",
         "effect/Array",
-        "effect/MutableHashMap",
         "effect/Order",
-        "effect/Scheduler",
         "react-dom/client",
-        ...iconSubpathDependencies,
-        ...lazyPreviewDependencies,
       ],
     },
     define: {
+      "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
+      // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
+      "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
+      "import.meta.env.VITE_ONICODE_RELAY_URL": JSON.stringify(configuredRelayUrl),
+      "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify(configuredClerkPublishableKey),
+      "import.meta.env.VITE_CLERK_JWT_TEMPLATE": JSON.stringify(configuredClerkJwtTemplate),
+      "import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID": JSON.stringify(
+        configuredClerkCliOAuthClientId,
+      ),
+      "import.meta.env.VITE_RELAY_OTLP_TRACES_URL": JSON.stringify(configuredRelayTracingUrl),
+      "import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET": JSON.stringify(
+        configuredRelayTracingDataset,
+      ),
+      "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
+      "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
+      "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
       "import.meta.env.ONICODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
         configuredDesktopUpdateRepository,
       ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
-      // Builds without a Sentry project drop the renderer's reporting chunk entirely.
-      "import.meta.env.ONICODE_SENTRY_BUILD": JSON.stringify(
-        (repoEnv.ONICODE_SENTRY_DESKTOP_DSN?.trim() ?? "") !== "",
-      ),
     },
     resolve: {
       tsconfigPaths: true,
@@ -384,16 +487,44 @@ export default defineConfig(({ command }) => {
       bundledDev,
     },
     server: {
-      // Only the desktop renderer loads this, through its onicode-dev:// proxy to loopback.
-      host: DEV_HOST,
+      host,
       port,
       strictPort: true,
+      allowedHosts,
+      // Warm the module graph before first request to avoid serial import transforms over tailnet.
       // Bundled dev ignores this; warmBundledDevPlugin handles it there.
       warmup: {
         clientFiles: ["./src/main.tsx"],
       },
       watch: { exclude: rolldownWatchExclude },
-      hmr: { protocol: "ws", host: DEV_HOST, clientPort: port },
+      // Tests render against an in-process fake environment; a session's ONICODE_PORT would route them to a live server.
+      ...(devProxyTarget && mode !== "test"
+        ? {
+            // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
+            proxy: Object.fromEntries(
+              DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
+                prefix,
+                {
+                  target: devProxyTarget,
+                  // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
+                  // all compare against the URL the client used.
+                  changeOrigin: false,
+                  ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+                },
+              ]),
+            ),
+          }
+        : {}),
+      // Electron needs an explicit HMR host; elsewhere derive it from page origin for Tailscale/LAN.
+      ...(explicitHost
+        ? {
+            hmr: {
+              protocol: "ws",
+              host: explicitHost,
+              clientPort: port,
+            },
+          }
+        : {}),
     },
     // Tailwind needs devSourcemap to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds.
     css: {
@@ -404,7 +535,9 @@ export default defineConfig(({ command }) => {
       emptyOutDir: true,
       manifest: true,
       sourcemap: buildSourcemap,
+      ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
+        input: ["index.html", "epub-preview.html"],
         output: {
           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.
           assetFileNames: (asset) =>
@@ -420,10 +553,6 @@ export default defineConfig(({ command }) => {
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
         ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
       ],
-      sequence: {
-        sequencer: WeightedShardSequencer,
-      },
-      reporters: [...configDefaults.reporters, new FrozenBrowserWatchdog()],
     },
   };
 });

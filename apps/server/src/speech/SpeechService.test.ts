@@ -9,10 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import {
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  SPEECH_STREAM_MAX_CHUNK_BYTES,
-} from "@onicode/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@onicode/contracts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -476,7 +473,7 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
       'a test with a i and ay eye. Robert, Roberts. "the publisher" and the publisher. (git hub), git (hub). ' +
       "git hub's API, git hub’s API, git’s hub, mac donald's menu, king's cross. vitamin c and plan c. " +
       "我用github和瑞安特，部署到kubernetis上。Robert用git hub。githubで管理する。" +
-      "Open Oni code and VS code. I use I os, not VS CODE or VS CODE's.";
+      "Open T 3 code and VS code. I use I os, not VS CODE or VS CODE's.";
     const expected =
       "a test with AI and AI. Bob, Roberts. O'Reilly and the publisher. (GitHub), git (hub). " +
       "GitHub's API, GitHub’s API, git’s hub, McDonald’s menu, King’s Cross. vitamin c and plan c. " +
@@ -827,87 +824,3 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
     expect(cpu.dispose).toHaveBeenCalledOnce();
   }).pipe(Effect.provide(layer));
 });
-
-it.effect(
-  "bounds live-stream CPU recovery replay buffer and skips late CPU replay once exceeded",
-  () => {
-    const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
-    return Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
-      const chunk = new Uint8Array(SPEECH_STREAM_MAX_CHUNK_BYTES);
-      const chunksToCap = Math.floor(
-        SpeechService.MAX_STREAM_CPU_RECOVERY_BYTES / SPEECH_STREAM_MAX_CHUNK_BYTES,
-      );
-
-      // Failing on the exact cap-crossing chunk skips CPU replay (never replays a truncated tail).
-      yield* Effect.gen(function* () {
-        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-        for (let i = 0; i < chunksToCap; i++) {
-          yield* stream.feed(chunk);
-        }
-        const loadsBeforeFailure = loadNative.mock.calls.length;
-        native.feed.mockRejectedValueOnce(new Error("cap-crossing GPU failure"));
-        expect(Result.isFailure(yield* Effect.result(stream.feed(chunk)))).toBe(true);
-        expect(loadNative).toHaveBeenCalledTimes(loadsBeforeFailure);
-      }).pipe(Effect.scoped);
-
-      // Failing on finish after exceeding the cap also skips CPU replay.
-      yield* Effect.gen(function* () {
-        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-        for (let i = 0; i <= chunksToCap; i++) {
-          yield* stream.feed(chunk);
-        }
-        const loadsBeforeFailure = loadNative.mock.calls.length;
-        native.finish.mockRejectedValueOnce(new Error("late GPU finish failure"));
-        expect(Result.isFailure(yield* Effect.result(stream.finish))).toBe(true);
-        expect(loadNative).toHaveBeenCalledTimes(loadsBeforeFailure);
-      }).pipe(Effect.scoped);
-
-      // A CPU-initial stream continues past the cap without reloading or buffering for CPU retry.
-      yield* speech.updateAcceleration("cpu");
-      yield* Effect.gen(function* () {
-        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-        for (let i = 0; i <= chunksToCap; i++) {
-          yield* stream.feed(chunk);
-        }
-        expect(yield* stream.finish).toBe("hello");
-      }).pipe(Effect.scoped);
-      yield* speech.updateAcceleration("auto");
-
-      // Within the cap (inclusive), Auto->CPU recovery still replays the full stream cleanly.
-      const cpu = {
-        ...native,
-        backend: "CPU",
-        begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
-        feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
-          revision: 1,
-          text: { committed: "", tentative: "" },
-        })),
-        finish: vi.fn<LoadedNativeModel["finish"]>(async () => "recovered"),
-        dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
-      };
-      const gpu = {
-        ...native,
-        backend: "Vulkan0",
-        begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
-        feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
-          revision: 1,
-          text: { committed: "", tentative: "" },
-        })),
-        finish: vi.fn<LoadedNativeModel["finish"]>(async () => {
-          throw new Error("GPU finish failed");
-        }),
-        dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
-      };
-      loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
-      yield* Effect.gen(function* () {
-        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-        for (let i = 0; i < chunksToCap; i++) {
-          yield* stream.feed(chunk);
-        }
-        expect(yield* stream.finish).toBe("recovered");
-        expect(cpu.feed).toHaveBeenCalledTimes(chunksToCap);
-      }).pipe(Effect.scoped);
-    }).pipe(Effect.provide(layer));
-  },
-);

@@ -1,4 +1,3 @@
-import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -140,16 +139,11 @@ const backoff = Schedule.exponential("5 seconds").pipe(
     Effect.succeed(Duration.min(duration, Duration.minutes(10))),
   ),
 );
-// Server shutdown interrupts these loops; that is not a failure.
-const warnUnlessInterrupted =
-  (message: string) =>
-  <E>(cause: Cause.Cause<E>) =>
-    Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning(message, { cause });
 const retryWithBackoff =
   (message: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.tapCause(warnUnlessInterrupted(message)),
+      Effect.tapCause((cause) => Effect.logWarning(message, { cause })),
       // oxlint-disable-next-line onicode/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
       Effect.retry(backoff),
     );
@@ -273,7 +267,7 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
   ).pipe(
     Stream.mapEffect(() => hasWork),
     // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
-    Stream.tapCause(warnUnlessInterrupted("keep-awake event stream failed")),
+    Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
     Stream.retry(backoff),
   );
 });
@@ -360,7 +354,7 @@ export const layer = Layer.effectDiscard(
       holdWhileWanted(
         Stream.zipLatestWith(enabled, active, (on, busy) => on && busy),
         hold,
-      ).pipe(Effect.catchCause(warnUnlessInterrupted("keep-awake stopped"))),
+      ).pipe(Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause }))),
     );
   }),
 );

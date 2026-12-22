@@ -1,4 +1,3 @@
-import type { EnvironmentId } from "@onicode/contracts";
 import type { NavigationState, PartialState } from "@react-navigation/native";
 
 import {
@@ -10,14 +9,20 @@ import {
 
 type RootParams = ReactNavigation.RootParamList;
 
+/** Settings routes that open as modals over whatever is on screen, not as Settings pages. */
+const SETTINGS_MODAL_ROUTES = new Set(["SettingsLegal", "SettingsAuth", "SettingsWaitlist"]);
+
 /** Root routes that make up the Settings tab: its list and the pages it opens. */
-export type SettingsRouteName = Extract<keyof RootParams, `Settings${string}`>;
+export type SettingsRouteName = Exclude<
+  Extract<keyof RootParams, `Settings${string}`>,
+  "SettingsLegal" | "SettingsAuth" | "SettingsWaitlist"
+>;
 
 /** A page in the Settings tab's detail column. */
 export type SettingsPageName = Exclude<SettingsRouteName, "Settings">;
 
 export function isSettingsRoute(name: string): boolean {
-  return name.startsWith("Settings");
+  return name.startsWith("Settings") && !SETTINGS_MODAL_ROUTES.has(name);
 }
 
 /**
@@ -111,15 +116,6 @@ export function openSettings<Name extends SettingsPageName>(
   ...[params]: SettingsPageArgs<Name>
 ) {
   resetRootStack(navigation, (state) => settingsNavigationState(state, page, params));
-}
-
-/** One machine's page when the caller knows which, otherwise the list of them. */
-export function openEnvironmentSettings(
-  navigation: RootStackNavigation,
-  environmentId?: EnvironmentId,
-) {
-  if (environmentId === undefined) openSettings(navigation, "SettingsEnvironments");
-  else openSettings(navigation, "SettingsEnvironmentDetail", { environmentId });
 }
 
 /**

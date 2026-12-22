@@ -48,7 +48,6 @@ const RawPipelineSchema = Schema.Struct({
 
 const RawTriggerJobSchema = Schema.Struct({
   name: Schema.String,
-  stage: Schema.optional(Schema.NullOr(Schema.String)),
   allow_failure: Schema.optional(Schema.NullOr(Schema.Boolean)),
   downstream_pipeline: Schema.optional(Schema.NullOr(RawPipelineSchema)),
 });
@@ -93,11 +92,6 @@ const RawMergeRequestSchema = Schema.Struct({
   created_at: Schema.String,
   updated_at: Schema.String,
   merged_at: Schema.optional(Schema.NullOr(Schema.String)),
-  merge_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
-  squash_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
-  merge_user: Schema.optional(Schema.NullOr(RawUserSchema)),
-  /** Deprecated by GitLab in favor of merge_user; older instances send only this. */
-  merged_by: Schema.optional(Schema.NullOr(RawUserSchema)),
   closed_at: Schema.optional(Schema.NullOr(Schema.String)),
   reviewers: Schema.optional(Schema.NullOr(Schema.Array(RawUserSchema))),
   labels: Schema.optional(Schema.NullOr(Schema.Array(RawLabelRefSchema))),
@@ -241,8 +235,6 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly body: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;
-  readonly mergeCommitSha?: string;
-  readonly mergedBy?: PullRequestActor;
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly checks: ReadonlyArray<ProviderCheck>;
@@ -323,13 +315,6 @@ function toChangedFiles(value: string | null | undefined): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
-// GitLab ignores a failed or canceled job it was told may fail, as it does a `manual` one.
-const allowedFailureStatus = (
-  status: PullRequestCheckStatus,
-  allowFailure: boolean | null | undefined,
-): PullRequestCheckStatus =>
-  (status === "failure" || status === "cancelled") && allowFailure === true ? "neutral" : status;
-
 function toPipelineStatus(value: string | null | undefined): PullRequestCheckStatus {
   switch (value?.trim().toLowerCase()) {
     case "success":
@@ -346,6 +331,17 @@ function toPipelineStatus(value: string | null | undefined): PullRequestCheckSta
     default:
       return "pending";
   }
+}
+
+// GitLab passes a pipeline "with warnings" when an allowed-to-fail job failed or was cancelled,
+// so both read like `manual`.
+function withAllowedFailure(
+  status: PullRequestCheckStatus,
+  allowFailure: boolean | null | undefined,
+): PullRequestCheckStatus {
+  return allowFailure === true && (status === "failure" || status === "cancelled")
+    ? "neutral"
+    : status;
 }
 
 function toChecks(raw: typeof RawMergeRequestSchema.Type): ReadonlyArray<PullRequestCheck> {
@@ -365,7 +361,6 @@ export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
       headPipeline {
-        id
         path
         project { id }
         stages(first: 100) {
@@ -436,7 +431,6 @@ const RawPipelineStagesSchema = Schema.Struct({
               Schema.Struct({
                 headPipeline: Schema.NullOr(
                   Schema.Struct({
-                    id: OptionalString,
                     path: OptionalString,
                     project: Schema.optional(Schema.NullOr(Schema.Struct({ id: OptionalString }))),
                     stages: Schema.optional(
@@ -471,18 +465,10 @@ const decodePipelineStages = decodeJsonResult(RawPipelineStagesSchema);
  * not list whole stays one check with GitLab's stage status. Null where there are no stages to
  * show, or GitLab returned only some of them, so the caller keeps the single pipeline check.
  */
-export interface GitLabPipelineStageChecks {
-  /** The REST id of the pipeline these stages are of, where GitLab named it. */
-  readonly pipelineId: number | null;
-  readonly checks: ReadonlyArray<ProviderCheck>;
-  /** A stage's own status can pass while a trigger job's downstream pipeline in it failed. */
-  readonly unlistedStages: ReadonlyArray<string>;
-}
-
 export function decodePipelineStageChecksJson(
   raw: string,
   origin: string,
-): Result.Result<GitLabPipelineStageChecks | null, DecodeFailure> {
+): Result.Result<ReadonlyArray<ProviderCheck> | null, DecodeFailure> {
   const decoded = decodePipelineStages(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
@@ -500,19 +486,11 @@ export function decodePipelineStageChecksJson(
   // put the other system's URL on detailedStatus.detailsPath as an absolute http(s) link.
   const link = (path: string | null) => {
     if (path === null) return null;
-    if (/^https?:\/\//i.test(path)) {
-      try {
-        const parsed = new URL(path);
-        return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
-      } catch {
-        return null;
-      }
-    }
-    return path.startsWith("/") && !path.startsWith("//") ? `${origin}${path}` : null;
+    if (path.startsWith("https://") || path.startsWith("http://")) return path;
+    return path.startsWith("/") ? `${origin}${path}` : null;
   };
   const projectId = /^gid:\/\/gitlab\/Project\/([1-9]\d*)$/.exec(pipeline?.project?.id ?? "")?.[1];
   const checks: Array<ProviderCheck> = [];
-  const unlistedStages: Array<string> = [];
   for (const stage of pipeline?.stages?.nodes ?? []) {
     const name = trimmed(stage?.name);
     if (stage === null || name === null) continue;
@@ -522,12 +500,11 @@ export function decodePipelineStageChecksJson(
       stage.jobs?.pageInfo?.hasNextPage !== true &&
       jobs.every((job) => job !== null && trimmed(job.name) !== null);
     if (!listedWhole) {
-      unlistedStages.push(name);
       checks.push({
         name,
         status: toPipelineStatus(stage.status),
         description: trimmed(stage.detailedStatus?.label),
-        url: link(trimmed(stage.detailedStatus?.detailsPath)) ?? link(trimmed(pipeline?.path)),
+        url: link(trimmed(stage.detailedStatus?.detailsPath) ?? trimmed(pipeline?.path)),
       });
       continue;
     }
@@ -541,27 +518,20 @@ export function decodePipelineStageChecksJson(
       const jobId = /^gid:\/\/gitlab\/Ci::Build\/([1-9]\d*)$/.exec(job.id ?? "")?.[1];
       checks.push({
         name: `${name} / ${trimmed(job.name)}`,
-        status: allowedFailureStatus(status, job.allowFailure),
+        status: withAllowedFailure(status, job.allowFailure),
         description: downstream ? "Downstream pipeline" : trimmed(job.detailedStatus?.label),
-        url: downstream
-          ? link(trimmed(downstream.path))
-          : (link(trimmed(job.detailedStatus?.detailsPath)) ?? link(trimmed(job.webPath))),
+        url: link(
+          downstream
+            ? trimmed(downstream.path)
+            : (trimmed(job.detailedStatus?.detailsPath) ?? trimmed(job.webPath)),
+        ),
         ...(downstream || projectId === undefined || jobId === undefined
           ? {}
           : { nativeId: `${projectId}/${jobId}` }),
       });
     }
   }
-  const pipelineId = Number(/^gid:\/\/gitlab\/Ci::Pipeline\/(\d+)$/u.exec(pipeline?.id ?? "")?.[1]);
-  return Result.succeed(
-    checks.length === 0
-      ? null
-      : {
-          pipelineId: Number.isSafeInteger(pipelineId) ? pipelineId : null,
-          checks,
-          unlistedStages,
-        },
-  );
+  return Result.succeed(checks.length === 0 ? null : checks);
 }
 
 function toListItem(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestListItem {
@@ -597,9 +567,6 @@ function toListItem(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestL
 function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDetail {
   const listItem = toListItem(raw);
   const headSha = trimmed(raw.sha);
-  // A squash merge without a merge commit lands only the squash commit.
-  const mergeCommitSha = trimmed(raw.merge_commit_sha) ?? trimmed(raw.squash_commit_sha);
-  const mergedBy = toActor(raw.merge_user ?? raw.merged_by);
   const refs = raw.diff_refs;
   const diffRefs =
     refs && refs.base_sha !== null && refs.head_sha !== null && refs.start_sha !== null
@@ -634,8 +601,6 @@ function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDet
       : {}),
     ...(raw.diverged_commits_count == null ? {} : { divergedCommits: raw.diverged_commits_count }),
     ...(headSha === null ? {} : { headSha }),
-    ...(mergeCommitSha === null ? {} : { mergeCommitSha }),
-    ...(mergedBy === null ? {} : { mergedBy }),
     ...(diffRefs === null ? {} : { diffRefs }),
     ...(raw.head_pipeline?.id == null || raw.head_pipeline.project_id == null
       ? {}
@@ -715,8 +680,6 @@ export function decodeMergeRequestDetailJson(
 export interface GitLabTriggerJobChecks {
   readonly checks: ReadonlyArray<PullRequestCheck>;
   readonly rawCount: number;
-  /** Entries GitLab returned that could hide a failed downstream pipeline. */
-  readonly unreadable: number;
 }
 
 /**
@@ -726,36 +689,27 @@ export interface GitLabTriggerJobChecks {
  */
 export function decodeTriggerJobChecksJson(
   raw: string,
-  /** Only these stages' trigger jobs, named as the stage checks name them. */
-  stages?: ReadonlyArray<string>,
 ): Result.Result<GitLabTriggerJobChecks, DecodeFailure> {
   const decoded = decodeUnknownList(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
   const checks: PullRequestCheck[] = [];
-  let unreadable = 0;
   for (const entry of decoded.success) {
     const job = decodeTriggerJobEntry(entry);
-    const name = Exit.isSuccess(job) ? trimmed(job.value.name) : null;
-    if (Exit.isFailure(job) || name === null) {
-      unreadable++;
-      continue;
-    }
+    if (Exit.isFailure(job)) continue;
+    const name = trimmed(job.value.name);
     const downstream = job.value.downstream_pipeline;
-    if (!downstream) continue;
-    const stage = trimmed(job.value.stage);
-    if (stages !== undefined && stage === null) unreadable++;
-    if (stages !== undefined && (stage === null || !stages.includes(stage))) continue;
+    if (name === null || !downstream) continue;
     const status = toPipelineStatus(downstream.status);
     checks.push({
-      name: stages === undefined ? name : `${stage} / ${name}`,
-      status: allowedFailureStatus(status, job.value.allow_failure),
+      name,
+      status: withAllowedFailure(status, job.value.allow_failure),
       description: "Downstream pipeline",
       url: trimmed(downstream.web_url),
     });
   }
-  return Result.succeed({ checks, rawCount: decoded.success.length, unreadable });
+  return Result.succeed({ checks, rawCount: decoded.success.length });
 }
 
 export function decodeViewerJson(raw: string): Result.Result<string | null, DecodeFailure> {
@@ -833,19 +787,6 @@ const decodeLabel = decodeJsonResult(RawLabelSchema);
 
 export function decodeLabelNameJson(raw: string): Result.Result<string | null, DecodeFailure> {
   return Result.map(decodeLabel(raw), (label) => trimmed(label.name));
-}
-
-const decodeIidEntry = Schema.decodeUnknownExit(Schema.Struct({ iid: Schema.Number }));
-
-export function decodeMergeRequestIidsJson(
-  raw: string,
-): Result.Result<ReadonlyArray<number>, DecodeFailure> {
-  return Result.map(decodeUnknownList(raw), (entries) =>
-    entries.flatMap((entry) => {
-      const decoded = decodeIidEntry(entry);
-      return Exit.isSuccess(decoded) ? [decoded.value.iid] : [];
-    }),
-  );
 }
 
 export interface GitLabProjectLabel extends PullRequestLabel {
@@ -960,15 +901,13 @@ export function decodeDiscussionsJson(
     let side: "left" | "right";
     let path: string | null;
     let line: number | null | undefined;
-    const nonBlank = (value: string | null | undefined) =>
-      value && value.trim().length > 0 ? value : null;
     if (position.position_type === "text") {
       side = position.new_line === null || position.new_line === undefined ? "left" : "right";
-      path = nonBlank(side === "left" ? position.old_path : position.new_path);
+      path = (side === "left" ? position.old_path : position.new_path) || null;
       line = side === "left" ? position.old_line : position.new_line;
     } else if (position.position_type === "file" || position.position_type === "image") {
       side = "right";
-      path = nonBlank(position.new_path) ?? nonBlank(position.old_path);
+      path = position.new_path || position.old_path || null;
       line = null;
     } else {
       continue;
@@ -1056,13 +995,7 @@ export function decodeNotesJson(
       body,
       createdAt: value.created_at,
       url: null,
-      path:
-        (value.position?.new_path && value.position.new_path.trim().length > 0
-          ? value.position.new_path
-          : null) ??
-        (value.position?.old_path && value.position.old_path.trim().length > 0
-          ? value.position.old_path
-          : null),
+      path: value.position?.new_path || value.position?.old_path || null,
       reviewState: null,
     });
   }
@@ -1680,8 +1613,7 @@ export function decodeMergeMessagesJson(
 /** What a listed merge request needs beyond REST: its approval, reviewer and pipeline state. */
 const LIST_STATE_GRAPHQL_FIELDS = `iid approved approvedBy(first: 1) { nodes { username } }
   reviewers(first: 20) { nodes { username mergeRequestInteraction { reviewState } } }
-  headPipeline { status failed: jobs(retried: false, statuses: [FAILED, CANCELED], first: 20) {
-    nodes { allowFailure } } }`;
+  headPipeline { status }`;
 
 export const LIST_STATES_GRAPHQL_QUERY = `query($fullPath: ID!, $iids: [String!]) {
   metadata { enterprise }
@@ -1729,28 +1661,7 @@ const RawListStateFields = {
     ),
   ),
   headPipeline: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        status: Schema.optional(Schema.NullOr(Schema.String)),
-        failed: Schema.optional(
-          Schema.NullOr(
-            Schema.Struct({
-              nodes: Schema.optional(
-                Schema.NullOr(
-                  Schema.Array(
-                    Schema.NullOr(
-                      Schema.Struct({
-                        allowFailure: Schema.optional(Schema.NullOr(Schema.Boolean)),
-                      }),
-                    ),
-                  ),
-                ),
-              ),
-            }),
-          ),
-        ),
-      }),
-    ),
+    Schema.NullOr(Schema.Struct({ status: Schema.optional(Schema.NullOr(Schema.String)) })),
   ),
 };
 
@@ -1779,21 +1690,9 @@ export interface GitLabMergeRequestListState {
   readonly checksState: PullRequestChecksState | null;
 }
 
-function toChecksState(
-  pipeline: (typeof RawListStateNodeSchema.Type)["headPipeline"],
-): PullRequestChecksState | null {
-  if (pipeline?.status == null) return null;
-  const status = toPipelineStatus(pipeline.status);
-  // A running pipeline can already hold a failed or canceled job; as on GitHub, a failure
-  // outranks pending. Allowed failures past the first page say nothing, so only a listed real one
-  // counts.
-  if (
-    status === "pending" &&
-    pipeline.failed?.nodes?.some((job) => job !== null && job.allowFailure !== true) === true
-  ) {
-    return "failing";
-  }
-  switch (status) {
+function toChecksState(pipelineStatus: string | null | undefined): PullRequestChecksState | null {
+  if (pipelineStatus == null) return null;
+  switch (toPipelineStatus(pipelineStatus)) {
     case "success":
       return "passing";
     case "failure":
@@ -1816,7 +1715,7 @@ function toListState(
   node: typeof RawListStateNodeSchema.Type,
   enterprise: boolean | null | undefined,
 ): GitLabMergeRequestListState {
-  const checksState = toChecksState(node.headPipeline);
+  const checksState = toChecksState(node.headPipeline?.status);
   if (
     node.reviewers?.nodes?.some(
       (reviewer) => reviewer?.mergeRequestInteraction?.reviewState === "REQUESTED_CHANGES",
@@ -2318,7 +2217,7 @@ export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: I
       headPipeline {
         id status
         succeeded: jobs(retried: false, statuses: [SUCCESS]) { count }
-        failed: jobs(retried: false, statuses: [FAILED], first: 100) { count nodes { id } }
+        failed: jobs(retried: false, statuses: [FAILED]) { count }
         stopped: jobs(retried: false, statuses: [CANCELED, SKIPPED]) { count }
         jobs(jobKind: BRIDGE, retried: false, first: 100) {
           pageInfo { hasNextPage }
@@ -2355,12 +2254,7 @@ const decodeMergeRequestWatchFingerprint = decodeJsonResult(
                 Schema.Struct({
                   ...PipelineIdentitySchema.fields,
                   succeeded: JobCountSchema,
-                  failed: Schema.NullOr(
-                    Schema.Struct({
-                      count: Schema.Int,
-                      nodes: Schema.Array(Schema.NullOr(Schema.Struct({ id: Schema.String }))),
-                    }),
-                  ),
+                  failed: JobCountSchema,
                   stopped: JobCountSchema,
                   jobs: Schema.NullOr(
                     Schema.Struct({
@@ -2418,14 +2312,9 @@ export function decodeMergeRequestWatchFingerprintJson(
   const jobCounts = [pipeline?.succeeded, pipeline?.failed, pipeline?.stopped].map(
     (jobs) => jobs?.count ?? null,
   );
-  // Counts alone miss a retried failure running again while another job fails.
-  const failedJobs = (pipeline?.failed?.nodes ?? []).flatMap((job) =>
-    job === null ? [] : [job.id],
-  );
-  // Past a capped count or the first bridge or failed page, a job can settle without moving the status.
+  // Past a capped count or the first bridge page, a job can settle without moving the status.
   const seesEveryJob =
     pipeline?.jobs?.pageInfo.hasNextPage !== true &&
-    failedJobs.length === (pipeline?.failed?.count ?? 0) &&
     jobCounts.every((count) => count === null || count <= JOB_COUNT_LIMIT);
   const bridges = (pipeline?.jobs?.nodes ?? [])
     .flatMap((job) =>
@@ -2449,7 +2338,6 @@ export function decodeMergeRequestWatchFingerprintJson(
       pipeline?.id ?? "",
       pipeline?.status ?? "",
       jobCounts.map((count) => count ?? "").join("/"),
-      failedJobs.toSorted().join(","),
       bridges,
     ].join(" "),
     remarks: [mr.userNotesCount ?? "", newestEdit].join(" "),

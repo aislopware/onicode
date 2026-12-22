@@ -4,25 +4,24 @@ import {
   CloudSpeechCredentials,
   CodexSettings,
   EasDeviceHostConfig,
-  FarmDeviceHostConfig,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
+  type SettingsSecretValue,
+  SimlockDeviceHostConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   type UsageLimitSourceId,
+  isSecretReference,
   secretSettingsFields,
 } from "@onicode/contracts";
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
-import { commandCodeClient } from "@onicode/provider-command-code/client";
 import { cursorClient } from "@onicode/provider-cursor/client";
 import { kiroClient } from "@onicode/provider-kiro/client";
 import { museClient } from "@onicode/provider-muse/client";
 import { openCodeClient } from "@onicode/provider-opencode/client";
 import { piClient } from "@onicode/provider-pi/client";
-import { secretDestination } from "@onicode/shared/secretDestination";
-import { withoutRedirectedMcpSecrets } from "./mcpServerSecrets.ts";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
@@ -32,46 +31,21 @@ import {
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
-export const PROVIDER_SECRET_FIELDS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
   ["antigravity", secretSettingsFields(AntigravitySettings)],
-  ...[
-    cursorClient,
-    kiroClient,
-    commandCodeClient,
-    museClient,
-    openCodeClient,
-    piClient,
-    acpRegistryClient,
-  ].map(
+  ...[cursorClient, kiroClient, museClient, openCodeClient, piClient, acpRegistryClient].map(
     (definition) =>
       [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
   ),
 ]);
-const providerSecretFields = PROVIDER_SECRET_FIELDS;
-export const USAGE_LIMIT_SECRET_FIELDS: ReadonlyArray<string> =
-  secretSettingsFields(UsageLimitSourceConfig);
-export const TEXT_GENERATOR_SECRET_FIELDS: ReadonlyArray<string> =
-  secretSettingsFields(TextGeneratorConfig);
+const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
+const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
-export const EAS_DEVICE_HOST_SECRET_FIELDS: ReadonlyArray<string> =
-  secretSettingsFields(EasDeviceHostConfig);
-export const FARM_DEVICE_HOST_SECRET_FIELDS: ReadonlyArray<string> =
-  secretSettingsFields(FarmDeviceHostConfig);
-const usageLimitSecretFields = USAGE_LIMIT_SECRET_FIELDS;
-const textGeneratorSecretFields = TEXT_GENERATOR_SECRET_FIELDS;
-const easDeviceHostSecretFields = EAS_DEVICE_HOST_SECRET_FIELDS;
-const farmDeviceHostSecretFields = FARM_DEVICE_HOST_SECRET_FIELDS;
+const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
+const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
-const providerEnvSecretName = (instanceId: string, variableName: string) =>
-  `provider-env-${encode(instanceId)}-${encode(variableName)}`;
-
-const PROVIDER_ENV_DESTINATION_PATTERN = /(?:^|_)(?:API_BASE|ENDPOINT|HOST(?:NAME)?|PROXY|URL)$/i;
-
-export function isProviderEnvDestinationVariable(name: string): boolean {
-  return PROVIDER_ENV_DESTINATION_PATTERN.test(name.trim());
-}
 
 export interface SettingsSecret {
   readonly secretName: string;
@@ -99,7 +73,7 @@ export function mapSettingsSecrets(
   const mapFields: SecretFieldsMapper = (fields, secretFields, name) => {
     const next = { ...fields };
     for (const field of secretFields) {
-      if (!(field in next)) continue;
+      if (!(field in next) || isSecretReference(next[field])) continue;
       next[field] = writeSecretFieldValues(
         next[field],
         readSecretFieldValues(next[field]).map(([serverHost, value]) => {
@@ -120,15 +94,18 @@ export function mapSettingsSecrets(
   return mapSecretFieldGroups(settings, mapFields, (instanceId, environment) =>
     environment.map((variable) => {
       const { valueRedacted: _omit, ...rest } = variable;
+      // A secret reference is not itself secret; storage sees the value cleared.
+      const reference = typeof variable.value === "string" ? undefined : variable.value;
       const result = map({
-        secretName: providerEnvSecretName(instanceId, variable.name),
+        secretName: `provider-env-${encode(instanceId)}-${encode(variable.name)}`,
         kind: "environment",
-        value: variable.value,
-        redacted: variable.valueRedacted === true,
+        value: typeof variable.value === "string" ? variable.value : "",
+        redacted: reference === undefined && variable.valueRedacted === true,
         sensitive: variable.sensitive,
         providerInstanceId: instanceId,
         environmentVariable: variable.name,
       });
+      if (reference !== undefined) return { ...rest, value: reference };
       return {
         ...rest,
         value: result.value,
@@ -136,6 +113,38 @@ export function mapSettingsSecrets(
       };
     }),
   );
+}
+
+/**
+ * Maps each value a secret field holds, literal or reference, with the secret name of its slot.
+ * Provider environment variables are left as they are.
+ */
+export function mapSettingsSecretValues(
+  settings: ServerSettings,
+  map: (value: SettingsSecretValue, secretName: string) => SettingsSecretValue,
+): ServerSettings {
+  const mapValue = (value: unknown, secretName: string) =>
+    typeof value === "string" || isSecretReference(value) ? map(value, secretName) : value;
+  return mapSecretFieldGroups(settings, (fields, secretFields, name) => {
+    const next = { ...fields };
+    for (const field of secretFields) {
+      if (!(field in next)) continue;
+      const value = next[field];
+      next[field] =
+        value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        !isSecretReference(value)
+          ? Object.fromEntries(
+              Object.entries(value).map(([serverHost, entry]) => [
+                serverHost,
+                mapValue(entry, name(field, serverHost.trim().toLowerCase())),
+              ]),
+            )
+          : mapValue(value, name(field, null));
+    }
+    return next;
+  });
 }
 
 function mapSecretFieldGroups(
@@ -220,16 +229,16 @@ function mapSecretFieldGroups(
       ) as EasDeviceHostConfig,
   );
 
-  // Its own prefix: an Expo and a Device Farm host may share an id.
-  const farmDeviceHosts = settings.farmDeviceHosts.map(
+  // Its own prefix: an Expo and a Simlock host may share an id.
+  const simlockDeviceHosts = settings.simlockDeviceHosts.map(
     (host) =>
       mapFields(
         host,
-        farmDeviceHostSecretFields,
+        simlockDeviceHostSecretFields,
         (field, serverHost) =>
-          `farm-device-host-${encode(host.id)}-${encode(field)}` +
+          `simlock-device-host-${encode(host.id)}-${encode(field)}` +
           (serverHost === null ? "" : `-${encode(serverHost)}`),
-      ) as FarmDeviceHostConfig,
+      ) as SimlockDeviceHostConfig,
   );
 
   return {
@@ -244,54 +253,67 @@ function mapSecretFieldGroups(
     usageLimitSources,
     textGenerators,
     easDeviceHosts,
-    farmDeviceHosts,
+    simlockDeviceHosts,
   };
 }
 
-/** Per provider driver, the config field naming where credentials are sent. */
-const providerConfigDestinationField = new Map<string, string>([
-  [openCodeClient.driverKind, "serverUrl"],
-  [cursorClient.driverKind, "apiEndpoint"],
+/**
+ * `next` with every secret reference to a secret provider that `current` has and `next` dropped
+ * unset: a credential field becomes empty, and a provider variable holding one is removed.
+ */
+export function withoutRemovedSecretProviderReferences(
+  current: ServerSettings,
+  next: ServerSettings,
+): ServerSettings {
+  const removed = new Set(
+    Object.keys(current.secretProviders).filter((id) => !Object.hasOwn(next.secretProviders, id)),
+  );
+  if (removed.size === 0) return next;
+  const isRemoved = (value: unknown) => isSecretReference(value) && removed.has(value.provider);
+  const fields = mapSettingsSecretValues(next, (value) => (isRemoved(value) ? "" : value));
+  return {
+    ...fields,
+    providerInstances: Object.fromEntries(
+      Object.entries(fields.providerInstances).map(([instanceId, instance]) => [
+        instanceId,
+        instance.environment?.some((variable) => isRemoved(variable.value))
+          ? {
+              ...instance,
+              environment: instance.environment.filter((variable) => !isRemoved(variable.value)),
+            }
+          : instance,
+      ]),
+    ),
+  };
+}
+
+/** A URL in the form two spellings of one address share: `URL` normalization, no trailing slash on the path. */
+const destination = (url: unknown) => {
+  if (typeof url !== "string" || !URL.canParse(url)) return url;
+  const parsed = new URL(url);
+  parsed.pathname = parsed.pathname.replace(/\/+$/, "");
+  return parsed.href;
+};
+
+/** Per provider driver, the config field holding a secret and the one naming where it is sent. */
+const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
+  [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
 ]);
-
-const normalizeOptionalDestination = (url: unknown) =>
-  typeof url === "string" && url.trim() === "" ? undefined : secretDestination(url);
-
-function normalizedEnvDestinations(
-  environment: ProviderEnvironment | undefined,
-): Map<string, string> {
-  const destinations = new Map<string, string>();
-  for (const variable of environment ?? []) {
-    if (!isProviderEnvDestinationVariable(variable.name)) continue;
-    const key = variable.name.trim().toUpperCase();
-    const trimmed = variable.value.trim();
-    if (trimmed.length === 0) continue;
-    destinations.set(key, String(secretDestination(trimmed)));
-  }
-  return destinations;
-}
-
-function sameDestinationMaps(
-  left: ReadonlyMap<string, string>,
-  right: ReadonlyMap<string, string>,
-): boolean {
-  if (left.size !== right.size) return false;
-  for (const [key, value] of left) {
-    if (right.get(key) !== value) return false;
-  }
-  return true;
-}
 
 /**
  * `next` with a kept secret cleared when the address it is sent to changed: a saved secret goes
- * only to the address it was saved for. A newly entered secret stays. Machine-local
- * `sourceControlHosts[].signIns` are always preserved.
+ * only to the address it was saved for. A newly entered secret stays.
  */
 export function withoutRedirectedSecrets(
   current: ServerSettings,
   next: ServerSettings,
 ): ServerSettings {
-  const kept = (secret: unknown) => secret === SECRET_REDACTED;
+  const kept = (secret: unknown, saved: unknown) =>
+    secret === SECRET_REDACTED ||
+    (isSecretReference(secret) &&
+      isSecretReference(saved) &&
+      secret.provider === saved.provider &&
+      secret.reference === saved.reference);
   const rebound = <T extends object>(
     entry: T,
     previous: object | null | undefined,
@@ -301,71 +323,25 @@ export function withoutRedirectedSecrets(
     if (previous === null || previous === undefined) return entry;
     const fields = entry as Readonly<Record<string, unknown>>;
     const saved = previous as Readonly<Record<string, unknown>>;
-    return normalizeOptionalDestination(saved[url]) !== normalizeOptionalDestination(fields[url]) &&
-      kept(fields[secret])
+    return destination(saved[url]) !== destination(fields[url]) &&
+      kept(fields[secret], saved[secret])
       ? { ...entry, [secret]: "" }
       : entry;
   };
-  const clearKeptProviderSecrets = (instance: ProviderInstanceConfig): ProviderInstanceConfig => {
-    let nextConfig = instance.config;
-    if (Predicate.isObject(instance.config)) {
-      const secretFields = providerSecretFields.get(instance.driver) ?? [];
-      if (secretFields.length > 0) {
-        const fields = { ...(instance.config as Record<string, unknown>) };
-        let changed = false;
-        for (const field of secretFields) {
-          if (field in fields && kept(fields[field])) {
-            fields[field] = "";
-            changed = true;
-          }
-        }
-        if (changed) nextConfig = fields;
-      }
-    }
-    const nextEnvironment = instance.environment?.map((variable) => {
-      if (!variable.sensitive) return variable;
-      const keptLocal = variable.value.length === 0 && variable.valueRedacted === true;
-      if (!keptLocal) return variable;
-      const { valueRedacted: _omit, ...rest } = variable;
-      return { ...rest, value: "", sensitive: true };
-    });
-    return {
-      ...instance,
-      ...(nextConfig === undefined ? {} : { config: nextConfig }),
-      ...(nextEnvironment === undefined ? {} : { environment: nextEnvironment }),
-    };
-  };
-
-  const farmHosts = new Map(current.farmDeviceHosts.map((host) => [host.id, host]));
-  const updated: ServerSettings = {
+  const simlockHosts = new Map(current.simlockDeviceHosts.map((host) => [host.id, host]));
+  return {
     ...next,
     providerInstances: Object.fromEntries(
       Object.entries(next.providerInstances).map(([instanceId, instance]) => {
+        const fields = providerSecretDestinations.get(instance.driver);
         const previous = current.providerInstances[instanceId as ProviderInstanceId];
-        if (previous === undefined || previous.driver !== instance.driver) {
-          return [instanceId, instance];
-        }
-        const configUrlField = providerConfigDestinationField.get(instance.driver);
-        const configDestinationChanged =
-          configUrlField !== undefined &&
-          normalizeOptionalDestination(
-            Predicate.isObject(previous.config)
-              ? (previous.config as Readonly<Record<string, unknown>>)[configUrlField]
-              : undefined,
-          ) !==
-            normalizeOptionalDestination(
-              Predicate.isObject(instance.config)
-                ? (instance.config as Readonly<Record<string, unknown>>)[configUrlField]
-                : undefined,
-            );
-        const envDestinationsChanged = !sameDestinationMaps(
-          normalizedEnvDestinations(previous.environment),
-          normalizedEnvDestinations(instance.environment),
-        );
         return [
           instanceId,
-          configDestinationChanged || envDestinationsChanged
-            ? clearKeptProviderSecrets(instance)
+          fields !== undefined &&
+          previous?.driver === instance.driver &&
+          Predicate.isObject(instance.config) &&
+          Predicate.isObject(previous.config)
+            ? { ...instance, config: rebound(instance.config, previous.config, ...fields) }
             : instance,
         ];
       }),
@@ -387,9 +363,8 @@ export function withoutRedirectedSecrets(
         rebound(generator, current.textGenerators[id as ProviderInstanceId], "apiKey", "baseUrl"),
       ]),
     ) as ServerSettings["textGenerators"],
-    farmDeviceHosts: next.farmDeviceHosts.map((host) =>
-      rebound(host, farmHosts.get(host.id), "token", "hubUrl"),
+    simlockDeviceHosts: next.simlockDeviceHosts.map((host) =>
+      rebound(host, simlockHosts.get(host.id), "agentToken", "gatewayUrl"),
     ),
   };
-  return withoutRedirectedMcpSecrets(current, updated);
 }

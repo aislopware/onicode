@@ -18,13 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpServer } from "effect/http";
 
 import { run } from "../../scenarios/shell.ts";
-import {
-  competingBetween,
-  parsePsProcessTable,
-  round,
-  type MachineState,
-  type ProcessEntry,
-} from "./report.ts";
+import { competingBetween, round, type MachineState } from "./report.ts";
 
 export class MetricsError extends Schema.TaggedError<MetricsError>()("MetricsError", {
   message: Schema.String,
@@ -46,29 +40,39 @@ export const nowMs = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nano
 export const httpServerOn = (port: number) =>
   NodeHttpServer.layer(() => NodeHttp.createServer(), { port, host: "127.0.0.1" });
 
-/** Every process with its parent and start time. Windows needs none: taskkill /T stops the tree. */
-export const processTable = Effect.fn("serverMetrics.processTable")(function* () {
+/** Every process below `pid`. Windows needs none: taskkill /T stops the tree. */
+export const descendantsOf = Effect.fn("serverMetrics.descendantsOf")(function* (pid: number) {
   const platform = yield* HostProcess.Platform;
-  if (platform === "darwin") {
-    const table = yield* output("ps", ["-A", "-o", "pid=,ppid=,lstart="]);
+  const children = new Map<number, number[]>();
+  const add = (child: number, parent: number) =>
+    children.set(parent, [...(children.get(parent) ?? []), child]);
+  if (platform === "linux") {
+    const fs = yield* FileSystem.FileSystem;
+    for (const entry of yield* fs.readDirectory("/proc")) {
+      if (!/^\d+$/.test(entry)) continue;
+      const stat = yield* fs
+        .readFileString(`/proc/${entry}/stat`)
+        .pipe(Effect.orElseSucceed(() => ""));
+      const parent = Number(stat.split(") ")[1]?.split(" ")[1]);
+      if (parent) add(Number(entry), parent);
+    }
+  } else if (platform === "darwin") {
+    const table = yield* output("ps", ["-A", "-o", "pid=,ppid="]);
     if (Option.isNone(table)) return yield* new MetricsError({ message: "ps listed no processes" });
-    return parsePsProcessTable(table.value);
+    for (const line of table.value.split("\n")) {
+      const [child, parent] = line.trim().split(/\s+/).map(Number);
+      if (child && parent) add(child, parent);
+    }
+  } else return [];
+  const found: number[] = [];
+  const pending = [pid];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    for (const child of children.get(next) ?? []) {
+      found.push(child);
+      pending.push(child);
+    }
   }
-  if (platform !== "linux") return [];
-  const fs = yield* FileSystem.FileSystem;
-  const entries: ProcessEntry[] = [];
-  for (const entry of yield* fs.readDirectory("/proc")) {
-    if (!/^\d+$/.test(entry)) continue;
-    const stat = yield* fs
-      .readFileString(`/proc/${entry}/stat`)
-      .pipe(Effect.orElseSucceed(() => ""));
-    // Fields after the command: state, ppid, ..., starttime (field 22 of stat).
-    const fields = stat.split(") ")[1]?.split(" ") ?? [];
-    const parent = Number(fields[1]);
-    const started = fields[19];
-    if (parent && started) entries.push({ pid: Number(entry), parent, started });
-  }
-  return entries;
+  return found;
 });
 
 /** A free loopback port: bind 0, read it, let it go. */

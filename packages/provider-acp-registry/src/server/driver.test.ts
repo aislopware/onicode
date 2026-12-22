@@ -13,7 +13,6 @@ import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEve
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -21,7 +20,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -772,57 +770,6 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("keeps a local agent's reported version through the next readiness check", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
-      const agentPath = path.join(directory, "agent.mjs");
-      const modelsPath = path.join(directory, "models.json");
-      yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
-      // One model would make the probe wait out its grace period for a later catalog.
-      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["model-a", "model-b"]));
-
-      const instance = yield* AcpRegistryDriver.create({
-        instanceId: identity.instanceId,
-        displayName: identity.displayName,
-        enabled: true,
-        environment: [],
-        config: decodeSettings({ source: "local", commandPath: "agent" }),
-      }).pipe(
-        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-          ...catalogWithInspection({
-            status: "ready",
-            agentId: "agent",
-            version: null,
-            distribution: "local",
-          }),
-          resolve: () =>
-            Effect.succeed({
-              distribution: "local" as const,
-              spawn: { command: process.execPath, args: [agentPath, modelsPath] },
-            }),
-        }),
-      );
-      const probed = yield* instance.snapshot.streamChanges.pipe(
-        Stream.filter((snapshot) => snapshot.version === "1.5.9"),
-        Stream.runHead,
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* instance.snapshot.refresh;
-      yield* Fiber.join(probed);
-
-      const nextPublished = yield* instance.snapshot.streamChanges.pipe(
-        Stream.runHead,
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* instance.invalidateCaches ?? Effect.void;
-      yield* instance.snapshot.refresh;
-      const next = yield* Fiber.join(nextPublished);
-      expect(Option.map(next, (snapshot) => snapshot.version)).toEqual(Option.some("1.5.9"));
-    }),
-  );
-
   it.effect("keeps options learned for each model across a refresh", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1048,89 +995,6 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("reads every model of a catalog larger than one discovery batch in one refresh", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("acpRegistry_large_catalog");
-      const others = Array.from({ length: 30 }, (_, index) => `model-${index}`);
-      yield* (yield* TestProviderHost.TestProviderHostSettings).set({
-        ...DEFAULT_SERVER_SETTINGS,
-        providerModelPreferences: {
-          [instanceId]: { hiddenModels: [], modelOrder: [...others, "opus"] },
-        },
-      });
-      const agent = yield* makePerModelEffortAgent({
-        sonnet: ["medium"],
-        ...Object.fromEntries(others.map((slug) => [slug, ["low"]])),
-        opus: ["high", "max"],
-      });
-      const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
-
-      yield* refreshUntilEffortLevels(
-        instance,
-        ["sonnet:medium", ...others.map((slug) => `${slug}:low`), "opus:high+max"].join(),
-      );
-      expect(yield* agent.modelSwitches).toEqual([...others, "opus", "sonnet"]);
-    }),
-  );
-
-  it.effect("keeps discovered reasoning levels across restarts until the agent updates", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("acpRegistry_persisted");
-      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const agent = yield* makePerModelEffortAgent({
-        default: ["medium", "high"],
-        other: ["low", "high"],
-      });
-      const runInstance = (
-        version: string,
-        expected: string,
-        then: (
-          instance: Effect.Success<ReturnType<typeof createRegistryInstance>>,
-        ) => Effect.Effect<void, never, Scope.Scope> = () => Effect.void,
-      ) =>
-        Effect.scoped(
-          createRegistryInstance(instanceId, agent.spawn, version).pipe(
-            Effect.tap((instance) => refreshUntilEffortLevels(instance, expected)),
-            Effect.flatMap(then),
-          ),
-        );
-
-      yield* runInstance("1.0.0", "default:medium+high,other:low+high");
-      expect(yield* agent.modelSwitches).toEqual(["other", "default"]);
-
-      // Reused after a restart; a live session then replaces the stored levels.
-      yield* runInstance("1.0.0", "default:medium+high,other:low+high", (instance) =>
-        Effect.gen(function* () {
-          const replaced = yield* instance.snapshot.streamChanges.pipe(
-            Stream.filter((snapshot) => effortLevels(snapshot) === "default:high,other:xhigh"),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          );
-          const models = ["default", "other"];
-          yield* coordinator.publishLiveConfiguration(
-            instanceId,
-            liveSession(models, "other", ["xhigh"]),
-          );
-          yield* coordinator.publishLiveConfiguration(
-            instanceId,
-            liveSession(models, "default", ["high"]),
-          );
-          yield* Fiber.join(replaced);
-          // The session ends with this instance; only the stored levels remain.
-          yield* coordinator.clearLiveConfiguration(instanceId);
-        }),
-      );
-      expect(yield* agent.modelSwitches).toEqual(["other", "default"]);
-
-      yield* runInstance("1.0.0", "default:medium+high,other:xhigh");
-      expect(yield* agent.modelSwitches).toEqual(["other", "default"]);
-
-      // An agent update makes every stored level stale.
-      yield* runInstance("2.0.0", "default:medium+high,other:low+high");
-      expect(yield* agent.modelSwitches).toEqual(["other", "default", "other", "default"]);
-    }),
-  );
-
   it.effect(
     "refreshes stale registry indexes in the background for installed and uninstalled agents",
     () =>
@@ -1227,143 +1091,4 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
       }),
   );
-
-  it.effect(
-    "supersedes stale live session models on a fresh probe while letting newer live sessions win",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-live-" });
-        const agentPath = path.join(directory, "agent.mjs");
-        const modelsPath = path.join(directory, "models.json");
-        yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
-        yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["old-a", "new-b"]));
-        const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-        const instanceId = ProviderInstanceId.make("acpRegistry_periodic_supersede");
-
-        let resolveGate:
-          | {
-              readonly entered: Deferred.Deferred<void>;
-              readonly release: Deferred.Deferred<void>;
-            }
-          | undefined;
-
-        const instance = yield* AcpRegistryDriver.create({
-          instanceId,
-          displayName: identity.displayName,
-          enabled: true,
-          environment: [],
-          config: decodeSettings({ agentId: "test-agent" }),
-        }).pipe(
-          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-            ...catalogWithInspection({
-              status: "ready",
-              agentId: "test-agent",
-              version: "1.0.0",
-              distribution: "npx",
-            }),
-            resolve: () =>
-              Effect.gen(function* () {
-                const gate = resolveGate;
-                if (gate !== undefined) {
-                  yield* Deferred.succeed(gate.entered, undefined);
-                  yield* Deferred.await(gate.release);
-                }
-                return {
-                  distribution: "npx" as const,
-                  spawn: { command: process.execPath, args: [agentPath, modelsPath] },
-                };
-              }),
-          }),
-        );
-
-        const waitForModels = (expected: ReadonlyArray<string>) =>
-          instance.snapshot.streamChanges.pipe(
-            Stream.map((snapshot) => snapshot.models.map((model) => model.slug)),
-            Stream.filter((slugs) => slugs.join() === expected.join()),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          );
-
-        // Stale session catalog already present before a fresh probe runs.
-        yield* coordinator.publishLiveConfiguration(
-          instanceId,
-          normalizeAcpRegistryLiveConfiguration([], undefined, {
-            currentModelId: "old-a",
-            availableModels: [
-              { modelId: "old-a", name: "old-a" },
-              { modelId: "old-b", name: "old-b" },
-            ],
-          }),
-        );
-
-        const superseded = yield* waitForModels(["old-a", "new-b"]);
-        yield* instance.snapshot.refresh;
-        expect(Option.isSome(yield* Fiber.join(superseded))).toBe(true);
-        expect(Option.isNone(yield* coordinator.getLiveConfiguration(instanceId))).toBe(true);
-
-        // Next readiness check keeps the accepted catalog after live config was cleared.
-        yield* instance.snapshot.refresh;
-        expect((yield* instance.snapshot.getSnapshot).models.map((m) => m.slug)).toEqual([
-          "old-a",
-          "new-b",
-        ]);
-
-        // A newer live update published while a probe is in flight is preserved after probe reconciliation.
-        yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["old-a", "probed-c"]));
-        resolveGate = {
-          entered: yield* Deferred.make<void>(),
-          release: yield* Deferred.make<void>(),
-        };
-        yield* instance.invalidateCaches ?? Effect.void;
-        yield* instance.snapshot.refresh;
-        yield* Deferred.await(resolveGate.entered);
-
-        const optionsOnlyLive = {
-          ...normalizeAcpRegistryLiveConfiguration([], undefined, {
-            currentModelId: "probed-c",
-            availableModels: [
-              { modelId: "old-a", name: "old-a" },
-              { modelId: "probed-c", name: "probed-c" },
-            ],
-          }),
-          models: [],
-          modelsFromModelSelect: false,
-        };
-        yield* coordinator.publishLiveConfiguration(instanceId, optionsOnlyLive);
-
-        const reconciled = yield* waitForModels(["old-a", "probed-c"]);
-        yield* Deferred.succeed(resolveGate.release, undefined);
-        expect(Option.isSome(yield* Fiber.join(reconciled))).toBe(true);
-        // The live update that arrived mid-probe was not cleared by the older probe.
-        expect(Option.isSome(yield* coordinator.getLiveConfiguration(instanceId))).toBe(true);
-        expect(
-          (yield* instance.snapshot.getSnapshot).models.find((m) => m.slug === "probed-c")
-            ?.isDefault,
-        ).toBe(true);
-      }),
-  );
-
-  it("invalidates cached enrichment when launchIdentity changes at the same version", () => {
-    const provider = providerWithModels([{ id: "m1", name: "M1", description: null }], "m1");
-    expect(
-      isAcpRegistryCacheValid(
-        { provider, launchIdentity: "id-a", expiresAt: 1000 },
-        "1.0.0",
-        false,
-        500,
-        "id-a",
-      ),
-    ).toBe(true);
-    expect(
-      isAcpRegistryCacheValid(
-        { provider, launchIdentity: "id-a", expiresAt: 1000 },
-        "1.0.0",
-        false,
-        500,
-        "id-b",
-      ),
-    ).toBe(false);
-  });
 });

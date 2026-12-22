@@ -6,13 +6,14 @@ import type { NavigationState, PartialState } from "@react-navigation/native";
  * the launcher, not app navigation. Without this filter it falls through
  * to the NotFound wildcard route on every dev launch.
  */
-export function shouldHandleAppLink(url: string): boolean {
+export function shouldHandleAppLink(url: string, cloudConfigured: boolean): boolean {
   // Only the route: a thread link's ?prompt= may mention either lifecycle URL.
   const route = url.split(/[?#]/)[0] ?? "";
   return (
     !route.includes("://expo-development-client") &&
     !route.includes("://expo-sharing") &&
-    !/^onicode(-dev|-preview)?:\/*$/.test(url)
+    !/^onicode(-dev|-preview)?:\/*$/.test(url) &&
+    (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );
 }
 
@@ -24,11 +25,12 @@ export async function consumeInitialAppURL(input: {
   readonly getInitialURL: () => Promise<string | null>;
   readonly clearInitialURL?: () => void;
   readonly consumeNativeLaunchIntent: () => Promise<boolean> | boolean;
+  readonly cloudConfigured: boolean;
   readonly isAndroid: boolean;
 }): Promise<string | null> {
   const url = await input.getInitialURL();
   if (!url) return null;
-  if (input.isAndroid && shouldHandleAppLink(url)) {
+  if (input.isAndroid && shouldHandleAppLink(url, input.cloudConfigured)) {
     try {
       input.clearInitialURL?.();
     } catch (error) {
@@ -44,25 +46,19 @@ export async function consumeInitialAppURL(input: {
 }
 
 /**
- * Single-segment file path param; `fileLinkPath` encodes slashes in multi-segment file deep
- * links before React Navigation parses them (7.25.1+ restricts `:param(regex)` to one segment).
+ * Screens that only exist with T3 Connect configured. A build without it has
+ * no entry points to them, so a link must not open one empty. Anchored to the
+ * app-relative path (after `exp://host/--/` in Expo Go) so a file route whose
+ * path merely ends in one of these names still opens.
  */
-export const FILE_PATH_LINK_PARAM = ":path";
+const CLOUD_ONLY_LINK_PATH =
+  /^[a-z][\w+.-]*:\/*(?:[^/]*\/--\/)?(?:connect-onboarding|settings\/(?:auth|waitlist))\/*$/i;
 
-const FILE_LINK_ROUTE = /^(\/?(?:threads\/[^/]+\/[^/]+|new\/draft)\/files\/)(.+)$/;
-
-/** Collapses slashes inside a file deep link (`.../files/a/b.ts`) into `%2F` for `:path`. */
-export function fileLinkPath(path: string): string {
-  const suffixIndex = path.search(/[?#]/);
-  const rawPathname = suffixIndex === -1 ? path : path.slice(0, suffixIndex);
-  const suffix = suffixIndex === -1 ? "" : path.slice(suffixIndex);
-  const match = FILE_LINK_ROUTE.exec(rawPathname.replace(/\/+/g, "/"));
-  if (!match) return path;
-  const [, prefix, rest] = match;
-  const trimmed = rest!.replace(/\/+$/, "");
-  if (!trimmed) return path;
-  return `${prefix}${trimmed.replaceAll("/", "%2F")}${suffix}`;
-}
+/**
+ * A file path param spanning every remaining segment. React Navigation 7 has no `:param*`
+ * wildcard; it reads that as a one-segment param named `path*`.
+ */
+export const FILE_PATH_LINK_PARAM = ":path(.+)";
 
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(
@@ -89,22 +85,6 @@ export function restoreDraftLinkState(
 
 type LinkState = PartialState<NavigationState>;
 type LinkRoute = LinkState["routes"][number];
-
-/**
- * A link that opens more than one route above Home, such as a draft's page, resets the root
- * stack. React Navigation's reset rebuilds it under new keys, which remounts the workspace (keyed
- * by the stack) and hangs a collapsed iOS split view. Keep the open stack and its Home route.
- */
-export function rootLinkResetAction(link: LinkState, current: NavigationState | undefined) {
-  const home = current?.routes.find((route) => route.name === "Home");
-  if (!current || !home || link.routes[0]?.name !== "Home") return undefined;
-  const routes = [home, ...link.routes.slice(1)];
-  return {
-    type: "RESET" as const,
-    payload: { ...current, index: link.index ?? routes.length - 1, routes },
-    target: current.key,
-  };
-}
 
 function isLinkState(value: unknown): value is LinkState {
   return typeof value === "object" && value !== null && Array.isArray((value as LinkState).routes);

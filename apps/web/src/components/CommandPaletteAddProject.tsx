@@ -4,7 +4,7 @@ import {
 } from "@onicode/client-runtime/operations/projects";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import type { SourceControlProviderKind } from "@onicode/contracts";
-import { FolderGit2Icon, LinkIcon } from "~/icons";
+import { FolderGit2Icon, LinkIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -40,7 +40,6 @@ export function CommandPaletteSubmitButton(props: {
   readonly shortcutLabel: string;
   readonly ariaLabel: string;
   readonly tooltip: ReactNode;
-  readonly tooltipShortcut?: string | undefined;
   readonly disabled: boolean;
   readonly onSubmit: () => void;
 }) {
@@ -53,15 +52,14 @@ export function CommandPaletteSubmitButton(props: {
           size="xs"
           className="absolute inset-e-2.5 top-1/2 -translate-y-1/2"
           aria-label={props.ariaLabel}
-          aria-disabled={props.disabled || undefined}
+          disabled={props.disabled}
           onMouseDown={(event) => {
             event.preventDefault();
           }}
-          onClick={props.disabled ? undefined : props.onSubmit}
+          onClick={props.onSubmit}
         />
       }
       label={props.tooltip}
-      shortcut={props.tooltipShortcut}
     >
       <span>{props.label}</span>
       <KbdGroup className="pointer-events-none -me-0.5">
@@ -142,7 +140,7 @@ export function NewProjectSummary(props: {
             <span className="truncate">{props.name.length > 0 ? props.name : gt`New project`}</span>
           }
           description={
-            <span className="truncate text-muted-foreground text-xs">
+            <span className="truncate text-muted-foreground/85 text-xs">
               {props.name.length > 0
                 ? environment === null
                   ? gt`Creates ${{ path: props.pathPreview }}`
@@ -174,7 +172,7 @@ export function RemoteRepositorySummary(props: {
           icon={remoteProjectSourceIcon(props.source, ITEM_ICON_CLASS)}
           title={<span className="truncate">{props.title}</span>}
           description={
-            <span className="truncate text-muted-foreground text-xs">{props.description}</span>
+            <span className="truncate text-muted-foreground/85 text-xs">{props.description}</span>
           }
         />
       </div>

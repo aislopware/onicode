@@ -1,3 +1,4 @@
+import { readHostedPairingRequest } from "@onicode/shared/remote";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
@@ -56,6 +57,14 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
 
   try {
     const parsed = new URL(trimmed);
+    const hostedPairingRequest = readHostedPairingRequest(parsed);
+    if (hostedPairingRequest) {
+      return {
+        host: hostedPairingRequest.host.replace(/\/$/, ""),
+        code: hostedPairingRequest.token,
+      };
+    }
+
     const hashParams = new URLSearchParams(parsed.hash.slice(1));
     const hashToken = hashParams.get("token");
     const queryToken = parsed.searchParams.get("token");
@@ -87,9 +96,4 @@ export function extractPairingUrlFromQrPayload(payload: string): string {
   } catch {}
 
   return trimmed;
-}
-
-/** Pairing QR codes carry `onicode://pair?pairingUrl=…`; the link opens the pairing form. */
-export function pairingFormLinkPath(path: string): string {
-  return path.replace(/^\/*pair\/?(?=[?#]|$)/, "connections/new");
 }

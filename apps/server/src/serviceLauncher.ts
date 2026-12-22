@@ -7,9 +7,9 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { acquireServiceSelectionLock } from "./service/serviceSelectionLock.ts";
-import { RESTORE_OOMD_WATCH_SCRIPT } from "./service/userManagerOom.ts";
-import { windowsEnvironmentValue, windowsSystem32Path } from "@onicode/shared/windowsSystem";
+import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
+import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
+import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
 import type {
@@ -19,7 +19,7 @@ import type {
   ServiceLauncherParentMessage,
   ServiceState,
   ServiceUpdateRecord,
-} from "./service/serviceProtocol.ts";
+} from "./cloud/serviceProtocol.ts";
 import {
   compareExactServiceVersions,
   decodeServiceLauncherChildMessage,
@@ -42,7 +42,7 @@ import {
   SERVICE_STOP_MARKER_FILE,
   SERVICE_UNIT_ENV,
   systemdUnitDirectoryOf,
-} from "./service/serviceProtocol.ts";
+} from "./cloud/serviceProtocol.ts";
 import {
   legacyOwnerStartedBeforeRecord,
   legacyOwnerStartTimeCommand,
@@ -93,123 +93,40 @@ const runtimeSpawnArguments = (paths: ReturnType<typeof runtimePaths>) => ({
   args: ["serve"],
 });
 
+function isRegularFile(fd: number): boolean {
+  try {
+    return NodeFS.fstatSync(fd).isFile();
+  } catch {
+    return false;
+  }
+}
+
 const MAX_PENDING_OUTPUT_BYTES = 8 * 1024 * 1024;
 
-type AppendWrite = (
-  fd: number,
-  buffer: Buffer,
-  callback: (error: NodeJS.ErrnoException | null, written: number | undefined) => void,
-) => void;
-
-const droppedOutputMarker = (bytes: number) =>
-  Buffer.from(
-    `[service-launcher] Dropped ${bytes} bytes of output while the log was not accepting writes.\n`,
-  );
-
 /**
- * Node writes to a regular file synchronously, so a writer whose output is the log file freezes
- * while the filesystem stalls one append. Output queues here instead, without backpressure;
- * output beyond the cap is dropped while a write is stuck, and a marker says how much.
+ * Node writes to a regular file synchronously, so a server whose output is the log file freezes
+ * while the filesystem stalls one append. It gets a pipe instead, drained here without backpressure;
+ * output beyond the cap is dropped while a write is stuck.
  */
-export function makeAppender(
-  fd: number,
-  options: { readonly write?: AppendWrite; readonly maxPendingBytes?: number } = {},
-): (output: Buffer | string) => void {
-  const write = options.write ?? NodeFS.write;
-  const maxPendingBytes = options.maxPendingBytes ?? MAX_PENDING_OUTPUT_BYTES;
+function appendOutput(source: NodeJS.ReadableStream, fd: number): void {
   let pending: Array<Buffer> = [];
   let pendingBytes = 0;
-  // Markers already in `pending`, and the dropped bytes they report.
-  let pendingMarkerBytes = 0;
-  let pendingReports = 0;
-  // Output dropped at the cap, marked where it was dropped; output a failed write lost goes first.
-  let droppedBytes = 0;
-  let lostBytes = 0;
   let writing = false;
-  const markDropped = () => {
-    if (droppedBytes === 0) return;
-    const marker = droppedOutputMarker(droppedBytes);
-    pending.push(marker);
-    pendingBytes += marker.length;
-    pendingMarkerBytes += marker.length;
-    pendingReports += droppedBytes;
-    droppedBytes = 0;
-  };
-  const writeAll = (
-    chunk: Buffer,
-    batch: { readonly markerBytes: number; readonly reports: number },
-  ) =>
-    write(fd, chunk, (error, written) => {
-      if (error === null && written !== undefined && written < chunk.length) {
-        return writeAll(chunk.subarray(written), batch);
-      }
-      if (error !== null) {
-        // Best effort: the lost output, not marker text, is reported by the next write.
-        const unwritten = chunk.length - Math.max(written ?? 0, 0);
-        lostBytes += batch.reports + Math.max(0, unwritten - batch.markerBytes);
-        // A log that refuses writes is retried by the next output, never by itself.
-        if (pending.length === 0) {
-          writing = false;
-          return;
-        }
-      }
-      flush();
-    });
   const flush = (): void => {
-    markDropped();
-    const lost = lostBytes > 0 ? droppedOutputMarker(lostBytes) : Buffer.alloc(0);
-    const batch = {
-      markerBytes: lost.length + pendingMarkerBytes,
-      reports: lostBytes + pendingReports,
-    };
-    lostBytes = 0;
-    writing = lost.length > 0 || pending.length > 0;
+    writing = pending.length > 0;
     if (!writing) return;
-    const chunk = Buffer.concat([lost, ...pending], lost.length + pendingBytes);
+    const chunk = Buffer.concat(pending, pendingBytes);
     pending = [];
     pendingBytes = 0;
-    pendingMarkerBytes = 0;
-    pendingReports = 0;
-    writeAll(chunk, batch);
+    // Best effort, like the launcher's own diagnostics: a failed append drops that output.
+    NodeFS.write(fd, chunk, flush);
   };
-  return (output) => {
-    const chunk = typeof output === "string" ? Buffer.from(output) : output;
-    if (pendingBytes + chunk.length > maxPendingBytes) droppedBytes += chunk.length;
-    else {
-      markDropped();
-      pending.push(chunk);
-      pendingBytes += chunk.length;
-    }
+  source.on("data", (chunk: Buffer) => {
+    if (pendingBytes + chunk.length > MAX_PENDING_OUTPUT_BYTES) return;
+    pending.push(chunk);
+    pendingBytes += chunk.length;
     if (!writing) flush();
-  };
-}
-
-const fileAppenders = new Map<string, (output: Buffer | string) => void>();
-
-/** One queue per log file, so stdout and stderr that share a file keep their order. */
-export function fileAppender(fd: number): ((output: Buffer | string) => void) | undefined {
-  let stats: NodeFS.BigIntStats;
-  try {
-    stats = NodeFS.fstatSync(fd, { bigint: true });
-  } catch {
-    return undefined;
-  }
-  if (!stats.isFile()) return undefined;
-  const key = `${stats.dev}:${stats.ino}`;
-  const existing = fileAppenders.get(key);
-  if (existing) return existing;
-  const appender = makeAppender(fd);
-  fileAppenders.set(key, appender);
-  return appender;
-}
-
-// Diagnostics are best-effort: a full log filesystem must not stop the launcher waiting for space.
-export function writeDiagnostic(line: string): void {
-  try {
-    const append = fileAppender(2);
-    if (append) append(line);
-    else process.stderr.write(line);
-  } catch {}
+  });
 }
 
 /**
@@ -288,13 +205,10 @@ async function serviceUnitFromEnvironment(
   const unitName = env[SERVICE_UNIT_ENV]?.trim();
   if (!unitName) return undefined;
   if (unitName.endsWith(".xml")) {
-    const localAppData = windowsEnvironmentValue(env, "LOCALAPPDATA")?.trim();
+    const localAppData = env.LOCALAPPDATA?.trim();
     if (!localAppData) return undefined;
     const path = NodePath.win32.join(localAppData, "onicode", unitName);
-    const taskName = serviceTaskName(
-      windowsEnvironmentValue(env, "USERDOMAIN") ?? "",
-      windowsEnvironmentValue(env, "USERNAME") ?? "",
-    );
+    const taskName = serviceTaskName(env.USERDOMAIN ?? "", env.USERNAME ?? "");
     return { path, reload: () => registerServiceTask(path, taskName) };
   }
   const home = env.HOME?.trim();
@@ -496,39 +410,9 @@ async function syncDirectory(directory: string): Promise<void> {
   }
 }
 
-const CP_ABORT_KILL_TIMEOUT_MS = 2_000;
-
 function runCp(args: ReadonlyArray<string>, signal?: AbortSignal): Promise<boolean> {
-  if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
-    const child = NodeChildProcess.spawn("cp", args, { stdio: "ignore" });
-    let settled = false;
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (ok: boolean) => {
-      if (settled) return;
-      settled = true;
-      if (killTimer !== undefined) clearTimeout(killTimer);
-      signal?.removeEventListener("abort", onAbort);
-      resolve(ok);
-    };
-    const onAbort = () => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      try {
-        child.kill("SIGTERM");
-      } catch {}
-      killTimer = setTimeout(() => {
-        if (child.exitCode !== null || child.signalCode !== null) return;
-        try {
-          child.kill("SIGKILL");
-        } catch {}
-      }, CP_ABORT_KILL_TIMEOUT_MS);
-      killTimer.unref();
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-    child.once("error", () => finish(false));
-    child.once("close", (code, exitSignal) =>
-      finish(code === 0 && exitSignal === null && !signal?.aborted),
-    );
+    NodeChildProcess.execFile("cp", args, { signal }, (error) => resolve(error === null));
   });
 }
 
@@ -537,7 +421,7 @@ async function copyDatabaseFile(
   source: string,
   destination: string,
   signal?: AbortSignal,
-  fallback?: (source: string, destination: string, signal?: AbortSignal) => Promise<void>,
+  fallback: (source: string, destination: string) => Promise<void> = NodeFSP.copyFile,
 ): Promise<void> {
   // oxlint-disable-next-line onicode/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const platform = process.platform;
@@ -553,11 +437,7 @@ async function copyDatabaseFile(
         : undefined;
   if (args !== undefined && (await runCp(args, signal))) return;
   signal?.throwIfAborted();
-  if (fallback !== undefined) {
-    await fallback(source, destination, signal);
-  } else {
-    await NodeFSP.copyFile(source, destination);
-  }
+  await fallback(source, destination);
 }
 
 const GIB = 1024 ** 3;
@@ -675,18 +555,10 @@ export async function databaseBackupBlocker(
 }
 
 // A child-process copy: closing any descriptor this process opens on the database drops the snapshot's POSIX locks.
-async function copyWithoutOpening(
-  source: string,
-  destination: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  signal?.throwIfAborted();
+async function copyWithoutOpening(source: string, destination: string): Promise<void> {
   // oxlint-disable-next-line onicode/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   if (process.platform === "win32") return NodeFSP.copyFile(source, destination);
-  if (!(await runCp([source, destination], signal))) {
-    signal?.throwIfAborted();
-    throw new Error(`cp ${source} failed.`);
-  }
+  if (!(await runCp([source, destination]))) throw new Error(`cp ${source} failed.`);
 }
 
 // Copies the main file while the server runs; an open read transaction stops SQLite resetting the WAL,
@@ -696,17 +568,14 @@ async function startOnlineDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
   probe: Partial<BackupSpaceProbe> = {},
-  signal?: AbortSignal,
 ): Promise<(() => Promise<void>) | undefined> {
-  if (signal?.aborted) return undefined;
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (await pathExists(backupDir)) return undefined;
   const { canClone } = { ...filesystemBackupSpaceProbe, ...probe };
   if (await canClone(pending.dbPath, NodePath.dirname(backupDir)).catch(() => true))
     return undefined;
-  if (signal?.aborted) return undefined;
   const NodeSqlite = await import("node:sqlite").catch(() => undefined);
-  if (NodeSqlite === undefined || signal?.aborted) return undefined;
+  if (NodeSqlite === undefined) return undefined;
 
   // Reopen the copy as rollback would, with a fresh WAL index. A full integrity_check would
   // read the entire history again while the server is down.
@@ -729,11 +598,9 @@ async function startOnlineDatabaseBackup(
     NodeFSP.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
   const fallBack = async (cause: unknown) => {
     await discardStaging();
-    if (!signal?.aborted) {
-      writeDiagnostic(
-        `[service-launcher] Copying the database while the server runs failed; backing it up offline: ${cause instanceof Error ? cause.message : String(cause)}\n`,
-      );
-    }
+    process.stderr.write(
+      `[service-launcher] Copying the database while the server runs failed; backing it up offline: ${cause instanceof Error ? cause.message : String(cause)}\n`,
+    );
     return undefined;
   };
   let snapshot: InstanceType<typeof NodeSqlite.DatabaseSync> | undefined;
@@ -757,7 +624,7 @@ async function startOnlineDatabaseBackup(
     snapshot.exec("BEGIN");
     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
     originalSize = (await NodeFSP.stat(dbPath)).size;
-    await copyWithoutOpening(dbPath, mainCopy, signal);
+    await copyWithoutOpening(dbPath, mainCopy);
     await syncFile(mainCopy);
   } catch (cause) {
     release();
@@ -765,12 +632,11 @@ async function startOnlineDatabaseBackup(
   }
   return async () => {
     try {
-      signal?.throwIfAborted();
       const wal = `${dbPath}-wal`;
       if (!(await pathExists(wal)))
         throw new Error("the WAL disappeared while the snapshot was open.");
       const walCopy = databaseBackupFile(stagingDir, "-wal");
-      await copyWithoutOpening(wal, walCopy, signal);
+      await copyWithoutOpening(wal, walCopy);
       await syncFile(walCopy);
       release();
       // The WAL can supply both page one and the latest event even if older pages are missing.
@@ -825,7 +691,6 @@ async function backupDatabaseOnce(
   pending: PendingServiceUpdate,
   signal: AbortSignal,
 ): Promise<void> {
-  signal.throwIfAborted();
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (await pathExists(backupDir)) return;
 
@@ -945,13 +810,12 @@ async function discardDatabaseBackup(
   updateId: string,
   removeStaging: (stagingDir: string) => Promise<void> = (stagingDir) =>
     NodeFSP.rm(stagingDir, { recursive: true, force: true }),
-  renameBackup: (from: string, to: string) => Promise<void> = NodeFSP.rename,
 ): Promise<void> {
   const backupDir = databaseBackupDir(baseDir, updateId);
   const stagingDir = `${backupDir}.staging`;
   // Recovery trusts the published directory as a complete snapshot while the update is pending.
   if (await pathExists(backupDir)) {
-    await renameBackup(backupDir, stagingDir);
+    await NodeFSP.rename(backupDir, stagingDir);
     await syncDirectory(NodePath.dirname(backupDir));
   }
   await removeStaging(stagingDir).catch(() => undefined);
@@ -1137,8 +1001,7 @@ async function terminateChild(
 }
 
 /** Task Scheduler names are machine-wide, so each Windows account runs its own task. */
-export const serviceTaskName = (domain: string, userName: string) =>
-  `onicode-${domain}-${userName}`;
+export const serviceTaskName = (domain: string, userName: string) => `onicode-${domain}-${userName}`;
 
 export const serviceLauncherLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_LAUNCHER_LOCK_FILE);
@@ -1298,7 +1161,6 @@ export class Launcher {
   readonly #writeLog: ((line: string) => void) | undefined;
   readonly #onChildSpawn: ((child: NodeChildProcess.ChildProcess) => void) | undefined;
   readonly #removeBackupStaging: ((stagingDir: string) => Promise<void>) | undefined;
-  readonly #renameBackup: ((from: string, to: string) => Promise<void>) | undefined;
   readonly #lockPath: string | undefined;
   #servingLock: { readonly close: () => void } | undefined;
   readonly #stopChildOverIpc: boolean;
@@ -1317,7 +1179,6 @@ export class Launcher {
       readonly writeLog?: (line: string) => void;
       readonly onChildSpawn?: (child: NodeChildProcess.ChildProcess) => void;
       readonly removeBackupStaging?: (stagingDir: string) => Promise<void>;
-      readonly renameBackup?: (from: string, to: string) => Promise<void>;
       /** Makes this the only launcher for its home; a replacement waits for the one stopping. */
       readonly lockPath?: string;
       /** Windows `kill()` is TerminateProcess, which skips the server's shutdown finalizers. */
@@ -1334,7 +1195,6 @@ export class Launcher {
     this.#writeLog = options.writeLog;
     this.#onChildSpawn = options.onChildSpawn;
     this.#removeBackupStaging = options.removeBackupStaging;
-    this.#renameBackup = options.renameBackup;
     this.#lockPath = options.lockPath;
     // oxlint-disable-next-line onicode/no-global-process-runtime -- Standalone launcher has no Effect runtime.
     this.#stopChildOverIpc = options.stopChildOverIpc ?? process.platform === "win32";
@@ -1400,19 +1260,14 @@ export class Launcher {
   }
 
   #discardDatabaseBackup(updateId: string): Promise<void> {
-    return discardDatabaseBackup(
-      this.#baseDir,
-      updateId,
-      this.#removeBackupStaging,
-      this.#renameBackup,
-    );
+    return discardDatabaseBackup(this.#baseDir, updateId, this.#removeBackupStaging);
   }
 
   // Diagnostics are best-effort: a full log filesystem must not stop the launcher waiting for space.
   #log(line: string): void {
     try {
       if (this.#writeLog !== undefined) this.#writeLog(line);
-      else if (this.#output === undefined) writeDiagnostic(line);
+      else if (this.#output === undefined) process.stderr.write(line);
       else NodeFS.writeSync(this.#output, line);
     } catch {}
   }
@@ -1586,7 +1441,7 @@ export class Launcher {
         release();
       }
     } catch (error) {
-      writeDiagnostic(
+      process.stderr.write(
         `[service-launcher] Could not clear ${restartPending}: ${error instanceof Error ? error.message : String(error)}\n`,
       );
     }
@@ -1658,8 +1513,8 @@ export class Launcher {
       ...(update === undefined ? {} : { update }),
     };
     const spawnArguments = runtimeSpawnArguments(paths);
-    const appendStdout = this.#output === undefined ? fileAppender(1) : undefined;
-    const appendStderr = this.#output === undefined ? fileAppender(2) : undefined;
+    const appendStdout = this.#output === undefined && isRegularFile(1);
+    const appendStderr = this.#output === undefined && isRegularFile(2);
     const child = NodeChildProcess.spawn(spawnArguments.command, spawnArguments.args, {
       env: { ...this.#environment, [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify(context) },
       stdio:
@@ -1668,8 +1523,8 @@ export class Launcher {
           : ["ignore", this.#output, this.#output, "ipc"],
     });
     this.#onChildSpawn?.(child);
-    if (appendStdout) child.stdout?.on("data", appendStdout);
-    if (appendStderr) child.stderr?.on("data", appendStderr);
+    if (child.stdout !== null) appendOutput(child.stdout, 1);
+    if (child.stderr !== null) appendOutput(child.stderr, 2);
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => reject(error);
       child.once("error", onError);
@@ -1804,12 +1659,10 @@ export class Launcher {
       this.#baseDir,
       pending,
       this.#backupSpaceProbe,
-      this.#stopSignal.signal,
     ).catch(() => undefined);
     this.#child = null;
     await this.#terminate(child.process);
     await finishOnlineBackup?.();
-    if (this.#stopRequested) return;
     await this.#startTrial(pending);
   }
 
@@ -1887,7 +1740,7 @@ export class Launcher {
         release();
       }
     } catch (error) {
-      writeDiagnostic(
+      process.stderr.write(
         `[service-launcher] Could not point ${unit.path} at onicode@${version}: ${error instanceof Error ? error.message : String(error)}\n`,
       );
     }
@@ -2079,9 +1932,7 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
       state = adoptLegacyServiceState(contents);
       if (state === undefined) throw new Error("Service state is invalid or unsupported.");
       if (!(await runtimeExists(baseDir, state.activeVersion))) {
-        throw new Error(
-          `Selected onicode@${state.activeVersion} runtime is missing or incomplete.`,
-        );
+        throw new Error(`Selected onicode@${state.activeVersion} runtime is missing or incomplete.`);
       }
     }
     const logPath = await serviceLogPath(options, serviceUnit);

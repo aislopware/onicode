@@ -182,27 +182,6 @@ export const isPublicFaviconHost = (host: string): boolean => {
   return true;
 };
 
-const isLinkLocalIpv4Address = (host: string): boolean => {
-  const parts = parseIpv4Address(host);
-  return parts !== null && parts[0] === 169 && parts[1] === 254;
-};
-
-export const isLinkLocalIpv6Address = (host: string): boolean => {
-  const normalized = normalizeHostname(host);
-  const zoneIndex = normalized.indexOf("%");
-  const address =
-    zoneIndex === -1
-      ? normalized
-      : zoneIndex < normalized.length - 1 && !normalized.includes("%", zoneIndex + 1)
-        ? normalized.slice(0, zoneIndex)
-        : "";
-  const ipv6 = parseIpv6Address(address);
-  return ipv6 !== null && (ipv6[0]! & 0xffc0) === 0xfe80;
-};
-
-export const isLinkLocalAddress = (host: string): boolean =>
-  isLinkLocalIpv4Address(host) || isLinkLocalIpv6Address(host);
-
 export const isWildcardHost = (host: string | undefined): boolean =>
   host === "0.0.0.0" || host === "::" || host === "[::]";
 
@@ -212,33 +191,3 @@ export const listensOnLoopback = (host: string | undefined): boolean =>
 
 export const formatHostForUrl = (host: string): string =>
   host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-
-/**
- * Container, VM and Kubernetes networks have private addresses only this machine
- * reaches. Docker bridges are `br-` plus 12 hex digits of the network ID; host
- * bridges such as `br0`, `br-lan` or Proxmox's `vmbr0` carry the LAN address.
- */
-const VIRTUAL_INTERFACE =
-  /^(docker|br-[0-9a-f]{12}(?::[^:]+)?$|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)/;
-
-// VirtualBox and VMware host-only adapters on Windows. Their names are mutable; Linux bridges can inherit these MACs.
-const WINDOWS_HOST_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;
-
-/**
- * systemd-nspawn's `ve-*`/`vz-*` and NixOS containers' `vb-*` name host-side
- * veths after the machine. Windows aliases are user-renameable, so these
- * prefixes only apply to Linux interface discovery.
- */
-const LINUX_CONTAINER_INTERFACE = /^(ve-|vb-|vz-)/;
-
-const isVirtualInterface = (name: string, platform: NodeJS.Platform): boolean =>
-  VIRTUAL_INTERFACE.test(name) || (platform === "linux" && LINUX_CONTAINER_INTERFACE.test(name));
-
-/** A container, VM or host-only adapter: its address reaches no other device. */
-export const isMachineLocalInterface = (
-  name: string,
-  mac: string | undefined,
-  platform: NodeJS.Platform,
-): boolean =>
-  isVirtualInterface(name, platform) ||
-  (platform === "win32" && mac !== undefined && WINDOWS_HOST_ADAPTER_MAC.test(mac));

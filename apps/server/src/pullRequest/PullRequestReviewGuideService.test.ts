@@ -4,16 +4,13 @@ import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Tracer from "effect/Tracer";
 import {
   ProjectId,
-  ProviderInstanceId,
   SourceControlProviderKind,
   TextGenerationError,
   type PullRequestActivity,
@@ -36,7 +33,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as PullRequestReviewGuideService from "./PullRequestReviewGuideService.ts";
 
@@ -54,7 +50,6 @@ const ACME_APP: RepositoryIdentity = {
   name: "app",
 };
 
-const fallbackSelection = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "opus" };
 const reference: PullRequestRef = {
   projectId,
   host: "github.com",
@@ -136,25 +131,11 @@ const changeRequestDetail = (headSha: string): ProviderChangeRequestDetail => ({
   },
 });
 
-const settledThread = (path: string | null, body: string) =>
-  ({
-    id: `thread-${body}`,
-    path,
-    line: null,
-    side: "RIGHT",
-    isResolved: true,
-    isOutdated: false,
-    comments: [
-      { id: `note-${body}`, author: { login: "ana" }, body, createdAt: "2026-11-01T00:00:00Z" },
-    ],
-  }) as never;
-
 const activity: PullRequestActivity = {
   comments: [],
   commentCount: 0,
   commentsTruncated: false,
-  reviewThreads: [settledThread("feature.txt", "Rename it.")],
-  overviewThreads: [settledThread(null, "Split the PR.")],
+  reviewThreads: [],
   commits: [],
 };
 
@@ -317,27 +298,6 @@ const watchRuns = Effect.gen(function* () {
   };
 });
 
-it("drops abrupt and unclosed HTML comments from a settled remark", () => {
-  const body = "Keep <!-->this<!--->.\n<!-- left open\nhidden";
-  const input = reviewGuideInputFromPullRequest(
-    {
-      ...changeRequestDetail("abc123"),
-      projectId,
-      host: "github.com",
-      repository: "acme/app",
-      headCheckoutPath: "/work/app",
-      canMerge: true,
-      canComment: true,
-      canResolve: true,
-      canReview: true,
-      canRequestReviewers: true,
-    } as never,
-    { ...activity, reviewThreads: [settledThread("file.ts", body)], overviewThreads: [] },
-    "abc123",
-  );
-  assert.strictEqual(input.settledReview, "- file.ts (resolved, ana): Keep this.");
-});
-
 it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideService", (it) => {
   it.effect("refuses to write a guide for a head that is not a commit hash", () =>
     Effect.gen(function* () {
@@ -422,7 +382,6 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         ]);
         yield* git(repositories.workspace, ["remote", "set-url", "upstream", "review-upstream:"]);
         const changed = yield* Deferred.make<string>();
-        const settledReview = yield* Deferred.make<string>();
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const stored = yield* Deferred.make<void>();
         const service = yield* makeService({
@@ -432,8 +391,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
             : {}),
           stored,
           generate: (input) =>
-            Deferred.succeed(settledReview, input.settledReview).pipe(
-              Effect.andThen(git(input.cwd, ["diff", "--name-only", `${input.baseCommit}...HEAD`])),
+            git(input.cwd, ["diff", "--name-only", `${input.baseCommit}...HEAD`]).pipe(
               Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
               Effect.orDie,
               Effect.flatMap((names) => Deferred.succeed(changed, names)),
@@ -442,11 +400,6 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         });
         yield* service.generate(reference);
         assert.strictEqual(yield* Deferred.await(changed), "feature.txt");
-        // Settled threads on the whole PR count, as GitLab overview threads.
-        assert.strictEqual(
-          yield* Deferred.await(settledReview),
-          "- feature.txt (resolved, ana): Rename it.\n- PR overview (resolved, ana): Split the PR.",
-        );
         yield* Deferred.await(stored);
         const result = yield* service.get(reference);
         assert.strictEqual(result.guide?.headSha, repositories.headSha);
@@ -521,85 +474,6 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
 
-  it.effect("removes the temporary base ref when shutdown interrupts the fetch", () =>
-    Effect.gen(function* () {
-      const repositories = yield* makeRepositories;
-      const driver = yield* GitVcsDriver.GitVcsDriver;
-      const fetched = yield* Deferred.make<void>();
-      const stored = yield* Deferred.make<void>();
-
-      yield* Effect.gen(function* () {
-        const service = yield* makeService({
-          ...repositories,
-          stored,
-          gitDriver: {
-            ...driver,
-            execute: (call) => {
-              const execute = driver.execute(call);
-              if (call.operation !== "PullRequestReviewGuideService.fetch") return execute;
-              // Git has written the ref while the server is still awaiting the fetch.
-              return execute.pipe(
-                Effect.andThen(Deferred.succeed(fetched, undefined)),
-                Effect.andThen(Effect.never),
-              );
-            },
-          },
-          generate: () => Effect.die("The base fetch has not returned yet."),
-        });
-        yield* service.generate(reference);
-        yield* Deferred.await(fetched);
-      }).pipe(Effect.scoped);
-
-      assert.strictEqual(
-        yield* git(repositories.workspace, [
-          "for-each-ref",
-          "refs/onicode/review-guide/",
-          "--format=%(refname)",
-        ]),
-        "",
-      );
-    }),
-  );
-
-  it.effect("refuses generation when the verified remote disappeared despite a usable origin", () =>
-    Effect.gen(function* () {
-      const repositories = yield* makeRepositories;
-      const fork = `${repositories.root}/fork`;
-      yield* git(repositories.root, ["clone", "--quiet", repositories.remote, fork]);
-      yield* git(fork, ["branch", "stack-base", repositories.lowerSha]);
-      yield* git(repositories.workspace, ["remote", "set-url", "origin", fork]);
-      const started = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-      const stored = yield* Deferred.make<void>();
-      const generated = yield* Ref.make(false);
-      const driver = yield* GitVcsDriver.GitVcsDriver;
-      const service = yield* makeService({
-        ...repositories,
-        stored,
-        gitDriver: {
-          ...driver,
-          execute: (call) =>
-            Effect.withFiber((fiber) =>
-              Deferred.succeed(started, fiber).pipe(Effect.andThen(driver.execute(call))),
-            ),
-        },
-        generate: () => Ref.set(generated, true).pipe(Effect.as({ stops: [] })),
-      });
-      const before = yield* service.get(reference);
-      yield* service.generate(reference);
-      // Join the background run so its failure is visible without polling service state.
-      yield* Fiber.await(yield* Deferred.await(started));
-      const result = yield* service.get(reference);
-      assert.strictEqual(result.run?._tag, "Failed");
-      assert.include(
-        result.run?._tag === "Failed" ? result.run.detail : "",
-        "no longer has a remote for the pull request's repository",
-      );
-      assert.deepStrictEqual(result.guide, before.guide);
-      assert.isFalse(yield* Deferred.isDone(stored));
-      assert.isFalse(yield* Ref.get(generated));
-    }),
-  );
-
   it.effect("writes a guide for a pull request on a fork whose canonical key is its upstream", () =>
     Effect.gen(function* () {
       const repositories = yield* makeRepositories;
@@ -618,36 +492,13 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
           origin: { canonicalKey: "github.com/acme/app", remoteUrl: repositories.remote },
         },
         locator: { source: "git-remote", remoteName: "upstream", remoteUrl: parent },
-        // A fallback model wrote it; the guide credits that one, not the requested one.
-        generate: () => Effect.succeed({ stops: [], modelSelection: fallbackSelection }),
+        generate: () => Effect.succeed({ stops: [] }),
       });
       const runs = yield* watchRuns;
       yield* runs.generate(service, reference);
       const result = yield* runs.settled(service, reference);
       assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
       assert.strictEqual(result.guide?.headSha, repositories.headSha);
-      assert.deepStrictEqual(result.guide?.modelSelection, fallbackSelection);
-    }),
-  );
-
-  it.effect("refuses a pull request from a repository the project is not a checkout of", () =>
-    Effect.gen(function* () {
-      const repositories = yield* makeRepositories;
-      const stored = yield* Deferred.make<void>();
-      const service = yield* makeService({
-        ...repositories,
-        stored,
-        identity: {
-          ...ACME_APP,
-          canonicalKey: "github.com/acme/other",
-          displayName: "acme/other",
-          name: "other",
-        },
-        generate: () =>
-          Effect.die("a guide must not be written from another repository's checkout"),
-      });
-      const result = yield* Effect.flip(service.generate(reference));
-      assert.include(result.message, "in another repository");
     }),
   );
 });

@@ -33,7 +33,7 @@ import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { type M, getMessages, msg, select, plural, part } from "gt-react-native";
+import { type M, getMessages, msg, select } from "gt-react-native";
 
 import { createDebugLogger } from "../lib/debugLog";
 import type { DraftComposerAttachment } from "../lib/composerImages";
@@ -68,7 +68,6 @@ import {
   threadOutboxRevision,
   updateThreadOutboxMessage,
 } from "./thread-outbox";
-import type { ThreadOutboxLoadOutcome } from "./thread-outbox-manager";
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
@@ -92,6 +91,7 @@ import {
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
   replaceComposerDraftAttachments,
+  removeDeliveredCloudQueuedMessage,
   undoComposerDraftMerge,
   updateComposerDraftSettings,
   waitForComposerDraftsLoaded,
@@ -219,6 +219,7 @@ class ThreadOutboxStorageError extends Schema.TaggedError<ThreadOutboxStorageErr
   "ThreadOutboxStorageError",
   {
     operation: Schema.Literals([
+      "forget-sign-out-snapshot",
       "remove-delivered",
       "remove-acknowledged",
       "remove-unsendable",
@@ -313,6 +314,18 @@ function isQueuedMessagePayloadCurrent(
   );
 }
 
+const forgetCloudQueuedMessage = (queuedMessage: QueuedThreadMessage) =>
+  storage("forget-sign-out-snapshot", queuedMessage.messageId, () =>
+    removeDeliveredCloudQueuedMessage(queuedMessage),
+  ).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("[thread-outbox] could not update sign-out snapshot after delivery", {
+        messageId: queuedMessage.messageId,
+        error: error.cause,
+      }),
+    ),
+  );
+
 export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDelivery")(function* (
   queuedMessage: QueuedThreadMessage,
   deliveryRevision: number,
@@ -322,6 +335,7 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
     scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
     queuedMessage.messageId,
   );
+  yield* forgetCloudQueuedMessage(queuedMessage);
   // Editors can acquire entries during startTurn without bumping revisions; CAS alone would lose unsaved edits.
   if (isEditingQueuedMessage(queuedMessage.messageId)) return "edited" as const;
   retainAcknowledgedThreadMessage(
@@ -372,6 +386,7 @@ export const queuedMessageThreadExists = Effect.fn("ThreadOutbox.threadExists")(
 export const removeAcknowledgedExistingThreadMessage = Effect.fn(
   "ThreadOutbox.removeAcknowledgedMessage",
 )(function* (queuedMessage: QueuedThreadMessage, acknowledgedMessageIds: Set<MessageId>) {
+  yield* forgetCloudQueuedMessage(queuedMessage);
   const removed = yield* storage("remove-acknowledged", queuedMessage.messageId, () =>
     removeThreadOutboxMessage(queuedMessage),
   ).pipe(
@@ -419,11 +434,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
         { restore: true },
       );
       updateComposerDraftSettings(draftKey, {
-        ...(kept.modelSelection !== undefined
-          ? { modelSelection: kept.modelSelection, accountRouting: kept.accountRouting }
-          : kept.accountRouting !== undefined
-            ? { accountRouting: kept.accountRouting }
-            : {}),
+        ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
@@ -530,14 +541,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       );
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
       updateComposerDraftSettings(draftKey, {
-        ...(queuedMessage.modelSelection
-          ? {
-              modelSelection: queuedMessage.modelSelection,
-              accountRouting: queuedMessage.accountRouting,
-            }
-          : queuedMessage.accountRouting !== undefined
-            ? { accountRouting: queuedMessage.accountRouting }
-            : {}),
+        ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
         ...(queuedMessage.interactionMode
           ? { interactionMode: queuedMessage.interactionMode }
@@ -1008,9 +1012,6 @@ export function createThreadOutboxDelivery(): {
             idleCompaction: "onReturn",
           },
           modelSelection: sendSettings.modelSelection,
-          ...(queuedMessage.accountRouting !== undefined
-            ? { accountRouting: queuedMessage.accountRouting }
-            : {}),
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1052,9 +1053,6 @@ export function createThreadOutboxDelivery(): {
           attachments: prepared.attachments,
         },
         modelSelection: sendSettings.modelSelection,
-        ...(queuedMessage.accountRouting !== undefined
-          ? { accountRouting: queuedMessage.accountRouting }
-          : {}),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
@@ -1229,43 +1227,37 @@ export function createThreadOutboxDelivery(): {
     launchedCreations.set(persistedMessage.messageId, { revision: deliveryRevision, workspace });
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
-      input: {
-        ...buildProjectThreadStartTurnInput(
-          {
-            projectId: creation.projectId,
-            projectCwd,
-            threadId: queuedMessage.threadId,
-            commandId: queuedMessage.commandId,
-            messageId: queuedMessage.messageId,
-            createdAt: queuedMessage.createdAt,
-            titleText: queuedMessage.text,
-            ...serializeComposerMessageForServer(
-              trimMessageText(queuedMessage.text),
-              uploadedComposerContext(
-                queuedMessage.context,
-                queuedMessage.attachments,
-                prepared.attachments,
-              ),
+      input: buildProjectThreadStartTurnInput(
+        {
+          projectId: creation.projectId,
+          projectCwd,
+          threadId: queuedMessage.threadId,
+          commandId: queuedMessage.commandId,
+          messageId: queuedMessage.messageId,
+          createdAt: queuedMessage.createdAt,
+          titleText: queuedMessage.text,
+          ...serializeComposerMessageForServer(
+            trimMessageText(queuedMessage.text),
+            uploadedComposerContext(
+              queuedMessage.context,
+              queuedMessage.attachments,
+              prepared.attachments,
             ),
-            uploadedAttachments: prepared.attachments,
-            modelSelection: sendSettings.modelSelection,
-            ...(queuedMessage.accountRouting !== undefined
-              ? { accountRouting: queuedMessage.accountRouting }
-              : {}),
-            runtimeMode: sendSettings.runtimeMode,
-            interactionMode: sendSettings.interactionMode,
-            workspaceMode: workspace.workspaceMode,
-            branch: workspace.branch,
-            worktreePath: workspace.worktreePath,
-            startFromOrigin: workspace.startFromOrigin ?? false,
-            ...(workspace.repositories === undefined
-              ? {}
-              : { worktreeRepositories: workspace.repositories }),
-          },
-          m,
-        ),
-        resendAfterSocketLoss: false,
-      },
+          ),
+          uploadedAttachments: prepared.attachments,
+          modelSelection: sendSettings.modelSelection,
+          runtimeMode: sendSettings.runtimeMode,
+          interactionMode: sendSettings.interactionMode,
+          workspaceMode: workspace.workspaceMode,
+          branch: workspace.branch,
+          worktreePath: workspace.worktreePath,
+          startFromOrigin: workspace.startFromOrigin ?? false,
+          ...(workspace.repositories === undefined
+            ? {}
+            : { worktreeRepositories: workspace.repositories }),
+        },
+        m,
+      ),
     });
     if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
     const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn", m);
@@ -1350,7 +1342,11 @@ export function createThreadOutboxDelivery(): {
     const shellStatus = shellStatuses.get(nextQueuedMessage.environmentId) ?? "empty";
     const serverConfig = serverConfigs.get(nextQueuedMessage.environmentId);
     let familyRead: ThreadFamilyRead | undefined;
-    if (thread === undefined && creation === undefined && serverConfig !== undefined) {
+    if (
+      thread === undefined &&
+      creation === undefined &&
+      serverConfig?.shellThreadFamilies === true
+    ) {
       // The family keeps the row readable through dispatch once it loads; the current shell
       // generation's read decides whether the thread is gone.
       if (!familyMounts.has(nextQueuedMessage.messageId)) {
@@ -1663,43 +1659,23 @@ export function createThreadOutboxDelivery(): {
 }
 
 function loadThreadOutbox(isActive: () => boolean): void {
-  void threadOutboxManager.load().then((outcome) => reportThreadOutboxLoad(outcome, isActive));
-}
-
-async function reportThreadOutboxLoad(
-  outcome: ThreadOutboxLoadOutcome,
-  isActive: () => boolean,
-): Promise<void> {
-  if (outcome.status === "complete" || !isActive()) return;
-  const m = await getMessages();
-  if (!isActive()) return;
-  const retry = { text: m(msg("Retry")), onPress: () => loadThreadOutbox(isActive) };
-  if (outcome.status === "unreadable") {
+  void threadOutboxManager.load().then(async (loaded) => {
+    if (loaded || !isActive()) return;
+    const m = await getMessages();
+    if (!isActive()) return;
     Dialog.alert(
-      m(msg("Queued messages could not be loaded")),
-      m(msg("Messages waiting to be sent could not be read right now. They are still saved.")),
-      [{ text: m(msg("Dismiss")), style: "cancel" }, retry],
+      m(msg("Some queued messages could not be loaded")),
+      m(
+        msg(
+          "Unreadable records and attachment files are still saved. Other messages can still be sent.",
+        ),
+      ),
+      [
+        { text: m(msg("Dismiss")), style: "cancel" },
+        { text: m(msg("Retry")), onPress: () => loadThreadOutbox(isActive) },
+      ],
     );
-    return;
-  }
-  const discard = (fileNames: ReadonlyArray<string>) =>
-    void threadOutboxManager
-      .discardDamaged(fileNames)
-      .then((next) => reportThreadOutboxLoad(next, isActive));
-  Dialog.alert(
-    m(msg("Some queued messages are damaged")),
-    m(
-      msg`${plural({ count: outcome.fileNames.length }, { one: part`${{ count: outcome.fileNames.length }} saved message is damaged and cannot be sent. Discard it to stop this warning.`, other: part`${{ count: outcome.fileNames.length }} saved messages are damaged and cannot be sent. Discard them to stop this warning.` })}`,
-    ),
-    [
-      { text: m(msg("Keep")), style: "cancel" },
-      {
-        text: m(msg("Discard")),
-        style: "destructive",
-        onPress: () => discard(outcome.fileNames),
-      },
-    ],
-  );
+  });
 }
 
 /** App-lifetime: loads the persisted outbox and delivers queued messages. */

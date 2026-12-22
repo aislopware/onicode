@@ -19,20 +19,6 @@ import { page } from "vite-plus/test/browser";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.onicode/scratch";
-const serverConfigs = (loaded: boolean) =>
-  new Map(
-    loaded
-      ? [
-          [
-            EnvironmentId.make("environment"),
-            {
-              scratchWorkspaceRoot: SCRATCH_ROOT,
-              environment: { capabilities: { pullRequests: true } },
-            },
-          ],
-        ]
-      : [],
-  );
 
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
@@ -87,20 +73,6 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
   };
 });
 
-// Onicode asks for the settings grant before it offers onicode.json actions to import.
-vi.mock(import("~/state/server"), async (importOriginal) => {
-  const actual = await importOriginal();
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  return {
-    ...actual,
-    projectScriptsPermissionAtom: () => allowed,
-    serverEnvironment: {
-      ...actual.serverEnvironment,
-      configValueAtom: (() => state.configAtom) as never,
-    },
-  };
-});
 vi.mock(import("~/state/entities"), async (importOriginal) => {
   const threadShell = (ref: unknown) =>
     ref === null || !state.hasServerThread
@@ -131,9 +103,30 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
     useQuietThreadShell: threadShell as never,
     readThreadShell: threadShell as never,
     useThreadIssueLinks: (() => state.issues) as never,
-    useServerConfigs: (() => serverConfigs(state.configLoaded)) as never,
-    useServerConfig: ((id: string, select: (config: unknown) => unknown) =>
-      select(serverConfigs(state.configLoaded).get(id as EnvironmentId))) as never,
+    useServerConfigs: (() =>
+      new Map(
+        state.configLoaded
+          ? [
+              [
+                EnvironmentId.make("environment"),
+                {
+                  scratchWorkspaceRoot: SCRATCH_ROOT,
+                  environment: { capabilities: { pullRequests: true } },
+                },
+              ],
+            ]
+          : [],
+      )) as never,
+  };
+});
+vi.mock(import("~/state/server"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (() => state.configAtom) as never,
+    },
   };
 });
 vi.mock(import("~/state/session"), async (importOriginal) => {
@@ -145,6 +138,8 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
       auth: {
         policy: "remote-reachable",
         bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["bearer-access-token"],
+        sessionCookieName: "oni_session",
       },
     } as const satisfies AuthSessionState),
   );
@@ -222,7 +217,7 @@ function setup(input: {
 }) {
   state.configLoaded = input.configLoaded ?? true;
   if (state.configAtom === null) {
-    state.configAtom = Atom.keepAlive(Atom.make<unknown>(undefined));
+    state.configAtom = Atom.make<unknown>(undefined);
   }
   appAtomRegistry.set(
     state.configAtom as Atom.Writable<unknown>,
@@ -238,8 +233,6 @@ function setup(input: {
   state.folder = input.folder;
   state.pullRequests = input.pullRequests ?? [];
   state.issues = input.issues ?? [];
-  oniFile.disk = "";
-  oniFile.cached = "";
   state.hasServerThread = input.hasServerThread ?? true;
   state.statusAtom = input.repo
     ? Atom.make(

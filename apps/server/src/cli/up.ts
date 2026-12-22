@@ -2,46 +2,82 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as References from "effect/References";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../../package.json" with { type: "json" };
-import * as BootService from "../service/bootService.ts";
-import { compareExactServiceVersions } from "../service/serviceProtocol.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as BootService from "../cloud/bootService.ts";
+import * as CliState from "../cloud/CliState.ts";
+import { CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED } from "../cloud/config.ts";
+import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
+import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import { resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
+import {
+  connectSubcommands,
+  disconnectCloud,
+  headlessFlag,
+  linkEnvironmentForConnect,
+  requireConnectAllowed,
+  runCloudCommand,
+  waitForReachability,
+} from "./connect.ts";
+import {
+  connectRequestCommand,
+  hostRequestFlags,
+  requestHostEnrollment,
+} from "./connectRequest.ts";
+import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
+
+export const UpConnectHooks = Context.Reference<{
+  readonly hasCloudPublicConfig: boolean;
+  readonly linkEnvironmentForConnect: typeof linkEnvironmentForConnect;
+  readonly disconnectCloud: typeof disconnectCloud;
+}>("@onicode/server/cli/up/UpConnectHooks", {
+  defaultValue: () => ({
+    hasCloudPublicConfig,
+    linkEnvironmentForConnect,
+    disconnectCloud,
+  }),
+});
+
+type Route = "connect" | "lan";
+type Routes = Readonly<Record<Route, boolean>>;
 
 /** How other devices reach this machine now. */
 interface Setup {
   readonly service: BootService.BootServiceStatus;
+  /** Null in builds without T3 Connect. Off when T3 Connect revoked the link. */
+  readonly connect: boolean | null;
+  /** T3 Connect revoked the link; `t3 connect` links again. */
+  readonly connectRevoked: boolean;
   readonly lan: boolean;
   /** An installed service with no ONICODE_LAN or ONICODE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
-  /** Only tailnet devices reach the port; this wins over `lan`. */
-  readonly tailnetOnly: boolean;
   readonly host: string | undefined;
 }
 
-/** Who other than this machine can reach the server. */
-type Access = "off" | "tailnet" | "lan";
-
-const accessOf = (setup: { readonly lan: boolean; readonly tailnetOnly: boolean }): Access =>
-  setup.tailnetOnly ? "tailnet" : setup.lan ? "lan" : "off";
-
-/** The service.env entries for `access`; tailnet-only is left out unless chosen. */
-const accessEnv = (access: Access) => ({
-  ONICODE_LAN: String(access === "lan"),
-  ONICODE_TAILNET_ONLY: access === "tailnet" ? "true" : undefined,
-});
+/**
+ * T3 Connect is on when this CLI asked for a managed link, or when the desktop or
+ * web app made one: that saves the tunnel config but no CLI marker. Revoked is off.
+ */
+export const connectEnabled = (link: {
+  readonly cliDesired: boolean;
+  readonly cliMode: CliState.CliDesiredLinkMode;
+  readonly managedTunnel: boolean;
+  readonly revoked: boolean;
+}) =>
+  // The server starts no tunnel for a CLI publish-only link, even with an old tunnel config.
+  !link.revoked && (link.cliDesired ? link.cliMode === "managed" : link.managedTunnel);
 
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -51,39 +87,77 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const lan = yield* Config.Boolean("ONICODE_LAN")
     .pipe(Config.option)
     .parse(ConfigProvider.fromEnv({ env: entries }));
-  const tailnetOnly = yield* Config.Boolean("ONICODE_TAILNET_ONLY")
-    .pipe(Config.withDefault(false))
-    .parse(ConfigProvider.fromEnv({ env: entries }));
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const { hasCloudPublicConfig: cloudEnabled } = yield* UpConnectHooks;
+  const connectRevoked = cloudEnabled && Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
+  const connect = cloudEnabled
+    ? connectEnabled({
+        cliDesired: yield* CliState.readCliDesiredCloudLink,
+        cliMode: yield* CliState.readCliDesiredLinkMode,
+        managedTunnel: Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)),
+        revoked: connectRevoked,
+      })
+    : null;
   // Another home's service doesn't read this home's service.env.
   const servesThisHome = service.installed && service.otherBaseDir === undefined;
   return {
     service,
+    connect,
+    connectRevoked,
     lan: Option.getOrElse(lan, () => servesThisHome),
-    lanFromOldDefault:
-      Option.isNone(lan) && servesThisHome && !tailnetOnly && entries.ONICODE_HOST === undefined,
-    tailnetOnly,
+    lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.ONICODE_HOST === undefined,
     host: entries.ONICODE_HOST,
   } satisfies Setup;
 });
 
-/** The access `onicode up` applies: the flags, or what is set now. */
-const planAccess = (
-  setup: { readonly lan: boolean; readonly tailnetOnly: boolean },
-  flags: { readonly lan: Option.Option<boolean>; readonly tailnetOnly: Option.Option<boolean> },
-): { readonly access: Access; readonly ask: boolean } => {
-  if (Option.getOrElse(flags.tailnetOnly, () => false)) return { access: "tailnet", ask: false };
-  if (Option.isSome(flags.lan)) return { access: flags.lan.value ? "lan" : "off", ask: false };
-  if (Option.isSome(flags.tailnetOnly)) return { access: "off", ask: false };
-  return { access: accessOf(setup), ask: true };
+/**
+ * The routes `onicode up` starts from. With no route flag it asks about every
+ * route, starting a machine with no service from T3 Connect. Any route flag
+ * means it asks nothing and keeps the routes not named as they are.
+ */
+export const planRoutes = (
+  setup: { readonly installed: boolean; readonly connect: boolean | null; readonly lan: boolean },
+  flags: { readonly connect: Option.Option<boolean>; readonly lan: Option.Option<boolean> },
+) => {
+  const ask = Option.isNone(flags.connect) && Option.isNone(flags.lan);
+  const start = {
+    connect: setup.connect === true || (ask && !setup.installed && setup.connect !== null),
+    lan: setup.lan,
+  };
+  return {
+    routes: {
+      connect: Option.getOrElse(flags.connect, () => start.connect),
+      lan: Option.getOrElse(flags.lan, () => start.lan),
+    } satisfies Routes,
+    ask: ask
+      ? (["connect", "lan"] as const).filter((r) => r !== "connect" || setup.connect !== null)
+      : [],
+  };
 };
+
+/** A running service reads ONICODE_LAN and its T3 Connect link only when it starts. */
+const needsRestart = (before: Routes, after: Routes) =>
+  after.lan !== before.lan || (after.connect && !before.connect);
+
+const CHOICES = {
+  connect: { title: "T3 Connect", description: "Creates a tunnel to control your PC." },
+  lan: { title: "Local network", description: "LAN and tailnet. Pairing code required." },
+} satisfies Record<Route, { readonly title: string; readonly description: string }>;
 
 /** The commands hints name, run with the caller's --base-dir and launcher. */
 const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Option.Option<string>) {
+  const baseDirArgs = Option.match(baseDir, {
+    onNone: () => [],
+    onSome: (dir) => ["--base-dir", dir],
+  });
+  const command = (subcommand: string, args: ReadonlyArray<string> = []) =>
+    Effect.map(resolveHostCliCommand(subcommand, [...baseDirArgs, ...args]), (r) => r.command);
   return {
-    run: yield* resolveHostCliHint("", baseDir),
-    pair: yield* resolveHostCliHint("pair", baseDir),
-    up: yield* resolveHostCliHint("up", baseDir),
-    upNoLan: yield* resolveHostCliHint("up", baseDir, ["--no-lan"]),
+    run: yield* command(""),
+    pair: yield* command("pair"),
+    up: yield* command("up"),
+    upNoLan: yield* command("up", ["--no-lan"]),
+    connect: yield* command("connect"),
   };
 });
 type Hints = Effect.Success<ReturnType<typeof resolveHints>>;
@@ -107,27 +181,32 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           ? `installed · onicode@${service.installedVersion ?? packageJson.version}`
           : "not installed",
     ],
+    ...(setup.connect === null
+      ? []
+      : [
+          [
+            "T3 Connect",
+            setup.connect
+              ? "on · your Onicode account"
+              : setup.connectRevoked
+                ? `off · link revoked. Run \`${hints.connect}\`.`
+                : "off",
+          ] as const,
+        ]),
     [
       "Local network",
       setup.host !== undefined
         ? `overridden · ONICODE_HOST=${setup.host}`
         : setup.lanFromOldDefault
           ? "on · kept from an older install"
-          : setup.tailnetOnly
-            ? "off · tailnet only"
-            : setup.lan
-              ? "on · pairing code only"
-              : "off",
+          : setup.lan
+            ? "on · pairing code only"
+            : "off",
     ],
   ];
   const notes = [
-    ...(setup.host === undefined && accessOf(setup) === "lan"
+    ...(setup.host === undefined && setup.lan
       ? ["Anyone on your LAN or tailnet can reach the port. A pairing code is the only lock."]
-      : []),
-    ...(setup.host === undefined && setup.tailnetOnly
-      ? [
-          "Devices on your tailnet can reach the port with a pairing code, or with Tailscale sign-in if it is on.",
-        ]
       : []),
     ...(setup.lanFromOldDefault
       ? [`Older installs keep LAN access on. Turn it off: \`${hints.upNoLan}\`.`]
@@ -139,23 +218,33 @@ const formatSetup = (setup: Setup, hints: Hints) => {
   ].join("\n");
 };
 
-const formatNextSteps = (access: Access, serviceInstalled: boolean, hints: Hints) =>
-  access !== "off"
-    ? `Run \`${hints.pair}\`. Use the code on your other device.`
-    : serviceInstalled
-      ? "Remote access is off. Onicode still runs here in the background."
-      : `Remote access is off. Run \`${hints.run}\` to use Onicode here.`;
+const formatNextSteps = (routes: Routes, serviceInstalled: boolean, hints: Hints) =>
+  [
+    ...(routes.connect
+      ? ["On your other device, sign in to T3 Connect with the same account."]
+      : []),
+    ...(routes.lan ? [`Run \`${hints.pair}\`. Use the code on your other device.`] : []),
+    ...(routes.connect || routes.lan
+      ? []
+      : [
+          serviceInstalled
+            ? "Remote access is off. Onicode still runs here in the background."
+            : `Remote access is off. Run \`${hints.run}\` to use Onicode here.`,
+        ]),
+  ].join("\n");
 
 const interactiveTerminal = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
 const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly baseDir: Option.Option<string>;
+  readonly connect: Option.Option<boolean>;
   readonly lan: Option.Option<boolean>;
-  readonly tailnetOnly: Option.Option<boolean>;
   readonly yes: boolean;
+  readonly headless: boolean;
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
+  const connectHooks = yield* UpConnectHooks;
   const baseDirArgs = Option.match(flags.baseDir, {
     onNone: () => [],
     onSome: (dir) => ["--base-dir", dir],
@@ -169,51 +258,66 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       baseDir,
     });
   }
-  const current = accessOf(before);
-  const plan = planAccess(before, flags);
+  if (before.connect === null && Option.getOrElse(flags.connect, () => false)) {
+    return yield* new CliError.UserError({
+      cause: "connect",
+      userMessage: "T3 Connect is unavailable in this build.",
+    });
+  }
+
+  const current = { connect: before.connect === true, lan: before.lan };
+  // A publish-only link is not "on", but a rollback must put it back.
+  const priorPublishOnly =
+    connectHooks.hasCloudPublicConfig &&
+    (yield* CliState.readCliDesiredCloudLink) &&
+    (yield* CliState.readCliDesiredLinkMode) === "publish_only";
+  const plan = planRoutes({ ...before, installed: before.service.installed }, flags);
   const interactive = !flags.yes && interactiveTerminal();
-  let access = plan.access;
-  if (plan.ask && interactive) {
+  let routes = plan.routes;
+  if (plan.ask.length > 0 && interactive) {
     if (before.service.installed)
       yield* Console.log(`Current setup\n${formatSetup(before, hints)}\n`);
-    const choices: ReadonlyArray<{ value: Access; title: string; description: string }> = [
-      { value: "off", title: "Off", description: "Only this machine" },
-      {
-        value: "tailnet",
-        title: "Tailnet only",
-        description: "Devices on your tailnet, with a pairing code or Tailscale sign-in",
-      },
-      {
-        value: "lan",
-        title: "LAN and tailnet",
-        description: "Devices on your local network or tailnet, with a pairing code",
-      },
-    ];
     const picked = yield* Prompt.run(
-      Prompt.Select({
-        message: "Which devices may connect?",
-        choices: choices.map((choice) => ({ ...choice, selected: choice.value === plan.access })),
+      Prompt.MultiSelect({
+        message: "Allow connections through:",
+        selectAll: "Select all",
+        selectNone: "Clear all",
+        inverseSelection: "Invert selection",
+        choices: plan.ask.map((route) => ({
+          ...CHOICES[route],
+          value: route,
+          selected: plan.routes[route],
+        })),
       }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(null) }));
     if (picked === null) return yield* Console.log("Nothing changed.");
-    access = picked;
-  } else if (plan.ask && !flags.yes && !before.service.installed) {
+    routes = { connect: picked.includes("connect"), lan: picked.includes("lan") };
+  } else if (plan.ask.length > 0 && !flags.yes && !before.service.installed) {
     return yield* new CliError.UserError({
       cause: "routes",
-      userMessage:
-        "No terminal. Choose access with --lan, --tailnet-only or --no-lan, or use --yes for the default. See `onicode up --help`.",
+      userMessage: `No terminal. Choose access with ${
+        before.connect === null ? "--lan" : "--connect or --lan"
+      }, or use --yes for the default. See \`onicode up --help\`.`,
     });
   }
-  if (access !== "off" && current === "off") {
+  if (routes.connect && !current.connect) yield* requireConnectAllowed;
+  if (routes.lan && !current.lan) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
     if (!ManagedLimits.allowsRemoteClients(policy)) {
       return yield* ManagedLimits.refuseRemoteClients(policy);
     }
   }
+  const disconnect = connectHooks.disconnectCloud({
+    baseDir: flags.baseDir,
+    clearAuthorization: false,
+  });
   // Nothing to run in the background, but a route left on still gets turned off.
-  if (!before.service.installed && access === "off") {
-    if (current !== "off") yield* CliService.writeServiceEnv(baseDir, accessEnv("off"));
-    return yield* Console.log(formatNextSteps(access, false, hints));
+  if (!before.service.installed && !routes.connect && !routes.lan) {
+    if (current.connect || before.connectRevoked) {
+      yield* disconnect;
+    }
+    if (current.lan) yield* CliService.writeServiceEnv(baseDir, { ONICODE_LAN: "false" });
+    return yield* Console.log(formatNextSteps(routes, false, hints));
   }
   const { installedVersion } = before.service;
   const newer =
@@ -227,7 +331,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (access !== current || stopped);
+    (needsRestart(current, routes) || stopped);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
@@ -242,16 +346,38 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (!confirmed) return yield* Console.log("Nothing changed.");
   }
 
-  const previous = (yield* CliService.readServiceEnv(baseDir)).entries;
+  if (routes.connect && !current.connect) {
+    const linked = yield* connectHooks.linkEnvironmentForConnect({
+      headless: flags.headless,
+      installRelayClient: true,
+    });
+    if (linked === null) return;
+    yield* Console.log(
+      `✓ Signed in to T3 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
+    );
+  }
+  // A running server unlinks live; when that fails, only a restart stops its tunnel.
+  const unlinkFailed =
+    !routes.connect && (current.connect || before.connectRevoked)
+      ? (yield* disconnect).status === "failed"
+      : false;
+  const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.ONICODE_LAN;
   // Also with no service manager: the file records the choice that `onicode status` shows.
-  yield* CliService.writeServiceEnv(baseDir, accessEnv(access));
+  yield* CliService.writeServiceEnv(baseDir, { ONICODE_LAN: String(routes.lan) });
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
+  // A new T3 Connect link is undone too, with any tunnel the failed start saved, so a
+  // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
-    ? CliService.writeServiceEnv(baseDir, {
-        ONICODE_LAN: previous.ONICODE_LAN,
-        ONICODE_TAILNET_ONLY: previous.ONICODE_TAILNET_ONLY,
-      })
+    ? CliService.writeServiceEnv(baseDir, { ONICODE_LAN: previousLan }).pipe(
+        Effect.andThen(
+          !routes.connect || current.connect
+            ? Effect.void
+            : priorPublishOnly
+              ? CliState.setCliDesiredCloudLink(true, "publish_only")
+              : disconnect.pipe(Effect.asVoid),
+        ),
+      )
     : Effect.void;
   // A failed update or restart may still have started the service with the new
   // settings, so restart it once more on the old ones.
@@ -267,9 +393,8 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const printServeCommand = Effect.fn(function* (reason: string) {
     const { command } = yield* resolveHostCliCommand("serve", [
       ...baseDirArgs,
-      // Explicit either way, so ONICODE_LAN or ONICODE_TAILNET_ONLY in the shell cannot override it.
-      access === "lan" ? "--lan" : "--no-lan",
-      access === "tailnet" ? "--tailnet-only" : "--no-tailnet-only",
+      // Explicit either way, so a ONICODE_LAN in the shell cannot override the choice.
+      routes.lan ? "--lan" : "--no-lan",
     ]);
     yield* Console.log(`${reason} Keep this command running:\n  ${command}`);
     // A host wins over --lan and --no-lan, as it does in service.env.
@@ -280,6 +405,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       );
     }
   });
+  let started = false;
   if (!before.service.supported) {
     yield* printServeCommand("Background service unavailable.");
   } else {
@@ -310,27 +436,45 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       yield* printServeCommand(`Service setup failed: ${result.failed}`);
     } else if (result.changed) {
       yield* Console.log(CliService.formatServiceChange(result));
-    } else if (restart) {
-      if (!interactive && !stopped) {
-        yield* Console.log("Restarting Onicode. Running agent turns will stop.");
-      }
-      const outcome = yield* service.restart.pipe(Effect.tapError(() => rollBack));
-      if (outcome === "queued") {
-        yield* Console.log("Restart queued. This session will disconnect.");
-      }
-      if (outcome === "skipped") {
-        yield* Console.log(
-          "The installed service was not restarted. Run `onicode service status` to see why.",
-        );
+      started = true;
+    } else if (restart || (unlinkFailed && before.service.installed)) {
+      const confirmed =
+        restart ||
+        !interactive ||
+        (yield* Prompt.run(
+          Prompt.Confirm({
+            message:
+              "The running service still has T3 Connect on. Restart it? Running agent turns will stop.",
+            initial: true,
+          }),
+        ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) })));
+      if (!confirmed) {
+        const { command } = yield* resolveHostCliCommand("service restart", baseDirArgs);
+        yield* Console.log(`Run \`${command}\` to turn T3 Connect off.`);
+      } else {
+        if (!interactive && !stopped) {
+          yield* Console.log("Restarting Onicode. Running agent turns will stop.");
+        }
+        const outcome = yield* service.restart.pipe(Effect.tapError(() => rollBack));
+        if (outcome === "queued") {
+          yield* Console.log("Restart queued. This session will disconnect.");
+        }
+        if (outcome === "skipped") {
+          yield* Console.log(
+            "The installed service was not restarted. Run `onicode service status` to see why.",
+          );
+        }
+        started = outcome === "restarted";
       }
     }
   }
+  if (started && routes.connect && !current.connect) yield* waitForReachability();
 
   const after = yield* readSetup();
   yield* Console.log(
     // From what took effect: a failed service step can undo a choice.
     `\nThis machine\n${formatSetup(after, hints)}\n\n${formatNextSteps(
-      accessOf(after),
+      { connect: after.connect === true, lan: after.lan },
       after.service.installed,
       hints,
     )}`,
@@ -339,52 +483,85 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
 
 export const upCommand = Command.make("up", {
   ...projectLocationFlags,
+  connect: Flag.Boolean("connect").pipe(
+    Flag.withDescription(
+      "Allow access through T3 Connect with your Onicode account. Turn off with --no-connect.",
+    ),
+    Flag.optional,
+  ),
   lan: Flag.Boolean("lan").pipe(
     Flag.withDescription(
       "Allow LAN and tailnet connections. Anyone there can reach the port; a pairing code is the only lock. Turn off with --no-lan.",
     ),
     Flag.optional,
   ),
-  tailnetOnly: Flag.Boolean("tailnet-only").pipe(
-    Flag.withDescription(
-      "Allow tailnet connections only, not the local network. Devices connect with a pairing code, or with Tailscale sign-in when it is on.",
-    ),
-    Flag.optional,
-  ),
   yes: Flag.Boolean("yes").pipe(
     Flag.withDescription(
-      "Ask nothing. Keep the access settings. A restart stops running agent turns.",
+      "Ask nothing. Keep the access settings; a new machine gets T3 Connect. A restart stops running agent turns.",
     ),
     Flag.withDefault(false),
   ),
+  headless: headlessFlag,
 }).pipe(
   Command.withShortDescription("Set up remote access and the Onicode background service."),
   Command.withDescription(
-    "Set up remote access and the Onicode background service. An access flag skips the question. Without a terminal, a needed restart runs without asking and stops running agent turns.",
+    "Set up remote access and the Onicode background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
   ),
   Command.withExamples([
     { command: "onicode up", description: "Choose remote access." },
+    { command: "onicode up --connect", description: "Turn on T3 Connect. Keep other settings." },
     { command: "onicode up --lan", description: "Allow LAN access with pairing codes." },
-    { command: "onicode up --tailnet-only", description: "Allow only devices on your tailnet." },
     { command: "onicode up --no-lan", description: "Stop LAN access." },
     { command: "onicode up --yes", description: "Take the defaults with no questions." },
     { command: "onicode status --json", description: "Read the settings from a script." },
   ]),
-  Command.withHandler(
-    Effect.fn("cli.up.run")(function* (flags) {
-      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
-        quietLogs: true,
-      });
-      return yield* setUp(flags).pipe(
-        Effect.provide(
-          Layer.mergeAll(CliService.layer(config), ManagedPolicy.layer).pipe(
-            Layer.provideMerge(ServerConfig.layer(config)),
-            Layer.provide(Layer.succeed(References.MinimumLogLevel, "Error")),
-          ),
-        ),
-      );
-    }),
+  Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
+);
+
+export const connectCommand = Command.make("connect", {
+  ...projectLocationFlags,
+  headless: headlessFlag,
+  ...hostRequestFlags,
+}).pipe(
+  Command.withDescription(
+    "Set up T3 Connect for this machine. Same as `onicode up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
   ),
+  Command.withExamples([
+    { command: "t3 connect", description: "Sign in here and turn on T3 Connect." },
+    {
+      command: "t3 connect --for you@example.com --json",
+      description: "Ask to join that account. Approve from a signed-in device, even hours later.",
+    },
+    { command: "t3 connect request status", description: "Check that request." },
+  ]),
+  Command.withHandler((flags) =>
+    runCloudCommand(
+      flags,
+      Effect.gen(function* () {
+        if (Option.isSome(flags.for)) {
+          return yield* requestHostEnrollment({
+            baseDir: flags.baseDir,
+            address: flags.for.value,
+            json: flags.json,
+          });
+        }
+        if (flags.json) {
+          return yield* new CliError.UserError({
+            cause: "connect",
+            userMessage: "--json needs --for.",
+          });
+        }
+        return yield* setUp({
+          ...flags,
+          connect: Option.some(true),
+          lan: Option.none(),
+          yes: false,
+        });
+      }),
+      { quietLogs: true },
+    ),
+  ),
+  Command.withSubcommands([...connectSubcommands, connectRequestCommand]),
 );
 
 /** `onicode status --json`, for scripts and agents. */
@@ -397,12 +574,13 @@ const setupJson = (setup: Setup) =>
         installedVersion: setup.service.installedVersion ?? null,
         otherBaseDir: setup.service.otherBaseDir ?? null,
       },
+      connect:
+        setup.connect === null ? null : { enabled: setup.connect, revoked: setup.connectRevoked },
       lan: {
         enabled: setup.lan,
         inheritedDefault: setup.lanFromOldDefault,
         hostOverride: setup.host ?? null,
       },
-      tailnetOnly: setup.tailnetOnly,
     },
     null,
     2,
@@ -425,9 +603,12 @@ export const statusCommand = Command.make("status", {
       const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
         quietLogs: flags.json,
       });
+      // Only what readSetup reads: no database, unlike the T3 Connect commands.
       const setup = yield* readSetup().pipe(
         Effect.provide(
-          CliService.layer(config).pipe(Layer.provideMerge(ServerConfig.layer(config))),
+          Layer.merge(CliService.layer(config), ServerSecretStore.layer).pipe(
+            Layer.provideMerge(ServerConfig.layer(config)),
+          ),
         ),
       );
       if (flags.json) return yield* Console.log(setupJson(setup));

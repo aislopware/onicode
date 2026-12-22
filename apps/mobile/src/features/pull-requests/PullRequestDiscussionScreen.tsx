@@ -32,7 +32,7 @@ import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
-import { pullRequestReviewKey } from "./pullRequestReviewDrafts";
+import { pullRequestReviewKey } from "@onicode/client-runtime/pull-request-review-drafts";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
 
@@ -261,8 +261,8 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     : "gap-3 border-b border-border-subtle py-4"
                 }
               >
-                <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-                  <PullRequestAvatar actor={comment.author} size={28} decorative />
+                <View className="flex-row items-center gap-2">
+                  <PullRequestAvatar actor={comment.author} size={28} />
                   <Text className="min-w-0 flex-1 text-sm font-oni-medium">
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>

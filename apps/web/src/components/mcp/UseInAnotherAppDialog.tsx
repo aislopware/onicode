@@ -1,80 +1,88 @@
-import { agentSignInFailureMessage } from "@onicode/client-runtime/agent-sign-in-failure";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
+import { useAuth } from "@clerk/react";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  managedCapabilityDenial,
+  managedRuntimeModeDenial,
+} from "@onicode/client-runtime/contract-labels";
+import { offersLinkedEnvironments } from "@onicode/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
-  type AuthMcpClientAccess,
+  AuthMcpClientAccess,
+  AuthRelayReadScope,
+  type EnvironmentConnectReachability,
   type EnvironmentId,
-  mcpApprovalCode,
+  mcpClientScopes,
+  sessionGrantsScope,
 } from "@onicode/contracts";
-import { CheckIcon, CopyIcon } from "~/icons";
-import * as DateTime from "effect/DateTime";
-import * as Redacted from "effect/Redacted";
-import { type M, msg, T, useGT, useMessages } from "gt-react";
-import { type ReactNode, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { CheckIcon, CopyIcon } from "lucide-react";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
+import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
+import { isManagedTunnelActive } from "~/cloud/t3ConnectState";
+import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
+import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { isElectron } from "~/env";
+import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import {
   namedClipboardTarget,
   useCopyToClipboard,
   writeTextToClipboard,
 } from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
-import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { readLocalApi } from "~/localApi";
-import { authEnvironment } from "~/state/auth";
 import {
   type EnvironmentPresentation,
-  useEnvironment,
-  useEnvironmentHttpBaseUrl,
+  useEnvironmentIdentities,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
-import { serverEnvironment } from "~/state/server";
 import { useManagedPolicy } from "~/state/managedPolicy";
-import { useEnvironmentScope } from "~/state/session";
+import { mintMcpApprovalCodeOn } from "~/state/peerPairingCode";
+import { peerLinkEnvironment } from "~/state/peerLinks";
+import { useEnvironmentQuery } from "~/state/query";
+import { relayEnvironmentDiscovery } from "~/state/relay";
+import { useEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { CommandBlock } from "../CommandBlock";
-import { usePublicAccess } from "../settings/publicAccess";
-import {
-  publicAccessStatusText,
-  publicAccessSwitchDenial,
-} from "@onicode/client-runtime/public-access-status";
+import { AccessOption, accessConfig } from "../auth/ConnectAgentSurface";
+import { useAccessEnvironment } from "../settings/useAccessEnvironment";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
-import { Input } from "../ui/input";
+import { RadioGroup } from "../ui/radio-group";
+import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
-import {
-  AgentAccessPicker,
-  closestGrantable,
-  DEFAULT_AGENT_ACCESS,
-  useGrantableAgentAccess,
-} from "./AgentAccessPicker";
-import {
-  MCP_APPS,
-  type McpApp,
-  mcpHandoffAction,
-  OTHER_MCP_APP_STEPS,
-  signInWorksAt,
-} from "./mcpApps";
+import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
+import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
 import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
 export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const environment = useEnvironment(requested ?? primaryEnvironmentId);
+  const { environment, label } = useAccessEnvironment(requested);
   const gt = useGT();
-  const title = `${gt`Use Onicode in another app (MCP)`} · ${environment?.label ?? "Onicode"}`;
+  const title = `${gt`Use Onicode in another app (MCP)`} · ${label ?? "Onicode"}`;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
-        {environment !== null && environment.connection.phase === "connected" ? (
+        {environment !== null && hasCloudPublicConfig() ? (
           <Wizard key={environment.environmentId} environment={environment} title={title} />
         ) : (
           <>
             <WizardHeader title={title} />
             <WizardPanel>
-              <p className="text-sm text-muted-foreground">
-                <T>Connect to the environment first.</T>
-              </p>
+              <GateMessage
+                title={
+                  environment === null
+                    ? gt`Connect to an environment first.`
+                    : gt`T3 Connect is not available in this build.`
+                }
+              />
             </WizardPanel>
           </>
         )}
@@ -85,8 +93,11 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
 
 const STEPS = [
   msg({ context: "wizard step: choose the app" })`App`,
+  msg({ context: "wizard step: choose the access level" })`Access`,
   msg({ context: "wizard step: connect the app" })`Connect`,
 ] as const;
+const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
+type Step = 0 | 1 | 2;
 type Choice = McpApp | "other";
 
 function Wizard({
@@ -96,61 +107,416 @@ function Wizard({
   readonly environment: EnvironmentPresentation;
   readonly title: string;
 }) {
+  const gt = useGT();
   const m = useMessages();
-  const [step, setStep] = useState<0 | 1>(0);
+  const gate = useGate(environment);
+  const levels = useGrantableLevels(environment);
+  const [step, setStep] = useState<Step>(0);
   const [choice, setChoice] = useState<Choice | null>(null);
+  const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
+  const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
+  const open = gate.gate.kind === "open";
+  // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
+  const hostedApproval =
+    environment.serverConfig?.environment.capabilities.mcpHostedApproval === true;
+  const steps = hostedApproval ? HOSTED_APPROVAL_STEPS : STEPS;
+  const shownStep = hostedApproval && step === 2 ? 1 : step;
+  const next = () => setStep(step === 0 ? (hostedApproval ? 2 : 1) : 2);
+  const levelsHeading =
+    choice === null || choice === "other"
+      ? gt`What can the app do?`
+      : gt`What can ${{ app: choice.name }} do?`;
   return (
     <>
       <WizardHeader title={title}>
-        <WizardSteps
-          steps={STEPS.map((label) => m(label))}
-          currentStep={step}
-          isStepDisabled={(index) => index > step}
-          onStepChange={(index) => setStep(index === 0 ? 0 : 1)}
-        />
+        {open ? (
+          <WizardSteps
+            steps={steps.map((label) => m(label))}
+            currentStep={shownStep}
+            isStepDisabled={(index) => index > shownStep}
+            onStepChange={(index) => setStep(hostedApproval && index === 1 ? 2 : (index as Step))}
+          />
+        ) : null}
       </WizardHeader>
       <WizardPanel>
-        {step === 0 || choice === null ? (
+        {gate.gate.kind !== "open" ? (
+          <GateScreen environment={environment} gate={gate} />
+        ) : step === 0 ? (
           <AppStep choice={choice} onChoose={setChoice} />
-        ) : (
-          <ConnectStep environment={environment} choice={choice} />
-        )}
+        ) : step === 1 ? (
+          <section className="space-y-3">
+            <h3 className="text-sm font-medium">{levelsHeading}</h3>
+            <RadioGroup
+              aria-label={levelsHeading}
+              value={access}
+              onValueChange={(value) => setPicked(value as AuthMcpClientAccess)}
+            >
+              {AuthMcpClientAccess.literals.map((level) => (
+                <AccessOption
+                  key={level}
+                  access={level}
+                  selected={level === access}
+                  disabledReason={levels.get(level)}
+                  description={
+                    level === "full-access"
+                      ? gt`Runs commands and edits files without asking`
+                      : null
+                  }
+                />
+              ))}
+            </RadioGroup>
+          </section>
+        ) : choice !== null && (hostedApproval || access !== null) ? (
+          <ConnectStep
+            environment={environment}
+            mcpUrl={gate.gate.mcpUrl}
+            choice={choice}
+            access={hostedApproval ? null : access}
+          />
+        ) : null}
       </WizardPanel>
-      <WizardFooter>
-        {step === 1 ? (
-          <>
+      {open ? (
+        <WizardFooter
+          leading={step === 2 ? <ManageAccessButton environment={environment} /> : undefined}
+        >
+          {step === 1 ? (
             <Button variant="outline" onClick={() => setStep(0)}>
               <T>Back</T>
             </Button>
+          ) : null}
+          {step === 2 ? (
             <Button onClick={closeUseInAnotherApp}>
               <T>Done</T>
             </Button>
-          </>
-        ) : (
-          <Button disabled={choice === null} onClick={() => setStep(1)}>
-            <T>Next</T>
-          </Button>
-        )}
-      </WizardFooter>
+          ) : (
+            <Button disabled={step === 0 ? choice === null : access === null} onClick={next}>
+              <T>Next</T>
+            </Button>
+          )}
+        </WizardFooter>
+      ) : null}
     </>
   );
 }
 
-function AppLogo({ app }: { readonly app: McpApp }) {
-  if (typeof app.logo === "string") {
-    return (
-      <img
-        src={app.logo}
-        alt=""
-        className="size-10 rounded-lg ring-1 ring-black/10 dark:ring-white/12"
-      />
-    );
+/** The level the Access step starts at: Auto, else the next one down that can be granted. */
+const DEFAULT_LEVELS: readonly AuthMcpClientAccess[] = [
+  "auto",
+  "auto-accept-edits",
+  "approval-required",
+  "read-only",
+];
+
+/** Why each level cannot be granted on this environment; absent when it can. */
+function useGrantableLevels(environment: EnvironmentPresentation) {
+  const environmentId = environment.environmentId;
+  const session = useEnvironmentSessionState(environmentId).data;
+  const canMint = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const policy = useManagedPolicy(environmentId);
+  const gt = useGT();
+  const messages = useMessages();
+  // The server refuses codes for any level when its policy keeps remote clients out.
+  const remoteDenial = managedCapabilityDenial(policy, "remoteClients", messages);
+  return new Map(
+    AuthMcpClientAccess.literals.flatMap((level) => {
+      const reason =
+        remoteDenial ??
+        (!canMint
+          ? gt`This device needs the Manage access permission on ${{ environment: environment.label }}.`
+          : session === null ||
+              !mcpClientScopes(level).every((scope) => sessionGrantsScope(session, scope))
+            ? gt`This device cannot grant this on ${{ environment: environment.label }}.`
+            : level === "read-only"
+              ? undefined
+              : managedRuntimeModeDenial(policy, level, messages));
+      return reason === undefined ? [] : [[level, reason] as const];
+    }),
+  );
+}
+
+function useGate(environment: EnvironmentPresentation) {
+  const environmentId = environment.environmentId;
+  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const controller = useCloudLinkController(environmentId);
+  const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
+  const thisMachine =
+    environmentId === usePrimaryEnvironmentId() ||
+    isDesktopLocalConnectionTarget(environment.entry.target);
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+    reportFailure: false,
+  });
+  const runCheck = useAtomCommand(checkReachability, { reportFailure: false });
+  const readState = useAtomCommand(readLinkState, { reportFailure: false });
+  const m = useMessages();
+  // The gate opens on a check it ran, or on a newer one the link state reports. A failed run
+  // counts only server checks newer than `since` (see afterFailedCheck); null waits for a retry.
+  const [check, setCheck] = useState<
+    | "idle"
+    | "running"
+    | { readonly result: EnvironmentConnectReachability | null; readonly since: string | null }
+  >("idle");
+  const [connecting, setConnecting] = useState(false);
+  const linkState = controller.linkState.data;
+  const reported = linkState?.reachability;
+  const serverConfig = environment.serverConfig;
+  const connected = environment.connection.phase === "connected";
+  const relayEntry = discovery.environments.get(environmentId);
+  const gate = resolveMcpGate(
+    {
+      signedIn: isSignedIn,
+      connected,
+      approvalCodes:
+        serverConfig === null
+          ? undefined
+          : serverConfig.environment.capabilities.mcpApprovalCodes === true,
+      canReadRelay,
+      linkState,
+      linkStateError: controller.linkState.error,
+      thisMachine,
+      relay:
+        !discovery.refreshing && (discovery.offline || Option.isSome(discovery.error))
+          ? { status: "failed" }
+          : discovery.listed
+            ? {
+                status: "listed",
+                endpoint: relayEntry?.environment.endpoint,
+                availability: relayEntry?.availability,
+              }
+            : { status: "loading" },
+      reachability:
+        typeof check === "string"
+          ? "checking"
+          : reported !== undefined && check.since !== null && reported.checkedAt > check.since
+            ? reported
+            : check.result,
+    },
+    m,
+  );
+  const runReachabilityCheck = async () => {
+    setCheck("running");
+    // A saved machine's address comes from T3 Connect's list, which can be stale.
+    if (!thisMachine) void refreshDiscovery();
+    const prior = readCachedCloudLinkState({ environmentId });
+    const result = await runCheck({ target: { environmentId } });
+    controller.linkState.refresh();
+    if (result._tag === "Success") {
+      setCheck({ result: result.value, since: result.value.checkedAt });
+      return;
+    }
+    const latest = await readState({ target: { environmentId } });
+    setCheck(afterFailedCheck(prior, latest._tag === "Success" ? latest.value : null));
+  };
+  const turnOn = async () => {
+    setConnecting(true);
+    const ok = await controller.reconcileCloudState({
+      managedTunnel: true,
+      publish: controller.publishAgentActivity,
+    });
+    if (!ok) setConnecting(false);
+  };
+  // A cached link state can name a tunnel on a disconnected machine; checking it would fail and
+  // spend the one automatic check.
+  const canCheck = connected && linkState !== null && isManagedTunnelActive(linkState, undefined);
+  const checkOnce = useEffectEvent(() => {
+    if (check === "idle") void runReachabilityCheck();
+  });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- asks the server to check its tunnel once one exists
+  useEffect(() => {
+    if (canCheck) queueMicrotask(checkOnce);
+    // A tunnel that went away takes its check with it, so a new one is checked before it opens.
+    else queueMicrotask(() => setCheck("idle"));
+  }, [canCheck]);
+  // T3 Connect lists machines only once something asks, and a saved machine's gate reads that list.
+  const discoverIfUnasked = useEffectEvent(() => {
+    if (!thisMachine && !discovery.listed && !discovery.refreshing) void refreshDiscovery();
+  });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- asks T3 Connect for its machine list once the wizard opens signed in
+  useEffect(() => {
+    if (isSignedIn) discoverIfUnasked();
+  }, [isSignedIn]);
+  // An opened tunnel ends the attempt, so a tunnel turned off later offers Turn on again.
+  if (connecting && gate.kind === "open") setConnecting(false);
+  // An open gate keeps polling so the URL goes away if the host turns its tunnel off.
+  const polling =
+    gate.kind === "open" || gate.kind === "offline" || (connecting && gate.kind === "turn-on");
+  const refreshLinkState = useEffectEvent(() => controller.linkState.refresh());
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- polls the server's link state while the tunnel starts or is in use; the server has no push for it
+  useEffect(() => {
+    if (!polling) return;
+    const interval = window.setInterval(() => refreshLinkState(), 5_000);
+    return () => window.clearInterval(interval);
+  }, [polling]);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- stops showing Connecting once a started tunnel has had time to come up
+  useEffect(() => {
+    if (!connecting) return;
+    const timeout = window.setTimeout(() => setConnecting(false), 90_000);
+    return () => window.clearTimeout(timeout);
+  }, [connecting]);
+  return {
+    gate,
+    connecting,
+    check: runReachabilityCheck,
+    // A disconnected machine cannot be checked; its list entry says when it is back.
+    refreshList: () => void refreshDiscovery(),
+    turnOn,
+    operationError: controller.operationError,
+    tunnelLimit: controller.tunnelLimit,
+  };
+}
+
+type Gate = ReturnType<typeof useGate>;
+
+function GateScreen({
+  environment,
+  gate: { gate, connecting, check, refreshList, turnOn, operationError, tunnelLimit },
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly gate: Gate;
+}) {
+  const name = environment.label;
+  const gt = useGT();
+  const turnOnHere = useT3ConnectTurnOn(environment.environmentId);
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const retry = (onClick: () => void) => (
+    <Button variant="outline" onClick={onClick}>
+      <T>Check again</T>
+    </Button>
+  );
+  const offlineTitle = gt`${{ environment: name }}'s T3 Connect is offline`;
+  const cannotCheckTitle = gt`Can't check T3 Connect on ${{ environment: name }}`;
+  const checkAgain = retry(() => void check());
+  switch (gate.kind) {
+    case "checking":
+      return (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner size="sm" tone="muted" />
+          <T>Checking T3 Connect…</T>
+        </p>
+      );
+    case "sign-in":
+      return (
+        <GateMessage
+          title={gt`Sign in to T3 Connect`}
+          lines={[
+            gt`Apps like Poke and Claude run in the cloud. They need a public address to reach ${{ environment: name }}.`,
+            gt`T3 Connect gives ${{ environment: name }} that address. Each app still needs your approval.`,
+          ]}
+        >
+          {/* Clerk's sign-in is its own modal, so this dialog closes first. */}
+          <Button
+            onClick={() => {
+              closeUseInAnotherApp();
+              openAuthPrompt();
+            }}
+          >
+            <T>Sign in to T3 Connect</T>
+          </Button>
+        </GateMessage>
+      );
+    case "disconnected":
+      return gate.relay === null ? (
+        <GateMessage title={gt`Connect to ${{ environment: name }} first.`} />
+      ) : (
+        <GateMessage title={gate.relay === "offline" ? offlineTitle : cannotCheckTitle}>
+          {retry(refreshList)}
+        </GateMessage>
+      );
+    case "update":
+      return <GateMessage title={gt`Update Onicode on ${{ environment: name }}`} />;
+    case "no-relay-read":
+      return (
+        <GateMessage
+          title={cannotCheckTitle}
+          lines={[gt`This device needs the View relay permission on ${{ environment: name }}.`]}
+        />
+      );
+    case "error":
+      return (
+        <GateMessage title={cannotCheckTitle} lines={[gate.message]}>
+          {checkAgain}
+        </GateMessage>
+      );
+    case "turn-on":
+    case "offline": {
+      if (gate.kind === "offline" && !connecting) {
+        const reachability = gate.reachability;
+        return (
+          <GateMessage
+            title={reachability ? offlineTitle : cannotCheckTitle}
+            lines={reachability ? [reachability.reason, gt`Fix: ${{ fix: reachability.fix }}`] : []}
+          >
+            {checkAgain}
+          </GateMessage>
+        );
+      }
+      return (
+        <GateMessage
+          title={gt`Turn on T3 Connect for ${{ environment: name }}`}
+          lines={[
+            gt`${{ environment: name }} gets a public https address, with no router setup.`,
+            gt`Only apps you approve can use it. You can turn it off in Settings.`,
+          ]}
+        >
+          {turnOnHere.kind === "here" ? (
+            <div className="space-y-2">
+              <Button disabled={connecting} onClick={() => void turnOn()}>
+                {connecting ? gt`Connecting…` : gt`Turn on`}
+              </Button>
+              {operationError ? (
+                <p className="text-xs text-destructive-foreground">{operationError}</p>
+              ) : null}
+              {tunnelLimit !== null ? (
+                <>
+                  <p className="text-sm text-destructive-foreground">
+                    <T>Your T3 Connect account is out of tunnels.</T>
+                  </p>
+                  <ManageAccessButton environment={environment} label={gt`Manage tunnels`} />
+                </>
+              ) : null}
+            </div>
+          ) : turnOnHere.kind === "policy" ? (
+            <p className="text-sm text-muted-foreground">{turnOnHere.reason}</p>
+          ) : (
+            <div className="space-y-2 text-sm">
+              <CommandBlock command="t3 connect link" />
+              <p>
+                <T>
+                  Restart Onicode on <Var>{name}</Var>.
+                </T>
+              </p>
+              {checkAgain}
+            </div>
+          )}
+        </GateMessage>
+      );
+    }
+    case "open":
+      return null;
   }
-  const Logo = app.logo;
+}
+
+function GateMessage({
+  title,
+  lines = [],
+  children,
+}: {
+  readonly title: string;
+  readonly lines?: readonly string[];
+  readonly children?: ReactNode;
+}) {
   return (
-    <span className="grid size-10 place-items-center rounded-lg bg-card ring-1 ring-black/10 dark:ring-white/12">
-      <Logo aria-hidden className="size-6" />
-    </span>
+    <section className="space-y-3">
+      <h3 className="text-base font-medium">{title}</h3>
+      {lines.length > 0 ? (
+        <div className="space-y-1 text-sm text-muted-foreground">
+          {lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      ) : null}
+      {children}
+    </section>
   );
 }
 
@@ -166,8 +532,8 @@ function AppStep({
       <h3 className="text-sm font-medium">
         <T>Which app?</T>
       </h3>
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-        {MCP_APPS.map((app) => (
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+        {MCP_APPS.filter((app) => !app.hidden).map((app) => (
           <button
             key={app.id}
             type="button"
@@ -175,7 +541,11 @@ function AppStep({
             onClick={() => onChoose(app)}
             className="flex min-w-0 flex-col items-center gap-2 rounded-lg border border-transparent px-1 py-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-primary/8"
           >
-            <AppLogo app={app} />
+            <img
+              src={app.logo}
+              alt=""
+              className="size-10 rounded-lg ring-1 ring-black/10 dark:ring-white/12"
+            />
             <span className="max-w-full truncate whitespace-nowrap text-xs font-medium">
               {app.name}
             </span>
@@ -196,53 +566,40 @@ function AppStep({
 
 function ConnectStep({
   environment,
+  mcpUrl,
   choice,
+  access,
 }: {
   readonly environment: EnvironmentPresentation;
+  readonly mcpUrl: string;
   readonly choice: Choice;
+  /** Null when the sign-in page asks for the level, so no code is needed. */
+  readonly access: AuthMcpClientAccess | null;
 }) {
+  const [anotherWay, setAnotherWay] = useState(choice === "other");
   const gt = useGT();
   const m = useMessages();
   const app = choice === "other" ? null : choice;
-  const environmentId = environment.environmentId;
-  const publicAccess = usePublicAccess(environmentId);
-  const baseUrl = useEnvironmentHttpBaseUrl(environmentId);
-  const deviceUrl = baseUrl === null ? null : `${baseUrl.replace(/\/+$/u, "")}/mcp`;
-  const [anotherWay, setAnotherWay] = useState(app === null);
-  // A cloud app reaches only a public address; anything else can use this device's when an agent
-  // can sign in there.
-  const usableDeviceUrl = deviceUrl !== null && signInWorksAt(deviceUrl) ? deviceUrl : null;
-  const mcpUrl =
-    app?.reach === "cloud" ? publicAccess.mcpUrl : (usableDeviceUrl ?? publicAccess.mcpUrl);
-  if (mcpUrl === null) {
-    const httpOnlyUrl = app?.reach !== "cloud" ? deviceUrl : null;
-    return (
-      <section className="space-y-4">
-        <PublicAgentsGate environmentId={environmentId} app={app} httpOnly={httpOnlyUrl !== null} />
-        {/* A token needs no sign-in, so it works over plain http too. */}
-        {httpOnlyUrl === null ? null : (
-          <AgentToken environment={environment} mcpUrl={httpOnlyUrl} />
-        )}
-      </section>
+  const code =
+    access === null ? (
+      <p className="text-sm text-muted-foreground">
+        {app === null
+          ? gt`When the app opens the sign-in page, choose what it may do and approve with your T3 Connect account.`
+          : gt`When ${{ app: app.name }} opens the sign-in page, choose what it may do and approve with your T3 Connect account.`}
+      </p>
+    ) : (
+      <ApprovalCode
+        key={access}
+        environmentId={environment.environmentId}
+        name={environment.label}
+        access={access}
+      />
     );
-  }
-  const approve = (
-    <p className="text-sm text-muted-foreground">
-      {app === null
-        ? gt`When the app opens its sign-in page, approve it in Onicode on any of your devices, and check that both show the same code.`
-        : gt`When ${{ app: app.name }} opens its sign-in page, approve it in Onicode on any of your devices, and check that both show the same code.`}
-    </p>
-  );
-  const publicLine =
-    app?.reach !== "cloud" && publicAccess.mcpUrl !== null && publicAccess.mcpUrl !== mcpUrl ? (
-      <CopyRow label={gt`Public URL`} value={publicAccess.mcpUrl} />
-    ) : null;
   if (anotherWay || app === null) {
     const message = app?.handoff.kind === "copy-message" ? app.handoff.message(mcpUrl) : null;
     return (
       <section className="space-y-4">
         <CopyRow label={gt`URL`} value={mcpUrl} />
-        {publicLine}
         {message ? (
           <CopyRow label={gt({ context: "message to send" })`Message`} value={message} />
         ) : null}
@@ -251,14 +608,22 @@ function ConnectStep({
             <li key={step}>{m(step)}</li>
           ))}
         </ol>
-        {approve}
-        <AgentCode environment={environment} />
-        <AgentToken environment={environment} mcpUrl={mcpUrl} />
+        {app === null ? (
+          <p className="text-xs text-muted-foreground">
+            <T>Apps that require their own client ID cannot connect.</T>
+          </p>
+        ) : app.docs ? (
+          <TextButton onClick={() => openLink(app.docs ?? "", m)}>
+            {gt`${{ app: app.name }} help`}
+          </TextButton>
+        ) : null}
+        {code}
         {app === null ? null : (
           <TextButton onClick={() => setAnotherWay(false)}>
             {app.handoff.kind === "commands" ? gt`Back to commands` : gt`Back to one click`}
           </TextButton>
         )}
+        <LinkedLine environment={environment} access={access} />
       </section>
     );
   }
@@ -266,88 +631,11 @@ function ConnectStep({
     <section className="space-y-4">
       <PrimaryAction app={app} mcpUrl={mcpUrl} />
       <CopyRow label={gt`URL`} value={mcpUrl} />
-      {publicLine}
-      {approve}
+      {code}
       <TextButton onClick={() => setAnotherWay(true)}>
         <T>Set up another way</T>
       </TextButton>
-    </section>
-  );
-}
-
-/** Cloud apps call from the internet, so they need public agents on; this turns it on here. */
-function PublicAgentsGate({
-  environmentId,
-  app,
-  httpOnly,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly app: McpApp | null;
-  /** This device reaches the environment over plain http, where agents cannot sign in. */
-  readonly httpOnly: boolean;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const { agents, status } = usePublicAccess(environmentId);
-  const canChange = useEnvironmentScope(environmentId, AuthAccessWriteScope);
-  const updateSettings = useUpdateEnvironmentSettings(environmentId);
-  const denial = publicAccessSwitchDenial(
-    useManagedPolicy(environmentId),
-    "publicAgentsEnabled",
-    false,
-    m,
-  );
-  const statusText = status === null ? null : publicAccessStatusText(status, m);
-  return (
-    <section className="space-y-3">
-      <h3 className="text-sm font-medium">
-        {httpOnly
-          ? gt`Agents sign in only over https`
-          : app === null
-            ? gt`The app needs a public address`
-            : gt`${{ app: app.name }} needs a public address`}
-      </h3>
-      <p className="text-sm text-muted-foreground">
-        {httpOnly ? (
-          <T>
-            This device reaches the environment over plain http, where agents cannot finish signing
-            in. Use Tailscale HTTPS in Settings → Sharing &amp; access, run the agent on the
-            computer running Onicode, or turn on public agents.
-          </T>
-        ) : (
-          <T>
-            Cloud apps reach Onicode from the internet. Public agents publishes only /mcp, its
-            sign-in and file uploads through Tailscale Funnel; every app still needs your approval.
-            The tailnet needs HTTPS certificates and the funnel node attribute.
-          </T>
-        )}
-      </p>
-      {agents ? null : (
-        <Button
-          disabled={!canChange || denial !== undefined}
-          onClick={() => void updateSettings({ publicAgentsEnabled: true })}
-        >
-          <T>Turn on public agents</T>
-        </Button>
-      )}
-      {denial !== undefined && !agents ? (
-        <p className="text-xs text-muted-foreground">{denial}</p>
-      ) : !canChange && !agents ? (
-        <p className="text-xs text-muted-foreground">
-          <T>This device cannot change this environment's settings.</T>
-        </p>
-      ) : null}
-      {statusText ? (
-        <p
-          className={
-            status?._tag === "failed"
-              ? "text-sm text-destructive-foreground"
-              : "text-sm text-muted-foreground"
-          }
-        >
-          {statusText}
-        </p>
-      ) : null}
+      <LinkedLine environment={environment} access={access} />
     </section>
   );
 }
@@ -371,18 +659,15 @@ function TextButton({
 }
 
 function openLink(url: string, m: M) {
-  const api = readLocalApi();
-  if (api === undefined) {
-    window.open(url, "_blank", "noopener,noreferrer");
-    return;
-  }
-  void api.shell.openExternal(url).catch((error: unknown) =>
-    toastManager.add({
-      type: "error",
-      title: m(msg("Could not open the link")),
-      description: thrownErrorMessage(error, m) ?? url,
-    }),
-  );
+  void readLocalApi()
+    ?.shell.openExternal(url)
+    .catch((error: unknown) =>
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not open the link")),
+        description: thrownErrorMessage(error, m) ?? url,
+      }),
+    );
 }
 
 function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl: string }) {
@@ -405,14 +690,22 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
       </div>
     );
   }
-
+  const { copy, link, appLink } = action;
+  // The desktop app reports a link nothing opens and falls back; a browser cannot tell, and
+  // opens an app link in place (a new tab for it would stay blank), so its toast keeps the web.
+  const openApp = () => {
+    if (appLink === null) return openLink(link, m);
+    if (!isElectron) return window.location.assign(appLink);
+    void readLocalApi()
+      ?.shell.openExternal(appLink)
+      .catch(() => openLink(link, m));
+  };
   const handOff = async () => {
-    if (action.copy !== null) {
+    if (copy !== null) {
       // The app opens only once the copy lands, so it never gets an older clipboard.
-      const copied = await writeTextToClipboard(
-        action.copy.text,
-        namedClipboardTarget(action.copy.title),
-      ).catch(() => false);
+      const copied = await writeTextToClipboard(copy.text, namedClipboardTarget(copy.title)).catch(
+        () => false,
+      );
       if (!copied) {
         toastManager.add({
           type: "error",
@@ -421,9 +714,23 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
         });
         return;
       }
-      toastManager.add({ type: "success", title: action.copy.title });
+      toastManager.add({
+        type: "success",
+        title: copy.title,
+        // A browser can block an open that follows the copy, and no platform reliably reports an
+        // app link nothing handles (Linux says it opened), so these keep a way through.
+        ...(isElectron && appLink === null
+          ? {}
+          : {
+              actionProps: {
+                children:
+                  appLink === null ? gt`Open ${{ app: app.name }}` : gt`Get ${{ app: app.name }}`,
+                onClick: () => openLink(link, m),
+              },
+            }),
+      });
     }
-    openLink(action.link, m);
+    openApp();
   };
   return (
     <div className="space-y-2">
@@ -435,156 +742,74 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
   );
 }
 
-/** "Get code" mints on click; a code is shown once and never copied by itself. */
-function AgentCode({ environment }: { readonly environment: EnvironmentPresentation }) {
+/** "Get code" mints on click; the code is never copied or sent anywhere by itself. */
+function ApprovalCode({
+  environmentId,
+  name,
+  access,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly name: string;
+  readonly access: AuthMcpClientAccess;
+}) {
+  const [code, setCode] = useState<{
+    readonly credential: string;
+    readonly expiresAt: number;
+  } | null>(null);
   const gt = useGT();
-  const denied = useGrantableAgentAccess(environment.environmentId, environment.label);
-  const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
-  const access = picked ?? closestGrantable(DEFAULT_AGENT_ACCESS, denied);
-  const [code, setCode] = useState<{ readonly value: string; readonly expiresAt: number } | null>(
-    null,
-  );
+  const m = useMessages();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mint = useAtomCommand(authEnvironment.createPairingCredential, { reportFailure: false });
   const now = useNowSecond();
-  if (access === null) return null;
   const live = code !== null && now < code.expiresAt;
-  const left = code === null ? 0 : Math.max(0, Math.floor((code.expiresAt - now) / 1000));
-  const getCode = async () => {
+  const mint = async () => {
     setPending(true);
     setError(null);
-    const result = await mint({
-      environmentId: environment.environmentId,
-      input: { access, purpose: "agent", label: gt`Agent code` },
-    });
+    const result = await mintMcpApprovalCodeOn(environmentId, access);
     setPending(false);
-    if (result._tag === "Success") {
+    if (Result.isSuccess(result)) {
       setCode({
-        value: mcpApprovalCode(access, result.value.credential),
-        expiresAt: DateTime.toEpochMillis(result.value.expiresAt),
+        credential: result.success.credential,
+        expiresAt: result.success.expiresAt.epochMilliseconds,
       });
     } else {
-      setError(gt`Could not get a code from ${{ environment: environment.label }}. Try again.`);
+      setError(gt`Could not get a code from ${{ environment: name }}. Try again.`);
     }
   };
+  const left = code === null ? 0 : Math.max(0, Math.floor((code.expiresAt - now) / 1000));
   return (
-    <details className="group rounded-lg border border-border px-3 py-2">
-      <summary className="cursor-pointer list-none text-sm font-medium outline-none focus-visible:underline [&::-webkit-details-marker]:hidden">
-        <T>No Onicode device at hand? Approve with a code</T>
-      </summary>
-      <div className="mt-3 space-y-3">
-        <p className="text-xs text-muted-foreground">
-          <T>Enter the code on the app's sign-in page. It sets what the app may do.</T>
-        </p>
-        <AgentAccessPicker
-          label={gt`What it may do`}
-          value={access}
-          denied={denied}
-          onChange={(next) => {
-            setPicked(next);
-            setCode(null);
-          }}
-          disabled={pending}
-        />
-        {live ? (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm">
+          <T>
+            Code to approve{" "}
+            <span className="font-medium">
+              <Var>{m(accessConfig[access].label)}</Var>
+            </span>
+          </T>
+        </span>
+        {live ? null : (
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => void mint()}>
+            {pending ? gt`Getting code…` : code === null ? gt`Get code` : gt`New code`}
+          </Button>
+        )}
+      </div>
+      {code !== null ? (
+        live ? (
           <>
-            <CopyRow label={gt({ context: "approval code" })`Code`} value={code.value} />
+            <CopyRow label={gt({ context: "approval code" })`Code`} value={code.credential} />
             <p className="text-xs text-muted-foreground">
               {gt`Expires ${{ time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` }} · one use`}
             </p>
           </>
         ) : (
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => void getCode()}>
-            {pending ? gt`Getting code…` : code === null ? gt`Get code` : gt`New code`}
-          </Button>
-        )}
-        {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
-      </div>
-    </details>
-  );
-}
-
-/** For apps that send a fixed Authorization header instead of signing in. */
-function AgentToken({
-  environment,
-  mcpUrl,
-}: {
-  readonly environment: EnvironmentPresentation;
-  readonly mcpUrl: string;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const denied = useGrantableAgentAccess(environment.environmentId, environment.label);
-  const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
-  const access = picked ?? closestGrantable(DEFAULT_AGENT_ACCESS, denied);
-  const [label, setLabel] = useState("");
-  const [token, setToken] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const issue = useAtomCommand(serverEnvironment.issueAgentToken, { reportFailure: false });
-  if (access === null) return null;
-  const create = async () => {
-    setPending(true);
-    setError(null);
-    const result = await issue({
-      environmentId: environment.environmentId,
-      input: { label: label.trim(), access },
-    });
-    setPending(false);
-    if (result._tag === "Success") setToken(Redacted.value(result.value.token));
-    else setError(agentSignInFailureMessage(squashAtomCommandFailure(result), m));
-  };
-  return (
-    <details className="group rounded-lg border border-border px-3 py-2">
-      <summary className="cursor-pointer list-none text-sm font-medium outline-none focus-visible:underline [&::-webkit-details-marker]:hidden">
-        <T>App without sign-in? Create a token</T>
-      </summary>
-      <div className="mt-3 space-y-3">
-        {token === null ? (
-          <>
-            <p className="text-xs text-muted-foreground">
-              <T>
-                The app sends it as a bearer token. It works for 30 days until revoked under
-                Authorized clients.
-              </T>
-            </p>
-            <Input
-              value={label}
-              onChange={(event) => setLabel(event.currentTarget.value)}
-              placeholder={gt`Name, such as Nightly triage`}
-              aria-label={gt`Token name`}
-              disabled={pending}
-            />
-            <AgentAccessPicker
-              label={gt`What it may do`}
-              value={access}
-              denied={denied}
-              onChange={setPicked}
-              disabled={pending}
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending || label.trim() === ""}
-              onClick={() => void create()}
-            >
-              {pending ? gt`Creating…` : gt`Create token`}
-            </Button>
-          </>
-        ) : (
-          <>
-            <CopyRow label={gt`Token`} value={token} />
-            <CopyRow label={gt`Header`} value={`Authorization: Bearer ${token}`} />
-            <CopyRow label={gt`URL`} value={mcpUrl} />
-            <p className="text-xs text-muted-foreground">
-              <T>Copy it now; Onicode does not show it again.</T>
-            </p>
-          </>
-        )}
-        {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
-      </div>
-    </details>
+          <p className="text-xs text-muted-foreground">
+            <T>The code expired.</T>
+          </p>
+        )
+      ) : null}
+      {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
+    </div>
   );
 }
 
@@ -607,5 +832,65 @@ function CopyRow({ label, value }: { readonly label: string; readonly value: str
         {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
       </Button>
     </div>
+  );
+}
+
+const levelRank = (level: AuthMcpClientAccess) => AuthMcpClientAccess.literals.indexOf(level);
+
+/** Machines this environment links to, at the level a call forwarded there gets. */
+function LinkedLine({
+  environment,
+  access,
+}: {
+  readonly environment: EnvironmentPresentation;
+  /** Null when the level is picked later; each link then shows its own. */
+  readonly access: AuthMcpClientAccess | null;
+}) {
+  const offered = offersLinkedEnvironments(environment.serverConfig);
+  const links = useEnvironmentQuery(
+    offered
+      ? peerLinkEnvironment.list({ environmentId: environment.environmentId, input: {} })
+      : null,
+  ).data?.links;
+  const identities = useEnvironmentIdentities();
+  const gt = useGT();
+  const m = useMessages();
+  if (!offered || links === undefined || links.length === 0) return null;
+  const named = links.map((link) => {
+    const name =
+      identities.find((identity) => identity.environmentId === link.environmentId)?.label ??
+      link.label;
+    // A forwarded call keeps the lower of the app's level and the link's own.
+    const level =
+      access === null || levelRank(link.access) < levelRank(access) ? link.access : access;
+    return `${name} · ${link.status === "expired" ? gt`Expired` : m(accessConfig[level].label)}`;
+  });
+  return (
+    <p className="text-xs text-muted-foreground">
+      {gt`Linked: ${{ environments: named.join(", ") }}`}
+    </p>
+  );
+}
+
+/** Opens Sharing & access on this environment, where its clients and T3 Connect tunnels live. */
+function ManageAccessButton({
+  environment,
+  label,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly label?: string;
+}) {
+  const navigate = useNavigate();
+  const gt = useGT();
+  return (
+    <Button
+      variant="ghost"
+      onClick={() => {
+        closeUseInAnotherApp();
+        void navigate({ to: "/settings/access", search: { machine: environment.environmentId } });
+      }}
+    >
+      {label ?? gt`Manage access`}
+    </Button>
   );
 }

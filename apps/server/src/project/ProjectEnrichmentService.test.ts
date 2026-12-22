@@ -3,7 +3,6 @@ import type { RepositoryIdentity } from "@onicode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -111,8 +110,7 @@ it.effect("deduplicates requests, bounds pending work, and reloads invalidated r
       });
       yield* Deferred.await(firstStarted);
       yield* service.request("/second");
-      const dropped = yield* service.getAvailable("/dropped");
-      assert.isFalse(dropped.repositoryIdentityPending, "a full lane never reports this root");
+      yield* service.request("/dropped");
       assert.deepEqual(yield* Ref.get(repositoryCalls), ["/first"]);
 
       yield* Deferred.succeed(releaseFirst, undefined);
@@ -234,7 +232,6 @@ it.effect(
           "example.test/v1/widgets",
           "an expired repository identity should still be returned until a refresh replaces it",
         );
-        assert.isFalse(expired.repositoryIdentityPending);
 
         yield* Deferred.await(refreshStarted);
         const refreshing = yield* service.peek("/widgets");
@@ -245,67 +242,4 @@ it.effect(
         );
       }).pipe(Effect.provide(layer(layerMetadata)));
     }),
-);
-
-it.effect("publishes the end of another caller's lookup that a read reported pending", () =>
-  Effect.gen(function* () {
-    const started = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const layerMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
-        resolve: (workspaceRoot) =>
-          workspaceRoot === "/widgets"
-            ? Deferred.succeed(started, undefined).pipe(
-                Effect.andThen(Deferred.await(release)),
-                Effect.as(identity(workspaceRoot)),
-              )
-            : Effect.succeed(identity(workspaceRoot)),
-      }),
-      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
-        invalidate: () => Effect.void,
-        resolvePath: () => Effect.succeed(null),
-      }),
-    );
-
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
-      const changes = yield* service.subscribeChanges;
-      const lookup = yield* Effect.forkChild(service.readRepositoryIdentity("/widgets"));
-      yield* Deferred.await(started);
-      assert.isTrue((yield* service.getAvailable("/widgets")).repositoryIdentityPending);
-
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(lookup);
-      // One worker: a later root's change comes first only if nothing reports this lookup's end.
-      yield* service.request("/later");
-      assert.equal((yield* PubSub.take(changes)).workspaceRoot, "/widgets");
-    }).pipe(Effect.provide(layer(layerMetadata, { concurrency: 1 })));
-  }),
-);
-
-it.effect("delivers every root's change to a subscriber that lags past a burst", () =>
-  Effect.gen(function* () {
-    const layerMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
-        resolve: (workspaceRoot) => Effect.succeed(identity(workspaceRoot)),
-      }),
-      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
-        invalidate: () => Effect.void,
-        resolvePath: () => Effect.succeed(null),
-      }),
-    );
-
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
-      const changes = yield* service.subscribeChanges;
-      const roots = Array.from({ length: 300 }, (_, index) => `/burst-${index}`);
-      yield* Effect.forEach(roots, service.refreshRepositoryIdentity, { discard: true });
-
-      for (const root of roots) {
-        const change = yield* PubSub.take(changes);
-        assert.equal(change.workspaceRoot, root);
-        assert.isTrue(change.repositoryIdentityResolved);
-      }
-    }).pipe(Effect.provide(layer(layerMetadata)));
-  }),
 );

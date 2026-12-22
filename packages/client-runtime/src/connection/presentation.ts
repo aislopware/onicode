@@ -1,7 +1,8 @@
-import type { ServerConfig, VersionMismatchDetails } from "@onicode/contracts";
+import type { ServerConfig } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 import * as Option from "effect/Option";
-import { mSource, msg, type M } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
@@ -23,8 +24,11 @@ export interface EnvironmentConnectionPresentation {
   /** `error` as marked text, when the failure carries it. Read both through `connectionErrorText`. */
   readonly i18nError?: MarkedText;
   readonly traceId: string | null;
-  /** Structured version mismatch details when blocked on version sync. */
-  readonly versionMismatch?: VersionMismatchDetails;
+  /**
+   * Set while reconnecting because the host has not approved this device yet. `error` then
+   * says where to approve it and shows the code, and is not a failure.
+   */
+  readonly awaitingApproval?: true;
 }
 
 /**
@@ -44,20 +48,27 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "versionMismatch"> {
-  const versionMismatch =
-    failure?._tag === "ConnectionBlockedError" ? failure.versionMismatch : undefined;
+): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
   return {
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
-    ...(versionMismatch !== undefined ? { versionMismatch } : {}),
   };
 }
 
 export function presentConnectionState(
   state: SupervisorConnectionState,
 ): EnvironmentConnectionPresentation {
+  if (
+    (state.phase === "connecting" || state.phase === "backoff") &&
+    state.lastFailure?.reason === "approval-pending"
+  ) {
+    return {
+      phase: "reconnecting",
+      ...failureError(state.lastFailure),
+      awaitingApproval: true,
+    };
+  }
   switch (state.phase) {
     case "available":
       return { phase: "available", error: null, traceId: null };
@@ -105,23 +116,17 @@ export function connectionStatusText(
     case "offline":
       return resolve(msg({ context: "connection status" })`Offline`);
     case "connecting":
-      return resolve(msg("Connecting…"));
+      return resolve(msg("Connecting..."));
     case "reconnecting":
+      if (connection.awaitingApproval) {
+        return error ?? resolve(msg("Waiting for approval on the host"));
+      }
       return error
-        ? resolve(msg`Failed to connect. Reconnecting… Reason: ${{ error }}`)
-        : resolve(msg("Reconnecting…"));
+        ? resolve(msg`Failed to connect. Reconnecting... Reason: ${{ error }}`)
+        : resolve(msg("Reconnecting..."));
     case "connected":
       return resolve(msg({ context: "connection status" })`Connected`);
     case "unsupported":
-      if (connection.versionMismatch?.outdatedSide === "server") {
-        return resolve(msg("Server update required"));
-      }
-      if (
-        connection.versionMismatch?.outdatedSide === "client" ||
-        connection.versionMismatch?.outdatedSide === "both"
-      ) {
-        return resolve(msg("App update required"));
-      }
       return resolve(msg("Client not supported"));
     case "error":
       return error
@@ -134,48 +139,49 @@ export function connectionStatusTitle(
   connection: EnvironmentConnectionPresentation,
   resolve: M = mSource,
 ): string {
+  if (connection.awaitingApproval) {
+    return resolve(msg("Waiting for approval"));
+  }
   if (connection.phase === "reconnecting" && connection.error) {
-    return resolve(msg("Failed to connect. Reconnecting…"));
+    return resolve(msg("Failed to connect. Reconnecting..."));
   }
   return connectionStatusText({ ...connection, error: null }, resolve);
 }
 
 /**
- * The connected route wins, then the first saved route with an address. SSH routes ride a
- * local forward that disappears with the client, so they have no stable address.
+ * The T3 Connect address wins whenever it is known: it works for agents anywhere, while the
+ * connected route is often a LAN or loopback address. SSH routes ride a local forward that
+ * disappears with the client, so they have no stable address.
  */
 export function environmentMcpUrl(input: {
   readonly entry: ConnectionCatalogEntry;
+  readonly relayHttpBaseUrl?: string | undefined;
   readonly connectedTarget?: ConnectionTarget | null | undefined;
 }): string | null {
-  return routeMcpUrls(input)[0] ?? null;
-}
-
-/**
- * The MCP address for an environment an agent can sign in at, in the same route order. Agents
- * only sign in over https or loopback, so a plain-http LAN address is not offered.
- */
-export function signInMcpUrl(input: {
-  readonly entry: ConnectionCatalogEntry;
-  readonly connectedTarget?: ConnectionTarget | null | undefined;
-}): string | null {
-  return routeMcpUrls(input).find(isAgentSignInMcpUrl) ?? null;
-}
-
-function routeMcpUrls(input: {
-  readonly entry: ConnectionCatalogEntry;
-  readonly connectedTarget?: ConnectionTarget | null | undefined;
-}): ReadonlyArray<string> {
+  const relayMcpUrl = input.relayHttpBaseUrl ? mcpUrlFromBase(input.relayHttpBaseUrl) : null;
+  if (relayMcpUrl !== null) return relayMcpUrl;
   const connectedRouteId = input.connectedTarget ? connectionRouteId(input.connectedTarget) : null;
   const routes = connectionRoutes(input.entry);
   const connectedRoute = routes.find(
     (route) => connectionRouteId(route.target) === connectedRouteId,
   );
-  return (connectedRoute ? [connectedRoute, ...routes] : routes).flatMap((route) => {
+  for (const route of connectedRoute ? [connectedRoute, ...routes] : routes) {
     const httpBaseUrl = routeHttpBaseUrl(route);
     const mcpUrl = httpBaseUrl === null ? null : mcpUrlFromBase(httpBaseUrl);
-    return mcpUrl === null ? [] : [mcpUrl];
-  });
+    if (mcpUrl !== null) return mcpUrl;
+  }
+  return null;
+}
+
+/**
+ * The MCP address for the environment this app runs. Agents only sign in over https or
+ * loopback, so a plain-http LAN address is not offered.
+ */
+export function localEnvironmentMcpUrl(input: {
+  readonly entry: ConnectionCatalogEntry;
+}): string | null {
+  const mcpUrl = environmentMcpUrl({ entry: input.entry });
+  return mcpUrl !== null && isAgentSignInMcpUrl(mcpUrl) ? mcpUrl : null;
 }
 
 function isAgentSignInMcpUrl(mcpUrl: string): boolean {
@@ -200,6 +206,8 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
   switch (entry.target._tag) {
     case "PrimaryConnectionTarget":
       return entry.target.httpBaseUrl;
+    case "RelayConnectionTarget":
+      return null;
     case "BearerConnectionTarget":
       return Option.isSome(entry.profile) && entry.profile.value._tag === "BearerConnectionProfile"
         ? entry.profile.value.httpBaseUrl

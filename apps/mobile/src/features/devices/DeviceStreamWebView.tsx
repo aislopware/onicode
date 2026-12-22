@@ -8,22 +8,36 @@ import {
   useState,
   type Ref,
 } from "react";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { isMarked, type Marked } from "@onicode/client-runtime/errors";
+import { useMessages, msg, useGT } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { resolveMarkedString, type Marked } from "@onicode/client-runtime/errors";
 import type { DeviceStreamStatus } from "@onicode/client-runtime/device/stream";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
+import { type MessageResolver } from "../../i18n/messages";
 
 import {
-  DEVICE_STREAM_GLOBAL,
   deviceStreamBaseUrl,
   deviceStreamDocument,
   deviceStreamMessage,
   type DeviceStreamConfiguration,
 } from "./device-stream-document";
+
+/** Resolves a status detail the WebView left marked, including marked values inside it. */
+function streamDetailText(detail: Marked, resolve: MessageResolver): string {
+  if (typeof detail === "string") return detail;
+  return resolve({
+    ...detail,
+    values: Object.fromEntries(
+      Object.entries(detail.values).map(([name, value]) => [
+        name,
+        typeof value === "object" && isMarked(value) ? streamDetailText(value, resolve) : value,
+      ]),
+    ),
+  });
+}
 
 export interface DeviceStreamRef {
   home: () => void;
@@ -50,13 +64,10 @@ export function DeviceStreamWebView({
     platform: props.platform,
     deviceId: props.deviceId,
     ...(props.serveSimOnly ? { serveSimOnly: true } : {}),
-    ...(props.allowMjpeg ? { allowMjpeg: true } : {}),
-    ...(props.preferMjpeg ? { preferMjpeg: true } : {}),
     colors: props.colors,
     labels: {
       screen: props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`,
-      reconnectingControls: gt`Reconnecting device controls…`,
-      viewOnlyControls: gt`View-only stream`,
+      reconnectingControls: gt`Reconnecting device controls...`,
     },
   } satisfies DeviceStreamConfiguration);
   return (
@@ -64,12 +75,7 @@ export function DeviceStreamWebView({
       key={`${attempt}:${configuration}`}
       ref={ref}
       configuration={configuration}
-      baseUrl={deviceStreamBaseUrl(
-        Platform.OS,
-        props.platform,
-        props.access.httpBase,
-        props.preferMjpeg,
-      )}
+      baseUrl={deviceStreamBaseUrl(Platform.OS, props.platform, props.access.httpBase)}
       background={props.colors.background}
       onUnauthorized={props.onUnauthorized}
       onInputConnected={props.onInputConnected}
@@ -110,30 +116,30 @@ function DeviceStreamDocumentView({
   readonly onStreaming: () => void;
   readonly onRecoverProcess: () => boolean;
 }) {
+  const m = useMessages();
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
-  const messages = useMessages();
   const active = useRef(false);
   const failed = useRef(false);
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<DeviceStreamStatus>("connecting");
-  const [error, setError] = useState<Marked | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const clearBootstrapTimer = () => {
     if (bootstrapTimer.current === null) return;
     clearTimeout(bootstrapTimer.current);
     bootstrapTimer.current = null;
   };
-  const fail = (message: Marked) => {
+  const fail = (message: string) => {
     if (!active.current || failed.current) return;
     failed.current = true;
     clearBootstrapTimer();
     void onInputConnected(false);
-    webView.current?.injectJavaScript(`window.${DEVICE_STREAM_GLOBAL}?.stop(); true;`);
+    webView.current?.injectJavaScript("window.OniDeviceStream?.stop(); true;");
     setError(message);
     setStatus("error");
   };
   const bootstrapTimedOut = useEffectEvent(() =>
-    fail(msg("Device viewer could not start. Reconnect to try again.")),
+    fail(m(msg("Device viewer could not start. Reconnect to try again."))),
   );
   const resetInput = useEffectEvent(() => void onInputConnected(false));
   // The stream lives exactly as long as this view.
@@ -147,7 +153,7 @@ function DeviceStreamDocumentView({
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
-      view?.injectJavaScript(`window.${DEVICE_STREAM_GLOBAL}?.stop(); true;`);
+      view?.injectJavaScript("window.OniDeviceStream?.stop(); true;");
       resetInput();
     };
   }, []);
@@ -155,13 +161,13 @@ function DeviceStreamDocumentView({
     html: deviceStreamDocument(
       configuration,
       deviceStreamScript,
-      msg("Device viewer stopped unexpectedly."),
+      gt`Device viewer stopped unexpectedly.`,
     ),
     baseUrl,
   };
   const command = (button: keyof DeviceStreamRef) => {
     webView.current?.injectJavaScript(
-      `window.${DEVICE_STREAM_GLOBAL}?.command(${JSON.stringify(button)}); true;`,
+      `window.OniDeviceStream?.command(${JSON.stringify(button)}); true;`,
     );
   };
   useImperativeHandle(ref, () => ({
@@ -173,7 +179,7 @@ function DeviceStreamDocumentView({
   const processTerminated = () => {
     if (!active.current || failed.current) return;
     void onInputConnected(false);
-    if (!onRecoverProcess()) fail(msg("Device viewer stopped. Reconnect to try again."));
+    if (!onRecoverProcess()) fail(m(msg("Device viewer stopped. Reconnect to try again.")));
   };
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
@@ -188,8 +194,8 @@ function DeviceStreamDocumentView({
         contentInsetAdjustmentBehavior="never"
         setSupportMultipleWindows={false}
         style={{ flex: 1, backgroundColor: background }}
-        onError={() => fail(msg("Device viewer could not load. Reconnect to try again."))}
-        onHttpError={() => fail(msg("Device viewer could not load. Reconnect to try again."))}
+        onError={() => fail(m(msg("Device viewer could not load. Reconnect to try again.")))}
+        onHttpError={() => fail(m(msg("Device viewer could not load. Reconnect to try again.")))}
         onContentProcessDidTerminate={processTerminated}
         onRenderProcessGone={processTerminated}
         onShouldStartLoadWithRequest={(request) =>
@@ -203,7 +209,12 @@ function DeviceStreamDocumentView({
           else if (message?.type === "retry") onRetry();
           else if (message?.type === "status") {
             clearBootstrapTimer();
-            if (message.status === "error") fail(message.detail ?? msg("Device stream failed."));
+            if (message.status === "error")
+              fail(
+                message.detail === undefined
+                  ? m(msg("Device stream failed."))
+                  : streamDetailText(message.detail, m),
+              );
             else {
               setStatus(message.status);
               if (message.status === "streaming") onStreaming();
@@ -221,9 +232,7 @@ function DeviceStreamDocumentView({
             accessibilityLiveRegion="polite"
             className="text-center text-sm text-foreground-muted"
           >
-            {status === "error"
-              ? error && resolveMarkedString(error, messages)
-              : gt`Connecting to device…`}
+            {status === "error" ? error : gt`Connecting to device...`}
           </AppText>
           {status === "error" ? (
             <View className="items-center">

@@ -1,8 +1,7 @@
-import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 import { resolvePullRequestDetailChecks } from "@onicode/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
-import { T, useGT, useMessages, Var, plural, select, part as gtPart } from "gt-react";
+import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -18,7 +17,7 @@ import {
   FileDiffIcon,
   GitBranchIcon,
   TriangleAlertIcon,
-} from "~/icons";
+} from "lucide-react";
 import { AsyncResult } from "effect/reactivity";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -26,7 +25,7 @@ import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
-import { useServerConfig } from "~/state/entities";
+import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
@@ -96,6 +95,7 @@ export function ThreadDetailsPrRow({
   reference: linkedReference,
   status,
   project,
+  label,
   onOpen,
   onActed,
   onStopWatching,
@@ -107,6 +107,7 @@ export function ThreadDetailsPrRow({
   reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
   status: PrStatusIndicator | null;
   project: EnvironmentProject | null;
+  label: string;
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: () => void;
   onStopWatching?: (() => void) | undefined;
@@ -114,9 +115,10 @@ export function ThreadDetailsPrRow({
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const m = useMessages();
-  const supportsPullRequests = useServerConfig(environmentId, (config) => config !== undefined);
+  const serverConfigs = useServerConfigs();
+  const supportsPullRequests = serverConfigs.get(environmentId) !== undefined;
   const repository = sourceControlClients.repositorySelector(project?.repositoryIdentity);
   const reference: PullRequestRef | null =
     supportsPullRequests && project !== null
@@ -136,7 +138,8 @@ export function ThreadDetailsPrRow({
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
-  const supportsChecks = useServerConfig(environmentId, (config) => config != null);
+  const supportsChecks =
+    serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
   const checksAtom =
     supportsChecks && reference !== null && detailData !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
@@ -284,15 +287,42 @@ export function ThreadDetailsPrRow({
     (pr ? resolvePullRequestState({ state: pr.state, isDraft: pr.isDraft === true }, m) : null)
   )?.label.toLowerCase();
   const title = (detail?.title ?? pr?.title)?.trim();
-  const label = title ? `#${number}: ${title}` : `#${number}`;
   const openAriaLabel =
     stateLabel && title
-      ? gt`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number }}, ${{ state: stateLabel }}: ${{ title }}`
+      ? gt`${select(
+          { term },
+          {
+            mr: "Merge request",
+            cr: "Change request",
+            other: "Pull request",
+          },
+        )} #${{ number }}, ${{ state: stateLabel }}: ${{ title }}`
       : stateLabel
-        ? gt`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number }}, ${{ state: stateLabel }}`
+        ? gt`${select(
+            { term },
+            {
+              mr: "Merge request",
+              cr: "Change request",
+              other: "Pull request",
+            },
+          )} #${{ number }}, ${{ state: stateLabel }}`
         : title
-          ? gt`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number }}: ${{ title }}`
-          : gt`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number }}`;
+          ? gt`${select(
+              { term },
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} #${{ number }}: ${{ title }}`
+          : gt`${select(
+              { term },
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} #${{ number }}`;
 
   const rowTooltip =
     detail === null || statePresentation === null
@@ -330,13 +360,13 @@ export function ThreadDetailsPrRow({
                     aria-hidden
                     className={cn("size-3 shrink-0", statePresentation.toneClassName)}
                   />
-                  <div className="min-w-0 truncate text-foreground/80">
+                  <div className="min-w-0 truncate text-foreground/75">
                     {statePresentation.label}
                   </div>
                 </div>
                 <div className="flex min-w-0 items-center gap-2">
                   <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
-                  <div className="min-w-0 truncate text-foreground/80">
+                  <div className="min-w-0 truncate text-foreground/75">
                     {detail.baseBranch} ← {detail.headBranch}
                   </div>
                 </div>
@@ -351,7 +381,7 @@ export function ThreadDetailsPrRow({
                             : "success"
                       }
                     />
-                    <div className="min-w-0 truncate text-foreground/80">
+                    <div className="min-w-0 truncate text-foreground/75">
                       {describePullRequestChecks(detail.checks, m)}
                     </div>
                   </div>
@@ -371,15 +401,16 @@ export function ThreadDetailsPrRow({
                 ) : null}
                 <div className="flex min-w-0 items-center gap-2">
                   <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
-                  <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/80">
+                  <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
                     {gt`${plural(
                       { count: detail.changedFiles },
                       {
-                        one: gtPart`${{ formatted: formatDiffCount(detail.changedFiles, locale) }} file`,
-                        other: gtPart`${{ formatted: formatDiffCount(detail.changedFiles, locale) }} files`,
+                        one: gtPart`${{ formatted: formatCount(detail.changedFiles) }} file`,
+                        other: gtPart`${{ formatted: formatCount(detail.changedFiles) }} files`,
                       },
                     )}`}
                     <PullRequestDiffStat
+                      formatCount={formatCount}
                       additions={detail.additions}
                       deletions={detail.deletions}
                     />
@@ -387,9 +418,10 @@ export function ThreadDetailsPrRow({
                 </div>
                 {reference !== null && (detail.additions > 0 || detail.deletions > 0) ? (
                   <PullRequestChangeBreakdownRows
+                    formatCount={formatCount}
                     environmentId={environmentId}
                     reference={reference}
-                    className="pl-5 text-foreground/80"
+                    className="pl-5 text-foreground/75"
                   />
                 ) : null}
               </div>
@@ -405,7 +437,7 @@ export function ThreadDetailsPrRow({
     rowAction === "resolve"
       ? {
           label: gt({ context: "verb, resolves merge conflicts" })`Resolve`,
-          pendingLabel: gt`Preparing…`,
+          pendingLabel: gt`Preparing...`,
           pending: handoff === "conflicts",
           destructive: true,
           suffix: newThreadSuffix,
@@ -418,11 +450,18 @@ export function ThreadDetailsPrRow({
       : rowAction === "ready"
         ? {
             label: gt({ context: "verb, marks a draft pull request ready for review" })`Ready`,
-            pendingLabel: gt`Marking…`,
+            pendingLabel: gt`Marking...`,
             pending: actionPending,
             destructive: false,
             suffix: null,
-            tooltip: gt`Mark this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} as ready for review`,
+            tooltip: gt`Mark this ${select(
+              { term },
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} as ready for review`,
             onClick: () => void perform("ready"),
           }
         : rowAction === "fix"
@@ -446,11 +485,27 @@ export function ThreadDetailsPrRow({
           : rowAction === "merge"
             ? {
                 label: gt({ context: "verb, merges a pull request" })`Merge`,
-                pendingLabel: gt`Merging…`,
+                pendingLabel: gt`Merging...`,
                 pending: actionPending,
                 destructive: false,
                 suffix: null,
-                tooltip: gt`Merge this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} (${select({ method: mergeMethodKey }, { merge: "merge", squash: "squash", rebase: "rebase", fastForward: "fast-forward", other: "merge" })})`,
+                tooltip: gt`Merge this ${select(
+                  { term },
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )} (${select(
+                  { method: mergeMethodKey },
+                  {
+                    merge: "merge",
+                    squash: "squash",
+                    rebase: "rebase",
+                    fastForward: "fast-forward",
+                    other: "merge",
+                  },
+                )})`,
                 onClick: () => {
                   setArmedMergeHead(detail?.headSha);
                   setConfirmingMerge(true);
@@ -579,10 +634,26 @@ export function ThreadDetailsPrRow({
           <AlertDialogPopup>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {gt`Merge ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}?`}
+                {gt`Merge ${select(
+                  { term },
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}?`}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {gt`This merges #${{ number }} using ${select({ method: mergeMethodKey }, { merge: "merge", squash: "squash", rebase: "rebase", fastForward: "fast-forward", other: "merge" })}.`}
+                {gt`This merges #${{ number }} using ${select(
+                  { method: mergeMethodKey },
+                  {
+                    merge: "merge",
+                    squash: "squash",
+                    rebase: "rebase",
+                    fastForward: "fast-forward",
+                    other: "merge",
+                  },
+                )}.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

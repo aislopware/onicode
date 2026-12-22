@@ -1,38 +1,38 @@
 # Diffs and workspace files
 
-Inspect changes, read or edit workspace files, and send line-specific feedback to your agent without leaving the thread.
+Inspect changes, browse or edit workspace files, and send line-specific feedback directly to your agent without leaving the thread.
 
 ## Diff pane
 
-Open the Diff pane in the right panel (desktop) and choose a source in its picker:
+Open the Diff pane in the right panel (web and desktop) and choose a source from the source picker:
 
-- **Latest turn** or a numbered turn: The files that turn edited, committed, or resolved conflicts in. Files that a `git pull`, merge, or rebase brought in are left out.
-- **Uncommitted**: The current working-tree changes.
-- **Changes**: The whole branch compared with its base branch.
-- **Commits**: The branch's commits one by one, up to the newest 100.
+- **Turn changes**: Files edited, committed, or conflict-resolved by a specific turn (excludes unrelated files brought in by `git pull`/`merge`/`rebase`).
+- **Uncommitted**: Current working-tree changes.
+- **Changes**: Full branch comparison against your base branch.
+- **Commits**: Inspect up to the newest 100 local commits individually.
 
-In a [project with several repositories](./multi-repo-projects.md), the repository picker beside the source picker narrows the view to one repository.
+In [multi-repo projects](./multi-repo-projects.md), use the repository picker beside the source picker to filter by repository.
 
-To search, click into a diff and press `mod+f`. The search covers every loaded file and unfolds files that match; `Enter` and `Shift+Enter` move between matches.
+- **Find in diff**: Click into a diff and press `mod+f` to search across all loaded files (automatically unfolds matching files; `Enter` / `Shift+Enter` navigates matches).
 
 ## Workspace files
 
-Open files from an agent's file links, the file picker, or the Diff pane to read or edit them beside the conversation. Editing over a remote connection needs the `filesystem:write` permission.
+Open files from agent file links, the file picker, or the Diff pane to read or edit them beside the conversation (editing over a remote connection requires `filesystem:write`).
 
-- Code and JSON are highlighted; Markdown, HTML, CSV, and TSV have rendered and raw views; PDFs preview, and you can browse ZIP archives. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
+- Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
 
-## Review comments
+## Inline review comments
 
-Select lines in a diff or a workspace file to leave a review comment. Comments attach to your composer as context chips, so you can collect feedback across several files and send it to the agent in one message.
+Select lines in any diff or workspace file to leave a review comment. Comments attach to your composer as inline context chips so you can collect feedback across multiple files and send it to the agent in one message.
 
 ## Diff settings
 
-Set the defaults in **Settings → Diffs & pull requests**:
+Configure defaults in **Settings → Diffs & pull requests**:
 
-- **Diff layout**: **Stacked** or **Split** (side by side).
-- **Diff colors**: Standard or colorblind-friendly.
-- **Hide whitespace changes**: Ignore changes that only touch whitespace.
-- **Default diff file state**: Files start expanded or collapsed.
-- **Open pull requests and changes panels proactively**: Opens the relevant panel when a turn finishes.
-- **Open pull requests in Onicode**: Opens pull request links inside Onicode instead of on your Git host.
+- **Diff layout**: Unified (stacked) or split (side-by-side).
+- **Diff colors**: Standard or colorblind-friendly palettes.
+- **Hide whitespace changes**: Ignore whitespace-only edits.
+- **Default diff file state**: Expanded or collapsed by default.
+- **Open pull requests and changes panels proactively**: Automatically open relevant panels when turns finish.
+- **Open pull requests in Onicode**: Open PR and local commit links inside Onicode instead of an external browser (`Cmd/Ctrl+Click` always opens in your external browser).

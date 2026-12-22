@@ -298,10 +298,7 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
-    return {
-      checks: markRequiredForgejoChecks(forgejoChecks(statuses.items, pr.html_url), policy),
-      truncated: statuses.truncated,
-    };
+    return markRequiredForgejoChecks(forgejoChecks(statuses.items, pr.html_url), policy);
   });
   /** Undefined when the timeline is too long to reach its end, or the server has none to read. */
   const readAutoMerge = Effect.fn("ForgejoPullRequestProvider.readAutoMerge")(
@@ -458,8 +455,7 @@ export const make = Effect.gen(function* () {
     getChangeRequestChecks: Effect.fn("ForgejoPullRequestProvider.getChangeRequestChecks")(
       function* (input) {
         const pr = yield* getPull(input);
-        const { checks } = yield* readChecks(input, pr);
-        return { state: forgejoChangeRequest(pr).state, checks };
+        return { state: forgejoChangeRequest(pr).state, checks: yield* readChecks(input, pr) };
       },
     ),
     getChangeRequest: Effect.fn("ForgejoPullRequestProvider.getChangeRequest")(function* (input) {
@@ -468,7 +464,7 @@ export const make = Effect.gen(function* () {
         { concurrency: 3 },
       );
       const summary = forgejoChangeRequest(pr);
-      const [{ checks, truncated }, autoMergeEnabled] = yield* Effect.all(
+      const [checks, autoMergeEnabled] = yield* Effect.all(
         [readChecks(input, pr), summary.state === "open" ? readAutoMerge(input) : Effect.undefined],
         { concurrency: 2 },
       );
@@ -485,7 +481,6 @@ export const make = Effect.gen(function* () {
           return actor ? [actor] : [];
         }),
         checks,
-        ...(truncated && { checksTruncated: true }),
         baseComparison: !pr.merge_base
           ? "unknown"
           : pr.merge_base === pr.base.sha

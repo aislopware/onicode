@@ -1,8 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
-import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
-import * as NodeModule from "node:module";
-import * as NodePath from "node:path";
 
 import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -23,6 +20,8 @@ import {
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
+import { spawnAndCollect } from "@onicode/provider-core/server/snapshotProbe";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 import { toolOutputImages } from "@onicode/shared/toolOutput";
 import * as Cause from "effect/Cause";
@@ -32,12 +31,14 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
 import { vi } from "vite-plus/test";
 
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
+import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
 const cursorBackendUrl = await vi.hoisted(async () => {
@@ -482,10 +483,11 @@ describe("CursorAdapter", () => {
       let nextRunStatus: "finished" | "error" = "finished";
       let nextSummaryCompleted: { readonly failed?: boolean } | undefined;
       let createdAgents = 0;
-      let teamBlocksOnicode = false;
+      let teamBlocksOni = false;
       let outage = false;
 
-      const openMcpSession = () => seedMcpSession(threadId);
+      const setDeviceAccess = (device: boolean) =>
+        seedMcpSession(threadId, { capabilities: device ? ["device", "preview"] : [] });
 
       const { harness, thread } = yield* openCursorHarness({
         threadId,
@@ -512,7 +514,7 @@ describe("CursorAdapter", () => {
                 sentServers.push(input.options?.mcpServers);
                 // Team policy covers both the agent's and turn's servers and wraps in UnknownAgentError.
                 if (
-                  teamBlocksOnicode &&
+                  teamBlocksOni &&
                   [openInput.options.mcpServers, input.options?.mcpServers].some(
                     (set) => set?.["onicode"],
                   )
@@ -568,7 +570,7 @@ describe("CursorAdapter", () => {
         },
       });
 
-      // Starts at run 5: a conversation from before Onicode instructions existed, now resumed.
+      // Starts at run 5: a conversation from before device instructions existed, now resumed.
       let runOrdinal = 4;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let notices = 0;
@@ -579,7 +581,6 @@ describe("CursorAdapter", () => {
           readonly model?: string;
           readonly status?: "finished" | "error";
           readonly summaryCompleted?: { readonly failed?: boolean };
-          readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
         },
       ) {
         runOrdinal += 1;
@@ -591,7 +592,6 @@ describe("CursorAdapter", () => {
           ...(options?.model
             ? { modelSelection: { instanceId: CURSOR_INSTANCE, model: options.model } }
             : {}),
-          ...(options?.appContext === undefined ? {} : { appContext: options.appContext }),
         };
         const turn = compact
           ? yield* thread.compact("Open the app.", turnOptions)
@@ -600,49 +600,50 @@ describe("CursorAdapter", () => {
         lastProviderTurn = harness.providerTurns().find((t) => t.runAttemptId === turn.attemptId);
         notices = harness.turnItems(turn).filter((item) => item.type === "system_notice").length;
         const sent = sentMessages.at(-1)!;
-        return {
-          orchestration: sent.includes("## Onicode"),
-          runtime: sent.includes("<runtime_info>"),
-        } as const;
+        return [
+          sent.includes("## Onicode orchestration"),
+          sent.includes("## Onicode devices"),
+          sent.includes("## Onicode browser"),
+          sent.includes("<runtime_info>"),
+        ] as const;
       });
-      const told = (orchestration: boolean, runtime: boolean) => ({ orchestration, runtime });
+      const told = (orch: boolean, dev: boolean, runtime: boolean) =>
+        [orch, dev, dev, runtime] as const;
 
-      yield* openMcpSession();
-      assert.deepEqual(yield* send(), told(false, true));
-      assert.deepEqual(yield* send(), told(false, false));
+      yield* setDeviceAccess(true);
+      assert.deepEqual(yield* send(), told(false, true, true));
+      assert.deepEqual(yield* send(), told(false, false, false));
       yield* send(true);
-      assert.deepEqual(yield* send(), told(true, true), "compaction drops instructions");
-      assert.deepEqual(yield* send(), told(false, false));
-      const journal = { key: "code_mode_journal", text: "Script stopped." };
-      assert.deepEqual(
-        yield* send(false, undefined, { appContext: [journal] }),
-        told(false, false),
-        "a new note goes alone, without the runtime instructions",
-      );
-      assert.include(sentMessages.at(-1)!, "<external_code_mode_journal");
-      assert.deepEqual(yield* send(), told(false, false), "a note that went away resends nothing");
-      assert.notInclude(sentMessages.at(-1)!, "<external_");
+      assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
+      yield* setDeviceAccess(false);
+      assert.deepEqual(yield* send(), told(false, false, false));
+      yield* setDeviceAccess(true);
+      assert.deepEqual(yield* send(), told(false, true, false), "device access turned on later");
+      assert.deepEqual(yield* send(), told(false, false, false));
 
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", status: "error" }),
-        told(false, true),
+        told(false, false, true),
         "a model change resends runtime instructions",
       );
       assert.deepEqual(
         yield* send(),
-        told(false, true),
+        told(false, false, true),
         "reverting after a failed model-change run resends runtime instructions",
       );
       assert.include(sentMessages.at(-1)!, "as composer-2.5");
-      assert.deepEqual(yield* send(false, undefined, { status: "error" }), told(false, false));
-      assert.deepEqual(yield* send(), told(false, false));
+      assert.deepEqual(
+        yield* send(false, undefined, { status: "error" }),
+        told(false, false, false),
+      );
+      assert.deepEqual(yield* send(), told(false, false, false));
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", status: "error" }),
-        told(false, true),
+        told(false, false, true),
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(false, true),
+        told(false, false, true),
         "a failed turn does not record runtime instructions as delivered",
       );
       assert.include(sentMessages.at(-1)!, "as gemini-4-neon");
@@ -651,21 +652,21 @@ describe("CursorAdapter", () => {
           model: "gemini-4-neon",
           summaryCompleted: { failed: true },
         }),
-        told(false, false),
+        told(false, false, false),
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", summaryCompleted: {} }),
-        told(false, false),
+        told(false, false, false),
         "a failed auto-compaction keeps delivered instructions",
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(true, true),
+        told(true, true, true),
         "auto-compaction drops what the conversation was told",
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(false, false),
+        told(false, false, false),
       );
 
       const keptTurn = lastProviderTurn!;
@@ -683,13 +684,19 @@ describe("CursorAdapter", () => {
       rewindFails = true;
       yield* Effect.flip(rollbackToKept);
       rewindFails = false;
-      assert.deepEqual(yield* send(false, true, { model: "gemini-4-neon" }), told(false, false));
+      assert.deepEqual(
+        yield* send(false, true, { model: "gemini-4-neon" }),
+        told(false, false, false),
+      );
       const rewound = yield* rollbackToKept;
       // The rewind closed the SDK session, so the next send launches one.
       assert.equal(harness.session.providerSession.startupPhase, "launch");
       assert.deepEqual(rewoundAfter, [keptTurn.nativeTurnRef?.nativeId]);
       assert.deepEqual(rewound.providerThread.nativeThreadRef, beforeRollbackRef);
-      assert.deepEqual(yield* send(false, true, { model: "gemini-4-neon" }), told(true, true));
+      assert.deepEqual(
+        yield* send(false, true, { model: "gemini-4-neon" }),
+        told(true, true, true),
+      );
 
       const priorThread = thread.currentProviderThread();
       const rolledBack = yield* thread.rollback(undefined, []);
@@ -698,17 +705,20 @@ describe("CursorAdapter", () => {
         rolledBack.providerThread.nativeThreadRef?.nativeId,
         priorThread.nativeThreadRef?.nativeId,
       );
-      assert.deepEqual(yield* send(false, false, { model: "gemini-4-neon" }), told(true, true));
+      assert.deepEqual(
+        yield* send(false, false, { model: "gemini-4-neon" }),
+        told(true, true, true),
+      );
 
       // A team MCP policy blocks Onicode's server; an outage retry leaves the block to be found next turn.
-      teamBlocksOnicode = true;
+      teamBlocksOni = true;
       outage = true;
       yield* Effect.flip(send(false, false));
-      assert.deepEqual(yield* send(false, false), told(false, true));
+      assert.deepEqual(yield* send(false, false), told(false, false, true));
       assert.isUndefined(sentServers.at(-1));
       assert.property(sentServers.at(-2), "onicode");
       assert.equal(notices, 1);
-      assert.deepEqual(yield* send(), told(false, false));
+      assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
@@ -1571,7 +1581,7 @@ describe("CursorAdapter", () => {
       browserToolsAvailable: true,
     };
     assert.deepEqual(cursorMcpServers(mcpSession), {
-      onicode: {
+      "onicode": {
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
         headers: { Authorization: "Bearer secret-cursor-mcp-token" },
@@ -1635,65 +1645,167 @@ describe("CursorAdapter", () => {
     }
   });
 
-  it.effect("sends only Onicode's servers, never ones from Cursor's mcp.json files", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const scratch = yield* fileSystem.realPath(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-" }),
-      );
-      const cwd = path.join(scratch, "workspace");
-      const home = path.join(scratch, "home");
-      // Onicode's hub runs the user's servers; a file-defined copy would run beside it unmanaged.
-      for (const folder of [cwd, home]) {
-        yield* fileSystem.makeDirectory(path.join(folder, ".cursor"), { recursive: true });
+  it.effect.skipIf(!symlinksSupported)(
+    "starts mcp.json servers that use Cursor's workspace variables",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const scratch = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-" }),
+        );
+        const workspace = path.join(scratch, "workspace");
+        const home = path.join(scratch, "home");
+        // Cursor resolves the project root through symlinks, as git does.
+        yield* fileSystem.makeDirectory(path.join(workspace, "packages", "app"), {
+          recursive: true,
+        });
+        yield* fileSystem.symlink(workspace, path.join(scratch, "link"));
+        const cwd = path.join(scratch, "link", "packages", "app");
+        yield* spawnAndCollect("git", ChildProcess.make("git", ["init", workspace]));
+        const projectRoot = (yield* spawnAndCollect(
+          "git",
+          ChildProcess.make("git", ["rev-parse", "--show-toplevel"], { cwd }),
+        )).stdout.trim();
+        yield* fileSystem.makeDirectory(path.join(workspace, ".cursor"), { recursive: true });
+        yield* fileSystem.makeDirectory(path.join(home, ".cursor"), { recursive: true });
         yield* fileSystem.writeFileString(
-          path.join(folder, ".cursor", "mcp.json"),
+          path.join(workspace, ".cursor", "mcp.json"),
+          `{
+          // Cursor's editor accepts comments here.
+          "mcpServers": {
+            "repro": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "startupTimeoutSec": 120 },
+            "plain": { "command": "node", "args": ["server.mjs"] },
+            "argument-only": { "command": "node", "args": ["server.mjs", "--workspace", "\${workspaceFolder}"] },
+            "env-only": { "command": "node", "args": ["server.mjs"], "env": { "PROJECT_ROOT": "\${workspaceFolder}" } },
+            "cwd-only": { "command": "node", "args": ["server.mjs"], "cwd": "\${workspaceFolder}" },
+            "unset-env": { "command": "node", "env": { "CONFIG": "\${env:ONICODE_MCP_UNSET}" } },
+            "wrapped": { "command": "proto", "args": ["run", "node", "--", "\${workspaceFolder}/server.mjs"] },
+            "label": { "command": "node", "args": ["server.mjs", "--label", "\${workspaceFolder}/client"] },
+            "env-file": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "envFile": ".env.mcp" },
+            "tool-filter": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "enabledTools": ["read_file"] },
+            "off": { "command": "node", "args": ["\${workspaceFolder}/off.mjs"] },
+            "typed": { "type": "\${env:MCP_TYPE}", "command": "node", "args": ["server.mjs"] },
+            "plugin-docs-search": { "command": "node", "args": ["\${workspaceFolder}/search.mjs"] },
+          },
+        }`,
+        );
+        yield* fileSystem.writeFileString(
+          path.join(home, ".cursor", "mcp.json"),
           JSON.stringify({
-            mcpServers: { repro: { command: "node", args: ["${workspaceFolder}/server.mjs"] } },
+            mcpServers: {
+              repro: { command: "node", args: ["${userHome}/shadowed.mjs"] },
+              docs: {
+                url: "https://docs.example/${workspaceFolderBasename}",
+                headers: { Authorization: "Bearer ${env:DOCS_TOKEN}" },
+                tls: { caBundle: "${userHome}/ca.pem" },
+              },
+            },
           }),
         );
-      }
+        const projectDir = workspace.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
+        const disabledPath = path.join(
+          home,
+          ".cursor",
+          "projects",
+          projectDir,
+          "mcp-disabled.json",
+        );
+        yield* fileSystem.makeDirectory(path.dirname(disabledPath), { recursive: true });
+        yield* fileSystem.writeFileString(disabledPath, JSON.stringify(["off"]));
 
-      const threadId = ThreadId.make("cursor-mcp-thread");
-      const mcpSessions = yield* seedMcpSession(threadId, { browserToolsAvailable: false });
-      const oniServers = cursorMcpServers(yield* mcpSessions.read(threadId));
-      let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
-      const sentWith: Array<Record<string, unknown> | undefined> = [];
-      const { thread } = yield* openCursorHarness({
-        threadId,
-        cwd,
-        environment: { HOME: home, CURSOR_DATA_DIR: path.join(home, ".cursor") },
-        open: (input) =>
-          Effect.sync(() => {
-            openedWith = input.options;
-            return {
-              agentId: "native-cursor-mcp",
-              listMessages: Effect.succeed([]),
-              close: Effect.void,
-              send: (sendInput) => {
-                sentWith.push(sendInput.options?.mcpServers);
-                return Effect.die("sent");
-              },
-            };
+        const threadId = ThreadId.make("cursor-mcp-thread");
+        const mcpSessions = yield* seedMcpSession(threadId, { browserToolsAvailable: false });
+        const oniServers = cursorMcpServers(yield* mcpSessions.read(threadId));
+        let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
+        const sentWith: Array<Record<string, unknown> | undefined> = [];
+        const withHomeEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(HostProcess.HomeDirectory, home),
+            Effect.provideService(HostProcess.Environment, {}),
+          );
+
+        const { thread } = yield* withHomeEnv(
+          openCursorHarness({
+            threadId,
+            cwd,
+            environment: {
+              HOME: path.join(scratch, "override"),
+              CURSOR_DATA_DIR: path.join(scratch, "override"),
+              DOCS_TOKEN: "docs-token",
+              MCP_TYPE: "stdio",
+            },
+            open: (input) =>
+              Effect.sync(() => {
+                openedWith = input.options;
+                return {
+                  agentId: "native-cursor-mcp",
+                  listMessages: Effect.succeed([]),
+                  close: Effect.void,
+                  send: (sendInput) => {
+                    sentWith.push(sendInput.options?.mcpServers);
+                    return Effect.die("sent");
+                  },
+                };
+              }),
           }),
-      });
-      yield* Effect.exit(thread.startTurn("Hello."));
-      assert.isUndefined(openedWith?.mcpServers);
-      assert.deepEqual(sentWith[0], oniServers);
-    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
-  );
+        );
+        const sendTurn = (
+          runtimeMode?: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"],
+        ) =>
+          withHomeEnv(
+            Effect.exit(
+              thread.startTurn("Hello.", runtimeMode ? { runtimePolicy: { runtimeMode } } : {}),
+            ),
+          );
 
-  it("loads no MCP servers from Cursor's own mcp.json files in any SDK build", () => {
-    // Our @cursor/sdk patch; a version bump that drops it lets ~/.cursor/mcp.json start servers again.
-    const requireSdk = NodeModule.createRequire(import.meta.url);
-    const dist = NodePath.dirname(NodePath.dirname(requireSdk.resolve("@cursor/sdk")));
-    for (const bundle of ["esm/977.js", "cjs/977.js", "bundled/index.js"]) {
-      const source = NodeFS.readFileSync(NodePath.join(dist, bundle), "utf8");
-      assert.include(source, "includeProjectMcp:!1,includeUserMcp:!1", bundle);
-      assert.notInclude(source, "includeUserMcp:e.includeUserMcp", bundle);
-    }
-  });
+        const expectedServers = {
+          repro: {
+            command: "node",
+            args: [`${projectRoot}/server.mjs`],
+            startupTimeoutSec: 120,
+            cwd: projectRoot,
+          },
+          "cwd-only": { command: "node", args: ["server.mjs"], cwd: projectRoot },
+        };
+        // Cursor checks an agent's own servers against team policy, so every server goes with each turn.
+        assert.isUndefined(openedWith?.mcpServers);
+        yield* sendTurn();
+        assert.deepEqual(sentWith[0], { ...expectedServers, ...oniServers });
+
+        yield* fileSystem.writeFileString(disabledPath, JSON.stringify(["off", "repro"]));
+        yield* sendTurn();
+        const { repro: _disabled, ...stillEnabled } = expectedServers;
+        assert.deepEqual(sentWith[1], { ...stillEnabled, ...oniServers });
+
+        yield* fileSystem.writeFileString(disabledPath, "[");
+        yield* sendTurn();
+        assert.deepEqual(sentWith[2], oniServers);
+
+        yield* fileSystem.writeFileString(disabledPath, "[]");
+        for (const [index, runtimeMode] of (
+          ["approval-required", "auto-accept-edits", "auto"] as const
+        ).entries()) {
+          yield* sendTurn(runtimeMode);
+          assert.deepEqual(sentWith[3 + index], {
+            repro: { command: "node", args: [`${home}/shadowed.mjs`], cwd: projectRoot },
+            ...oniServers,
+          });
+        }
+
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".cursor", "mcp.json"),
+          JSON.stringify({ mcpServers: { plain: { command: "node", args: ["server.mjs"] } } }),
+        );
+        yield* fileSystem.remove(path.join(home, ".cursor", "mcp.json"));
+        assert.deepEqual(
+          yield* withHomeEnv(
+            cursorWorkspaceMcpServers(cwd, { MCP_TYPE: "stdio" }, { includeProject: true }),
+          ),
+          {},
+        );
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
 
   it.effect(
     "rewrites skills on live steers and returns a decline without waiting for completion",

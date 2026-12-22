@@ -1,12 +1,9 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import {
   applyOrchestrationV2ThreadVisit,
-  isOrchestrationV2WorkActive,
-  providerThreadUpdateActivates,
-  RUN_CODE_TOOL_NAME,
+  isQueuedProviderThreadPlaceholder,
 } from "@onicode/contracts";
 import type {
-  CodeModeLiveProgress,
   MessageId,
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
@@ -16,7 +13,6 @@ import type {
   PlanId,
   TurnItemId,
 } from "@onicode/contracts";
-import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import type * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
@@ -28,12 +24,10 @@ import {
   isOrchestrationV2TurnItemVisible,
   withPreviousProviderTurnUsage,
 } from "@onicode/shared/orchestrationV2Timeline";
-import * as Equal from "effect/Equal";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;
   readonly latestLocalTurnOrdinal?: number | null;
-  readonly gaps?: ReadonlyArray<{ readonly afterOrdinal: number; readonly ordinal: number }>;
 };
 
 // Only this exact pair differs at one index. Both keys are weak so hints
@@ -177,41 +171,9 @@ function shouldDropMissingPartialTurnItem(
   projection: OrchestrationV2ThreadProjection,
   item: OrchestrationV2TurnItem,
   latestLocalTurnOrdinal: number | null | undefined,
-  gaps?: ReadonlyArray<{ readonly afterOrdinal: number; readonly ordinal: number }>,
 ): boolean {
   if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
     return false;
-  }
-  // Invariant I3: an unloaded item whose ordinal sits strictly inside an explicit history gap
-  // stays inside that gap until the user loads it, preventing out-of-order materialization.
-  // Exempt items belonging to a different unfinished run (e.g., a queued run whose prompt got an
-  // ordinal below a clipped live turn's seam), while still dropping the clipped turn's own items.
-  const matchingGap = gaps?.find(
-    (gap) => item.ordinal > gap.afterOrdinal && item.ordinal < gap.ordinal,
-  );
-  if (matchingGap !== undefined) {
-    if (
-      item.runId !== null &&
-      projection.runs.some(
-        (run) => run.id === item.runId && UNFINISHED_RUN_STATUSES.has(run.status),
-      )
-    ) {
-      const anchorRow = projection.visibleTurnItems.find(
-        (row) => row.item.ordinal === matchingGap.afterOrdinal,
-      );
-      const seamRow = projection.visibleTurnItems.find(
-        (row) => row.item.ordinal === matchingGap.ordinal,
-      );
-      const gapBelongsToSameRun =
-        anchorRow?.item.runId === item.runId || seamRow?.item.runId === item.runId;
-      const gapHasOtherRunBoundary =
-        (anchorRow?.item.runId !== null && anchorRow?.item.runId !== undefined) ||
-        (seamRow?.item.runId !== null && seamRow?.item.runId !== undefined);
-      if (!gapBelongsToSameRun && gapHasOtherRunBoundary) {
-        return false;
-      }
-    }
-    return true;
   }
   if (item.runId === null) {
     return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
@@ -259,7 +221,6 @@ function upsertVisibleTurnItem(
   item: OrchestrationV2TurnItem,
   partialTimeline: boolean,
   latestLocalTurnOrdinal: number | null | undefined,
-  gaps?: ReadonlyArray<{ readonly afterOrdinal: number; readonly ordinal: number }>,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
   // Streamed updates land on the newest rows. Item ids are unique, so the
@@ -300,7 +261,7 @@ function upsertVisibleTurnItem(
   if (
     index === -1 &&
     partialTimeline &&
-    shouldDropMissingPartialTurnItem(projection, item, latestLocalTurnOrdinal, gaps)
+    shouldDropMissingPartialTurnItem(projection, item, latestLocalTurnOrdinal)
   ) {
     return rows;
   }
@@ -352,15 +313,6 @@ function restoreQueuedUserItems(
     )
       continue;
     if (!shouldShowLocalTurnItem(projection, item)) continue;
-    // A decoded snapshot holds an equal but separate copy of each visible item.
-    const shown = visibleTurnItems.find((row) => row.sourceItemId === item.id);
-    if (
-      shown?.visibility === "local" &&
-      shown.sourceThreadId === item.threadId &&
-      (shown.item === item || Equal.equals(shown.item, item))
-    ) {
-      continue;
-    }
     visibleTurnItems = upsertVisibleTurnItem(
       { ...projection, visibleTurnItems },
       item,
@@ -369,31 +321,6 @@ function restoreQueuedUserItems(
     );
   }
   return visibleTurnItems;
-}
-
-/**
- * Stored copies of a subagent row (events, `getTurnItem`) lack the server's wire-only model copy,
- * which may be the only model this client has for it.
- */
-export function keepSubagentModelCopy(
-  next: OrchestrationV2TurnItem,
-  previous: OrchestrationV2TurnItem | undefined,
-): OrchestrationV2TurnItem {
-  if (
-    next.type !== "subagent" ||
-    previous?.type !== "subagent" ||
-    previous.subagentId !== next.subagentId ||
-    next.model !== undefined ||
-    next.modelSelection !== undefined ||
-    (previous.model === undefined && previous.modelSelection === undefined)
-  ) {
-    return next;
-  }
-  return {
-    ...next,
-    ...(previous.model === undefined ? {} : { model: previous.model }),
-    ...(previous.modelSelection === undefined ? {} : { modelSelection: previous.modelSelection }),
-  };
 }
 
 // Older caches can retain delivered queued input hidden by the former visibility rule.
@@ -419,7 +346,6 @@ export function applyOrchestrationV2ProjectionEvent(
 
   const partialTimeline = options?.partialTimeline === true;
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
-  const gaps = options?.gaps;
   const base = event.cleanup === true ? projection : { ...projection, updatedAt: event.occurredAt };
   switch (event.type) {
     case "thread.pull-request-link-updated":
@@ -444,6 +370,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.interaction-mode-updated":
     case "thread.model-selection-updated":
     case "thread.provider-switched":
+    case "thread.guest-share-updated":
       return { ...base, thread: event.payload };
     // Reordering and PR refreshes keep the orchestrator's activity time, as the server does.
     case "thread.active-reordered":
@@ -467,7 +394,9 @@ export function applyOrchestrationV2ProjectionEvent(
       // is written by its own event, and an update without it must not take it away.
       const known = base.runs.find((run) => run.id === event.payload.id);
       const run =
-        known?.output !== undefined ? { ...event.payload, output: known.output } : event.payload;
+        event.payload.output === undefined && known?.output !== undefined
+          ? { ...event.payload, output: known.output }
+          : event.payload;
       const next = { ...base, runs: upsertEntity(base.runs, run) };
       const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
       const wasQueued = known?.status === "queued";
@@ -531,11 +460,7 @@ export function applyOrchestrationV2ProjectionEvent(
         ...base,
         thread:
           event.payload.appThreadId === base.thread.id &&
-          providerThreadUpdateActivates(
-            base.thread.activeProviderThreadId,
-            base.providerThreads.find((thread) => thread.id === event.payload.id),
-            event.payload,
-          )
+          !isQueuedProviderThreadPlaceholder(event.payload)
             ? { ...base.thread, activeProviderThreadId: event.payload.id }
             : base.thread,
         providerThreads: upsertEntity(base.providerThreads, event.payload),
@@ -564,26 +489,6 @@ export function applyOrchestrationV2ProjectionEvent(
       const previous = itemIndex === -1 ? undefined : projection.turnItems[itemIndex];
       const deferredWork = previous?.deferredWork;
       if (deferredWork !== undefined) payload = { ...payload, deferredWork };
-      payload = keepSubagentModelCopy(payload, previous);
-      if (payload.type === "dynamic_tool" && previous?.type === "dynamic_tool") {
-        const keepSummary =
-          payload.codeModeSummary === undefined && previous.codeModeSummary !== undefined
-            ? previous.codeModeSummary
-            : undefined;
-        const keepProgress =
-          isOrchestrationV2WorkActive(payload.status) &&
-          payload.codeModeProgress === undefined &&
-          previous.codeModeProgress !== undefined
-            ? previous.codeModeProgress
-            : undefined;
-        if (keepSummary !== undefined || keepProgress !== undefined) {
-          payload = {
-            ...payload,
-            ...(keepSummary === undefined ? {} : { codeModeSummary: keepSummary }),
-            ...(keepProgress === undefined ? {} : { codeModeProgress: keepProgress }),
-          };
-        }
-      }
       if (
         payload.type === "reasoning" &&
         payload.textOmitted === true &&
@@ -598,7 +503,7 @@ export function applyOrchestrationV2ProjectionEvent(
       if (
         partialTimeline &&
         itemIndex === -1 &&
-        shouldDropMissingPartialTurnItem(projection, payload, latestLocalTurnOrdinal, gaps)
+        shouldDropMissingPartialTurnItem(projection, payload, latestLocalTurnOrdinal)
       ) {
         return projection;
       }
@@ -616,7 +521,7 @@ export function applyOrchestrationV2ProjectionEvent(
       return {
         ...next,
         visibleTurnItems: shouldShowLocalTurnItem(next, payload)
-          ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal, gaps)
+          ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal)
           : removeVisibleItem(visible.visibleTurnItems, payload.id),
       };
     }
@@ -708,7 +613,6 @@ function applyTurnItemTextDelta(
 
   const partialTimeline = options?.partialTimeline === true;
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
-  const gaps = options?.gaps;
   const turnItems = replaceProjectionArrayItem(projection.turnItems, itemIndex, nextItem);
   const next = { ...projection, updatedAt: input.occurredAt, turnItems };
   const rows = projection.visibleTurnItems;
@@ -734,208 +638,9 @@ function applyTurnItemTextDelta(
   return {
     ...next,
     visibleTurnItems: shouldShowLocalTurnItem(next, nextItem)
-      ? upsertVisibleTurnItem(next, nextItem, partialTimeline, latestLocalTurnOrdinal, gaps)
+      ? upsertVisibleTurnItem(next, nextItem, partialTimeline, latestLocalTurnOrdinal)
       : removeVisibleItem(next.visibleTurnItems, nextItem.id),
   };
-}
-
-function stripDynamicToolCodeModeProgress(
-  item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
-): Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }> {
-  const { codeModeProgress: _removed, ...rest } = item;
-  return rest;
-}
-
-/** Strips ephemeral `codeModeProgress` before persisting or across reconnect boundaries. */
-export function stripOrchestrationV2CodeModeProgress(
-  projection: OrchestrationV2ThreadProjection,
-): OrchestrationV2ThreadProjection {
-  let nextTurnItems = projection.turnItems;
-  let changed = false;
-  for (let index = projection.turnItems.length - 1; index >= 0; index -= 1) {
-    const candidate = projection.turnItems[index]!;
-    if (candidate.type === "dynamic_tool" && candidate.codeModeProgress !== undefined) {
-      nextTurnItems = replaceProjectionArrayItem(
-        nextTurnItems,
-        index,
-        stripDynamicToolCodeModeProgress(candidate),
-      );
-      changed = true;
-    }
-  }
-  let nextVisible = projection.visibleTurnItems;
-  for (let index = projection.visibleTurnItems.length - 1; index >= 0; index -= 1) {
-    const row = projection.visibleTurnItems[index]!;
-    if (row.item.type === "dynamic_tool" && row.item.codeModeProgress !== undefined) {
-      nextVisible = replaceProjectionArrayItem(nextVisible, index, {
-        ...row,
-        item: stripDynamicToolCodeModeProgress(row.item),
-      });
-      changed = true;
-    }
-  }
-  return changed
-    ? { ...projection, turnItems: nextTurnItems, visibleTurnItems: nextVisible }
-    : projection;
-}
-
-export function applyOrchestrationV2CodeModeProgress(
-  projection: OrchestrationV2ThreadProjection | null,
-  progress: CodeModeLiveProgress,
-): OrchestrationV2ThreadProjection | null {
-  if (projection === null) return null;
-
-  if (progress.phase === "cleared") {
-    let nextTurnItems = projection.turnItems;
-    let changed = false;
-    for (let index = projection.turnItems.length - 1; index >= 0; index -= 1) {
-      const candidate = projection.turnItems[index]!;
-      if (
-        candidate.type === "dynamic_tool" &&
-        candidate.codeModeProgress?.execId === progress.execId
-      ) {
-        nextTurnItems = replaceProjectionArrayItem(
-          nextTurnItems,
-          index,
-          stripDynamicToolCodeModeProgress(candidate),
-        );
-        changed = true;
-      }
-    }
-    let nextVisible = projection.visibleTurnItems;
-    for (let index = projection.visibleTurnItems.length - 1; index >= 0; index -= 1) {
-      const row = projection.visibleTurnItems[index]!;
-      if (
-        row.item.type === "dynamic_tool" &&
-        row.item.codeModeProgress?.execId === progress.execId
-      ) {
-        nextVisible = replaceProjectionArrayItem(nextVisible, index, {
-          ...row,
-          item: stripDynamicToolCodeModeProgress(row.item),
-        });
-        changed = true;
-      }
-    }
-    return changed
-      ? { ...projection, turnItems: nextTurnItems, visibleTurnItems: nextVisible }
-      : projection;
-  }
-
-  const isMatchingRunCode = (
-    item: OrchestrationV2TurnItem,
-  ): item is Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }> =>
-    item.type === "dynamic_tool" &&
-    isOrchestrationV2WorkActive(item.status) &&
-    resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME;
-
-  const findTargetIndex = (items: ReadonlyArray<OrchestrationV2TurnItem>): number => {
-    const bgItemId = `exec-item:${progress.execId}`;
-    const bgRef = `exec:${progress.execId}`;
-    // 1. Exact native toolUseId or background exec item id match.
-    for (let index = items.length - 1; index >= 0; index -= 1) {
-      const item = items[index]!;
-      if (!isMatchingRunCode(item)) continue;
-      if (
-        item.id === bgItemId ||
-        item.nativeItemRef?.nativeId === bgRef ||
-        (progress.toolUseId !== undefined && item.nativeItemRef?.nativeId === progress.toolUseId)
-      ) {
-        return index;
-      }
-    }
-    // 2. Existing item already tracking this execId (never mis-route a detach retarget back to
-    // the foreground item before `exec-item:<execId>` lands, and never contradict an explicit toolUseId).
-    if (progress.toolUseId !== bgRef) {
-      for (let index = items.length - 1; index >= 0; index -= 1) {
-        const item = items[index]!;
-        if (
-          isMatchingRunCode(item) &&
-          item.codeModeProgress?.execId === progress.execId &&
-          (progress.toolUseId === undefined ||
-            item.nativeItemRef?.nativeId === undefined ||
-            item.nativeItemRef.nativeId === progress.toolUseId)
-        ) {
-          return index;
-        }
-      }
-    }
-    // 3. Disambiguate parallel scripts on providers without toolUseId by script codeHash.
-    if (progress.toolUseId === undefined && progress.codeHash !== undefined) {
-      for (let index = items.length - 1; index >= 0; index -= 1) {
-        const item = items[index]!;
-        if (
-          isMatchingRunCode(item) &&
-          item.runId === progress.runId &&
-          item.codeModeProgress === undefined &&
-          item.codeModeSummary?.codeHash === progress.codeHash
-        ) {
-          return index;
-        }
-      }
-    }
-    // 4. Last-resort fallback for providers without toolUseId or codeHash.
-    // Never hijack an item whose known codeHash disagrees with this progress's codeHash.
-    if (progress.toolUseId === undefined) {
-      for (let index = items.length - 1; index >= 0; index -= 1) {
-        const item = items[index]!;
-        if (
-          isMatchingRunCode(item) &&
-          item.runId === progress.runId &&
-          item.codeModeProgress === undefined &&
-          (progress.codeHash === undefined || item.codeModeSummary?.codeHash === undefined)
-        ) {
-          return index;
-        }
-      }
-    }
-    return -1;
-  };
-
-  let nextTurnItems = projection.turnItems;
-  let nextVisible = projection.visibleTurnItems;
-  let changed = false;
-
-  const turnIdx = findTargetIndex(projection.turnItems);
-  const targetId = turnIdx !== -1 ? projection.turnItems[turnIdx]!.id : undefined;
-  if (turnIdx !== -1) {
-    const current = projection.turnItems[turnIdx] as Extract<
-      OrchestrationV2TurnItem,
-      { readonly type: "dynamic_tool" }
-    >;
-    if (!Equal.equals(current.codeModeProgress, progress)) {
-      nextTurnItems = replaceProjectionArrayItem(nextTurnItems, turnIdx, {
-        ...current,
-        codeModeProgress: progress,
-      });
-      changed = true;
-    }
-  }
-
-  let visibleIdx = -1;
-  if (targetId !== undefined) {
-    for (let index = projection.visibleTurnItems.length - 1; index >= 0; index -= 1) {
-      if (projection.visibleTurnItems[index]!.sourceItemId === targetId) {
-        visibleIdx = index;
-        break;
-      }
-    }
-  } else {
-    visibleIdx = findTargetIndex(projection.visibleTurnItems.map((row) => row.item));
-  }
-  if (visibleIdx !== -1) {
-    const row = projection.visibleTurnItems[visibleIdx]!;
-    if (row.item.type === "dynamic_tool" && !Equal.equals(row.item.codeModeProgress, progress)) {
-      nextVisible = replaceProjectionArrayItem(nextVisible, visibleIdx, {
-        ...row,
-        item: { ...row.item, codeModeProgress: progress },
-      });
-      changed = true;
-    }
-  }
-
-  return changed
-    ? { ...projection, turnItems: nextTurnItems, visibleTurnItems: nextVisible }
-    : projection;
 }
 
 /** Returns null when the delta's base record or offset does not match so callers can resync. */

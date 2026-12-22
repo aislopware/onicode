@@ -122,15 +122,6 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         "-i",
         ...target,
       ]);
-      // Leading 0.22.5 value flags (--label / --modifiers) skip their values when locating the command.
-      expect(
-        yield* Effect.promise(() => launch(bound, ["--label", "connect", "alert", "accept"])),
-      ).toEqual(["--label", "connect", "alert", "accept", ...target]);
-      expect(
-        yield* Effect.promise(() =>
-          launch(bound, ["--modifiers", "command,shift", "cdp", "target", "list"]),
-        ),
-      ).toEqual(["--modifiers", "command,shift", "cdp", "target", "list"]);
       // A flag the agent passes itself wins over the bound one.
       expect(yield* Effect.promise(() => launch(bound, ["open", "--session", "mine"]))).toEqual([
         "open",
@@ -208,76 +199,6 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
     ).toBe("failed");
     expect(agentDeviceCloseOutcome(result(null, "", true))).toBe("timed-out");
   });
-
-  it.live("stops before agent-device when Onicode's device connection is down", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-device-endpoint-" });
-      const entryPath = path.join(dir, "cli.mjs");
-      yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
-      const configPath = path.join(dir, "device", "targets", "host.json");
-      // A port that was just free: nothing listens on it, so a connect is refused.
-      const port = yield* Effect.promise(
-        () =>
-          new Promise<number>((resolve) => {
-            const server = NodeNet.createServer();
-            server.listen(0, "127.0.0.1", () => {
-              const address = server.address() as NodeNet.AddressInfo;
-              server.close(() => resolve(address.port));
-            });
-          }),
-      );
-      yield* writeAgentDeviceConfig(dir, configPath, {
-        baseUrl: `http://127.0.0.1:${port}`,
-        token: "secret",
-      });
-      const command = yield* bindAgentDeviceLauncher({
-        entryPath,
-        stateDir: dir,
-        session: "oni-a",
-        targetArgs: ["--config", configPath, "--session", "oni-a"],
-      });
-      const launch = (args: ReadonlyArray<string>) =>
-        exec(process.execPath, [
-          path.join(path.dirname(command), "agent-device-launcher.mjs"),
-          ...args,
-        ]);
-      yield* Effect.promise(() =>
-        expect(launch(["screenshot", "/tmp/shot.png"])).rejects.toMatchObject({
-          code: 1,
-          stdout: "",
-          stderr: `Onicode's device connection at 127.0.0.1:${port} is not reachable from this shell (connect ECONNREFUSED). Call device_open again to reconnect; if that succeeds and this repeats, this shell runs in a network sandbox, so run the command with network access, outside the sandbox.\n`,
-        }),
-      );
-      // An explicit --daemon-base-url wins over the config, as it does in agent-device.
-      const override = `http://127.0.0.1:${yield* listeningPort}`;
-      for (const flag of [["--daemon-base-url", override], [`--daemon-base-url=${override}`]]) {
-        expect(
-          JSON.parse(
-            (yield* Effect.promise(() => launch(["screenshot", "/tmp/shot.png", ...flag]))).stdout,
-          ),
-        ).toEqual([
-          "screenshot",
-          "/tmp/shot.png",
-          ...flag,
-          "--config",
-          configPath,
-          "--session",
-          "oni-a",
-        ]);
-      }
-      // cdp talks to Metro, not to Onicode's connection, so it still runs.
-      expect(
-        JSON.parse((yield* Effect.promise(() => launch(["cdp", "target", "list"]))).stdout),
-      ).toEqual(["cdp", "target", "list"]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provideService(HostProcess.IsExecutable, false),
-      Effect.provideService(HostProcess.ExecutablePath, process.execPath),
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  );
 
   it.effect("prunes the launchers of ended sessions and keeps the shared one", () =>
     Effect.gen(function* () {
@@ -387,102 +308,5 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       Effect.provideService(HostProcess.ExecutablePath, "/packaged/onicode"),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
-  );
-
-  it.effect(
-    "sets AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT only for bound plain-HTTP farm launchers without CLI URL/config overrides",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-device-farm-http-" });
-        const entryPath = path.join(dir, "cli.mjs");
-        yield* fs.writeFileString(
-          entryPath,
-          "console.log(JSON.stringify({ allow: process.env.AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT ?? null }));",
-        );
-        const httpConfig = path.join(dir, "device", "targets", "farm-http.json");
-        const httpsConfig = path.join(dir, "device", "targets", "farm-https.json");
-        const otherHttpConfig = path.join(dir, "device", "targets", "other-http.json");
-        yield* writeAgentDeviceConfig(dir, httpConfig, {
-          baseUrl: "http://100.64.0.1:8787/agent-device",
-          token: "farm-token",
-        });
-        yield* writeAgentDeviceConfig(dir, httpsConfig, {
-          baseUrl: "https://farm.example.com/agent-device",
-          token: "farm-token",
-        });
-        yield* writeAgentDeviceConfig(dir, otherHttpConfig, {
-          baseUrl: "http://100.64.0.2:8787/agent-device",
-          token: "other-token",
-        });
-
-        const farmHttp = yield* bindAgentDeviceLauncher({
-          entryPath,
-          stateDir: dir,
-          session: "farm-http",
-          targetArgs: ["--config", httpConfig, "--session", "farm-http"],
-          allowInsecureTransport: true,
-        });
-        const farmHttps = yield* bindAgentDeviceLauncher({
-          entryPath,
-          stateDir: dir,
-          session: "farm-https",
-          targetArgs: ["--config", httpsConfig, "--session", "farm-https"],
-          allowInsecureTransport: true,
-        });
-        const localHttp = yield* bindAgentDeviceLauncher({
-          entryPath,
-          stateDir: dir,
-          session: "local-http",
-          targetArgs: ["--config", httpConfig, "--session", "local-http"],
-        });
-
-        const run = (launcherCmd: string, args: ReadonlyArray<string>) =>
-          exec(
-            process.execPath,
-            [path.join(path.dirname(launcherCmd), "agent-device-launcher.mjs"), ...args],
-            { env: { PATH: process.env.PATH ?? "" } },
-          ).then((result) => JSON.parse(result.stdout) as { allow: string | null });
-
-        expect(yield* Effect.promise(() => run(farmHttp, ["snapshot"]))).toEqual({ allow: "1" });
-        expect(yield* Effect.promise(() => run(farmHttps, ["snapshot"]))).toEqual({ allow: null });
-        expect(yield* Effect.promise(() => run(localHttp, ["snapshot"]))).toEqual({ allow: null });
-        // Overriding --daemon-base-url, --config, --remote-config, or --metro-proxy-base-url
-        // (including duplicate or empty-prefix flags) must not inherit insecure transport opt-in.
-        expect(
-          yield* Effect.promise(() =>
-            run(farmHttp, ["snapshot", "--daemon-base-url", "http://100.64.0.9:8787"]),
-          ),
-        ).toEqual({ allow: null });
-        expect(
-          yield* Effect.promise(() =>
-            run(farmHttp, [
-              "snapshot",
-              "--daemon-base-url=",
-              "--daemon-base-url",
-              "http://100.64.0.9:8787",
-            ]),
-          ),
-        ).toEqual({ allow: null });
-        expect(
-          yield* Effect.promise(() => run(farmHttp, ["snapshot", "--config", otherHttpConfig])),
-        ).toEqual({ allow: null });
-        expect(
-          yield* Effect.promise(() =>
-            run(farmHttp, ["snapshot", "--config", httpConfig, "--config", otherHttpConfig]),
-          ),
-        ).toEqual({ allow: null });
-        expect(
-          yield* Effect.promise(() =>
-            run(farmHttp, ["snapshot", "--remote-config", otherHttpConfig]),
-          ),
-        ).toEqual({ allow: null });
-        expect(
-          yield* Effect.promise(() =>
-            run(farmHttp, ["snapshot", "--metro-proxy-base-url", "http://100.64.0.9:8787"]),
-          ),
-        ).toEqual({ allow: null });
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

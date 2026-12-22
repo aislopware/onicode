@@ -29,6 +29,7 @@ import {
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
   layoutThreadGroupSection,
+  layoutThreadListRowMenuActions,
   partitionThreadList,
   threadGroupHeadingsEqual,
   withThreadGroupHeadings,
@@ -38,7 +39,6 @@ import {
   type ThreadListGroupListItem,
   projectFolderListItemsAreEqual,
   resolveThreadListSection,
-  resolveThreadListSwipeActions,
   searchThreadList,
   spliceProjectFolderListItems,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -47,7 +47,6 @@ import {
   type ThreadListProjectFolderListItem,
   type ThreadListProjectFolderMoreListItem,
   type ThreadListProjectFolders,
-  type ThreadListSwipeAction,
   type ThreadListVariant,
 } from "@onicode/client-runtime/state/thread-list";
 import {
@@ -64,9 +63,7 @@ import {
 } from "@onicode/client-runtime/state/thread-sort";
 import type { EnvironmentId, ProjectId } from "@onicode/contracts";
 import type { SnoozePresetSetting } from "@onicode/contracts/settings";
-import type { MenuAction } from "@react-native-menu/menu";
 
-import { hourCycleOption } from "./messageTimestamp";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
@@ -107,11 +104,11 @@ export function resolveThreadListSnoozePresets(
     readonly secondary: "snooze" | null;
     readonly now: string;
     readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
-  } & SnoozeLabelFormat,
+  },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<SnoozePreset> {
   return input.secondary === "snooze"
-    ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets, input), resolve)
+    ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
     : [];
 }
 
@@ -119,8 +116,8 @@ export function resolveThreadListSnoozePresetsByEnvironment(
   presetsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePresetSetting> | undefined>,
   now: string,
   resolve: MessageResolver,
-  locale: string,
-  is24Hour?: boolean | undefined,
+  // Keep the memo keyed to the catalog even if its resolver retains its identity.
+  _locale: string,
 ): ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePreset>> {
   const bySettings = new Map<
     ReadonlyArray<SnoozePresetSetting> | undefined,
@@ -131,11 +128,7 @@ export function resolveThreadListSnoozePresetsByEnvironment(
     Array.from(presetsByEnvironment, ([environmentId, settings]) => {
       let presets = bySettings.get(settings);
       if (!presets) {
-        presets = resolveSnoozePresets(
-          date,
-          presetOptions(settings, { locale, is24Hour }),
-          resolve,
-        );
+        presets = resolveSnoozePresets(date, presetOptions(settings), resolve);
         bySettings.set(settings, presets);
       }
       return [environmentId, presets];
@@ -143,26 +136,8 @@ export function resolveThreadListSnoozePresetsByEnvironment(
   );
 }
 
-/** The app's formatting locale names the weekday and time; the hour follows the device clock. */
-interface SnoozeLabelFormat {
-  readonly locale?: string;
-  readonly is24Hour?: boolean | undefined;
-}
-
-function presetOptions(
-  presets: ReadonlyArray<SnoozePresetSetting> | undefined,
-  { locale, is24Hour }: SnoozeLabelFormat,
-) {
-  return {
-    ...(presets ? { presets } : {}),
-    locale,
-    formatTime: (date: Date) =>
-      date.toLocaleTimeString(locale, {
-        hour: "numeric",
-        minute: "2-digit",
-        ...hourCycleOption(is24Hour),
-      }),
-  };
+function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) {
+  return presets ? { presets } : {};
 }
 
 export function resolveThreadListSnoozeMenuSelection(
@@ -171,8 +146,8 @@ export function resolveThreadListSnoozeMenuSelection(
     readonly displayedPresets: ReadonlyArray<SnoozePreset>;
     readonly now: Date;
     readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
-  } & SnoozeLabelFormat,
-  m: M = mSource,
+  },
+  m: M,
 ):
   | { readonly _tag: "selected"; readonly preset: SnoozePreset }
   | { readonly _tag: "expired" }
@@ -182,71 +157,13 @@ export function resolveThreadListSnoozeMenuSelection(
     shown: input.displayedPresets,
     id: input.event.slice("snooze:".length),
     now: input.now,
-    ...presetOptions(input.presets, input),
+    ...presetOptions(input.presets),
     resolve: m,
   });
   return preset ? { _tag: "selected", preset } : { _tag: "expired" };
 }
 
-export { resolveThreadListSwipeActions, type ThreadListSwipeAction };
-
-function submenuOrSingle(
-  group: { readonly id: string; readonly title: string; readonly image: string },
-  children: readonly MenuAction[],
-): MenuAction[] {
-  return children.length <= 1 ? [...children] : [{ ...group, subactions: [...children] }];
-}
-
-// Keeps row menus short on both platforms; on iOS a taller menu scrolls and
-// cancels press-drag-release selection, and on Android it covers the screen.
-export function layoutThreadListRowMenuActions(
-  input: {
-    readonly direct: readonly MenuAction[];
-    readonly secondary?: readonly MenuAction[];
-    readonly organize?: readonly MenuAction[];
-    readonly handOff?: readonly MenuAction[];
-    readonly trailing?: readonly MenuAction[];
-    readonly destructive?: readonly MenuAction[];
-  },
-  resolve: MessageResolver = mSource,
-): MenuAction[] {
-  const moreSubactions: MenuAction[] = [
-    ...(input.secondary ?? []),
-    ...submenuOrSingle(
-      {
-        id: "organize-menu",
-        title: resolve(
-          msg({ context: "submenu of thread actions that move or arrange a thread" })`Organize`,
-        ),
-        image: "folder",
-      },
-      input.organize ?? [],
-    ),
-    ...submenuOrSingle(
-      {
-        id: "hand-off-menu",
-        title: resolve(
-          msg({ context: "submenu for moving a thread to another machine or person" })`Hand off`,
-        ),
-        image: "arrow.up.right",
-      },
-      input.handOff ?? [],
-    ),
-    ...(input.trailing ?? []),
-  ];
-  return [
-    ...input.direct,
-    ...submenuOrSingle(
-      {
-        id: "more",
-        title: resolve(msg({ context: "menu that holds more thread actions" })`More`),
-        image: "ellipsis.circle",
-      },
-      moreSubactions,
-    ),
-    ...(input.destructive ?? []),
-  ];
-}
+export { layoutThreadListRowMenuActions };
 
 export function resolveThreadListSnoozeGateExpiryMs(
   thread: Pick<
@@ -254,7 +171,6 @@ export function resolveThreadListSnoozeGateExpiryMs(
     | "hasPendingApprovals"
     | "hasPendingUserInput"
     | "pendingSubagentRequest"
-    | "queuedUserRun"
     | "latestRun"
     | "latestUserMessageAt"
     | "runtime"

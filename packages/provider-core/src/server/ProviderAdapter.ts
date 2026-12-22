@@ -1,20 +1,11 @@
-import type {
-  OrchestrationV2HistoricalMessage,
-  ProviderContextUsage,
-  ProviderMcpServer,
-  ProviderMcpServerAction,
-  ProviderMcpServerActionResult,
-  ProviderMemoryFile,
-  ProviderSessionInfo,
-  ProviderSessionInfoView,
-} from "@onicode/contracts";
+import type { OrchestrationV2HistoricalMessage } from "@onicode/contracts";
 import {
+  type AgentFeedbackMode,
   ChatAttachment,
   CheckpointId,
   MessageId,
   ModelSelection,
   NodeId,
-  NonNegativeInt,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
@@ -116,8 +107,6 @@ export const ProviderAdapterEvent = Schema.Union([
     driver: ProviderDriverKind,
     appThread: OrchestrationV2AppThread,
     createOnly: Schema.optional(Schema.Boolean),
-    // Updates only the title; the offered thread may carry a stale model selection.
-    titleOnly: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("provider_session.updated"),
@@ -158,8 +147,6 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("node.updated"),
     driver: ProviderDriverKind,
     node: OrchestrationV2ExecutionNode,
-    /** Persist recovered activity independently of a run subscription. */
-    sessionScoped: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("subagent.updated"),
@@ -280,10 +267,6 @@ export const ProviderAdapterEvent = Schema.Union([
     threadDisposition: Schema.Literals(["reusable", "broken"]),
     /** The provider dropped this turn's request before persisting it to native history. */
     promptDropped: Schema.optional(Schema.Literal(true)),
-    /** In-turn network recovery attempts already spent before this terminal failure. */
-    priorNetworkRetries: Schema.optional(NonNegativeInt),
-    /** Explicit recovery veto when prompt delivery is unknown or teardown failed. */
-    recoveryBlocked: Schema.optional(Schema.Boolean),
     /** Child turns outlive root failure and report their own terminals; otherwise open children settle. */
     childTurnsContinue: Schema.optional(Schema.Literal(true)),
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
@@ -630,6 +613,7 @@ export interface ProviderAdapterEnsureThreadInput {
 }
 
 export interface ProviderAdapterTurnInput {
+  readonly agentFeedback?: AgentFeedbackMode;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -637,8 +621,6 @@ export interface ProviderAdapterTurnInput {
   readonly nativeThreadHasTurns?: boolean;
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
-  /** Remaining in-turn network retries allowed for a recovery continuation; absent means full allowance. */
-  readonly remainingNetworkRetries?: number | undefined;
   readonly resume?: true;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;
@@ -648,29 +630,17 @@ export interface ProviderAdapterTurnInput {
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
-  /**
-   * The user's standing instructions as one whole block, for native subagents that never see the
-   * prompt it went in. Empty: the user has none. Absent: unchanged since the last turn.
-   */
-  readonly userInstructions?: string;
   readonly appContext?: ReadonlyArray<{
     readonly key: string;
     readonly text: string;
     /** ISO time the note was last set, so a resent note reads as earlier state, not news. */
     readonly updatedAt?: string;
-    /** A change goes as the lines that differ from the copy the thread holds (`appContextToSend`). */
-    readonly lineDelta?: true;
   }>;
-  /**
-   * Run once the provider took a prompt that carried notes from `appContext`, so one-off notes
-   * (an interrupted script's journal) stop. A turn or steer that sent none leaves it unrun.
-   */
-  readonly appContextDelivered?: Effect.Effect<void>;
-  /** The highest stored turn ordinal of a provider thread in an app thread, 0 when none, or undefined if unread. */
+  /** The highest stored turn ordinal of a provider thread in an app thread, or 0. */
   readonly readLatestProviderTurnOrdinal?: (input: {
     readonly threadId: ThreadId;
     readonly providerThreadId: ProviderThreadId;
-  }) => Effect.Effect<number | undefined>;
+  }) => Effect.Effect<number>;
 }
 
 export type ProviderAdapterResumeTurnInput = Omit<
@@ -699,9 +669,6 @@ export interface ProviderAdapterSteerInput {
   readonly modelSelection?: ModelSelection;
   /** The thread's MCP app notes; the adapter sends those the agent has not seen yet. */
   readonly appContext?: ProviderAdapterTurnInput["appContext"];
-  readonly appContextDelivered?: ProviderAdapterTurnInput["appContextDelivered"];
-  /** The app steered this in itself: a task result, a task question or a goal notice. */
-  readonly notice?: boolean;
 }
 
 export interface ProviderAdapterInterruptInput {
@@ -788,38 +755,38 @@ export interface ProviderAdapterHistoricalContext {
   readonly context: string;
 }
 
-/** Native views over the live session; absent means the provider cannot report them. */
-export interface ProviderAdapterMcpServers {
-  readonly list: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-  }) => Effect.Effect<ReadonlyArray<ProviderMcpServer>, ProviderAdapterError>;
-  readonly act: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-    /** Onicode answers `revoke-thread-allow` itself; it never reaches a provider. */
-    readonly action: Exclude<ProviderMcpServerAction, "revoke-thread-allow">;
-  }) => Effect.Effect<ProviderMcpServerActionResult, ProviderAdapterError>;
-  readonly submitOAuthCallback: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-    readonly callbackUrl: string;
-  }) => Effect.Effect<void, ProviderAdapterError>;
+export interface ProviderAdapterMcpTool {
+  readonly name: string;
+  // Apps reject a `hostContext.toolInfo.tool` without one.
+  readonly inputSchema: unknown;
+  readonly _meta?: unknown;
+  readonly annotations?: unknown;
 }
 
-/** The provider's own read-only settings views (`/status`, `/memory`, `/plugin`…) over the live session. */
-export interface ProviderAdapterSessionSettings {
-  readonly info: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly view: ProviderSessionInfoView;
-  }) => Effect.Effect<ProviderSessionInfo, ProviderAdapterError>;
-  readonly memoryFile: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly path: string;
-  }) => Effect.Effect<ProviderMemoryFile, ProviderAdapterError>;
+export interface ProviderAdapterMcpCallToolResult {
+  readonly content: ReadonlyArray<unknown>;
+  readonly structuredContent?: unknown;
+  readonly isError?: boolean;
+  readonly _meta?: unknown;
 }
 
-/** The provider only queued the steer; a `steer.updated` event says whether the agent read it. */
-export type ProviderAdapterSteerResult = { readonly awaitsRead: true };
+export interface ProviderAdapterMcpApps {
+  readonly listTools: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly server: string;
+  }) => Effect.Effect<ReadonlyArray<ProviderAdapterMcpTool>, ProviderAdapterError>;
+  readonly callTool: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly server: string;
+    readonly tool: string;
+    readonly arguments: Record<string, unknown>;
+  }) => Effect.Effect<ProviderAdapterMcpCallToolResult, ProviderAdapterError>;
+  readonly readResource: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly server: string;
+    readonly uri: string;
+  }) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, ProviderAdapterError>;
+}
 
 /**
  * Signs one of the session's MCP servers in. `start` returns the page to approve
@@ -855,17 +822,6 @@ export type ProviderAdapterSubagentOutcome = {
   readonly result: OrchestrationV2Subagent["result"];
 };
 
-// A first word with a second slash is a path, not a command.
-const LEADING_SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
-
-/** Text a provider that expands a leading `/name` runs as its own command. */
-export const opensWithSlashCommand = (text: string): boolean => LEADING_SLASH_COMMAND.test(text);
-
-/** The turn a command check is for; absent when classifying history. */
-export type ProviderAdapterNativeCommandContext = {
-  readonly cwd: ProviderAdapterRuntimePolicy["cwd"];
-};
-
 export interface ProviderAdapterSessionRuntime {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
@@ -890,8 +846,6 @@ export interface ProviderAdapterSessionRuntime {
     providerThread: OrchestrationV2ProviderThread,
     options?: { readonly includeSubagents?: boolean },
   ) => Effect.Effect<boolean>;
-  /** Pins the session against idle release only, while releasing would cost more than keeping it. */
-  readonly holdsIdleRelease?: Effect.Effect<boolean>;
   /**
    * Set only if all session background tasks and tool calls end with its process. Releasing the
    * session then clears its task roster and interrupts its open tool calls; otherwise threads
@@ -949,14 +903,6 @@ export interface ProviderAdapterSessionRuntime {
       readonly providerThread: OrchestrationV2ProviderThread;
     },
   ) => Effect.Effect<boolean, ProviderAdapterError>;
-  /**
-   * Whether this message runs as the provider's own command, which only runs when it opens the
-   * prompt, so the turn sends it verbatim and defers inline context. Absent: `opensWithSlashCommand`.
-   */
-  readonly runsAsNativeCommand?: (
-    message: { readonly text: string; readonly attachments: ReadonlyArray<unknown> },
-    context?: ProviderAdapterNativeCommandContext,
-  ) => boolean;
   readonly startTurn: (
     input: ProviderAdapterTurnInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
@@ -990,14 +936,6 @@ export interface ProviderAdapterSessionRuntime {
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<OrchestrationV2ProviderThread | null, ProviderAdapterError>;
   /**
-   * Called after `applyPreparedCompaction` commits the switch, while the copy is still held.
-   * Marks the transcript committed on disk so idle `/compact` sessions are never treated as orphans.
-   */
-  readonly onPreparedCompactionCommitted?: (input: {
-    readonly prepared: ProviderAdapterPreparedCompaction;
-    readonly title?: string | undefined;
-  }) => Effect.Effect<void>;
-  /**
    * Where the provider compacts this native session by itself, when it knows and token usage
    * leaves `autoCompactThreshold` out. Only background compaction reads it.
    */
@@ -1010,16 +948,7 @@ export interface ProviderAdapterSessionRuntime {
   readonly supportsRestartSteerReceipts?: () => boolean;
   readonly steerTurn: (
     input: ProviderAdapterSteerInput,
-  ) => Effect.Effect<void | ProviderAdapterSteerResult, ProviderAdapterError>;
-  /**
-   * Sends a steer the agent has not read yet at once, moving or cutting the work in its way.
-   * A steer already read, or one this process never held, is left alone.
-   */
-  readonly sendSteerNow?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly providerTurnId: ProviderTurnId;
-    readonly messageId: MessageId;
-  }) => Effect.Effect<void, ProviderAdapterError>;
+  ) => Effect.Effect<void, ProviderAdapterError>;
   /** Applies a thread's new selection to its running process where the provider can; otherwise it waits for the next turn. */
   readonly applyModelSelection?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
@@ -1045,7 +974,14 @@ export interface ProviderAdapterSessionRuntime {
     readonly awaited: boolean;
     /** Only a person can end this work, so the thread asks for input instead of showing Working. */
     readonly needsUserAction?: boolean;
-  }) => Effect.Effect<{ readonly matched: ReadonlyArray<string> }, ProviderAdapterError>;
+  }) => Effect.Effect<
+    {
+      readonly matched: ReadonlyArray<string>;
+      /** For analytics when nothing matched: whether this session ever listed one of the ids. */
+      readonly unmatchedKind?: "finished" | "never_listed";
+    },
+    ProviderAdapterError
+  >;
   /**
    * Set when an awaited task holds the provider turn open, so the run stays active and the
    * thread cannot leave Working. Marks with `needsUserAction` are then refused.
@@ -1080,18 +1016,7 @@ export interface ProviderAdapterSessionRuntime {
     readonly reason?: string;
   }) => Effect.Effect<{ readonly feedbackId: string }, ProviderAdapterError>;
   /** Absent means non-interactive apps with plain tool rows. */
-  readonly contextUsage?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-  }) => Effect.Effect<ProviderContextUsage, ProviderAdapterError>;
-  readonly mcpServers?: ProviderAdapterMcpServers;
-  readonly sessionSettings?: ProviderAdapterSessionSettings;
-  /**
-   * The person is typing the thread's next prompt. Carries none of the text, and never starts
-   * or wakes a session: a provider may only use the time to prepare its next request.
-   */
-  readonly draftActivity?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-  }) => Effect.Effect<void, ProviderAdapterError>;
+  readonly mcpApps?: ProviderAdapterMcpApps;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterMcpSignIn;
   readonly rollbackThread: (
@@ -1127,7 +1052,7 @@ export class ProviderAdapter extends Context.Service<
     readonly requiresInstallationWhileRunning?: boolean;
     /** Start importing code in the background without constructing a session or running the CLI. */
     readonly preload?: Effect.Effect<void>;
-    /** Captured before opening each runtime to keep actively viewed threads warm while idle. */
+    /** Captured before opening each shared runtime. */
     readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,

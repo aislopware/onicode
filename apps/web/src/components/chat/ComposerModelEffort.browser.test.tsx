@@ -98,42 +98,33 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   expect(status.element().querySelector("[data-composer-effort-glyph]")).not.toBeNull();
   await expect.element(status).toHaveTextContent("");
 
-  // Three levels on the slider, so the session mode's three choices are not among them.
-  const levels = screen.getByRole("slider", { name: "Thinking" });
-  await expect.element(levels).toHaveAttribute("max", "2");
-  await expect.element(levels).toHaveAttribute("aria-valuetext", "Medium");
+  const levels = screen.getByRole("radiogroup", { name: "Thinking" });
+  await expect.element(levels.getByRole("radio")).toHaveLength(3);
+  await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();
 
-  // Left and Right move the level. Up is the popup's way back to the list, so it changes nothing.
+  // Up and Down walk from the levels through the option rows without opening their menus.
   await userEvent.tab();
-  await expect.element(levels).toHaveFocus();
+  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+  const speed = screen.getByRole("button", { name: "Speed: Standard" });
+  await expect.element(speed).toHaveFocus();
+  await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
   await userEvent.keyboard("{ArrowRight}");
-  await expect.element(levels).toHaveAttribute("aria-valuetext", "High");
-  await userEvent.keyboard("{ArrowLeft}{ArrowUp}");
-  await expect.element(levels).toHaveAttribute("aria-valuetext", "Medium");
-  // Down leaves the slider for the options, whose choices sit in their rows.
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(screen.getByRole("radio", { name: "Bypass Permissions" })).toHaveFocus();
-  await userEvent.keyboard("{ArrowDown}");
-  const standard = screen.getByRole("radio", { name: "Standard" });
-  await expect.element(standard).toHaveFocus();
-  // Left and Right walk one option's choices; Enter picks.
-  await userEvent.keyboard("{ArrowRight}{Enter}");
-  await expect.element(screen.getByRole("radio", { name: "Fast" })).toHaveFocus();
-  await expect
-    .element(screen.getByRole("radio", { name: "Fast" }))
-    .toHaveAttribute("aria-checked", "true");
-  await userEvent.keyboard("{ArrowUp}");
-  await expect.element(screen.getByRole("radio", { name: "Bypass Permissions" })).toHaveFocus();
+  await expect.element(page.getByRole("menuitemradio", { name: "Standard" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+  await expect.element(speed).toHaveFocus();
 
   await userEvent.click(screen.getByText("Auto-approve tools"));
   await expect
     .element(screen.getByRole("switch", { name: "Auto-approve tools" }))
     .toHaveAttribute("aria-checked", "true");
 
-  await userEvent.click(screen.getByRole("radio", { name: "Plan" }));
+  await userEvent.click(screen.getByRole("button", { name: "Session Mode: Bypass Permissions" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "Plan" }));
   await expect
-    .element(screen.getByRole("radio", { name: "Plan" }))
-    .toHaveAttribute("aria-checked", "true");
+    .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
+    .toBeInTheDocument();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
 });
 
@@ -153,12 +144,12 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
     { router: false },
   );
 
-  const checkedOption = popoutWindow.document.querySelector<HTMLButtonElement>(
+  const medium = popoutWindow.document.querySelector<HTMLButtonElement>(
     '[role="radio"][aria-checked="true"]',
   );
-  if (checkedOption === null) throw new Error("expected checked option radio");
-  checkedOption.focus();
-  expect(popoutWindow.document.activeElement).toBe(checkedOption);
+  if (medium === null) throw new Error("expected checked Medium radio");
+  medium.focus();
+  expect(popoutWindow.document.activeElement).toBe(medium);
 
   const press = (key: string) =>
     act(async () => {
@@ -169,11 +160,11 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
     });
 
   await press("ArrowDown");
-  expect(popoutWindow.document.activeElement?.textContent).toContain("Standard");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 
-  await press("ArrowRight");
-  expect(popoutWindow.document.activeElement?.textContent).toContain("Fast");
+  await press("ArrowDown");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("Session Mode");
 
   await press("ArrowUp");
-  expect(popoutWindow.document.activeElement?.textContent).toContain("Bypass Permissions");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 });

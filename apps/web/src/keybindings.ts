@@ -12,6 +12,7 @@ import {
 import {
   createKeybindingShortcutMatcher,
   duplicateSymbolLetterKey,
+  EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
@@ -20,9 +21,10 @@ import {
   type ShortcutEventLike as SharedShortcutEventLike,
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,
+  shiftedBracketKey,
   shortcutKeyFromEvent as sharedShortcutKeyFromEvent,
-  shortcutKeyMatchRank,
 } from "@onicode/shared/keybindings";
+import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
 import { getKeyboardLayoutMap } from "./keyboardLayout";
@@ -51,6 +53,8 @@ export interface ShortcutMatchContext {
   terminalOpen: boolean;
   previewFocus: boolean;
   previewOpen: boolean;
+  isWeb: boolean;
+  isDesktop: boolean;
   editableFocus?: boolean;
   [key: string]: boolean;
 }
@@ -87,6 +91,8 @@ function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatc
     terminalOpen: false,
     previewFocus: false,
     previewOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
     editableFocus: false,
     isMac: isMacPlatform(resolvePlatform(options)),
     ...options?.context,
@@ -216,18 +222,10 @@ export function resolveShortcutCommand(
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
-  return resolveShortcutBinding(event, keybindings, options)?.command ?? null;
-}
-
-function resolveShortcutBinding(
-  event: ShortcutEventLike,
-  keybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutResolveOptions,
-): ResolvedKeybindingRule | null {
   const isDottedI = event.key.toLowerCase() === "i\u0307";
   // An exact match the caller does not handle must still block the dotted-I fallback.
   const match = (fallback: boolean, filter: boolean) =>
-    matchShortcutBinding(event, keybindings, options, fallback, filter);
+    matchShortcutCommand(event, keybindings, options, fallback, filter);
   return match(false, !isDottedI) ?? (isDottedI ? match(true, true) : null);
 }
 
@@ -252,13 +250,15 @@ function bindingIndexesByKey(
   return indexesByKey;
 }
 
-function matchShortcutBinding(
+const SHORTCUT_SYMBOL_KEYS: ReadonlySet<string> = new Set(Object.values(EVENT_CODE_SHORTCUT_KEYS));
+
+function matchShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   options: ShortcutResolveOptions | undefined,
   allowDottedIFallback: boolean,
   filterCommands: boolean,
-): ResolvedKeybindingRule | null {
+): KeybindingCommand | null {
   const { keys, matches: matchesEvent } = createKeybindingShortcutMatcher(
     event,
     resolvePlatform(options),
@@ -274,9 +274,12 @@ function matchShortcutBinding(
   if (candidates.length === 0) return null;
   // A typed symbol ranks first, then the bracket a Shift-typed brace stands for; the US position
   // is only a fallback (a JIS "[" key sits at BracketRight and must not resolve to "]").
+  const typedKey = normalizeEventKey(event.key);
+  const bracketKey = shiftedBracketKey(event);
+  const typedSymbol = SHORTCUT_SYMBOL_KEYS.has(typedKey) || bracketKey ? typedKey : undefined;
   const typedRank = (index: number) => {
     const key = keybindings[index]?.shortcut.key;
-    return key === undefined ? 0 : shortcutKeyMatchRank(event, key);
+    return key === typedSymbol ? 2 : key === bracketKey ? 1 : 0;
   };
   candidates.sort((left, right) => typedRank(right) - typedRank(left) || right - left);
   const matchesKey = (binding: ResolvedKeybindingRule) => {
@@ -322,7 +325,7 @@ function matchShortcutBinding(
     const contextDependent = resolveShortcutForComposerModifier(binding, true) !== binding.shortcut;
     if (contextDependent && !matchesEvent(shortcutForContext(binding, bindingContext))) continue;
     if (!matchesWhenClause(binding.whenAst, bindingContext)) continue;
-    return binding;
+    return binding.command;
   }
   return null;
 }
@@ -387,47 +390,6 @@ export function formatShortcutLabel(
 ): string {
   const parts = formatShortcutKeyParts(shortcut, platform);
   return isMacPlatform(platform) ? parts.join("") : parts.join("+");
-}
-
-export function formatShortcutModifierLabel(
-  shortcut: KeybindingShortcut,
-  platform = navigator.platform,
-): string | null {
-  const modifiers = formatShortcutKeyParts(shortcut, platform).slice(0, -1);
-  if (modifiers.length === 0) return null;
-  return isMacPlatform(platform) ? modifiers.join("") : modifiers.join("+");
-}
-
-export function matchesAnyShortcutModifiers(
-  modifiers: ShortcutModifierStateLike,
-  shortcuts: ReadonlyArray<KeybindingShortcut>,
-  platform = navigator.platform,
-): boolean {
-  for (const shortcut of shortcuts) {
-    const hasModifier =
-      shortcut.modKey ||
-      shortcut.metaKey ||
-      shortcut.ctrlKey ||
-      shortcut.shiftKey ||
-      shortcut.altKey;
-    if (hasModifier && matchesKeybindingShortcutModifiers(modifiers, shortcut, platform)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function matchesCommandModifierState(
-  modifiers: ShortcutModifierStateLike,
-  keybindings: ResolvedKeybindingsConfig,
-  command: KeybindingCommand,
-  options?: ShortcutMatchOptions,
-): boolean {
-  return matchesAnyShortcutModifiers(
-    modifiers,
-    effectiveShortcutsForCommand(keybindings, command, options),
-    resolvePlatform(options),
-  );
 }
 
 const PLATFORM_WHEN_IDENTIFIERS = new Set(["isMac", "isDesktop", "isWeb"]);
@@ -601,36 +563,16 @@ export function isDiffToggleShortcut(
   return matchesCommandShortcut(event, keybindings, "diff.toggle", options);
 }
 
-function isBareCtrlB(event: ShortcutEventLike): boolean {
-  return (
-    event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
-    !event.shiftKey &&
-    resolveEventKeys(event).has("b")
-  );
-}
-
 export function isSidebarToggleShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutResolveOptions,
 ): boolean {
-  const binding = resolveShortcutBinding(event, keybindings, {
-    ...options,
-    matchCommand: (candidate) => candidate === "sidebar.toggle",
-  });
-  if (binding?.command !== "sidebar.toggle") return false;
-  if (!isBareCtrlB(event)) return true;
-  const extraContext = options?.readContext?.();
-  const context = resolveContext(
-    extraContext ? { ...options, context: { ...options?.context, ...extraContext } } : options,
-  );
-  if (!context.terminalFocus) return true;
-  // A focused terminal keeps bare Ctrl+B, tmux's prefix, unless the binding applies only there.
-  return (
-    binding.whenAst !== undefined &&
-    !evaluateWhenNode(binding.whenAst, { ...context, terminalFocus: false })
+  if (!matchesCommandShortcut(event, keybindings, "sidebar.toggle", options)) return false;
+  // A focused terminal owns Ctrl chords, such as tmux's Ctrl+B prefix; Cmd never reaches it.
+  return !(
+    event.ctrlKey &&
+    (options?.readContext?.().terminalFocus ?? options?.context?.terminalFocus)
   );
 }
 

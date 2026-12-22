@@ -274,7 +274,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
           ready: Effect.void,
           probe: Effect.void,
           inboundFrames: Effect.succeed(0),
-          requestUnanswered: () => Effect.never,
+          awaitingReply: Effect.succeed(false),
           closed: Effect.never,
         };
       };
@@ -299,7 +299,6 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         connect: Effect.void,
         disconnect: Effect.void,
         retryNow: Effect.void,
-        closed: Effect.never,
       });
 
       const cache = Persistence.EnvironmentCacheStore.of({
@@ -797,15 +796,17 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
                 { kind: "synchronized" },
               ]);
             }
-            return Stream.unwrap(
-              Deferred.succeed(repairRequested, undefined).pipe(
-                Effect.andThen(Deferred.await(allowRepairSubscribe)),
-                Effect.as(Stream.fromQueue(secondStream)),
-              ),
-            );
+            return Stream.fromQueue(secondStream);
           },
           {
             resumeCache,
+            initialConfig: (call) =>
+              call === 1
+                ? Effect.succeed(CONFIG)
+                : Deferred.succeed(repairRequested, undefined).pipe(
+                    Effect.andThen(Deferred.await(allowRepairSubscribe)),
+                    Effect.as(CONFIG),
+                  ),
             onObserved: (value) =>
               Effect.gen(function* () {
                 if (value.status === "synchronizing") {

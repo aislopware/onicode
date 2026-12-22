@@ -3,12 +3,15 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ServerUpdateState } from "@onicode/client-runtime/state/server";
 import { useState } from "react";
 
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentIdsKey } from "~/state/environmentAtomList";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { environmentUpdateStatesAtom } from "~/state/server";
 import {
+  buildVersionMismatchDismissalKey,
   dismissServerUpdateFailure,
+  dismissVersionMismatch,
   isServerUpdateFailureDismissed,
+  isVersionMismatchDismissed,
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
@@ -37,14 +40,19 @@ export function useAutoBalanceUpdateBanner(
     const state = updateStates[index];
     return state ? [{ environment, state }] : [];
   });
-  const [dismissedNotices, setDismissedNotices] = useState<ReadonlySet<ServerUpdateState>>(
+  const [dismissedNotices, setDismissedNotices] = useState<ReadonlySet<string | ServerUpdateState>>(
     () => new Set(),
   );
   const machines = states.flatMap(({ environment, state }) => {
     const mismatch = resolveServerConfigVersionMismatch(environment.serverConfig, m);
+    const dismissKey = mismatch
+      ? buildVersionMismatchDismissalKey(environment.environmentId, mismatch)
+      : null;
     if (
       state.status === "idle"
-        ? !mismatch
+        ? !mismatch ||
+          (dismissKey !== null && dismissedNotices.has(dismissKey)) ||
+          isVersionMismatchDismissed(dismissKey)
         : dismissedNotices.has(state) || isServerUpdateFailureDismissed(state)
     )
       return [];
@@ -61,6 +69,7 @@ export function useAutoBalanceUpdateBanner(
         connected: environment.connection.phase === "connected",
         remoteUpdate: selfUpdate !== null && (selfUpdate !== "desktop-managed" || desktopAppUpdate),
         state,
+        dismissKey,
       },
     ];
   });
@@ -168,14 +177,16 @@ export function useAutoBalanceUpdateBanner(
           }
         />
       ) : undefined,
-    ...(running || status === "idle"
+    dismissLabel: gt`Dismiss update notice`,
+    ...(running
       ? {}
       : {
-          dismissLabel: gt`Dismiss update notice`,
           onDismiss: () => {
             const next = new Set(dismissedNotices);
-            for (const { state } of machines) {
+            for (const { state, dismissKey } of machines) {
               dismissServerUpdateFailure(state);
+              dismissVersionMismatch(dismissKey);
+              if (dismissKey) next.add(dismissKey);
               if (state.status === "failed") next.add(state);
             }
             setDismissedNotices(next);

@@ -1,7 +1,7 @@
 import { resolveLocaleSelection } from "@onicode/client-runtime/locales";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { getNativeLocales, GTProvider, setLocale, useLocale } from "gt-react-native";
+import { getNativeLocales, GTProvider, setLocale } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
@@ -14,20 +14,6 @@ export function useLanguagePreference(): string {
   return AsyncResult.isSuccess(preferences)
     ? (preferences.value.language ?? DEFAULT_LOCALE)
     : DEFAULT_LOCALE;
-}
-
-/** The UI language once the saved preference is read and its catalog is on screen, else null. */
-export function useSettledLocale(): string | null {
-  const preferencesRead = AsyncResult.isSuccess(useAtomValue(mobilePreferencesAtom));
-  const { catalogLocale } = resolveLocaleSelection(
-    useLanguagePreference(),
-    // The device languages, not GT's getLocale(): that answers with the language on screen.
-    getNativeLocales(),
-    SUPPORTED_LOCALES,
-    DEFAULT_LOCALE,
-  );
-  const locale = useLocale();
-  return preferencesRead && locale === catalogLocale ? locale : null;
 }
 
 /** Translates the app into the saved language; "system" follows the device. Mounted once in App. */

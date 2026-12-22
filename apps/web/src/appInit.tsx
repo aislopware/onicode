@@ -1,12 +1,11 @@
-import { threadTitleText } from "@onicode/client-runtime/operations";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@onicode/client-runtime/environment";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts";
 import type { ClientSettings } from "@onicode/contracts/settings";
-import { createHashHistory } from "@tanstack/react-router";
+import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
@@ -15,6 +14,7 @@ import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from ".
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
+import { setServerRelayTelemetry } from "./cloud/publicConfig";
 import {
   dismissChatOverlays,
   retainThreadOverlaysForThread,
@@ -22,11 +22,13 @@ import {
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
 import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
+import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
-import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
-import { APP_DISPLAY_NAME } from "./branding";
+import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
+import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
+import { isElectron } from "./env";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
@@ -37,15 +39,12 @@ import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
-import { startClientPrefsSync } from "./state/clientPrefsSync";
-import { startProfileSyncTransportCoordinator } from "./state/profileSyncTransportCoordinator";
-import { startDesktopAppActivationReceiver } from "./desktopAppActivation";
 import {
   getClientSettings,
   startModelPreferencesMigration,
   subscribeClientSettings,
 } from "./hooks/useSettings";
-import { syncDocumentBackground } from "./hooks/useTheme";
+import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
@@ -53,17 +52,16 @@ import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
 } from "./lib/windowControlsOverlay";
+import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
 import { useThreadPopoutStore } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
+import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
-import { syncDocumentHiddenAnimationAttribute } from "./lib/visibleAnimation";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
-import { onUnrestoredQuestionAttachments } from "./questionAttachments";
-import { toastManager } from "./components/ui/toast";
-import { applyDiffsMessages } from "./i18n/diffsMessages";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
+import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
@@ -145,9 +143,13 @@ function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
 function startDocumentTitle(router: AppRouter): void {
+  const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
+  let onGuestPage = readOnGuestPage();
   const write = async () => {
     const m = await getMessages();
+    // GuestPage titles the tab after the shared thread.
+    if (onGuestPage) return;
     const thread =
       openThreadRef === null
         ? null
@@ -160,22 +162,23 @@ function startDocumentTitle(router: AppRouter): void {
               scopeProjectRef(thread.environmentId, thread.projectId),
             ),
           );
-    const threadTitle = thread === null ? "" : threadTitleText(thread.title, m).trim();
-    const projectTitle = (project?.isScratch ? m(msg("No project")) : project?.title)?.trim() ?? "";
-    // Screen readers read from the start, so that title leads with the status, then the thread.
-    const screenReader = getClientSettings().screenReaderWindowTitle;
-    const status =
-      screenReader && thread !== null ? resolveWindowTitleThreadStatus(thread, m) : null;
-    // The OS already shows the app name beside a desktop window's title.
-    const context =
-      threadTitle === ""
-        ? APP_DISPLAY_NAME
-        : projectTitle === ""
-          ? threadTitle
-          : screenReader
-            ? `${threadTitle} - ${projectTitle}`
-            : `${projectTitle} / ${threadTitle}`;
-    const title = status ? `${status}: ${context}` : context;
+    const title = resolveWindowTitle({
+      appDisplayName: resolveServerBackedAppDisplayName({
+        baseName: APP_BASE_NAME,
+        fallbackDisplayName: APP_DISPLAY_NAME,
+        fallbackStageLabel: APP_STAGE_LABEL,
+        primaryServerVersion:
+          appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
+      }),
+      projectTitle: project?.isScratch ? m(msg("No project")) : (project?.title ?? null),
+      threadTitle: thread?.title ?? null,
+      ...(getClientSettings().screenReaderWindowTitle && {
+        screenReader: {
+          threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
+        },
+      }),
+      desktop: isElectron,
+    });
     // Projects change whenever any project does; most changes leave the title alone.
     if (document.title !== title) document.title = title;
   };
@@ -194,15 +197,20 @@ function startDocumentTitle(router: AppRouter): void {
   // The draft store changes on every keystroke; only a new open thread matters here.
   const updateOpenThread = () => {
     const next = readOpenThreadRef(router);
-    if ((next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))) {
+    const nextOnGuestPage = readOnGuestPage();
+    if (
+      nextOnGuestPage === onGuestPage &&
+      (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
+    ) {
       return;
     }
     openThreadRef = next;
+    onGuestPage = nextOnGuestPage;
     watchOpenThread();
     write();
   };
   watchOpenThread();
-  write();
+  appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
   onLocaleChange(write);
@@ -211,12 +219,12 @@ function startDocumentTitle(router: AppRouter): void {
 }
 
 /**
- * Each route paints its own surface, which the document background copies once it is on screen.
+ * Each route paints its own surface, which the browser chrome samples once it is on screen.
  * onRendered only fires for a new href; onResolved also covers `router.invalidate()`, which
  * can swap the root between the bare outlet and the shell at the same address.
  */
-function startDocumentBackgroundSync(router: AppRouter): void {
-  const resync = () => window.requestAnimationFrame(syncDocumentBackground);
+function startBrowserChromeThemeSync(router: AppRouter): void {
+  const resync = () => window.requestAnimationFrame(syncBrowserChromeTheme);
   router.subscribe("onRendered", resync);
   router.subscribe("onResolved", resync);
 }
@@ -250,56 +258,43 @@ function startThreadOverlayRetention(router: AppRouter): void {
   });
 }
 
-function startUnrestoredQuestionAttachmentToasts(): void {
-  onUnrestoredQuestionAttachments((names) => {
-    void getMessages().then((m) =>
-      toastManager.add({
-        type: "warning",
-        title: m(msg("Some attachments were not restored")),
-        description: m(
-          msg`${{ names: names.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
-        ),
-      }),
-    );
-  });
-}
-
 /**
  * Starts every app-lifetime service once, before the first render, and returns the router.
  * They run for the life of the page, so their disposers are dropped here.
  */
 export function startAppServices(): AppRouter {
-  // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
-  const router = getRouter(createHashHistory());
+  // Ahead of the history: the provider auth code must leave the address before anything reads it.
+  startProviderAuthDelivery();
 
-  syncDocumentElectronPlatformClasses(navigator.platform);
-  syncDocumentWindowControlsOverlayClass();
+  // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
+  const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+
+  if (isElectron) {
+    syncDocumentElectronPlatformClasses(navigator.platform);
+    syncDocumentWindowControlsOverlayClass();
+  }
 
   syncDocumentPinchZoomAttribute();
-  syncDocumentHiddenAnimationAttribute();
   installDesktopPasteAsText(window.desktopBridge, window);
+  guardDomAgainstPageTranslation();
 
   startClientAppearance();
   startI18n();
-  void whenLocaleReady().then(() => {
-    void applyDiffsMessages();
-    startDocumentTitle(router);
-  });
-  onLocaleChange(() => {
-    void applyDiffsMessages();
-  });
+  void whenLocaleReady().then(() => startDocumentTitle(router));
+  startKeybindingsUpdateToasts();
+  startThreadNotifications(appAtomRegistry, router);
   startHostEnvironmentLookup();
-  startDesktopAppActivationReceiver();
+  appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
+    immediate: true,
+  });
   startEnvironmentThemeRepaint();
   startThemeBackground();
-  startDocumentBackgroundSync(router);
+  startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
-  startClientPrefsSync();
-  startProfileSyncTransportCoordinator();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
-  startElectronBrowserHost();
+  if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
   registerOpenFavoriteEditorCommand();
@@ -321,10 +316,6 @@ export function startAppServices(): AppRouter {
   startWorkspaceFocus(router);
   startThreadVisitedMigration(appAtomRegistry);
   startSshPasswordPromptQueue();
-  startUnrestoredQuestionAttachmentToasts();
-
-  startKeybindingsUpdateToasts();
-  startThreadNotifications(appAtomRegistry, router);
 
   return router;
 }

@@ -10,7 +10,8 @@ import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@onicode/client-runtime/errors";
-import { msg, plural, part, type M, getMessages } from "gt-react";
+import { Atom } from "effect/reactivity";
+import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -47,7 +48,7 @@ import {
   waitForRevertedMessage,
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
-import { recallComposerMessage } from "@onicode/client-runtime/composer-prompt-history";
+import { recallComposerMessage } from "./composerPromptHistory";
 import {
   asKnownContextRecord,
   fileContextReference,
@@ -62,7 +63,11 @@ import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 
-// Kept per route so a send in flight survives ChatView remounting while the user navigates.
+// Kept per route so a send in flight, and the multiple-model selections, survive
+// ChatView remounting while the user navigates.
+export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
+  Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
+);
 const draftSendStateByRouteKey = new Map<
   string,
   {
@@ -252,7 +257,13 @@ export async function rewindToMessage(input: {
         type: "warning",
         title: m(msg("Some repositories were not rewound")),
         description: m(
-          msg`${plural({ count: unrestored.length }, { one: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.`, other: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.` })}`,
+          msg`${plural(
+            { count: unrestored.length },
+            {
+              one: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.`,
+              other: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.`,
+            },
+          )}`,
         ),
       });
     }
@@ -361,10 +372,7 @@ export async function rewindToMessage(input: {
       }
     }
     store.addImages(draftTarget, images, { allowDuplicates: true });
-    store.addFiles(draftTarget, restoredFiles, {
-      allowDuplicates: true,
-      replaceReattachMarkers: false,
-    });
+    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {
@@ -373,26 +381,58 @@ export async function rewindToMessage(input: {
   }
 }
 
+function withRestored<T>(
+  existing: ReadonlyArray<T> | undefined,
+  restored: ReadonlyArray<T>,
+  key: (item: T) => string,
+): T[] {
+  const kept = existing ?? [];
+  return [...kept, ...restored.filter((item) => !kept.some((other) => key(other) === key(item)))];
+}
+
 /**
- * Writes a failed send's composer contents back into its draft. Returns the
- * restored images, which are fresh copies so their preview URLs outlive the
- * optimistic row that held the originals.
+ * Writes a failed send's composer contents back into its draft, after anything
+ * typed since. Returns the restored images, which are fresh copies so their
+ * preview URLs outlive the optimistic row that held the originals.
  */
 export function restoreComposerDraft(
   draftTarget: ScopedThreadRef | DraftId,
   snapshot: ComposerSendSnapshot,
 ): ComposerImageAttachment[] {
   const store = useComposerDraftStore.getState();
+  const current = store.getComposerDraft(draftTarget);
   const images = snapshot.images.map(cloneComposerImageForRetry);
-  store.setPrompt(draftTarget, snapshot.draftText);
-  store.setReplyTo(draftTarget, snapshot.replyTo);
+  store.setPrompt(
+    draftTarget,
+    current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
+  );
+  store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
   store.addImages(draftTarget, images);
   store.addFiles(draftTarget, snapshot.files);
-  store.setTerminalContexts(draftTarget, snapshot.terminalContexts);
-  store.setPreviewAnnotations(draftTarget, snapshot.previewAnnotations);
-  store.setReviewComments(draftTarget, snapshot.reviewComments);
-  store.setThreadContexts(draftTarget, snapshot.threadContexts);
-  store.setEnvironmentContexts(draftTarget, snapshot.environmentContexts);
+  store.setTerminalContexts(
+    draftTarget,
+    withRestored(current?.terminalContexts, snapshot.terminalContexts, (context) => context.id),
+  );
+  store.setPreviewAnnotations(
+    draftTarget,
+    withRestored(current?.previewAnnotations, snapshot.previewAnnotations, (entry) => entry.id),
+  );
+  store.setReviewComments(
+    draftTarget,
+    withRestored(current?.reviewComments, snapshot.reviewComments, (comment) => comment.id),
+  );
+  store.setThreadContexts(
+    draftTarget,
+    withRestored(current?.threadContexts, snapshot.threadContexts, (record) => record.contextId),
+  );
+  store.setEnvironmentContexts(
+    draftTarget,
+    withRestored(
+      current?.environmentContexts,
+      snapshot.environmentContexts,
+      (record) => record.contextId,
+    ),
+  );
   return images;
 }
 

@@ -1,6 +1,6 @@
-import type { HistoryLocation, RouterHistory } from "@tanstack/react-router";
+import type { HistoryState, RouterHistory } from "@tanstack/react-router";
 
-type BlockedListener = (nextLocation: HistoryLocation) => void;
+type BlockedListener = (state: HistoryState) => void;
 const listenersByHistory = new WeakMap<RouterHistory, Set<BlockedListener>>();
 
 export function observeNavigationBlockers(history: RouterHistory) {
@@ -14,7 +14,7 @@ export function observeNavigationBlockers(history: RouterHistory) {
       blockerFn: async (args) => {
         const blocked = await blocker.blockerFn(args);
         if (blocked) {
-          for (const listener of listeners) listener(args.nextLocation);
+          for (const listener of listeners) listener(args.nextLocation.state);
         }
         return blocked;
       },

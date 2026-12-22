@@ -23,6 +23,7 @@ import {
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -43,11 +44,7 @@ import {
   projectIdentitiesDigest,
 } from "./ShellStream.ts";
 import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
-import {
-  boundedSnapshotResponseFields,
-  preparePinnedTurnConversationForWire,
-  prepareProjectionForBoundedSnapshot,
-} from "./ThreadStream.ts";
+import { boundedSnapshotResponseFields } from "./ThreadStream.ts";
 import { compactHistoryPageForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
 
 const isInvalidThreadHistoryCursorError = Schema.is(InvalidThreadHistoryCursorError);
@@ -86,13 +83,12 @@ export const layer = HttpApiBuilder.group(
           projects,
           (project) =>
             // Use available enrichment only; git probes can take a minute and exceed shell-snapshot budgets.
-            projectEnrichment
-              .getAvailable(project.workspaceRoot)
-              .pipe(
-                Effect.map((enrichment) =>
-                  ProjectEnrichmentService.withProjectEnrichment(project, enrichment),
-                ),
-              ),
+            projectEnrichment.getAvailable(project.workspaceRoot).pipe(
+              Effect.map((enrichment) => ({
+                ...project,
+                repositoryIdentity: enrichment.repositoryIdentity,
+              })),
+            ),
           { concurrency: 16 },
         ),
     );
@@ -182,7 +178,6 @@ export const layer = HttpApiBuilder.group(
         >[1]["anchorThreadId"],
         deferWork: boolean | DeferredWorkMode = false,
         pruneOffWindowMessages = false,
-        includeTurnConversation = false,
         detachPrompt = false,
       ) {
         return yield* threadManagement
@@ -190,7 +185,6 @@ export const layer = HttpApiBuilder.group(
             rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
             deferWork,
             pruneOffWindowMessages,
-            includeTurnConversation,
             detachPrompt,
             userTurnLimit:
               anchorItemId === undefined
@@ -223,6 +217,7 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* answerShellSnapshot(args.query).pipe(
+            traceLocalHandlerWork,
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_snapshot_failed", cause),
             ),
@@ -249,6 +244,7 @@ export const layer = HttpApiBuilder.group(
                 ),
               ),
             ),
+            traceLocalHandlerWork,
           );
           return HttpServerResponse.stream(body, { contentType: "application/json" });
         }),
@@ -260,6 +256,7 @@ export const layer = HttpApiBuilder.group(
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
             Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
+            traceLocalHandlerWork,
             Effect.catch(
               Effect.fnUntraced(function* (error) {
                 if (isThreadTranscriptTooLargeError(error)) {
@@ -288,31 +285,18 @@ export const layer = HttpApiBuilder.group(
           const compactIds = args.query.compactIds === "1";
           const compactItemBodies = args.query.compactItemBodies === "1";
           const pruneOffWindowMessages = args.query.pruneOffWindowMessages === "1";
-          const acceptHistoryGaps = args.query.historyGaps === "1";
           const snapshot = yield* loadThreadSnapshotWindow(
             args.params.threadId,
             undefined,
             undefined,
             deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
             pruneOffWindowMessages,
-            acceptHistoryGaps,
             args.query.historyGap === "1",
-          );
-          const prepared = prepareProjectionForBoundedSnapshot({
-            projection: snapshot.projection,
-            compactItemBodies,
-          });
-          const preparedPinned = preparePinnedTurnConversationForWire({
-            pinnedTurnConversation: snapshot.pinnedTurnConversation,
-            compactItemBodies,
-          });
+          ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
-            projection: prepared,
+            projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
             pruneOffWindowMessages,
-            compactTurnItems,
-            acceptHistoryGaps,
-            pinnedTurnConversation: preparedPinned,
             detachedPrompt: snapshot.detachedPrompt,
           });
           const payload = {
@@ -323,7 +307,6 @@ export const layer = HttpApiBuilder.group(
               dedupeBodies,
               compactIds,
               compactItemBodies,
-              alreadyCompacted: true,
             }),
           };
           const json = yield* encodeBoundedThreadSnapshotJson(payload).pipe(
@@ -394,6 +377,7 @@ export const layer = HttpApiBuilder.group(
                   ? { ...deduped, idTable: true as const }
                   : deduped;
               }),
+              traceLocalHandlerWork,
               Effect.catch(
                 Effect.fnUntraced(function* (cause) {
                   if (isThreadNotFound(cause))

@@ -22,6 +22,37 @@ export interface ProvisionedSshEnvironment extends PreparedSshEnvironment {
   readonly label: string;
 }
 
+/** Stable for one signed-in session, including same-account token refreshes. */
+export interface CloudSessionIdentity {
+  readonly accountId: string;
+}
+
+export class CloudSession extends Context.Service<
+  CloudSession,
+  {
+    readonly identity: Effect.Effect<Option.Option<CloudSessionIdentity>>;
+    readonly clerkToken: Effect.Effect<string, ConnectionAttemptError>;
+  }
+>()("@onicode/client-runtime/platform/capabilities/CloudSession") {}
+
+export class RelayDeviceIdentity extends Context.Service<
+  RelayDeviceIdentity,
+  {
+    readonly deviceId: Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
+  }
+>()("@onicode/client-runtime/platform/capabilities/RelayDeviceIdentity") {}
+
+/**
+ * A random id this client keeps across launches. Environments it connects to
+ * record its hash, so two environments opened from one device share an owner
+ * in analytics even when nobody is signed in.
+ */
+export class AnalyticsDevice extends Context.Reference<{
+  readonly id: Effect.Effect<Option.Option<string>>;
+}>("@onicode/client-runtime/platform/capabilities/AnalyticsDevice", {
+  defaultValue: () => ({ id: Effect.succeedNone }),
+}) {}
+
 /**
  * The client's timeline draws history gaps. A thread whose newest turn is too long to load
  * then opens with that turn's prompt, a gap, and its latest rows.
@@ -30,18 +61,13 @@ export class TimelineHistoryGaps extends Context.Reference<boolean>(
   "@onicode/client-runtime/platform/capabilities/TimelineHistoryGaps",
   { defaultValue: () => false },
 ) {}
+
 export class ClientPresentation extends Context.Service<
   ClientPresentation,
   {
     readonly metadata: AuthClientPresentationMetadata;
   }
 >()("@onicode/client-runtime/platform/capabilities/ClientPresentation") {}
-
-/** Release version of this client surface, sent on every HTTP and WebSocket handshake. */
-export const ClientAppVersion = Context.Reference<string>(
-  "@onicode/client-runtime/platform/capabilities/ClientAppVersion",
-  { defaultValue: () => "0.0.0" },
-);
 
 export class PrimaryEnvironmentAuth extends Context.Service<
   PrimaryEnvironmentAuth,

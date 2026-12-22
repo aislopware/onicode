@@ -494,7 +494,7 @@ const DIFF_FILES_PAGE_SIZE = 30;
 const FILES_VIEWED_MAX_PAGES = 5;
 const FILES_VIEWED_PER_REQUEST = 100;
 
-export const NODE_ID_CACHE_CAPACITY = 128;
+const NODE_ID_CACHE_CAPACITY = 128;
 
 const REVIEW_THREAD_PAGES = 10;
 const CHECK_CONTEXT_PAGES = 10;
@@ -742,15 +742,6 @@ export class GitHubPullRequestApi extends Context.Service<
       { readonly oldContents: string; readonly newContents: string },
       GitHubPullRequestApiError
     >;
-
-    /** Whether the pull request contains a commit its activity's newest commits leave out. */
-    readonly pullRequestHasCommit: (input: {
-      readonly cwd: string;
-      readonly repository: string;
-      readonly host: string;
-      readonly number: number;
-      readonly commit: string;
-    }) => Effect.Effect<boolean, GitHubPullRequestApiError>;
 
     readonly getPullRequestFilesViewed: (input: {
       readonly cwd: string;
@@ -1154,10 +1145,6 @@ const decodeMergeBase = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({ merge_base_commit: Schema.Struct({ sha: Schema.String }) }),
   ),
-);
-
-const decodeComparison = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ ahead_by: Schema.Number, behind_by: Schema.Number })),
 );
 
 const GRAPHQL_MERGE_METHODS = { merge: "MERGE", squash: "SQUASH", rebase: "REBASE" } as const;
@@ -1606,61 +1593,6 @@ export const make = Effect.gen(function* () {
         }),
       );
   };
-
-  // A pull request's commits are those its head reaches and its base does not, which holds for
-  // any state and merge method. Page 2 of a compare leaves out the file list.
-  const pullRequestHasCommit: GitHubPullRequestApi["Service"]["pullRequestHasCommit"] = Effect.fn(
-    "GitHubPullRequestApi.pullRequestHasCommit",
-  )(function* (input) {
-    if (!isCommitSha(input.commit)) {
-      return yield* new GitHubDiffCommitError({ cwd: input.cwd });
-    }
-    const { owner, name } = parseRepositorySelector(input.repository);
-    const refsResponse = yield* api.rest({
-      host: input.host,
-      operation: "pullRequestHasCommit",
-      path: `repos/${owner}/${name}/pulls/${input.number}`,
-      timeout: DIFF_TIMEOUT,
-    });
-    const refs = decodeRevisionRefs(refsResponse.body);
-    const base = Option.isSome(refs) ? refs.value.base?.sha : undefined;
-    const head = Option.isSome(refs) ? refs.value.head?.sha : undefined;
-    if (base === undefined || head === undefined || !isCommitSha(base) || !isCommitSha(head)) {
-      return yield* new GitHubDiffRevisionsUnavailableError({
-        cwd: input.cwd,
-        number: input.number,
-        commit: input.commit,
-      });
-    }
-    const compare = (from: string, to: string) =>
-      api
-        .rest({
-          host: input.host,
-          operation: "pullRequestHasCommit",
-          path: `repos/${owner}/${name}/compare/${from}...${to}?per_page=1&page=2`,
-          timeout: DIFF_TIMEOUT,
-        })
-        .pipe(
-          Effect.flatMap((response) =>
-            Effect.fromOption(decodeComparison(response.body)).pipe(
-              Effect.mapError(() =>
-                readError(
-                  input.cwd,
-                  "pullRequestHasCommit",
-                  new Error("GitHub's comparison was unreadable."),
-                ),
-              ),
-            ),
-          ),
-        );
-    return yield* Effect.all([compare(base, input.commit), compare(input.commit, head)], {
-      concurrency: 2,
-    }).pipe(
-      Effect.map(([fromBase, toHead]) => fromBase.ahead_by > 0 && toHead.behind_by === 0),
-      // GitHub does not know the commit.
-      Effect.catchTags({ GitHubApiNotFoundError: () => Effect.succeed(false) }),
-    );
-  });
 
   const getPullRequestDiffFileContents: GitHubPullRequestApi["Service"]["getPullRequestDiffFileContents"] =
     Effect.fn("GitHubPullRequestApi.getPullRequestDiffFileContents")(function* (input) {
@@ -2796,8 +2728,6 @@ export const make = Effect.gen(function* () {
 
     getPullRequestDiffFileContents,
 
-    pullRequestHasCommit,
-
     getReviewThreadComments: Effect.fn("GitHubPullRequestApi.getReviewThreadComments")(
       function (input, mode) {
         const { owner, name } = parseRepositorySelector(input.repository);
@@ -3119,9 +3049,20 @@ export const make = Effect.gen(function* () {
             .pipe(graphql(target));
         });
       }
-      if (input.stackNumber !== undefined && input.action !== "disable-auto-merge") {
+      if (input.stackNumber !== undefined) {
         const stackNumber = input.stackNumber;
         const target = { ...input, operation: "runPullRequestAction" };
+        // A stack auto-merge request sits on the layer it was armed on and covers those below.
+        if (input.action === "disable-auto-merge")
+          return pullRequestNodeId(target).pipe(
+            Effect.flatMap((pullRequestId) =>
+              actionSummary(
+                client
+                  .DisableStackAutoMerge({ pullRequestId })
+                  .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
+              ).pipe(graphql(target)),
+            ),
+          );
         const stackAction = (action: typeof input.action) =>
           runGitHubStackAction({
             ...input,
@@ -3310,14 +3251,9 @@ export const make = Effect.gen(function* () {
                   .pipe(
                     Effect.map((result) => result.dequeuePullRequest?.mergeQueueEntry?.pullRequest),
                   )
-              : input.stackNumber !== undefined
-                ? // A stack auto-merge request sits on the layer it was armed on and covers those below.
-                  client
-                    .DisableStackAutoMerge({ pullRequestId: state.id })
-                    .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest))
-                : client
-                    .DisablePullRequestAutoMerge({ pullRequestId: state.id })
-                    .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
+              : client
+                  .DisablePullRequestAutoMerge({ pullRequestId: state.id })
+                  .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
           ).pipe(graphql(target));
         }
         if (action === "update-branch") {
@@ -3333,12 +3269,6 @@ export const make = Effect.gen(function* () {
               actionSummary,
               graphql(target),
             );
-        }
-        if (
-          state.isInMergeQueue &&
-          (input.expectedHeadSha === undefined || input.expectedHeadSha === state.headRefOid)
-        ) {
-          return;
         }
         const ready = IMMEDIATELY_MERGEABLE.has(state.mergeStateStatus);
         if (state.isMergeQueueEnabled && (ready || !repository.autoMergeAllowed)) {

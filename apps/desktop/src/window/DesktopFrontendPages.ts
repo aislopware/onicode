@@ -4,8 +4,8 @@ import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { m } from "../i18n/messages.ts";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
-export const GUIDE =
-  "https://github.com/aislopware/onicode/blob/main/docs/user/custom-frontends.md";
+export const GUIDE = "https://t3.codes/docs/custom-frontends";
+export const TERMS = "https://t3.codes/terms-of-service#liability";
 
 const escapeHtml = (value: string) =>
   value.replace(
@@ -98,6 +98,7 @@ ${error ? `<p class="error" id="error" role="alert">${escapeHtml(error)}</p>` : 
 <div>
 <strong>${escapeHtml(m(msg("Only use code you trust.")))}</strong>
 <p>${escapeHtml(m(msg("This frontend and future edits can access your connected environments and run commands with your permissions.")))}</p>
+<p>${escapeHtml(m(msg("Use at your own risk. Onicode Tools’ liability is limited.")))} <a href="${TERMS}">${escapeHtml(m(msg("Terms of Service")))}</a></p>
 </div>
 </aside>
 <footer>

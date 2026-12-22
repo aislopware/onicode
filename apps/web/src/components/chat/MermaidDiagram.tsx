@@ -159,33 +159,29 @@ let purifier: ReturnType<typeof DOMPurify> | null = null;
 // could navigate, run script, or fetch remote content.
 function sanitizeDiagramSvg(svg: string): Node {
   purifier ??= DOMPurify(window);
-  return (
-    purifier.sanitize(svg, {
-      FORBID_ATTR: ["href", "xlink:href", "src", "srcset"],
-      FORBID_TAGS: ["a", "image", "foreignObject", "style"],
-      USE_PROFILES: { svg: true, svgFilters: true },
-      RETURN_DOM_FRAGMENT: true,
-    }) ?? document.createDocumentFragment()
-  );
+  return purifier.sanitize(svg, {
+    FORBID_ATTR: ["href", "xlink:href", "src", "srcset"],
+    FORBID_TAGS: ["a", "image", "foreignObject", "style"],
+    USE_PROFILES: { svg: true, svgFilters: true },
+    RETURN_DOM_FRAGMENT: true,
+  });
 }
 
 // Pele puts MathML labels in a <foreignObject> with an HTML <div> around them.
 function sanitizeMathDiagramSvg(svg: string): Node {
   purifier ??= DOMPurify(window);
-  return (
-    purifier.sanitize(svg, {
-      // DOMPurify still only accepts <math> under an HTML parent and checks every
-      // MathML child's namespace.
-      ADD_TAGS: ["foreignObject", ...KATEX_MATHML_TAGS],
-      ADD_ATTR: (attribute, tagName) =>
-        KATEX_MATHML_TAGS.has(tagName) && KATEX_MATHML_ATTRIBUTES.has(attribute),
-      HTML_INTEGRATION_POINTS: { foreignobject: true },
-      FORBID_ATTR: ["href", "xlink:href", "src", "srcset"],
-      FORBID_TAGS: ["a", "img", "image", "script", "style"],
-      USE_PROFILES: { svg: true, svgFilters: true, html: true },
-      RETURN_DOM_FRAGMENT: true,
-    }) ?? document.createDocumentFragment()
-  );
+  return purifier.sanitize(svg, {
+    // DOMPurify still only accepts <math> under an HTML parent and checks every
+    // MathML child's namespace.
+    ADD_TAGS: ["foreignObject", ...KATEX_MATHML_TAGS],
+    ADD_ATTR: (attribute, tagName) =>
+      KATEX_MATHML_TAGS.has(tagName) && KATEX_MATHML_ATTRIBUTES.has(attribute),
+    HTML_INTEGRATION_POINTS: { foreignobject: true },
+    FORBID_ATTR: ["href", "xlink:href", "src", "srcset"],
+    FORBID_TAGS: ["a", "img", "image", "script", "style"],
+    USE_PROFILES: { svg: true, svgFilters: true, html: true },
+    RETURN_DOM_FRAGMENT: true,
+  });
 }
 
 // Pele colors diagrams through these, which a standalone image cannot inherit.
@@ -284,7 +280,7 @@ export function MermaidDiagram({
         type="button"
         aria-label={gt`Expand diagram`}
         hidden={renderError !== null}
-        className="block w-full cursor-zoom-in rounded-md outline-none focus-visible:outline-ring-inset"
+        className="block w-full cursor-zoom-in rounded-md focus-visible:outline-2 focus-visible:outline-ring"
         onClick={(event) => {
           const svg = event.currentTarget.querySelector("svg");
           if (svg) onExpand(diagramImageUrl(svg));

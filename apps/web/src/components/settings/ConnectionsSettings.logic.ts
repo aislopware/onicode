@@ -3,16 +3,19 @@ import * as DateTime from "effect/DateTime";
 import type { TimestampFormat } from "@onicode/contracts/settings";
 import { mSource, msg, plural, part as gtPart } from "gt-react";
 
-import { resolveDesktopPairingUrl } from "./pairingUrls";
-import { getPairingTokenFromUrl } from "@onicode/shared/remote";
+import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
+import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@onicode/shared/remote";
+import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import {
+  isLoopbackHostname,
   type ServerClientSessionRecord,
   type ServerPairingLinkRecord,
 } from "~/environments/primary";
 import {
   type AdvertisedEndpoint,
+  type AuthClientMetadata,
   type AuthClientSession,
   type AuthGrantScope,
   type AuthPairingLink,
@@ -51,16 +54,10 @@ export function togglePairingScopeSelection(
     : next;
 }
 
-/** Revoking others also revokes unused pairing links, so they alone are enough. */
 export function canRevokeOtherClients(
   clientSessions: ReadonlyArray<{ readonly current: boolean }> | null,
-  pairingLinkCount: number,
 ): boolean {
-  return (
-    clientSessions === null ||
-    pairingLinkCount > 0 ||
-    clientSessions.some((session) => !session.current)
-  );
+  return clientSessions === null || clientSessions.some((session) => !session.current);
 }
 
 type WslEnableBridge = Pick<DesktopBridge, "setWslBackendEnabled" | "setWslDistro" | "setWslOnly">;
@@ -76,7 +73,7 @@ export function missingTailscaleEndpointDescription(
   state: Pick<DesktopServerExposureState, "mode" | "tailscaleServeEnabled"> | null,
   resolve: MessageResolver = mSource,
 ): string {
-  return state && state.mode === "local-only" && !state.tailscaleServeEnabled
+  return state && state.mode !== "network-accessible" && !state.tailscaleServeEnabled
     ? resolve(msg("Turn on Network access to detect Tailscale."))
     : resolve(msg("Start Tailscale to set up HTTPS access through MagicDNS."));
 }
@@ -177,12 +174,8 @@ export async function applyWslEnableSelection(input: {
   return await bridge.setWslBackendEnabled(true);
 }
 
-export function formatAccessTimestamp(
-  value: string,
-  timestampFormat: TimestampFormat,
-  locale: string | undefined,
-): string {
-  return formatDateTimeTimestamp(value, timestampFormat, locale) || value;
+export function formatAccessTimestamp(value: string, timestampFormat: TimestampFormat): string {
+  return formatDateTimeTimestamp(value, timestampFormat) || value;
 }
 
 function decodeSshUriUsername(value: string): string {
@@ -207,10 +200,7 @@ export function parseManualDesktopSshTarget(
   }
 
   // `ssh` also accepts its URI form, ssh://[user@]host[:port][/], with a percent-encoded user.
-  const sshUri = /^ssh:\/\/([^/]*)\/?$/iu.exec(rawHost);
-  if (/^ssh:\/\//iu.test(rawHost) && !sshUri) {
-    throw new Error(resolve(msg("SSH host or alias is required.")));
-  }
+  const sshUri = /^ssh:\/\/(.*?)\/?$/iu.exec(rawHost);
   let hostname = sshUri ? sshUri[1]! : rawHost;
   let username = input.username.trim() || null;
   let port: number | null = null;
@@ -266,11 +256,19 @@ export function parsePairingUrlFields(
   if (!trimmed) return null;
 
   try {
-    const url = new URL(
-      /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed)
+    const urlLikeInput =
+      /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//")
         ? trimmed
-        : `https://${trimmed.replace(/^\/\//u, "")}`,
-    );
+        : `https://${trimmed}`;
+    const url = new URL(urlLikeInput, window.location.origin);
+    const hostedPairingRequest = readHostedPairingRequest(url);
+    if (hostedPairingRequest) {
+      return {
+        host: hostedPairingRequest.host,
+        pairingCode: hostedPairingRequest.token,
+      };
+    }
+
     const pairingCode = getPairingTokenFromUrl(url);
     if (!pairingCode) return null;
     return {
@@ -372,7 +370,7 @@ export function sortDesktopClientSessions(sessions: ReadonlyArray<ServerClientSe
 export function toDesktopPairingLinkRecord(pairingLink: AuthPairingLink): ServerPairingLinkRecord {
   return {
     ...pairingLink,
-    scopes: pairingLink.scopes,
+    scopes: pairingLink.permissions ?? pairingLink.scopes,
     createdAt: DateTime.formatIso(pairingLink.createdAt),
     expiresAt: DateTime.formatIso(pairingLink.expiresAt),
   };
@@ -383,7 +381,7 @@ export function toDesktopClientSessionRecord(
 ): ServerClientSessionRecord {
   return {
     ...clientSession,
-    scopes: clientSession.scopes,
+    scopes: clientSession.permissions ?? clientSession.scopes,
     issuedAt: DateTime.formatIso(clientSession.issuedAt),
     expiresAt: DateTime.formatIso(clientSession.expiresAt),
     lastConnectedAt:
@@ -409,6 +407,7 @@ export function selectPairingEndpoint(
   return (
     availableEndpoints.find((endpoint) => endpoint.isDefault) ??
     availableEndpoints.find((endpoint) => endpoint.reachability !== "loopback") ??
+    availableEndpoints.find((endpoint) => endpoint.compatibility.hostedHttpsApp === "compatible") ??
     null
   );
 }
@@ -419,7 +418,7 @@ export function isServerNetworkAccessible(input: {
   readonly directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined;
 }): boolean {
   if (input.authPolicy === "remote-reachable") return true;
-  return input.authPolicy === "loopback" && (input.directEndpoints?.length ?? 0) > 0;
+  return input.authPolicy === "loopback-browser" && (input.directEndpoints?.length ?? 0) > 0;
 }
 
 export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean {
@@ -437,12 +436,7 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
     return "tailscale:ip:http";
   }
   if (endpoint.id.startsWith("vpn-ip:")) {
-    // By address alone: the desktop backend's port can change between launches.
-    try {
-      return `vpn-ip:${new URL(endpoint.httpBaseUrl).hostname}`;
-    } catch {
-      return endpoint.id;
-    }
+    return endpoint.id;
   }
   if (isTailscaleHttpsEndpoint(endpoint)) {
     return "tailscale:magicdns:https";
@@ -460,13 +454,46 @@ export function resolveAdvertisedEndpointPairingUrl(
   endpoint: AdvertisedEndpoint,
   credential: string,
 ): string {
+  if (endpoint.compatibility.hostedHttpsApp === "compatible") {
+    return (
+      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential) ??
+      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
+    );
+  }
   return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
+}
+
+export function resolveCurrentOriginPairingUrl(
+  credential: string,
+  currentHref: string = window.location.href,
+): string | null {
+  const url = new URL("/pair", currentHref);
+  // The packaged desktop window loads from onicode://app, which no other device can open.
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || isLoopbackHostname(url.hostname)) {
+    return null;
+  }
+  // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device.
+  if (/(?:^|\.)localhost\.?$/u.test(url.hostname)) return null;
+  return setPairingTokenOnUrl(url, credential).toString();
+}
+
+export function isHostedAppPairingUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.pathname === "/pair" && url.searchParams.has("host");
+  } catch {
+    return false;
+  }
 }
 
 export function endpointShareHint(
   endpoint: AdvertisedEndpoint,
+  url: string,
   resolve: MessageResolver = mSource,
 ): string {
+  if (isHostedAppPairingUrl(url)) {
+    return resolve(msg("Opens the hosted app, no install needed"));
+  }
   switch (endpoint.reachability) {
     case "lan":
       return resolve(msg("Devices on the same network"));
@@ -496,4 +523,31 @@ export function resolveAccessEnvironmentId(input: {
     (input.environments.find((environment) => environment.connected) ?? input.environments[0])
       ?.environmentId ?? null
   );
+}
+
+/** A short name for a T3 Connect device: its label, or what it runs on. */
+export function connectDeviceName(
+  {
+    client,
+  }: {
+    readonly client?: AuthClientMetadata | undefined;
+  },
+  resolve: MessageResolver = mSource,
+): string {
+  return client?.label ?? client?.os ?? client?.browser ?? resolve(msg("this device"));
+}
+
+/** How a T3 Connect device describes itself. It can say anything, so the code is what to trust. */
+export function describeConnectDeviceClient(
+  {
+    client,
+  }: {
+    readonly client?: AuthClientMetadata | undefined;
+  },
+  resolve: MessageResolver = mSource,
+): string {
+  const bits = [client?.label, client?.os, client?.browser, client?.ipAddress].filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+  return bits.length > 0 ? [...new Set(bits)].join(" · ") : resolve(msg("Unknown device"));
 }

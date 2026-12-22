@@ -3,8 +3,9 @@ import { textDirection } from "~/textDirection";
 import { runStopReasonLabel } from "@onicode/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
+import { projectedSubagentsToRuntime } from "@onicode/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
-import { useProject, useQuietThreadShell } from "../../state/entities";
+import { useThreadShell, useProject } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
@@ -23,10 +24,7 @@ import * as DateTime from "effect/DateTime";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogButton, WorkLogRow } from "./WorkLog";
 import {
-  isSameEndpointHandoff,
-  resolveHandoffDisplayKind,
   resolveHandoffEndpoints,
-  type HandoffDisplayKind,
   type HandoffEndpoints,
   type HandoffTimelineRun,
   resolveModelSwitchChange,
@@ -35,10 +33,6 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@onicode/client-runtime/state/subagent-display";
-import {
-  currentSubagentModel,
-  isSettledSubagentStatus,
-} from "@onicode/client-runtime/state/subagentRuntime";
 import {
   ProviderDriverKind,
   type ModelSelection,
@@ -65,7 +59,7 @@ import {
   EraserIcon,
   GitForkIcon,
   MessageSquareIcon,
-} from "~/icons";
+} from "lucide-react";
 
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
@@ -85,7 +79,7 @@ import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
-import { OniMark } from "../OniMark";
+import { OniWordmark } from "../OniWordmark";
 
 export type { HandoffTimelineRun } from "@onicode/client-runtime/handoff";
 
@@ -135,7 +129,6 @@ export function V2LifecycleRow(props: {
       <EnvironmentHandoffRow
         environmentId={props.environmentId}
         endpoints={resolveHandoffEndpoints(item, props.runs)}
-        kind={resolveHandoffDisplayKind(item)}
         failed={item.status === "failed"}
       />
     );
@@ -156,7 +149,7 @@ export function V2LifecycleRow(props: {
       return (
         <div
           data-v2-item-type={item.type}
-          className="flex min-w-0 items-center gap-3 rounded-lg border border-border p-3"
+          className="flex min-w-0 items-center gap-3 rounded-lg border border-border/60 p-3"
         >
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60">
             <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
@@ -183,7 +176,7 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<OniMark className="h-3.5 w-4" aria-hidden />}
+        icon={<OniWordmark className="size-4 text-icon-muted" aria-hidden />}
         label={
           item.title ? (
             <T>
@@ -245,10 +238,15 @@ function subagentStatusVisual(status: OrchestrationV2TurnItem["status"]) {
   return STATUS_VISUALS[status];
 }
 
-function isoOrNull(value: DateTime.Utc | string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "string") return value;
-  return DateTime.isDateTime(value) ? DateTime.formatIso(value) : null;
+const SETTLED_SUBAGENT_STATUSES = new Set<OrchestrationV2TurnItem["status"]>([
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
+
+function isoOrNull(value: DateTime.Utc | null | undefined): string | null {
+  return value ? DateTime.formatIso(value) : null;
 }
 
 function SubagentAvatar({
@@ -277,7 +275,7 @@ function SubagentAvatar({
         "relative inline-flex shrink-0 items-center justify-center",
         // The inset keeps the logo where a centered 16px icon sits in the 24px timeline column.
         plain && showBadge ? "h-6 min-w-6 pl-1" : "size-6",
-        !plain && "rounded-full border border-border bg-muted ring-2 ring-background",
+        !plain && "rounded-full border border-border/70 bg-muted ring-2 ring-background",
         // Room for the account tab, so the next stacked avatar does not cover it.
         driver && showBadge && !plain && "mr-5",
       )}
@@ -437,7 +435,6 @@ export function SubagentNotificationLink(props: {
       progress={agent.progress}
       startedAt={agent.startedAt}
       completedAt={agent.completedAt}
-      updatedAt={agent.updatedAt}
       threadId={props.childThreadId}
       onOpenThread={props.onOpenThread}
       {...(resumed
@@ -483,11 +480,8 @@ export function SubagentTurnItemLink({
       progress={item.progress}
       startedAt={item.startedAt}
       completedAt={item.completedAt}
-      updatedAt={item.updatedAt}
       threadId={background?.childThreadId ?? item.childThreadId}
       remote={item.remoteChild}
-      model={item.model}
-      modelSelection={item.modelSelection}
       onOpenThread={onOpenThread}
       background={background ? { ...background, prompt: item.prompt } : undefined}
     />
@@ -515,13 +509,9 @@ function SubagentTimelineLink(props: {
   readonly status: OrchestrationV2TurnItem["status"];
   readonly startedAt: DateTime.Utc | null;
   readonly completedAt: DateTime.Utc | null;
-  readonly updatedAt?: DateTime.Utc | null | undefined;
   readonly threadId: ThreadId | null;
   /** The thread in a linked environment that runs this task, when it runs there. */
   readonly remote?: OrchestrationV2RemoteTaskChild | undefined;
-  /** The row's copy, for a task whose record this client does not hold. */
-  readonly model?: string | undefined;
-  readonly modelSelection?: OrchestrationV2Subagent["modelSelection"];
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
@@ -560,27 +550,23 @@ function SubagentTimelineLink(props: {
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
-  const settled = isSettledSubagentStatus(status ?? liveStatus);
+  const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
   const rawDetail = settled ? result || progress : progress || result;
   const detail = subagentCardDetail(rawDetail || props.background?.prompt.slice(0, 500));
   const failed = status === "failed";
-  // The record's model and selection go together, so a row's older copy cannot mix with them.
-  const modelSource =
-    agent !== null && (agent.model !== null || agent.modelSelection !== undefined) ? agent : props;
   const timing = {
     status: liveStatus,
     startedAt: isoOrNull(agent?.startedAt ?? props.startedAt),
     completedAt: isoOrNull(agent?.completedAt ?? props.completedAt),
-    updatedAt: isoOrNull(agent?.updatedAt ?? props.updatedAt),
   };
   const tooltip = (
     <SubagentTimelineTooltip
       {...props}
       threadId={threadId}
       remote={remote}
-      elapsed={<AgentElapsed environmentId={props.parentRef.environmentId} agent={timing} />}
-      model={modelSource?.model ?? null}
-      modelSelection={modelSource?.modelSelection}
+      elapsed={agent ? <AgentElapsed agent={projectedSubagentsToRuntime([agent])[0]!} /> : null}
+      model={agent?.executedModel ?? agent?.model ?? null}
+      modelSelection={agent?.modelSelection}
       status={liveStatus}
       result={agent?.result ?? props.result}
       progress={agent?.progress ?? props.progress}
@@ -636,7 +622,7 @@ function SubagentTimelineLink(props: {
           </span>
           {timing.startedAt ? (
             <span className="min-w-8 shrink-0 text-end text-xs font-normal text-muted-foreground/70 tabular-nums">
-              <AgentElapsed environmentId={props.parentRef.environmentId} agent={timing} compact />
+              <AgentElapsed agent={timing} compact />
             </span>
           ) : null}
         </TooltipTrigger>
@@ -704,12 +690,12 @@ function SubagentTimelineLink(props: {
           </>
         ) : (
           <>
-            <AgentElapsed environmentId={props.parentRef.environmentId} agent={timing} />
+            <AgentElapsed agent={timing} />
             {failed ? (
               <XIcon aria-hidden className="size-3.5 text-destructive" />
             ) : liveStatus === "completed" ? (
               <CheckIcon aria-hidden className="size-3.5 text-success" />
-            ) : settled ? (
+            ) : settled || liveStatus === "idle" ? (
               <CircleStopIcon aria-hidden className="size-3.5" />
             ) : (
               <Spinner size="sm" tone="muted" aria-label={statusLabel} />
@@ -741,7 +727,7 @@ function SubagentTimelineLink(props: {
 }
 
 function SubagentTimelineTooltip(
-  props: Omit<Parameters<typeof SubagentTimelineLink>[0], "model"> & {
+  props: Parameters<typeof SubagentTimelineLink>[0] & {
     model: string | null;
     modelSelection: OrchestrationV2Subagent["modelSelection"];
     elapsed: ReactNode;
@@ -753,34 +739,32 @@ function SubagentTimelineTooltip(
     useAtomValue(
       serverEnvironment.providersValueAtom(props.remote?.environmentId ?? environmentId),
     ) ?? EMPTY_SERVER_PROVIDERS;
-  const parent = useQuietThreadShell(props.parentRef)?.source;
+  const parent = useThreadShell(props.parentRef)?.source;
   const childRef = props.threadId
     ? scopeThreadRef(environmentId, props.threadId)
     : props.remote
       ? scopeThreadRef(props.remote.environmentId, props.remote.threadId)
       : null;
-  const child = useQuietThreadShell(childRef)?.source;
+  const child = useThreadShell(childRef)?.source;
+  const modelSelection =
+    props.modelSelection ?? (props.origin === "app_owned" ? child?.modelSelection : undefined);
+  const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
   const childProject = useProject(
     child && childRef ? scopeProjectRef(childRef.environmentId, child.projectId) : null,
   );
-  const current = currentSubagentModel(props, child);
   return (
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
-      model={current.model}
-      providerInstanceId={current.providerInstanceId}
+      model={props.model}
+      providerInstanceId={providerInstanceId}
       origin={props.origin}
-      modelSelection={current.modelSelection}
-      provider={providers.find((provider) => provider.instanceId === current.providerInstanceId)}
+      modelSelection={modelSelection}
+      provider={providers.find((provider) => provider.instanceId === providerInstanceId)}
       providers={providers}
-      driver={
-        props.remote === undefined && current.providerInstanceId === props.providerInstanceId
-          ? props.driver
-          : undefined
-      }
+      driver={props.remote === undefined ? props.driver : undefined}
       elapsed={props.elapsed}
       status={props.status}
       result={props.result}
@@ -799,7 +783,6 @@ function EnvironmentHandoffRow({
 }: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
-  readonly kind: HandoffDisplayKind;
   readonly failed: boolean;
 }) {
   const providers =
@@ -844,58 +827,43 @@ export function HandoffRow(props: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
   readonly providers: ReadonlyArray<ServerProvider>;
-  readonly kind?: HandoffDisplayKind;
   readonly pending?: boolean;
   readonly failed?: boolean;
 }) {
   const gt = useGT();
   const { from: fromEndpoints, to } = props.endpoints;
-  const kind = props.kind ?? "provider_switch";
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const derived = deriveProviderInstanceEntries(props.providers);
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
-  const showFrom =
-    fromEndpoints.length > 0 && !(kind === "recovery" && isSameEndpointHandoff(props.endpoints));
-  const label = props.pending
-    ? gt`Context handoff pending`
-    : kind === "recovery"
-      ? gt`Session recovered`
-      : kind === "fork"
-        ? gt`Forked context`
-        : kind === "merge_back"
-          ? gt`Merged fork context`
-          : kind === "import"
-            ? gt`Imported context`
-            : gt`Context handoff`;
   return (
     <TimelineSystemDivider
-      label={label}
+      label={props.pending ? gt`Context handoff pending` : gt`Context handoff`}
       icon={ArrowRightLeftIcon}
       centerDetail
       tone={props.failed ? "danger" : "neutral"}
       detail={
         <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5">
-          {showFrom
-            ? fromEndpoints.map((endpoint, index) => (
-                <span
-                  key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
-                  className="inline-flex min-w-0 items-center"
-                >
-                  <HandoffEndpoint
-                    entries={entries}
-                    instanceId={endpoint.instanceId}
-                    model={endpoint.model}
-                  />
-                  {index < fromEndpoints.length - 1 ? (
-                    <span aria-hidden="true" className="ml-0.5">
-                      ,
-                    </span>
-                  ) : null}
+          {fromEndpoints.map((endpoint, index) => (
+            <span
+              key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
+              className="inline-flex min-w-0 items-center"
+            >
+              <HandoffEndpoint
+                entries={entries}
+                instanceId={endpoint.instanceId}
+                model={endpoint.model}
+              />
+              {index < fromEndpoints.length - 1 ? (
+                <span aria-hidden="true" className="ml-0.5">
+                  ,
                 </span>
-              ))
-            : null}
+              ) : null}
+            </span>
+          ))}
           <span className="inline-flex min-w-0 items-center gap-1.5">
-            {showFrom ? <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" /> : null}
+            {fromEndpoints.length > 0 ? (
+              <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
+            ) : null}
             <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
           </span>
         </span>
@@ -951,13 +919,9 @@ function HandoffEndpoint(props: {
         </span>
       }
       label={
-        label === (entry?.displayName ?? props.instanceId) ? (
-          label
-        ) : (
-          <>
-            {entry?.displayName ?? props.instanceId} · {label}
-          </>
-        )
+        <>
+          {entry?.displayName ?? props.instanceId} · {label}
+        </>
       }
     />
   );

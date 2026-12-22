@@ -70,15 +70,11 @@ export interface IssueScopeTarget {
 export interface IssueTarget extends IssueScopeTarget {
   /** The issue's native id within the scope: `"123"` on GitHub, `"ENG-123"` on Linear. */
   readonly key: string;
-  /**
-   * The workspace the issue's link named, for a standalone tracker whose keys repeat across
-   * workspaces: it refuses an issue elsewhere. Absent, the credential's own workspace is meant.
-   */
-  readonly workspace?: string | undefined;
 }
 
 /** An issue as the tracker sees it, before the service attaches project context. */
 export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope">;
+export type TrackerIssueLink = Pick<TrackerIssueSummary, "title" | "url" | "displayKey">;
 
 export interface TrackerIssuePage {
   readonly items: ReadonlyArray<TrackerIssueSummary>;
@@ -148,10 +144,10 @@ export interface IssueTrackerApi {
   /** The issue with its first page of conversation, in one read where the tracker allows. */
   readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;
 
-  /** The issue without its conversation, for a hover card; without it the service trims `getIssue`. */
-  readonly getIssueSummary?: (
+  /** Confirms an issue exists and names it for a thread link. */
+  readonly getIssueLink?: (
     input: IssueTarget,
-  ) => Effect.Effect<TrackerIssueSummary, IssueTrackerError>;
+  ) => Effect.Effect<TrackerIssueLink, IssueTrackerError>;
 
   /** One page of older comments past a cursor `getIssue` or a previous page handed over. */
   readonly getComments: (
@@ -209,18 +205,14 @@ export interface IssueTrackerApi {
     },
   ) => Effect.Effect<void, IssueTrackerError>;
 
-  /**
-   * Only called when `capabilities.templates` is true. A `workspace` the credential is not in is
-   * refused as `not-found`, as `getIssue` does: its team of the same key is another team.
-   */
+  /** Only called when `capabilities.templates` is true. */
   readonly listTemplates?: (
-    input: IssueScopeTarget & Pick<IssueTarget, "workspace">,
+    input: IssueScopeTarget,
   ) => Effect.Effect<IssueTemplateList, IssueTrackerError>;
 
-  /** Only called when `capabilities.labels` or `capabilities.assignees` is true; `workspace` as above. */
+  /** Only called when `capabilities.labels` or `capabilities.assignees` is true. */
   readonly listCandidates?: (
-    input: IssueScopeTarget &
-      Pick<IssueTarget, "workspace"> & { readonly query?: string | undefined },
+    input: IssueScopeTarget & { readonly query?: string | undefined },
   ) => Effect.Effect<IssueCandidates, IssueTrackerError>;
 }
 

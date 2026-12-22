@@ -9,9 +9,8 @@ import {
   TagIcon,
   UserPlusIcon,
   UsersIcon,
-} from "~/icons";
-import { msg, T, useGT, useMessages, Var, plural, select, part } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+} from "lucide-react";
+import { msg, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
 import type { ReactNode } from "react";
 import {
   sourceControlClients,
@@ -19,6 +18,7 @@ import {
 } from "@onicode/client-runtime/source-control-clients";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { RelativeTime } from "~/components/RelativeTime";
 
@@ -43,9 +43,7 @@ import { resolveFilterOptions } from "./pullRequestListOptions";
 import { changeRequestTermKind } from "./changeRequestTerm";
 
 export function GhostBar({ className }: { className?: string | undefined }) {
-  return (
-    <span aria-hidden className={cn("block h-3 rounded-sm bg-muted-foreground/15", className)} />
-  );
+  return <span aria-hidden className={cn("block h-3 rounded bg-muted-foreground/15", className)} />;
 }
 
 const TITLE_WIDTHS = ["w-3/5", "w-2/5", "w-1/2", "w-2/3", "w-2/5", "w-3/5", "w-1/2"];
@@ -112,7 +110,7 @@ export function PullRequestDetailGhost({
   threadRef?: ScopedThreadRef | null | undefined;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const resolve = useMessages();
   const openLink = useOpenLink(threadRef);
   const tabs = requestedTabs ?? resolveFilterOptions(DEFAULT_DETAIL_TABS, resolve);
@@ -146,13 +144,20 @@ export function PullRequestDetailGhost({
   return (
     <div
       role="status"
-      aria-label={gt`Loading ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`}
+      aria-label={gt`Loading ${select(
+        { term: changeRequestTermKind(terminology) },
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )}`}
       className={cn(
         "flex h-full min-h-0 flex-col overflow-hidden bg-background",
         !seed && "motion-safe:animate-skeleton",
       )}
     >
-      <div className="@container/pr-header grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 border-b border-border">
+      <div className="@container/pr-header grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 border-b border-border/60">
         <div className="pl-4 grid h-7 min-w-0 items-center overflow-hidden">
           <div className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground sm:text-xs">
             {onBack ? (
@@ -174,7 +179,14 @@ export function PullRequestDetailGhost({
                   onAuxClick={(event) => {
                     if (event.button === 1) void openLink(seed.url, { event }).catch(console.error);
                   }}
-                  aria-label={gt`Open ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: seed.number }} on host`}
+                  aria-label={gt`Open ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )} #${{ number: seed.number }} on host`}
                 >
                   <span className={statePresentation?.toneClassName}>#{seed.number}</span>
                   <ExternalLinkIcon aria-hidden className="size-2.5" />
@@ -194,7 +206,14 @@ export function PullRequestDetailGhost({
             size="icon-xs"
             variant="ghost"
             disabled
-            aria-label={gt`${select({ term: changeRequestTermKind(terminology) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions loading`}
+            aria-label={gt`${select(
+              { term: changeRequestTermKind(terminology) },
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} actions loading`}
           >
             <EllipsisIcon aria-hidden className="size-4" />
           </Button>
@@ -202,7 +221,14 @@ export function PullRequestDetailGhost({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt`Collapse ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} panel`}
+              aria-label={gt`Collapse ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} panel`}
               onClick={onClose}
             >
               <PanelRightIcon aria-hidden className="size-3.5" />
@@ -258,8 +284,22 @@ export function PullRequestDetailGhost({
                     value={checkout}
                     target={{
                       target: `${terminology.singular} checkout command`,
-                      unavailableMessage: msg`Clipboard API is unavailable while copying ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} checkout command.`,
-                      failureMessage: msg`Failed to copy ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} checkout command to the clipboard.`,
+                      unavailableMessage: msg`Clipboard API is unavailable while copying ${select(
+                        { term: changeRequestTermKind(terminology) },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )} checkout command.`,
+                      failureMessage: msg`Failed to copy ${select(
+                        { term: changeRequestTermKind(terminology) },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )} checkout command to the clipboard.`,
                     }}
                     copyLabel={gt`Copy checkout command`}
                     copiedLabel={gt`Checkout command copied`}
@@ -292,7 +332,14 @@ export function PullRequestDetailGhost({
                       ),
                       failureMessage: msg("Failed to copy branch name to the clipboard."),
                     }}
-                    copyLabel={gt`Copy ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} branch`}
+                    copyLabel={gt`Copy ${select(
+                      { term: changeRequestTermKind(terminology) },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )} branch`}
                     copiedLabel={gt`Branch name copied`}
                     className="min-w-0 font-mono"
                   />
@@ -304,12 +351,19 @@ export function PullRequestDetailGhost({
                 changedFiles === null ? (
                   <GhostBar className="h-3 w-10" />
                 ) : (
-                  gt`${plural({ count: changedFiles }, { one: part`${{ formatted: changedFiles.toLocaleString(locale) }} file`, other: part`${{ formatted: changedFiles.toLocaleString(locale) }} files` })}`
+                  gt`${plural(
+                    { count: changedFiles },
+                    {
+                      one: part`${{ formatted: formatCount(changedFiles) }} file`,
+                      other: part`${{ formatted: formatCount(changedFiles) }} files`,
+                    },
+                  )}`
                 )
               }
               diffStat={
                 seed ? (
                   <PullRequestDiffStat
+                    formatCount={formatCount}
                     additions={seed.additions ?? 0}
                     deletions={seed.deletions ?? 0}
                     className="shrink-0 font-mono text-xs"
@@ -398,7 +452,10 @@ export function PullRequestDetailGhost({
               <span>
                 <T>Description</T>
               </span>
-              <ChevronRightIcon aria-hidden className="size-3.5 rotate-90 text-muted-foreground" />
+              <ChevronRightIcon
+                aria-hidden
+                className="size-3.5 rotate-90 text-muted-foreground/60"
+              />
             </div>
           </div>
           <div className="space-y-3 px-4 pb-4">
@@ -442,7 +499,7 @@ export function PullRequestTimelineGhost({ rows = 6 }: { rows?: number }) {
       aria-label={gt`Loading timeline`}
       className="motion-safe:animate-skeleton px-4 py-5"
     >
-      <div className="relative ml-2 border-l border-border pl-5">
+      <div className="relative ml-2 border-l border-border/70 pl-5">
         {Array.from({ length: rows }, (_, index) => (
           <div key={index} className="relative pb-5">
             <GhostBar className="absolute -left-[1.55rem] top-1 size-2 rounded-full" />
@@ -466,7 +523,14 @@ export function PullRequestConversationGhost({
   return (
     <div
       role="status"
-      aria-label={gt`Loading ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} conversation`}
+      aria-label={gt`Loading ${select(
+        { term: changeRequestTermKind(terminology) },
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} conversation`}
       className="motion-safe:animate-skeleton space-y-4 py-2"
     >
       {Array.from({ length: rows }, (_, index) => (

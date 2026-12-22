@@ -1,6 +1,6 @@
 import { MessageId, RunId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { observeTimelineRun, timelineContentOverflowsViewport } from "./timelineScrollAnchoring";
+import { observeTimelineRun } from "./timelineScrollAnchoring";
 
 describe("observeTimelineRun", () => {
   const existing = {
@@ -39,24 +39,6 @@ describe("observeTimelineRun", () => {
     expect(opened.anchorMessageId).toBeNull();
     expect(observeTimelineRun(opened.observation, existing).anchorMessageId).toBe(
       existing.messageId,
-    );
-  });
-});
-
-describe("timelineContentOverflowsViewport", () => {
-  it("treats rows fitting above the composer as overflowing once a taller end inset covers them", () => {
-    const state = {
-      data: ["a", "b"],
-      scroll: 0,
-      scrollLength: 700,
-      positionAtIndex: (index: number) => index * 200,
-      sizeAtIndex: () => 180,
-    };
-    expect(timelineContentOverflowsViewport(state, { composerInset: 140, anchorOffset: 24 })).toBe(
-      false,
-    );
-    expect(timelineContentOverflowsViewport(state, { composerInset: 380, anchorOffset: 24 })).toBe(
-      true,
     );
   });
 });

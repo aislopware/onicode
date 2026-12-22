@@ -11,7 +11,7 @@ import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import { make } from "./GitLabPullRequestProvider.ts";
 
-it.effect.each(["merge", "disable-auto-merge"] as const)(
+it.effect.each(["merge"] as const)(
   "keeps reads and %s on the selected host when glab prefers another remote",
   (action) =>
     Effect.gen(function* () {
@@ -491,11 +491,6 @@ describe("merge request reads", () => {
       run: (provider: Effect.Success<typeof make>) =>
         provider.runAction({ ...reference, action: "ready" }),
     },
-    {
-      write: "setLabels",
-      run: (provider: Effect.Success<typeof make>) =>
-        provider.setLabels?.({ ...reference, labels: ["bug"], applied: true }) ?? Effect.void,
-    },
   ])("reads a merge request again after $write", ({ run }) =>
     Effect.gen(function* () {
       const { provider, checks, calls } = yield* countingProvider;
@@ -666,21 +661,6 @@ describe("optional activity reads", () => {
       operation: "listNotes",
       error: new GitLabCli.GitLabCliAuthenticationError(context),
       reason: "unauthenticated",
-    },
-    {
-      operation: "listCommits",
-      error: new GitLabCli.GitLabCliUnavailableError(context),
-      reason: "missing-tool",
-    },
-    {
-      operation: "listCommits",
-      error: new GitLabPullRequestCli.GitLabMergeRequestReadError({
-        command: "glab",
-        cwd: "/w",
-        operation: "listCommits",
-        cause: null,
-      }),
-      reason: "failed",
     },
   ] as const)(
     "reports $reason instead of successful partial activity",
@@ -1000,15 +980,6 @@ describe("review decisions", () => {
         command: "glab",
         cwd: "/w",
         operation: "getListStates",
-        cause: null,
-      }),
-    },
-    {
-      failure: "a rate limit",
-      error: new GitLabCli.GitLabCliRateLimitError({
-        operation: "execute",
-        command: "glab",
-        cwd: "/w",
         cause: null,
       }),
     },

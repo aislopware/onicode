@@ -82,76 +82,24 @@ describe("searchSettings", () => {
     }
   });
 
-  it("finds Public access only while a server offers it", () => {
+  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
     for (const enabled of [false, true]) {
-      const ids = filterAvailableSettingsSearchItems({
-        hasEnvironment: true,
-        hasProviderSettingsEnvironment: true,
-        canManageLocalBackend: false,
-        isWslSettingsRowVisible: false,
-        hasThreadAutoSettlement: false,
-        hasPublicAccessEnvironment: enabled,
-      }).map((item) => item.id);
-      expect(ids.includes("public-access")).toBe(enabled);
+      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
+      const searchPaths = searchSettings(
+        "mcp",
+        filterAvailableSettingsSearchItems({
+          hasCloudPublicConfig: false,
+          hasEnvironment: true,
+          hasProviderSettingsEnvironment: true,
+          canManageLocalBackend: false,
+          isWslSettingsRowVisible: false,
+          hasThreadAutoSettlement: false,
+          hasMcpGatewayEnvironment: enabled,
+        }),
+      ).map((item) => item.to);
+      expect(navPaths.includes("/settings/tools")).toBe(enabled);
+      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
     }
-  });
-
-  it("always shows the MCP page in nav and search", () => {
-    const navPaths = settingsNavGroups(false).flatMap((group) => group.paths);
-    const searchPaths = searchSettings(
-      "mcp",
-      filterAvailableSettingsSearchItems({
-        hasEnvironment: true,
-        hasProviderSettingsEnvironment: true,
-        canManageLocalBackend: false,
-        isWslSettingsRowVisible: false,
-        hasThreadAutoSettlement: false,
-      }),
-    ).map((item) => item.to);
-    expect(navPaths).toContain("/settings/tools");
-    expect(searchPaths).toContain("/settings/tools");
-  });
-
-  it("routes hidden sidebar weather search items to their visible prerequisite controls", () => {
-    const baseAvailability = {
-      hasEnvironment: true,
-      hasProviderSettingsEnvironment: true,
-      canManageLocalBackend: false,
-      isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: false,
-    };
-
-    const allVisible = filterAvailableSettingsSearchItems({
-      ...baseAvailability,
-      showsSidebarScenery: true,
-      sidebarSkyWeatherEnabled: true,
-    });
-    expect(allVisible.find((item) => item.id === "sidebar-sky-weather")?.targetId).toBeUndefined();
-    expect(
-      allVisible.find((item) => item.id === "sidebar-sky-weather-location")?.targetId,
-    ).toBeUndefined();
-
-    const weatherOff = filterAvailableSettingsSearchItems({
-      ...baseAvailability,
-      showsSidebarScenery: true,
-      sidebarSkyWeatherEnabled: false,
-    });
-    expect(weatherOff.find((item) => item.id === "sidebar-sky-weather")?.targetId).toBeUndefined();
-    expect(weatherOff.find((item) => item.id === "sidebar-sky-weather-location")?.targetId).toBe(
-      "sidebar-sky-weather",
-    );
-
-    const sceneryOff = filterAvailableSettingsSearchItems({
-      ...baseAvailability,
-      showsSidebarScenery: false,
-      sidebarSkyWeatherEnabled: false,
-    });
-    expect(sceneryOff.find((item) => item.id === "sidebar-sky-weather")?.targetId).toBe(
-      "environment-identification",
-    );
-    expect(sceneryOff.find((item) => item.id === "sidebar-sky-weather-location")?.targetId).toBe(
-      "environment-identification",
-    );
   });
 
   it("finds settings by the section heading they sit under", () => {
@@ -181,6 +129,7 @@ describe("searchSettings", () => {
 
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
       hasEnvironment: false,
       hasProviderSettingsEnvironment: false,
       canManageLocalBackend: false,
@@ -192,17 +141,21 @@ describe("searchSettings", () => {
       "follow-change-request-templates",
       "git-fetch-interval",
       "network-access",
+      "publish-agent-activity",
       "provider-health-check-interval",
       "source-control-writer-model",
       "review-guide-model",
       "review-guide-instructions",
       "source-control-writing-style",
+      "t3-connect",
+      "hold-webhooks-while-offline",
       "tailscale-https",
       "wsl-backend",
       "auto-settle-inactive-threads",
       "auto-settle-merged-threads",
       "days-before-auto-settle",
       "linked-environments",
+      "agent-feedback",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
@@ -219,17 +172,20 @@ describe("searchSettings", () => {
 
   it("opens Labs search results under All environments", () => {
     const labsItems = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: true,
       hasEnvironment: true,
       hasProviderSettingsEnvironment: true,
       canManageLocalBackend: true,
       isWslSettingsRowVisible: true,
       hasThreadAutoSettlement: true,
       hasPrimaryEnvironment: true,
-      hasPublicAccessEnvironment: true,
+      managedTunnelActive: true,
       hasPeerLinkHost: true,
       hasFastWorktreeCheckoutEnvironment: true,
+      hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
-      hasSecretBrokerEnvironment: true,
+      hasSecretProvidersEnvironment: true,
+      hasMcpGatewayEnvironment: true,
     }).filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems

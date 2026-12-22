@@ -2,7 +2,6 @@ import {
   AuthMcpClientAccess,
   AuthMcpRegistrationError,
   AuthMcpTokenError,
-  CLIENT_VERSION_HEADER,
   EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
@@ -23,14 +22,12 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
-import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -38,7 +35,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
@@ -47,7 +43,6 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ServerVersionPolicy from "../versionPolicy.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
@@ -63,12 +58,8 @@ const LINK_REDIRECT_URI = "http://127.0.0.1/onicode-peer-link";
  */
 export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
-/** How long forgetting a link waits to hear the peer ended its session; the revocation goes on after. */
-const UNLINK_REVOKE_WAIT = Duration.seconds(2);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
-/** How often a run of successful calls moves a link's reach time. */
-const REACHED_WRITE_INTERVAL_MS = 30_000;
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
@@ -102,9 +93,9 @@ export const LINK_CLIENT_NAME_PREFIX = "Onicode · ";
 
 /**
  * Links from this environment to others. Linking signs this environment in to
- * the peer's `/mcp` through its peer-link OAuth flow with a pairing code from the
- * peer. The peer's session token is kept in the server secret store; the table
- * keeps the rest.
+ * the peer's `/mcp` as an outside agent with a pairing code from the peer, the
+ * same MCP OAuth flow an outside agent uses, without a browser. The peer's
+ * session token is kept in the server secret store; the table keeps the rest.
  */
 export class PeerLinks extends Context.Service<
   PeerLinks,
@@ -126,13 +117,9 @@ export class PeerLinks extends Context.Service<
     readonly get: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<PeerLink>, PeerLinkError>;
-    /**
-     * Forgets the link here, then asks the peer to end the link's session. That request outlives
-     * the call, which returns once the peer confirms or a short wait ends, unless `waitForPeer`.
-     */
+    /** Forgets the link here, then asks the peer to end the link's session. */
     readonly unlink: (
       environmentId: EnvironmentId,
-      options?: { readonly waitForPeer?: boolean },
     ) => Effect.Effect<{ readonly removed: boolean; readonly endedThere: boolean }, PeerLinkError>;
     /** An address that answers as the linked peer, with its token, ready to call. */
     readonly resolve: (
@@ -229,11 +216,7 @@ const probeFailure = (
   const unreachable = (message: string) => new PeerLinkError({ reason: "unreachable", message });
   const certificate = certificateErrorCode(error);
   if (certificate !== undefined) {
-    return new PeerLinkError({
-      reason: "unreachable",
-      message: `${origin} presented a certificate this machine rejected (${certificate}).`,
-      certificate,
-    });
+    return unreachable(`${origin} presented a certificate this machine rejected (${certificate}).`);
   }
   if (Cause.isTimeoutError(error)) {
     return unreachable(`${origin} did not answer within ${Duration.toSeconds(timeout)} seconds.`);
@@ -245,8 +228,8 @@ const probeFailure = (
     );
   }
   return new PeerLinkError({
-    reason: "not_an_onicode_environment",
-    message: `${origin} answered, but not as an Onicode environment this version understands.`,
+    reason: "not_a_oni_environment",
+    message: `${origin} answered, but not as a Onicode environment this version understands.`,
   });
 };
 
@@ -256,6 +239,10 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
   { defaultValue: () => isLocalLoopbackHost },
 );
 
+/** Whether a peer holds a linked agent to its limits and keeps its work within its link. */
+const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
+  peer.capabilities.mcpModeLimitHeader === true && peer.capabilities.linkFence === true;
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -263,21 +250,9 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* ServerEnvironment.ServerEnvironment;
-  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
-  const serviceScope = yield* Effect.scope;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
-  // What this process last wrote, so a repeated outcome or expiry skips its write.
-  const recordedOutcomes = new Map<
-    EnvironmentId,
-    { readonly at: number; readonly error: string | null }
-  >();
-  const recordedExpiries = new Map<EnvironmentId, number>();
-  const forgetRecorded = (environmentId: EnvironmentId) => {
-    recordedOutcomes.delete(environmentId);
-    recordedExpiries.delete(environmentId);
-  };
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -311,10 +286,6 @@ const make = Effect.gen(function* () {
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch),
     ),
-  ).pipe(
-    HttpClient.mapRequest(
-      HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, versionPolicy.serverVersion),
-    ),
   );
 
   const clientFor = (origin: string) =>
@@ -347,59 +318,6 @@ const make = Effect.gen(function* () {
     const found = yield* probe(url).pipe(Effect.option);
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
-
-  /** A link none of whose addresses answered, one of them with a certificate this machine rejected. */
-  const certificateRejected = (link: PeerLink, error: PeerLinkError, certificate: string) =>
-    new PeerLinkError({
-      reason: "unreachable",
-      message: `${link.label} could not be reached. ${error.message}`,
-      certificate,
-    });
-
-  /**
-   * The first of a link's addresses to answer as its peer; the addresses race, so a silent one
-   * never delays one that answers. A rejected certificate stays rejected, so when no address
-   * answers it is named apart from a peer that may only be asleep. `onRejected` hears it as soon
-   * as one address rejects, for a caller that stops waiting on the others.
-   */
-  const reach = (
-    link: PeerLink,
-    onRejected: (error: PeerLinkError) => Effect.Effect<void> = () => Effect.void,
-  ) => {
-    const didNotAnswer = new PeerLinkError({
-      reason: "unreachable",
-      message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
-    });
-    if (link.urls.length === 0) return Effect.fail(didNotAnswer);
-    return Effect.raceAll(
-      link.urls.map((url) =>
-        probe(url).pipe(
-          Effect.tapError((error) =>
-            error.certificate === undefined
-              ? Effect.void
-              : onRejected(certificateRejected(link, error, error.certificate)),
-          ),
-          Effect.filterOrFail(
-            (found) => found.environmentId === link.environmentId,
-            () => didNotAnswer,
-          ),
-          Effect.map((peer) => ({ url, peer })),
-          Effect.withSpan("PeerLinks.answersAs"),
-        ),
-      ),
-    ).pipe(
-      Effect.catchCause((cause) => {
-        const failures = cause.reasons.filter(Cause.isFailReason);
-        if (failures.length === 0 || Cause.hasInterrupts(cause)) return Effect.failCause(cause);
-        const rejected = failures.find((failure) => failure.error.certificate !== undefined);
-        return Effect.fail(
-          rejected?.error.certificate === undefined
-            ? didNotAnswer
-            : certificateRejected(link, rejected.error, rejected.error.certificate),
-        );
-      }),
-    );
-  };
 
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
@@ -462,6 +380,7 @@ const make = Effect.gen(function* () {
       const resource = `${origin}/mcp`;
       const decided = yield* client.mcpOAuth
         .decision({
+          headers: {},
           payload: {
             authorization: {
               response_type: "code",
@@ -526,22 +445,6 @@ const make = Effect.gen(function* () {
         // Endpoint errors are mapped above; what is left is the transport or an
         // answer this version cannot decode.
         Effect.catchTags({
-          EnvironmentVersionIncompatibleError: (error) =>
-            Effect.fail(
-              new PeerLinkError({
-                reason: "version_mismatch",
-                message: error.guidance,
-                localVersion: versionPolicy.serverVersion,
-                peerVersion: error.serverVersion,
-                minVersion: error.minClientVersion,
-                outdatedSide:
-                  error.outdatedSide === "client"
-                    ? "local"
-                    : error.outdatedSide === "server"
-                      ? "peer"
-                      : "both",
-              }),
-            ),
           SchemaError: (cause) =>
             Effect.fail(
               new PeerLinkError({
@@ -648,6 +551,7 @@ const make = Effect.gen(function* () {
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
         ? stored
         : undefined;
+    if (keepLinked && current !== undefined) return { link: current, alreadyLinked: true };
     // Anything can answer as a linked machine, so an address alone renews its
     // link only where the link already reaches it, and never moves it.
     if (
@@ -660,7 +564,6 @@ const make = Effect.gen(function* () {
         message: `${primary} answers as ${current.label}, which is already linked at another address. If ${current.label} moved, forget that link first.`,
       });
     }
-    if (keepLinked && current !== undefined) return { link: current, alreadyLinked: true };
     const self = yield* environment.getDescriptor;
     if (peer.environmentId === self.environmentId) {
       return yield* new PeerLinkError({
@@ -668,17 +571,12 @@ const make = Effect.gen(function* () {
         message: "That address is this environment.",
       });
     }
-    yield* versionPolicy
-      .checkPeerVersion({
-        peerVersion: peer.serverVersion,
-        peerMinClientVersion: peer.minClientVersion,
-      })
-      .pipe(
-        Effect.mapError(
-          (mismatch) =>
-            new PeerLinkError(ServerVersionPolicy.peerMismatchToPeerLinkError(mismatch)),
-        ),
-      );
+    if (!linkLimitsHold(peer)) {
+      return yield* new PeerLinkError({
+        reason: "incompatible",
+        message: `${peer.label} runs a Onicode version that cannot keep a linked agent's limits. Update it, then link again.`,
+      });
+    }
     const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);
     const now = yield* DateTime.now;
     const linked: PeerLink = {
@@ -692,57 +590,51 @@ const make = Effect.gen(function* () {
       lastError: null,
     };
     // The token goes under a name of its own before the row points at it,
-    // so the row and its token are replaced together. Once the row switches to the new
-    // secret, nothing else points at the previous token, so commit and retirement run uninterruptibly.
+    // so the row and its token are replaced together.
     const secretName = yield* newSecretName;
-    const revocation = yield* Effect.uninterruptible(
-      Effect.gen(function* () {
-        yield* secrets
-          .set(secretName, new TextEncoder().encode(issued.access_token))
-          .pipe(Effect.catch(failStorage));
-        // A token no row names could never be removed.
-        const previous = yield* Effect.gen(function* () {
-          const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
-          const previous = yield* readRow(peer.environmentId);
-          yield* sql`
-            INSERT INTO peer_environment_links (
-              environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
-              last_reached_at, last_error, fenced
-            ) VALUES (
-              ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
-              ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
-              ${DateTime.formatIso(now)}, NULL, 1
-            )
-            ON CONFLICT (environment_id) DO UPDATE SET
-              secret_name = excluded.secret_name,
-              fenced = excluded.fenced,
-              label = excluded.label,
-              urls_json = excluded.urls_json,
-              access = excluded.access,
-              linked_at = excluded.linked_at,
-              expires_at = excluded.expires_at,
-              last_reached_at = excluded.last_reached_at,
-              last_error = NULL
-          `.pipe(Effect.catch(failStorage));
-          return previous;
-        }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
-        forgetRecorded(peer.environmentId);
-        // Linking again replaces the old token and ends its session there, as unlinking does.
-        // A racing link may leave its own behind; it is unused either way.
-        if (Option.isNone(previous) || previous.value.secret_name === secretName) {
-          return undefined;
-        }
-        return yield* retireStoredToken({
-          environmentId: peer.environmentId,
-          secretName: previous.value.secret_name,
-          urlsJson: previous.value.urls_json,
-          readWarning: "Could not read the replaced peer link's token",
-          failOnRemoveError: false,
-        });
-      }),
-    );
-    if (revocation !== undefined) {
-      yield* revocation.pipe(Effect.timeoutOption(UNLINK_REVOKE_WAIT), Effect.asVoid);
+    yield* secrets
+      .set(secretName, new TextEncoder().encode(issued.access_token))
+      .pipe(Effect.catch(failStorage));
+    // A token no row names could never be removed.
+    const previous = yield* Effect.gen(function* () {
+      const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
+      const previous = yield* readRow(peer.environmentId);
+      yield* sql`
+        INSERT INTO peer_environment_links (
+          environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
+          last_reached_at, last_error, fenced
+        ) VALUES (
+          ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
+          ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
+          ${DateTime.formatIso(now)}, NULL, 1
+        )
+        ON CONFLICT (environment_id) DO UPDATE SET
+          secret_name = excluded.secret_name,
+          fenced = excluded.fenced,
+          label = excluded.label,
+          urls_json = excluded.urls_json,
+          access = excluded.access,
+          linked_at = excluded.linked_at,
+          expires_at = excluded.expires_at,
+          last_reached_at = excluded.last_reached_at,
+          last_error = NULL
+      `.pipe(Effect.catch(failStorage));
+      return previous;
+    }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
+    // Linking again replaces the old token and ends its session there, as unlinking does.
+    // A racing link may leave its own behind; it is unused either way.
+    if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
+      const token = yield* secrets
+        .get(previous.value.secret_name)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
+      if (Option.isSome(token)) {
+        yield* revokeAtPeer(
+          peer.environmentId,
+          previous.value.urls_json,
+          new TextDecoder().decode(token.value),
+        );
+      }
     }
     return { link: linked, alreadyLinked: false };
   });
@@ -766,39 +658,15 @@ const make = Effect.gen(function* () {
     now: DateTime.Utc,
   ): Effect.fn.Return<PeerLinkSummary> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
-    const rejected = yield* Ref.make(Option.none<PeerLinkError>());
-    const answered = yield* reach(link, (error) => Ref.set(rejected, Option.some(error))).pipe(
-      Effect.timeoutOption(LIST_PROBE_TIMEOUT),
-      Effect.orElseSucceed(Option.none),
-    );
-    if (Option.isSome(answered)) {
-      const updatedLink = yield* withLabel(link, answered.value.peer.label);
-      const versionCheck = yield* versionPolicy
-        .checkPeerVersion({
-          peerVersion: answered.value.peer.serverVersion,
-          peerMinClientVersion: answered.value.peer.minClientVersion,
-        })
-        .pipe(Effect.result);
-      if (Result.isFailure(versionCheck)) {
-        return {
-          ...updatedLink,
-          status: "version_mismatch" as const,
-          peerVersion: answered.value.peer.serverVersion,
-          lastError: versionCheck.failure.message,
-        };
-      }
-      return {
-        ...updatedLink,
-        status: "reachable" as const,
-        peerVersion: answered.value.peer.serverVersion,
-      };
-    }
-    // Calls leave no "did not answer" behind, so a rejected certificate is the one reason shown,
-    // even while another address is still silent.
-    return Option.match(yield* Ref.get(rejected), {
-      onNone: () => ({ ...link, status: "unreachable" as const }),
-      onSome: (error) => ({ ...link, status: "unreachable" as const, lastError: error.message }),
-    });
+    // A race over no addresses never settles.
+    if (link.urls.length === 0) return { ...link, status: "unreachable" };
+    const answered = yield* Effect.raceAll(
+      link.urls.map((url) =>
+        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
+      ),
+    ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
+    if (Option.isNone(answered)) return { ...link, status: "unreachable" };
+    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
@@ -839,34 +707,24 @@ const make = Effect.gen(function* () {
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
     function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
-      let remaining = yield* decodeUrls(urlsJson);
-      // The token goes to one address at a time, the first to answer as the linked peer; an
-      // address can change hands after linking, and only that peer may see it.
-      while (remaining.length > 0) {
-        const answered = yield* Effect.raceAll(
-          remaining.map((url) =>
-            answersAs(url, environmentId).pipe(Effect.flatMap(Effect.fromOption), Effect.as(url)),
-          ),
-        ).pipe(Effect.option);
-        if (Option.isNone(answered)) return false;
-        const url = answered.value;
-        const revoked = yield* clientFor(url).pipe(
-          Effect.flatMap((client) =>
-            client.mcpOAuth
-              .revoke({ payload: { token: Redacted.make(token) } })
-              .pipe(Effect.timeout(probeTimeout(url))),
-          ),
-          Effect.as(true),
-          Effect.catchCause((cause) =>
-            Effect.logDebug("A linked peer's address did not revoke the session", { cause }).pipe(
-              Effect.as(false),
+      const urls = yield* decodeUrls(urlsJson);
+      // A race over no addresses never settles.
+      if (urls.length === 0) return false;
+      yield* Effect.raceAll(
+        urls.map((url) =>
+          // An address can change hands after linking; only the linked peer may see the token.
+          answersAs(url, environmentId).pipe(
+            Effect.flatMap(Effect.fromOption),
+            Effect.andThen(clientFor(url)),
+            Effect.flatMap((client) =>
+              client.mcpOAuth
+                .revoke({ payload: { token: Redacted.make(token) } })
+                .pipe(Effect.timeout(probeTimeout(url))),
             ),
           ),
-        );
-        if (revoked) return true;
-        remaining = remaining.filter((other) => other !== url);
-      }
-      return false;
+        ),
+      );
+      return true;
     },
     Effect.catchCause((cause) =>
       Effect.logDebug("The unlinked peer did not revoke the link's session", { cause }).pipe(
@@ -875,84 +733,33 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  /** Reads a superseded or unlinked token, removes its secret, and forks revocation in `serviceScope`. */
-  const retireStoredToken = Effect.fnUntraced(function* (input: {
-    readonly environmentId: EnvironmentId;
-    readonly secretName: string;
-    readonly urlsJson: string;
-    readonly readWarning: string;
-    readonly failOnRemoveError: boolean;
-  }) {
-    // Unreadable only skips the revocation; the secret is still removed.
-    const token = yield* secrets.get(input.secretName).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning(input.readWarning, {
-          environmentId: input.environmentId,
-          cause,
-        }).pipe(Effect.as(Option.none())),
-      ),
-    );
-    // Removed before the fork, so the wait below starts with it; a failed removal still revokes.
-    const removed = yield* Effect.exit(secrets.remove(input.secretName));
-    let revocation: Effect.Effect<boolean> | undefined;
-    if (Option.isSome(token)) {
-      // In the service's scope, so a slow peer or a caller that stops waiting leaves it running.
-      const revoking = yield* revokeAtPeer(
-        input.environmentId,
-        input.urlsJson,
-        new TextDecoder().decode(token.value),
-      ).pipe(Effect.forkIn(serviceScope));
-      revocation = Fiber.join(revoking);
-    }
-    if (input.failOnRemoveError) {
-      yield* removed.pipe(Effect.catch(failStorage));
-    } else {
-      yield* removed.pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not remove the replaced peer link's token", {
-            environmentId: input.environmentId,
-            cause,
-          }),
-        ),
-      );
-    }
-    return revocation;
-  });
-
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
-    function* (environmentId, options) {
-      // Once the row is gone nothing else can revoke its token, so the caller cannot stop
-      // waiting before the revocation is on its way.
-      const { deleted, revocations } = yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          const deleted = yield* sql<{ secret_name: string; urls_json: string }>`
-            DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
-            RETURNING secret_name, urls_json
-          `.pipe(Effect.catch(failStorage));
-          forgetRecorded(environmentId);
-          const revocations: Array<Effect.Effect<boolean>> = [];
-          for (const row of deleted) {
-            const revocation = yield* retireStoredToken({
-              environmentId,
-              secretName: row.secret_name,
-              urlsJson: row.urls_json,
-              readWarning: "Could not read the unlinked peer's token",
-              failOnRemoveError: true,
-            });
-            if (revocation !== undefined) revocations.push(revocation);
-          }
-          return { deleted, revocations };
-        }),
-      );
-      const ended = Effect.all(revocations).pipe(
-        Effect.map((results) => results.length > 0 && results.every(Boolean)),
-      );
-      const endedThere = options?.waitForPeer
-        ? yield* ended
-        : yield* ended.pipe(
-            Effect.timeoutOption(UNLINK_REVOKE_WAIT),
-            Effect.map(Option.getOrElse(() => false)),
+    function* (environmentId) {
+      const deleted = yield* sql<{ secret_name: string; urls_json: string }>`
+        DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
+        RETURNING secret_name, urls_json
+      `.pipe(Effect.catch(failStorage));
+      let endedThere = false;
+      for (const row of deleted) {
+        // Unreadable only skips the revocation; the secret is still removed below.
+        const token = yield* secrets
+          .get(row.secret_name)
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read the unlinked peer's token", { cause }).pipe(
+                Effect.as(Option.none()),
+              ),
+            ),
           );
+        yield* secrets.remove(row.secret_name).pipe(Effect.catch(failStorage));
+        if (Option.isSome(token)) {
+          endedThere = yield* revokeAtPeer(
+            environmentId,
+            row.urls_json,
+            new TextDecoder().decode(token.value),
+          );
+        }
+      }
       return { removed: deleted.length > 0, endedThere };
     },
   );
@@ -1000,19 +807,34 @@ const make = Effect.gen(function* () {
         });
       }
       // The token goes only to an address that still answers as this peer,
-      // so one that now answers as another machine never receives it.
-      const { url, peer } = yield* reach(link);
-      yield* versionPolicy
-        .checkPeerVersion({
-          peerVersion: peer.serverVersion,
-          peerMinClientVersion: peer.minClientVersion,
-        })
-        .pipe(
-          Effect.mapError(
-            (mismatch) =>
-              new PeerLinkError(ServerVersionPolicy.peerMismatchToPeerLinkError(mismatch)),
-          ),
-        );
+      // so one that now answers as another machine never receives it. The
+      // addresses race, so a silent one never delays one that answers.
+      const answered =
+        link.urls.length === 0
+          ? Option.none()
+          : yield* Effect.raceAll(
+              link.urls.map((url) =>
+                answersAs(url, environmentId).pipe(
+                  Effect.flatMap(Effect.fromOption),
+                  Effect.map((peer) => ({ url, peer })),
+                ),
+              ),
+            ).pipe(Effect.option);
+      if (Option.isNone(answered)) {
+        return yield* new PeerLinkError({
+          reason: "unreachable",
+          message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
+        });
+      }
+      const { url, peer } = answered.value;
+      // A link made before the peer had to fence linked work, or a peer moved
+      // back to such a version, would carry work past those limits.
+      if (!linkLimitsHold(peer)) {
+        return yield* new PeerLinkError({
+          reason: "incompatible",
+          message: `${link.label} runs a Onicode version that cannot keep a linked agent's limits. Update it, then link again.`,
+        });
+      }
       return {
         link: yield* withLabel(link, peer.label),
         url,
@@ -1024,50 +846,27 @@ const make = Effect.gen(function* () {
 
   const recordOutcome: PeerLinks["Service"]["recordOutcome"] = (environmentId, outcome) =>
     DateTime.now.pipe(
-      Effect.flatMap((now) => {
-        const at = DateTime.toEpochMillis(now);
-        const last = recordedOutcomes.get(environmentId);
-        // A repeated success still moves its reach time, but at most every 30 seconds.
-        if (
-          last !== undefined &&
-          last.error === outcome.error &&
-          (outcome.error !== null || at - last.at < REACHED_WRITE_INTERVAL_MS)
-        ) {
-          return Effect.void;
-        }
-        return (
-          outcome.error === null
-            ? sql`
-                UPDATE peer_environment_links
-                SET last_reached_at = ${DateTime.formatIso(now)}, last_error = NULL
-                WHERE environment_id = ${environmentId}
-              `
-            : sql`
-                UPDATE peer_environment_links SET last_error = ${outcome.error}
-                WHERE environment_id = ${environmentId}
-              `
-        ).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => recordedOutcomes.set(environmentId, { at, error: outcome.error })),
-          ),
-        );
-      }),
+      Effect.flatMap((now) =>
+        outcome.error === null
+          ? sql`
+              UPDATE peer_environment_links
+              SET last_reached_at = ${DateTime.formatIso(now)}, last_error = NULL
+              WHERE environment_id = ${environmentId}
+            `
+          : sql`
+              UPDATE peer_environment_links SET last_error = ${outcome.error}
+              WHERE environment_id = ${environmentId}
+            `,
+      ),
       Effect.asVoid,
       Effect.ignoreCause({ log: true }),
     );
 
-  const recordExpiry: PeerLinks["Service"]["recordExpiry"] = (environmentId, expiresAt) => {
-    const at = DateTime.toEpochMillis(expiresAt);
-    if ((recordedExpiries.get(environmentId) ?? Number.NEGATIVE_INFINITY) >= at) return Effect.void;
-    return sql`
+  const recordExpiry: PeerLinks["Service"]["recordExpiry"] = (environmentId, expiresAt) =>
+    sql`
       UPDATE peer_environment_links SET expires_at = ${DateTime.formatIso(expiresAt)}
       WHERE environment_id = ${environmentId} AND expires_at < ${DateTime.formatIso(expiresAt)}
-    `.pipe(
-      Effect.tap(() => Effect.sync(() => recordedExpiries.set(environmentId, at))),
-      Effect.asVoid,
-      Effect.ignoreCause({ log: true }),
-    );
-  };
+    `.pipe(Effect.asVoid, Effect.ignoreCause({ log: true }));
 
   return PeerLinks.of({
     disabled,

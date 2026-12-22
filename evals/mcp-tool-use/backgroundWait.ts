@@ -117,8 +117,7 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
   // The registry keeps each tool's handler; its public type lists only definitions.
   const tools = Context.get(context, McpServer.McpServer).tools as ReadonlyArray<Entry>;
   const entry = tools.find((tool) => tool.tool.name === "oni_background_wait");
-  if (entry === undefined)
-    return yield* Effect.die(new Error("Onicode has no oni_background_wait."));
+  if (entry === undefined) return yield* Effect.die(new Error("Onicode has no oni_background_wait."));
   const scope: McpInvocationContext.McpThreadInvocationScope = {
     environmentId: EnvironmentId.make("00000000-0000-4000-8000-0000000000e0"),
     requestNamespace: "mcp-tool-use-eval",
@@ -152,9 +151,7 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
       .flatMap((part) => (part.type === "text" ? [part.text] : []))
       .join("\n");
     if (text === "Tool execution failed due to an internal server error.") {
-      return yield* Effect.die(
-        new Error("oni_background_wait hit a defect in Onicode or the eval."),
-      );
+      return yield* Effect.die(new Error("oni_background_wait hit a defect in Onicode or the eval."));
     }
     return { text, isError: result.isError === true };
   });

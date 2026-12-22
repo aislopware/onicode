@@ -335,8 +335,7 @@ export declare namespace SqlClient {
     readonly onCommitFailure?: ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /**
      * Reports whether a transaction is open. If false, rollback and savepoint
-     * cleanup are skipped, and statements and nested transactions in the
-     * transaction fail instead of running outside it.
+     * cleanup are skipped.
      */
     readonly isTransaction?: ((conn: Connection.Connection) => boolean) | undefined
     readonly savepoint?: ((name: string) => string) | undefined
@@ -371,18 +370,11 @@ const ATTR_DB_OPERATION_NAME = "db.operation.name"
  */
 export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) {
   const transactionService = options.transactionService ?? TransactionConnection(clientIdCounter++)
-  const isTransaction = options.isTransaction
-  const endedByDatabase = (conn: Connection.Connection) => isTransaction !== undefined && !isTransaction(conn)
-  // Check Effect's transaction lifetime before asking the driver: the connection may already be closed.
-  const transactionConnection = (transaction: TransactionConnection.Service) =>
-    hasEnded(afterCommitBuffers.get(transaction)) || endedByDatabase(transaction[0])
-      ? transactionEnded
-      : Effect.succeed(transaction[0])
   const getConnection = Effect.flatMap(
     Effect.serviceOption(transactionService),
     Option.match({
       onNone: () => options.acquirer,
-      onSome: transactionConnection
+      onSome: activeTransactionConnection
     })
   )
 
@@ -397,6 +389,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   const control = options.prepareTransactionControls === true
     ? (conn: Connection.Connection, sql: string) => conn.execute(sql, [], undefined)
     : unprepared
+  const isTransaction = options.isTransaction
   const cleanup = isTransaction
     ? (conn: Connection.Connection, sql: string) => isTransaction(conn) ? unprepared(conn, sql) : Effect.void
     : unprepared
@@ -407,8 +400,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     // Unlike the client's own, a provided statement isn't fixed, so it isn't prepared.
     begin: options.begin ??
       ((conn, statement) => statement === undefined ? control(conn, beginTransaction) : unprepared(conn, statement)),
-    // In SQLite, SAVEPOINT outside a transaction starts a new transaction.
-    savepoint: (conn, id) => endedByDatabase(conn) ? transactionEnded : control(conn, savepoint(`effect_sql_${id}`)),
+    savepoint: (conn, id) => control(conn, savepoint(`effect_sql_${id}`)),
     releaseSavepoint: releaseSavepoint
       ? (conn, id) => cleanup(conn, releaseSavepoint(`effect_sql_${id}`))
       : undefined,
@@ -428,7 +420,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
       Effect.serviceOption(transactionService),
       Option.match({
         onNone: () => options.borrower!(f),
-        onSome: (transaction) => Effect.flatMap(transactionConnection(transaction), f)
+        onSome: (transaction) => Effect.flatMap(activeTransactionConnection(transaction), f)
       })
     )
 

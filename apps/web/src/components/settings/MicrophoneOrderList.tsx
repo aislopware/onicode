@@ -10,7 +10,7 @@ import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifi
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { T, useGT } from "gt-react";
-import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon, XIcon } from "~/icons";
+import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon, XIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { type BrowserMicrophone, updateMicrophoneOrder } from "../../speech/browserMicrophones";
@@ -54,7 +54,7 @@ export function MicrophoneOrderList(props: {
       <SortableContext items={keys} strategy={verticalListSortingStrategy}>
         <ol
           aria-label={gt`Microphones, preferred first`}
-          className="divide-y divide-border rounded-lg border border-border"
+          className="divide-y divide-border/60 rounded-lg border border-border/60"
         >
           {order.map((entry, index) => {
             const key = microphoneEntryKey(entry);
@@ -110,7 +110,7 @@ function MicrophoneRow(props: {
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
         // Phones put the marker and controls on a second line so names stay readable.
-        "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 py-1.5 ps-3 pe-1.5 @min-[32rem]/settings-row:grid-cols-[1rem_auto_minmax(0,1fr)_auto_auto] motion-reduce:transition-none!",
+        "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 py-1.5 ps-3 pe-1.5 @min-[32rem]/settings-row:grid-cols-[1rem_auto_minmax(0,1fr)_auto_auto]",
         isDragging && "relative z-10 rounded-lg bg-background shadow-md",
       )}
     >
@@ -133,7 +133,7 @@ function MicrophoneRow(props: {
         ref={setActivatorNodeRef}
         {...listeners}
         aria-hidden
-        className="hidden size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground hover:text-foreground active:cursor-grabbing @min-[32rem]/settings-row:flex"
+        className="hidden size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 hover:text-foreground active:cursor-grabbing @min-[32rem]/settings-row:flex"
       >
         <GripVerticalIcon className="size-3.5" />
       </span>

@@ -14,16 +14,8 @@ import { createSvg } from "./SvgIcon.ts";
 
 // Modal dialogs, popovers and fullscreen elements paint above any z-index, so the cursors live in
 // the top layer as manual popovers and move back to its front whenever the page adds to it.
-// Important, or a more specific page rule such as `[popover]:popover-open` outranks them; the
-// inline display, transform and opacity are important too, so `all` cannot reset them.
-const CURSOR_BASE =
-  "all:initial;margin:0;padding:0;border:0;background:transparent;overflow:visible;inset:auto;animation:none;transition:none;position:fixed;left:0;top:0;pointer-events:none;z-index:2147483647;display:none;";
-const important = (declarations: string) =>
-  declarations
-    .split(";")
-    .filter(Boolean)
-    .map((declaration) => `${declaration} !important;`)
-    .join("");
+const POPOVER_RESET =
+  "all:initial;margin:0;padding:0;border:0;background:transparent;overflow:visible;inset:auto;animation:none;transition:none;";
 
 /** Draw in guest coordinates; Chromium's native cursor ignores webview CSS placement/scale. Hide it to avoid duplicates. */
 export function installRecordingCursor(
@@ -32,16 +24,16 @@ export function installRecordingCursor(
   options: RecordingInputOptions = DEFAULT_RECORDING_INPUT_OPTIONS,
   emit: (input: DesktopPreviewRecordingInput) => void = () => {},
 ) {
-  // Constructed sheets are exempt from the page's CSP style-src; <style> elements and style attrs are not.
-  const styleSheet = new CSSStyleSheet();
-  styleSheet.replaceSync(
-    `html, html * { cursor: none !important; } [data-onicode-recording-cursor] { ${important(`${CURSOR_BASE}width:16px;height:24px;`)} } [data-onicode-recording-agent-cursor] { ${important(`${CURSOR_BASE}width:20px;height:20px;filter:drop-shadow(0 1px 2px #0003);transition:transform 150ms ease-out,opacity 150ms ease-out;`)} } [data-onicode-recording-cursor]::backdrop, [data-onicode-recording-agent-cursor]::backdrop { display: none !important; } [data-onicode-recording-agent-cursor] > svg { transform: translate(-2px, -2px) !important; } @media (prefers-reduced-motion: reduce) { [data-onicode-recording-agent-cursor] { transition: none !important; } }`,
-  );
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, styleSheet];
+  const style = document.createElement("style");
+  style.textContent =
+    "html, html * { cursor: none !important; } [data-onicode-recording-cursor]::backdrop, [data-onicode-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-onicode-recording-agent-cursor] { transition: none !important; } }";
   const cursor = document.createElement("div");
   cursor.setAttribute("aria-hidden", "true");
   cursor.setAttribute("data-onicode-recording-cursor", "");
   cursor.popover = "manual";
+  cursor.style.cssText =
+    POPOVER_RESET +
+    "position:fixed;left:0;top:0;width:16px;height:24px;pointer-events:none;z-index:2147483647;display:none;";
   cursor.appendChild(
     createSvg(document, [
       "svg",
@@ -64,30 +56,33 @@ export function installRecordingCursor(
   agentCursor.setAttribute("aria-hidden", "true");
   agentCursor.setAttribute("data-onicode-recording-agent-cursor", "");
   agentCursor.popover = "manual";
-  agentCursor.appendChild(
-    createSvg(document, [
-      "svg",
-      {
-        width: "20",
-        height: "20",
-        viewBox: "0 0 24 24",
-        fill: "var(--recording-cursor-background,white)",
-        stroke: "var(--recording-cursor-primary,#2563eb)",
-        "stroke-width": "2",
-        "stroke-linecap": "round",
-        "stroke-linejoin": "round",
-      },
+  agentCursor.style.cssText =
+    POPOVER_RESET +
+    "position:fixed;left:0;top:0;width:20px;height:20px;pointer-events:none;z-index:2147483647;display:none;filter:drop-shadow(0 1px 2px #0003);transition:transform 150ms ease-out,opacity 150ms ease-out;";
+  const agentArrow = createSvg(document, [
+    "svg",
+    {
+      width: "20",
+      height: "20",
+      viewBox: "0 0 24 24",
+      fill: "var(--recording-cursor-background,white)",
+      stroke: "var(--recording-cursor-primary,#2563eb)",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    },
+    [
       [
-        [
-          "path",
-          {
-            d: "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z",
-          },
-        ],
+        "path",
+        {
+          d: "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z",
+        },
       ],
-    ]),
-  );
-  document.documentElement.append(cursor, agentCursor);
+    ],
+  ]);
+  agentArrow.style.transform = "translate(-2px,-2px)";
+  agentCursor.appendChild(agentArrow);
+  document.documentElement.append(style, cursor, agentCursor);
   const cursors = [cursor, agentCursor];
   const raise = () => {
     for (const element of cursors) {
@@ -105,20 +100,12 @@ export function installRecordingCursor(
   };
   document.addEventListener("toggle", toggle, true);
   document.addEventListener("fullscreenchange", raise);
-  // Inline and important, so it outranks the sheet's defaults and any page rule.
-  const draw = (
-    element: HTMLElement,
-    property: "display" | "transform" | "opacity",
-    value: string,
-  ) => element.style.setProperty(property, value, "important");
-  const show = (element: HTMLElement, shown: boolean) =>
-    draw(element, "display", shown ? "block" : "none");
   let controller: "human" | "agent" | "none" = "none";
   let humanPoint: { readonly x: number; readonly y: number } | null = null;
   const drawHuman = () => {
     if (!humanPoint) return;
-    draw(cursor, "transform", `translate(${humanPoint.x}px, ${humanPoint.y}px)`);
-    show(cursor, true);
+    cursor.style.transform = `translate(${humanPoint.x}px, ${humanPoint.y}px)`;
+    cursor.style.display = "block";
   };
   let agentActive = false;
   let agentTimer: number | undefined;
@@ -128,9 +115,9 @@ export function installRecordingCursor(
   ) => {
     if (point) humanPoint = point;
     controller = next;
-    if (next === "agent") show(cursor, false);
+    if (next === "agent") cursor.style.display = "none";
     if (next === "human") drawHuman();
-    if (!agentActive) draw(agentCursor, "opacity", next === "human" ? "0.18" : "0.35");
+    if (!agentActive) agentCursor.style.opacity = next === "human" ? "0.18" : "0.35";
   };
   const setTheme = (
     theme: Pick<DesktopPreviewAnnotationTheme, "primary" | "background"> | null,
@@ -185,14 +172,14 @@ export function installRecordingCursor(
     point: { readonly x: number; readonly y: number },
     phase: "move" | "click" = "move",
   ) => {
-    draw(agentCursor, "transform", `translate(${point.x}px, ${point.y}px)`);
-    show(agentCursor, true);
-    draw(agentCursor, "opacity", "1");
+    agentCursor.style.transform = `translate(${point.x}px, ${point.y}px)`;
+    agentCursor.style.display = "block";
+    agentCursor.style.opacity = "1";
     agentActive = true;
     window.clearTimeout(agentTimer);
     agentTimer = window.setTimeout(() => {
       agentActive = false;
-      draw(agentCursor, "opacity", controller === "human" ? "0.18" : "0.35");
+      agentCursor.style.opacity = controller === "human" ? "0.18" : "0.35";
     }, 700);
     pointer(point, phase);
   };
@@ -231,7 +218,7 @@ export function installRecordingCursor(
     });
   };
   const hide = () => {
-    show(cursor, false);
+    cursor.style.display = "none";
     pointerHeld = false;
     cancelPendingPointer();
     if (options.showKeyPresses || options.showMousePresses) emit({ type: "clear" });
@@ -269,9 +256,7 @@ export function installRecordingCursor(
       window.clearTimeout(agentTimer);
       cursor.remove();
       agentCursor.remove();
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
-        (sheet) => sheet !== styleSheet,
-      );
+      style.remove();
     },
   };
 }

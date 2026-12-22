@@ -39,7 +39,7 @@ const snapshot: PreviewSessionSnapshot = {
   tabId: "tab-1",
   navStatus: {
     _tag: "Loading",
-    url: "https://example.com/",
+    url: "https://t3.chat/",
     title: "",
   },
   canGoBack: false,
@@ -58,13 +58,11 @@ afterEach(() => {
 });
 
 describe("openPreviewSession", () => {
-  it("duplicates a browser beside its source using its URL, profile, viewport, zoom, appearance and runtime", async () => {
+  it("duplicates a browser beside its source using its URL, profile, viewport and runtime", async () => {
     const source: PreviewSessionSnapshot = {
       ...snapshot,
       profileId: "work",
       viewport: { _tag: "freeform", width: 800, height: 600 },
-      zoomFactor: 1.5,
-      colorScheme: "dark",
       runtime: "server",
     };
     const panels = useRightPanelStore.getState();
@@ -80,12 +78,12 @@ describe("openPreviewSession", () => {
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
-        url: "https://example.com/",
+        url: "https://t3.chat/",
         profileId: "work",
         viewport: source.viewport,
         runtime: "server",
-        zoomFactor: 1.5,
-        colorScheme: "dark",
+        zoomFactor: 1,
+        colorScheme: "system",
       },
     });
     const state = useRightPanelStore.getState();
@@ -128,7 +126,7 @@ describe("openPreviewSession", () => {
         browserProfiles: [{ id: "work", name: "Work", kind: "persistent" }],
       });
       const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
-      const input = { openPreview, threadRef, url: "https://example.com/" };
+      const input = { openPreview, threadRef, url: "https://t3.chat/" };
       const open = entryPoint === "session" ? openPreviewSession : openUrlInPreview;
 
       const result = await open(input);
@@ -157,7 +155,7 @@ describe("openPreviewSession", () => {
 });
 
 describe("openUrlInPreview from a link", () => {
-  it.each(["link", "file"] as const)(
+  it.each(["link"] as const)(
     "opens a side chat's %s in the parent's browser panel after the pane unmounts",
     async (entryPoint) => {
       const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
@@ -170,11 +168,7 @@ describe("openUrlInPreview from a link", () => {
       });
 
       if (entryPoint === "link") {
-        await openUrlInPreview({
-          openPreview,
-          threadRef: sideChatRef,
-          url: "https://example.com/",
-        });
+        await openUrlInPreview({ openPreview, threadRef: sideChatRef, url: "https://t3.chat/" });
       } else {
         await openFileInPreview({
           threadRef: sideChatRef,
@@ -209,7 +203,7 @@ describe("openUrlInPreview from a link", () => {
     await openUrlInPreview({
       openPreview: async () => AsyncResult.success(snapshot),
       threadRef,
-      url: "https://example.com/",
+      url: "https://t3.chat/",
       background: true,
     });
 

@@ -86,7 +86,7 @@ describe("resolveSpeechVocabulary", () => {
       project: [{ term: "effect", aliases: ["a fact"] }],
       hints: ["  Onicode   Code ", "word1", "", "x".repeat(51), "onicode code"],
     });
-    expect(resolved.speechHints).toEqual(["Onicode Code"]);
+    expect(resolved.speechHints).toEqual(["Onicode"]);
     expect(resolved.speechCustomWords).toHaveLength(100);
     expect(resolved.speechCustomWords.slice(0, 2)).toEqual([
       { term: "effect", aliases: ["a fact"] },
@@ -106,7 +106,6 @@ describe("chooseSetupSpeechModel", () => {
     id,
     languages,
     supportsLanguageDetection,
-    supportsStreaming: false,
     recommended,
     benchmark: {
       accuracy: Object.fromEntries(
@@ -144,42 +143,7 @@ describe("chooseSetupSpeechModel", () => {
       ["en"],
       { id: "fixed", language: "de" },
     ],
-    [
-      "keeps a selected model that transcribes the language",
-      "unrecommended",
-      "auto",
-      ["de"],
-      { id: "unrecommended", language: "de" },
-    ],
-    [
-      "moves on to the next preferred language a model transcribes",
-      "english",
-      "auto",
-      ["ja", "fr"],
-      { id: "detecting", language: "fr" },
-    ],
-    [
-      "falls back to a model that is not recommended",
-      "english",
-      "auto",
-      ["es"],
-      { id: "unrecommended", language: "es" },
-    ],
     ["offers nothing when no model transcribes the language", "english", "auto", ["ja"], undefined],
-    [
-      "offers the selected model without a language recommendation when Auto has no preferences",
-      "fixed",
-      "auto",
-      [],
-      { id: "fixed", language: null },
-    ],
-    [
-      "does not guess another model when Auto has no preferences or selection",
-      "gone",
-      "auto",
-      [],
-      undefined,
-    ],
   ] as const)("%s", (_, selectedModelId, intent, preferred, expected) => {
     const choice = chooseSetupSpeechModel(catalog, {
       selectedModelId,
@@ -200,7 +164,6 @@ describe("recommendSpeechModels", () => {
   ) => ({
     id,
     languages: Object.keys(errors),
-    supportsStreaming: false,
     benchmark: {
       accuracy: Object.fromEntries(
         Object.entries(errors).map(([language, errorPercent]) => [language, { errorPercent }]),
@@ -231,51 +194,6 @@ describe("recommendSpeechModels", () => {
     ]);
     expect([...recommendSpeechModels(models, ["en", "de"], "cpu")]).toEqual([
       ["fast", "recommended"],
-    ]);
-  });
-
-  it("picks by proportional speed trade, discounting streaming models' errors", () => {
-    expect([
-      ...recommendSpeechModels(
-        [model("accurate", { en: 2 }, 4.5, 20), model("instant", { en: 3 }, 1.5, 20)],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([
-      ["instant", "recommended"],
-      ["accurate", "accurate"],
-    ]);
-    expect([
-      ...recommendSpeechModels(
-        [
-          { ...model("streaming", { en: 4 }, 2, 20), supportsStreaming: true },
-          model("batch", { en: 3.85 }, 2, 20),
-        ],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([
-      ["streaming", "recommended"],
-      ["batch", "accurate"],
-    ]);
-    // Waits up to instantWaitSeconds count as the same, so nothing is faster than an instant pick.
-    expect([
-      ...recommendSpeechModels(
-        [model("instant", { en: 4.58 }, 1.3, 20), model("quicker", { en: 5.24 }, 1.2, 20)],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([["instant", "recommended"]]);
-    // Past the overall budget, the score still decides among models within the accurate budget.
-    expect([
-      ...recommendSpeechModels(
-        [model("slow", { en: 2 }, 9, 20), model("slower", { en: 2.1 }, 6, 20)],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([
-      ["slower", "recommended"],
-      ["slow", "accurate"],
     ]);
   });
 });

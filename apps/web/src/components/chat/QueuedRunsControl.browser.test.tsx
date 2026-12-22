@@ -5,13 +5,13 @@ import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
   commandResult: undefined as unknown,
-  sent: [] as unknown[],
+  commandCalls: 0,
 }));
 
 vi.mock(import("@onicode/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -37,7 +37,7 @@ vi.mock(import("../../state/environments"), async (importOriginal) => ({
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentQuery: (() => ({
-    data: { tasks: [{ id: "task:dispatcher", title: "PR dispatcher" }] },
+    data: { tasks: [{ id: "task:webhook", title: "PR dispatcher" }] },
   })) as never,
 }));
 
@@ -62,8 +62,8 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async (input: unknown) => {
-    state.sent.push(input);
+  useAtomCommand: (() => async () => {
+    state.commandCalls += 1;
     return state.commandResult;
   }) as never,
 }));
@@ -77,15 +77,14 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@onicode/client-runtime/state/threads";
 
-import { act, fakeTimers, render as renderUi } from "../../../test/render";
+import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
-import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 
 function setup() {
   state.workflow = null;
   state.commandResult = undefined;
-  state.sent = [];
+  state.commandCalls = 0;
 }
 
 const baseProps = {
@@ -165,71 +164,6 @@ it("does not re-render while assistant text streams into the thread", async () =
   expect(renders).toBeGreaterThan(settled);
 });
 
-it("names the wait on a message held for compaction and steers past it and a command", async () => {
-  setup();
-  state.workflow = {
-    activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
-    queuedRuns: [
-      {
-        run: { id: "run:held", userMessageId: "message:held" },
-        text: "Held",
-        attachments: [],
-        awaitsCompaction: true,
-      },
-      // Promoting a command only moves it first, so the key would do nothing on it.
-      {
-        run: { id: "run:command", userMessageId: "message:command" },
-        text: "/context",
-        attachments: [],
-        awaitsCompaction: false,
-      },
-      {
-        run: { id: "run:next", userMessageId: "message:next" },
-        text: "Next",
-        attachments: [],
-        awaitsCompaction: false,
-      },
-    ],
-  };
-  const ref = createRef<QueuedRunsControlHandle>();
-  await using screen = await renderQueue({ ref });
-
-  await expect.element(page.getByText("After compaction", { exact: true })).toBeVisible();
-  expect(page.getByRole("button", { name: "Send now" }).elements()).toHaveLength(2);
-  expect(ref.current?.steerNext(false)).toBe(true);
-  await vi.waitFor(() =>
-    expect(state.sent).toEqual([
-      expect.objectContaining({ input: expect.objectContaining({ queuedRunId: "run:next" }) }),
-    ]),
-  );
-
-  // The key keeps the chord without sending while editing: its saved text is about to change.
-  await screen.rerender(
-    <QueuedRunsControl {...baseProps} ref={ref} editingRunId={RunId.make("run:next")} />,
-  );
-  expect(ref.current?.steerNext(false)).toBe(true);
-  expect(state.sent).toHaveLength(1);
-
-  // Without a goal driver the server treats /goal as a plain command, and with one it may stop
-  // the turn; either way Send now never steers it into the turn.
-  state.workflow = {
-    activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
-    queuedRuns: [
-      {
-        run: { id: "run:goal", userMessageId: "message:goal" },
-        text: "/goal ship it",
-        attachments: [],
-        awaitsCompaction: false,
-      },
-    ],
-  };
-  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} />);
-  await userEvent.hover(page.getByRole("button", { name: "Send now" }));
-  await expect.element(page.getByText("Move this command to the front of the queue")).toBeVisible();
-});
-
 it("keeps the send shortcut without sending while editing the first queued message", async () => {
   setup();
   const firstRunId = RunId.make("run:first");
@@ -257,62 +191,17 @@ it("keeps the send shortcut without sending while editing the first queued messa
 
   await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
   expect(ref.current?.steerNext(false)).toBe(true);
-  expect(state.sent).toHaveLength(0);
+  expect(state.commandCalls).toBe(0);
 
   await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
   await act(async () => {
     expect(ref.current?.steerNext(false)).toBe(true);
   });
-  expect(state.sent).toHaveLength(1);
+  expect(state.commandCalls).toBe(1);
   const moveDown = page.getByRole("button", { name: "Move down" });
   await expect.element(moveDown).toBeEnabled();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
   await expect.element(moveDown).not.toBeInTheDocument();
-});
-
-it("shares the hover tooltip between Remove and Edit and keeps it when Edit is blocked", async () => {
-  setup();
-  const reason = "Answer the question to edit queued messages";
-  state.workflow = {
-    activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
-    queuedRuns: [
-      {
-        run: { id: "run:queued", userMessageId: "message:queued" },
-        text: "Follow up",
-        attachments: [],
-      },
-    ],
-  };
-  await using screen = await renderUi(
-    <SharedTooltipProvider>
-      <QueuedRunsControl {...baseProps} editBlockedReason={reason} />
-    </SharedTooltipProvider>,
-  );
-  using _timers = fakeTimers();
-
-  const editButton = screen.getByRole("button", { name: "Edit queued message", exact: true });
-  const removeButton = screen.getByRole("button", { name: "Remove queued message", exact: true });
-  expect(editButton.element()).toHaveAttribute("aria-disabled", "true");
-
-  await userEvent.hover(editButton);
-  await act(() => vi.advanceTimersByTime(600));
-  expect(page.getByText(reason).element()).toBeVisible();
-
-  await userEvent.hover(removeButton);
-  await act(() => vi.advanceTimersByTime(50));
-  expect(page.getByText("Remove from queue").element()).toBeVisible();
-  expect(page.getByText(reason).query()).toBeNull();
-
-  await screen.rerender(
-    <SharedTooltipProvider>
-      <QueuedRunsControl {...baseProps} />
-    </SharedTooltipProvider>,
-  );
-  await userEvent.hover(editButton);
-  await act(() => vi.advanceTimersByTime(50));
-  expect(page.getByText("Edit in the composer").element()).toBeVisible();
-  expect(page.getByText("Remove from queue").query()).toBeNull();
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {

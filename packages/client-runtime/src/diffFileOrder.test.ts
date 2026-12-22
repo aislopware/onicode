@@ -78,42 +78,56 @@ describe("orderDiffFilesForReview", () => {
     ]);
   });
 
-  it("matches the first-ready-in-path-order rule on generated import graphs", () => {
-    function firstReadyOrder(graph: ReadonlyMap<string, ReadonlyArray<string>>): Array<string> {
-      const remaining = new Set(graph.keys());
-      const sorted = [...graph.keys()].sort((left, right) => left.localeCompare(right));
+  it("matches naive lexicographical topological ordering across random cyclic and acyclic graphs", () => {
+    function naiveOrderByImports(
+      paths: ReadonlyArray<string>,
+      imports: ReadonlyMap<string, ReadonlySet<string>>,
+    ): Array<string> {
+      const remaining = new Set(paths);
       const ordered: Array<string> = [];
+      const sorted = [...paths].sort((left, right) => left.localeCompare(right));
       while (remaining.size > 0) {
         const candidates = sorted.filter((path) => remaining.has(path));
         const next =
           candidates.find((path) =>
-            graph.get(path)!.every((dependency) => !remaining.has(dependency)),
+            [...(imports.get(path) ?? [])].every((dependency) => !remaining.has(dependency)),
           ) ?? candidates[0]!;
         remaining.delete(next);
         ordered.push(next);
       }
       return ordered;
     }
-    let seed = 7;
-    const random = () => {
-      seed = (seed * 48271) % 2147483647;
-      return seed / 2147483647;
+
+    let seed = 0x5eed1234;
+    const nextRand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
     };
-    for (let round = 0; round < 40; round++) {
-      // Mixed case makes localeCompare differ from code-point order.
-      const names = Array.from({ length: 3 + Math.floor(random() * 10) }, (_, index) =>
-        index % 2 === 0 ? `m${index}` : `M${index}`,
-      );
-      const graph = new Map(
-        names.map((name) => [name, names.filter((other) => other !== name && random() < 0.25)]),
-      );
-      const files = [...graph].map(([name, dependencies]) =>
-        file(
-          `${name}.ts`,
-          dependencies.map((dependency) => `import "./${dependency}";`),
-        ),
-      );
-      expect(order(files.toReversed())).toEqual(firstReadyOrder(graph).map((name) => `${name}.ts`));
+
+    for (let trial = 0; trial < 30; trial++) {
+      const count = 4 + (trial % 15);
+      const paths = Array.from({ length: count }, (_, index) => {
+        return `src/f${String(index).padStart(2, "0")}.ts`;
+      });
+      const imports = new Map<string, Set<string>>();
+      const files: Array<TestFile> = [];
+      const edgeProbability = trial % 3 === 0 ? 0.12 : trial % 3 === 1 ? 0.3 : 0.55;
+
+      for (let index = 0; index < count; index++) {
+        const deps = new Set<string>();
+        const lines: Array<string> = [];
+        for (let target = 0; target < count; target++) {
+          if (target === index) continue;
+          if (nextRand() < edgeProbability) {
+            deps.add(paths[target]!);
+            lines.push(`import "./f${String(target).padStart(2, "0")}";`);
+          }
+        }
+        imports.set(paths[index]!, deps);
+        files.push(file(paths[index]!, lines));
+      }
+
+      expect(order(files)).toEqual(naiveOrderByImports(paths, imports));
     }
   });
 
@@ -134,22 +148,6 @@ describe("orderDiffFilesForReview", () => {
       "src/a.test.ts",
       "dist/a.js",
       "pnpm-lock.yaml",
-    ]);
-    // A test follows the first source with its stem, not a later stylesheet beside it.
-    expect(
-      order([
-        file("src/theme.test.ts"),
-        file("src/Button.test.tsx"),
-        file("src/Button.css", ['@import "./theme.css";']),
-        file("src/theme.css"),
-        file("src/Button.tsx"),
-      ]),
-    ).toEqual([
-      "src/Button.tsx",
-      "src/theme.css",
-      "src/Button.css",
-      "src/Button.test.tsx",
-      "src/theme.test.ts",
     ]);
   });
 

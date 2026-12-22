@@ -3,7 +3,7 @@ import { imageMimeType } from "@onicode/shared/image";
 import { videoMimeType } from "@onicode/shared/video";
 import { mSource, msg } from "gt-react-native";
 
-import { type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 import type { CONTEXT_CHIP_ICON_SOURCES } from "./contextChipIcons.generated";
 import { resolveMarkdownFileIcon, type MarkdownFileIcon } from "./markdownLinks";
@@ -109,13 +109,13 @@ export function contextChipLabel(
 }
 
 export function composerChipSizeSuffix(
-  record: { readonly kind?: string; readonly sizeBytes?: number } | undefined,
-  locale: string | undefined,
+  record?: { readonly kind?: string; readonly sizeBytes?: number },
   resolve: MessageResolver = mSource,
+  locale?: string,
 ): string {
   if (record?.kind !== "file" && record?.kind !== "image") return "";
   return typeof record.sizeBytes === "number"
-    ? formatAttachmentSize(record.sizeBytes, locale, resolve)
+    ? formatAttachmentSize(record.sizeBytes, resolve, locale)
     : "";
 }
 

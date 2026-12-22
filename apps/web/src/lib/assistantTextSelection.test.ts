@@ -14,7 +14,6 @@ import {
   type AssistantTextSelector,
   captureAssistantTextSelection,
   createAssistantTextSelector,
-  findAssistantCitationInFolds,
   findAssistantCitationText,
 } from "./assistantTextSelection";
 
@@ -202,11 +201,7 @@ function capture(viewport: SelectionNode, selection: Selection) {
 describe("captureAssistantTextSelection", () => {
   it.each([
     { boundary: "next text", backwards: false },
-    { boundary: "next block", backwards: false },
     { boundary: "parent", backwards: false },
-    { boundary: "next text", backwards: true },
-    { boundary: "next block", backwards: true },
-    { boundary: "parent", backwards: true },
   ])(
     "captures a paragraph ending at $boundary, backwards=$backwards",
     ({ boundary, backwards }) => {
@@ -233,18 +228,15 @@ describe("captureAssistantTextSelection", () => {
     },
   );
 
-  it.each([false, true])(
-    "rejects actual overlap with another response, backwards=%s",
-    (backwards) => {
-      const first = textNode("Repeated quote.");
-      const second = textNode(first.data);
-      const viewport = new SelectionNode("MAIN").append(
-        assistantSource(first),
-        assistantSource(second),
-      );
-      expect(capture(viewport, nativeSelection([first, 0], [second, 1], backwards))).toBeNull();
-    },
-  );
+  it.each([false])("rejects actual overlap with another response, backwards=%s", (backwards) => {
+    const first = textNode("Repeated quote.");
+    const second = textNode(first.data);
+    const viewport = new SelectionNode("MAIN").append(
+      assistantSource(first),
+      assistantSource(second),
+    );
+    expect(capture(viewport, nativeSelection([first, 0], [second, 1], backwards))).toBeNull();
+  });
 
   it("accepts a control endpoint only when none of its text is selected", () => {
     const quote = textNode("A paragraph.");
@@ -338,24 +330,6 @@ describe("findAssistantCitationText", () => {
 
   it("does not guess between quotes without context, even at the saved position", () => {
     expect(findAssistantCitationText("quote / quote", selector("quote"))).toBeNull();
-  });
-
-  it("prefers the closed fold whose copy has the context, else the lone visible copy", () => {
-    const visible = "Intro: the answer.";
-    const folded = "Intro: the answer. Folded: the answer!";
-    const inFold = selector("the answer", { prefix: "Folded: ", suffix: "!" });
-    expect(findAssistantCitationInFolds(visible, () => folded, inFold)).toEqual({
-      folded: true,
-      start: 27,
-      end: 37,
-    });
-    // A fold that was open around the quote has since closed, so its context is gone.
-    const drifted = selector("the answer", { prefix: "Gone: " });
-    expect(findAssistantCitationInFolds(visible, () => folded, drifted)).toEqual({
-      folded: false,
-      start: 7,
-      end: 17,
-    });
   });
 
   it("matches multiline code after indentation, tabs, and line endings change", () => {

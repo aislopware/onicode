@@ -23,23 +23,19 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
       const fileSystem = yield* FileSystem.FileSystem;
-      const validPng = Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-        "base64",
-      );
-      const image = (id: string, name: string, mimeType: string, sizeBytes = 4) =>
+      const image = (id: string, name: string, mimeType: string) =>
         ChatImageAttachment.make({
           type: "image",
           id: ChatAttachmentId.make(id),
           name,
           mimeType,
-          sizeBytes,
+          sizeBytes: 4,
         });
-      const screenshot = image("oc2-title-screenshot", "screen.png", "image/png", validPng.length);
+      const screenshot = image("oc2-title-screenshot", "screen.png", "image/png");
       const missing = image("oc2-title-missing", "missing.png", "image/png");
       const unsupported = image("oc2-title-diagram", "diagram.svg", "image/svg+xml");
       const screenshotPath = host.resolveAttachmentPath(screenshot)!;
-      yield* fileSystem.writeFile(screenshotPath, validPng);
+      yield* fileSystem.writeFileString(screenshotPath, "data");
       yield* fileSystem.writeFileString(host.resolveAttachmentPath(unsupported)!, "<svg/>");
       const prompts: Array<unknown> = [];
       const server = yield* OpenCode2AdapterTestkit.replayServer(

@@ -1,7 +1,7 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRender } from "@base-ui/react/use-render";
 import { useGT } from "gt-react";
-import { XIcon } from "~/icons";
+import { XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type CSSProperties,
@@ -13,7 +13,7 @@ import {
 } from "react";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
-import { Button, type ButtonVariant } from "~/components/ui/button";
+import { Button, type ButtonSize, type ButtonVariant } from "~/components/ui/button";
 import {
   DIALOG_BACKDROP_CLASS,
   DIALOG_MEDIA_BACKDROP_CLASS,
@@ -137,12 +137,14 @@ function DialogPopup({
   className,
   children,
   showCloseButton = true,
+  closeButtonSize = "icon",
   bottomStickOnMobile = true,
   variant = "default",
   mediaControlsPlacement = "outside",
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
+  closeButtonSize?: ButtonSize;
   bottomStickOnMobile?: boolean;
   variant?: "default" | "media";
   mediaControlsPlacement?: "inside" | "outside";
@@ -182,8 +184,8 @@ function DialogPopup({
         {showCloseButton && (
           <DialogPrimitive.Close
             aria-label={gt({ context: "button, closes the dialog" })`Close`}
-            className="absolute end-3 top-3.25"
-            render={<Button size="icon-sm" variant="ghost" />}
+            className="absolute end-2 top-2"
+            render={<Button size={closeButtonSize} variant="ghost" />}
           >
             <XIcon />
           </DialogPrimitive.Close>
@@ -236,7 +238,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "flex flex-col gap-1 px-5 pt-4 pb-4 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-3",
+        "flex flex-col gap-2 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-3 max-sm:pb-4",
         className,
       )}
       data-slot="dialog-header"
@@ -255,8 +257,8 @@ function DialogFooter({
   return (
     <div
       className={cn(
-        "flex flex-col-reverse gap-2 px-5 sm:flex-row sm:flex-wrap sm:justify-end sm:rounded-b-[calc(var(--radius-xl)-1px)]",
-        variant === "default" && "border-t bg-muted py-3",
+        "flex flex-col-reverse gap-2 px-6 sm:flex-row sm:flex-wrap sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
+        variant === "default" && "border-t bg-muted/72 py-4",
         variant === "bare" && "py-4",
         className,
       )}
@@ -269,7 +271,7 @@ function DialogFooter({
 function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
-      className={cn("wrap-anywhere font-medium text-base leading-snug", className)}
+      className={cn("wrap-anywhere font-semibold text-xl leading-snug", className)}
       data-slot="dialog-title"
       {...props}
     />
@@ -279,7 +281,7 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
 function DialogDescription({ className, ...props }: DialogPrimitive.Description.Props) {
   return (
     <DialogPrimitive.Description
-      className={cn("text-pretty text-muted-foreground text-sm sm:text-ui", className)}
+      className={cn("text-muted-foreground text-sm", className)}
       data-slot="dialog-description"
       {...props}
     />
@@ -295,7 +297,7 @@ function DialogPanel({
     <ScrollArea scrollFade={scrollFade}>
       <div
         className={cn(
-          "space-y-4 px-5 py-4 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
+          "space-y-4 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
           className,
         )}
         data-slot="dialog-panel"

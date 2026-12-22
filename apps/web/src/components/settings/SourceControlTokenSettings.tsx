@@ -1,6 +1,11 @@
-import type { EnvironmentId, SettingsSecretValue } from "@onicode/contracts";
+import {
+  isSecretReference,
+  type EnvironmentId,
+  type SecretReference,
+  type SettingsSecretValue,
+} from "@onicode/contracts";
 import { T, useGT, Var } from "gt-react";
-import { ExternalLinkIcon } from "~/icons";
+import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -14,10 +19,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { SecretInput } from "./SecretInput";
+import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 
 const hasToken = (token: SettingsSecretValue | undefined) =>
-  typeof token === "string" && token.length > 0;
+  typeof token === "string" ? token.length > 0 : token !== undefined;
 
 export function SourceControlTokenSettings({
   environmentId,
@@ -44,9 +49,10 @@ export function SourceControlTokenSettings({
   });
   const defaultHost = definition.publicHost ?? "";
   const [host, setHost] = useState(defaultHost);
+  const secretSources = useSecretSources(environmentId);
   const [pending, setPending] = useState<{
     readonly key: string;
-    readonly draft: string;
+    readonly draft: string | SecretReference;
   } | null>(null);
   const [saving, setSaving] = useState(false);
   const normalizedHost = host.trim().toLowerCase();
@@ -56,8 +62,9 @@ export function SourceControlTokenSettings({
     .filter(([, value]) => hasToken(value))
     .map(([saved]) => saved);
   const sourceKey = JSON.stringify([normalizedHost, savedToken ?? ""]);
-  const draft = pending?.key === sourceKey ? pending.draft : "";
-  const submission = draft.trim();
+  const draft =
+    pending?.key === sourceKey ? pending.draft : isSecretReference(savedToken) ? savedToken : "";
+  const submission = typeof draft === "string" ? draft.trim() : draft;
 
   const save = async (target: string, token: SettingsSecretValue) => {
     setSaving(true);
@@ -90,11 +97,11 @@ export function SourceControlTokenSettings({
         <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
           <T>
             A token saved here is used before{" "}
-            <code className="rounded-sm bg-muted px-1 py-px text-2xs">
+            <code className="rounded bg-muted px-1 py-px text-2xs">
               <Var>{credentials.tokenEnvVar}</Var>
             </code>{" "}
             and the{" "}
-            <code className="rounded-sm bg-muted px-1 py-px text-2xs">
+            <code className="rounded bg-muted px-1 py-px text-2xs">
               <Var>{credentials.cliName}</Var>
             </code>{" "}
             login, so <Var>{definition.label}</Var> works without the{" "}
@@ -133,13 +140,16 @@ export function SourceControlTokenSettings({
             <Label htmlFor={`${definition.kind}-token-${environmentId}`}>
               <T>Token</T>
             </Label>
-            <SecretInput
+            <SecretSourceInput
               id={`${definition.kind}-token-${environmentId}`}
               size="sm"
               aria-label={gt`${{ host: definition.label }} token`}
-              configured={isSaved}
+              environmentId={environmentId}
+              configured={isSaved && !isSecretReference(savedToken)}
               value={draft}
+              sources={secretSources}
               onChange={(event) => setPending({ key: sourceKey, draft: event.target.value })}
+              onSecretChange={(secret) => setPending({ key: sourceKey, draft: secret ?? "" })}
             />
           </div>
         </div>

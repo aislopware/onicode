@@ -20,7 +20,7 @@ import {
 import { threadContextRecord } from "@onicode/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@onicode/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "~/icons";
+import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
@@ -76,7 +76,7 @@ export function SubagentPaneHeader(props: {
 }) {
   const gt = useGT();
   return (
-    <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-2">
+    <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 pr-1.5 pl-2">
       {props.onBackToSubagents ? (
         <SharedTooltipTrigger
           render={
@@ -327,10 +327,6 @@ export default function SideThreadPane(props: {
             : reconciledSubagent !== null
               ? reconciledSubagent.completedAt
               : (timingSource?.latestRunCompletedAt ?? null),
-          updatedAt:
-            reconciledSubagent !== null
-              ? reconciledSubagent.updatedAt
-              : (timingSource?.updatedAt ?? null),
         });
   const showSubagentElapsed =
     subagentTiming !== null && deriveSubagentElapsedMs(subagentTiming, 0) !== null;
@@ -422,11 +418,7 @@ export default function SideThreadPane(props: {
                   {showSubagentElapsed && subagentTiming !== null ? (
                     <>
                       <span aria-hidden>·</span>
-                      <AgentElapsed
-                        environmentId={parentRef.environmentId}
-                        agent={subagentTiming}
-                        compact
-                      />
+                      <AgentElapsed agent={subagentTiming} compact />
                     </>
                   ) : null}
                 </span>

@@ -457,7 +457,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(readText).not.toHaveBeenCalled();
   });
 
-  it.each(["V keyup", "blur", "Meta keyup without V keyup"])(
+  it.each(["V keyup", "Meta keyup without V keyup"])(
     "accepts a later identical menu paste after %s",
     async (end) => {
       const harness = createHarness();
@@ -607,43 +607,10 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
   });
 
-  it("reports mouse wheel over the scrollbar when mouse tracking is active on a non-multiple width", async () => {
-    const harness = createHarness();
-    const surface = await harness.create();
-    vi.spyOn(surface.canvas, "getBoundingClientRect").mockReturnValue({
-      left: 0,
-      top: 0,
-      right: 173,
-      bottom: 120,
-      width: 173,
-      height: 120,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-    surface.write("\x1b[?1000h\x1b[?1006h");
-    const wheel = Object.assign(new Event("wheel", { cancelable: true }), {
-      deltaY: 100,
-      deltaMode: 0,
-      clientX: 171,
-      clientY: 50,
-      buttons: 0,
-    });
-    surface.scrollbar.dispatchEvent(wheel);
-    expect(wheel.defaultPrevented).toBe(true);
-    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<65;"));
-  });
-
   it.each([
     { scenario: "missing", exists: false },
     { scenario: "file", exists: true },
-    { scenario: "replaced", exists: true },
-    { scenario: "superseded", exists: false },
-    { scenario: "hidden", exists: false },
     { scenario: "dragged", exists: true },
-    { scenario: "keyboard-selected", exists: false },
-    { scenario: "selection-cleared", exists: true },
-    { scenario: "output-cleaned", exists: true },
   ])(
     "validates a quick click without waiting for hover: $scenario",
     async ({ scenario, exists }) => {
@@ -839,8 +806,6 @@ describe("terminalWheelDeltaRows", () => {
     expect(remainder).toBeCloseTo(4 / 16);
   });
 });
-
-// regression: #19492 drag selection scrolled one row per tick however far past the edge
 
 describe("advanceTerminalSelectionClickSequence", () => {
   it("recognizes stationary double and triple pointer presses without PointerEvent.detail", () => {

@@ -70,8 +70,6 @@ export interface ThreadTitleGenerationInput {
   message: string;
   projectTitle?: string | undefined;
   previousTitle?: string | undefined;
-  /** A refresh the server started on its own, which keeps a title that already names the subject. */
-  automatic?: boolean | undefined;
   forkSource?: ThreadTitleForkSource | undefined;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   instructions?: string | undefined;
@@ -111,10 +109,7 @@ export interface ReviewGuideGenerationInput {
 export type ReviewGuideGenerationResult = Omit<
   PullRequestReviewGuide,
   "headSha" | "generatedAt" | "modelSelection"
-> & {
-  /** The selection that wrote the guide; a fallback can replace the requested one. */
-  readonly modelSelection?: ModelSelection;
-};
+>;
 
 export interface TranscriptionPostProcessingInput {
   cwd: string;

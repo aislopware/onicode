@@ -3,11 +3,14 @@ import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { CheckIcon, ChevronDownIcon } from "~/icons";
+import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
-import { deriveAvailableInstanceId } from "@onicode/client-runtime/provider-instance-ids";
+import {
+  deriveAvailableInstanceId,
+  deriveInstanceId,
+} from "@onicode/client-runtime/provider-instance-ids";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { ProviderClientDefinition } from "@onicode/provider-core/client";
 import {
@@ -47,7 +50,6 @@ import {
   ADD_PROVIDER_WIZARD_STEPS,
   ACP_REGISTRY_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
-  deriveDraftInstanceId,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
   updateProviderIdentityDraft,
@@ -61,6 +63,7 @@ import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
+import { useSecretSources } from "./SecretSourceInput";
 
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -114,7 +117,7 @@ function ProviderOptionGrid({
         <RadioPrimitive.Root
           key={option.driverKind}
           value={option.driverKind}
-          className="relative flex cursor-pointer items-center gap-3 rounded-lg border border-border px-3 py-3 text-left text-muted-foreground outline-none hover:bg-accent/60 focus-visible:outline-ring-inset data-checked:border-primary data-checked:bg-accent data-checked:text-foreground"
+          className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
         >
           <ProviderInstanceIcon
             driverKind={option.driverKind}
@@ -165,6 +168,7 @@ export function AddProviderInstanceDialog({
   const gt = useGT();
   const m = useMessages();
   const settings = useEnvironmentSettings(environmentId);
+  const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
 
@@ -225,10 +229,11 @@ export function AddProviderInstanceDialog({
   const instanceId =
     instanceIdOverride ??
     deriveAvailableInstanceId(
-      (candidateLabel) =>
-        candidateLabel === driverOption.label
-          ? deriveDraftInstanceId(driver)
-          : deriveDraftInstanceId(driver, candidateLabel),
+      (candidateLabel) => {
+        const fallback = isAcpRegistry ? `${driver}_custom` : driver;
+        if (candidateLabel === driverOption.label) return fallback;
+        return deriveInstanceId(driver, candidateLabel) || fallback;
+      },
       label,
       existingIds,
     );
@@ -315,7 +320,7 @@ export function AddProviderInstanceDialog({
     const nextLabel = agent.name;
     const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
     const nextInstanceId = deriveAvailableInstanceId(
-      (candidateLabel) => deriveDraftInstanceId(ACP_REGISTRY_DRIVER_KIND, candidateLabel, agent.id),
+      (candidateLabel) => deriveInstanceId(ACP_REGISTRY_DRIVER_KIND, candidateLabel),
       nextLabel,
       existingIds,
     );
@@ -544,11 +549,11 @@ export function AddProviderInstanceDialog({
                       />
                       {!acpRegistryAllowed ? null : (
                         <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                          <div aria-hidden className="flex-1 border-t border-border" />
+                          <div aria-hidden className="flex-1 border-t border-border/70" />
                           <span>
                             <T>Or choose from ACP Registry</T>
                           </span>
-                          <div aria-hidden className="flex-1 border-t border-border" />
+                          <div aria-hidden className="flex-1 border-t border-border/70" />
                         </div>
                       )}
                       {!acpRegistryAllowed ? null : isAcpRegistry && isManualAcpConfiguration ? (
@@ -582,11 +587,14 @@ export function AddProviderInstanceDialog({
                               idPrefix="add-provider-acpRegistry-manual"
                               variant="settings"
                               onChange={setConfigDraft}
+                              environmentId={environmentId}
                             />
                             {isLocalAcp ? (
                               <ProviderEnvironmentSection
                                 environment={localEnvironment}
                                 onChange={setLocalEnvironment}
+                                secretSources={secretSources}
+                                environmentId={environmentId}
                               />
                             ) : null}
                           </SettingsGroup>
@@ -619,7 +627,7 @@ export function AddProviderInstanceDialog({
               ) : null}
 
               {isAcpRegistry && wizardStep === 1 && selectedAcp ? (
-                <div className="mb-4 flex items-start justify-between gap-3 border-b border-border pb-3">
+                <div className="mb-4 flex items-start justify-between gap-3 border-b border-border/70 pb-3">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-foreground">
                       {selectedAcp.name}
@@ -751,6 +759,7 @@ export function AddProviderInstanceDialog({
                     managed={
                       driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }
                     }
+                    environmentId={environmentId}
                   />
                 </SettingsGroup>
               ) : !isAcpRegistry && wizardStep === 2 ? (
@@ -805,7 +814,7 @@ export function AddProviderInstanceDialog({
                   onClick={() => void handleSave()}
                 >
                   {isSaving
-                    ? gt`Adding…`
+                    ? gt`Adding...`
                     : isAcpRegistry && !isLocalAcp
                       ? gt`Continue to sign-in`
                       : gt`Add instance`}

@@ -1,10 +1,7 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import {
-  resolveOniMcpToolDefinition,
-  type OniMcpToolPresentation,
-} from "./oniMcpToolPresentation.ts";
+import { resolveOniMcpToolDefinition, type OniMcpToolPresentation } from "./oniMcpToolPresentation.ts";
 
 // Same English as each tool's displayName; a name missing here shows as authored.
 const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
@@ -45,14 +42,14 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Delete a scheduled task", msg("Delete a scheduled task")],
   ["Ask for a secret", msg("Ask for a secret")],
   ["Create Onicode threads", msg("Create Onicode threads")],
-  ["Start an Onicode thread", msg("Start an Onicode thread")],
+  ["Start a Onicode thread", msg("Start a Onicode thread")],
   ["List Onicode threads", msg("List Onicode threads")],
-  ["Read an Onicode thread", msg("Read an Onicode thread")],
-  ["Send to an Onicode thread", msg("Send to an Onicode thread")],
-  ["Wait for an Onicode thread", msg("Wait for an Onicode thread")],
+  ["Read a Onicode thread", msg("Read a Onicode thread")],
+  ["Send to a Onicode thread", msg("Send to a Onicode thread")],
+  ["Wait for a Onicode thread", msg("Wait for a Onicode thread")],
   ["Stop a workflow", msg("Stop a workflow")],
   ["Update background waits", msg("Update background waits")],
-  ["Interrupt an Onicode thread", msg("Interrupt an Onicode thread")],
+  ["Interrupt a Onicode thread", msg("Interrupt a Onicode thread")],
   ["Hand off thread to a git worktree", msg("Hand off thread to a git worktree")],
   ["Get thread worktree status", msg("Get thread worktree status")],
   ["Get preview browser status", msg("Get preview browser status")],
@@ -97,11 +94,6 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Fork this thread", msg("Fork this thread")],
   ["Merge thread context", msg("Merge thread context")],
   ["Search thread content", msg("Search thread content")],
-  ["Save a memory note", msg("Save a memory note")],
-  ["Update a memory note", msg("Update a memory note")],
-  ["Delete a memory note", msg("Delete a memory note")],
-  ["Read memory notes", msg("Read memory notes")],
-  ["Search memory", msg("Search memory")],
   ["Read thread transfers", msg("Read thread transfers")],
   ["Organize a thread", msg("Organize a thread")],
   ["Update Onicode thread metadata", msg("Update Onicode thread metadata")],
@@ -131,35 +123,6 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Preview an HTML page", msg("Preview an HTML page")],
   ["Render an HTML page", msg("Render an HTML page")],
   ["Send a message", msg("Send a message")],
-  ["Use workflow runs", msg("Use workflow runs")],
-  ["Submit the result", msg("Submit the result")],
-  [
-    "Ask to move this thread to another environment",
-    msg("Ask to move this thread to another environment"),
-  ],
-  ["Read your instructions", msg("Read your instructions")],
-  ["Propose an instructions change", msg("Propose an instructions change")],
-  [
-    "Update instructions from another environment",
-    msg("Update instructions from another environment"),
-  ],
-  ["List plugins", msg("List plugins")],
-  ["Install a plugin", msg("Install a plugin")],
-  ["Update a plugin", msg("Update a plugin")],
-  ["Uninstall a plugin", msg("Uninstall a plugin")],
-  ["Manage a plugin from another environment", msg("Manage a plugin from another environment")],
-  ["Import a thread from another environment", msg("Import a thread from another environment")],
-  ["Run a script", msg("Run a script")],
-  ["Trust a project MCP server", msg("Trust a project MCP server")],
-  ["Remove a trusted project MCP server", msg("Remove a trusted project MCP server")],
-  ["List skills", msg("List skills")],
-  ["Read a skill", msg("Read a skill")],
-  ["Search skills", msg("Search skills")],
-  ["Install skills", msg("Install skills")],
-  ["Update a skill", msg("Update a skill")],
-  ["Delete a skill", msg("Delete a skill")],
-  ["Import a skill", msg("Import a skill")],
-  ["Switch a skill", msg("Switch a skill")],
 ]);
 
 /** @public */

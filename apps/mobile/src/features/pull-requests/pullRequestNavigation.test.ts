@@ -1,9 +1,6 @@
 import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  nativePullRequestDestination as destination,
-  pullRequestFileLinkRoute,
-} from "../../lib/pullRequestNavigation";
+import { nativePullRequestDestination as destination } from "../../lib/pullRequestNavigation";
 
 const context = { environmentId: "remote", projectId: "project" };
 const project = (id: string, canonicalKey: string, provider: string, remoteUrl: string) => ({
@@ -57,28 +54,6 @@ describe("native PR entry points", () => {
     ).toBe("forgejo.test:3000");
   });
 
-  it("uses the thread's remote-less project only when it tracks folders", () => {
-    const url = "https://github.com/org/repo/pull/12";
-    const trackedFolderProject = {
-      id: ProjectId.make("project"),
-      environmentId: EnvironmentId.make("remote"),
-      repositoryIdentity: null,
-      trackedFolders: [{ path: "/workspace/repo", name: "repo" }],
-    };
-    const plainFolderProject = {
-      id: ProjectId.make("project"),
-      environmentId: EnvironmentId.make("remote"),
-      repositoryIdentity: null,
-    };
-    expect(destination(url, context, [trackedFolderProject], () => true)).toEqual({
-      ...context,
-      host: "github.com",
-      repository: "org/repo",
-      number: 12,
-    });
-    expect(destination(url, context, [plainFolderProject], () => true)).toBeNull();
-  });
-
   it("leaves issues, unknown sites, and unscoped links to the external opener", () => {
     expect(
       nativePullRequestDestination("https://github.com/org/repo/issues/12", context, projects),
@@ -89,26 +64,5 @@ describe("native PR entry points", () => {
     expect(
       nativePullRequestDestination("https://github.com/org/repo/pull/12", null, projects),
     ).toBeNull();
-  });
-});
-
-describe("pullRequestFileLinkRoute", () => {
-  const checkout = { environmentId: "remote", workspaceRoot: "/work/api" };
-
-  it("opens a path the description links in the change request's checkout", () => {
-    expect(pullRequestFileLinkRoute("src/index.ts:12", checkout)).toEqual({
-      environmentId: "remote",
-      path: ["", "work", "api", "src", "index.ts"],
-      cwd: "/work/api",
-      line: "12",
-    });
-    expect(pullRequestFileLinkRoute("https://github.com/org/repo/pull/12", checkout)).toBeNull();
-  });
-
-  it("leaves a path alone when the checkout is another repository's", () => {
-    expect(
-      pullRequestFileLinkRoute("src/index.ts", { ...checkout, borrowedCheckout: true }),
-    ).toBeNull();
-    expect(pullRequestFileLinkRoute("src/index.ts", null)).toBeNull();
   });
 });

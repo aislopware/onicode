@@ -3,11 +3,9 @@ import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import {
   WORKTREE_SETUP_STAGE_ORDER,
-  type EnvironmentId,
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
 } from "@onicode/contracts";
-import { toServerClock } from "@onicode/client-runtime/clock";
 import { worktreeSetupAgentStarted } from "@onicode/client-runtime/worktree-setup";
 import { formatDuration, formatLiveDuration } from "@onicode/shared/orchestrationTimingCopy";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -28,12 +26,10 @@ export interface WorktreeSetupCardProps {
 }
 
 function Elapsed({
-  environmentId,
   startedAt,
   endedAt,
   live,
 }: {
-  environmentId?: EnvironmentId;
   startedAt: string | null;
   endedAt: string | null;
   live: boolean;
@@ -41,12 +37,8 @@ function Elapsed({
   const m = useMessages();
   const start = Date.parse(startedAt ?? "");
   const running = live && !endedAt;
-  const now = useVisibleElapsedClock(
-    running && Number.isFinite(start) ? start : null,
-    environmentId,
-  );
-  const effectiveNow = environmentId === undefined ? now : toServerClock(environmentId, now);
-  const duration = (running ? effectiveNow : Date.parse(endedAt ?? "")) - start;
+  const now = useVisibleElapsedClock(running && Number.isFinite(start) ? start : null);
+  const duration = (running ? now : Date.parse(endedAt ?? "")) - start;
   if (!Number.isFinite(duration)) return null;
   return (
     <Text className="text-2xs text-foreground-secondary" style={{ fontVariant: ["tabular-nums"] }}>
@@ -84,7 +76,6 @@ const icons: Record<WorktreeSetupStage["status"], AppSymbolName> = {
 
 /** The feed owns whether the details sheet is open, so it survives the card turning into a chip or summary. */
 interface SetupDetailsControl {
-  readonly environmentId: EnvironmentId;
   readonly detailsOpen: boolean;
   readonly onOpenDetails: () => void;
 }
@@ -121,12 +112,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
     <View accessibilityLabel={gt`Worktree setup`} className="py-1">
       <View className="min-h-11 flex-row items-center gap-2 border-b border-border px-1">
         <HeaderLabel label={label} active={running && !detailsOpen} failed={failed} />
-        <Elapsed
-          environmentId={props.environmentId}
-          startedAt={snapshot.startedAt}
-          endedAt={snapshot.endedAt}
-          live={running}
-        />
+        <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={running} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Worktree setup details`}
@@ -155,7 +141,6 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
           .map((stage) => (
             <StageRow
               key={stage.id}
-              environmentId={props.environmentId}
               stage={stage}
               scriptName={snapshot.setupScript?.name ?? null}
               setupEndedAt={snapshot.endedAt}
@@ -228,12 +213,7 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps & SetupDetailsCon
       <Text numberOfLines={1} className="flex-1 text-sm text-danger-foreground">
         {label}
       </Text>
-      <Elapsed
-        environmentId={props.environmentId}
-        startedAt={snapshot.startedAt}
-        endedAt={snapshot.endedAt}
-        live={false}
-      />
+      <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={false} />
       <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted" />
     </Pressable>
   );
@@ -253,7 +233,6 @@ const PREPARING_STAGES: ReadonlyArray<WorktreeSetupStage> = WORKTREE_SETUP_STAGE
   tail: [],
 }));
 
-/** Holds the card's place until the server publishes the first setup snapshot. */
 export function WorktreePreparingHeader() {
   const gt = useGT();
   return (
@@ -302,16 +281,12 @@ function HeaderLabel({
 }
 
 export function WorktreeSetupDetails({
-  environmentId,
   snapshot,
   turnStarted,
   onCancel,
   onWorkLocally,
   onClose,
-}: WorktreeSetupCardProps & {
-  readonly environmentId: EnvironmentId;
-  readonly onClose: () => void;
-}) {
+}: WorktreeSetupCardProps & { readonly onClose: () => void }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const canCancel = snapshot.phase === "running" && !turnStarted;
@@ -331,7 +306,6 @@ export function WorktreeSetupDetails({
           .map((stage) => (
             <View key={stage.id}>
               <StageRow
-                environmentId={environmentId}
                 stage={stage}
                 scriptName={snapshot.setupScript?.name ?? null}
                 setupEndedAt={snapshot.endedAt}
@@ -376,14 +350,12 @@ export function WorktreeSetupDetails({
 }
 
 function StageRow({
-  environmentId,
   stage,
   scriptName,
   setupEndedAt,
   compact = false,
   animate = true,
 }: {
-  environmentId?: EnvironmentId;
   stage: WorktreeSetupStage;
   scriptName: string | null;
   setupEndedAt: string | null;
@@ -457,7 +429,6 @@ function StageRow({
       ) : null}
       {stage.status !== "pending" && stage.status !== "skipped" ? (
         <Elapsed
-          environmentId={environmentId}
           startedAt={stage.startedAt}
           endedAt={stage.endedAt ?? setupEndedAt}
           live={stage.status === "running"}

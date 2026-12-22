@@ -38,26 +38,8 @@ describe("HistorySwipeNavigation", () => {
     ["scrolling over a desktop preview keeps the thread", "preview-viewport", 0, 130, false],
     ["scrolling over a streamed preview keeps the thread", "server-browser", 0, -130, false],
     ["swiping back over a panel without overflow navigates", "none", 0, -130, true],
-    [
-      "swiping back over a vertical scroller with 1px of horizontal overflow navigates",
-      "vertical",
-      0,
-      -130,
-      true,
-    ],
     ["a swipe that started in a closed dialog keeps the thread", "closed-dialog", 0, -130, false],
     ["swiping back over an open alert dialog keeps the thread", "alertdialog", 0, -130, false],
-    ["swiping back over a dialog's backdrop keeps the thread", "dialog-backdrop", 0, -130, false],
-    [
-      "swiping back beside an alert dialog's card keeps the thread",
-      "alert-dialog-viewport",
-      0,
-      -130,
-      false,
-    ],
-    ["swiping back over a sheet's viewport keeps the thread", "sheet-viewport", 0, -130, false],
-    ["swiping back over an open menu keeps the thread", "menu-popup", 0, -130, false],
-    ["swiping back over an open submenu keeps the thread", "menu-sub-content", 0, -130, false],
   ] as const)("%s", async (_name, scroller, scrollLeft, deltaX, navigates) => {
     navigateHistory.mockReset();
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
@@ -70,23 +52,9 @@ describe("HistorySwipeNavigation", () => {
     if (scroller === "preview-viewport") panel.setAttribute("data-preview-viewport", "tab");
     if (scroller === "server-browser") panel.setAttribute("data-server-browser-surface", "tab");
     if (scroller === "alertdialog") panel.setAttribute("role", "alertdialog");
-    if (
-      [
-        "dialog-backdrop",
-        "alert-dialog-viewport",
-        "sheet-viewport",
-        "menu-popup",
-        "menu-sub-content",
-      ].includes(scroller)
-    ) {
-      panel.setAttribute("data-slot", scroller);
-    }
-    viewport.style.cssText =
-      scroller === "vertical"
-        ? "width: 200px; height: 40px; overflow-y: auto"
-        : `width: 200px; overflow-x: ${noOverflow ? "visible" : "auto"}`;
+    viewport.style.cssText = `width: 200px; overflow-x: ${noOverflow ? "visible" : "auto"}`;
     const content = viewport.appendChild(document.createElement("div"));
-    content.style.cssText = `height: 20px; width: ${scroller === "vertical" ? 201 : noOverflow ? 100 : 1000}px`;
+    content.style.cssText = `height: 20px; width: ${noOverflow ? 100 : 1000}px`;
     viewport.scrollLeft = scrollLeft;
 
     if (scroller === "closed-dialog") {

@@ -19,8 +19,6 @@ export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
   readonly ordinal: number;
-  readonly hiddenCount?: number;
-  readonly inCurrentTurn?: boolean;
   /** Both ends lie in this run, so its collapsed fold stands for the gap. */
   readonly runId?: string;
 };
@@ -137,7 +135,7 @@ function interleavePage(
   return merged;
 }
 
-function deferredWorkRequiresDeferredTurnPage(
+export function deferredWorkRequiresDeferredTurnPage(
   deferred: NonNullable<OrchestrationV2TurnItem["deferredWork"]>,
 ): boolean {
   if (deferred.deferredTurn === true) return true;
@@ -669,8 +667,6 @@ export function applyHistoryRangeMeta(
   ];
   for (const stretch of stretches) {
     const { top, cursor, seamItemId, ordinal, afterOrdinal } = stretch;
-    const hiddenCount = "hiddenCount" in stretch ? stretch.hiddenCount : undefined;
-    const inCurrentTurn = "inCurrentTurn" in stretch ? stretch.inCurrentTurn : undefined;
     // Any part of a gap inside one run stays inside it.
     const sameRun =
       "runId" in stretch && stretch.runId !== undefined ? { runId: stretch.runId } : {};
@@ -678,17 +674,9 @@ export function applyHistoryRangeMeta(
       row.item.ordinal > afterOrdinal && row.item.ordinal < ordinal;
     const firstCovered = range.find(inside);
     const lastCovered = range.findLast(inside);
-    const loadedInside =
-      firstCovered === undefined
-        ? 0
-        : range.reduce((count, row) => count + (inside(row) ? 1 : 0), 0);
     const requested = cursor === requestCursor && page.detached !== true;
     const coversStart = reachesStart || range.some((row) => row.item.ordinal <= afterOrdinal);
     const coversEnd = requested || range.some((row) => row.item.ordinal >= ordinal);
-    const remainingHiddenCount =
-      hiddenCount !== undefined && hiddenCount > loadedInside
-        ? hiddenCount - loadedInside
-        : undefined;
 
     if (top) {
       if (reachesStart || requested || firstCovered !== undefined) {
@@ -706,10 +694,6 @@ export function applyHistoryRangeMeta(
           seamItemId: firstCovered.sourceItemId,
           ordinal: firstCovered.item.ordinal,
           afterOrdinal,
-          ...(coversEnd && remainingHiddenCount !== undefined
-            ? { hiddenCount: remainingHiddenCount }
-            : {}),
-          ...(inCurrentTurn === undefined ? {} : { inCurrentTurn }),
           ...sameRun,
         });
       }
@@ -720,8 +704,6 @@ export function applyHistoryRangeMeta(
         seamItemId,
         ordinal,
         afterOrdinal,
-        ...(hiddenCount === undefined ? {} : { hiddenCount }),
-        ...(inCurrentTurn === undefined ? {} : { inCurrentTurn }),
         ...sameRun,
       });
     }
@@ -731,7 +713,6 @@ export function applyHistoryRangeMeta(
         seamItemId,
         ordinal,
         afterOrdinal: lastCovered.item.ordinal,
-        ...(inCurrentTurn === undefined ? {} : { inCurrentTurn }),
         ...sameRun,
       });
     }

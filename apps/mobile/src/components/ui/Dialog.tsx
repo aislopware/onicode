@@ -3,11 +3,7 @@ import { Alert, type AlertButton } from "react-native";
 
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
-export type {
-  ConfirmDialogRequest,
-  SignInDialogProps,
-  TextInputDialogRequest,
-} from "./Dialog.types";
+export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
 export function alert(...args: Parameters<typeof Alert.alert>): void {
   Alert.alert(...args);

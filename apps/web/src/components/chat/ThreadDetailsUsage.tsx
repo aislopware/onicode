@@ -1,12 +1,9 @@
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
-  type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
-  type ServerSettings,
-  type ThreadAccountRouting,
   type UsageLimitSourceSnapshots,
 } from "@onicode/contracts";
 import {
@@ -23,15 +20,15 @@ import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { ChevronDownIcon, TrendingUpIcon } from "~/icons";
-import { type KeyboardEvent, type ReactNode, type RefObject, useRef, useState } from "react";
+import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@onicode/client-runtime/state/context-window";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -43,12 +40,6 @@ import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
-import {
-  ContextUsageDetails,
-  contextUsedParts,
-  type SessionTarget,
-  useContextUsageBreakdown,
-} from "./ProviderSessionDialogs";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
@@ -79,11 +70,6 @@ export interface ThreadDetailsUsageInput {
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
-  readonly accountRouting?: ThreadAccountRouting | null | undefined;
-  readonly settings?:
-    | Pick<ServerSettings, "providerPools" | "projectSettingsOverrides">
-    | undefined;
-  readonly projectId?: ProjectId | null | undefined;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -104,9 +90,6 @@ export function ThreadDetailsUsage({
   model,
   providers,
   sources,
-  accountRouting,
-  settings,
-  projectId,
 }: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
@@ -114,11 +97,7 @@ export function ThreadDetailsUsage({
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
-  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now, {
-    accountRouting,
-    settings,
-    projectId,
-  });
+  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
@@ -358,15 +337,7 @@ function UsageAccessRow({
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({
-  usage,
-  breakdown,
-}: {
-  readonly usage: ContextWindowSnapshot;
-  /** The live session whose `/context` breakdown the row expands into, when the provider has one. */
-  readonly breakdown?: SessionTarget | undefined;
-}) {
-  const [expanded, setExpanded] = useState(false);
+export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -382,9 +353,6 @@ export function ThreadDetailsContext({
   const m = useMessages();
   const locale = useFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
-  const target = breakdown && expanded ? breakdown : null;
-  const query = useContextUsageBreakdown(target, usage.updatedAt);
-  const details = target !== null ? query.data : null;
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -399,22 +367,12 @@ export function ThreadDetailsContext({
           tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
           tick={tick}
           muted
-          segments={
-            details
-              ? contextUsedParts(details).map(({ category, color }) => ({
-                  key: category.id ?? category.name,
-                  color,
-                  tokens: category.tokens,
-                }))
-              : null
-          }
           value={
             maxTokens !== null
               ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
               : usedTokens
           }
           ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
-          {...(breakdown ? { onClick: () => setExpanded(!expanded), expanded } : {})}
           tooltip={
             <>
               <span className="text-foreground">
@@ -444,31 +402,10 @@ export function ThreadDetailsContext({
                   {formatContextWindowCompactionMessage(threshold, m, locale)}
                 </span>
               ) : null}
-              {breakdown ? (
-                <span className="text-muted-foreground">
-                  {expanded ? "Click to hide what fills it" : "Click to show what fills it"}
-                </span>
-              ) : null}
             </>
           }
         />
       </div>
-      {target !== null ? (
-        <div className="pt-0.5" data-thread-details-context-breakdown>
-          {details ? (
-            <ContextUsageDetails usage={details} target={target} />
-          ) : (
-            <p
-              className={cn(
-                "px-2.5 py-1 text-xs",
-                query.error !== null ? "text-destructive-foreground" : "text-muted-foreground",
-              )}
-            >
-              {query.error ?? "Reading the session…"}
-            </p>
-          )}
-        </div>
-      ) : null}
     </ThreadDetailsSection>
   );
 }
@@ -648,14 +585,11 @@ export function UsageRow({
   fill,
   tone,
   tick = null,
-  segments = null,
   value,
   ariaValue = value,
   description = [],
   tooltip,
   muted = false,
-  onClick,
-  expanded,
   opensUsage = false,
 }: {
   readonly label: string;
@@ -664,20 +598,12 @@ export function UsageRow({
   readonly tone: UsageTone;
   /** A marker on the bar, from 0 to 100. */
   readonly tick?: number | null;
-  /** Splits the fill into colored parts, sized by their tokens. */
-  readonly segments?: ReadonlyArray<{
-    readonly key: string;
-    readonly color: string;
-    readonly tokens: number;
-  }> | null;
   readonly value: string;
   readonly ariaValue?: string;
   /** Tooltip details a screen reader reads after the value, as part of the row's name. */
   readonly description?: readonly string[];
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
-  readonly onClick?: (() => void) | undefined;
-  readonly expanded?: boolean;
   readonly opensUsage?: boolean;
 }) {
   const gt = useGT();
@@ -685,7 +611,7 @@ export function UsageRow({
   const rowProps = {
     "aria-label": [gt`${{ label }}: ${{ value: ariaValue }}`, ...description].join(". "),
     className: cn(
-      "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-row-highlight focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-row-highlight",
+      "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
       opensUsage
         ? "group cursor-pointer active:bg-black/[0.06] dark:active:bg-white/[0.12]"
         : "cursor-default",
@@ -698,22 +624,7 @@ export function UsageRow({
           opensUsage ? (
             <Link to="/usage" onClick={openUsageLimits} {...rowProps} />
           ) : (
-            <div
-              tabIndex={0}
-              {...rowProps}
-              {...(onClick
-                ? {
-                    role: "button",
-                    "aria-expanded": expanded,
-                    onClick,
-                    onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
-                      if (event.key !== "Enter" && event.key !== " ") return;
-                      event.preventDefault();
-                      onClick();
-                    },
-                  }
-                : {})}
-            />
+            <div tabIndex={0} {...rowProps} />
           )
         }
       >
@@ -722,20 +633,7 @@ export function UsageRow({
         </span>
         {fill !== null ? (
           <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20 forced-colors:outline">
-            {fill > 0 && segments !== null && segments.length > 0 ? (
-              <span
-                className="absolute inset-y-0 left-0 flex overflow-hidden rounded-full forced-colors:bg-[Highlight]"
-                style={{ width: `max(${fill}%, 6px)` }}
-              >
-                {segments.map((segment) => (
-                  <span
-                    key={segment.key}
-                    className="forced-colors:bg-[Highlight]!"
-                    style={{ flexGrow: segment.tokens, backgroundColor: segment.color }}
-                  />
-                ))}
-              </span>
-            ) : fill > 0 ? (
+            {fill > 0 ? (
               <span
                 className={cn(
                   "absolute inset-y-0 left-0 rounded-full",

@@ -1,7 +1,6 @@
 import type { ThreadId } from "@onicode/contracts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "@onicode/shared/htmlSyntax";
 import { safeDecodeURIComponent } from "@onicode/shared/markdownLinks";
 import { isNetworkPath } from "@onicode/shared/path";
 import {
@@ -31,7 +30,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { openMediaFile, realPathWithoutNativeResolver } from "../assets/MediaFile.ts";
+import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
@@ -42,7 +41,6 @@ import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
-import { networkPathReachedBy } from "../workspace/networkLinks.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
@@ -127,8 +125,10 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
 // Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
+// A start tag's attributes, where a quoted value may hold `>`, as in `media="(width > 400px)"`.
+const TAG_BODY = String.raw`(?:=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*`;
 const HTML_CSS_SOURCE = new RegExp(
-  String.raw`${HTML_COMMENT}|<script(?=[\s/>])(${HTML_TAG_ATTRIBUTES})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${HTML_TAG_ATTRIBUTES})`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${TAG_BODY}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${TAG_BODY})`,
   "gi",
 );
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
@@ -136,10 +136,8 @@ const HTML_CSS_SOURCE = new RegExp(
 const TAG_STYLE =
   /\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
 // A script is not markup, so take any style block or attribute it spells out.
-const SCRIPT_STYLE = new RegExp(
-  String.raw`${HTML_COMMENT}|<style(?=[\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))`,
-  "gi",
-);
+const SCRIPT_STYLE =
+  /<!--[\s\S]*?(?:-->|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
 // vb and vmax follow the frame height too; vmin stays, as the frame width caps it.
 const VIEWPORT_HEIGHT_LENGTH = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?[sld]?v(?:h|b|max)(?![\w-])`;
 // The lookbehind skips base64 runs, such as an inlined image that happens to contain "1vh",
@@ -149,7 +147,7 @@ const VIEWPORT_HEIGHT_UNIT = new RegExp(String.raw`(?<![\w.+/\\-])${VIEWPORT_HEI
 // so a length may follow `/`, as in `*/100vh` or `14px/3vh`. Escapes go first, running on
 // through their identifier (`.h\/100vh`): after one, a quote or `/*` is plain text.
 const CSS_VIEWPORT_HEIGHT_UNIT = new RegExp(
-  String.raw`\\[\s\S][\w-]*|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)?|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?|((?<![\w.+\\-])${VIEWPORT_HEIGHT_LENGTH})`,
+  String.raw`\\[\s\S][\w-]*|url\((?!\s*["'])[^)]*\)?|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?|((?<![\w.+\\-])${VIEWPORT_HEIGHT_LENGTH})`,
   "gi",
 );
 
@@ -285,12 +283,9 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
     String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\s"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
   "gid",
 );
-const HTML_TAG_END = String.raw`${HTML_TAG_ATTRIBUTES}(?:>|$)`;
-// A self-closed one, such as an SVG `<title/>` or `<title data-x/>`, opens no raw text, or the rest of
-// the page would hide in it and keep its comments. HTML ignores that slash outside SVG and MathML; not
-// tracking namespaces costs at most a stray rewrite. The slash of `data-base=/assets/>` is the value's.
+const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
 const HTML_COMMENT_CONTEXT = new RegExp(
-  String.raw`${HTML_COMMENT}|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END})(?<!(?<!=\s*(?:[^\s"'>][^\s"'>]*)?)\/>)[\s\S]*?(?:</\2(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END})[\s\S]*?(?:</\2(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
   "gi",
 );
 const isStartTag = (source: string) => /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
@@ -412,7 +407,6 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
   localImages: boolean,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const pathService = yield* Path.Path;
   const references = findLocalImages(html);
   // Decided on the exact references read below, before any file is touched.
   if (!localImages && references.length > 0) {
@@ -425,9 +419,6 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
     (path) =>
       Effect.gen(function* () {
         for (const candidate of filePathCandidatesFor(path)) {
-          // stat through a link onto a share would sign in to it first.
-          const reached = yield* Effect.promise(() => networkPathReachedBy(pathService, candidate));
-          if (reached !== null) continue;
           const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
           if (Option.isSome(info) && info.value.type === "File") {
             return { path, filePath: candidate, size: Number(info.value.size) };
@@ -565,12 +556,11 @@ const make = Effect.gen(function* () {
 
   const measure = Effect.fn("HtmlRender.measure")(
     function* (html: string) {
-      const installed = yield* previewBrowser.installed;
-      if (Option.isNone(installed)) return undefined;
-      const executable = installed.value.path;
-      const heights = yield* launching(executable, (noSandbox) =>
+      const executable = yield* previewBrowser.installed;
+      if (Option.isNone(executable)) return undefined;
+      const heights = yield* launching(executable.value, (noSandbox) =>
         HeadlessChrome.measureHtmlHeights({
-          executable,
+          executable: executable.value,
           noSandbox,
           html,
           widths: HTML_RENDER_MEASURE_WIDTHS,
@@ -599,35 +589,17 @@ const make = Effect.gen(function* () {
   const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
     if (!path.isAbsolute(filePath) || isNetworkPath(filePath)) return yield* unreadable;
-    // realpath through a link onto a share would sign in to it first.
-    if ((yield* Effect.promise(() => networkPathReachedBy(path, filePath))) !== null) {
-      return yield* unreadable;
-    }
     // Check the resolved file, so a symlink named .html cannot reach another file.
-    // Windows' native realpath returns ENOENT on drives without a mount-manager name
-    // (some USB and RAM-disk drivers), and UNKNOWN on some FUSE drives (rclone over WinFsp).
-    const realPath = yield* fileSystem.realPath(filePath).pipe(
-      Effect.catchIf(
-        (cause) => cause.reason._tag === "NotFound" || cause.reason._tag === "Unknown",
-        (cause) =>
-          realPathWithoutNativeResolver(filePath).pipe(
-            Effect.filterOrFail(
-              (resolved): resolved is string => resolved !== null,
-              () => cause,
-            ),
-          ),
-      ),
-      Effect.mapError((cause) =>
-        cause.reason._tag === "NotFound"
-          ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
-          : new HtmlRenderFileError({ path: filePath, cause }),
-      ),
-    );
-    if (
-      isNetworkPath(realPath) ||
-      !HTML_FILE_EXTENSION.test(realPath) ||
-      (yield* isServerInternalPath(realPath))
-    ) {
+    const realPath = yield* fileSystem
+      .realPath(filePath)
+      .pipe(
+        Effect.mapError((cause) =>
+          cause.reason._tag === "NotFound"
+            ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
+            : new HtmlRenderFileError({ path: filePath, cause }),
+        ),
+      );
+    if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
     }
     // Open without following links and recheck the path, so a link or FIFO swapped in is refused.
@@ -762,7 +734,7 @@ const make = Effect.gen(function* () {
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
     const inlined = yield* inline(source, input.localImages);
-    const executable = (yield* previewBrowser.executable).path;
+    const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
       appearance === "light" ? ONICODE_CODE_LIGHT_THEME_COLORS : ONICODE_CODE_DARK_THEME_COLORS,
       appearance,

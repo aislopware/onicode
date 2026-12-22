@@ -13,21 +13,6 @@ const testState = vi.hoisted(() => {
     branch: null as string | null,
     environmentSelection: undefined as "manual" | undefined,
   };
-  type CachedProjectFile = { readonly projectFile: ProjectFile; readonly current: boolean };
-  let cachedProjectFile: CachedProjectFile | undefined;
-  const emptyComposerDraft = {
-    prompt: "",
-    images: [],
-    files: [],
-    terminalContexts: [],
-    previewAnnotations: [],
-    reviewComments: [],
-    threadContexts: [],
-    environmentContexts: [],
-    replyTo: null,
-  };
-  let composerDraft = emptyComposerDraft;
-  const draftListeners = new Set<(state: unknown) => void>();
   let connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
   let targetSettings = {
     defaultThreadEnvMode: "local" as "local" | "worktree" | null,
@@ -38,7 +23,6 @@ const testState = vi.hoisted(() => {
   let storedDraft: {
     readonly draftId: string;
     readonly environmentId: string;
-    readonly projectId: string;
     readonly promotedTo: null;
     readonly threadId: string;
   } | null = null;
@@ -58,25 +42,14 @@ const testState = vi.hoisted(() => {
     }),
   };
   const draftStore = {
-    getComposerDraft: vi.fn(() => composerDraft),
+    getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
     getDraftSession: vi.fn(() =>
       openDraftRoute === null
-        ? {
-            ...draftSession,
-            promotedTo: null,
-            startFromOrigin: false,
-            logicalProjectKey: "remote-project",
-            threadId: "thread-open",
-            createdAt: "2026-01-01T00:00:00.000Z",
-            runtimeMode: "full-access",
-            interactionMode: "default",
-          }
+        ? { ...draftSession, promotedTo: null, startFromOrigin: false }
         : {
-            ...draftSession,
             logicalProjectKey: "remote-project",
             promotedTo: null,
-            startFromOrigin: false,
             threadId: "thread-open",
             createdAt: "2026-01-01T00:00:00.000Z",
             runtimeMode: "full-access",
@@ -94,22 +67,6 @@ const testState = vi.hoisted(() => {
 
   return {
     completeProjectFileRead: (value: ProjectFile) => completeProjectFileRead(value),
-    get cachedProjectFile() {
-      return cachedProjectFile;
-    },
-    cacheProjectFile(cached: CachedProjectFile) {
-      cachedProjectFile = cached;
-    },
-    subscribe(listener: (state: unknown) => void) {
-      draftListeners.add(listener);
-      return () => draftListeners.delete(listener);
-    },
-    moveDraft(environmentId: string, projectId: string) {
-      draftSession = { ...draftSession, environmentId, projectId };
-    },
-    setDraftEnvMode(envMode: "local" | "worktree") {
-      draftSession = { ...draftSession, envMode };
-    },
     discoverBranch(branch: string) {
       draftSession = { ...draftSession, branch };
     },
@@ -119,11 +76,13 @@ const testState = vi.hoisted(() => {
     pickBranch(branch: string) {
       draftSession = { ...draftSession, branch, environmentSelection: "manual" };
     },
+    switchMachine() {
+      draftSession = { ...draftSession, environmentId: "environment-primary" };
+    },
     draftStore,
     get projectFileRead() {
       return projectFileRead;
     },
-    projectFileReadRefreshes: [] as boolean[],
     get connectedEnvironmentIds() {
       return connectedEnvironmentIds;
     },
@@ -165,9 +124,6 @@ const testState = vi.hoisted(() => {
         branch: null,
         environmentSelection: undefined,
       };
-      cachedProjectFile = undefined;
-      composerDraft = emptyComposerDraft;
-      draftListeners.clear();
       connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
       targetSettings = {
         defaultThreadEnvMode: workspaceDefaults.envMode,
@@ -185,7 +141,6 @@ const testState = vi.hoisted(() => {
       projectFileRead = new Promise<ProjectFile>((resolve) => {
         completeProjectFileRead = resolve;
       });
-      this.projectFileReadRefreshes.length = 0;
     },
     router,
   };
@@ -226,11 +181,6 @@ vi.mock("@onicode/client-runtime/environment", () => ({
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
-vi.mock("@onicode/contracts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@onicode/contracts")>()),
-  DEFAULT_RUNTIME_MODE: "default",
-  DEFAULT_SERVER_SETTINGS: {},
-}));
 vi.mock("@onicode/shared/projectSettings", () => ({
   resolveProjectSettings: (
     settings: Record<string, unknown>,
@@ -268,7 +218,6 @@ vi.mock("../components/Sidebar.logic", () => ({
 vi.mock("../composerDraftStore", () => {
   const useComposerDraftStore = Object.assign(() => null, {
     getState: () => testState.draftStore,
-    subscribe: testState.subscribe,
   });
   return {
     composerDraftHasUserContent: () => false,
@@ -283,15 +232,8 @@ vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
 }));
 vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
 vi.mock("../lib/oniProjectFileDefaults", () => ({
-  readOniProjectFile: (
-    _environmentId: unknown,
-    _root: unknown,
-    options?: { refresh?: boolean },
-  ) => {
-    testState.projectFileReadRefreshes.push(options?.refresh ?? false);
-    return testState.projectFileRead;
-  },
-  peekOniProjectFile: () => testState.cachedProjectFile,
+  readOniProjectFile: () => testState.projectFileRead,
+  peekOniProjectFile: () => undefined,
 }));
 vi.mock("../lib/utils", () => ({
   newDraftId: () => "draft-delayed",
@@ -336,19 +278,8 @@ vi.mock("../uiStateStore", () => ({
 }));
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
-import {
-  holdSendForWorkspaceDefault,
-  WORKSPACE_DEFAULT_SEND_WAIT_MS,
-} from "../lib/draftWorkspaceDefaults";
-import {
-  detachedDraftSendState,
-  resolveDefaultProjectRef,
-  useNewThreadHandler,
-} from "./useHandleNewThread";
-
-const holdSend = (draftId: string) => holdSendForWorkspaceDefault(draftId as never);
-const openRemoteDraft = () =>
-  useNewThreadHandler()({ environmentId: "environment-ssh", projectId: "project-remote" } as never);
+import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
+import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
 describe.each([
   ["new", null],
@@ -357,7 +288,6 @@ describe.each([
     {
       draftId: "draft-existing",
       environmentId: "environment-ssh",
-      projectId: "project-remote",
       promotedTo: null,
       threadId: "thread-existing",
     },
@@ -380,30 +310,17 @@ describe.each([
     testState.draftStore.setDraftThreadContext.mockClear();
 
     testState.discoverBranch("main");
-    const pendingDefault = holdSend(opened!.draftId);
+    const pendingDefault = readPendingWorkspaceDefault(opened!.draftId);
     expect(pendingDefault).not.toBeNull();
     testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
     await pendingDefault;
 
-    expect(holdSend(opened!.draftId)).toBeNull();
+    expect(readPendingWorkspaceDefault(opened!.draftId)).toBeNull();
 
     expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(opened?.draftId, {
       envMode: "worktree",
       startFromOrigin: false,
     });
-  });
-
-  it("leaves a draft that moved to another machine to that machine's default", async () => {
-    testState.reset(draft, { envMode: null, startFromOrigin: false });
-    const opened = await openRemoteDraft();
-    testState.draftStore.setDraftThreadContext.mockClear();
-
-    testState.moveDraft("environment-primary", "project-primary");
-    expect(holdSend(opened!.draftId)).toBeNull();
-    testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
-    await testState.projectFileRead;
-
-    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
   });
 });
 
@@ -422,113 +339,6 @@ describe("useNewThreadHandler", () => {
       "draft-open",
       "Read the playbook. ",
     );
-  });
-
-  it("gives an open draft moved to another machine's checkout that project's defaults", async () => {
-    testState.reset(
-      {
-        draftId: "draft-other-machine",
-        environmentId: "environment-primary",
-        projectId: "project-primary",
-        promotedTo: null,
-        threadId: "thread-other-machine",
-      },
-      { envMode: null, startFromOrigin: false },
-    );
-    testState.openEmptyDraft("draft-other-machine");
-
-    await openRemoteDraft();
-
-    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(
-      "draft-other-machine",
-      expect.objectContaining({ envMode: "local", runtimeMode: "full-access" }),
-    );
-    const pendingDefault = holdSend("draft-other-machine");
-    expect(pendingDefault).not.toBeNull();
-    testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
-    await pendingDefault;
-    expect(testState.draftStore.setDraftThreadContext).toHaveBeenLastCalledWith(
-      "draft-other-machine",
-      { envMode: "worktree", startFromOrigin: false },
-    );
-  });
-
-  it("stops waiting on a project file that does not arrive, and the late read no longer applies", async () => {
-    vi.useFakeTimers();
-    using _timers = { [Symbol.dispose]: () => void vi.useRealTimers() };
-    testState.reset(null, { envMode: null, startFromOrigin: false });
-    const opened = await openRemoteDraft();
-    testState.draftStore.setDraftThreadContext.mockClear();
-
-    const pendingDefault = holdSend(opened!.draftId);
-    await vi.advanceTimersByTimeAsync(WORKSPACE_DEFAULT_SEND_WAIT_MS);
-    await pendingDefault;
-    expect(holdSend(opened!.draftId)).toBeNull();
-
-    testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
-    await testState.projectFileRead;
-    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
-  });
-
-  it("holds a send for a machine that has not reported connected until the read lands", async () => {
-    testState.reset(null, { envMode: null, startFromOrigin: false });
-    const opened = await openRemoteDraft();
-    testState.draftStore.setDraftThreadContext.mockClear();
-
-    testState.disconnect("environment-ssh");
-    const pendingDefault = holdSend(opened!.draftId);
-    expect(pendingDefault).not.toBeNull();
-    testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
-    await pendingDefault;
-    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(opened?.draftId, {
-      envMode: "worktree",
-      startFromOrigin: false,
-    });
-  });
-
-  it("takes a fresh read over a cached onicode.json that is refetching or stale", async () => {
-    testState.reset(null, { envMode: null, startFromOrigin: false });
-    testState.cacheProjectFile({
-      projectFile: { defaultThreadEnvMode: "worktree" },
-      current: false,
-    });
-    const opened = await openRemoteDraft();
-    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
-      "remote-project",
-      expect.anything(),
-      opened?.draftId,
-      expect.objectContaining({ envMode: "worktree" }),
-    );
-    // A copy that is not current does not answer the read, so the read reaches the file.
-    expect(testState.projectFileReadRefreshes).toEqual([true]);
-    testState.setDraftEnvMode("worktree");
-    testState.draftStore.setDraftThreadContext.mockClear();
-
-    const pendingDefault = holdSend(opened!.draftId);
-    expect(pendingDefault).not.toBeNull();
-    testState.completeProjectFileRead({ defaultThreadEnvMode: "local" });
-    await pendingDefault;
-    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(opened?.draftId, {
-      envMode: "local",
-      startFromOrigin: false,
-    });
-  });
-
-  it("lets a held dictated send go only from the draft and workspace it was captured for", () => {
-    testState.reset(null, { envMode: null, startFromOrigin: false });
-    const draftId = "draft-dictated" as never;
-    expect(detachedDraftSendState(draftId, "local")).toBe("send");
-    testState.setDraftEnvMode("worktree");
-    expect(detachedDraftSendState(draftId, "local")).toBe("moved");
-    // Sent from the draft, or discarded, while the send waited.
-    const session = testState.draftStore.getDraftSession();
-    testState.draftStore.getDraftSession.mockReturnValueOnce({
-      ...session,
-      promotedTo: { environmentId: "environment-ssh", threadId: "thread-open" },
-    } as never);
-    expect(detachedDraftSendState(draftId, "worktree")).toBe("gone");
-    testState.draftStore.getDraftSession.mockReturnValueOnce(null as never);
-    expect(detachedDraftSendState(draftId, "worktree")).toBe("gone");
   });
 });
 

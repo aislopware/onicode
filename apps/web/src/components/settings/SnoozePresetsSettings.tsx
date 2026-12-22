@@ -13,8 +13,8 @@ import {
 } from "@onicode/client-runtime/state/thread-settled";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { msg, plural, T, useGT, useMessages, Var, type M, type Msg } from "gt-react";
-import { PlusIcon, XIcon } from "~/icons";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, type Msg } from "gt-react";
+import { PlusIcon, XIcon } from "lucide-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -45,10 +45,12 @@ import {
 
 const UNIT_MINUTES = { minutes: 1, hours: 60, days: 24 * 60 } as const;
 type DurationUnit = keyof typeof UNIT_MINUTES;
-const UNIT_LABELS: Record<DurationUnit, (count: number) => string | Msg> = {
-  minutes: (count) => msg`${plural({ count }, { one: "minute", other: "minutes" })}`,
-  hours: (count) => msg`${plural({ count }, { one: "hour", other: "hours" })}`,
-  days: (count) =>
+const UNIT_LABELS: Record<DurationUnit, (values: { count: number }) => string | Msg> = {
+  minutes: ({ count }: { count: number }) =>
+    msg`${plural({ count }, { one: "minute", other: "minutes" })}`,
+  hours: ({ count }: { count: number }) =>
+    msg`${plural({ count }, { one: "hour", other: "hours" })}`,
+  days: ({ count }: { count: number }) =>
     msg({
       context: "after In, as in: In 2 days",
     })`${plural({ count }, { one: "day", other: "days" })}`,
@@ -72,8 +74,8 @@ const WEEKDAY_DATES: Record<Exclude<SnoozePresetDay, "today" | "tomorrow">, Date
 
 function whenLabel(
   value: "after" | SnoozePresetDay,
-  resolve: M,
-  locale: string | undefined,
+  resolve: (message: string | Msg) => string,
+  locale: string,
 ): string {
   if (value === "after" || value === "today" || value === "tomorrow") {
     return resolve(WHEN_LABELS[value]);
@@ -334,7 +336,9 @@ function SnoozePresetList(props: {
         );
       })}
       <p className="text-xs text-muted-foreground">
-        {gt`Menu now: ${{ options: menuOrder.join(" · ") }}`}
+        {menuOrder.length === 0
+          ? gt`Menus offer only Custom…`
+          : gt`Menu now: ${{ options: menuOrder.join(" · ") }}`}
       </p>
       <div>
         <Button
@@ -365,7 +369,7 @@ function SnoozePresetFields(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const locale = useLocale();
   const { preset, onChange } = props;
   const when = preset.kind === "after" ? "after" : preset.day;
   // Switching between a duration and a set time keeps the other kind's last value, so a
@@ -477,7 +481,7 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
         items={Object.fromEntries(
           (Object.keys(UNIT_LABELS) as DurationUnit[]).map((value) => [
             value,
-            m(UNIT_LABELS[value](amount)),
+            m(UNIT_LABELS[value]({ count: amount })),
           ]),
         )}
         onValueChange={(value) => {
@@ -497,7 +501,7 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
         <SelectPopup>
           {(Object.keys(UNIT_LABELS) as DurationUnit[]).map((value) => (
             <SelectItem hideIndicator key={value} value={value}>
-              {m(UNIT_LABELS[value](amount))}
+              {m(UNIT_LABELS[value]({ count: amount }))}
             </SelectItem>
           ))}
         </SelectPopup>

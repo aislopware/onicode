@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const DEFAULT_TERMINAL_ID = "term-1";
@@ -249,8 +249,6 @@ export const TerminalOpenInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   cwd: TrimmedNonEmptyStringSchema,
   worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),
-  // Lets a project deletion find a worktree draft's terminals; drafts have no thread row.
-  projectId: Schema.optional(ProjectId),
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
   env: Schema.optional(TerminalEnvSchema),
@@ -261,7 +259,11 @@ export type TerminalOpenInput = typeof TerminalOpenInput.Type;
 
 export const TerminalObserveInput = Schema.Struct({
   ...TerminalSessionInput.fields,
+  // The viewer can skip a discarded prefix using the snapshot's parser state.
+  supportsSnapshotSequenceState: Schema.optional(Schema.Boolean),
+  // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
   maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  // Incremental attach cursor; older servers ignore these and return a full snapshot.
   afterSequence: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   sessionGeneration: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128))),
 });
@@ -271,7 +273,6 @@ export const TerminalAttachInput = Schema.Struct({
   ...TerminalObserveInput.fields,
   cwd: Schema.optional(TrimmedNonEmptyStringSchema),
   worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),
-  projectId: Schema.optional(ProjectId),
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
   env: Schema.optional(TerminalEnvSchema),
@@ -355,6 +356,7 @@ export const TerminalSessionSnapshot = Schema.Struct({
   worktreePath: Schema.NullOr(TrimmedNonEmptyStringSchema),
   status: TerminalSessionStatus,
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
+  supportsConditionalWrites: Schema.optional(Schema.Boolean),
   history: Schema.String,
   // Parser state of an unfinished prefix omitted after the replayable history.
   historySequenceState: Schema.optional(

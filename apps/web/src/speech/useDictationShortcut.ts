@@ -13,7 +13,6 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings"
 import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
-import { isImeKeyDown } from "../lib/imeKeyDown";
 import { backgroundVoiceInput } from "./voiceInputSession";
 
 const HOLD_THRESHOLD_MS = 300;
@@ -72,9 +71,8 @@ function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
   return entries.find(([, read]) => !read().targetRef && !read().ownsFocus)?.[0] === id;
 }
 
-const DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
 const targetScope = (field: HTMLElement | null | undefined) =>
-  field?.closest(DIALOG_SELECTOR) ?? field;
+  field?.closest('[role="dialog"]') ?? field;
 
 // Keys an outside editor (the preview guest) relays arrive on window, so remember their editor.
 const relayedFrom = new WeakMap<Event, symbol>();
@@ -98,7 +96,7 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
     if (scope(own)?.contains(target)) return false;
     if (others.some((field) => scope(field)?.contains(target))) return true;
   }
-  const dialog = target.closest(DIALOG_SELECTOR);
+  const dialog = target.closest('[role="dialog"]');
   return !!dialog && !dialog.contains(own ?? null);
 }
 
@@ -131,8 +129,6 @@ function openLayerOutside(
 }
 
 type HoldPress = {
-  ownerId: symbol;
-  generationRef: { value: number };
   view: Window;
   generation: number;
   code: string;
@@ -145,6 +141,7 @@ type HoldPress = {
 
 // The held chord outlives the editor that started it: switching threads can unmount that editor.
 let held: HoldPress | null = null;
+let holdGeneration = 0;
 
 function releaseHold(event: KeyboardEvent | null) {
   const press = held;
@@ -155,7 +152,7 @@ function releaseHold(event: KeyboardEvent | null) {
   endHold();
   if (shouldFinishDictationOnRelease(press.mode, performance.now() - press.startedAt)) {
     void press.starting.then(() => {
-      if (press.generationRef.value === press.generation) return press.recording.stop();
+      if (holdGeneration === press.generation) return press.recording.stop();
     });
   }
 }
@@ -172,7 +169,7 @@ function endHold() {
 function cancelHold() {
   const press = held;
   endHold();
-  if (press) press.generationRef.value += 1;
+  holdGeneration += 1;
   press?.recording.cancel();
 }
 
@@ -186,7 +183,6 @@ function beginHold(press: HoldPress) {
 export function useDictationShortcut(input: ShortcutInput) {
   const view = useOwnerWindow();
   const id = useRef(Symbol("dictation-target"));
-  const ownerGeneration = useRef({ value: 0 });
   const subscribeKeys = input.subscribeKeys;
   const mode = useClientSettings((settings) => settings.voiceShortcutMode);
   const current = useRef(input);
@@ -203,7 +199,7 @@ export function useDictationShortcut(input: ShortcutInput) {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!ownsShortcut(targets, id.current, view)) return;
-      if (isImeKeyDown(event)) return;
+      if (event.isComposing || event.keyCode === 229) return;
       const { speech } = current.current;
       if (
         event.defaultPrevented ||
@@ -248,18 +244,15 @@ export function useDictationShortcut(input: ShortcutInput) {
       event.stopPropagation();
       if (event.repeat || (!canStart && speech.state.phase !== "recording")) return;
       // macOS may omit the previous non-modifier keyup while Command is held.
-      if (held && held.ownerId !== id.current) cancelHold();
-      else endHold();
-      ownerGeneration.current.value += 1;
+      endHold();
+      holdGeneration += 1;
       if (speech.state.phase === "recording") {
         void speech.stop();
         return;
       }
       beginHold({
-        ownerId: id.current,
-        generationRef: ownerGeneration.current,
         view,
-        generation: ownerGeneration.current.value,
+        generation: holdGeneration,
         code: event.code || event.key,
         modifiers: ["Alt", "Control", "Meta", "Shift"].filter((key) => event.getModifierState(key)),
         startedAt: performance.now(),
@@ -275,9 +268,7 @@ export function useDictationShortcut(input: ShortcutInput) {
     const unsubscribe = subscribeKeys?.({
       keydown: relay,
       keyup: relay,
-      blur: () => {
-        if (held?.ownerId === id.current) releaseHold(null);
-      },
+      blur: releaseHoldOnBlur,
     });
     view.addEventListener("keydown", onKeyDown, true);
     return () => {

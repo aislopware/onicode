@@ -19,7 +19,7 @@ import { downloadAndShareAttachment } from "../lib/attachmentDownload";
 import { assetImageSource } from "../lib/assetImageSource";
 import { useAssetUrlState, useRefreshAssetUrl } from "../state/assets";
 import { AppText as Text } from "./ui/AppText";
-import { FilePreviewModal, type FilePreviewSource } from "./ui/FilePreviewModal";
+import { FilePreviewModal } from "./ui/FilePreviewModal";
 import { PresentationSource } from "./ui/NativePresentation";
 import { SheetOpenContext } from "./ui/SheetOpenContext";
 
@@ -47,8 +47,7 @@ export function ComposerContextAttachment(props: {
   const localPreview = useLocalAttachmentPreview(local ?? null);
   const error = localPreview.error ? gt`The local file is unavailable. Attach it again.` : null;
   const [sharing, setSharing] = useState(false);
-  // Kept from the tap: FilePreviewSession reads a new object as a re-tap.
-  const [preview, setPreview] = useState<FilePreviewSource | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const sheetOpen = use(SheetOpenContext);
   const shareRequest = useRef<AbortController | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- aborts the in-flight share once its sheet starts closing or unmounts
@@ -59,20 +58,6 @@ export function ComposerContextAttachment(props: {
   const uri = local
     ? localPreview.uri
     : (inlineUri ?? (asset._tag === "Success" ? asset.url : null));
-  const previewSource = (imageUri: string): FilePreviewSource => ({
-    kind: "image",
-    name: record.name,
-    uri: imageUri,
-    actionsSource: {
-      name: record.name,
-      mimeType: record.mimeType,
-      ...(attachment && isFileBackedComposerAttachment(attachment)
-        ? { attachment }
-        : inlineUri === undefined && props.environmentId
-          ? { environmentId: props.environmentId, resource }
-          : { uri: imageUri }),
-    },
-  });
   const share = async () => {
     if (shareRequest.current) return;
     setSharing(true);
@@ -115,7 +100,7 @@ export function ComposerContextAttachment(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Preview ${{ name: record.name }}`}
-          onPress={() => setPreview(previewSource(uri))}
+          onPress={() => setPreviewOpen(true)}
         >
           <Image
             source={
@@ -144,8 +129,24 @@ export function ComposerContextAttachment(props: {
           loading={sharing}
         />
       </PresentationSource>
-      {preview ? (
-        <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
+      {previewOpen && record.kind === "image" && uri ? (
+        <FilePreviewModal
+          source={{
+            kind: "image",
+            name: record.name,
+            uri,
+            actionsSource: {
+              name: record.name,
+              mimeType: record.mimeType,
+              ...(attachment && isFileBackedComposerAttachment(attachment)
+                ? { attachment }
+                : inlineUri === undefined && props.environmentId
+                  ? { environmentId: props.environmentId, resource }
+                  : { uri }),
+            },
+          }}
+          onRequestClose={() => setPreviewOpen(false)}
+        />
       ) : null}
     </View>
   );

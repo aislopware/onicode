@@ -6,7 +6,6 @@ import {
   type CommandPaletteUiState,
   reduceCommandPaletteUiState,
 } from "./components/CommandPalette.logic";
-import { getMainAppLocationVersion } from "./components/sidebar/mainAppLocation";
 import { getWorkspaceFocusRequestVersion } from "./lib/workspaceFocus";
 
 const INITIAL_STATE: CommandPaletteUiState = {
@@ -18,43 +17,18 @@ const INITIAL_STATE: CommandPaletteUiState = {
 
 export const useCommandPaletteStore = create<CommandPaletteUiState>(() => INITIAL_STATE);
 
-let returnFocus: {
-  element: HTMLElement | null;
-  href: string;
-  focusRequest: number;
-  location: number;
-} | null = null;
-// A command that navigates closes the palette before the page it opens mounts, and focus
-// recovery may move focus meanwhile. The palette hands its opener to that page until a key or
-// press after the close, or until a page other than Settings or Usage resolves.
-let handover: { element: HTMLElement | null; location: number } | null = null;
-let inputSinceClose = false;
-const endHandover = () => {
-  inputSinceClose = true;
-  handover = null;
-  window.removeEventListener("keydown", endHandover, true);
-  window.removeEventListener("pointerdown", endHandover, true);
-};
+let returnFocus: { element: HTMLElement | null; href: string; focusRequest: number } | null = null;
 
 export function dispatchCommandPalette(action: CommandPaletteUiAction): void {
   const state = useCommandPaletteStore.getState();
   const next = reduceCommandPaletteUiState(state, action);
   if (!state.open && next.open) {
-    endHandover();
     // The workspace turns inert before the popup mounts, which blurs the opener.
     returnFocus = {
       element: document.activeElement instanceof HTMLElement ? document.activeElement : null,
       href: window.location.href,
       focusRequest: getWorkspaceFocusRequestVersion(),
-      location: getMainAppLocationVersion(),
     };
-  }
-  if (state.open && !next.open) {
-    // The key or press that closes it is already past the window's capture phase, where
-    // workspace shortcuts such as F6 stop keys before the document sees them.
-    inputSinceClose = false;
-    window.addEventListener("keydown", endHandover, true);
-    window.addEventListener("pointerdown", endHandover, true);
   }
   useCommandPaletteStore.setState(next, true);
 }
@@ -74,23 +48,11 @@ export function getCommandPaletteReturnFocus(): HTMLElement | boolean {
   return element?.isConnected && !element.matches(":disabled") ? element : true;
 }
 
-/** Called when the palette closes without returning focus because its command took it. */
-export function handOverCommandPaletteOpener(): void {
-  // A command that asked for workspace focus already placed it; only a navigation hands over.
-  if (
-    !returnFocus ||
-    inputSinceClose ||
-    getWorkspaceFocusRequestVersion() !== returnFocus.focusRequest
-  )
-    return;
-  handover = { element: returnFocus.element, location: returnFocus.location };
-}
-
-/** The element the palette opened from, while the palette or the command it ran owns focus. */
+/** The element the palette opened from, while focus is still inside the palette. */
 export function getCommandPaletteOpener(): HTMLElement | null {
-  if (returnFocus && document.activeElement?.closest("[data-command-palette]"))
-    return returnFocus.element;
-  return handover?.location === getMainAppLocationVersion() ? handover.element : null;
+  const active = document.activeElement;
+  if (!returnFocus || !active?.closest("[data-command-palette]")) return null;
+  return returnFocus.element;
 }
 
 let mountedPopups = 0;
@@ -111,7 +73,7 @@ export function useCommandPalettePopupMount(): void {
   }, []);
 }
 
-// The palette is only mounted on app-shell routes (not error pages or
+// The palette is only mounted on app-shell routes (not /pair, sign-in or
 // landings), so its shortcuts must stay inert elsewhere.
 let mountedPalettes = 0;
 

@@ -1,4 +1,3 @@
-import { isSharedAddressSpaceHost, isTailnetHost } from "@onicode/shared/hostClassification";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -8,13 +7,10 @@ import type {
   PeerLinkClientPairingResult,
   ThreadId,
 } from "@onicode/contracts";
-import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
@@ -83,27 +79,10 @@ export type LinkedEnvironmentConnection =
   /** The user pairs with a code of their own, in the add-environment flow, with this filled in. */
   | { readonly type: "manual"; readonly label: string; readonly host: string | null };
 
-export type LinkedPairingOutcome = "paired" | "refused" | "unsaved";
-
-/** Reads a pairing command's result; a failed save means the code is already spent. */
-export const linkedPairingOutcome = (
-  result:
-    | { readonly _tag: "Success" }
-    | { readonly _tag: "Failure"; readonly cause: Cause.Cause<unknown> },
-): LinkedPairingOutcome =>
-  result._tag === "Success"
-    ? "paired"
-    : Option.exists(Cause.findErrorOption(result.cause), (error) =>
-          Predicate.isTagged(error, "ConnectionPersistenceError"),
-        )
-      ? "unsaved"
-      : "refused";
-
 /**
  * Connects this client to a linked environment. The linking environment asks it for a one-time
  * pairing over a full-access link, and the client redeems that at an address it can reach itself.
- * A link that cannot do that still names the addresses, where the machine may sign this device in
- * over Tailscale. Anything short of that leaves the user to pair by hand.
+ * Anything short of that leaves the user to pair by hand.
  */
 export async function connectLinkedEnvironment(options: {
   readonly label: string;
@@ -115,9 +94,7 @@ export async function connectLinkedEnvironment(options: {
   readonly pair: (input: {
     readonly host: string;
     readonly pairingCode: string;
-  }) => Promise<LinkedPairingOutcome>;
-  /** Signs in at `host` by this device's tailnet identity and saves the environment. */
-  readonly signIn: (host: string) => Promise<boolean>;
+  }) => Promise<boolean>;
 }): Promise<LinkedEnvironmentConnection> {
   const pairing = await options.requestPairing();
   if (pairing === null) return { type: "manual", label: options.label, host: null };
@@ -129,54 +106,19 @@ export async function connectLinkedEnvironment(options: {
       () => null,
     ),
   );
-  const preferredHost = async () => {
-    for (const probe of probes) {
-      const reached = await probe;
-      if (reached !== null) return reached;
-    }
-    return null;
-  };
-  if (pairing.type === "unsupported") {
-    // Only an address reached over the tailnet signs in, and it need not be the first that answers.
-    for (const [index, url] of urls.entries()) {
-      if (isTailnetUrl(url) && (await probes[index]) !== null && (await options.signIn(url))) {
-        return { type: "connected" };
-      }
-    }
-    return { type: "manual", label, host: (await preferredHost()) ?? urls[0] ?? null };
-  }
-  // A refused redemption may have spent its code, so the next address that answers gets a fresh one.
-  let firstHost: string | null = null;
-  let credential: string | null = pairing.credential;
+  let host: string | null = null;
   for (const probe of probes) {
-    const host = await probe;
-    if (host === null) continue;
-    firstHost ??= host;
-    if (credential === null) {
-      const fresh = await options.requestPairing();
-      if (fresh?.type !== "credential") break;
-      credential = fresh.credential;
-    }
-    const paired = await options.pair({ host, pairingCode: credential });
-    if (paired === "paired") return { type: "connected" };
-    // The code was redeemed there and only saving it here failed; another address repeats that.
-    if (paired === "unsaved") return { type: "manual", label, host };
-    credential = null;
+    host = await probe;
+    if (host !== null) break;
   }
-  return firstHost === null
-    ? { type: "unreachable", label }
-    : { type: "manual", label, host: firstHost };
+  if (pairing.type === "unsupported") {
+    return { type: "manual", label, host: host ?? urls[0] ?? null };
+  }
+  if (host === null) return { type: "unreachable", label };
+  return (await options.pair({ host, pairingCode: pairing.credential }))
+    ? { type: "connected" }
+    : { type: "manual", label, host };
 }
-
-// Tailscale's IPv4 addresses are in 100.64.0.0/10, which `isTailnetHost` leaves out.
-const isTailnetUrl = (url: string): boolean => {
-  try {
-    const { hostname } = new URL(url);
-    return isTailnetHost(hostname) || isSharedAddressSpaceHost(hostname);
-  } catch {
-    return false;
-  }
-};
 
 const hasStringField = <K extends string>(value: unknown, key: K): value is Record<K, string> =>
   typeof value === "object" &&
@@ -188,13 +130,12 @@ const isLinkedThreadUnreachable = (error: unknown): boolean =>
   hasStringField(error, "_tag") &&
   error._tag === "PeerLinkThreadReadError" &&
   hasStringField(error, "reason") &&
-  error.reason === "unreachable" &&
-  !hasStringField(error, "certificate");
+  error.reason === "unreachable";
 
 export interface LinkedThreadFailure {
   readonly title: string;
   readonly detail: string;
-  /** Whether reading again can succeed: offered by hand, as after trusting a certificate. */
+  /** Whether reading again can succeed without the user changing something first. */
   readonly retryable: boolean;
 }
 
@@ -269,14 +210,6 @@ export function linkedThreadFailure(
         retryable,
       };
     default:
-      if (hasStringField(error, "certificate")) {
-        return {
-          title: resolve(msg`${{ via }} does not trust ${{ label }}'s certificate`),
-          detail: serverMessage,
-          // Not retried on its own, but trusting the certificate elsewhere makes reading work again.
-          retryable: true,
-        };
-      }
       return {
         title: resolve(msg`${{ label }} is not answering ${{ via }}`),
         detail: serverMessage,
@@ -298,9 +231,7 @@ export function isLinkedThreadWorking(projection: OrchestrationV2ThreadProjectio
 /** How long a view waits before asking again for a thread whose environment did not answer. */
 export const LINKED_THREAD_RETRY_MS = 15_000;
 
-type HistoryAnchor = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId"> & {
-  readonly ordinal: number;
-};
+type HistoryAnchor = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface LinkedHistoryWindow {
   readonly sequence: number;
@@ -314,25 +245,10 @@ interface LinkedHistoryRequest {
   readonly budget: EarlierHistoryContinuationBudget;
 }
 
-const historyAnchor = (row: OrchestrationV2ProjectedTurnItem): HistoryAnchor => ({
-  sourceThreadId: row.sourceThreadId,
-  sourceItemId: row.sourceItemId,
-  ordinal: row.item.ordinal,
-});
-
-// A rewind elsewhere can remove the anchor itself; an older row of its source still marks the spot,
-// and so does the source's own fork marker, which every row of that source follows.
-// A fork marker names its parent as source with ordinal 0 but sits after the parent's rows.
-function reachesHistoryAnchor(
-  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  anchor: HistoryAnchor,
-): boolean {
+function includesHistoryAnchor(rows: ReadonlyArray<HistoryAnchor>, anchor: HistoryAnchor): boolean {
   return rows.some(
     (row) =>
-      (row.item.type === "fork" && row.item.threadId === anchor.sourceThreadId) ||
-      (row.sourceThreadId === anchor.sourceThreadId &&
-        (row.sourceItemId === anchor.sourceItemId ||
-          (row.item.threadId === anchor.sourceThreadId && row.item.ordinal <= anchor.ordinal))),
+      row.sourceThreadId === anchor.sourceThreadId && row.sourceItemId === anchor.sourceItemId,
   );
 }
 
@@ -374,22 +290,8 @@ export const keepLinkedThreadView = (
       };
 
 /**
- * What a view keeps once its stream ended with an error. Nothing reads page requests any more,
- * so it offers no earlier turns and no page retry; reopening the stream continues from
- * `loadedHistory`.
- */
-export const endLinkedThreadView = (kept: LinkedThreadView): LinkedThreadView =>
-  kept.thread.historyCursor === null && !kept.history.loading && !kept.history.failed
-    ? kept
-    : {
-        ...kept,
-        thread: { ...kept.thread, historyCursor: null },
-        history: { loading: false, failed: false },
-      };
-
-/**
  * Follows a linked environment's thread for as long as something consumes the result. The thread
- * is built from the same stream items and with the same reducer as the owner's view, and older
+ * is built from the same stream items and with the same reducer as a guest page's, and older
  * turns load through the same cursor. A linked environment that stops answering is asked again
  * after a wait, with what was read kept; any other failure ends the stream.
  */
@@ -471,10 +373,14 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
             );
             loadedHistory = { ...loaded, window };
           } else if (window.sequence > kept.thread.sequence) {
-            const oldestRow = kept.thread.projection.visibleTurnItems[0];
-            const oldest = loaded.restoreThrough ?? (oldestRow && historyAnchor(oldestRow));
-            if (oldest && !reachesHistoryAnchor(item.projection.visibleTurnItems, oldest)) {
-              loadedHistory = { window, nextCursor: window.cursor, restoreThrough: oldest };
+            const oldest = loaded.restoreThrough ?? kept.thread.projection.visibleTurnItems[0];
+            if (oldest && !includesHistoryAnchor(item.projection.visibleTurnItems, oldest)) {
+              const { sourceThreadId, sourceItemId } = oldest;
+              loadedHistory = {
+                window,
+                nextCursor: window.cursor,
+                restoreThrough: { sourceThreadId, sourceItemId },
+              };
             }
           }
         }
@@ -620,7 +526,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
           if (
             restoreThrough !== null &&
             (nextCursor === null ||
-              reachesHistoryAnchor(thread.projection?.visibleTurnItems ?? [], restoreThrough))
+              includesHistoryAnchor(thread.projection?.visibleTurnItems ?? [], restoreThrough))
           ) {
             restoreThrough = null;
           }

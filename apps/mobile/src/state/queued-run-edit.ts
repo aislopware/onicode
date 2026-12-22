@@ -11,7 +11,7 @@ import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import {
-  removeComposerContextReferences,
+  replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@onicode/shared/composerContextReferences";
 import {
@@ -63,12 +63,6 @@ export { queuedEditDraftKey } from "./queued-edit-draft-key";
 
 export const getQueuedRunEdit = queuedRunEdits.get;
 
-/** The draft the thread's composer shows now; resolve per call so late inserts follow an edit. */
-export function composerDraftKeyForThread(threadKey: string): string {
-  const edit = getQueuedRunEdit(threadKey);
-  return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
-}
-
 /** A paste into an edit reuses these instead of copying them, so a failed copy cannot lose one. */
 export function queuedEditAttachmentIds(draftKey: string): ReadonlySet<string> {
   for (const [threadKey, edit] of Object.entries(appAtomRegistry.get(queuedRunEdits.atom))) {
@@ -114,7 +108,9 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const startedIds = new Set(
     edit.context?.records.flatMap((record) => ("attachmentId" in record ? [record.contextId] : [])),
   );
-  const recoveredText = removeComposerContextReferences(editDraft.text, startedIds).text;
+  const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
+    startedIds.has(ref.contextId) ? "" : ref.source,
+  );
   const editRestorable = recoveredText.trim().length > 0 || editDraft.attachments.length > 0;
   const modelChanged =
     editDraft.modelSelection !== undefined &&
@@ -258,8 +254,7 @@ export function resolveQueuedEditPayload(input: {
   readonly uploaded: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
 }): {
   readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
-  /** Always set: an edit without one keeps the queued message's old records. */
-  readonly context: OrchestrationMessageContext;
+  readonly context: OrchestrationMessageContext | undefined;
 } {
   const attachments = [
     ...keptQueuedEditAttachments(input.edit, input.draftContext),
@@ -270,7 +265,7 @@ export function resolveQueuedEditPayload(input: {
     input.draftAttachments,
     input.uploaded,
   );
-  if (rebound === undefined) return { attachments, context: { version: 1, records: [] } };
+  if (rebound === undefined) return { attachments, context: undefined };
   const liveIds = new Set(
     attachments.flatMap((attachment) =>
       "id" in attachment && attachment.id ? [attachment.id] : [],
@@ -281,6 +276,6 @@ export function resolveQueuedEditPayload(input: {
   );
   return {
     attachments,
-    context: { version: 1, records },
+    context: records.length > 0 ? { version: 1, records } : undefined,
   };
 }

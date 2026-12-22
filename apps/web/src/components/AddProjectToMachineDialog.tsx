@@ -20,13 +20,12 @@ import {
   cloneUrlProtocol,
   withoutRemoteUrlCredentials,
 } from "@onicode/shared/cloneUrl";
-import { ArrowRightIcon } from "~/icons";
+import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
-import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { useMessages, T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { useFormattingLocale } from "../i18n/I18nProvider";
 import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
@@ -36,7 +35,7 @@ import {
   addProjectToMachine,
   isDefaultCopiedFile,
 } from "../lib/addProjectToMachine";
-import { formatBytes } from "@onicode/client-runtime/byteSize";
+import { formatBytes } from "../lib/formatBytes";
 import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { newProjectId } from "../lib/utils";
 import { readProject, subscribeProject, useProject } from "../state/entities";
@@ -45,7 +44,6 @@ import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/proj
 import { projectEnvironment } from "../state/projects";
 import { useDebouncedValue } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
-import { carryFanoutSelections } from "./chat/draftFanoutSelections";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -63,7 +61,6 @@ import { Label } from "./ui/label";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
-import { clearSearchOnEscape } from "./settings/searchFieldEscape";
 import { textDirection } from "~/textDirection";
 
 interface AddProjectToMachineRequest {
@@ -106,8 +103,6 @@ export function AddProjectToMachineDialogHost() {
 function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRequest }) {
   const m = useMessages();
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
   const id = useId();
   const project = useProject(request.projectRef);
   const handleNewThread = useNewThreadHandler();
@@ -148,8 +143,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const [pathOverride, setPathOverride] = useState<string | null>(null);
   const destinationPath = pathOverride ?? defaultPath;
 
-  const canListFiles = source?.serverConfig != null;
-  const canSearchFiles = canListFiles;
+  const capabilities = source?.serverConfig?.environment.capabilities;
+  const canListFiles = capabilities?.ignoredFileListing === true;
+  const canSearchFiles = canListFiles && capabilities?.ignoredFileSearch === true;
   const allIgnoredFiles = useEnvironmentQuery(
     project && canListFiles
       ? projectEnvironment.listIgnoredFiles({
@@ -220,7 +216,6 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       draft.environmentId === request.projectRef.environmentId &&
       draft.projectId === request.projectRef.projectId
     ) {
-      carryFanoutSelections(draft, targetRef.environmentId);
       drafts.setDraftThreadContext(draftId, {
         projectRef: targetRef,
         environmentSelection: "manual",
@@ -330,7 +325,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 <span>
                   {selectedFiles.size === 0
                     ? gt`no files`
-                    : gt`${plural({ count: selectedFiles.size }, { one: part`+ ${{ count: selectedFiles.size }} file`, other: part`+ ${{ count: selectedFiles.size }} files` })}`}
+                    : gt`${plural(
+                        { count: selectedFiles.size },
+                        {
+                          one: part`+ ${{ count: selectedFiles.size }} file`,
+                          other: part`+ ${{ count: selectedFiles.size }} files`,
+                        },
+                      )}`}
                 </span>
               </div>
               <div className="flex min-w-0 flex-col gap-1">
@@ -430,9 +431,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     <>
                       <span className="text-muted-foreground text-xs">
                         {gt`${{ selected: selectedFiles.size }} of ${{ total: allIgnoredFiles.data?.files.length ?? 0 }}`}
-                        {selectedBytes > 0
-                          ? ` · ${formatBytes(selectedBytes, locale, messages)}`
-                          : ""}
+                        {selectedBytes > 0 ? ` · ${formatBytes(selectedBytes)}` : ""}
                       </span>
                       <Button type="button" variant="ghost" size="xs" onClick={toggleShownFiles}>
                         {allCopyableSelected
@@ -443,19 +442,26 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   ) : null}
                 </div>
                 {canSearchFiles && (allIgnoredFiles.data?.truncated || fileQuery.length > 0) ? (
+                  // Native search inputs clear on Escape even during IME composition.
                   <Input
                     size="sm"
                     type="text"
                     role="searchbox"
+                    enterKeyHint="search"
                     aria-label={gt`Search ignored files`}
                     placeholder={gt`Search ignored files`}
                     value={fileQuery}
                     maxLength={256}
                     onChange={(event) => setFileQuery(event.target.value)}
-                    // Enter would otherwise submit the clone.
                     onKeyDown={(event) => {
+                      // Enter would otherwise submit the clone.
                       if (event.key === "Enter") event.preventDefault();
-                      clearSearchOnEscape(event, fileQuery, () => setFileQuery(""));
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      if (event.key === "Escape" && (fileQuery || event.repeat)) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setFileQuery("");
+                      }
                     }}
                     spellCheck={false}
                     autoComplete="off"
@@ -487,8 +493,20 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 {ignoredFiles.data?.truncated ? (
                   <p className="text-muted-foreground text-xs">
                     {canSearchFiles
-                      ? gt`${plural({ count: files.length }, { one: part`Showing the first ${{ count: files.length }} files. Search to find the rest.`, other: part`Showing the first ${{ count: files.length }} files. Search to find the rest.` })}`
-                      : gt`${plural({ count: files.length }, { one: part`Showing the first ${{ count: files.length }} files.`, other: part`Showing the first ${{ count: files.length }} files.` })}`}
+                      ? gt`${plural(
+                          { count: files.length },
+                          {
+                            one: part`Showing the first ${{ count: files.length }} files. Search to find the rest.`,
+                            other: part`Showing the first ${{ count: files.length }} files. Search to find the rest.`,
+                          },
+                        )}`
+                      : gt`${plural(
+                          { count: files.length },
+                          {
+                            one: part`Showing the first ${{ count: files.length }} files.`,
+                            other: part`Showing the first ${{ count: files.length }} files.`,
+                          },
+                        )}`}
                   </p>
                 ) : null}
                 <p className="text-muted-foreground text-xs">
@@ -544,11 +562,9 @@ function IgnoredFileRow({
   onCheckedChange: (checked: boolean) => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
   const tooLarge = file.byteLength > COPYABLE_FILE_MAX_BYTES;
   return (
-    <label className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-sm not-last:border-b has-disabled:cursor-not-allowed has-disabled:opacity-55">
+    <label className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-sm not-last:border-b has-disabled:cursor-not-allowed has-disabled:opacity-64">
       <Checkbox
         checked={checked}
         disabled={tooLarge || disabled}
@@ -556,7 +572,7 @@ function IgnoredFileRow({
       />
       <span className="min-w-0 flex-1 truncate font-mono text-xs">{file.path}</span>
       <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-        {tooLarge ? gt`Over 1 MB` : formatBytes(file.byteLength, locale, messages)}
+        {tooLarge ? gt`Over 1 MB` : formatBytes(file.byteLength)}
       </span>
     </label>
   );

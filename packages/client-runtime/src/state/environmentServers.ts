@@ -59,7 +59,6 @@ export interface ServerConfigSubscriptionOptions {
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
-  readonly editorUpdates?: boolean;
   readonly modelCapabilityProfiles?: boolean;
 }
 
@@ -278,7 +277,6 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
-      ...(subscription.editorUpdates === true ? { editorUpdates: true } : {}),
       ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
@@ -491,14 +489,18 @@ export interface FetchedWorkspaceSnapshot {
 const MAX_FETCHED_WORKSPACE_SNAPSHOTS = 32;
 
 /**
- * Servers leave per-cwd snapshots out of the config, so the ones this client fetched
- * on demand are merged back in.
+ * Servers with `providerWorkspaceSnapshotsOnDemand` leave per-cwd snapshots out of the config,
+ * so the ones this client fetched are merged back in. Older servers send every snapshot and
+ * their drops, so their config is used as is.
  */
 export function withFetchedWorkspaceSnapshots(
   config: ServerConfig,
   fetched: ReadonlyArray<FetchedWorkspaceSnapshot>,
 ): ServerConfig {
-  if (fetched.length === 0) {
+  if (
+    fetched.length === 0 ||
+    config.environment.capabilities.providerWorkspaceSnapshotsOnDemand !== true
+  ) {
     return config;
   }
   return {

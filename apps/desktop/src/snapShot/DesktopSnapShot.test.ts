@@ -19,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import type * as Electron from "electron";
 import type { PortalShortcutState } from "./PortalCaptureShortcut.ts";
-import { beforeEach, expect, vi } from "vite-plus/test";
+import { beforeEach, vi } from "vite-plus/test";
 
 beforeEach(() => {
   portalShortcutInstances.length = 0;
@@ -449,23 +449,6 @@ const readAccessibleWindowContext = (
     sourceTitle,
     imageSize,
   });
-type AccessibilityTreeFixture = {
-  readonly name?: string;
-  readonly value?: string;
-  readonly children: ReadonlyArray<AccessibilityTreeFixture>;
-};
-const capturing = (root: AccessibilityTreeFixture, truncated: { byNodes?: boolean } = {}) => {
-  const nodes: Array<{ element: { name?: string; value?: string } }> = [];
-  const visit = ({ children, ...element }: AccessibilityTreeFixture) => {
-    nodes.push({ element });
-    for (const child of children) visit(child);
-  };
-  visit(root);
-  return vi.fn(async () => ({
-    nodes,
-    truncated: { byDepth: false, byNodes: false, byTime: false, byCancel: false, ...truncated },
-  }));
-};
 accessibilityProcessReadMock.mockImplementation((request) => ({
   started: Promise.resolve(),
   result: readAccessibleWindowContext(
@@ -761,7 +744,7 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
   };
 }
 
-it.effect.each(["darwin", "win32"] as const)(
+it.effect.each(["darwin"] as const)(
   "drops shortcut bursts during flight and accepts a fresh capture after landing on %s",
   (platform) => {
     const fixture = concurrentCaptureFixture(platform, true);
@@ -914,7 +897,7 @@ it.effect("captures and reads Windows windows in physical pixels on a scaled dis
         children: async () => [],
       },
     ],
-    capture: capturing({ name, value, children: [] }),
+    tree: async () => ({ name, value, children: [] }),
   });
   activeWindowMock.mockReset().mockResolvedValue(active);
   screenToDipRectMock.mockImplementation(() => ({ x: 5, y: 10, width: 400, height: 300 }));
@@ -1012,7 +995,7 @@ it.effect.each([
               children: async () => [],
             },
           ],
-          capture: capturing({ name: "Editor", value: "Verified text", children: [] }),
+          tree: async () => ({ name: "Editor", value: "Verified text", children: [] }),
         },
       ],
     });
@@ -1102,7 +1085,7 @@ it("does not let a failed transition fail landing or capture completion", async 
   }
 });
 
-it.each(["darwin", "win32", "linux"] as const)(
+it.each(["darwin", "win32"] as const)(
   "extracts the same structured accessibility tree on %s",
   async (platform) => {
     const bounds = { x: 100, y: 200, width: 800, height: 600 };
@@ -1110,7 +1093,7 @@ it.each(["darwin", "win32", "linux"] as const)(
       role: "window",
       name: "Editor",
       bounds,
-      capture: capturing({
+      tree: async () => ({
         name: "Editor",
         children: [
           { name: "Save", children: [] },
@@ -1163,14 +1146,9 @@ it.each(["darwin", "win32", "linux"] as const)(
   },
 );
 
-it.each([
-  ["darwin", "", "value", 650, false],
-  ["linux", "wayland", "value", 650, false],
-  ["darwin", "", "name", 100, false],
-  ["darwin", "", "value", 650, true],
-] as const)(
-  "preserves long text outside the scroll view on %s %s (%s, capture cut by nodes: %s)",
-  async (platform, session, field, lines, cutByNodes) => {
+it.each([["darwin", "", "value", 650]] as const)(
+  "preserves long text outside the scroll view on %s %s (%s)",
+  async (platform, session, field, lines) => {
     const text = `${"Document line\n".repeat(lines)}End of document`;
     vi.stubEnv("XDG_SESSION_TYPE", session);
     const bounds = { x: 0, y: 0, width: 800, height: 600 };
@@ -1178,15 +1156,7 @@ it.each([
       role: "window",
       name: "Editor",
       bounds,
-      capture: capturing(
-        {
-          name: "Editor",
-          children: [
-            field === "name" ? { name: text, children: [] } : { value: text, children: [] },
-          ],
-        },
-        { byNodes: cutByNodes },
-      ),
+      tree: async () => ({ name: "Editor", children: [{ [field]: text, children: [] }] }),
       children: async () => [
         { role: "text_area", [field]: text, bounds, children: async () => [] },
       ],
@@ -1204,13 +1174,7 @@ it.each([
       assert.deepEqual(result?.accessibility, {
         format: "flat-text",
         text: `Editor\n${text}`,
-        truncated: cutByNodes,
-      });
-      // The flat text walk spends one of its node budget on the root it wraps the capture in.
-      expect(window.capture).toHaveBeenCalledWith({
-        maxDepth: 512,
-        maxNodes: 9_999,
-        timeout: 3_000,
+        truncated: false,
       });
     } finally {
       vi.unstubAllEnvs();
@@ -1218,38 +1182,40 @@ it.each([
   },
 );
 
-it.each([
-  ["com.google.Chrome", "Google Chrome – Profile"],
-  ["org.chromium.Chromium", "Chromium"],
-])("reads macOS %s page context with an accessibility title suffix", async (bundleId, suffix) => {
-  const title = "Issues · aislopware/onicode";
-  const bounds = { x: 0, y: 33, width: 1470, height: 857 };
-  const window = {
-    role: "window",
-    name: `${title} - ${suffix}`,
-    bounds,
-    capture: capturing({ name: title, children: [{ name: "New issue", children: [] }] }),
-    children: async () => [{ role: "button", name: "New issue", bounds, children: async () => [] }],
-  };
-  accessibilityByPidMock.mockReset().mockImplementation(async (pid: number) => ({
-    children: async () => (pid === 42 ? [window] : []),
-  }));
+it.each([["com.google.Chrome", "Google Chrome – Profile"]])(
+  "reads macOS %s page context with an accessibility title suffix",
+  async (bundleId, suffix) => {
+    const title = "Issues · aislopware/onicode";
+    const bounds = { x: 0, y: 33, width: 1470, height: 857 };
+    const window = {
+      role: "window",
+      name: `${title} - ${suffix}`,
+      bounds,
+      tree: async () => ({ name: title, children: [{ name: "New issue", children: [] }] }),
+      children: async () => [
+        { role: "button", name: "New issue", bounds, children: async () => [] },
+      ],
+    };
+    accessibilityByPidMock.mockReset().mockImplementation(async (pid: number) => ({
+      children: async () => (pid === 42 ? [window] : []),
+    }));
 
-  const context = await readAccessibleWindowContext(
-    { title, bounds, owner: { processId: 42, bundleId } },
-    "darwin",
-    title,
-  );
+    const context = await readAccessibleWindowContext(
+      { title, bounds, owner: { processId: 42, bundleId } },
+      "darwin",
+      title,
+    );
 
-  assert.equal(context?.accessibleText, `${title}\nNew issue`);
-  assert.equal(context?.accessibility?.format, "element-tree");
-  assert.equal(
-    context?.accessibility?.format === "element-tree"
-      ? context.accessibility.root.children[0]?.name
-      : undefined,
-    "New issue",
-  );
-});
+    assert.equal(context?.accessibleText, `${title}\nNew issue`);
+    assert.equal(context?.accessibility?.format, "element-tree");
+    assert.equal(
+      context?.accessibility?.format === "element-tree"
+        ? context.accessibility.root.children[0]?.name
+        : undefined,
+      "New issue",
+    );
+  },
+);
 
 it.effect("flags revoked macOS permissions on read and re-registers once they return", () => {
   accessibilityTrustedMock.mockReset().mockReturnValue(true);
@@ -1540,7 +1506,7 @@ it.effect("waits to apply settings while permissions are pending", () => {
   ).pipe(Effect.provide(layer));
 });
 
-it.effect.each([false, true])(
+it.effect.each([false])(
   "tests macOS capture without publishing it and cleans up, failure=%s",
   (fails) => {
     const active = {

@@ -354,67 +354,6 @@ it.effect(
     }).pipe(Effect.provide(layerSql)),
 );
 
-it.effect("sql: resuming time counts MCP sends and scheduled runs, not notifications", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const threadId = yield* createThread("agent-woken");
-    yield* createRun(threadId);
-    const message = (
-      id: string,
-      createdBy: "user" | "agent",
-      creationSource: "web" | "mcp" | "provider",
-      at: DateTime.Utc,
-      scheduledTaskId?: ScheduledTaskId,
-    ) =>
-      store.apply({
-        id: EventId.make(`event:settlement:${id}`),
-        type: "message.updated",
-        threadId,
-        occurredAt: at,
-        payload: {
-          createdBy,
-          creationSource,
-          ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
-          id: MessageId.make(`message:settlement:${id}`),
-          threadId,
-          runId: null,
-          nodeId: null,
-          role: "user",
-          text: id,
-          attachments: [],
-          streaming: false,
-          createdAt: at,
-          updatedAt: at,
-        },
-      });
-    const written = DateTime.subtract(now, { hours: 3 });
-    const sent = DateTime.subtract(now, { hours: 2 });
-    const scheduled = DateTime.subtract(now, { hours: 1 });
-    yield* message("written", "user", "web", written);
-    yield* message("sent", "agent", "mcp", sent);
-    // An MCP edit of a desktop-created task keeps its creation source, so its runs send this pair.
-    yield* message("scheduled", "agent", "web", scheduled, ScheduledTaskId.make("task:edited"));
-    yield* message("notification", "agent", "provider", now);
-
-    const [candidate] = yield* store.getSettlementCandidates(threadId);
-    assert.isDefined(candidate);
-    assert.equal(DateTime.formatIso(candidate.latestUserMessageAt!), DateTime.formatIso(now));
-    assert.equal(
-      DateTime.formatIso(candidate.latestResumingMessageAt!),
-      DateTime.formatIso(scheduled),
-    );
-    const resumedAt = yield* store.getLatestResumingMessageAt(threadId);
-    assert.equal(DateTime.formatIso(resumedAt!), DateTime.formatIso(scheduled));
-    const shellThread = (yield* store.getShellSnapshot()).threads.find(
-      (thread) => thread.id === threadId,
-    );
-    assert.equal(
-      DateTime.formatIso(shellThread!.latestUserAuthoredMessageAt!),
-      DateTime.formatIso(written),
-    );
-  }).pipe(Effect.provide(layerSql)),
-);
-
 const pullRequestLink = (number: number) => ({
   host: "github.com",
   repository: "owner/repository",
@@ -431,9 +370,9 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
     const store = yield* ProjectionStore.ProjectionStoreV2;
     yield* createThread("no-links");
     yield* createThread("empty-links", { pullRequests: [] });
-    yield* createThread("archived-link", {
+    const archived = yield* createThread("archived-link", {
       archivedAt: old,
-      pullRequests: [pullRequestLink(1), { ...pullRequestLink(5), source: "stack-dismissed" }],
+      pullRequests: [pullRequestLink(1)],
     });
     const settled = yield* createThread("settled-link", {
       settledOverride: "settled",
@@ -459,27 +398,24 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
       },
     });
     const threads = yield* store.getThreadsWithPullRequests().pipe(Effect.withTracer(tracer));
-    const linkKeys = yield* store.getPullRequestLinkKeys.pipe(Effect.withTracer(tracer));
+    const withArchived = yield* store
+      .getThreadsWithPullRequests(undefined, { includeArchived: true })
+      .pipe(Effect.withTracer(tracer));
     const sweepQueries = statements.filter((statement) =>
       statement.includes("FROM orchestration_v2_projection_threads"),
     );
     assert.lengthOf(sweepQueries, 2);
     const sql = yield* SqlClient.SqlClient;
-    // Both active and archived-inclusive PR sweeps walk the pull request index instead of scanning
-    // every thread. Migration 162 dropped updated_at from that index so touches skip it, so active
-    // sweeps sort only the PR-linked rows in a small temp B-tree.
-    const activePlan = (yield* sql.unsafe<{ readonly detail: string }>(
-      `EXPLAIN QUERY PLAN ${sweepQueries[0]}`,
-    ))
-      .map((row) => row.detail)
-      .join("\n");
-    assert.include(activePlan, "orchestration_v2_projection_threads_pull_requests_idx");
-    const linkKeysPlan = (yield* sql.unsafe<{ readonly detail: string }>(
-      `EXPLAIN QUERY PLAN ${sweepQueries[1]}`,
-    ))
-      .map((row) => row.detail)
-      .join("\n");
-    assert.include(linkKeysPlan, "orchestration_v2_projection_threads_pull_requests_idx");
+    // Both sweeps walk the pull request index in order instead of scanning and sorting every thread.
+    for (const sweepQuery of sweepQueries) {
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${sweepQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(plan, "orchestration_v2_projection_threads_pull_requests_idx");
+      assert.notInclude(plan, "TEMP B-TREE");
+    }
     assert.deepEqual(
       threads.map((thread) => [thread.id, thread.settledOverride, thread.pullRequests?.length]),
       [
@@ -492,11 +428,8 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
       [open],
     );
     assert.deepEqual(
-      linkKeys.toSorted((left, right) => left.number - right.number),
-      [1, 2, 3, 4].map((number) => {
-        const { host, repository, url } = pullRequestLink(number);
-        return { host, repository, number, url };
-      }),
+      withArchived.map((thread) => thread.id),
+      [settled, archived, open],
     );
   }).pipe(Effect.provide(layerSql)),
 );
@@ -508,17 +441,20 @@ it.effect("sql: pull request sweeps decode only threads written since the last r
       pullRequests: [pullRequestLink(1)],
     });
     const changed = yield* createThread("sweep-changed", { pullRequests: [pullRequestLink(2)] });
+    const archived = yield* createThread("sweep-archived", {
+      archivedAt: old,
+      pullRequests: [pullRequestLink(3)],
+    });
     const byId = (threads: ReadonlyArray<ProjectionStore.ProjectionThreadPullRequests>) =>
       new Map(threads.map((thread) => [thread.id, thread]));
 
     const first = byId(yield* store.getThreadsWithPullRequests());
-
-    // An updated_at-only touch leaves payload_json unchanged and keeps hitting the PR decode cache.
-    const sql = yield* SqlClient.SqlClient;
-    yield* ProjectionStore.writeThreadTouches(
-      sql,
-      new Map([[unchanged, DateTime.formatIso(DateTime.add(now, { minutes: 5 }))]]),
+    const withArchived = byId(
+      yield* store.getThreadsWithPullRequests(undefined, { includeArchived: true }),
     );
+    // The other variant reuses rows it shares with the active read.
+    assert.strictEqual(withArchived.get(unchanged), first.get(unchanged));
+    assert.isDefined(withArchived.get(archived));
 
     yield* createThread("sweep-changed", {
       pullRequests: [pullRequestLink(2), pullRequestLink(4)],
@@ -546,27 +482,6 @@ it.effect("sql: pull request sweeps decode only threads written since the last r
       second.get(changed)?.pullRequests?.map((link) => link.number),
       [2, 4],
     );
-  }).pipe(Effect.provide(layerSql)),
-);
-
-it.effect("sql: pull request sweeps evict threads that leave the sweep", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const leaving = yield* createThread("sweep-leaving", { pullRequests: [pullRequestLink(1)] });
-    const readSweep = store
-      .getThreadsWithPullRequests()
-      .pipe(Effect.map((threads) => threads.find((thread) => thread.id === leaving)));
-
-    const first = yield* readSweep;
-    assert.isDefined(first);
-    yield* createThread("sweep-leaving", { pullRequests: [] });
-    assert.isUndefined(yield* readSweep);
-
-    // The identical payload returns, so only an evicted entry decodes afresh.
-    yield* createThread("sweep-leaving", { pullRequests: [pullRequestLink(1)] });
-    const restored = yield* readSweep;
-    assert.deepEqual(restored, first);
-    assert.notStrictEqual(restored, first);
   }).pipe(Effect.provide(layerSql)),
 );
 
@@ -749,6 +664,7 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       .map((row) => row.detail)
       .join("\n");
     assert.include(sweepPlan, "orchestration_v2_projection_threads_active_shell_idx");
+    assert.notInclude(sweepPlan, "TEMP B-TREE");
 
     const singlePlan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${candidateQueries[1]!}`,

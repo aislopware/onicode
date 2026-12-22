@@ -230,8 +230,8 @@ export const replayLog = <
   const unlogged = reads.length === 0 ? undefined : sharedReads.lazyValues(
     component.definition.name,
     reads,
-    (provider) => {
-      const read = reads.find((read) => read.provider === provider)!
+    (owner) => {
+      const read = reads.find((read) => read.owner === owner)!
       throw new Error(
         `${label}: ${component.definition.name} reads the shared state of ${read.key.name}, which the log holds only from its first Update`
       )

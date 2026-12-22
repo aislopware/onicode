@@ -1,11 +1,10 @@
 import {
   type EnvironmentId,
-  isMovedThread,
+  isMovedThreadId,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
-  type ServerConfig,
   WS_METHODS,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
@@ -15,10 +14,8 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { offersLinkedEnvironments } from "../linkRequest.ts";
 import {
   followLinkedThread,
-  endLinkedThreadView,
   keepLinkedThreadView,
   type LinkedThreadView,
 } from "../linkedThread.ts";
@@ -106,10 +103,6 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
         const live = get(stream);
         if (AsyncResult.isSuccess(live)) {
           get.set(kept, keepLinkedThreadView(get.once(kept), live.value));
-        } else if (AsyncResult.isFailure(live)) {
-          const last = get.once(kept);
-          const ended = last === null ? null : endLinkedThreadView(last);
-          if (ended !== last) get.set(kept, ended);
         }
         return live;
       },
@@ -243,10 +236,9 @@ type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
  */
 export const threadAwaitsAdoption = (thread: {
   readonly id: string;
-  readonly lineage: { readonly rootThreadId: string };
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"] | null;
 }): boolean =>
-  isMovedThread(thread) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
+  isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
 
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
@@ -286,11 +278,6 @@ const EXPIRY_WARNING_DAYS = 5;
 export type PeerLinkHealth =
   | { readonly kind: "reachable"; readonly expiresInDays: number | null }
   | { readonly kind: "unreachable"; readonly detail: string | null }
-  | {
-      readonly kind: "version_mismatch";
-      readonly detail: string;
-      readonly peerVersion: string | null;
-    }
   | { readonly kind: "failing"; readonly detail: string }
   | { readonly kind: "expired" };
 
@@ -302,15 +289,6 @@ export type PeerLinkHealth =
 export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLinkHealth {
   if (link.status === "expired" || DateTime.isLessThanOrEqualTo(link.expiresAt, now)) {
     return { kind: "expired" };
-  }
-  if (link.status === "version_mismatch") {
-    return {
-      kind: "version_mismatch",
-      detail:
-        link.lastError ??
-        "This linked environment runs a different Onicode version and must be updated to match.",
-      peerVersion: link.peerVersion ?? null,
-    };
   }
   if (link.status === "unreachable") return { kind: "unreachable", detail: link.lastError };
   if (link.lastError !== null) return { kind: "failing", detail: link.lastError };
@@ -327,46 +305,26 @@ export interface LinkThroughRoute {
 }
 
 /**
- * Whether an environment offers links and can get a pairing code from a machine it links to,
- * for another environment's link there.
- */
-export const offersLinkThrough = (
-  config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
-): boolean => offersLinkedEnvironments(config);
-
-export interface LinkThroughOffer extends LinkThroughRoute {
-  /** This client's session on the linking environment may hand out the chosen access. */
-  readonly pairs: boolean;
-}
-
-/**
  * The machines `sourceEnvironmentId` can link to without a pasted code: those another of the
  * client's environments reaches over a full-access link that answers. `hosts` are environments
- * the client is connected to and manages access on, the only ones it may ask. Those in `pairs`,
- * where its session may hand out the chosen access, come first.
+ * the client is connected to and manages access on, the only ones it may ask.
  */
 export function linkThroughRoutes(input: {
   readonly sourceEnvironmentId: EnvironmentId;
   readonly hosts: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
-    readonly config: Pick<ServerConfig, "environment" | "settings"> | null;
     readonly links: ReadonlyArray<PeerLinkSummary>;
   }>;
-  readonly pairs: ReadonlySet<EnvironmentId>;
   readonly now: DateTime.Utc;
-}): ReadonlyMap<EnvironmentId, LinkThroughOffer> {
-  const routes = new Map<EnvironmentId, LinkThroughOffer>();
+}): ReadonlyMap<EnvironmentId, LinkThroughRoute> {
+  const routes = new Map<EnvironmentId, LinkThroughRoute>();
   for (const host of input.hosts) {
-    if (host.environmentId === input.sourceEnvironmentId || !offersLinkThrough(host.config)) {
-      continue;
-    }
-    const pairs = input.pairs.has(host.environmentId);
+    if (host.environmentId === input.sourceEnvironmentId) continue;
     for (const link of host.links) {
-      const known = routes.get(link.environmentId);
       if (
         link.environmentId === input.sourceEnvironmentId ||
         link.access !== "full-access" ||
-        (known !== undefined && (known.pairs || !pairs)) ||
+        routes.has(link.environmentId) ||
         peerLinkHealth(link, input.now).kind !== "reachable"
       ) {
         continue;
@@ -376,7 +334,6 @@ export function linkThroughRoutes(input: {
         environmentId: link.environmentId,
         label: link.label,
         urls: link.urls,
-        pairs,
       });
     }
   }

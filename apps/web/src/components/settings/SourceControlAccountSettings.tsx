@@ -1,5 +1,5 @@
 import type { EnvironmentId, SourceControlProviderAuth } from "@onicode/contracts";
-import { EyeIcon, EyeOffIcon } from "~/icons";
+import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, Var } from "gt-react";
 
@@ -106,7 +106,7 @@ export function SourceControlAccountSettings({
       <p className="text-xs text-muted-foreground">
         <T>
           Sign in with{" "}
-          <code className="rounded-sm bg-muted px-1 py-px text-2xs">
+          <code className="rounded bg-muted px-1 py-px text-2xs">
             <Var>{credentials.loginCommand}</Var>
           </code>{" "}
           on the server host, then rescan to choose accounts here.
@@ -121,7 +121,7 @@ export function SourceControlAccountSettings({
         <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
           <T>
             Choose which{" "}
-            <code className="rounded-sm bg-muted px-1 py-px text-2xs">
+            <code className="rounded bg-muted px-1 py-px text-2xs">
               <Var>{cliName}</Var>
             </code>{" "}
             login each <Var>{label}</Var> host uses, or turn a host off.
@@ -263,7 +263,7 @@ export function SourceControlAccountSettings({
             {group.broken.map((entry) => (
               <p
                 key={entry.account}
-                className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground"
+                className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground/70"
               >
                 {entry.error ? (
                   <T>

@@ -209,7 +209,7 @@ function buildActiveShellSnapshot(input: {
 
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
+  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt"
 > & { readonly hasRemoteTasks?: boolean };
 
 /**
@@ -217,7 +217,6 @@ type ShellTrimRow = Pick<
  * store's index, so a snapshot read only for the rows it sends trims the same way.
  */
 interface ShellTrimFacts {
-  /** Subagents and workflow steps, whose transcript events the shell stream drops. */
   readonly subagentThreadIds: Set<string>;
   /** Only the store's index knows these; shells alone leave it empty. */
   readonly remoteTaskParentIds: ReadonlySet<string>;
@@ -233,12 +232,6 @@ interface ShellTrimFacts {
 
 const NEWEST_SETTLED_KEPT = 25;
 
-// False for a thread shown only inside another view: a subagent in its parent's, a workflow step
-// in its run's.
-const shownWhenIdle = (
-  lineage: Pick<OrchestrationV2ThreadShell["lineage"], "relationshipToParent" | "workflowStep">,
-) => lineage.relationshipToParent !== "subagent" && lineage.workflowStep !== true;
-
 function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const subagentParentIds = new Set<string>();
   const subagentThreadIds = new Set<string>();
@@ -249,11 +242,8 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     if (row.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(row.id);
       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
-    } else if (row.lineage.workflowStep === true) {
-      subagentThreadIds.add(row.id);
     } else if (
       isListedThreadLineage(row.lineage) &&
-      row.delegatedFrom == null &&
       row.settledOverride === "settled" &&
       row.settledAt !== null
     ) {
@@ -297,10 +287,10 @@ function subagentChainIds<Row extends Pick<OrchestrationV2ThreadShell, "id" | "l
   let byId: Map<string, Row> | undefined;
   const kept = new Set<string>();
   for (const row of rows) {
-    if (shownWhenIdle(row.lineage) || !keep(row)) continue;
+    if (row.lineage.relationshipToParent !== "subagent" || !keep(row)) continue;
     byId ??= new Map(rows.map((row) => [row.id, row]));
     let current: Row | undefined = row;
-    while (current !== undefined && !shownWhenIdle(current.lineage) && !kept.has(current.id)) {
+    while (current?.lineage.relationshipToParent === "subagent" && !kept.has(current.id)) {
       kept.add(current.id);
       const parentId: string | null = current.lineage.parentThreadId;
       current = parentId === null ? undefined : byId.get(parentId);
@@ -329,7 +319,9 @@ function omitIdleSubagentShellsWith(
     threads,
     (thread) => isLiveSubagentShell(thread) || facts.remoteTaskParentIds.has(thread.id),
   );
-  return threads.filter((thread) => shownWhenIdle(thread.lineage) || kept.has(thread.id));
+  return threads.filter(
+    (thread) => thread.lineage.relationshipToParent !== "subagent" || kept.has(thread.id),
+  );
 }
 
 function omitOlderSettledShellsWith(
@@ -375,10 +367,9 @@ function omitOlderSettledShellsWith(
 }
 
 /**
- * Idle subagents and workflow steps have no sidebar row; opted-in clients read them from their
- * family or run. A child stays while live or the parent of a linked environment's task, with every
- * subagent above it, so walks over shell rows never meet a gap. `guardShellChains` covers a
- * dormant chain that wakes.
+ * Idle subagents have no sidebar row; opted-in clients read them from their thread family. A child
+ * stays while live or the parent of a linked environment's task, with every subagent above it, so
+ * walks over shell rows never meet a gap. `guardShellChains` covers a dormant chain that wakes.
  */
 export function omitIdleSubagentShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
@@ -442,7 +433,7 @@ function selectSubscriberThreads(
   );
   const beforeMs = facts.olderSettledBeforeMs;
   const ids = index.flatMap((entry) =>
-    !shownWhenIdle(entry.lineage)
+    entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
         : []
@@ -586,8 +577,6 @@ export type ShellApplicationEvent =
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
       readonly acknowledgesCommand?: true;
-      /** True only when every coalesced event in this batch was a streaming assistant text delta. */
-      readonly streamingOnly?: true;
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
@@ -626,7 +615,7 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
-/** Focused subagents and workflow steps receive these updates through their thread subscription. */
+/** Focused subagents receive these updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
@@ -634,7 +623,9 @@ export function shouldPublishShellApplicationEvent(
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
   if (event.type === "thread.created") {
-    if (!shownWhenIdle(event.payload.lineage)) subagentThreadIds.add(event.threadId);
+    if (event.payload.lineage.relationshipToParent === "subagent") {
+      subagentThreadIds.add(event.threadId);
+    }
     return true;
   }
   if (event.type === "thread.deleted") {
@@ -657,9 +648,6 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
         sequence: stored.sequence,
         event: { threadId: stored.event.threadId },
         ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
-        ...(stored.event.type === "message.updated" &&
-          stored.event.payload.role === "assistant" &&
-          stored.event.payload.streaming === true && { streamingOnly: true }),
       };
 }
 
@@ -673,35 +661,12 @@ export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
         ? `project:${stored.aggregateId}`
         : `thread:${stored.event.threadId}`;
     const previous = latestByAggregate.get(key);
-    if ("aggregateKind" in stored) {
-      latestByAggregate.set(key, stored);
-      continue;
-    }
-    const acknowledgesCommand =
-      ("acknowledgesCommand" in stored && stored.acknowledgesCommand === true) ||
-      (previous !== undefined &&
-        "acknowledgesCommand" in previous &&
-        previous.acknowledgesCommand === true);
-    // Combine streamingOnly with AND across the batch so any other event clears it.
-    const streamingOnly =
-      !acknowledgesCommand &&
-      "streamingOnly" in stored &&
-      stored.streamingOnly === true &&
-      (previous === undefined || ("streamingOnly" in previous && previous.streamingOnly === true));
-    const base = {
-      ...stored,
-      ...(acknowledgesCommand ? { acknowledgesCommand: true as const } : {}),
-    };
-    if (streamingOnly) {
-      latestByAggregate.set(key, { ...base, streamingOnly: true as const } as A);
-    } else if ("streamingOnly" in base) {
-      const { streamingOnly: _drop, ...withoutStreamingOnly } = base as A & {
-        readonly streamingOnly?: true;
-      };
-      latestByAggregate.set(key, withoutStreamingOnly as A);
-    } else {
-      latestByAggregate.set(key, base as A);
-    }
+    latestByAggregate.set(
+      key,
+      previous && "acknowledgesCommand" in previous
+        ? { ...stored, acknowledgesCommand: true }
+        : stored,
+    );
   }
   return Array.from(latestByAggregate.values()).sort(
     (left, right) => left.sequence - right.sequence,
@@ -788,18 +753,10 @@ export function dedupeShellEnrichment<E, R>(
         }
         if (
           item.resolvedRepositoryIdentityRoots === undefined ||
-          item.snapshot.archivedThreads.length > 0 ||
-          (item.snapshot.threads.length > 0 &&
-            (item.snapshot.projects.length > 0 || item.resolvedRepositoryIdentityRoots.length > 0))
+          item.snapshot.threads.length > 0 ||
+          item.snapshot.archivedThreads.length > 0
         ) {
           previous = undefined;
-          return true;
-        }
-        if (
-          item.snapshot.threads.length > 0 &&
-          item.snapshot.projects.length === 0 &&
-          item.resolvedRepositoryIdentityRoots.length === 0
-        ) {
           return true;
         }
         const roots = new Set(item.resolvedRepositoryIdentityRoots);
@@ -818,30 +775,19 @@ export function dedupeShellEnrichment<E, R>(
   });
 }
 
-/**
- * A failed lookup's root rides along unmarked, which ends its pending state but keeps identities.
- */
 export function shellStreamItemFromEnrichmentRefresh(input: {
   readonly snapshot: OrchestrationV2ShellSnapshot;
-  readonly changes: ReadonlyArray<{
-    readonly workspaceRoot: string;
-    readonly repositoryIdentityResolved?: boolean;
-  }>;
+  readonly changes: ReadonlyArray<{ readonly workspaceRoot: string }>;
 }): Extract<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" }> {
-  const changedRoots = new Set(input.changes.map((change) => change.workspaceRoot));
   const resolvedRepositoryIdentityRoots = [
-    ...new Set(
-      input.changes.flatMap((change) =>
-        change.repositoryIdentityResolved === false ? [] : [change.workspaceRoot],
-      ),
-    ),
+    ...new Set(input.changes.map((change) => change.workspaceRoot)),
   ];
   return {
     kind: "snapshot",
     snapshot: {
       ...input.snapshot,
       projects: input.snapshot.projects.filter((project) =>
-        changedRoots.has(project.workspaceRoot),
+        resolvedRepositoryIdentityRoots.includes(project.workspaceRoot),
       ),
       threads: [],
       archivedThreads: [],
@@ -898,35 +844,17 @@ export function shellStreamItemsFromInitialSnapshot(input: {
   return [authoritative, enrichmentSnapshotItem(input.snapshot, rootsToConfirmNull)];
 }
 
-/**
- * A resume sends no authoritative frame, so a root without an identity that the server is no
- * longer looking up rides along unmarked: it ends a pending state the client kept from before.
- */
 export function shellStreamItemsFromResumeSnapshot(input: {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
 }): ReadonlyArray<Extract<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" }>> {
-  const resolvedRoots = new Set(input.resolvedRepositoryIdentityRoots);
-  const projects = input.snapshot.projects.filter(
-    (project) =>
-      resolvedRoots.has(project.workspaceRoot) ||
-      (project.repositoryIdentity == null && project.repositoryIdentityPending !== true),
-  );
-  if (projects.length === 0) return [];
-  return [
-    {
-      kind: "snapshot",
-      snapshot: { ...input.snapshot, projects, threads: [], archivedThreads: [] },
-      resolvedRepositoryIdentityRoots: [...resolvedRoots],
-    },
-  ];
+  if (input.resolvedRepositoryIdentityRoots.length === 0) {
+    return [];
+  }
+  return [enrichmentSnapshotItem(input.snapshot, input.resolvedRepositoryIdentityRoots)];
 }
 
 const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
-// A working thread's item counts move with every tool call, and until the run ends clients
-// read only whether a count is zero. Sending each one wakes every client's radio and rebuilds
-// its thread lists several times a second for nothing they show.
-const STREAMING_THREAD_SHELL_RESEND_MS = 30_000;
 const MAX_SHELL_PATCH_FIELDS = 12;
 const MAX_TRACKED_SHELL_THREADS = 2_048;
 
@@ -991,30 +919,9 @@ export function diffThreadShell(
   return patch as OrchestrationV2ThreadShellPatch;
 }
 
-export interface TrackedShellEntry {
+interface TrackedShellEntry {
   readonly thread: OrchestrationV2ThreadShell;
   readonly sentAt: number;
-}
-
-/**
- * Whether a coalesced thread event is guaranteed to be masked out by downstream dedupe
- * (`skipUnchangedThreadShells` or `applyShellStreamWireOptions`), so reading `getThreadShell`
- * from SQLite can be skipped with an identical wire sequence.
- */
-export function canSkipStreamingShellRead(
-  lastSent: ReadonlyMap<OrchestrationV2ThreadShell["id"], TrackedShellEntry>,
-  stored: Extract<ShellApplicationEvent, { readonly event: unknown }>,
-  now: number,
-): boolean {
-  if (stored.streamingOnly !== true || stored.acknowledgesCommand === true) return false;
-  const previous = lastSent.get(stored.event.threadId);
-  if (previous === undefined) return false;
-  return (
-    previous.thread.activeRunId !== null &&
-    previous.thread.itemCount > 0 &&
-    previous.thread.visibleItemCount > 0 &&
-    now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS
-  );
 }
 
 function rememberSentThread(
@@ -1034,7 +941,6 @@ interface ShellStreamWireOptions {
   readonly compactShell?: boolean;
   readonly compactIds?: boolean;
   readonly acceptShellDeltas?: boolean;
-  readonly lastSent?: Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>;
 }
 
 /**
@@ -1053,38 +959,17 @@ export function applyShellStreamWireOptions<E, R>(
   // Transform per chunk so rechunked replay+synchronized batches stay in one RPC frame.
   return stream.pipe(
     Stream.mapAccumArrayEffect(
-      () => options.lastSent ?? new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>(),
+      () => new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>(),
       (lastSent, items) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
           const sent: Array<OrchestrationV2ShellStreamItem> = [];
           for (const item of items) {
             switch (item.kind) {
               case "snapshot": {
-                if (acceptShellDeltas) {
-                  if (item.resolvedRepositoryIdentityRoots === undefined) {
-                    lastSent.clear();
-                    for (const thread of item.snapshot.threads) {
-                      rememberSentThread(lastSent, thread, now);
-                    }
-                  } else if (
-                    item.snapshot.projects.length === 0 &&
-                    item.resolvedRepositoryIdentityRoots.length === 0
-                  ) {
-                    for (const thread of item.snapshot.threads) {
-                      const existing = lastSent.get(thread.id);
-                      const nextBlocked = thread.blockedOnThreadWait === true;
-                      if (
-                        existing !== undefined &&
-                        existing.thread.activeRunId !== null &&
-                        existing.thread.activeRunId === thread.activeRunId &&
-                        (existing.thread.blockedOnThreadWait === true) !== nextBlocked
-                      ) {
-                        // Invalidate rather than mutating `blockedOnThreadWait`: older clients
-                        // ignore thread rows on enrichment snapshots, so deleting ensures the next
-                        // domain event sends a full `thread.updated` instead of desyncing deltas.
-                        lastSent.delete(thread.id);
-                      }
-                    }
+                if (acceptShellDeltas && item.resolvedRepositoryIdentityRoots === undefined) {
+                  lastSent.clear();
+                  for (const thread of item.snapshot.threads) {
+                    rememberSentThread(lastSent, thread, now);
                   }
                 }
                 sent.push({
@@ -1164,21 +1049,15 @@ export function applyShellStreamWireOptions<E, R>(
   );
 }
 
-function sameThreadShellIgnoringFields(
+function sameThreadShellIgnoringUpdatedAt(
   left: OrchestrationV2ThreadShell,
   right: OrchestrationV2ThreadShell,
-  ignoreItemCounts: boolean,
 ): boolean {
   const leftObj = left as Readonly<Record<string, unknown>>;
   const rightObj = right as Readonly<Record<string, unknown>>;
   let leftCount = 0;
   for (const key in leftObj) {
-    if (
-      !Object.hasOwn(leftObj, key) ||
-      key === "updatedAt" ||
-      (ignoreItemCounts && (key === "itemCount" || key === "visibleItemCount")) ||
-      leftObj[key] === undefined
-    ) {
+    if (!Object.hasOwn(leftObj, key) || key === "updatedAt" || leftObj[key] === undefined) {
       continue;
     }
     leftCount++;
@@ -1186,50 +1065,28 @@ function sameThreadShellIgnoringFields(
   }
   let rightCount = 0;
   for (const key in rightObj) {
-    if (
-      Object.hasOwn(rightObj, key) &&
-      key !== "updatedAt" &&
-      !(ignoreItemCounts && (key === "itemCount" || key === "visibleItemCount")) &&
-      rightObj[key] !== undefined
-    ) {
+    if (Object.hasOwn(rightObj, key) && key !== "updatedAt" && rightObj[key] !== undefined) {
       rightCount++;
     }
   }
   return leftCount === rightCount;
 }
 
-/** Resend unchanged shells after their resend interval so skipped deltas cannot leave resume cursors behind. */
+/** Resend unchanged shells after UNCHANGED_THREAD_SHELL_RESEND_MS so skipped deltas cannot leave resume cursors behind. */
 export function skipUnchangedThreadShells<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
-  sharedLastSent?: Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    const lastSent =
-      sharedLastSent ?? new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>();
+    const lastSent = new Map<
+      OrchestrationV2ThreadShell["id"],
+      { readonly thread: OrchestrationV2ThreadShell; readonly sentAt: number }
+    >();
     return stream.pipe(
       Stream.filterEffect((item) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
           if (item.kind === "snapshot") {
             // The client now holds the snapshot's rows, not the ones sent before it.
-            if (item.resolvedRepositoryIdentityRoots === undefined) {
-              lastSent.clear();
-            } else if (
-              item.snapshot.projects.length === 0 &&
-              item.resolvedRepositoryIdentityRoots.length === 0
-            ) {
-              for (const thread of item.snapshot.threads) {
-                const existing = lastSent.get(thread.id);
-                const nextBlocked = thread.blockedOnThreadWait === true;
-                if (
-                  existing !== undefined &&
-                  existing.thread.activeRunId !== null &&
-                  existing.thread.activeRunId === thread.activeRunId &&
-                  (existing.thread.blockedOnThreadWait === true) !== nextBlocked
-                ) {
-                  lastSent.delete(thread.id);
-                }
-              }
-            }
+            if (item.resolvedRepositoryIdentityRoots === undefined) lastSent.clear();
             return true;
           }
           if (item.kind === "thread.removed") {
@@ -1238,22 +1095,13 @@ export function skipUnchangedThreadShells<E, R>(
           }
           if (item.kind !== "thread.updated") return true;
           const previous = lastSent.get(item.thread.id);
-          if (previous !== undefined && !("acknowledgesCommand" in item)) {
-            const countsOnlyGrew =
-              item.thread.activeRunId !== null &&
-              previous.thread.itemCount > 0 === item.thread.itemCount > 0 &&
-              previous.thread.visibleItemCount > 0 === item.thread.visibleItemCount > 0 &&
-              (previous.thread.itemCount !== item.thread.itemCount ||
-                previous.thread.visibleItemCount !== item.thread.visibleItemCount);
-            const resendAfterMs = countsOnlyGrew
-              ? STREAMING_THREAD_SHELL_RESEND_MS
-              : UNCHANGED_THREAD_SHELL_RESEND_MS;
-            if (
-              now - previous.sentAt < resendAfterMs &&
-              sameThreadShellIgnoringFields(item.thread, previous.thread, countsOnlyGrew)
-            ) {
-              return false;
-            }
+          if (
+            previous !== undefined &&
+            !("acknowledgesCommand" in item) &&
+            now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
+            sameThreadShellIgnoringUpdatedAt(item.thread, previous.thread)
+          ) {
+            return false;
           }
           lastSent.set(item.thread.id, { thread: item.thread, sentAt: now });
           return true;

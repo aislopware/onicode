@@ -1,14 +1,10 @@
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  prepareWorkspaceDetailLink,
-  registerWorkspaceDetailLinkPreparer,
   selectWorkspaceDetail,
   setNativelyPoppingWorkspaceRoute,
   workspaceDetailLinkAction,
-  workspaceDetailOfLinkState,
   workspaceDetailRouter,
-  workspacePageStillShows,
   type WorkspaceDetail,
 } from "./workspace-detail-selection";
 
@@ -114,24 +110,6 @@ describe("selectWorkspaceDetail", () => {
   });
 });
 
-describe("workspacePageStillShows", () => {
-  it("lets a late result navigate only while its page still shows the same thread", () => {
-    const thread = select(home(), threadA);
-    const shown = thread.routes[1]!;
-    expect(workspacePageStillShows(thread, shown)).toBe(true);
-    expect(workspacePageStillShows(select(thread, threadB), shown)).toBe(false);
-    expect(workspacePageStillShows(push(thread, "ThreadFiles"), shown)).toBe(false);
-    expect(workspacePageStillShows(select(thread, pullRequest), shown)).toBe(false);
-    expect(workspacePageStillShows(apply(thread, StackActions.pop()), shown)).toBe(false);
-    setNativelyPoppingWorkspaceRoute(shown.key);
-    try {
-      expect(workspacePageStillShows(thread, shown)).toBe(false);
-    } finally {
-      setNativelyPoppingWorkspaceRoute(null);
-    }
-  });
-});
-
 describe("pushing a pull request", () => {
   it("updates the one already on top instead of stacking a copy", () => {
     const shown = push(select(home(), threadA), pullRequest.name, pullRequest.params);
@@ -179,38 +157,5 @@ describe("workspaceDetailLinkAction", () => {
         routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAppearance" }],
       }),
     ).toBeUndefined();
-  });
-
-  it("extracts the base detail route for multi-route links such as draft sub-pages", () => {
-    const draft = { name: "Thread", params: { draft: { environmentId: "env" } } } as const;
-    expect(
-      workspaceDetailOfLinkState({
-        routes: [{ name: "Home" }, draft, { name: "ThreadFiles", params: { path: "README.md" } }],
-      }),
-    ).toEqual(draft);
-    expect(
-      workspaceDetailLinkAction({
-        routes: [{ name: "Home" }, draft, { name: "ThreadFiles", params: { path: "README.md" } }],
-      }),
-    ).toBeUndefined();
-    expect(
-      workspaceDetailOfLinkState({
-        routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAppearance" }],
-      }),
-    ).toBeUndefined();
-  });
-
-  it("delegates deep-link preparation to the mounted workspace layout and cleans up on unmount", () => {
-    expect(prepareWorkspaceDetailLink(threadA)).toBe(false);
-    const prepared: Array<WorkspaceDetail> = [];
-    const dispose = registerWorkspaceDetailLinkPreparer((detail) => prepared.push(detail));
-    try {
-      expect(prepareWorkspaceDetailLink(threadA)).toBe(true);
-      expect(prepareWorkspaceDetailLink(pullRequest)).toBe(true);
-      expect(prepared).toEqual([threadA, pullRequest]);
-    } finally {
-      dispose();
-    }
-    expect(prepareWorkspaceDetailLink(threadB)).toBe(false);
   });
 });

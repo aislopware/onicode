@@ -2,7 +2,7 @@ import { PermissionChecklist, PermissionContinueButton } from "../permissions/Pe
 import { usePermissionStatus } from "../permissions/usePermissionStatus";
 import { browserImportFailureMessage } from "@onicode/client-runtime/contract-labels";
 import type { BROWSER_IMPORT_FAILURE_COPY, BrowserImportSource } from "@onicode/contracts";
-import { ArrowDownIcon, ArrowRightIcon, CheckIcon, HardDriveIcon } from "~/icons";
+import { ArrowDownIcon, ArrowRightIcon, CheckIcon, HardDriveIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -226,12 +226,18 @@ function QuitStep({
 function cookieCountLabel(
   count: number | undefined,
   resolve: MessageResolver,
-  locale: string | undefined,
+  formatCount: (value: number) => string,
 ): string | undefined {
   if (count === undefined) return undefined;
   if (count === 0) return resolve(msg("no cookies"));
   return resolve(
-    msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString(locale) }} cookie`, other: part`${{ formatted: count.toLocaleString(locale) }} cookies` })}`,
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ formatted: formatCount(count) }} cookie`,
+        other: part`${{ formatted: formatCount(count) }} cookies`,
+      },
+    )}`,
   );
 }
 
@@ -357,7 +363,7 @@ function ConfigureStep({
 }: ConfigureStepProps) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const targetMissing =
     target.kind === "existing" &&
     !targetProfiles.some((profile) => profile.id === target.profileId);
@@ -394,7 +400,7 @@ function ConfigureStep({
                 key={profile.directory}
                 selected={sourceProfileDirectory === profile.directory}
                 title={profile.name}
-                subtitle={cookieCountLabel(profile.cookieCount, m, locale)}
+                subtitle={cookieCountLabel(profile.cookieCount, m, formatCount)}
                 onSelect={() => onSourceProfileChange(profile.directory)}
               />
             ))}
@@ -464,8 +470,10 @@ function SelectableTile({
       aria-pressed={selected}
       onClick={onSelect}
       className={cn(
-        "flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left outline-none transition-colors focus-visible:outline-ring-inset",
-        selected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
+        "flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+        selected
+          ? "border-primary bg-primary/8"
+          : "border-border/60 hover:border-border hover:bg-muted/40",
       )}
     >
       <span className="min-w-0">
@@ -562,22 +570,40 @@ function DoneStep({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const environment = destinationEnvironmentName;
   return (
     <>
       <DialogHeader>
         <DialogTitle>
           {imported > 0
-            ? gt`${plural({ count: imported }, { one: part`Imported ${{ formatted: imported.toLocaleString(locale) }} cookie`, other: part`Imported ${{ formatted: imported.toLocaleString(locale) }} cookies` })}`
+            ? gt`${plural(
+                { count: imported },
+                {
+                  one: part`Imported ${{ formatted: formatCount(imported) }} cookie`,
+                  other: part`Imported ${{ formatted: formatCount(imported) }} cookies`,
+                },
+              )}`
             : skipped > 0
-              ? gt`${plural({ count: skipped }, { one: part`Skipped ${{ formatted: skipped.toLocaleString(locale) }} cookie`, other: part`Skipped ${{ formatted: skipped.toLocaleString(locale) }} cookies` })}`
+              ? gt`${plural(
+                  { count: skipped },
+                  {
+                    one: part`Skipped ${{ formatted: formatCount(skipped) }} cookie`,
+                    other: part`Skipped ${{ formatted: formatCount(skipped) }} cookies`,
+                  },
+                )}`
               : gt`No cookies found`}
         </DialogTitle>
         <DialogDescription>
           {imported > 0
             ? skipped > 0
-              ? gt`${plural({ count: skipped }, { one: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString(locale) }} cookie skipped.`, other: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString(locale) }} cookies skipped.` })}`
+              ? gt`${plural(
+                  { count: skipped },
+                  {
+                    one: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: formatCount(skipped) }} cookie skipped.`,
+                    other: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: formatCount(skipped) }} cookies skipped.`,
+                  },
+                )}`
               : gt`Added to ${{ target: targetName }} for ${{ environment }}.`
             : skipped > 0
               ? gt`No cookies were imported for ${{ environment }}.`

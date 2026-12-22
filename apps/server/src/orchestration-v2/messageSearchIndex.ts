@@ -51,10 +51,6 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
   )
 )`);
 
-/** Threads thread search leaves out that still exist: archived, subagent, delegated and the rest. */
-export const hiddenThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
-  sql.literal(`${alias}.deleted_at IS NULL AND (${excludedThreadSql(alias)})`);
-
 /**
  * Exclude attachment placeholders, generated notices, and non-searchable threads
  * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
@@ -257,8 +253,8 @@ const decodeSearchText = (text: string) => {
 
 /**
  * What search_text holds for a message: its text as it reads, a quote's
- * percent-encoded link replaced by its words and comment, a link with an escaped
- * label by that label. NULL when that is the stored text, so most store nothing extra.
+ * percent-encoded link replaced by its words and comment. NULL when that is
+ * the stored text, so most messages store nothing extra.
  */
 export const readableSearchText = (text: string) => decodeSearchText(text).stored;
 
@@ -288,14 +284,14 @@ export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
 
 /**
  * A message's stored text with apostrophes folded, what the index held before
- * migration 86. Migration 69's backfill uses it. `payload` is the message's
+ * migration 81. Migration 69's backfill uses it. `payload` is the message's
  * JSON column.
  */
 export const indexedMessageText = (sql: SqlClient.SqlClient, payload: string) =>
   sql.literal(foldApostrophes(`json_extract(${payload}, '$.text')`));
 
 // What the index stores: a message's readable text with apostrophes folded.
-// Migrations 69 and 74 create the triggers before migration 86 adds
+// Migrations 69 and 74 create the triggers before migration 81 adds
 // search_text, and `onicode doctor` can rebuild a database that has not migrated,
 // so those fall back to the stored text.
 const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
@@ -336,7 +332,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
     `;
     // Streaming deltas rewrite the row many times a second; skip them until the
     // message settles. Upserts rewrite every column, so re-index only when what
-    // the index stores changed; migration 86's backfill writes only search_text.
+    // the index stores changed; migration 81's backfill writes only search_text.
     // Deleting a rowid the index never held is a no-op.
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_update
@@ -367,10 +363,9 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
       END
     `;
     // Keep archived, deleted, and departed threads out of FTS5 so they never eat the candidate cap.
-    // Narrow to the columns excludedThreadSql reads so updated_at-only touches skip trigger evaluation.
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_thread_exclude
-      AFTER UPDATE OF archived_at, deleted_at, payload_json ON orchestration_v2_projection_threads
+      AFTER UPDATE ON orchestration_v2_projection_threads
       WHEN NOT (${sql.literal(excludedThreadSql("old"))})
         AND (${sql.literal(excludedThreadSql("new"))})
       BEGIN
@@ -385,7 +380,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
     `;
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_thread_include
-      AFTER UPDATE OF archived_at, deleted_at, payload_json ON orchestration_v2_projection_threads
+      AFTER UPDATE ON orchestration_v2_projection_threads
       WHEN (${sql.literal(excludedThreadSql("old"))})
         AND NOT (${sql.literal(excludedThreadSql("new"))})
       BEGIN

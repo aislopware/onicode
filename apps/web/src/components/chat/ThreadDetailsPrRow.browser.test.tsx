@@ -1,8 +1,6 @@
-import { ThreadDetailsIssueRows } from "./ThreadDetailsIssueRows";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import {
   EnvironmentId,
-  IssueTrackerKind,
   ProjectId,
   SourceControlProviderKind,
   ThreadId,
@@ -19,7 +17,6 @@ import "~/index.css";
 const state = vi.hoisted(() => ({
   title: "Test PR",
   issuesSupported: false,
-  prState: "open" as "open" | "merged",
   isDraft: false,
   headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
@@ -40,26 +37,21 @@ vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => state.perform) as never,
 }));
 
-vi.mock(import("~/state/entities"), async (importOriginal) => {
-  const serverConfigs = () =>
+vi.mock(import("~/state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  // Rows render a pull request only with a project, so this does not reach tests that pass none.
+  useServerConfigs: (() =>
     new Map([
       [
         EnvironmentId.make("environment"),
         { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
       ],
-    ]);
-  return {
-    ...(await importOriginal()),
-    // Rows render a pull request only with a project, so this does not reach tests that pass none.
-    useServerConfigs: serverConfigs as never,
-    useServerConfig: ((environmentId: EnvironmentId, select: (config: unknown) => unknown) =>
-      select(serverConfigs().get(environmentId))) as never,
-    useProjects: (() => state.projects) as never,
-    useQuietThreadShell: ((ref: unknown) =>
-      ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
-  };
-});
-vi.mock(import("~/state/issues"), () => ({ useLinkedIssueSummary: () => null }));
+    ])) as never,
+  useProjects: (() => state.projects) as never,
+  useQuietThreadShell: ((ref: unknown) =>
+    ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
+}));
+vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
 
 const queryData = () => ({
   projectId: ProjectId.make("project"),
@@ -67,7 +59,7 @@ const queryData = () => ({
   url: "https://github.com/owner/repo/pull/1",
   number: 1,
   title: state.title,
-  state: state.prState,
+  state: "open",
   isDraft: state.isDraft,
   headSha: state.headSha,
   mergeability: "mergeable",
@@ -76,10 +68,7 @@ const queryData = () => ({
   changedFiles: 1,
   additions: 1,
   deletions: 0,
-  checks: (state.prState === "merged"
-    ? []
-    : [state.status, ...(state.extraStatus ? [state.extraStatus] : [])]
-  ).map((status) => ({
+  checks: [state.status, ...(state.extraStatus ? [state.extraStatus] : [])].map((status) => ({
     name: `CI-${status}`,
     status,
     description: null,
@@ -202,6 +191,7 @@ it("merges with the last selected merge method", async () => {
           number={1}
           status={null}
           project={repositoryProject}
+          label="Test PR"
           onOpen={vi.fn()}
         />,
       );
@@ -243,7 +233,6 @@ async function setup() {
   state.updateToast.mockReset();
 
   state.issuesSupported = false;
-  state.prState = "open";
   state.title = "Test PR";
   state.headSha = "shown-head";
   state.isDraft = false;
@@ -270,6 +259,7 @@ it("adds the failing checks to a given composer instead of opening a new thread"
         number={1}
         status={null}
         project={repositoryProject}
+        label="Test PR"
         onOpen={vi.fn()}
         composerTarget={threadRef}
       />,
@@ -291,22 +281,10 @@ const repositoryClone = {
 
 it.each([
   {
-    name: "the project holding its repository, not the No project thread's",
-    thread: scratchProject,
-    repository: "owner/repo",
-    expected: "rebase",
-  },
-  {
     name: "the thread's own project when it holds the repository too",
     thread: repositoryClone,
     repository: "owner/repo",
     expected: "merge",
-  },
-  {
-    name: "the thread's project when no project holds the repository",
-    thread: scratchProject,
-    repository: "owner/other",
-    expected: "squash",
   },
 ])("merges a linked pull request with $name", async ({ thread, repository, expected }) => {
   await using screen = await setup();
@@ -337,89 +315,6 @@ it.each([
   );
 });
 
-it("shows a linked pull request's live title, not the one its snapshot kept", async () => {
-  await using screen = await setup();
-  state.projects = [repositoryProject];
-  state.prState = "merged";
-  const link = (number: number, title: string) => ({
-    host: "github.com",
-    repository: "owner/repo",
-    number,
-    url: `https://github.com/owner/repo/pull/${number}`,
-    source: "manual",
-    linkedAt: "2026-10-30T00:00:00.000Z",
-    snapshot: {
-      title,
-      state: "merged",
-      isDraft: false,
-      headBranch: "feature",
-      baseBranch: "main",
-      updatedAt: null,
-    },
-    stack: null,
-  });
-  state.pullRequests = [link(1, "Renamed since"), link(2, "Renamed since too")];
-  await act(async () => {
-    await screen.rerender(
-      <ThreadDetailsThreadPrRows threadRef={threadRef} project={repositoryProject as never} />,
-    );
-  });
-  await clickButton(screen.container, "Show 1 more");
-  const texts = [...screen.container.querySelectorAll("button")].map(
-    (button) => button.textContent ?? "",
-  );
-  expect(texts.filter((text) => text.includes("Test PR"))).toHaveLength(2);
-  expect(texts.some((text) => text.includes("Renamed since"))).toBe(false);
-});
-
-it("names a linked issue row by its kind, number and title, not its URL", async () => {
-  await using screen = await setup();
-  await act(async () => {
-    await screen.rerender(
-      <ThreadDetailsIssueRows
-        links={[
-          {
-            tracker: IssueTrackerKind.make("github"),
-            host: "github.com",
-            scope: "owner/repo",
-            key: "123",
-            projectId: ProjectId.make("repository"),
-            url: "https://github.com/owner/repo/issues/123",
-            source: "manual",
-            linkedAt: "2026-10-30T00:00:00.000Z",
-            displayKey: "#123",
-            title: "Sidebar flickers on resize",
-          },
-        ]}
-        threadRef={{
-          environmentId: EnvironmentId.make("environment"),
-          threadId: ThreadId.make("thread"),
-        }}
-      />,
-    );
-  });
-  const row = [...screen.container.querySelectorAll("a")].find((anchor) =>
-    anchor.textContent?.includes("Sidebar flickers on resize"),
-  )!;
-  const name = row.getAttribute("aria-label") ?? row.textContent ?? "";
-  expect(name).not.toContain("https://");
-  expect(name).toMatch(/issue/i);
-  expect(name).toContain("#123");
-  expect(name).toContain("Sidebar flickers on resize");
-  const exposedKeys = [...screen.container.querySelectorAll("span")].filter(
-    (span) =>
-      span.textContent?.trim() === "#123" &&
-      span.closest("a") === null &&
-      span.closest('[aria-hidden="true"]') === null,
-  );
-  expect(exposedKeys).toHaveLength(0);
-  const externalClick = new MouseEvent("click", { bubbles: true, cancelable: true });
-  await act(async () => {
-    row.dispatchEvent(externalClick);
-  });
-  expect(externalClick.defaultPrevented).toBe(false);
-});
-
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {
   await using screen = await setup();
   const title =
@@ -433,6 +328,7 @@ it("lays a right-to-left title out right to left in the row's card, so a long on
         number={1}
         status={null}
         project={repositoryProject}
+        label="#1"
         onOpen={vi.fn()}
       />,
     );

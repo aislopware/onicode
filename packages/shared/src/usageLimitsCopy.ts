@@ -4,7 +4,8 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@onicode/contracts";
-import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
@@ -22,7 +23,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 const CURSOR_USAGE_WINDOW_COPY: Readonly<
-  Record<string, { readonly label: string | Msg; readonly description: string | Msg }>
+  Record<string, { readonly label: string | Msg; readonly description: string }>
 > = {
   totalPercentUsed: {
     label: msg({ context: "usage limit covering the whole plan" })`Overall`,
@@ -149,6 +150,26 @@ export function resetCreditChoices(
 ): ReadonlyArray<ResetCreditChoice> {
   const expiresIn = (at: string | undefined) =>
     at ? formatDuration(Date.parse(at) - now, resolve) : null;
+  if (credits.options && "instanceId" in input) {
+    return credits.options.map((option) => {
+      const expires = expiresIn(option.expiresAt);
+      const values = { label: option.label, count: option.availableCount };
+      return {
+        key: option.creditId,
+        summary: expires
+          ? resolve(
+              msg`${{ label: values.label }} · ${{ count: values.count }} left · expires in ${{ expires }}`,
+            )
+          : resolve(msg`${{ label: values.label }} · ${{ count: values.count }} left`),
+        actionLabel: resolve(msg({ context: "button that redeems a reset credit" })`Use`),
+        confirmDescription: resolve(
+          msg`${{ label: option.label }}: ${{ description: option.description }} This cannot be undone.`,
+        ),
+        availableCount: option.availableCount,
+        input: { ...input, creditId: option.creditId },
+      };
+    });
+  }
   const count = credits.availableCount;
   const expires = expiresIn(credits.nextExpiresAt);
   return [
@@ -163,10 +184,22 @@ export function resetCreditChoices(
               : resolve(msg`${{ count }} banked`)
             : expires
               ? resolve(
-                  msg`${plural({ count }, { one: part`${{ count }} reset credit banked · next expires in ${{ expires }}`, other: part`${{ count }} reset credits banked · next expires in ${{ expires }}` })}`,
+                  msg`${plural(
+                    { count },
+                    {
+                      one: part`${{ count }} reset credit banked · next expires in ${{ expires }}`,
+                      other: part`${{ count }} reset credits banked · next expires in ${{ expires }}`,
+                    },
+                  )}`,
                 )
               : resolve(
-                  msg`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`,
+                  msg`${plural(
+                    { count },
+                    {
+                      one: part`${{ count }} reset credit banked`,
+                      other: part`${{ count }} reset credits banked`,
+                    },
+                  )}`,
                 ),
       actionLabel: resolve(msg("Use reset")),
       confirmDescription: resolve(

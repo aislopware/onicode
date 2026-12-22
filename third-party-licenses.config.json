@@ -153,7 +153,7 @@
       "sourceUrl": "https://github.com/ryanoasis/nerd-fonts"
     },
     {
-      "bundles": ["android", "assets", "ios", "mobile"],
+      "bundles": ["android", "assets", "mobile"],
       "license": "Apache-2.0",
       "name": "MesloLGS NF",
       "sourceUrl": "https://github.com/romkatv/powerlevel10k-media",
@@ -161,21 +161,6 @@
         {
           "licenseId": "Apache-2.0",
           "copyrights": ["Copyright 2009, 2010, 2013 Andr\u00e9 Berg"]
-        }
-      ]
-    },
-    {
-      "bundles": ["android", "assets", "ios", "mobile", "web"],
-      "license": "OFL-1.1",
-      "name": "JetBrainsMono Nerd Font Mono",
-      "sourceUrl": "https://github.com/ryanoasis/nerd-fonts",
-      "generatedNotices": [
-        {
-          "licenseId": "OFL-1.1",
-          "copyrights": [
-            "Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)"
-          ],
-          "preamble": ["JetBrains Mono patched with Nerd Fonts glyphs (Nerd Fonts v3.5.1)."]
         }
       ]
     },
@@ -253,22 +238,6 @@
           ]
         }
       ]
-    },
-    {
-      "bundles": ["desktop"],
-      "license": "Apache-2.0",
-      "name": "Playwright locator internals",
-      "version": "1.65.2",
-      "noticeFile": "packages/locator-engine/NOTICE",
-      "sourceUrl": "https://github.com/microsoft/playwright/tree/v1.65.2/packages/injected/src"
-    },
-    {
-      "bundles": ["desktop"],
-      "license": "Apache-2.0",
-      "name": "Onicode browser engine page scripts (ported from oni-browser-use / bladebro)",
-      "version": "4.15.0",
-      "noticeFile": "packages/obu-core/NOTICE",
-      "sourceUrl": "https://github.com/aislopware/oni-browser-use/tree/v4.15.0"
     }
   ],
   "packageOverrides": [
@@ -277,6 +246,15 @@
       "version": "8.1.0",
       "license": "BSD-2-Clause",
       "sourceUrl": "https://github.com/fb55/entities"
+    },
+    {
+      "name": "@nodable/entities",
+      "version": "2.1.1",
+      "sourceUrl": "https://github.com/nodable/val-parsers",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2026 Nodable"]
+      }
     },
     {
       "name": "@nodable/entities",
@@ -342,15 +320,6 @@
       }
     },
     {
-      "name": "@react-native/normalize-color",
-      "version": "2.1.0",
-      "sourceUrl": "https://github.com/facebook/react-native",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) Meta Platforms, Inc. and affiliates."]
-      }
-    },
-    {
       "name": "@bufbuild/protobuf",
       "version": "1.10.0",
       "generatedNotices": [
@@ -387,15 +356,6 @@
       "generatedNotice": {
         "licenseId": "MIT",
         "copyrights": ["Copyright (c) 2025 Aiden Bai"]
-      }
-    },
-    {
-      "name": "esrecurse",
-      "version": "4.3.0",
-      "sourceUrl": "https://github.com/estools/esrecurse",
-      "generatedNotice": {
-        "licenseId": "BSD-2-Clause",
-        "copyrights": ["Copyright (C) 2014 Yusuke Suzuki <utatane.tea@gmail.com>"]
       }
     },
     {
@@ -596,13 +556,6 @@
     },
     {
       "repositoryUrl": "https://github.com/react/metro",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) Meta Platforms, Inc. and affiliates."]
-      }
-    },
-    {
-      "repositoryUrl": "https://github.com/meta/flow",
       "generatedNotice": {
         "licenseId": "MIT",
         "copyrights": ["Copyright (c) Meta Platforms, Inc. and affiliates."]
@@ -857,36 +810,6 @@
       "name": "iobuffer",
       "license": "MIT",
       "sourceUrl": "https://github.com/image-js/iobuffer"
-    },
-    {
-      "name": "https-proxy-agent",
-      "version": "5.0.1",
-      "license": "MIT",
-      "sourceUrl": "https://github.com/TooTallNate/node-https-proxy-agent",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) 2013 Nathan Rajlich <nathan@tootallnate.net>"]
-      }
-    },
-    {
-      "name": "agent-base",
-      "version": "6.0.2",
-      "license": "MIT",
-      "sourceUrl": "https://github.com/TooTallNate/node-agent-base",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) 2013 Nathan Rajlich <nathan@tootallnate.net>"]
-      }
-    },
-    {
-      "name": "tr46",
-      "version": "0.0.3",
-      "license": "MIT",
-      "sourceUrl": "https://github.com/Sebmaster/tr46.js",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) Sebastian Mayr <npm@smayr.name>"]
-      }
     },
     {
       "name": "onnxruntime-node",

@@ -1,15 +1,17 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
+  SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
+  type SecretProviderId,
   type SecretRequestAnswerInput,
+  type ServerConfig,
+  type ServerSettings,
 } from "@onicode/contracts";
-export {
-  formatRemainingLeaseTtl,
-  formatWysiwysGrantView,
-  type WysiwysGrantView,
-} from "@onicode/shared/zeroExposure";
-import { mSource, msg } from "gt-i18n";
+import { builtInSecretProviderDefinitions } from "@onicode/secret-provider-definitions/registry";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type SecretRequestItem = Extract<
@@ -25,47 +27,21 @@ export const secretRequestPrivacyLabel = (
     ? resolve(msg("Agent access for 24h"))
     : resolve(msg("Hidden from agent"));
 
-/**
- * A `file` request lets the agent's commands read the value, so its card must not promise more.
- * Cards from before delivery was recorded could have been either, so they promise only the common part.
- */
+/** A `file` request lets the agent's commands read the value, so its card must not promise more. */
 export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields">,
   resolve: M = mSource,
 ) =>
-  item.delivery === "lease"
-    ? resolve(msg("Sealed in the zero-exposure broker; never visible to the agent or server"))
-    : item.delivery === "secretRef"
-      ? resolve(msg("Stored securely, never shown to the agent"))
-      : item.delivery === undefined
-        ? resolve(msg("Kept out of chat"))
-        : item.fields === undefined
-          ? resolve(
-              msg(
-                "Kept out of chat, in a private file this agent's commands can read for 24 hours",
-              ),
-            )
-          : resolve(
-              msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
-            );
+  item.delivery !== "file"
+    ? resolve(msg("Stored securely, never shown to the agent"))
+    : item.fields === undefined
+      ? resolve(
+          msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
+        )
+      : resolve(
+          msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
+        );
 const SECRET_REQUEST_DEFAULT_PLACEHOLDER = msg("Paste the secret");
-/** For a desktop card: the phone's keyboard reaches a password manager, a desktop field does not. */
-export const SECRET_REQUEST_PHONE_NOTE = msg(
-  "Also on your phone, where your password manager can fill it",
-);
-
-/**
- * Where an answer goes, named from Onicode's own state. The card's label and reason are the
- * agent's words, so they cannot be trusted to say it. A scratch project has no name worth showing.
- */
-export function secretRequestDestination(input: {
-  readonly environmentLabel: string | null | undefined;
-  readonly project: { readonly title: string; readonly isScratch?: boolean } | null | undefined;
-}): { readonly project: string | null; readonly environment: string | null } | null {
-  const environment = input.environmentLabel?.trim() || null;
-  const project = (input.project?.isScratch === true ? null : input.project?.title.trim()) || null;
-  return project === null && environment === null ? null : { project, environment };
-}
 
 export interface SecretRequestInput {
   /** Key in the card's values: the field name, or "" for a request without fields. */
@@ -108,105 +84,55 @@ export function secretRequestInputs(
 // Backticks, <angle brackets> and markdown link targets (balanced parentheses allowed) keep their
 // exact text; a bare link drops trailing sentence punctuation.
 const REASON_LINK =
-  /`(https?:\/\/[^`\s]+)`|<(https?:\/\/[^>\s]+)>|\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/(?:[^\s<>"'`[\]]|\[(?:[^\s<>"'`[\]]|\[[^\s<>"'`[\]]*\])*\])+)/giu;
-/**
- * Drops trailing sentence punctuation, unmatched emphasis runs, and numeric citations
- * (`https://a.dev/login[1]`) from a bare link in a single linear backward pass.
- * A `)` stays when the link opened a matching `(`, and a citation in the host or a query key
- * (`?ids[1]`, `?scope[read]`) stays part of the link.
- */
-function trimBareLink(bare: string, before: string): string {
-  let end = bare.length;
+  /`(https?:\/\/[^`\s]+)`|<(https?:\/\/[^>\s]+)>|\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/(?:[^\s<>"'`[\]]|\[[^\s<>"'`[\]]*\])+)/giu;
+/** Drops trailing sentence punctuation; a `)` stays when the link opened a matching `(`. */
+function trimPunctuation(link: string): string {
+  let end = link.length;
   let extraClosers = 0;
-  for (const char of bare) {
+  for (const char of link) {
     if (char === "(") extraClosers -= 1;
     if (char === ")") extraClosers += 1;
   }
-
-  const trimPunctuationEnd = () => {
-    while (end > 0 && ".,;:!?)".includes(bare[end - 1]!)) {
-      if (bare[end - 1] === ")") {
-        if (extraClosers <= 0) break;
-        extraClosers -= 1;
-      }
-      end -= 1;
+  while (end > 0 && ".,;:!?)".includes(link[end - 1]!)) {
+    if (link[end - 1] === ")") {
+      if (extraClosers <= 0) break;
+      extraClosers -= 1;
     }
-  };
-
-  const authority = bare.indexOf("//") + 2;
-  const pathOffset = bare.slice(authority).search(/[/?#]/u);
-  const pathStart = pathOffset === -1 ? -1 : authority + pathOffset;
-  let lastQuery = bare.length;
-  let lastHash = bare.length;
-  let lastEq = bare.length;
-  let lastAmp = bare.length;
-  const prevIndex = (current: number, needle: string, limit: number) =>
-    current < limit ? current : bare.lastIndexOf(needle, limit - 1);
-
-  const emphasisOpen = new Map<string, boolean>();
-  const isEmphasisOpen = (run: string): boolean => {
-    const cached = emphasisOpen.get(run);
-    if (cached !== undefined) return cached;
-    const escaped = run.replaceAll("*", "\\*");
-    // Nested emphasis (`**_url_**`) opens one run right after another.
-    const opener = [...before.matchAll(new RegExp(`(?:^|[\\s(*_])${escaped}(?=\\S|$)`, "gu"))].at(
-      -1,
-    );
-    const open =
-      opener !== undefined &&
-      !new RegExp(`\\S${escaped}(?:[\\s.,;:!?)]|$)`, "u").test(
-        before.slice(opener.index + opener[0].length),
-      );
-    emphasisOpen.set(run, open);
-    return open;
-  };
-
-  const trimEmphasisOnce = () => {
-    if (end === 0) return;
-    const tail = bare[end - 1];
-    if (tail !== "*" && tail !== "_") return;
-    let runLen = 1;
-    while (runLen < 3 && end - runLen > 0 && bare[end - runLen - 1] === tail) runLen += 1;
-    const run = bare.slice(end - runLen, end);
-    if (!isEmphasisOpen(run)) return;
-    end -= runLen;
-    trimPunctuationEnd();
-  };
-
-  const trimCitationOnce = () => {
-    if (pathStart === -1 || end < 3 || bare[end - 1] !== "]") return;
-    let i = end - 2;
-    while (i >= 0 && bare.charCodeAt(i) >= 48 && bare.charCodeAt(i) <= 57) i -= 1;
-    if (i === end - 2 || i < pathStart || bare[i] !== "[") return;
-    lastQuery = prevIndex(lastQuery, "?", i);
-    lastHash = prevIndex(lastHash, "#", i);
-    if (lastQuery > lastHash) {
-      lastEq = prevIndex(lastEq, "=", i);
-      lastAmp = prevIndex(lastAmp, "&", i);
-      if (lastEq <= Math.max(lastQuery, lastAmp)) return;
-    }
-    end = i;
-    trimPunctuationEnd();
-  };
-
-  trimPunctuationEnd();
-  for (;;) {
-    const beforeStep = end;
-    trimEmphasisOnce();
-    trimCitationOnce();
-    if (end === beforeStep) break;
+    end -= 1;
   }
-  return bare.slice(0, end);
+  return link.slice(0, end);
+}
+
+/** Drops a closing `*` or `_` run only when the same run opened emphasis before the link and is still open. */
+function trimEmphasis(link: string, before: string) {
+  const run = /(\*{1,3}|_{1,3})$/u.exec(link)?.[1];
+  if (run === undefined) return link;
+  const escaped = run.replaceAll("*", "\\*");
+  // Nested emphasis (`**_url_**`) opens one run right after another.
+  const opener = [...before.matchAll(new RegExp(`(?:^|[\\s(*_])${escaped}(?=\\S|$)`, "gu"))].at(-1);
+  if (opener === undefined) return link;
+  const closed = new RegExp(`\\S${escaped}(?:[\\s.,;:!?)]|$)`, "u").test(
+    before.slice(opener.index + opener[0].length),
+  );
+  return closed ? link : trimPunctuation(link.slice(0, -run.length));
 }
 
 function reasonLinks(reason: string) {
   return Array.from(reason.matchAll(REASON_LINK), (match) => {
     const [, ticked, angled, target, bare] = match;
     const start = match.index;
-    const link =
-      bare === undefined
-        ? (ticked ?? angled ?? target ?? "")
-        : trimBareLink(bare, reason.slice(0, start));
+    let link = ticked ?? angled ?? target ?? "";
+    if (bare !== undefined) {
+      const before = reason.slice(0, start);
+      link = trimPunctuation(bare);
+      for (
+        let next = trimEmphasis(link, before);
+        next !== link;
+        next = trimEmphasis(link, before)
+      ) {
+        link = next;
+      }
+    }
     const end = start + (bare === undefined ? match[0].length : link.length);
     return { start, end, href: secretRequestPageUrl(link)?.href ?? link, target };
   });
@@ -264,7 +190,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus" | "delivery">,
+  item: Pick<SecretRequestItem, "secretStatus">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
 ): SecretRequestDisplay {
@@ -280,16 +206,97 @@ export function secretRequestDisplay(
       return {
         kind: "answered",
         outcome: "saved",
-        label:
-          item.delivery === "lease"
-            ? resolve(msg("Granted via zero-exposure broker"))
-            : resolve(msg("Saved securely and kept private")),
+        label: resolve(msg("Saved securely and kept private")),
       };
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };
     case "cancelled":
       return { kind: "answered", outcome: "ended", label: resolve(msg("Request ended")) };
   }
+}
+
+/** A configured secret provider a pending card can read its answer from. */
+export interface SecretRequestSource {
+  readonly id: SecretProviderId;
+  readonly label: string;
+  readonly isReference: (reference: string) => boolean;
+  readonly referencePlaceholder: string;
+  readonly invalidReferenceMessage: string;
+}
+
+const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+
+// Secret provider packages author this text in English; the same English, translatable here.
+const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
+  [
+    "Use a 1Password reference like op://vault/item/field.",
+    msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
+  ],
+]);
+
+/** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
+export function invalidSecretReferenceText(message: string, resolve: M = mSource): string {
+  const translated = INVALID_REFERENCE_MESSAGES.get(message);
+  return translated === undefined ? message : resolve(translated);
+}
+const decodeConfigByKind = new Map(
+  builtInSecretProviderDefinitions.definitions.map((definition) => [
+    definition.kind,
+    Schema.decodeUnknownOption(definition.configSchema),
+  ]),
+);
+
+/** Empty unless the server accepts reference answers; providers this build cannot read are left out. */
+export function secretRequestSources(
+  config: Pick<ServerConfig, "secretRequestReferences"> | null | undefined,
+  providers: ServerSettings["secretProviders"],
+  resolve: M = mSource,
+): ReadonlyArray<SecretRequestSource> {
+  if (config?.secretRequestReferences !== true) return NO_SOURCES;
+  return configuredSecretSources(providers, resolve);
+}
+
+export function configuredSecretSources(
+  providers: ServerSettings["secretProviders"],
+  resolve: M = mSource,
+): ReadonlyArray<SecretRequestSource> {
+  return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
+    const provider = providers[id];
+    const definition =
+      provider === undefined ? undefined : builtInSecretProviderDefinitions.find(provider.kind);
+    if (
+      provider === undefined ||
+      definition === undefined ||
+      decodeConfigByKind.get(definition.kind)?.(provider.config)._tag !== "Some"
+    ) {
+      return [];
+    }
+    return [
+      {
+        id,
+        label: provider.label,
+        isReference: definition.isReference,
+        referencePlaceholder: definition.referencePlaceholder,
+        invalidReferenceMessage: invalidSecretReferenceText(
+          definition.invalidReferenceMessage,
+          resolve,
+        ),
+      },
+    ];
+  });
+}
+
+const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
+
+/** The reference `text` names, or undefined when it is not `source`'s syntax. */
+export function secretRequestReference(
+  source: SecretRequestSource,
+  text: string,
+): SecretReference | undefined {
+  const decoded = decodeSecretReference({ provider: source.id, reference: text.trim() });
+  return Option.isSome(decoded) && source.isReference(decoded.value.reference)
+    ? decoded.value
+    : undefined;
 }
 
 /** A card value by input key. Own keys only: a field may be named `constructor`. */
@@ -299,32 +306,23 @@ export const secretRequestValue = (values: Readonly<Record<string, string>>, key
 export type SecretRequestReply =
   /** Keyed by `SecretRequestInput.key`. */
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
-  /** Zero-exposure broker lease signed by Touch ID / Face ID hardware approver. */
-  | {
-      readonly type: "sealed_lease";
-      readonly brokerRequestId: string;
-      readonly signedDecisionB64: string;
-      readonly itemLabel?: string | undefined;
-    }
+  /** Single-value cards only: the server reads it through `source`. */
+  | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
   | { readonly type: "decline" };
 
-/** Null until every required input (and at least one) has a value. */
+/** Null until every required input (and at least one) has a value, or while a reference is not `source`'s syntax. */
 export function secretRequestAnswerInput(
   item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
   answer: SecretRequestReply,
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
   if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
-  if (answer.type === "sealed_lease") {
-    return {
-      ...base,
-      answer: {
-        type: "sealed_lease",
-        brokerRequestId: answer.brokerRequestId,
-        signedDecisionB64: answer.signedDecisionB64,
-        ...(answer.itemLabel === undefined ? {} : { itemLabel: answer.itemLabel }),
-      },
-    };
+  if (answer.type === "reference") {
+    const reference =
+      item.fields === undefined
+        ? secretRequestReference(answer.source, answer.reference)
+        : undefined;
+    return reference === undefined ? null : { ...base, answer: { type: "reference", reference } };
   }
   const entries: Array<readonly [string, string]> = [];
   for (const input of secretRequestInputs(item)) {
@@ -342,31 +340,6 @@ export function secretRequestAnswerInput(
 
 const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuthorizationError"]);
 
-/** The reasons an answer can fail with, in the active language; the server sends English only. */
-function answerFailureText(failure: object, resolve: M): string | undefined {
-  if (!("_tag" in failure) || failure._tag !== "SecretRequestError" || !("reason" in failure)) {
-    return undefined;
-  }
-  switch (failure.reason) {
-    case "load_failed":
-      return resolve(msg("Could not load the secret request."));
-    case "not_found":
-      return resolve(msg("This secret request no longer exists."));
-    case "already_answered":
-      return resolve(msg("This secret request was already answered."));
-    case "fields_mismatch":
-      return resolve(msg("This request asks for different values. Update the app and try again."));
-    case "agent_stopped":
-      return resolve(msg("The agent that asked has stopped, so this secret can't be used."));
-    case "store_failed":
-      return resolve(msg("Could not store the secret."));
-    case "record_failed":
-      return resolve(msg("Could not save the secret. Try again."));
-    default:
-      return undefined;
-  }
-}
-
 /**
  * Only known server errors pass their message through: anything else (transport or encoding
  * failures) gets the generic copy, so the typed value can never surface in the UI.
@@ -382,11 +355,7 @@ export function secretRequestFailureMessage(failure: unknown, resolve: M = mSour
     typeof failure.message === "string" &&
     failure.message.trim().length > 0
   ) {
-    return (
-      answerFailureText(failure, resolve) ??
-      errorDisplayMessage(failure, resolve) ??
-      failure.message
-    );
+    return errorDisplayMessage(failure, resolve) ?? failure.message;
   }
   return resolve(msg("Could not answer the request. Try again."));
 }

@@ -13,15 +13,11 @@ import * as Result from "effect/Result";
 import { foldLatinDiacritics } from "./path.ts";
 
 export const WORKTREE_BRANCH_PREFIX = "onicode";
-
-/** Whether `expected` names `head`: the full SHA, or a hex prefix of at least 7 characters. */
-export const isHeadSha = (head: string, expected: string) => {
-  const wanted = expected.toLowerCase();
-  return /^[0-9a-f]{7,}$/.test(wanted) ? head.toLowerCase().startsWith(wanted) : head === expected;
-};
 const TEMP_WORKTREE_HEX_TOKEN = "[0-9a-f]{8}";
+const TEMP_WORKTREE_UUID_V4_TOKEN =
+  "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
-  `^${WORKTREE_BRANCH_PREFIX}[-/]${TEMP_WORKTREE_HEX_TOKEN}$`,
+  `^(?:${WORKTREE_BRANCH_PREFIX}[-/]${TEMP_WORKTREE_HEX_TOKEN}|onicode(?:[-/]${TEMP_WORKTREE_HEX_TOKEN}|\\/${TEMP_WORKTREE_UUID_V4_TOKEN}))$`,
 );
 
 export function sanitizeBranchFragment(raw: string): string {
@@ -204,7 +200,7 @@ export function parseGitRemoteRepository(
   // A userless one-letter prefix is a Windows drive, not an SCP host.
   const scpStyleHostAndPath = /^[a-z]:/i.test(normalized)
     ? null
-    : /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):(?!:)\/?((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i.exec(
+    : /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i.exec(
         normalized,
       );
   const scpHost = scpStyleHostAndPath?.[1];
@@ -237,11 +233,11 @@ export function normalizeGitRemoteUrl(value: string): string {
   // The key is shown to clients and persisted, so a URL it cannot parse keeps only what names the
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
   const remote = lowerCaseRemote(value);
-  // Userinfo ends at the last `@` before the path, as git and URL parsers read it.
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
   if (url === null) return remote;
   const [, scheme = "", userinfo = "", rest = ""] = url;
-  const user = userinfo.split(":", 1)[0];
+  const colonIndex = userinfo.indexOf(":");
+  const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
   return lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`);
 }
 
@@ -289,9 +285,7 @@ function parseGitConfigValue(raw: string): string {
   return trimGitWhitespace(out);
 }
 
-// Git's isspace: String#trim and `\s` would also drop U+00A0 and U+2028/U+2029, and form
-// feeds and vertical tabs stay in config values.
-const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
+// Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
 function trimGitWhitespace(value: string, side: "both" | "start" = "both"): string {
   let start = 0;
   let end = value.length;
@@ -300,6 +294,8 @@ function trimGitWhitespace(value: string, side: "both" | "start" = "both"): stri
   while (end > start && GIT_WHITESPACE.has(value[end - 1]!)) end -= 1;
   return value.slice(start, end);
 }
+
+const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r", "\f", "\v"]);
 
 function isTrueGitConfigValue(value: string): boolean {
   if (value === "true" || value === "yes" || value === "on") return true;
@@ -320,15 +316,15 @@ export function isBareGitConfig(configText: string): boolean {
   let inCore = false;
   let bare = false;
   for (const rawLine of gitConfigLines(configText)) {
-    let line = trimGitWhitespace(rawLine);
+    let line = rawLine.trim();
     // Git accepts the first setting on the section header's own line.
-    const header = /^\[([^\]]*)\](.*)$/s.exec(line);
+    const header = /^\[\s*([^\]]*?)\s*\](.*)$/.exec(line);
     if (header !== null) {
-      inCore = /^[ \t]*core[ \t]*$/i.test(header[1]!);
-      line = trimGitWhitespace(header[2]!);
+      inCore = header[1]!.toLowerCase() === "core";
+      line = header[2]!.trim();
     }
     if (!inCore) continue;
-    const match = /^bare[ \t]*(?:=(.*)|[#;].*)?$/is.exec(line);
+    const match = /^bare\s*(?:=(.*)|[#;].*)?$/i.exec(line);
     if (match === null) continue;
     const value = match[1] === undefined ? "true" : parseGitConfigValue(match[1]).toLowerCase();
     bare = isTrueGitConfigValue(value);
@@ -344,9 +340,7 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
     if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
     // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
     // and accepts the first setting on the section header's own line.
-    const header = /^\[[ \t]*remote(?:[ \t]+"((?:\\.|[^"\\])+)"|\.([^\] \t]+))[ \t]*\](.*)$/is.exec(
-      line,
-    );
+    const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
     if (header) {
       section = header[1]?.replace(/\\(.)/g, "$1") ?? header[2]?.toLowerCase() ?? null;
       line = trimGitWhitespace(header[3]!, "start");
@@ -355,7 +349,7 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
       continue;
     }
     if (section === null) continue;
-    const match = /^url[ \t]*=(.*)$/is.exec(line);
+    const match = /^url\s*=(.*)$/is.exec(line);
     if (!match) continue;
     const raw = match[1]!;
     // Only a genuinely empty value resets the list. Normalizing first loses quoted spaces.
@@ -370,7 +364,7 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
 }
 
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
-export function foldRefSearchText(value: string): string {
+function foldRefSearchText(value: string): string {
   return value.toLowerCase().replace(/ς/g, "σ");
 }
 

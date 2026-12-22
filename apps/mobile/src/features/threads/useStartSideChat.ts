@@ -23,11 +23,12 @@ import * as SecureStore from "expo-secure-store";
 import { useMessages, msg, useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { useWorkspacePageStillShows } from "../layout/workspace/useWorkspacePageStillShows";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -58,7 +59,6 @@ export function useStartSideChat() {
   const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, { reportFailure: false });
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const openLinkedThread = useOpenLinkedThread();
-  const pageStillShows = useWorkspacePageStillShows();
 
   const alertFailure = (
     failure: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
@@ -167,10 +167,14 @@ export function useStartSideChat() {
       discard();
       return false;
     }
-    // If the user has moved on from the page that started it, leave them there.
-    if (pageStillShows()) {
-      openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
-    }
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: source.environmentId,
+      threadTitle: titleSeed || sideChat.title,
+      projectTitle:
+        appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
+          .label ?? "Onicode",
+    });
+    openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
     return true;
   };
   return (

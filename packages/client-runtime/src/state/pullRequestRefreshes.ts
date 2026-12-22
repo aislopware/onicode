@@ -2,6 +2,7 @@ import {
   type EnvironmentId,
   type PullRequestRefreshEvent,
   type PullRequestRefreshScope,
+  type PullRequestRefreshSignal,
   WS_METHODS,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
@@ -42,6 +43,12 @@ export const EMPTY_PULL_REQUEST_REFRESH_LOG: PullRequestRefreshLog = {
   lastSignal: undefined,
   events: [],
 };
+
+function normalizePullRequestRefreshSignal(
+  signal: PullRequestRefreshSignal,
+): PullRequestRefreshEvent {
+  return typeof signal === "number" ? { revision: signal } : signal;
+}
 
 function samePullRequestRefreshScope(
   left: PullRequestRefreshScope | undefined,
@@ -92,8 +99,9 @@ function samePullRequestRefreshScope(
 
 export function appendPullRequestRefreshLog(
   log: PullRequestRefreshLog,
-  raw: PullRequestRefreshEvent,
+  signal: PullRequestRefreshSignal,
 ): PullRequestRefreshLog {
+  const raw = normalizePullRequestRefreshSignal(signal);
   // Some streams seed revision 0 before the first real refresh; preserve baseline 0 without fabricating revision 1.
   if (raw.revision === 0 && log.lastSignal === undefined && log.latestRevision === 0) {
     return log;
@@ -178,7 +186,7 @@ const make = Effect.gen(function* () {
       Stream.suspend(() =>
         followStreamInEnvironment(
           environmentId,
-          subscribe(WS_METHODS.pullRequestsSubscribeRefreshes, {}),
+          subscribe(WS_METHODS.pullRequestsSubscribeRefreshes, { scoped: true }),
         ),
       ).pipe(
         Stream.mapAccum(

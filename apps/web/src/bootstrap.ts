@@ -1,8 +1,6 @@
 import { showBootError } from "./lib/bootError";
 import { chunkLoadState, handleChunkLoadErrors } from "./lib/chunkReloadGuard";
-import { startCrashReportingIfEnabled } from "./observability/crashReportingStartup";
 
-startCrashReportingIfEnabled();
 handleChunkLoadErrors();
 
 // Safari has no Symbol.dispose, so a lowered `using` finds no disposer there and throws.

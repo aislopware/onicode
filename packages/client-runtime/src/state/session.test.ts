@@ -41,6 +41,8 @@ const SESSION = {
   auth: {
     policy: "remote-reachable",
     bootstrapMethods: [],
+    sessionMethods: [],
+    sessionCookieName: "oni_session",
   },
   scopes: ["orchestration:read"],
 } satisfies AuthSessionState;
@@ -61,7 +63,6 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
-    closed: Effect.never,
     checkHttpOrigin: Ref.update(originChecks, (count) => count + 1),
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (

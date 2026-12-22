@@ -12,7 +12,7 @@ import {
   ReviewDraftDocument,
   pullRequestReviewKey,
   type ReviewDraft,
-} from "./pullRequestReviewDrafts";
+} from "@onicode/client-runtime/pull-request-review-drafts";
 import type { PullRequestParams } from "./usePullRequestDiff";
 
 const state = Atom.make<{

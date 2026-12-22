@@ -1,34 +1,41 @@
+---
+# Publishes this page at t3.codes/docs.
+slug: index
+---
+
 # Onicode User Guide
 
-This guide explains how Onicode works, what you need before starting, what to expect, and where to find documentation for every feature.
+Welcome to Onicode. This guide explains how Onicode works, what you need before starting, what to expect, and where to find documentation for every feature.
 
 ## How Onicode works
 
-Onicode is an open-source control plane for coding agents. It gives the coding agents already installed on your computer (or server) one fast interface on **desktop** and **mobile** (iOS and Android).
+Onicode is an open-source control plane for coding agents. It gives the coding agents already installed on your computer (or server) one fast, unified interface across **desktop**, **web** (`app.t3.codes` or local), and **mobile** (iOS and Android).
+
+![Desktop, web, and phone clients connect to the Onicode server on your host, which drives the coding agents installed there; agents talk directly to your provider](./images/how-it-works.svg)
 
 ### Core concepts
 
-- **Host (environment) and clients**: An Onicode **server** runs on the machine that holds your code and provider CLIs (your laptop, desktop, workstation, or VPS). Your desktop app and phone are **clients** connected to one or more environments.
-- **Onicode is not a harness**: It drives the agent harnesses you already have: Claude Code, Codex, Grok Build, Google Antigravity, OpenCode, Kiro, Command Code, Pi, Muse Code, fx, or any [ACP](./providers-acp.md) agent. You can switch providers or models mid-thread and let one agent delegate tasks to another.
-- **Projects**: A project points to a folder on an environment (a single Git repository, a [folder with several repositories](./multi-repo-projects.md), or a plain folder). You can also start threads [without a project](./thread-sidebar.md#start-without-a-project).
-- **Threads and worktrees**: Each task gets its own **thread**. Run a thread in the project's main checkout, or choose **New worktree** to give it its own Git branch and working directory, so several agents can work in parallel without stepping on each other.
-- **Permission modes**: Choose per thread whether an agent asks before acting (**Supervised**), approves file edits itself (**Auto-accept edits**), uses the provider's automatic review (**Auto**), or runs without prompts (**Full access**).
+- **Host (Environment) vs. Clients**: A Onicode **server** runs on the machine that holds your code and provider CLIs (your laptop, desktop, workstation, or VPS). Your desktop app, browser, and phone are **clients** connected to one or more environments.
+- **Onicode is not a harness on its own**: It drives the agent harnesses you already have—Claude Code, Codex, Grok Build, Google Antigravity, OpenCode, Kiro, Pi, Muse Code, fx, or any [ACP](./providers-acp.md) agent. You can switch providers or models mid-thread and even let one agent delegate tasks to another.
+- **Projects**: A project points to a folder on an environment (a single Git repo, a [multi-repo folder](./multi-repo-projects.md), or a plain folder). You can also start scratch threads [without a project](./thread-sidebar.md#start-without-a-project).
+- **Threads & Worktrees**: Each task gets its own **thread**. Run a thread in the project's main checkout, or choose **New worktree** to give it an isolated Git branch and working directory so multiple agents can work in parallel without stepping on each other.
+- **Permission modes**: Control per thread whether an agent asks before acting (**Supervised**), auto-approves file edits (**Auto-accept edits**), uses provider auto-review (**Auto**), or runs without prompts (**Full access**).
 
-## Before you start
+## Prerequisites and expectations
 
-- **Bring your own subscription or API keys**: Onicode is free and does not resell tokens. You need at least **one installed, signed-in provider** on the host machine before starting a thread. Codex (with ChatGPT) and Google Antigravity can be installed and signed in from Onicode itself.
-- **Your code stays on your machines**: Code and prompts go from your host straight to the provider you chose. Other devices reach the host over your local network or your Tailscale tailnet; only [mobile notifications](./mobile-notifications.md) pass through a push gateway.
-- **Your host must stay awake**: Your phone is a remote control. If the host sleeps or shuts down, agents pause until it wakes. Use the [background service](./background-service.md) for a host that is always on.
-- **Git is optional but unlocks the best features**: Branches, worktrees, turn diffs, and pull requests need a Git repository (and a signed-in forge CLI or token for pull requests and issues).
-- **Frontier agents first**: Onicode is built for frontier coding agents. OpenAI-compatible local endpoints such as Ollama can still handle light [text generation](./text-generation.md) like thread titles.
-- **Device and server settings**: Appearance and keybindings belong to each device. Provider setup, thread defaults, worktree cleanup, and scheduled tasks belong to each environment, with per-project overrides. Turn on [Synced machines](./synced-machines.md) to keep settings, instructions, memory, and approved tools in sync across your machines.
+- **Bring your own subscription or API keys**: Onicode does not resell tokens. You need at least **one installed, authenticated provider** on the host machine before starting a thread (Codex via ChatGPT and Google Antigravity can install and sign in directly from Onicode).
+- **Code stays on your machine**: Your code and prompts go directly from your host machine to your chosen provider—never through Onicode servers.
+- **Your host must stay awake**: Your phone and `app.t3.codes` are remote controls. If the host machine sleeps or shuts down, agents pause until it wakes. Use the [background service](./background-service.md) for always-on hosts.
+- **Git is optional but unlocks the best features**: Branching, isolated worktrees, turn diffs, and one-click PRs require a Git repository (and a signed-in host CLI or token for PRs/issues).
+- **No local-model focus**: Onicode is designed for frontier coding agents (though OpenAI-compatible local endpoints like Ollama can be used for lightweight [text generation](./text-generation.md) like thread titles).
+- **Device vs. server settings**: Appearance, keybinding preferences, and saved PR views live per device; provider configs, thread rules, worktree cleanup, and scheduled tasks live on each server environment (with per-project overrides).
 
 ## Quickstart
 
 1. **Install Onicode** on the machine where your agents will run ([Install Onicode](./install.md)).
-2. **Set up at least one agent** on the [Welcome page](./welcome-page.md) or in **Settings → Providers** (for example, `claude auth login` or `codex login`).
+2. **Set up at least one agent** via the [Welcome page](./welcome-page.md) or **Settings → Providers** (for example, `claude auth login` or `codex login`).
 3. **Open or clone a project** and start a thread ([Working with threads](./thread-sidebar.md)).
-4. **Optional: connect your phone or another computer**. Run `onicode up` on the host, or set **Settings → Sharing & access → Network access** in the desktop app ([Remote access](./remote-access.md)).
+4. **Optional — connect your phone or another computer**: Run `onicode up` on the host or enable **T3 Connect** in **Settings → Sharing & access** ([Remote access](./remote-access.md)).
 
 ---
 
@@ -36,84 +43,81 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 
 ### Getting started
 
-- [Install Onicode](./install.md): the desktop app, the `onicode` command, the mobile app, WSL, and provider setup.
-- [Welcome page](./welcome-page.md): first-run setup and importing existing Claude, Codex, and Pi sessions.
-- [FAQ](./faq.md): common questions and troubleshooting.
-- [Threads from older Onicode versions](./thread-migration.md): moving threads to the current database and recovery backups.
+- [Install Onicode](./install.md) — Desktop app, `onicode` CLI, mobile app, WSL, and provider setup.
+- [Welcome page](./welcome-page.md) — First-run setup and importing existing Claude, Codex, and Pi sessions.
+- [FAQ](./faq.md) — Common questions on pricing, subscriptions, privacy, limits, and troubleshooting.
+- [Threads from older Onicode versions](./thread-migration.md) — V1 → V2 database migration and recovery backups.
 
-### Everyday work
+### Everyday workflow
 
-- [Working with threads](./thread-sidebar.md): starting, pinning, settling, snoozing, and archiving threads, and side chats.
-- [Messages and context](./composer.md): formatting, attachments, sending while the agent works, `@` mentions, the prompt stash, and editing an earlier prompt.
-- [Permission modes](./permission-modes.md): Supervised, Auto-accept edits, Auto, Full access, and how they differ by provider.
-- [Diffs and workspace files](./diffs.md): turn diffs, branch comparisons, commits, the file viewer, and review comments.
-- [Source control](./source-control.md): GitHub, GitLab, and other forges, pull requests, and issues.
-- [Activity log](./activity-log.md): inspecting tool calls and hiding work logs.
-- [Subagents and delegation](./subagents.md): delegated threads and the subagents providers start themselves.
-- [Context in portable handoffs](./portable-handoffs.md): how a conversation carries over when you switch provider or fork.
-- [Files in question answers](./question-attachments.md): attaching files and images when you answer an agent's question.
-- [Terminal](./terminal.md): host terminals, history, and shells.
+- [Working with threads](./thread-sidebar.md) — Starting threads, scratch threads, pinning, settling, snoozing, archiving, and side chats.
+- [Messages and context](./composer.md) — Composer formatting, attachments, queueing/steering, `@` threads/models, `#` PRs, `/goal`, stash, and rewind.
+- [Permission modes](./permission-modes.md) — Supervised, Auto-accept edits, Auto, Full access, push-hook prompts, and provider differences.
+- [Diffs and workspace files](./diffs.md) — Turn diffs, branch comparisons, commits view, file editor, and inline review comments.
+- [Source control](./source-control.md) — GitHub, GitLab, Forgejo/Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, Linear and Jira issues, PR review guides, stacks, and PR watching.
+- [Activity log](./activity-log.md) — Inspecting tool calls, hiding work logs / Zen mode, and screen reader announcements.
+- [Subagents and delegation](./subagents.md) — Parallel Onicode-delegated and provider-native subagents.
+- [Context in portable handoffs](./portable-handoffs.md) — How conversation context transfers across provider switches and forks.
+- [Files in question answers](./question-attachments.md) — Attaching files and images when answering agent questions.
+- [Terminal](./terminal.md) — Integrated host terminals, scrollback limits, custom shells, and fish config.
 
-### Workspace tools and media
+### Workspace tools & media
 
-- [Built-in browser](./browser.md): preview tabs, profiles, viewports, the element picker, annotations, and recordings.
-- [Browser use](./browser-use.md): how agents browse, and which browser they drive.
-- [Computer use](./computer-use.md): letting agents operate desktop apps.
-- [Import browser sessions](./browser-import.md): copying sign-ins from your browsers into the desktop app's browser.
-- [Use Onicode as your default browser](./default-browser.md): opening links and HTML files in Onicode on macOS.
-- [Devices](./devices.md): iOS Simulators, Android Emulators and devices, and SSH device hosts.
-- [Visual replies](./html-renders.md): inline HTML charts, diagrams, and mockups, and MCP apps.
-- [SnapShots](./snap-shot.md): capturing a desktop window into a draft.
-- [Voice input](./voice-input.md): dictation and transcript cleanup.
-- [Prompt links](./prompt-links.md): links that open a prefilled draft or a thread.
+- [Built-in browser](./browser.md) — Preview tabs, profiles, viewports, element picker, annotations, recordings, and agent browser access.
+- [Import browser sessions](./browser-import.md) — Copying cookies from Chrome, Safari, Firefox, Zen, or Helium into the desktop preview browser.
+- [Use Onicode as your default browser](./default-browser.md) — Opening links and HTML files in Onicode on macOS.
+- [Devices](./devices.md) — Live iOS Simulators, Android Emulators, physical Android devices, SSH device hosts, and Simlock pools.
+- [Visual replies and MCP apps](./html-renders.md) — Inline HTML charts/diagrams/mockups and interactive MCP Apps.
+- [SnapShots](./snap-shot.md) — Desktop window capture with accessibility text attached to drafts.
+- [Voice input](./voice-input.md) — On-device, environment, and cloud speech-to-text dictation and transcript cleanup.
+- [Prompt links](./prompt-links.md) — Shareable prefilled draft links and thread links.
 
-### Projects, automation, and customization
+### Projects, automation & customization
 
-- [Settings and project overrides](./project-settings.md): how settings inherit, pinning and archiving projects, worktrees, scheduled tasks, and webhooks.
-- [Instructions](./instructions.md): standing rules every agent gets across all your machines, one machine, one repository, or one checkout, and agent-suggested changes you approve.
-- [Project file (`onicode.json`)](./onicode-json.md): checked-in project actions and worktree defaults.
-- [Projects with several repositories](./multi-repo-projects.md): folders with several repositories, outside folders, submodules, and custom worktree layouts.
-- [Workflows](./workflows.md): durable multi-stage workflows (Labs) with schedules, webhooks, and approvals.
-- [Code mode](./code-mode.md): agents of every provider batch tool calls into scripts that run with Bun, approved like shell commands.
-- [Memory](./memory.md): notes agents save for later threads, imported Claude Code and Codex memory, Undo, and nightly tidying.
-- [Text generation models](./text-generation.md): fast, cheap models for titles, commit messages, and pull request descriptions.
-- [MCP servers and skills](./tools.md): adding MCP servers to agent sessions and hiding skills, in `settings.json`.
-- [Skills](./skills.md): one skill list for every agent: adding, updating, copying and switching skills.
-- [Plugins](./plugins.md): installing skills, commands, hooks, rules and MCP servers for every agent from a folder or Git, reviewing updates, and plugins your agents already installed.
-- [Appearance and themes](./appearance.md): themes, custom CSS, math, and environment themes.
-- [Custom frontends on desktop](./custom-frontends.md): hot reload a worktree or use your own build with your existing environments.
-- [Keybindings](./keybindings.md): shortcuts, `keybindings.json`, `when` conditions, and hardware keyboards.
-- [Keyboard focus](./keyboard-focus.md): moving around the app from the keyboard.
+- [Settings and project overrides](./project-settings.md) — Scope inheritance, pinning/archiving projects, worktree cleanup, scheduled tasks, and webhooks.
+- [Project configuration (`onicode.json`) and actions](./oni-json.md) — Checked-in repo config, setup/dev/settle scripts, and schema reference.
+- [Projects with several repositories](./multi-repo-projects.md) — Multi-repo folders, external folders, submodules, and custom worktree layouts.
+- [Workflows](./workflows.md) — Durable multi-stage TypeScript workflows (Labs) with schedules, webhooks, and approvals.
+- [Text generation models](./text-generation.md) — Fast/cheap API models for titles, commits, PR descriptions, and voice cleanup.
+- [MCP servers and skills](./tools.md) — Adding MCP servers to agent sessions and hiding skills, in `settings.json`.
+- [Appearance and themes](./appearance.md) — Built-in themes, custom palettes/CSS, background images, LaTeX math, and environment themes.
+- [Custom frontends on desktop](./custom-frontends.md) — Hot reload a worktree or use your own build with your existing environments.
+- [Keybindings](./keybindings.md) — Shortcuts, `keybindings.json` syntax, `when` conditions, and hardware keyboards.
+- [Keyboard focus](./keyboard-focus.md) — Full keyboard workspace navigation (`F6`, sidebar, and settings).
 
 ### Providers
 
-- [Codex](./providers-codex.md): ChatGPT sign-in, several accounts, image generation, and Daybreak.
-- [Claude](./providers-claude.md): several accounts, compaction, skills, MCP sign-in, Claude in Chrome, and routers.
-- [Grok Build](./providers-grok.md): SDK sign-in, existing threads, MCP/plugins, and permissions.
-- [Antigravity](./providers-antigravity.md): the managed runtime, sign-in methods, skills, and subagents.
-- [OpenCode](./providers-opencode.md): OpenCode 2, local or external servers, compaction, and approvals.
-- [Kiro](./providers-kiro.md): custom agents and permission modes.
-- [Command Code](./providers-command-code.md): setup, models, and permission modes.
-- [Pi](./providers-pi.md): setup, what carries over, and permission modes.
-- [Muse Code](./providers-muse.md): sign-in, API keys, and limits.
-- [fx](./providers-fx.md): backends, effort, and permission modes.
-- [ACP providers](./providers-acp.md): ACP Registry agents and local ACP commands.
+- [Codex](./providers-codex.md) — ChatGPT sign-in, CLI/shadow-home multi-account, image generation, async questions, Daybreak.
+- [Claude](./providers-claude.md) — Multi-account `CLAUDE_CONFIG_DIR`, idle compaction, skills, MCP OAuth, Claude in Chrome, OpenRouter.
+- [Grok Build](./providers-grok.md) — SDK sign-in, existing threads, MCP/plugins, and permissions.
+- [Antigravity](./providers-antigravity.md) — Managed runtime, Google/Vertex sign-in methods, skills, and quotas.
+- [OpenCode](./providers-opencode.md) — OpenCode 1.x/2.x, local vs. external servers, compaction, and approvals.
+- [Kiro](./providers-kiro.md) — Kiro CLI V3, custom agents, and permissions.
+- [Pi](./providers-pi.md) — Pi setup, extensions, thinking/speed tiers, and folder trust.
+- [Muse Code](./providers-muse.md) — Muse CLI, `META_API_KEY`, and limitations.
+- [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
+- [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.
 
-### Remote, mobile, and integrations
+### Remote, mobile & integrations
 
-- [Remote access](./remote-access.md): pairing over your LAN or tailnet, Tailscale HTTPS, public access through Tailscale Funnel, desktop-managed SSH, remote desktop, and linked environments.
-- [Synced machines](./synced-machines.md): syncing settings, instructions, memory, and approved tools across your machines, encrypted Folder/S3 relays, backups, and revoking a lost laptop.
-- [Mobile notifications](./mobile-notifications.md): push alerts, Live Activities, and Android live updates.
-- [Outside agents](./outside-agents.md): connecting Claude Code, Codex, ChatGPT, or other apps to Onicode's MCP server with OAuth sign-in, and `onicode thread` scripts on the host.
-- [Secrets](./secrets.md): Zero-Exposure Bitwarden Broker leases, biometric approvers, and private secret request cards.
+- [Remote access](./remote-access.md) — T3 Connect, LAN/Tailscale pairing, desktop SSH, multi-route failover, load balancing, and linked environments.
+- [T3 Connect troubleshooting](./t3-connect-troubleshooting.md) — Diagnosing tunnel, port 7844, DNS, clock, and account errors.
+- [Mobile notifications](./mobile-notifications.md) — Push alerts, iOS Live Activities/widgets, and Android Live Updates.
+- [Home Screen widgets](./home-screen-widgets.md) — Phone widgets that agents build from your data, refreshed by scheduled tasks.
+- [Guest links](./guest-links.md) — Sharing a live thread with a teammate in their browser (no account needed).
+- [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to Onicode over MCP, plus `onicode thread` host scripting.
+- [Secrets](./secrets.md) — 1Password CLI references and private in-thread agent secret cards.
+- [1Password service account](./secrets-1password-service-account.md) — Headless 1Password setup with a service account token.
+- [1Password Connect](./secrets-1password-connect.md) — Headless 1Password setup with a Connect server.
 
-### Operations and administration
+### Operations, monitoring & admin
 
-- [Running Onicode in the background](./background-service.md): the background service, its environment, memory protection on Linux, and reclaiming database space.
-- [Updating Onicode](./updating.md): updating the desktop app, servers, and providers, and continuing threads after a restart.
-- [Usage and limits](./usage.md): token and cost tracking, custom prices, subscription limits, and quota sources.
-- [Maintenance, power, and diagnostics](./diagnostics.md): background activity, keeping the host awake, the Diagnostics view, and `onicode trace`.
-- [CLI reference (`onicode`)](./cli.md): an overview of the `onicode` commands.
-- [Triage an issue](./triage.md): letting an agent investigate an Onicode problem and draft an issue.
-- [Managed policy](./managed-policy.md): configuring Onicode for everyone on a machine.
-- [Open source licenses](./open-source-licenses.md): third-party license notices in the app.
+- [Running Onicode in the background](./background-service.md) — Background user service, `service.env`, Linux OOM protection, and `onicode doctor`.
+- [Updating Onicode](./updating.md) — Updating desktop, servers, providers, Stable/Nightly tracks, and restart continuation.
+- [Usage and limits](./usage.md) — Token/cost tracking, custom model pricing, pooled subscription quotas, CLIProxyAPI hubs, and HTTP quota sources.
+- [Maintenance, power, and diagnostics](./diagnostics.md) — Background activity profiles, keep awake, Diagnostics UI, and `onicode trace`.
+- [CLI reference (`onicode`)](./cli.md) — Complete overview of `onicode` subcommands.
+- [Product usage data and diagnostics](./telemetry.md) — Telemetry opt-outs, agent feedback, mobile diagnostics, and OTLP export.
+- [Triage an issue](./triage.md) — Letting an agent investigate a Onicode bug and draft an issue.
+- [Managed policy](./managed-policy.md) — Machine-wide enterprise configuration via JSON, macOS profiles, and Windows GPO/registry.
+- [Open source licenses](./open-source-licenses.md) — Viewing third-party license notices in the app.

@@ -3,19 +3,18 @@ import * as DateTime from "effect/DateTime";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { Pressable } from "react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { toServerClock } from "@onicode/client-runtime/clock";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { isActiveSubagentStatus } from "@onicode/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, OrchestrationV2TurnItem } from "@onicode/contracts";
 import { AppText as Text } from "../../components/ui/AppText";
-import type { ThreadFeedEntry } from "../../lib/threadActivity";
+import type { ThreadFeedEntry } from "@onicode/client-runtime/work-log/thread-feed";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
 import { SubagentProviderMark, useSubagentProvider } from "./SubagentRow";
 import { SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
-import { subagentThreadTarget } from "./threadAgentsPresentation";
+import { subagentThreadTarget } from "@onicode/client-runtime/state/thread-subagents";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { WorkLogBlock, WorkLogIconSlot, WorkLogPressable } from "./work-log-layout";
 
@@ -27,20 +26,13 @@ function AgentMark({ environmentId, item }: { environmentId: EnvironmentId; item
   return <SubagentProviderMark provider={useSubagentProvider(environmentId, item)} size={16} />;
 }
 
-function AgentElapsed({
-  environmentId,
-  agent,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly agent: SubagentItem;
-}) {
+function AgentElapsed({ agent }: { agent: SubagentItem }) {
   const nowMs = useVisibleElapsedClock(
     isActiveSubagentStatus(agent.status) && agent.startedAt
       ? DateTime.toEpochMillis(agent.startedAt)
       : null,
-    environmentId,
   );
-  const elapsed = subagentCardElapsed([agent], toServerClock(environmentId, nowMs), useMessages());
+  const elapsed = subagentCardElapsed([agent], nowMs, useMessages());
   return elapsed ? (
     <Text className="text-xs tabular-nums text-foreground-muted">{elapsed}</Text>
   ) : null;
@@ -66,21 +58,13 @@ export function ThreadSubagentGroup(props: {
   );
   const agents = members.map((item) => {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
-    // The record's model and selection go together, so a row's older copy cannot mix with them.
-    const modelSource =
-      live !== undefined && (live.model !== null || live.modelSelection !== undefined)
-        ? live
-        : item;
     return {
       ...item,
       status: live?.status ?? item.status,
       startedAt: live?.startedAt ?? item.startedAt,
       completedAt: live?.completedAt ?? item.completedAt,
-      updatedAt: live?.updatedAt ?? item.updatedAt,
       result: live?.result ?? item.result,
       progress: live?.progress ?? item.progress,
-      model: modelSource.model ?? undefined,
-      modelSelection: modelSource.modelSelection,
     };
   });
   const reach = useLinkedThreadReach(props.environmentId, agents);
@@ -147,7 +131,7 @@ export function ThreadSubagentGroup(props: {
             >
               {presentation.title}
             </Text>
-            <AgentElapsed environmentId={props.environmentId} agent={agent} />
+            <AgentElapsed agent={agent} />
             <Text className="text-xs text-foreground-muted">{presentation.statusLabel}</Text>
             <SubagentStatusDot tone={presentation.tone} placement="sheet" />
           </WorkLogPressable>

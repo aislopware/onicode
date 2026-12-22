@@ -47,17 +47,6 @@ function envOutput(values: Readonly<Record<string, string>>): string {
     .join("\n");
 }
 
-function windowsEnvOutput(values: Readonly<Record<string, string>>): string {
-  return envOutput(
-    Object.fromEntries(
-      Object.entries(values).map(([name, value]) => [
-        name,
-        Buffer.from(value, "utf8").toString("base64"),
-      ]),
-    ),
-  );
-}
-
 function makeProcess(output: string, exitCode = 0): ChildProcessSpawner.ChildProcessHandle {
   const stdout = output.length === 0 ? Stream.empty : Stream.make(textEncoder.encode(output));
   return ChildProcessSpawner.makeHandle({
@@ -133,15 +122,18 @@ function runShellEnvironment(input: {
   readonly failure?: PlatformError.PlatformError;
   readonly processSpawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
 }) {
-  const layerEnvironment = (stateDir: string) =>
-    Layer.succeed(
-      DesktopEnvironment.DesktopEnvironment,
-      DesktopEnvironment.DesktopEnvironment.of({
+  const layerEnvironment = Layer.effect(
+    DesktopEnvironment.DesktopEnvironment,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = input.stateDir ?? (yield* fs.makeTempDirectoryScoped());
+      return DesktopEnvironment.DesktopEnvironment.of({
         platform: input.platform,
         stateDir,
         homeDirectory: "/test-home",
-      } as DesktopEnvironment.DesktopEnvironment["Service"]),
-    );
+      } as DesktopEnvironment.DesktopEnvironment["Service"]);
+    }),
+  ).pipe(Layer.provide(NodeServices.layer));
   const layerSpawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
     ChildProcessSpawner.make((command) => {
@@ -156,27 +148,26 @@ function runShellEnvironment(input: {
     }),
   );
 
-  const program = (stateDir: string) =>
-    Effect.gen(function* () {
-      const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
-      if (input.use) return yield* input.use(shellEnvironment);
-      const prepared = yield* shellEnvironment.awaitDiscovery;
-      assert.equal(yield* shellEnvironment.awaitDiscovery, prepared);
-      return prepared;
-    }).pipe(
-      Effect.provide(
-        DesktopShellEnvironment.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              layerEnvironment(stateDir),
-              NodeServices.layer,
-              layerSpawner,
-              Layer.succeed(WindowsPathRegistry, input.windowsPath),
-            ),
+  const program = Effect.gen(function* () {
+    const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+    if (input.use) return yield* input.use(shellEnvironment);
+    const prepared = yield* shellEnvironment.awaitDiscovery;
+    assert.equal(yield* shellEnvironment.awaitDiscovery, prepared);
+    return prepared;
+  }).pipe(
+    Effect.provide(
+      DesktopShellEnvironment.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerEnvironment,
+            NodeServices.layer,
+            layerSpawner,
+            Layer.succeed(WindowsPathRegistry, input.windowsPath),
           ),
         ),
       ),
-    );
+    ),
+  );
 
   return Effect.acquireUseRelease(
     Effect.sync(() =>
@@ -185,17 +176,7 @@ function runShellEnvironment(input: {
         shell: input.userShell ?? null,
       }),
     ),
-    () =>
-      Effect.gen(function* () {
-        // Made before process.env is replaced: Windows finds its temp folder through TEMP.
-        const stateDir =
-          input.stateDir ??
-          (yield* FileSystem.FileSystem.pipe(
-            Effect.flatMap((fs) => fs.makeTempDirectoryScoped()),
-            Effect.provide(NodeServices.layer),
-          ));
-        return yield* withProcessEnv(input.env, program(stateDir));
-      }).pipe(Effect.scoped),
+    () => withProcessEnv(input.env, program),
     (spy) => Effect.sync(() => spy.mockRestore()),
   );
 }
@@ -203,9 +184,6 @@ function runShellEnvironment(input: {
 describe("DesktopShellEnvironment", () => {
   it.effect.each([
     { platform: "linux" as const, runtime: { APPDIR: "/opt/onicode.AppDir/" }, scrub: true },
-    { platform: "linux" as const, runtime: { APPIMAGE: "/opt/Onicode.AppImage" }, scrub: true },
-    { platform: "linux" as const, runtime: {}, scrub: false },
-    { platform: "darwin" as const, runtime: { APPDIR: "/opt/onicode.AppDir/" }, scrub: false },
   ])(
     "keeps AppImage mounts out of cached and discovered PATH: %j",
     ({ platform, runtime, scrub }) =>
@@ -214,11 +192,10 @@ describe("DesktopShellEnvironment", () => {
         const stateDir = yield* fs.makeTempDirectoryScoped();
         const cachePath = `${stateDir}/shell-environment-cache.json`;
         const inheritedPath =
-          "/tmp/.mount_Onicodold123/usr/bin:/launcher/bin:/opt/onicode.AppDir/usr/bin";
-        const cachedPath = "/cached/bin:/tmp/.mount_Onicodcache1/usr/bin";
-        const discoveredPath = "/fresh/bin:/tmp/.mount_Onicodprobe1/usr/bin";
-        const retainedPath =
-          "/tmp/tools:/tmp/.mount_Other123/usr/bin:/opt/onicode.AppDir-backup/bin";
+          "/tmp/.mount_T3-Codold123/usr/bin:/launcher/bin:/opt/onicode.AppDir/usr/bin";
+        const cachedPath = "/cached/bin:/tmp/.mount_T3-Codcache1/usr/bin";
+        const discoveredPath = "/fresh/bin:/tmp/.mount_T3-Codprobe1/usr/bin";
+        const retainedPath = "/tmp/tools:/tmp/.mount_Other123/usr/bin:/opt/onicode.AppDir-backup/bin";
         const cleanInherited = scrub
           ? `/launcher/bin${runtime.APPDIR ? "" : ":/opt/onicode.AppDir/usr/bin"}`
           : inheritedPath;
@@ -286,16 +263,6 @@ describe("DesktopShellEnvironment", () => {
 
   it.effect.each([
     { platform: "darwin" as const, env: { PATH: "/usr/bin" }, expectedPath: "/usr/bin" },
-    {
-      platform: "linux" as const,
-      env: { APPDIR: "/tmp/.mount_Onicodnew123", PATH: ":/tmp/.mount_Onicodold123/bin::/usr/bin:" },
-      expectedPath: "::/usr/bin:",
-    },
-    {
-      platform: "linux" as const,
-      env: { APPDIR: "/tmp/.mount_Onicodnew123", PATH: "/tmp/.mount_Onicodnew123/bin" },
-      expectedPath: undefined,
-    },
   ])(
     "does not wait for discovery when the cache is missing: %j",
     ({ platform, env: initial, expectedPath }) =>
@@ -429,44 +396,42 @@ describe("DesktopShellEnvironment", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.each([
-    "not json",
-    '{"version":2,"key":"old","environment":{"PATH":"/bad/bin"}}',
-    '{"version":1,"key":"other-shell","environment":{"PATH":"/bad/bin"}}',
-  ])("ignores an unusable cache and still starts before discovery: %s", (contents) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const stateDir = yield* fs.makeTempDirectoryScoped();
-      yield* fs.writeFileString(`${stateDir}/shell-environment-cache.json`, contents);
-      const started = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
-      yield* runShellEnvironment({
-        env,
-        stateDir,
-        platform: "darwin",
-        handler: () => "",
-        processSpawner: ChildProcessSpawner.make(() =>
-          Deferred.succeed(started, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as(makeProcess(envOutput({ PATH: "/fresh/bin" }))),
+  it.effect.each(["not json"])(
+    "ignores an unusable cache and still starts before discovery: %s",
+    (contents) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        yield* fs.writeFileString(`${stateDir}/shell-environment-cache.json`, contents);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+        yield* runShellEnvironment({
+          env,
+          stateDir,
+          platform: "darwin",
+          handler: () => "",
+          processSpawner: ChildProcessSpawner.make(() =>
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(makeProcess(envOutput({ PATH: "/fresh/bin" }))),
+            ),
           ),
-        ),
-        use: (service) =>
-          Effect.gen(function* () {
-            const startup = yield* service.installIntoProcess.pipe(Effect.forkChild);
-            yield* Deferred.await(started);
-            assert.isDefined(startup.pollUnsafe());
-            assert.equal(env.PATH, "/usr/bin");
-            yield* Deferred.succeed(release, undefined);
-            return yield* service.awaitDiscovery;
-          }),
-      });
-      assert.equal(env.PATH, "/fresh/bin:/usr/bin");
-    }).pipe(Effect.provide(NodeServices.layer)),
+          use: (service) =>
+            Effect.gen(function* () {
+              const startup = yield* service.installIntoProcess.pipe(Effect.forkChild);
+              yield* Deferred.await(started);
+              assert.isDefined(startup.pollUnsafe());
+              assert.equal(env.PATH, "/usr/bin");
+              yield* Deferred.succeed(release, undefined);
+              return yield* service.awaitDiscovery;
+            }),
+        });
+        assert.equal(env.PATH, "/fresh/bin:/usr/bin");
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.each([false, true])(
+  it.effect.each([true])(
     "retains the last successful cache when the user shell fails (fallback answered: %s)",
     (fallbackAnswered) =>
       Effect.gen(function* () {
@@ -480,12 +445,10 @@ describe("DesktopShellEnvironment", () => {
             __MISE_DIFF: "cached-mise",
             JAVA_HOME: "/cached/java",
             PNPM_HOME: "/cached/pnpm",
-            AZURE_CONFIG_DIR: "/cached/azure",
-            GH_CONFIG_DIR: "/cached/gh",
-            GLAB_CONFIG_DIR: "/cached/glab",
             NODE_EXTRA_CA_CERTS: "/cached/ca.pem",
             SSL_CERT_FILE: "/cached/cert.pem",
             SSL_CERT_DIR: "/cached/certs",
+            ONICODE_TELEMETRY_ENABLED: "false",
             SSH_AUTH_SOCK: "/stale.sock",
             NODE_OPTIONS: "--bad",
           },
@@ -508,7 +471,7 @@ describe("DesktopShellEnvironment", () => {
           platform: "darwin",
           handler: (command) =>
             fallbackAnswered && command._tag === "StandardCommand" && command.command === "/bin/zsh"
-              ? envOutput({ PATH: "/fallback/bin", HOMEBREW_PREFIX: "/opt/homebrew" })
+              ? envOutput({ PATH: "/fallback/bin", DO_NOT_TRACK: "1" })
               : { output: "", exitCode: 7 },
           use: (service) =>
             Effect.gen(function* () {
@@ -518,28 +481,24 @@ describe("DesktopShellEnvironment", () => {
               if (Option.isSome(replay)) {
                 assert.equal(replay.value.environment.JAVA_HOME, "/launcher/java");
                 assert.equal(replay.value.environment.NODE_EXTRA_CA_CERTS, "/launcher/ca.pem");
-                assert.equal(replay.value.environment.GH_CONFIG_DIR, "/cached/gh");
-                assert.equal(replay.value.environment.GLAB_CONFIG_DIR, "/cached/glab");
               }
               return yield* service.awaitDiscovery;
             }),
         });
         assert.equal(prepared, fallbackAnswered);
-        // A fallback adds its folders and a value the cache lacks, without hiding the cache.
+        // A fallback adds its folders and an opt-out the cache lacks, without hiding the cache.
         assert.equal(
           env.PATH,
           fallbackAnswered ? "/cached/bin:/usr/bin:/fallback/bin" : "/cached/bin:/usr/bin",
         );
-        assert.equal(env.HOMEBREW_PREFIX, fallbackAnswered ? "/opt/homebrew" : undefined);
+        assert.equal(env.DO_NOT_TRACK, fallbackAnswered ? "1" : undefined);
         assert.equal(env.__MISE_DIFF, "cached-mise");
         assert.equal(env.JAVA_HOME, "/launcher/java");
         assert.equal(env.PNPM_HOME, "/cached/pnpm");
-        assert.equal(env.AZURE_CONFIG_DIR, "/cached/azure");
-        assert.equal(env.GH_CONFIG_DIR, "/cached/gh");
-        assert.equal(env.GLAB_CONFIG_DIR, "/cached/glab");
         assert.equal(env.NODE_EXTRA_CA_CERTS, "/launcher/ca.pem");
         assert.equal(env.SSL_CERT_FILE, "");
         assert.equal(env.SSL_CERT_DIR, "/cached/certs");
+        assert.equal(env.ONICODE_TELEMETRY_ENABLED, "false");
         assert.equal(env.SSH_AUTH_SOCK, "/current.sock");
         assert.isUndefined(env.NODE_OPTIONS);
         assert.equal(yield* fs.readFileString(cachePath), contents);
@@ -589,7 +548,7 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect("hydrates PATH and missing SSH_AUTH_SOCK from the login shell on macOS", () =>
+  it.effect("hydrates PATH, SSH_AUTH_SOCK, and DO_NOT_TRACK from the login shell on macOS", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = {
         SHELL: "/bin/zsh",
@@ -606,6 +565,7 @@ describe("DesktopShellEnvironment", () => {
             PATH: "/opt/homebrew/bin:/usr/bin:/opt/bin ",
             SSH_AUTH_SOCK: "/tmp/secretive.sock",
             HOMEBREW_PREFIX: "/opt/homebrew",
+            DO_NOT_TRACK: "1",
           });
         },
       });
@@ -615,6 +575,7 @@ describe("DesktopShellEnvironment", () => {
       assert.equal(env.PATH, "/opt/homebrew/bin:/usr/bin:/opt/bin : /Users/test/.local/bin");
       assert.equal(env.SSH_AUTH_SOCK, "/tmp/secretive.sock");
       assert.equal(env.HOMEBREW_PREFIX, "/opt/homebrew");
+      assert.equal(env.DO_NOT_TRACK, "1");
       assert.isTrue(prepared);
     }),
   );
@@ -684,6 +645,8 @@ describe("DesktopShellEnvironment", () => {
           Effect.gen(function* () {
             assert.isTrue(yield* service.awaitDiscovery);
             assert.equal(env.PATH, "/usr/bin");
+            // The user's shell may still opt out of telemetry, so discovery has not settled.
+            assert.isFalse(yield* service.discoveryFinished);
             // The Linux probe checks the D-Bus socket on the real filesystem, which the clock does not await.
             const published = yield* service.updates.pipe(
               Stream.filter((snapshot) => snapshot.environment.PATH === "/fish/bin:/usr/bin"),
@@ -772,10 +735,7 @@ describe("DesktopShellEnvironment", () => {
 
   // The inherited PATH already holds the platform's absolute fallback dirs, so each
   // case only depends on whether the fixture HOME has ~/.local/bin, not on this host.
-  it.effect.each([
-    { platform: "linux", brewBin: "/home/linuxbrew/.linuxbrew/bin" },
-    { platform: "darwin", brewBin: "/opt/homebrew/bin" },
-  ] as const)(
+  it.effect.each([{ platform: "darwin", brewBin: "/opt/homebrew/bin" }] as const)(
     "falls back to existing CLI dirs when probes return no PATH on $platform",
     ({ platform, brewBin }) =>
       Effect.gen(function* () {
@@ -836,19 +796,21 @@ describe("DesktopShellEnvironment", () => {
         USERPROFILE: "C:\\Users\\testuser",
       };
 
+      const scripts: Array<string> = [];
       const prepared = yield* runShellEnvironment({
         env,
         platform: "win32",
         handler: (command) => {
           if (command._tag !== "StandardCommand") return "";
+          scripts.push(String(command.args.at(-1)));
           const loadProfile = !command.args.includes("-NoProfile");
           return loadProfile
-            ? windowsEnvOutput({
+            ? envOutput({
                 PATH: "C:\\Profile\\Node;C:\\Windows\\System32",
                 FNM_DIR: "C:\\Users\\testuser\\AppData\\Roaming\\fnm",
                 FNM_MULTISHELL_PATH: "C:\\Users\\testuser\\AppData\\Local\\fnm_multishells\\123",
               })
-            : windowsEnvOutput({ PATH: 'C:\\Custom\\Bin;C:";C:\\Windows\\System32' });
+            : envOutput({ PATH: 'C:\\Custom\\Bin;C:";C:\\Windows\\System32' });
         },
       });
 
@@ -874,10 +836,17 @@ describe("DesktopShellEnvironment", () => {
         env.FNM_MULTISHELL_PATH,
         "C:\\Users\\testuser\\AppData\\Local\\fnm_multishells\\123",
       );
+      assert.isNotEmpty(scripts);
+      for (const script of scripts) {
+        assert.include(
+          script,
+          "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
+        );
+      }
     }),
   );
 
-  it.effect.each([false, true])(
+  it.effect.each([true])(
     "leaves Windows preparation incomplete when loadProfile=%s fails",
     (loadProfile) =>
       Effect.gen(function* () {
@@ -891,7 +860,7 @@ describe("DesktopShellEnvironment", () => {
             if (command._tag !== "StandardCommand") return "";
             return !command.args.includes("-NoProfile") === loadProfile
               ? { output: "", exitCode: 1 }
-              : windowsEnvOutput({ PATH: "C:\\Working" });
+              : envOutput({ PATH: "C:\\Working" });
           },
         }).pipe(Effect.provide(Logger.layer([])));
         assert.isFalse(prepared);
@@ -916,12 +885,12 @@ describe("DesktopShellEnvironment", () => {
             if (command._tag !== "StandardCommand") return Effect.succeed(makeProcess(""));
             if (command.command === "powershell.exe") {
               return Effect.succeed(
-                makeProcess(windowsEnvOutput({ PATH: "C:\\mise\\shims;C:\\Windows" })),
+                makeProcess(envOutput({ PATH: "C:\\mise\\shims;C:\\Windows" })),
               );
             }
             if (failure === "nonzero exit") {
               if (command.args.includes("-NoProfile")) {
-                return Effect.succeed(makeProcess(windowsEnvOutput({ PATH: "C:\\Windows" })));
+                return Effect.succeed(makeProcess(envOutput({ PATH: "C:\\Windows" })));
               }
               if (!failedProfile) {
                 failedProfile = true;
@@ -933,7 +902,7 @@ describe("DesktopShellEnvironment", () => {
             if (failure === "timeout" && pwshProbes <= 2)
               return Effect.succeed(makeSlowProcess("", "1 hour"));
             return Effect.succeed(
-              makeProcess(windowsEnvOutput({ PATH: "C:\\mise\\installs\\node\\bin;C:\\Windows" })),
+              makeProcess(envOutput({ PATH: "C:\\mise\\installs\\node\\bin;C:\\Windows" })),
             );
           }),
           use: (service) =>
@@ -970,7 +939,7 @@ describe("DesktopShellEnvironment", () => {
         handler: (command) => {
           if (command._tag !== "StandardCommand") return "";
           withoutProfile.push(command.args.includes("-NoProfile"));
-          return windowsEnvOutput({ PATH: "C:\\Profile\\Node;C:\\Windows\\System32" });
+          return envOutput({ PATH: "C:\\Profile\\Node;C:\\Windows\\System32" });
         },
       });
       assert.isTrue(prepared);
@@ -979,6 +948,29 @@ describe("DesktopShellEnvironment", () => {
         env.PATH,
         "C:\\Profile\\Node;C:\\Windows\\System32;C:\\Program Files\\Git\\cmd;C:\\Users\\testuser\\bin",
       );
+    }),
+  );
+
+  it.effect("applies saved Windows user telemetry opt-outs missing from the launcher", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows\\System32" };
+
+      yield* runShellEnvironment({
+        env,
+        platform: "win32",
+        handler: (command) =>
+          command._tag === "StandardCommand" &&
+          String(command.args.at(-1)).includes("ONICODE_TELEMETRY_ENABLED")
+            ? envOutput({
+                PATH: "C:\\Windows\\System32",
+                ONICODE_TELEMETRY_ENABLED: "false",
+                DO_NOT_TRACK: "1",
+              })
+            : envOutput({ PATH: "C:\\Windows\\System32" }),
+      });
+
+      assert.equal(env.ONICODE_TELEMETRY_ENABLED, "false");
+      assert.equal(env.DO_NOT_TRACK, "1");
     }),
   );
 
@@ -991,45 +983,11 @@ describe("DesktopShellEnvironment", () => {
         platform: "win32",
         handler: (command) =>
           command._tag === "StandardCommand" && command.args.includes("-NoProfile")
-            ? windowsEnvOutput({ PATH: "C:\\Shell\\Bin" })
+            ? envOutput({ PATH: "C:\\Shell\\Bin" })
             : "",
       });
 
       assert.deepEqual(env, { PATH: "C:\\Shell\\Bin;C:\\Windows\\System32" });
     }),
-  );
-
-  it.effect("keeps ONICODE_PREPEND_PATH ahead of login-shell and cached PATH entries", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const stateDir = yield* fs.makeTempDirectoryScoped();
-      const first: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
-      yield* runShellEnvironment({
-        env: first,
-        stateDir,
-        platform: "darwin",
-        handler: () => envOutput({ PATH: "/opt/homebrew/bin:/usr/bin" }),
-      });
-
-      const env: NodeJS.ProcessEnv = {
-        SHELL: "/bin/zsh",
-        PATH: "/shims/bin:/usr/bin",
-        ONICODE_PREPEND_PATH: "/shims/bin",
-      };
-      yield* runShellEnvironment({
-        env,
-        stateDir,
-        platform: "darwin",
-        handler: () => envOutput({ PATH: "/opt/homebrew/bin:/usr/bin" }),
-        use: (service) =>
-          Effect.gen(function* () {
-            yield* service.installIntoProcess;
-            assert.equal(env.PATH, "/shims/bin:/opt/homebrew/bin:/usr/bin");
-            yield* service.awaitDiscovery;
-            assert.equal(env.PATH, "/shims/bin:/opt/homebrew/bin:/usr/bin");
-            return true;
-          }),
-      });
-    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

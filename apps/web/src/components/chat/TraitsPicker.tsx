@@ -24,7 +24,7 @@ import {
 } from "@onicode/shared/model";
 import { type M, mSource, msg, T, useMessages, type Msg } from "gt-react";
 import { memo } from "react";
-import { GaugeIcon } from "~/icons";
+import { GaugeIcon } from "lucide-react";
 import {
   Menu,
   MenuGroup,
@@ -427,7 +427,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
                 <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
                   {descriptor.label}
                 </div>
-                <div className="px-2 pb-1.5 text-muted-foreground text-xs">{value}</div>
+                <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">{value}</div>
               </MenuGroup>
             </div>
           );
@@ -446,7 +446,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
               {descriptor.label}
             </div>
             {ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id ? (
-              <div className="px-2 pb-1.5 text-muted-foreground text-xs">
+              <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
                 {resolve(ULTRATHINK_IN_BODY_NOTE)}
               </div>
             ) : null}
@@ -468,7 +468,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
                       {option.isDefault ? <DefaultBadge /> : null}
                     </span>
                     {option.description ? (
-                      <span className="max-w-56 text-pretty text-muted-foreground text-xs">
+                      <span className="max-w-56 text-pretty text-muted-foreground/80 text-xs">
                         {option.description}
                       </span>
                     ) : null}
@@ -561,7 +561,6 @@ export const TraitsPicker = memo(function TraitsPicker({
                   isCodexStyle
                     ? "min-w-0 max-w-40 shrink justify-start overflow-hidden whitespace-nowrap sm:max-w-48"
                     : "shrink-0 whitespace-nowrap",
-                  // oxlint-disable-next-line shadcn/require-static-classes -- status colors come from data; the class lands on the rendered element
                   props.triggerClassName,
                 )}
               />

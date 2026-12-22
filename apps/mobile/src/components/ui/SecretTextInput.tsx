@@ -5,7 +5,7 @@ import { AppTextInput } from "./AppText";
 import { SecretRevealButton } from "./SecretRevealButton";
 import type { SecretTextInputProps } from "./SecretTextInput.types";
 
-/** Masked field a password manager can fill; keyboard suggestions stay off. */
+/** Masked field for a value that must stay out of password managers and suggestions. */
 export function SecretTextInput({ onMount, secret = true, ...props }: SecretTextInputProps) {
   const [revealed, setRevealed] = useState(false);
   const returnKeyType = props.returnKeyType ?? "done";
@@ -22,10 +22,9 @@ export function SecretTextInput({ onMount, secret = true, ...props }: SecretText
         secureTextEntry={secret && !revealed}
         autoCorrect={false}
         autoCapitalize="none"
-        // Puts the Passwords key above the keyboard, which opens the person's password manager. A
-        // field marked not secret, such as an email, is a login's username, never its password.
-        autoComplete={secret ? "current-password" : "username"}
-        textContentType={secret ? "password" : "username"}
+        autoComplete="off"
+        textContentType="none"
+        importantForAutofill="no"
         spellCheck={false}
         returnKeyType={returnKeyType}
         submitBehavior={returnKeyType === "next" ? "submit" : "blurAndSubmit"}

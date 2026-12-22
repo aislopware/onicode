@@ -2,8 +2,6 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   // Exported types are part of our contracts even before they have consumers.
   "rules": { "types": "off", "nsTypes": "off" },
-  // Effect schemas are values that serve as types, so the types rule above covers them too.
-  "preprocessor": "./scripts/knip-schemas.ts",
   // These executables are supplied by the OS or installed separately from npm.
   "ignoreBinaries": ["eas", "file", "mkfifo", "pkill", "pkg-config", "plutil", "sips"],
   "workspaces": {
@@ -13,22 +11,25 @@
       "entry": [
         // CodeRabbit loads its configuration by filename.
         ".coderabbit.config.ts",
-        // `test:oracles` loads this Vitest config by filename.
-        "vitest.oracles.config.ts",
+        ".github/scripts/thread-transfer-report.cjs",
+        ".github/scripts/pr-limits.cjs",
+        ".github/scripts/test-delta.cjs",
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
     },
     "evals": {
-      // The grader loads these answers by path, as the server loads a definitions file. The agy
-      // runner spawns cliBridges.ts by path.
-      "entry": ["workflow-authoring/fixtures/*.ts", "mcp-tool-use/cliBridges.ts"],
+      // The grader loads these answers by path, as the server loads a definitions file.
+      "entry": ["workflow-authoring/fixtures/*.ts"],
     },
     "scripts": {
-      // Knip loads its preprocessor from this config; native verification and
-      // worktree setup (from onicode.json) run directly. electron-builder loads the macOS
-      // signer and the Linux afterPack hook by path, mobile-e2e.ts runs agent-device's CLI
-      // by path, and mobile-behavior.ts spawns its runner by path.
+      // Knip loads its preprocessor through a CLI option; native verification and
+      // worktree setup (from onicode.json) run directly. release-desktop.yml bundles the
+      // Windows verify script with esbuild through a path knip does not trace,
+      // electron-builder loads the macOS signer and the Linux afterPack hook by path, and mobile-e2e.ts runs
+      // agent-device's CLI by path, and mobile-behavior.ts spawns its runner by path.
+      // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
+      // does not trace.
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
@@ -44,8 +45,9 @@
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
+        "smoke-desktop-app.ts",
+        "verify-windows-desktop-artifact.ts",
       ],
-      "ignoreDependencies": ["agent-device"],
       // The `onicode` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
     },
@@ -54,7 +56,6 @@
       "entry": [
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
-        "src/process-launcher.ts!",
         "scripts/cli.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
@@ -63,8 +64,6 @@
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
-        // `oracle-gaps` loads its package-local Vitest config by filename.
-        "vitest.oracles.config.ts",
       ],
       // The generated operations export every selection's class.
       "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
@@ -82,17 +81,6 @@
         // Required by name inside the cleanup tagger's inline worker.
         "onnxruntime-node",
       ],
-    },
-    "apps/farm": {
-      "entry": [
-        "src/bin.ts!",
-        "test/aot.smoke.ts",
-        "packaging/homebrew/render.ts",
-        "vitest.oracles.config.ts",
-      ],
-      "ignoreIssues": { "vitest.oracles.config.ts": ["exports"] },
-      // `scripts/build-farm.ts` compiles the standalone AOT binary with this pinned Bun.
-      "ignoreDependencies": ["bun"],
     },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.
@@ -118,13 +106,27 @@
       "ignoreDependencies": ["playwright-core", "electron-builder"],
     },
     "apps/web": {
-      // Worktree setup (scripts/setup-worktree.ts) runs this directly, evidence
-      // fixtures run under node, and the mobile app bundles the EPUB WebView script.
-      "entry": ["src/epubWebView.ts!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
+      // fixtures run under node.
+      "entry": ["src/epubPreviewMain.tsx!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+    },
+    "apps/docs": {
+      // The blume CLI loads its config and component overrides by file name.
+      "entry": ["blume.config.ts!", "components.ts!"],
+    },
+    "apps/marketing": {
+      // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
+      // The build task in vite.config.ts depends on @onicode/docs#build and copies its output.
+      "ignoreDependencies": ["@astrojs/check", "@onicode/docs"],
+    },
+    "apps/mobile-nitro": {
+      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
+      // Nitro UI loads the bundler plugin by its path in app.json.
+      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx", "bundler/stripImportMetaEnv.ts"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
@@ -133,19 +135,12 @@
         "fingerprint.config.js",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",
-        // The device suite: the e2e CLI loads its config, tests, and the stack script by path.
-        "e2e.config.ts",
-        "e2e/*.e2e.ts",
-        "e2e/stack.ts",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
-        "src/features/remote-desktop/remote-desktop.browser.ts!",
       ],
-      // Fonts are configured as asset paths; Expo autolinks the native packages. The EPUB
-      // WebView script is built from apps/web sources, so a mobile-only install needs its deps.
+      // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
         "@expo-google-fonts/dm-sans",
-        "@onicode/web",
         "@onicode/mobile-review-diff-native",
         "@onicode/mobile-terminal-native",
       ],
@@ -158,25 +153,32 @@
       // React Native codegen discovers component specifications by filename.
       "entry": ["src/*NativeComponent.ts!"],
     },
-    "infra/push-gateway": {
-      // The cf CLI loads its configuration by filename, and that names the Worker's entrypoint.
-      "entry": ["cloudflare.config.ts", "src/index.ts"],
+    "infra/task-cache": {
+      "ignore": ["vendor/**"],
+      // The bootstrap and Vite+ hook are loaded by shell/package configuration.
+      "entry": [
+        "alchemy.run.ts!",
+        "scripts/install.ts",
+        "scripts/install-ci.ts",
+        "src/runHook.ts",
+        "src/flush.ts",
+        "src/nativeRunHook.js",
+        "src/preload.mjs",
+      ],
+    },
+    "infra/relay": {
+      // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
+      "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
+      "vitest": { "entry": ["{src,stories}/**/*.{test,story}.ts"] },
     },
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
-      // `oracle-gaps` loads package-local oracle configs by filename.
-      "entry": ["vitest.oracles.config.ts"],
-      "ignoreIssues": { "vitest.oracles.config.ts": ["exports"] },
     },
     "packages/shared": {
       "includeEntryExports": true,
-      // The HTML render generator bundles these entries by path; oracle-gaps loads package-local oracle configs.
-      "entry": [
-        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!",
-        "vitest.oracles.config.ts",
-      ],
-      "ignoreIssues": { "vitest.oracles.config.ts": ["exports"] },
+      // The HTML render generator bundles these entries by path.
+      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,
@@ -188,22 +190,6 @@
       "includeEntryExports": true,
       "entry": ["test/fixtures/*.ts"],
       "ignoreIssues": { "src/_generated/**": ["exports", "types"] },
-    },
-    "packages/locator-engine": {
-      "includeEntryExports": true,
-      // `scripts/bundle.ts` builds the page bundle from `src/dom/entry.ts`.
-      "entry": ["src/dom/entry.ts"],
-      // Vendored Playwright internals stay whole so they diff cleanly against upstream.
-      "ignoreIssues": { "src/dom/vendor/**": ["exports", "types"] },
-    },
-    "packages/obu-core": {
-      "includeEntryExports": true,
-      "entry": ["scripts/*.ts", "src/worker/main.ts!", "vitest.oracles.config.ts"],
-      "ignore": ["src/page-js/**"],
-      "ignoreIssues": {
-        "src/pageScripts.generated.ts": ["exports", "types"],
-        "vitest.oracles.config.ts": ["exports"],
-      },
     },
     "packages/issue-tracker-linear": {
       // graphqlgen reads its config; the generated operations export every selection's class.

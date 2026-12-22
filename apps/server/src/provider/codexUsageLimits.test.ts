@@ -1,12 +1,10 @@
 import * as DateTime from "effect/DateTime";
 import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts";
 import { exhaustedUsageWindow } from "@onicode/shared/usageLimits";
-import * as CodexErrors from "effect-codex-app-server/errors";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   codexMessageResetAt,
-  codexRateLimitsFailureMessage,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
   mergeCodexRateLimits,
@@ -153,19 +151,6 @@ describe("codexRateLimitsToUpdate", () => {
         windowDurationMins: 10080,
       },
     ]);
-  });
-});
-
-describe("codexRateLimitsFailureMessage", () => {
-  it("names an exit that refused the request before it was sent", () => {
-    expect(
-      codexRateLimitsFailureMessage(
-        new CodexErrors.CodexAppServerRequestNotSentError({
-          method: "account/rateLimits/read",
-          cause: new CodexErrors.CodexAppServerProcessExitedError({ code: 1 }),
-        }),
-      ),
-    ).toBe("Codex exited before it could report usage.");
   });
 });
 

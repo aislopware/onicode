@@ -7,12 +7,7 @@ export const remoteDeviceEnvironment = `export PATH="$HOME/.local/bin:/opt/homeb
 if [ -z "$ANDROID_HOME" ]; then
   if [ -n "$ANDROID_SDK_ROOT" ]; then export ANDROID_HOME="$ANDROID_SDK_ROOT";
   elif [ -d "$HOME/Library/Android/sdk" ]; then export ANDROID_HOME="$HOME/Library/Android/sdk";
-  elif [ -d "$HOME/Android/Sdk" ]; then export ANDROID_HOME="$HOME/Android/Sdk";
-  elif device_adb="$(command -v adb 2>/dev/null)"; then
-    # Like a local host: the SDK that adb on the PATH belongs to.
-    device_adb="$(realpath "$device_adb" 2>/dev/null || printf '%s' "$device_adb")"
-    export ANDROID_HOME="$(dirname "$(dirname "$device_adb")")"
-  fi
+  elif [ -d "$HOME/Android/Sdk" ]; then export ANDROID_HOME="$HOME/Android/Sdk"; fi
 fi
 if [ -n "$ANDROID_HOME" ]; then export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"; fi
 if [ -z "$JAVA_HOME" ] && ! java -version >/dev/null 2>&1; then
@@ -41,78 +36,8 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
-const base = path.resolve(os.homedir(), '.onicode');
-const root = path.join(base, 'device');
-const hostsRoot = path.join(root, 'hosts');
-if (!owner || owner === '.' || owner === '..' || owner.includes('/') || owner.includes('\\') || owner.includes('\0')) {
-  throw Error('Invalid device host owner: ' + owner);
-}
-const state = path.join(hostsRoot, owner);
-// Open with O_NOFOLLOW | O_DIRECTORY on POSIX so symlink validation and fchmod act on one inode.
-const openNoFollowDir = (target) =>
-  fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_DIRECTORY);
-const tightenDirectory = (target) => {
-  if (process.platform === 'win32') {
-    const info = fs.lstatSync(target);
-    if (!info.isDirectory()) throw Error('Expected a device state directory: ' + target);
-    return;
-  }
-  let fd;
-  try {
-    fd = openNoFollowDir(target);
-  } catch (error) {
-    if (error.code === 'ELOOP' || error.code === 'ENOTDIR') {
-      throw Error('Expected a device state directory: ' + target);
-    }
-    throw error;
-  }
-  try {
-    const info = fs.fstatSync(fd);
-    if ((info.mode & 0o777) !== 0o700) {
-      fs.fchmodSync(fd, 0o700);
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-};
-// agent-device checks every ancestor. mkdir mode leaves existing directories unchanged.
-const ensureDeviceDirectory = (directory) => {
-  const resolved = path.resolve(directory);
-  if (!resolved.startsWith(root + path.sep)) {
-    throw Error('Invalid device state path: ' + directory);
-  }
-  if (process.platform !== 'win32') {
-    let baseFd;
-    try {
-      // Symlinked ~/.onicode (e.g. NFS homes) fails with ELOOP/ENOTDIR and is left untouched.
-      baseFd = openNoFollowDir(base);
-    } catch (error) {
-      if (error.code !== 'ENOENT' && error.code !== 'ELOOP' && error.code !== 'ENOTDIR' && error.code !== 'EPERM' && error.code !== 'EACCES') {
-        throw error;
-      }
-    }
-    if (baseFd !== undefined) {
-      try {
-        const baseInfo = fs.fstatSync(baseFd);
-        if ((baseInfo.mode & 0o022) !== 0) {
-          try {
-            fs.fchmodSync(baseFd, (baseInfo.mode & 0o777) & ~0o022);
-          } catch (error) {
-            if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
-          }
-        }
-      } finally {
-        fs.closeSync(baseFd);
-      }
-    }
-  }
-  let current = base;
-  for (const part of path.relative(base, resolved).split(path.sep)) {
-    current = path.join(current, part);
-    fs.mkdirSync(current, { recursive: true, mode: 0o700 });
-    tightenDirectory(current);
-  }
-};
+const root = path.join(os.homedir(), '.onicode', 'device');
+const state = path.join(root, 'hosts', owner);
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const write = (file, value) => { const tmp = file + '.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file); };
@@ -192,46 +117,9 @@ async function acquireLock(lock, complete = () => false) {
 async function install(name, version, entry) {
   const dir = path.join(root, 'tools', name + '@' + version);
   const file = path.join(dir, 'node_modules', name, entry);
-  const complete = () => {
-    if (process.platform === 'win32') {
-      try {
-        if (!fs.lstatSync(dir).isDirectory()) return false;
-      } catch {
-        return false;
-      }
-      return (
-        fs.existsSync(file) &&
-        fs.existsSync(path.join(dir, '.install-complete')) &&
-        fs.readFileSync(path.join(dir, '.install-complete'), 'utf8').trim() === version
-      );
-    }
-    let fd;
-    try {
-      fd = openNoFollowDir(dir);
-    } catch {
-      return false;
-    }
-    try {
-      if (
-        !fs.existsSync(file) ||
-        !fs.existsSync(path.join(dir, '.install-complete')) ||
-        fs.readFileSync(path.join(dir, '.install-complete'), 'utf8').trim() !== version
-      ) {
-        return false;
-      }
-      const info = fs.fstatSync(fd);
-      if ((info.mode & 0o777) !== 0o700) {
-        fs.fchmodSync(fd, 0o700);
-      }
-      return true;
-    } catch {
-      return false;
-    } finally {
-      fs.closeSync(fd);
-    }
-  };
-  ensureDeviceDirectory(path.dirname(dir));
+  const complete = () => fs.existsSync(file) && fs.existsSync(path.join(dir, '.install-complete')) && fs.readFileSync(path.join(dir, '.install-complete'), 'utf8').trim() === version;
   if (complete()) return file;
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
   const lock = dir + '.lock';
   const release = await acquireLock(lock, complete);
   if (!release) return file;
@@ -281,7 +169,7 @@ async function install(name, version, entry) {
     if (run('npm', ['--version']).status !== 0) throw Error('npm is missing from the non-interactive SSH PATH.');
     console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() })); return;
   }
-  ensureDeviceDirectory(state);
+  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   // Serialize starts and stops for this environment/host owner, including agent startup.
   const hostLock = path.join(state, 'runtime.lock');
   const releaseHost = await acquireLock(hostLock);
@@ -313,6 +201,7 @@ async function install(name, version, entry) {
     fs.rmSync(daemonFile, { force: true });
   }
   if (!ios && !android) throw Error(platforms.map(p => p.reason).join(' '));
+  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   const hubEntry = await install('expo-device-hub', hubVersion, 'dist/server/cli.mjs');
   // Only a Mac can list Apple simulators. Recording the filter replaces hubs started without it.
   const hubPlatform = process.platform === 'darwin' ? undefined : 'android';
@@ -336,7 +225,7 @@ async function install(name, version, entry) {
       const log = fs.openSync(logFile, 'a', 0o600);
       fs.fchmodSync(log, 0o600);
       const logStart = fs.fstatSync(log).size;
-      // logStart counts bytes, so cut before decoding.
+      // logStart is a byte offset, so cut the log before decoding any multibyte text in it.
       const announcedToken = () => /\btoken=([\w.~-]+)/.exec(fs.readFileSync(logFile).subarray(logStart).toString('utf8'))?.[1];
       const child = spawn(process.execPath, [hubEntry, '--port', String(hubPort), '--host', '127.0.0.1', '--require-token', '--hide-sidebar', '--hide-boot-device', ...(hubPlatform ? ['--platform', hubPlatform] : [])], {
         cwd: state, detached: true, stdio: ['ignore', log, log], env: { ...process.env, EXPO_DEVICE_HUB_STATE_DIR: state, EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: emulatorExtraArgs, FORCE_COLOR: '0', NO_COLOR: '1' },

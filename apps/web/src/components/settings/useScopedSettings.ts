@@ -1,10 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { AuthSettingsWriteScope } from "@onicode/contracts";
-import {
-  profileSyncEnvironment,
-  profileSyncMachineOverridesListAtom,
-} from "../../state/profileSync";
 import { useEnvironmentsWithScope } from "../../state/session";
 import {
   requiredScopesForServerSettingsPatch,
@@ -129,16 +123,7 @@ function useRunScopedPlan() {
       },
       persistClientSettingsPatch,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
-      if (plan.sharedSyncWarning && savedEnvironmentCount > 0) {
-        toastManager.add({
-          type: "warning",
-          title: m(msg("Saved locally; shared profile not updated")),
-          description: plan.sharedSyncWarning,
-        });
-      }
-      if (failedEnvironments.length === 0) {
-        return;
-      }
+      if (failedEnvironments.length === 0) return;
       onFailed?.();
       toastManager.add({
         type: "error",
@@ -165,50 +150,13 @@ function useRunScopedPlan() {
 
 export function useUpdateScopedSettings() {
   const m = useMessages();
-  const { scope, environments, connectedEnvironments, deviceOnly } = useSettingsScope();
-  const syncConnectedIds = connectedEnvironments
-    .filter((environment) => environment.serverConfig !== null)
-    .map((environment) => environment.environmentId);
-  const profileIdByEnvironment = useAtomValue(
-    profileSyncEnvironment.environmentProfileIdMapAtom(syncConnectedIds),
-  );
-  const overridesResults = useAtomValue(
-    profileSyncMachineOverridesListAtom(environmentIdsKey(syncConnectedIds)),
-  );
-  const machineOverridesByEnvironment = new Map<EnvironmentId, ReadonlySet<string>>();
-  for (let index = 0; index < syncConnectedIds.length; index += 1) {
-    const envId = syncConnectedIds[index]!;
-    const result = overridesResults[index];
-    const list = result ? AsyncResult.getOrElse(result, () => null)?.overrides : undefined;
-    if (list && list.length > 0) {
-      machineOverridesByEnvironment.set(
-        envId,
-        new Set(list.map((entry) => `${entry.ns}/${entry.key}`)),
-      );
-    }
-  }
-  const writableEnvironmentIds = useEnvironmentsWithScope(
-    connectedEnvironments,
-    AuthSettingsWriteScope,
-  );
+  const { scope, environments, deviceOnly } = useSettingsScope();
   const run = useRunScopedPlan();
   /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
   return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) =>
     run(
       environments,
-      (current) =>
-        planScopedSettingsPatch(
-          scope,
-          current,
-          patch,
-          {
-            deviceOnly,
-            profileIdByEnvironment,
-            writableEnvironmentIds,
-            machineOverridesByEnvironment,
-          },
-          m,
-        ),
+      (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly }, m),
       options?.onFailed,
     );
 }

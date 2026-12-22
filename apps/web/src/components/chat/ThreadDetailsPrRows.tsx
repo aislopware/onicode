@@ -1,5 +1,4 @@
-import { RegistryContext } from "@effect/atom-react";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import type {
   EnvironmentId,
   ProjectId,
@@ -8,15 +7,13 @@ import type {
   VcsStatusResult,
 } from "@onicode/contracts";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import { trackPullRequestWatchStart } from "@onicode/client-runtime/state/pull-requests";
 import {
   pullRequestListLines,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@onicode/client-runtime/thread-pull-requests";
-import { T, useMessages, Var } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon } from "~/icons";
-import { useContext, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
+import { useMessages } from "gt-react";
+import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import {
@@ -25,7 +22,6 @@ import {
 } from "@onicode/client-runtime/change-request-links";
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
-import { useSeenOnce } from "~/hooks/useSeenOnce";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -69,24 +65,20 @@ function ThreadDetailsPrLinkRow({
         ) ?? null);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
-  // Each row reads the pull request and its checks, and polls them; only once it is on screen.
-  const { seen, ref } = useSeenOnce(true);
   return (
-    <div ref={ref}>
-      <ThreadDetailsPrRow
-        environmentId={environmentId}
-        pr={pr}
-        number={link.number}
-        reference={link}
-        status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
-        // A row without a project reads nothing.
-        project={seen ? project : null}
-        onOpen={onOpen}
-        onStopWatching={onStopWatching}
-        composerTarget={composerTarget}
-        {...(onActed ? { onActed } : {})}
-      />
-    </div>
+    <ThreadDetailsPrRow
+      environmentId={environmentId}
+      pr={pr}
+      number={link.number}
+      reference={link}
+      status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
+      project={project}
+      label={`#${link.number}${pr?.title ? `: ${pr.title}` : ""}`}
+      onOpen={onOpen}
+      onStopWatching={onStopWatching}
+      composerTarget={composerTarget}
+      {...(onActed ? { onActed } : {})}
+    />
   );
 }
 
@@ -106,30 +98,20 @@ function ThreadDetailsPrRows({
 }) {
   const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
-  const registry = useContext(RegistryContext);
   const stopWatching = (link: ThreadPullRequestLink | null) =>
     link?.watch === undefined
       ? undefined
       : () =>
-          void trackPullRequestWatchStart(
-            registry,
-            {
-              environmentId: threadRef.environmentId,
+          void watch({
+            environmentId: threadRef.environmentId,
+            input: {
               threadId: threadRef.threadId,
-              url: link.url,
+              host: link.host,
+              repository: link.repository,
+              number: link.number,
               watching: false,
             },
-            watch({
-              environmentId: threadRef.environmentId,
-              input: {
-                threadId: threadRef.threadId,
-                host: link.host,
-                repository: link.repository,
-                number: link.number,
-                watching: false,
-              },
-            }),
-          );
+          });
   const currentRow = <ThreadDetailsPrRow {...row} onStopWatching={stopWatching(currentLink)} />;
   const rest =
     currentLink === null
@@ -144,29 +126,11 @@ function ThreadDetailsPrRows({
   return (
     <>
       {currentRow}
-      <ThreadDetailsControl
-        variant="ghost"
-        size="sm"
-        aria-expanded={expanded}
-        onClick={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
-        part="row"
-        tone="muted"
-        className="w-full [&:active:not([aria-haspopup])]:scale-100"
-      >
-        {/* Chevrons, not plus and minus: the plus already means "add" in this card. */}
-        {expanded ? (
-          <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
-        ) : (
-          <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-        )}
-        {expanded ? (
-          <T>Show less</T>
-        ) : (
-          <T>
-            Show <Var>{rest.length}</Var> more
-          </T>
-        )}
-      </ThreadDetailsControl>
+      <ThreadDetailsMoreButton
+        expanded={expanded}
+        remaining={rest.length}
+        onToggle={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
+      />
       {expanded ? (
         <div data-thread-details-pr-list className="flex flex-col">
           {rest.map((link) => (
@@ -239,6 +203,7 @@ export function ThreadDetailsThreadPrRows({
       reference={currentLink}
       status={displayed.status}
       project={rowProject}
+      label={`#${number}${pr?.title.trim() ? `: ${pr.title}` : ""}`}
       onOpen={(event) => openPrLink(event, url)}
       composerTarget={composerTarget}
       {...(onActed ? { onActed } : {})}

@@ -1,4 +1,4 @@
-import { githubHeadingSlug } from "@onicode/shared/markdownChunks";
+import { githubHeadingSlug } from "./markdownFragments";
 
 // Footnotes, container directives and display math can tie blocks together.
 const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?::::|\$\$|\\\[)|\[\^/m;
@@ -23,8 +23,6 @@ const INSIGHT_CLOSE_PATTERN = /^( {0,3})(`?)─{3,}\2[ \t]*$/u;
 // An ATX heading, also inside a list item or blockquote; group 1 is its text.
 const ATX_HEADING_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
-// An in-text link to a fragment: `[a](#b)`, `[a](<#b>)` or raw `href="#b"`.
-const HEADING_LINK_PATTERN = /\]\(\s*<?#|href\s*=\s*["']?#/i;
 // Setext headings may span a paragraph and containers, so leave their parsing to the renderer.
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
@@ -35,7 +33,6 @@ interface StreamBlockCheckpoint {
   readonly finishedBlocks: ReadonlyArray<string>;
   readonly headingKeys: ReadonlySet<string>;
   readonly hadFormattedHeading: boolean;
-  readonly checkedHeadings: boolean;
   readonly mayHaveHtml: boolean;
 }
 
@@ -70,117 +67,26 @@ function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint
   cachedPrefixChars += next.prefix.length;
 }
 
-const ASCII_PUNCTUATION = /[!"#$%&'()*+,-./:;<=>?@[\\\]^_`{|}~]/;
-// CommonMark §6.5/§6.6: raw HTML tags/comments/PIs/declarations/CDATA and URI autolinks start
-// with `<` followed by `[A-Za-z!?]`; email autolinks may also start with other local-part chars
-// when `@` appears on the same line.
-const HTML_OR_AUTOLINK_START = /[A-Za-z!?]/;
-const EMAIL_LOCAL_START = /[0-9.#$%&'*+/=?^_`{|}~-]/;
-// GFM bare URL autolinks (parsed before code spans in Words) can consume a backtick before whitespace.
-const BARE_URL_START = /(?:(?:https?|ftp):\/\/|www\.)/iy;
-
-interface ScannedCodeSpans {
-  readonly stripped: string;
-  readonly hasUnmatchedBacktick: boolean;
-  readonly hasInlineBacktickConsumer: boolean;
-  readonly hasInlineBacktickConsumerBeforeBacktick: boolean;
-}
-
-// Scans a line left-to-right for code spans (CommonMark §6.1: an odd run of backslashes escapes
-// one backtick of an opening run; closing runs are never escaped). Also records unescaped raw
-// HTML/autolink openers (`<…`) and inline link/image openers (`](`) outside code spans because
-// they can consume a backtick before code-span matching runs.
-function scanLineCodeSpans(line: string): ScannedCodeSpans {
-  const runsByLength = new Map<number, Array<{ readonly start: number; readonly end: number }>>();
-  for (const match of line.matchAll(/`+/g)) {
-    const start = match.index;
-    const length = match[0].length;
-    let list = runsByLength.get(length);
-    if (list === undefined) {
-      list = [];
-      runsByLength.set(length, list);
-    }
-    list.push({ start, end: start + length });
+// An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
+function stripCodeSpans(line: string): string {
+  const runEndByLength = new Map<number, number>();
+  const spanEndByOpen = new Map<number, number>();
+  for (const { 0: ticks, index } of Array.from(line.matchAll(/`+/g)).reverse()) {
+    let slashes = 0;
+    while (line[index - slashes - 1] === "\\") slashes++;
+    const open = index + (slashes % 2);
+    const spanEnd = runEndByLength.get(index + ticks.length - open);
+    if (spanEnd !== undefined) spanEndByOpen.set(open, spanEnd);
+    runEndByLength.set(ticks.length, index + ticks.length);
   }
-  const hasAt = line.includes("@");
-  const hasBacktick = line.includes("`");
-  const cursorByLength = new Map<number, number>();
   let kept = "";
   let from = 0;
-  let hasUnmatchedBacktick = false;
-  let hasInlineBacktickConsumer = false;
-  let hasInlineBacktickConsumerBeforeBacktick = false;
-  let bareUrlCheckedUntil = 0;
-  let i = 0;
-  while (i < line.length) {
-    const ch = line[i]!;
-    if (ch === "\\" && i + 1 < line.length && ASCII_PUNCTUATION.test(line[i + 1]!)) {
-      i += 2;
-      continue;
-    }
-    if (ch === "<") {
-      const next = line[i + 1];
-      if (
-        next !== undefined &&
-        (HTML_OR_AUTOLINK_START.test(next) || (hasAt && EMAIL_LOCAL_START.test(next)))
-      ) {
-        hasInlineBacktickConsumer = true;
-      }
-      i += 1;
-      continue;
-    }
-    if (ch === "]" && line[i + 1] === "(") {
-      hasInlineBacktickConsumer = true;
-      i += 2;
-      continue;
-    }
-    if (
-      hasBacktick &&
-      !hasInlineBacktickConsumerBeforeBacktick &&
-      i >= bareUrlCheckedUntil &&
-      (ch === "h" || ch === "H" || ch === "f" || ch === "F" || ch === "w" || ch === "W")
-    ) {
-      BARE_URL_START.lastIndex = i;
-      if (BARE_URL_START.test(line)) {
-        let k = BARE_URL_START.lastIndex;
-        while (k < line.length && !/\s/.test(line[k]!) && line[k] !== "`") k += 1;
-        bareUrlCheckedUntil = k;
-        if (line[k] === "`") {
-          hasInlineBacktickConsumer = true;
-          hasInlineBacktickConsumerBeforeBacktick = true;
-        }
-      }
-    }
-    if (ch === "`") {
-      if (hasInlineBacktickConsumer) hasInlineBacktickConsumerBeforeBacktick = true;
-      let j = i + 1;
-      while (j < line.length && line[j] === "`") j += 1;
-      const length = j - i;
-      const runs = runsByLength.get(length);
-      if (runs !== undefined) {
-        let cursor = cursorByLength.get(length) ?? 0;
-        while (cursor < runs.length && runs[cursor]!.start < j) cursor += 1;
-        cursorByLength.set(length, cursor);
-        if (cursor < runs.length) {
-          const closeEnd = runs[cursor]!.end;
-          kept += line.slice(from, i);
-          from = closeEnd;
-          i = closeEnd;
-          continue;
-        }
-      }
-      hasUnmatchedBacktick = true;
-      i = j;
-      continue;
-    }
-    i += 1;
+  for (const [open, spanEnd] of Array.from(spanEndByOpen).reverse()) {
+    if (open < from) continue;
+    kept += line.slice(from, open);
+    from = spanEnd;
   }
-  return {
-    stripped: kept + line.slice(from),
-    hasUnmatchedBacktick,
-    hasInlineBacktickConsumer,
-    hasInlineBacktickConsumerBeforeBacktick,
-  };
+  return kept + line.slice(from);
 }
 
 interface ScanResult {
@@ -239,18 +145,14 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     keysSinceCheckpoint.push(key);
     return false;
   };
-  // Mid-stream, heading ids reach the user only through a link to one; the full render that
-  // ends the stream numbers them anyway, so other replies keep the incremental render.
-  const linksToHeading = HEADING_LINK_PATTERN.test(text);
   const headingNeedsWholeDocument = (line: string, mayUnderline = true) =>
-    linksToHeading &&
-    ((mayUnderline && SETEXT_UNDERLINE_PATTERN.test(line)) ||
-      needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]));
+    (mayUnderline && SETEXT_UNDERLINE_PATTERN.test(line)) ||
+    needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
   // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
   let afterContentLine = false;
-  // Code spans can cross soft line breaks within a non-blank chunk; if an earlier line left an
-  // unmatched backtick, treat raw HTML on a later line as potentially exposed.
-  let chunkHasUnmatchedBacktick = false;
+  // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
+  let paragraphStart = 0;
+  let paragraphHasHtml = false;
   let previousLine = "";
   for (const line of source.split("\n")) {
     const match: RegExpExecArray | null =
@@ -285,7 +187,6 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       insightIndent = null;
       afterBlankLine = false;
     } else if (BLANK_LINE_PATTERN.test(line)) {
-      chunkHasUnmatchedBacktick = false;
       afterBlankLine = true;
     } else {
       if (
@@ -314,28 +215,9 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         /^-[ \t]*$/.test(line) &&
         /^-(?:[ \t]|$)/.test(previousLine);
       if (headingNeedsWholeDocument(line, mayUnderline && !opensEmptyItem)) return null;
-      const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
-      const scanned =
-        line.includes("`") || line.includes("<") || line.includes("](")
-          ? scanLineCodeSpans(line)
-          : null;
       if (UNCLOSED_HTML_PATTERN.test(line)) {
-        if (
-          chunkHasUnmatchedBacktick ||
-          scanned === null ||
-          scanned.hasInlineBacktickConsumerBeforeBacktick ||
-          UNCLOSED_HTML_PATTERN.test(scanned.stripped)
-        ) {
-          return null;
-        }
-      }
-      if (opener !== undefined) {
-        chunkHasUnmatchedBacktick = false;
-      } else if (!chunkHasUnmatchedBacktick && scanned !== null) {
-        // Unmatched backticks can open a multi-line code span; raw HTML/autolink openers and
-        // inline link/image `](` outside code spans can consume a backtick on this or a later line.
-        chunkHasUnmatchedBacktick =
-          scanned.hasInlineBacktickConsumer || scanned.hasUnmatchedBacktick;
+        if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
+        paragraphHasHtml = true;
       }
       if (hasFences) {
         // An outdent ends a nested fence, but wrapped prose can still belong
@@ -346,6 +228,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       }
       afterContentLine = opener === undefined;
       afterBlankLine = false;
+      const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
       if (insightIndent === null) insightIndent = insightOpener ?? null;
       // The renderer skips an opener that isn't a quote's first line and may open this one instead.
       else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;
@@ -355,6 +238,15 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     if (!isFencedCode && line.includes("<")) {
       if (HTML_BLOCK_PATTERN.test(line)) return null;
       mayHaveHtml = true;
+    }
+    if (!afterContentLine) {
+      if (
+        paragraphHasHtml &&
+        UNCLOSED_HTML_PATTERN.test(stripCodeSpans(source.slice(paragraphStart, lineStart)))
+      )
+        return null;
+      paragraphHasHtml = false;
+      paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
     previousLine = line;
@@ -376,7 +268,6 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       finishedBlocks,
       headingKeys: clonedHeadingKeys ?? base?.headingKeys ?? EMPTY_HEADING_KEYS,
       hadFormattedHeading: checkpointHadFormattedHeading,
-      checkedHeadings: linksToHeading,
       mayHaveHtml: checkpointMayHaveHtml,
     };
     return {
@@ -429,16 +320,11 @@ function findMatchingCheckpoint(text: string): number {
  */
 export function splitMarkdownStreamBlocks(text: string): MarkdownStreamBlocks | null {
   const matchIndex = findMatchingCheckpoint(text);
-  const candidate = matchIndex === -1 ? null : streamCheckpoints[matchIndex]!;
-  // A checkpoint built before a heading link appeared did not record earlier heading keys.
-  const matched =
-    candidate !== null && (!HEADING_LINK_PATTERN.test(text) || candidate.checkedHeadings)
-      ? candidate
-      : null;
+  const matched = matchIndex === -1 ? null : streamCheckpoints[matchIndex]!;
   const result = scanMarkdownBlocks(text, matched);
   if (result === null) return null;
   if (result.checkpoint !== null && result.checkpoint !== matched) {
-    saveStreamCheckpoint(matched === null ? -1 : matchIndex, result.checkpoint);
+    saveStreamCheckpoint(matchIndex, result.checkpoint);
   }
   return result.blocks;
 }

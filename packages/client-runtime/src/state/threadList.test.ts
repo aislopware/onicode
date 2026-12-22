@@ -2,14 +2,9 @@ import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { partitionThreadList, threadTitleActions } from "./threadList.ts";
+import { partitionThreadList } from "./threadList.ts";
 
 function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell {
-  const lineage = {
-    parentThreadId: null,
-    relationshipToParent: null,
-    rootThreadId: ThreadId.make(id),
-  } as const;
   const thread: Partial<EnvironmentThreadShell> = {
     id: ThreadId.make(id),
     environmentId: EnvironmentId.make("env-a"),
@@ -17,12 +12,7 @@ function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell 
     title: id,
     updatedAt: "2026-04-10T00:00:00.000Z",
     archivedAt: null,
-    lineage,
-    source: {
-      lineage,
-      creationSource: "web",
-    } as EnvironmentThreadShell["source"],
-    handoff: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ThreadId.make(id) },
     snoozedUntil,
   };
   return thread as EnvironmentThreadShell;
@@ -51,15 +41,5 @@ describe("partitionThreadList", () => {
       "tie-b",
       "late",
     ]);
-  });
-});
-
-describe("threadTitleActions", () => {
-  it("offers the matching pin action in the title menu only for eligible threads", () => {
-    const now = "2026-06-02T00:00:00.000Z";
-    const thread = { ...shell("active", null), pinnedAt: null, settledOverride: null };
-    expect(threadTitleActions(thread, now)?.pin).toBe("pinThread");
-    expect(threadTitleActions({ ...thread, pinnedAt: now }, now)?.pin).toBe("unpinThread");
-    expect(threadTitleActions({ ...thread, archivedAt: now }, now)).toBeNull();
   });
 });

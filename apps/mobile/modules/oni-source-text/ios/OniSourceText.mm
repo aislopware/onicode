@@ -117,7 +117,7 @@ OniSourceTextOutsideTapCoordinatorForWindow(UIWindow *window) {
   return coordinator;
 }
 
-@interface OniSourceText () <RCTOniSourceTextViewProtocol, UITextViewDelegate,
+@interface OniSourceText () <RCTT3SourceTextViewProtocol, UITextViewDelegate,
                             OniSourceTextOutsideTapTarget>
 @end
 

@@ -14,6 +14,7 @@ import {
 } from "../layout/workspace/WorkspaceTabsContext";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { useAuth, useUser } from "@clerk/expo";
 import { useNavigationState } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
@@ -21,9 +22,8 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { deriveProjectGroupLabel } from "@onicode/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { StatusPill } from "../../components/StatusPill";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { useProfileSyncFleetSummary } from "../../state/profileSync";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -34,6 +34,7 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
+import { openAccount } from "../layout/account-presentation";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -67,50 +68,7 @@ function useSettingsListPlacement() {
 }
 
 function SettingsListContent() {
-  const gt = useGT();
-  const { savedConnectionsById } = useSavedRemoteConnections();
-  const syncFleet = useProfileSyncFleetSummary();
-  const syncValue =
-    syncFleet.primaryProfileName !== null
-      ? syncFleet.primaryProfileName
-      : syncFleet.capableEnvironments.length > 0
-        ? gt`Not joined`
-        : undefined;
-  const syncBadge =
-    syncFleet.totalBadgeCount > 0 ? (
-      <StatusPill
-        size="compact"
-        label={`${syncFleet.totalBadgeCount}`}
-        pillClassName={syncFleet.hasClockWarning ? "bg-danger" : "bg-warning"}
-        textClassName={
-          syncFleet.hasClockWarning ? "text-danger-foreground" : "text-warning-foreground"
-        }
-      />
-    ) : undefined;
-  const connections: SettingsListRow[] = [
-    environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
-    {
-      id: "SettingsSyncedMachines",
-      icon: "arrow.triangle.2.circlepath",
-      label: gt`Synced machines`,
-      ...(syncValue === undefined ? {} : { value: syncValue }),
-      ...(syncBadge === undefined ? {} : { badge: syncBadge }),
-      disabled: syncFleet.capableEnvironments.length === 0,
-      target: "SettingsSyncedMachines",
-    },
-    ...(syncFleet.totalBadgeCount > 0 && syncBadge !== undefined
-      ? [
-          {
-            id: "SettingsSyncAttention",
-            icon: "exclamationmark.shield" as const,
-            label: gt`Needs attention`,
-            badge: syncBadge,
-            target: "SettingsSyncAttention" as const,
-          },
-        ]
-      : []),
-  ];
-  return <SettingsList connections={connections} />;
+  return hasCloudPublicConfig() ? <ConfiguredSettingsRouteScreen /> : <LocalSettingsRouteScreen />;
 }
 
 export function SettingsListScreen(props: {
@@ -151,6 +109,50 @@ type SettingsListRow = ComponentProps<typeof SettingsRow> & { readonly id: strin
 interface SettingsListSection {
   readonly title?: string;
   readonly rows: readonly SettingsListRow[];
+}
+
+function ConfiguredSettingsRouteScreen() {
+  const gt = useGT();
+  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { user } = useUser();
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const accountLabel = !isLoaded
+    ? gt`Checking`
+    : !isSignedIn
+      ? gt`Sign in`
+      : (user?.primaryEmailAddress?.emailAddress ?? gt`Signed in`);
+
+  return (
+    <SettingsList
+      connections={[
+        {
+          id: "account",
+          icon: "person.crop.circle",
+          label: gt`Onicode Account`,
+          value: accountLabel,
+          disabled: !isLoaded,
+          onPress: openAccount,
+        },
+        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        {
+          id: "SettingsNotifications",
+          icon: "bell.badge",
+          label: gt`Notifications`,
+          target: "SettingsNotifications",
+        },
+      ]}
+    />
+  );
+}
+
+function LocalSettingsRouteScreen() {
+  const gt = useGT();
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  return (
+    <SettingsList
+      connections={[environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length)]}
+    />
+  );
 }
 
 function environmentsRow(label: string, count: number): SettingsListRow {
@@ -257,7 +259,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page("SettingsThreadRows", "text.alignleft", gt`Thread rows`),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt`Chat`),
         page("SettingsNavigation", "line.3.horizontal", gt`Navigation tabs`),
-        page("SettingsNotifications", "bell.badge", gt`Notifications`),
         page("SettingsKeyboard", "keyboard", gt`Keyboard`),
         page("SettingsVoice", "mic", gt`Voice`),
       ],
@@ -266,15 +267,8 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
-        page("SettingsSecretProviders", { ios: "lock", android: "lock" }, gt`Secrets`, {
-          disabled: !selectedTargets.some(
-            (target) => target.serverConfig?.environment.capabilities.secretBroker === true,
-          ),
-        }),
-        serverPage("SettingsInstructions", "doc.text", gt`Instructions`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
-        serverPage("SettingsMemory", "brain", gt`Memory`),
       ],
     },
     {

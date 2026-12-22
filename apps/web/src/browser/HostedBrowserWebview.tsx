@@ -14,8 +14,7 @@ import {
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
-import { useViewportValue } from "~/hooks/useViewportSize";
-import { noteUserInput } from "~/lib/userPresence";
+import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
 
 import {
@@ -154,9 +153,6 @@ export function HostedBrowserWebview(props: {
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
-  // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
-  const fullDetail = backgroundActivity || pictureInPicture || recordingActive;
-  const reportedFullDetail = useEffectEvent(() => serverDriven && fullDetail);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(initialUrl ?? initialSrc);
     setWebviewGeneration((generation) => generation + 1);
@@ -187,10 +183,6 @@ export function HostedBrowserWebview(props: {
             await bridge.registerWebview(runtimeTabId, webContentsId);
             registeredWebContentsId = webContentsId;
             withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, reportedShown()));
-            // The host forgets a destroyed guest was drawn, and a remount keeps fullDetail as it was.
-            if (reportedFullDetail()) {
-              withDesktopTab(runtimeTabId, () => bridge.setCaptureDrawn(runtimeTabId, true));
-            }
           }
         } catch {}
       })();
@@ -212,11 +204,11 @@ export function HostedBrowserWebview(props: {
         new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
       );
     };
-    const guestMessage = (event: Event) => {
-      // Mirror the two host channels in apps/desktop/src/preview/GuestProtocol.ts.
-      const { channel } = event as Event & { channel?: string };
-      if (channel === "preview:pointer-down") dismissHostPopups();
-      else if (channel === "preview:activity") noteUserInput();
+    const guestPointerDown = (event: Event) => {
+      // Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
+      if ((event as Event & { channel?: string }).channel === "preview:pointer-down") {
+        dismissHostPopups();
+      }
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
@@ -229,7 +221,7 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("dom-ready", register);
     webview.addEventListener("render-process-gone", recoverGuest);
     webview.addEventListener("focus", dismissHostPopups);
-    webview.addEventListener("ipc-message", guestMessage);
+    webview.addEventListener("ipc-message", guestPointerDown);
     register();
     return () => {
       disposed = true;
@@ -239,7 +231,7 @@ export function HostedBrowserWebview(props: {
       webview.removeEventListener("dom-ready", register);
       webview.removeEventListener("render-process-gone", recoverGuest);
       webview.removeEventListener("focus", dismissHostPopups);
-      webview.removeEventListener("ipc-message", guestMessage);
+      webview.removeEventListener("ipc-message", guestPointerDown);
     };
   }, [
     clientSettingsHydrated,
@@ -258,27 +250,21 @@ export function HostedBrowserWebview(props: {
     setAspectRatio(lockedAspectRatio);
   }
   const content = presentation.content;
+  const windowSize = useViewportSize();
   // A streamed viewer's size is a page size at zoom 1, as a server-rendered tab applies it.
   const watchedSize = shown || viewport._tag !== "fill" ? null : viewerSize;
-  const hiddenSizeIn = (windowSize: { width: number; height: number }) =>
-    watchedSize
-      ? {
-          width: (watchedSize.width / zoomFactor) * layoutZoomFactor,
-          height: (watchedSize.height / zoomFactor) * layoutZoomFactor,
-        }
-      : resolveHiddenBrowserViewportSize({
-          setting: viewport,
-          zoomFactor: layoutZoomFactor,
-          content,
-          lastRect,
-          windowSize,
-        });
-  // Clamped values, so a window resize re-renders only the webviews whose clamp moves.
-  const hiddenWidth = useViewportValue((windowSize) => hiddenSizeIn(windowSize).width);
-  const hiddenHeight = useViewportValue((windowSize) => hiddenSizeIn(windowSize).height);
-  const hiddenFitScale = useViewportValue((windowSize) =>
-    resolveHiddenBrowserViewportFitScale(hiddenSizeIn(windowSize), windowSize),
-  );
+  const { width: hiddenWidth, height: hiddenHeight } = watchedSize
+    ? {
+        width: (watchedSize.width / zoomFactor) * layoutZoomFactor,
+        height: (watchedSize.height / zoomFactor) * layoutZoomFactor,
+      }
+    : resolveHiddenBrowserViewportSize({
+        setting: viewport,
+        zoomFactor: layoutZoomFactor,
+        content,
+        lastRect,
+        windowSize,
+      });
   // Build from primitives on each side of the resize hook to keep both objects cached.
   const containerSize =
     active && lastRect ? lastRect : { width: hiddenWidth, height: hiddenHeight };
@@ -366,6 +352,9 @@ export function HostedBrowserWebview(props: {
     active,
     webviewGeneration,
   ]);
+
+  // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
+  const fullDetail = backgroundActivity || pictureInPicture || recordingActive;
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- tells the desktop host once the guest is drawn at full detail, so its screenshot waits for that frame
   useEffect(() => {
     const bridge = window.desktopBridge?.preview;
@@ -391,7 +380,13 @@ export function HostedBrowserWebview(props: {
 
   const renderingActive = active || backgroundActivity || pictureInPicture || recordingActive;
   // Electron clips a guest's native surface at the window edge, so a hidden guest draws scaled to fit.
-  const fitScale = active && lastRect ? 1 : hiddenFitScale;
+  const fitScale =
+    active && lastRect
+      ? 1
+      : resolveHiddenBrowserViewportFitScale(
+          { width: hiddenWidth, height: hiddenHeight },
+          windowSize,
+        );
   const viewportScale = layout.viewportScale * fitScale;
   const viewportTransform = resolveBrowserViewportTransform(viewportScale, fullDetail);
   const wrapperStyle = resolveHostedBrowserWebviewWrapperStyle({
@@ -407,7 +402,7 @@ export function HostedBrowserWebview(props: {
     <div
       ref={wrapperRef}
       id={browserSurfaceElementId(runtimeTabId)}
-      className="fixed overflow-hidden bg-muted"
+      className="fixed overflow-hidden bg-muted/35"
       style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}
       onMouseDown={preventThumbButtonFocus}
@@ -466,7 +461,7 @@ export function HostedBrowserWebview(props: {
             aria-hidden={active ? undefined : true}
             className={cn(
               "absolute top-0 left-0 flex overflow-hidden bg-white",
-              active && !layout.fillsPanel && "shadow-raised",
+              active && !layout.fillsPanel && "ring-1 ring-border/70 shadow-sm",
             )}
             style={{
               width: layout.viewportWidth / layout.viewportScale,
@@ -486,7 +481,7 @@ export function HostedBrowserWebview(props: {
             />
             {activeDrag ? (
               <div
-                className="pointer-events-none absolute z-40 -translate-x-1/2 rounded-md border border-border bg-background/95 px-2 py-1 text-2xs font-medium tabular-nums text-foreground shadow-popup dark:shadow-popup-dark backdrop-blur-sm"
+                className="pointer-events-none absolute z-40 -translate-x-1/2 rounded-md border border-border/80 bg-background/95 px-2 py-1 text-2xs font-medium tabular-nums text-foreground shadow-md backdrop-blur-sm"
                 style={{
                   left: layout.viewportX + layout.viewportWidth / 2,
                   top: layout.viewportY + 10,

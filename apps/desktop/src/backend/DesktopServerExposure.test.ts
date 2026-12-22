@@ -3,7 +3,6 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -239,99 +238,27 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
-  it.effect("binds tailnet-only to every interface but advertises only the tailnet", () => {
-    const networkInterfaces: Record<
-      string,
-      readonly DesktopNetworkInterfaces.DesktopNetworkInterfaceInfo[] | undefined
-    > = {
-      ...lanNetworkInterfaces,
-      pvpnksintrf1: [{ address: "100.85.0.1", family: "IPv4", internal: false }],
-    };
-
-    return withHarness(
-      networkInterfaces,
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* serverExposure.configureFromSettings({ port: 4173 });
-
-        const change = yield* serverExposure.setMode("tailnet-only");
-        assert.isTrue(change.requiresRelaunch);
-        assert.equal(change.state.mode, "tailnet-only");
-        assert.equal(change.state.endpointUrl, null);
-        assert.equal((yield* settings.get).serverExposureMode, "tailnet-only");
-        const backendConfig = yield* serverExposure.backendConfig;
-        assert.equal(backendConfig.bindHost, "0.0.0.0");
-        assert.isTrue(backendConfig.tailnetOnly);
-        // Another CGNAT VPN's address is no tailnet address, so it is not offered for pairing.
-        assert.deepEqual(
-          (yield* serverExposure.getAdvertisedEndpoints).map((endpoint) => endpoint.httpBaseUrl),
-          ["http://127.0.0.1:4173/"],
-        );
-
-        Object.assign(networkInterfaces, tailnetNetworkInterfaces);
-
-        const state = yield* serverExposure.getState;
-        assert.equal(state.advertisedHost, "100.90.1.2");
-        assert.equal(state.endpointUrl, "http://100.90.1.2:4173");
-        const endpoints = yield* serverExposure.getAdvertisedEndpoints;
-        assert.deepEqual(
-          endpoints.map((endpoint) => [endpoint.reachability, endpoint.httpBaseUrl]),
-          [
-            ["loopback", "http://127.0.0.1:4173/"],
-            ["private-network", "http://100.90.1.2:4173/"],
-          ],
-        );
-
-        const toNetwork = yield* serverExposure.setMode("network-accessible");
-        assert.isTrue(toNetwork.requiresRelaunch);
-        assert.isFalse((yield* serverExposure.backendConfig).tailnetOnly);
-      }),
-    );
-  });
-
-  it.effect.each([
-    {
-      platform: "darwin",
-      interfaces: {
+  it.effect("advertises the Wi-Fi or Ethernet address ahead of bridges and tunnels", () =>
+    withHarness(
+      {
         bridge0: [{ address: "192.168.2.1", family: "IPv4", internal: false }],
         utun4: [{ address: "10.8.0.2", family: "IPv4", internal: false }],
         en0: [{ address: "192.168.1.20", family: "IPv4", internal: false }],
       },
-    },
-    {
-      // A renamed VirtualBox host-only adapter keeps its MAC.
-      platform: "win32",
-      interfaces: {
-        "vEthernet (WSL)": [{ address: "172.29.16.1", family: "IPv4", internal: false }],
-        "Ethernet 2": [
-          { address: "192.168.56.1", family: "IPv4", internal: false, mac: "0a:00:27:00:00:0a" },
-        ],
-        "Wi-Fi": [
-          { address: "192.168.1.20", family: "IPv4", internal: false, mac: "3c:22:fb:12:34:56" },
-        ],
-      },
-    },
-  ] as const)(
-    "advertises the Wi-Fi or Ethernet address ahead of bridges, tunnels and VM adapters on $platform",
-    ({ platform, interfaces }) =>
-      withHarness(
-        interfaces,
-        Effect.gen(function* () {
-          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-          yield* serverExposure.configureFromSettings({ port: 4173 });
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
 
-          const change = yield* serverExposure.setMode("network-accessible");
-          assert.equal(change.state.advertisedHost, "192.168.1.20");
-        }),
-      ).pipe(Effect.provideService(HostProcess.Platform, platform)),
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.1.20");
+      }),
+    ),
   );
 
   it.effect("advertises a br-* host bridge only when no other LAN address exists", () =>
     withHarness(
       {
         "br-3f2a1b4c5d6e": [{ address: "172.18.0.1", family: "IPv4", internal: false }],
-        "br-a1b2c3d4e5f6:0": [{ address: "172.19.0.1", family: "IPv4", internal: false }],
         "br-lan": [{ address: "192.168.10.20", family: "IPv4", internal: false }],
       },
       Effect.gen(function* () {
@@ -341,7 +268,7 @@ describe("DesktopServerExposure", () => {
         const change = yield* serverExposure.setMode("network-accessible");
         assert.equal(change.state.advertisedHost, "192.168.10.20");
       }),
-    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+    ),
   );
 
   it.effect("advertises the NIC ahead of an isolated br-* bridge listed first", () =>

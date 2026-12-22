@@ -28,10 +28,16 @@ vi.mock("../../state/environments", async (importOriginal) => {
           label: "Laptop",
           connection: { phase: "available" },
           serverConfig: {
-            settings: {},
+            featureFlags: { secretProviders: true },
+            secretReferences: true,
+            settings: {
+              secretProviders: {
+                work: { kind: "one_password", label: "Work vault", config: { account: "work" } },
+              },
+            },
             environment: {
               platform: { os: "linux", arch: "x64" },
-              capabilities: { voiceTranscription: true },
+              capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
             },
           },
         },
@@ -57,7 +63,7 @@ async function withVoicePanel(
     ...target,
     target,
     socketUrl: target.wsBaseUrl,
-    httpAuthorization: { _tag: "Bearer" as const, token: "test-token" },
+    httpAuthorization: null,
   });
   using cleanup = new DisposableStack();
   cleanup.defer(() => chooseAudioDestination(null));
@@ -134,16 +140,18 @@ it("enables the chosen provider only after a successful setup", async () => {
       await destination.click();
       await page.getByRole("option", { name: "OpenAI via Laptop" }).click();
       const dialog = page.getByRole("dialog");
-      await dialog.getByLabelText("OpenAI API key", { exact: true }).fill("sk-openai-test-key");
+      await dialog.getByRole("combobox", { name: "OpenAI API key source" }).click();
+      await page.getByRole("option", { name: "Work vault" }).click();
+      await dialog.getByLabelText("OpenAI API key reference").fill("op://Work/Voice/key");
       await userEvent.keyboard("{Enter}");
       await expect.element(dialog.getByRole("alert")).toBeVisible();
       expect(writes).toEqual([]);
       await expect.element(dialog.getByRole("button", { name: "Save and enable" })).toBeEnabled();
-      await dialog.getByLabelText("OpenAI API key", { exact: true }).click();
+      await dialog.getByLabelText("OpenAI API key reference").click();
       await userEvent.keyboard("{Enter}");
       await expect.element(dialog).not.toBeInTheDocument();
       await expect.element(destination).toHaveTextContent("OpenAI via Laptop");
-      expect(writes).toEqual([{ key: "sk-openai-test-key" }]);
+      expect(writes).toEqual([{ key: { provider: "work", reference: "op://Work/Voice/key" } }]);
     },
   );
 });

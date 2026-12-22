@@ -16,7 +16,6 @@ import {
   type ServerSettings,
 } from "@onicode/contracts";
 import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
-import { commandCodeClient } from "@onicode/provider-command-code/client";
 import { cursorClient } from "@onicode/provider-cursor/client";
 import { fxClient } from "@onicode/provider-fx/client";
 import { kiroClient } from "@onicode/provider-kiro/client";
@@ -24,7 +23,6 @@ import { museClient } from "@onicode/provider-muse/client";
 import { openCodeClient } from "@onicode/provider-opencode/client";
 import { piClient } from "@onicode/provider-pi/client";
 import type { ProviderClientDefinition } from "@onicode/provider-core/client";
-import { environmentView } from "@onicode/provider-core/server/instanceEnvironment";
 
 interface KnownDriver {
   readonly label: string;
@@ -47,7 +45,6 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   cursorClient,
   fxClient,
   kiroClient,
-  commandCodeClient,
   museClient,
   openCodeClient,
   piClient,
@@ -161,13 +158,34 @@ const LAUNCH_OVERRIDE_VARIABLES = ["ONICODE_CODEX_LAUNCH_ARGS"] as const;
 export const providerHostEnvironment = (
   summary: ManagedPolicySummary | undefined,
   environment: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): NodeJS.ProcessEnv =>
-  summary === undefined
-    ? environment
-    : environmentView(environment, platform, (name) =>
-        LAUNCH_OVERRIDE_VARIABLES.some((override) => override === name.toUpperCase()),
-      );
+): NodeJS.ProcessEnv => {
+  if (summary === undefined) return environment;
+  const next = { ...environment };
+  for (const name of Object.keys(next)) {
+    if (LAUNCH_OVERRIDE_VARIABLES.some((override) => override === name.toUpperCase())) {
+      delete next[name];
+    }
+  }
+  // Drivers keep this object, so PATH reads through to the host for a refresh after launch to reach them.
+  const pathKeys = Object.keys(next).filter((name) => name.toUpperCase() === "PATH");
+  if (pathKeys.length > 0) {
+    for (const name of pathKeys) delete next[name];
+    Object.defineProperty(next, "PATH", {
+      enumerable: true,
+      configurable: true,
+      get: () => environment.PATH ?? environment.Path ?? environment.path,
+      set: (value) =>
+        // oxlint-disable-next-line eslint/no-setter-return -- the concise arrow body replaces the accessor with a data property on first write; the value it evaluates to is discarded by the setter
+        Object.defineProperty(next, "PATH", {
+          value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        }),
+    });
+  }
+  return next;
+};
 
 /** Each driver's home variable, and the settings that rewrite it at launch. */
 const HOME_VARIABLES: ReadonlyMap<

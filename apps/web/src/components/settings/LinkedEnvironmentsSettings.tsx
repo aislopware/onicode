@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   linkBackBlockLabel,
   linkBatchFailureLabel,
-  linkListState,
   linkWithMintedCode,
 } from "@onicode/client-runtime/link-batch";
 import {
@@ -26,7 +25,7 @@ import { peerLinkHealth, type PeerLinkHealth } from "@onicode/client-runtime/sta
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { PlusIcon } from "~/icons";
+import { PlusIcon } from "lucide-react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { textDirection } from "../../textDirection";
@@ -48,7 +47,7 @@ import {
   usePreparedConnection,
 } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { accessConfig } from "./linkAccess";
+import { accessConfig } from "../auth/ConnectAgentSurface";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -68,6 +67,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkAddressWarning, LinkMachineSelect, LinkPairingWait } from "./LinkMachineSelect";
+import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 
@@ -104,12 +104,10 @@ export function LinkedEnvironmentsSettings({
   environmentId,
   environmentLabel,
   isSearchTarget,
-  onLinkSeveral,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string | null;
   readonly isSearchTarget: boolean;
-  readonly onLinkSeveral: () => void;
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -152,9 +150,7 @@ export function LinkedEnvironmentsSettings({
         canLink ? (
           <div className="flex items-center gap-2">
             {otherMachines > 1 ? (
-              <Button size="xs" variant="outline" onClick={onLinkSeveral}>
-                <T>Link several…</T>
-              </Button>
+              <LinkSeveralEnvironmentsAction environmentId={environmentId} />
             ) : null}
             <LinkEnvironmentAction environmentId={environmentId} />
           </div>
@@ -209,9 +205,7 @@ function LinkedEnvironmentRow({
                   ? health.expiresInDays === null
                     ? "bg-success"
                     : "bg-warning"
-                  : health.kind === "expired" ||
-                      health.kind === "failing" ||
-                      health.kind === "version_mismatch"
+                  : health.kind === "expired" || health.kind === "failing"
                     ? "bg-destructive"
                     : "bg-muted-foreground/30"
               }
@@ -224,7 +218,7 @@ function LinkedEnvironmentRow({
           <p className="text-xs text-muted-foreground">
             {m(accessConfig[link.access].label)} · {status}
           </p>
-          <p className="truncate text-xs text-muted-foreground">{link.urls.join(", ")}</p>
+          <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
         </div>
         {canUnlink ? (
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
@@ -309,28 +303,36 @@ export function LinkEnvironmentDialog({
   const setOpen = onOpenChange;
   // Named in the title: from the map, nothing else on screen says which machine is linking.
   const source = useEnvironment(environmentId);
-  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
-  const routes = useLinkThroughRoutes(environmentId, open, access);
+  const saved = useLinkableMachines(environmentId, open);
+  const routes = useLinkThroughRoutes(environmentId, open);
   // Machines this app has no entry for are still pickable when one of its environments links
   // to them at full access.
-  const machines = useLinkableMachines(environmentId, open, [...routes.values()]);
-  // The same shared list `useLinkableMachines` reads `linked` from.
-  const sourceLinks = useEnvironmentQuery(
-    open ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
-  );
-  const sourceLinksState = linkListState(sourceLinks);
+  const machines = [
+    ...saved,
+    ...[...routes.values()]
+      .filter((route) => saved.every((machine) => machine.environmentId !== route.environmentId))
+      .map((route) => ({
+        environmentId: route.environmentId,
+        label: route.label,
+        machine: "server" as const,
+        connected: false,
+        connectOnly: false,
+        linked: false,
+        saved: null,
+        urls: route.urls,
+      })),
+  ];
   // Null until the user picks; with no other machines known, only an address is left.
   const [choice, setChoice] = useState<string | null>(prefill?.choice ?? null);
   const [address, setAddress] = useState(prefill?.address ?? "");
   // Kept with the target it was pasted for, so it never goes to another machine or address.
   const [pasted, setPasted] = useState({ key: "", code: "" });
-  // The saved machine the user chose to paste a code for while this app could not create one.
-  const [manualFor, setManualFor] = useState<EnvironmentId | null>(null);
+  // The target the user chose to paste a code for while this app could not create one.
+  const [manualFor, setManualFor] = useState<string | null>(null);
+  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
   const [busy, setBusy] = useState(false);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
-  // Machines that would not give a code through a link, so the dialog asks for one instead.
-  const [throughFailed, setThroughFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Enter then a click can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const formId = useId();
@@ -347,6 +349,8 @@ export function LinkEnvironmentDialog({
     reportFailure: false,
     reportDefect: false,
   });
+  // Machines that would not give a code through a link, so the dialog asks for one instead.
+  const [throughFailed, setThroughFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
   const selected = choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
   // Only for the machine the dialog opened for: another choice or address is another machine.
@@ -359,11 +363,8 @@ export function LinkEnvironmentDialog({
   const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
-  // A picked machine that left the list has no address here either. After linking through
-  // another environment failed, this app's own addresses may not answer from the source either.
-  const needsAddress =
-    selected !== null &&
-    (machine === null || machine.urls.length === 0 || throughFailed.has(machine.environmentId));
+  // A picked machine that left the list has no address here either.
+  const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
@@ -374,7 +375,7 @@ export function LinkEnvironmentDialog({
     access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
     mintFailed: failedHere,
     pasted: pairingCode.trim().length > 0,
-    pasteChosen: targetId !== null && manualFor === targetId,
+    pasteChosen: manualFor === targetKey,
   } satisfies LinkPairingInput;
   const pairing = linkPairing(pairingInput);
   // Dropped during render, keyed off the machine's own state rather than the form shown.
@@ -384,26 +385,11 @@ export function LinkEnvironmentDialog({
   }
   if (stale.pasteChosen) setManualFor(null);
   const canMint = pairing.kind === "mint";
-  const prefilledPairs = useAtomValue(
-    peerLinkEnvironment.pairLink.permissionAtom(
-      prefilledThrough?.viaEnvironmentId ?? null,
-      prefilledThrough === null
-        ? undefined
-        : { environmentId: prefilledThrough.environmentId, access },
-    ),
-  );
-  // The map picks its route before an access level is chosen; another may hand that level out.
   // Minting with this client's own session there comes first: it needs no third machine. A pasted
   // code wins over a route, even one that shows up after the paste.
   const throughCandidate = pairingInput.pasted
     ? null
-    : prefilledThrough === null
-      ? targetId === null || canMint
-        ? null
-        : (routes.get(targetId) ?? null)
-      : prefilledPairs
-        ? prefilledThrough
-        : (routes.get(prefilledThrough.environmentId) ?? prefilledThrough);
+    : (prefilledThrough ?? (targetId === null || canMint ? null : (routes.get(targetId) ?? null)));
   const via = useEnvironment(throughCandidate?.viaEnvironmentId ?? null);
   // The environment holding the link refuses a level this client's session there does not hold.
   const mayPairThrough = useAtomValue(
@@ -421,27 +407,17 @@ export function LinkEnvironmentDialog({
     !throughFailed.has(throughCandidate.environmentId)
       ? throughCandidate
       : null;
-  // From the map, a machine reached through another environment opens as an address.
-  const renews = (
-    machine ??
-    (through === null
-      ? undefined
-      : machines.find((known) => known.environmentId === through.environmentId))
-  )?.linked;
   const waiting =
     through === null && (pairing.kind === "checking" || pairing.kind === "unavailable")
       ? pairing
       : null;
   const linkBack = useLinkBackOffers(environmentId, targetId === null ? [] : [targetId], open);
   const backOffer = linkBack.offerFor(targetId);
-  // Linking a machine that is linked already replaces that link, so wait to know whether it is.
-  const renewalPending = (machine !== null || through !== null) && sourceLinksState === "loading";
   const ready =
-    !renewalPending &&
-    (through !== null ||
-      (selected !== null &&
-        (!needsAddress || address.trim().length > 0) &&
-        (canMint || pairingCode.trim().length > 0)));
+    through !== null ||
+    (selected !== null &&
+      (!needsAddress || address.trim().length > 0) &&
+      (canMint || pairingCode.trim().length > 0));
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (!next) {
@@ -453,12 +429,6 @@ export function LinkEnvironmentDialog({
       setMintFailed(new Set());
       setThroughFailed(new Set());
       setAlsoLinkBack(false);
-    }
-  };
-  const markThroughFailed = (failedId: EnvironmentId) => {
-    setThroughFailed((failed) => new Set(failed).add(failedId));
-    if (machine?.environmentId === failedId && address.trim() === "") {
-      setAddress(machine.urls[0] ?? "");
     }
   };
   // Settles to what to link with, or null after reporting why the linked machine gave no code.
@@ -484,7 +454,7 @@ export function LinkEnvironmentDialog({
       }
     }
     if (asked._tag === "Failure" && isAtomCommandInterrupted(asked)) return null;
-    markThroughFailed(target.environmentId);
+    setThroughFailed((failed) => new Set(failed).add(target.environmentId));
     failureToast(
       gt`${{ via: via?.label ?? "" }} could not get a pairing code from ${{ target: target.label }}`,
       gt`Enter its address and a pairing code from it instead.`,
@@ -569,25 +539,22 @@ export function LinkEnvironmentDialog({
     setBusy(false);
     if (result === null) return;
     if (result._tag === "Success") {
-      const sourceLabel = source?.label ?? "";
-      const targetLabel = result.value.label;
+      const names = { source: source?.label ?? "", target: result.value.label };
       toastManager.add({
         type: "success",
         title:
           back?.kind === "linked"
-            ? gt`Linked ${{ source: sourceLabel }} and ${{ target: targetLabel }} both ways`
+            ? gt`Linked ${{ source: names.source }} and ${{ target: names.target }} both ways`
             : gt`Linked ${{ label: result.value.label }}`,
       });
       if (back?.kind === "failed") {
         failureToast(
-          gt`Could not link ${{ target: targetLabel }} back to ${{ source: sourceLabel }}`,
+          gt`Could not link ${{ target: names.target }} back to ${{ source: names.source }}`,
           back.detail ?? linkBatchFailureLabel(back.failure, m),
         );
       }
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
-      // The addresses the other environment has for it may not answer from this one: ask for one.
-      if (through !== null) markThroughFailed(through.environmentId);
       linkFailureToast(gt`Could not link the environment`, squashAtomCommandFailure(result));
     }
   };
@@ -630,7 +597,7 @@ export function LinkEnvironmentDialog({
               void submit();
             }}
           >
-            {machines.length > 0 && (through === null || prefilledThrough === null) ? (
+            {machines.length > 0 && (through === null || through !== prefilledThrough) ? (
               <LinkMachineSelect
                 machines={machines}
                 value={selected}
@@ -642,16 +609,9 @@ export function LinkEnvironmentDialog({
                 }}
               />
             ) : null}
-            {renews ? (
+            {machine?.linked ? (
               <p className="text-xs text-muted-foreground">
                 <T>Already linked. Linking again renews it with the access you pick.</T>
-              </p>
-            ) : (machine !== null || through !== null) && sourceLinksState === "failed" ? (
-              <p className="text-xs text-muted-foreground">
-                <T>
-                  Could not check whether it is linked already. If it is, linking again renews it
-                  with the access you pick.
-                </T>
               </p>
             ) : null}
             {through !== null ? (
@@ -677,7 +637,7 @@ export function LinkEnvironmentDialog({
                   nativeInput
                   spellCheck={false}
                 />
-                {machine !== null && machine.urls.length === 0 ? (
+                {machine !== null ? (
                   <span className="block text-xs text-muted-foreground">
                     <T>
                       This app has no address for <Var>{machine.label}</Var> that another machine
@@ -696,7 +656,7 @@ export function LinkEnvironmentDialog({
                 machine={machine}
                 pairing={waiting}
                 disabled={busy}
-                onUseCode={() => setManualFor(machine.environmentId)}
+                onUseCode={() => setManualFor(targetKey)}
               />
             ) : (
               <label className="block space-y-1.5">
@@ -778,18 +738,19 @@ export function LinkEnvironmentDialog({
 export function peerLinkStatusText(health: PeerLinkHealth, gt: ReturnType<typeof useGT>): string {
   return health.kind === "expired"
     ? gt`Expired. Link it again with a new pairing code.`
-    : health.kind === "version_mismatch"
-      ? (health.detail ??
-        (health.peerVersion !== null
-          ? gt`Version mismatch (peer is on ${{ version: health.peerVersion }}). Update both machines to the same Onicode version.`
-          : gt`Version mismatch. Update both machines to the same Onicode version.`))
-      : health.kind === "unreachable"
-        ? (health.detail ?? gt`Not answering right now.`)
-        : health.kind === "failing"
-          ? health.detail
-          : health.expiresInDays !== null
-            ? gt`${plural({ days: health.expiresInDays }, { one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`, other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.` })}`
-            : gt`Reachable`;
+    : health.kind === "unreachable"
+      ? (health.detail ?? gt`Not answering right now.`)
+      : health.kind === "failing"
+        ? health.detail
+        : health.expiresInDays !== null
+          ? gt`${plural(
+              { days: health.expiresInDays },
+              {
+                one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`,
+                other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.`,
+              },
+            )}`
+          : gt`Reachable`;
 }
 
 /** Forgets `link` from `environmentId` after the user confirms. */
@@ -810,8 +771,7 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
       if (result.value.removed && result.value.endedThere !== true) {
         toastManager.add({
           type: "warning",
-          // An older or unreachable peer, or one still answering after the short wait.
-          title: gt`Could not confirm the session on ${{ label: link.label }} ended`,
+          title: gt`${{ label: link.label }} did not answer`,
           description: gt`Revoke "Onicode · …" in ${{ label: link.label }}'s Sharing & access to end the session there too.`,
         });
       }

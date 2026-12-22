@@ -70,7 +70,7 @@ function CollapsibleCommand({ code }: { code: string }) {
         id={id}
         ref={measure}
         className={cn(
-          "font-mono whitespace-pre-wrap wrap-anywhere text-foreground",
+          "font-mono whitespace-pre-wrap wrap-anywhere text-foreground/85",
           !expanded && "line-clamp-4",
         )}
       >

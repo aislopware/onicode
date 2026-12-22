@@ -14,7 +14,6 @@ import * as Path from "effect/Path";
 
 import type { ShellEnvironmentPatch } from "@onicode/contracts";
 import * as HostProcess from "./HostProcess.ts";
-import { windowsSystem32Path } from "./windowsSystem.ts";
 import * as Context from "effect/Context";
 import { routineSpan } from "./observability.ts";
 const SHELL_ENV_NAME_PATTERN = /^[A-Z0-9_]+$/;
@@ -83,6 +82,16 @@ function isExplicitCommandPath(command: string, platform: NodeJS.Platform): bool
   return command.includes("/") || (platform === "win32" && command.includes("\\"));
 }
 
+export async function isExecutableFileWithNode(filePath: string): Promise<boolean> {
+  try {
+    if (!(await NodeFS.promises.stat(filePath)).isFile()) return false;
+    await NodeFS.promises.access(filePath, NodeFS.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function resolveSpawnExecutableWithNode(
   command: string,
   platform: NodeJS.Platform,
@@ -97,13 +106,10 @@ async function resolveSpawnExecutableWithNode(
     path.extname,
   );
   const isExecutable = async (candidate: string) => {
+    if (platform !== "win32") return isExecutableFileWithNode(candidate);
     try {
       if (!(await NodeFS.promises.stat(candidate)).isFile()) return false;
-      if (platform === "win32") {
-        return windowsPathExtensions.includes(path.extname(candidate).toUpperCase());
-      }
-      await NodeFS.promises.access(candidate, NodeFS.constants.X_OK);
-      return true;
+      return windowsPathExtensions.includes(path.extname(candidate).toUpperCase());
     } catch {
       return false;
     }
@@ -130,14 +136,13 @@ async function resolveSpawnExecutableWithNode(
     const emptyComponent = pathEntry === "" && pathValue !== "" && platform !== "win32";
     const normalizedPathEntry = emptyComponent ? "." : normalizePathEntry(pathEntry, platform);
     if (normalizedPathEntry.length === 0) continue;
-    const directory = probedPathDirectory(normalizedPathEntry, path.join);
     const listing =
       platform === "win32"
-        ? await listResolverPathDirectory(directory, path.isAbsolute)
+        ? await listResolverPathDirectory(normalizedPathEntry, path.isAbsolute)
         : undefined;
     for (const candidate of candidateProbeOrder(candidates, listing?.casedNames)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
-      const candidatePath = path.join(directory, candidate);
+      const candidatePath = path.join(normalizedPathEntry, candidate);
       // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
       // and the cwd can change while the probe waits.
       let probePath = candidatePath;
@@ -150,7 +155,7 @@ async function resolveSpawnExecutableWithNode(
       }
       if (await isExecutable(probePath)) {
         const cased = listedCandidateName(listing?.casedNames, candidate);
-        return cased === candidate ? probePath : path.join(directory, cased);
+        return cased === candidate ? probePath : path.join(normalizedPathEntry, cased);
       }
     }
   }
@@ -380,10 +385,11 @@ export function windowsEnvironmentValueCommand(name: string): string {
   );
 }
 
-/** Pairs with `extractWindowsEnvironmentValues`; unset or empty names are omitted. */
-export function buildWindowsEnvironmentCaptureCommand(names: ReadonlyArray<string>): string {
+function buildWindowsEnvironmentCaptureCommand(names: ReadonlyArray<string>): string {
   return [
     "$ErrorActionPreference = 'Stop'",
+    // Redirected PowerShell output uses the console code page, which mangles non-ASCII paths.
+    "try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}",
     ...names.flatMap((name) => {
       if (!SHELL_ENV_NAME_PATTERN.test(name)) {
         throw new Error(`Unsupported environment variable name: ${name}`);
@@ -392,8 +398,7 @@ export function buildWindowsEnvironmentCaptureCommand(names: ReadonlyArray<strin
       return [
         `Write-Output '${envCaptureStart(name)}'`,
         windowsEnvironmentValueCommand(name),
-        // Base64: redirected output uses the console code page, which PowerShell 5.1 can fail to switch.
-        "if ($null -ne $value -and $value.Length -gt 0) { Write-Output ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$value))) }",
+        "if ($null -ne $value -and $value.Length -gt 0) { Write-Output $value }",
         `Write-Output '${envCaptureEnd(name)}'`,
       ];
     }),
@@ -418,38 +423,19 @@ function extractEnvironmentValue(output: string, name: string): string | undefin
   return value.length > 0 ? value : undefined;
 }
 
-function collectEnvironmentValues(
-  output: string,
-  names: ReadonlyArray<string>,
-  decode: (raw: string) => string,
-): Partial<Record<string, string>> {
-  const environment: Partial<Record<string, string>> = {};
-  for (const name of names) {
-    const raw = extractEnvironmentValue(output, name);
-    const value = raw === undefined ? undefined : decode(raw);
-    if (value !== undefined && value.length > 0) {
-      environment[name] = value;
-    }
-  }
-  return environment;
-}
-
 /** Reads the values `buildEnvironmentCaptureCommand` printed; unset or empty names are omitted. */
 export function extractEnvironmentValues(
   output: string,
   names: ReadonlyArray<string>,
 ): Partial<Record<string, string>> {
-  return collectEnvironmentValues(output, names, (raw) => raw);
-}
-
-/** Reads the base64 values `buildWindowsEnvironmentCaptureCommand` printed. */
-export function extractWindowsEnvironmentValues(
-  output: string,
-  names: ReadonlyArray<string>,
-): Partial<Record<string, string>> {
-  return collectEnvironmentValues(output, names, (raw) =>
-    Buffer.from(raw.trim(), "base64").toString("utf8"),
-  );
+  const environment: Partial<Record<string, string>> = {};
+  for (const name of names) {
+    const value = extractEnvironmentValue(output, name);
+    if (value !== undefined) {
+      environment[name] = value;
+    }
+  }
+  return environment;
 }
 
 export type ShellEnvironmentReader = (
@@ -502,7 +488,7 @@ export const CommandAvailability = Context.Reference<CommandAvailabilityChecker>
 const execWindowsEnvironmentProbe = (
   file: string,
   args: ReadonlyArray<string>,
-  options: { cwd: string; encoding: "utf8"; timeout: number },
+  options: { encoding: "utf8"; timeout: number },
 ) =>
   Effect.callback<Option.Option<string>>((resume) => {
     let child: NodeChildProcess.ChildProcess;
@@ -655,17 +641,19 @@ export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentF
       "-Command",
       command,
     ];
-    // Windows looks for a bare name in the working directory before PATH.
-    const cwd = windowsSystem32Path(yield* HostProcess.Environment, "");
     for (const shell of WINDOWS_SHELL_CANDIDATES) {
       const output = yield* execFile(shell, args, {
-        cwd,
         encoding: "utf8",
         timeout: WINDOWS_SHELL_PROBE_TIMEOUT_MS,
       }).pipe(Effect.timeoutOption(WINDOWS_SHELL_PROBE_DEADLINE), Effect.map(Option.flatten));
       if (Option.isNone(output)) continue;
 
-      return extractWindowsEnvironmentValues(output.value, names);
+      const environment: Partial<Record<string, string>> = {};
+      for (const name of names) {
+        const value = extractEnvironmentValue(output.value, name);
+        if (value !== undefined) environment[name] = value;
+      }
+      return environment;
     }
 
     return {};
@@ -820,12 +808,6 @@ function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: 
   );
 }
 
-// A bare drive `C:` names that drive's working directory, but joins a candidate at the drive root
-// (`C:\codex.cmd`), so list and probe the joined directory.
-function probedPathDirectory(entry: string, join: (...segments: Array<string>) => string): string {
-  return join(entry, ".");
-}
-
 // A case-folded probe can succeed under a spelling the directory does not hold.
 function listedCandidateName(
   casedNames: ReadonlySet<string> | undefined,
@@ -967,27 +949,8 @@ const resolverPathDirectoryListings = new Map<
   { readonly modified: number; readonly listing: ResolverPathDirectoryListing }
 >();
 
-const resolverPathDirectoryReads = new Map<
-  string,
-  Promise<ResolverPathDirectoryListing | undefined>
->();
-
-// The spawn resolver's counterpart of `PathDirectoryListings`, under the same rules. Concurrent
-// cold lookups share one read, so parallel startup probes do not each list every PATH directory.
-function listResolverPathDirectory(
-  directory: string,
-  isAbsolute: (path: string) => boolean,
-): Promise<ResolverPathDirectoryListing | undefined> {
-  const inFlight = resolverPathDirectoryReads.get(directory);
-  if (inFlight) return inFlight;
-  const read = readResolverPathDirectory(directory, isAbsolute).finally(() => {
-    resolverPathDirectoryReads.delete(directory);
-  });
-  resolverPathDirectoryReads.set(directory, read);
-  return read;
-}
-
-async function readResolverPathDirectory(
+// The spawn resolver's counterpart of `PathDirectoryListings`, under the same rules.
+async function listResolverPathDirectory(
   directory: string,
   isAbsolute: (path: string) => boolean,
 ): Promise<ResolverPathDirectoryListing | undefined> {
@@ -1146,8 +1109,7 @@ const findOnPath = Effect.fnUntraced(function* (
   const listings = platform === "win32" ? yield* PathDirectoryListings : undefined;
   const matches: string[] = [];
   for (const pathEntry of pathEntries) {
-    const directory = probedPathDirectory(pathEntry, path.join);
-    const listing = listings && (yield* currentPathListing(listings, directory));
+    const listing = listings && (yield* currentPathListing(listings, pathEntry));
     for (const candidate of candidateProbeOrder(commandCandidates, listing?.casedNames)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
       // Probe what is returned: other relative entries stay relative, since the cached cwd
@@ -1155,7 +1117,7 @@ const findOnPath = Effect.fnUntraced(function* (
       const match =
         anchorsCwd && pathEntry === "."
           ? path.join(cwd, candidate)
-          : path.join(directory, candidate);
+          : path.join(pathEntry, candidate);
       if (yield* isExecutableFile(match, platform, windowsPathExtensions)) {
         const cased = listedCandidateName(listing?.casedNames, candidate);
         const returned =
@@ -1163,7 +1125,7 @@ const findOnPath = Effect.fnUntraced(function* (
             ? match
             : anchorsCwd && pathEntry === "."
               ? path.join(cwd, cased)
-              : path.join(directory, cased);
+              : path.join(pathEntry, cased);
         matches.push(returned);
         if (isLast(returned)) return matches;
         break;

@@ -3,7 +3,6 @@ import {
   isPullRequestWatchTask,
   turnItemUpdateCanEndBackgroundWork,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
-import { normalizeProjectPathForComparison } from "@onicode/shared/path";
 import { resolveProjectScripts, settleProjectScript } from "@onicode/shared/projectScripts";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { visibleThreadPullRequests } from "@onicode/shared/threadPullRequests";
@@ -228,6 +227,8 @@ export function isAutoSettlementCandidate(
   if (thread.archivedAt !== null || thread.settledOverride !== null) return false;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   if (thread.pendingRuntimeRequest !== null) return false;
+  // A guest is waiting on the owner; settling would hide the Request.
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
   const pendingTasks = thread.pendingBackgroundTasks ?? [];
   if (backgroundWorkHoldsCompletion(pendingTasks)) return false;
@@ -236,36 +237,7 @@ export function isAutoSettlementCandidate(
   return !threadHasQueuedTurnStart(thread, nowMs);
 }
 
-function canFastSettleDelegated(
-  thread: Pick<
-    ProjectionStore.ProjectionSettlementCandidate,
-    "lineage" | "delegatedFrom" | "status" | "hasQueuedRun"
-  >,
-): boolean {
-  return isDelegatedAppThread(thread) && !(thread.hasQueuedRun ?? thread.status === "queued");
-}
-
 export const isSnoozed = ProjectionStore.isSnoozed;
-
-function worktreeBlockingThreadIds(
-  threadId: ThreadId,
-  worktree: {
-    readonly threads: ReadonlyArray<
-      Pick<OrchestrationV2ThreadShell, "id" | "settledOverride" | "lineage">
-    >;
-    readonly archivedThreads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>;
-  },
-): ReadonlyArray<ThreadId> {
-  const ids = new Set([...worktree.threads, ...worktree.archivedThreads].map(({ id }) => id));
-  return worktree.threads
-    .filter(
-      (other) =>
-        other.id !== threadId &&
-        other.settledOverride !== "settled" &&
-        (other.lineage.parentThreadId === null || !ids.has(other.lineage.parentThreadId)),
-    )
-    .map((other) => other.id);
-}
 
 /**
  * Another open thread in the worktree may still need what a settle script tears down, so only the
@@ -281,7 +253,13 @@ export function worktreeUsedByOtherThread(
     readonly archivedThreads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>;
   },
 ): boolean {
-  return worktreeBlockingThreadIds(threadId, worktree).length > 0;
+  const ids = new Set([...worktree.threads, ...worktree.archivedThreads].map(({ id }) => id));
+  return worktree.threads.some(
+    (other) =>
+      other.id !== threadId &&
+      other.settledOverride !== "settled" &&
+      (other.lineage.parentThreadId === null || !ids.has(other.lineage.parentThreadId)),
+  );
 }
 
 export function resolveAutoSettlementAt(input: {
@@ -383,9 +361,8 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // A shell merge or close sends no event, and the branch lookup caches an open pull request for
-  // a minute, so these threads read the host fresh until a lookup does and its settle is accepted.
-  // Keyed to the closing command's event, so a close during that lookup is not cleared with it.
-  const shellClosedThreads = new Map<ThreadId, string>();
+  // a minute, so these threads' next lookup reads the host fresh.
+  const shellClosedThreads = new Set<ThreadId>();
   // Each summary read can be a host CLI process (one `az` per read on Azure DevOps), so a quiet
   // open pull request is read on the sync reactor's quiet cadence rather than every sweep.
   const quietOpenReadAt = new Map<string, number>();
@@ -419,7 +396,7 @@ export const make = Effect.gen(function* () {
     const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
     if (threadId !== undefined) completedRunIds.delete(threadId);
     const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
-      canFastSettleDelegated(thread) ||
+      isDelegatedAppThread(thread) ||
       (thread.latestRunQuiet === true && thread.latestRunId === completedRunId);
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();
@@ -439,9 +416,6 @@ export const make = Effect.gen(function* () {
         isAutoSettlementCandidate(thread, nowMs),
     );
 
-    const failedSettles = new Set<ThreadId>();
-    // Groups this sweep read past every cache, which is what a shell close asks for.
-    const freshlyRead = new Set<string>();
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
@@ -492,15 +466,10 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.sync(() => failedSettles.add(thread.id)).pipe(
-                Effect.andThen(
-                  Effect.logWarning("automatic thread settlement skipped", {
-                    threadId: thread.id,
-                    cause: Cause.pretty(cause),
-                  }),
-                ),
-                Effect.as(null),
-              ),
+              Effect.logWarning("automatic thread settlement skipped", {
+                threadId: thread.id,
+                cause: Cause.pretty(cause),
+              }).pipe(Effect.as(null)),
           ),
         ),
     );
@@ -602,27 +571,20 @@ export const make = Effect.gen(function* () {
     };
     const groups = Map.groupBy(lookupCandidates, lookupKey);
     // A thread with no link of its own does not settle from a pull request another thread links,
-    // archived threads included. The first group that asks reads the links for the sweep: one whose
-    // only reference is a branch pull request, or whose branch lookup found a closed one. A failed
-    // read warns once and skips those groups.
-    const explicitlyLinked = yield* Effect.cached(
-      projections.getPullRequestLinkKeys.pipe(
-        Effect.map((links) => new Set(links.map(threadPullRequestKeyOf))),
-        Effect.catchCauseIf(
-          (cause) => !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.logWarning("automatic thread settlement skipped pull request links", {
-              cause: Cause.pretty(cause),
-            }).pipe(Effect.as(null)),
-        ),
-      ),
+    // archived threads included.
+    const explicitlyLinked = new Set(
+      groups.size === 0
+        ? []
+        : (yield* projections.getThreadsWithPullRequests(undefined, {
+            includeArchived: true,
+          })).flatMap((thread) =>
+            visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestKeyOf),
+          ),
     );
     const ownedByAnotherThread = (pullRequest: GitManager.GitBranchPullRequest | null) => {
-      if (pullRequest === null || pullRequest.state === "open") return Effect.succeed(false);
+      if (pullRequest === null || pullRequest.state === "open") return false;
       const key = branchPullRequestKey(pullRequest);
-      return key === null
-        ? Effect.succeed(false)
-        : Effect.map(explicitlyLinked, (linked) => linked === null || linked.has(key));
+      return key !== null && explicitlyLinked.has(key);
     };
 
     // wouldSettle and pullRequestFor run per lookup group; the git and pull request reads they make carry the spans.
@@ -649,14 +611,15 @@ export const make = Effect.gen(function* () {
 
     const pullRequestFor = Effect.fnUntraced(function* (
       group: ReadonlyArray<(typeof lookupCandidates)[number]>,
-      refresh: boolean,
     ) {
       const thread = group[0]!;
       const reference = thread.linkedPullRequest ?? thread.branchPullRequest;
-      if (thread.linkedPullRequest == null && reference != null) {
-        const linked = yield* explicitlyLinked;
-        const key = threadPullRequestKeyOf(legacyThreadPullRequestKey(reference));
-        if (linked === null || linked.has(key)) return undefined;
+      if (
+        thread.linkedPullRequest == null &&
+        reference != null &&
+        explicitlyLinked.has(threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)))
+      ) {
+        return undefined;
       }
       if (reference != null) {
         // Only matching PR links settle from this merge event; unrelated links require fresh lookup.
@@ -669,7 +632,9 @@ export const make = Effect.gen(function* () {
           return yield* Effect.die(new Error("linked pull request project not found"));
         }
         const readKey = quietReadKey(reference);
-        if (refresh) quietOpenReadAt.delete(readKey);
+        const shellClosed =
+          group.filter((member) => shellClosedThreads.delete(member.id)).length > 0;
+        if (shellClosed) quietOpenReadAt.delete(readKey);
         else if (!matchesMerge && quietOpenReadAt.has(readKey)) {
           return { state: "open", closedAt: null, mergedAt: null } satisfies SettlementPullRequest;
         }
@@ -685,10 +650,8 @@ export const make = Effect.gen(function* () {
                 repository: reference.repository,
                 number: reference.number,
               },
-              { recoverTransientFailure: false, bypassCache: refresh },
+              { recoverTransientFailure: false, bypassCache: shellClosed },
             );
-        noPullRequestRechecks.succeeded(lookupKey(thread));
-        if (refresh) freshlyRead.add(lookupKey(thread));
         if (
           "updatedAt" in summary &&
           summary.state === "open" &&
@@ -727,76 +690,73 @@ export const make = Effect.gen(function* () {
       if (cwd === undefined) {
         return yield* Effect.die(new Error("thread project not found"));
       }
+      const refresh = group.filter((member) => shellClosedThreads.delete(member.id)).length > 0;
       const key = lookupKey(thread);
-      if (!refresh && budgetedLookups.has(key) && !scheduledLookups.has(key)) return undefined;
-      const retained = group.some((member) => deferred.has(member.id));
-      // A pull request another thread links is not this branch's own, so it keeps nothing here.
-      const ownPullRequest = (pullRequest: GitManager.GitBranchPullRequest | null) =>
-        Effect.map(ownedByAnotherThread(pullRequest), (owned) => (owned ? null : pullRequest));
-      // Any answer but an open PR settles a retained thread, so unless its branch last had one
-      // it asks the host: a cached answer misses a PR opened since, as on a reused branch.
-      const readHost = refresh || (retained && !noPullRequestRechecks.found(key));
+      const hasDeferred = group.some((member) => deferred.has(member.id));
+      if (scheduledLookups !== null && !refresh && !hasDeferred && !scheduledLookups.has(key)) {
+        return undefined;
+      }
       // Remembered git state is enough to rule a thread out; only an answer
       // that would settle it is confirmed against fresh git state.
       const remembered = yield* git.branchPullRequest(
         { cwd, branch: thread.branch },
-        { refresh: readHost, confirmTerminal: false },
+        { refresh, confirmTerminal: false },
       );
-      if (refresh) freshlyRead.add(key);
+      noPullRequestRechecks.record(key, nowMs, remembered !== null);
+      if (refresh || remembered === null || remembered.state === "open") {
+        return ownedByAnotherThread(remembered) ? undefined : remembered;
+      }
+      // A deferred thread confirms first: a reused branch can have a new open PR.
       if (
-        readHost ||
-        remembered?.state === "open" ||
-        (!retained &&
-          (remembered === null ||
-            (yield* ownedByAnotherThread(remembered)) ||
-            !(yield* wouldSettle(group, remembered))))
+        !hasDeferred &&
+        (ownedByAnotherThread(remembered) || !(yield* wouldSettle(group, remembered)))
       ) {
-        noPullRequestRechecks.record(key, nowMs, remembered !== null, retained);
-        if (readHost || remembered === null || remembered.state === "open") {
-          return yield* ownPullRequest(remembered);
-        }
         return undefined;
       }
-      // A retained thread settles on any answer but an open PR, so the host confirms a cached one.
       const fresh = yield* git.branchPullRequest(
         { cwd, branch: thread.branch },
-        retained ? { refresh: true } : { freshGitState: true },
+        { freshGitState: true },
       );
-      noPullRequestRechecks.record(key, nowMs, fresh !== null, retained);
-      return yield* ownPullRequest(fresh);
+      return ownedByAnotherThread(fresh) ? undefined : fresh;
     });
 
-    // A shell close and a thread's own events read at once, and a merge reads every branch it can
-    // settle. Retained threads only wait for a lookup, so theirs stay in the budget even then.
-    const budgetedLookups = new Map(
-      threadId !== undefined
-        ? []
-        : [...groups].filter(
-            ([key, group]) =>
-              key.startsWith('["branch",') &&
-              (mergedPullRequest === null || group.every((member) => deferred.has(member.id))),
-          ),
-    );
-    const scheduledLookups = noPullRequestRechecks.select(
-      nowMs,
-      Array.from(budgetedLookups, ([key, group]) => ({
-        key,
-        activityAtMs: Math.max(...group.map(threadActivityAtMs)),
-        retained: group.some((member) => deferred.has(member.id)),
-      })),
-    );
+    // A merge, a shell close and a thread's own events read at once; only scheduled sweeps wait.
+    const scheduledLookups =
+      mergedPullRequest !== null || threadId !== undefined
+        ? null
+        : noPullRequestRechecks.select(
+            nowMs,
+            [...groups]
+              .filter(
+                ([key, group]) =>
+                  key.startsWith('["branch",') && !group.some((member) => deferred.has(member.id)),
+              )
+              .map(([key, group]) => ({
+                key,
+                activityAtMs: Math.max(...group.map(threadActivityAtMs)),
+              })),
+          );
+
+    const settleDeferred = (group: ReadonlyArray<(typeof lookupCandidates)[number]>) =>
+      Effect.forEach(
+        group.filter((thread) => deferred.has(thread.id)),
+        (thread) => settleThread(thread, null),
+        { discard: true },
+      );
 
     yield* Effect.forEach(
       groups.values(),
-      (group) => {
-        const key = lookupKey(group[0]!);
-        const retained = group.some((member) => deferred.has(member.id));
-        const shellCloses = group.flatMap((member) => {
-          const close = shellClosedThreads.get(member.id);
-          return close === undefined ? [] : [[member.id, close] as const];
-        });
-        const settleGroup = (pullRequest: SettlementPullRequest | null) =>
-          Effect.forEach(
+      (group) =>
+        Effect.gen(function* () {
+          // A thread of a project whose folder is not a repository has no branch pull request.
+          const pullRequest = yield* pullRequestFor(group).pipe(
+            Effect.catchIf(
+              (error) => error._tag === "GitCommandError" && error.reason === "not_a_repository",
+              () => Effect.void,
+            ),
+          );
+          if (pullRequest === undefined) return yield* settleDeferred(group);
+          yield* Effect.forEach(
             group,
             (thread) =>
               settleThread(
@@ -805,48 +765,16 @@ export const make = Effect.gen(function* () {
               ),
             { discard: true },
           );
-        // A thread of a project whose folder is not a repository has no branch pull request.
-        return pullRequestFor(
-          group,
-          shellCloses.length > 0 && noPullRequestRechecks.refreshDue(key, nowMs),
-        ).pipe(
-          Effect.catchIf(
-            (error) => error._tag === "GitCommandError" && error.reason === "not_a_repository",
-            () => Effect.succeed(null),
-          ),
-          Effect.flatMap((pullRequest) =>
-            Effect.andThen(
-              // Not looked up: a retained thread waits for a sweep that verifies its branch.
-              pullRequest === undefined ? Effect.void : settleGroup(pullRequest),
-              Effect.sync(() => {
-                if (!freshlyRead.has(key)) return;
-                for (const [member, close] of shellCloses) {
-                  if (!failedSettles.has(member) && shellClosedThreads.get(member) === close) {
-                    shellClosedThreads.delete(member);
-                  }
-                }
-              }),
-            ),
-          ),
+        }).pipe(
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
               Effect.logWarning("automatic thread settlement skipped", {
                 threadIds: group.map((thread) => thread.id),
                 cause: Cause.pretty(cause),
-              }).pipe(
-                // A branch unreadable for a day shows no open PR to keep a retained thread.
-                Effect.andThen(
-                  Effect.suspend(() =>
-                    noPullRequestRechecks.failed(key, nowMs, retained) && retained
-                      ? settleGroup(null)
-                      : Effect.void,
-                  ),
-                ),
-              ),
+              }).pipe(Effect.andThen(settleDeferred(group))),
           ),
-        );
-      },
+        ),
       { concurrency: 8, discard: true },
     );
     if (threadId === undefined) noPullRequestRechecks.retain(groups);
@@ -912,28 +840,24 @@ export const make = Effect.gen(function* () {
   const settleScriptRuns = yield* FiberSet.make<void>();
   const settleScriptSlot = yield* Semaphore.make(1);
   const pendingSettleScripts = yield* PendingSettleScripts.PendingSettleScripts;
-  // Settled threads whose script waits for the threads still working in their worktree.
-  const waitingScripts = new Map<
+  // Scripts waiting for the last open thread in their worktree, bound to that worktree.
+  const heldSettleScripts = new Map<
     ThreadId,
-    {
-      readonly worktreePath: string;
-      readonly blockers: ReadonlySet<ThreadId>;
-      readonly queuedAt: DateTime.Utc;
-    }
+    { readonly worktreePath: string; readonly settledAt: DateTime.Utc }
   >();
 
   // Skip settle scripts in shared checkouts where other threads may still work.
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
     function* (threadId: ThreadId, queuedAt: DateTime.Utc) {
-      const waiting = waitingScripts.get(threadId);
-      const waitedIn =
-        waiting !== undefined && DateTime.Equivalence(waiting.queuedAt, queuedAt)
-          ? waiting.worktreePath
-          : undefined;
-      // Cleared before the queue check: a newer settlement leaves this one unqueued but still waiting.
-      if (waitedIn !== undefined) waitingScripts.delete(threadId);
       // Leaving the script queued instead runs it again after a restart.
       const dequeue = pendingSettleScripts.settle(threadId, queuedAt);
+      const held = heldSettleScripts.get(threadId);
+      const heldIn =
+        held !== undefined && DateTime.Equivalence(held.settledAt, queuedAt)
+          ? held.worktreePath
+          : undefined;
+      // Cleared before the queue check: a newer settlement leaves this one unqueued but still held.
+      if (heldIn !== undefined) heldSettleScripts.delete(threadId);
       // Another thread's script in the same worktree already covered this one.
       if (!pendingSettleScripts.isQueued(threadId, queuedAt)) return;
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
@@ -942,68 +866,11 @@ export const make = Effect.gen(function* () {
       const worktreePath = queued.worktreePath;
       if (worktreePath === null) return yield* dequeue;
       // A held script tears down the worktree that held it, never the one its thread moved to.
-      if (
-        waitedIn !== undefined &&
-        normalizeProjectPathForComparison(waitedIn) !==
-          normalizeProjectPathForComparison(worktreePath)
-      ) {
-        return yield* dequeue;
-      }
+      if (heldIn !== undefined && heldIn !== worktreePath) return yield* dequeue;
       // A move drops the queued row in its own write; a waiting run still finds it in memory.
       if (!(yield* pendingSettleScripts.isPersisted(threadId))) return yield* dequeue;
-      // The run that started this settlement's script dequeues it once its command is written.
-      if (settleActionRunAt.get(threadId) === toMillis(queued.settledAt)) return;
-      // Threads share a worktree whatever their lineage (subagents, forks, side chats, handoffs):
-      // the last open thread runs the script once, covering the others already settled.
-      const readWorktree = () => projections.getShellSnapshot({ worktreePath });
-      const waitsForSharing = (worktree: Effect.Success<ReturnType<typeof readWorktree>>) => {
-        const blockers = worktreeBlockingThreadIds(threadId, worktree);
-        if (blockers.length === 0) return false;
-        waitingScripts.set(threadId, {
-          worktreePath,
-          blockers: new Set(blockers),
-          queuedAt,
-        });
-        return true;
-      };
-      let worktree = yield* readWorktree();
-      if (waitsForSharing(worktree)) return;
-      const coverSharing = (snapshot: typeof worktree) => {
-        const covered: Array<{
-          readonly id: ThreadId;
-          readonly settledAt: DateTime.Utc;
-          readonly settledAtMs: number;
-        }> = [];
-        for (const other of [...snapshot.threads, ...snapshot.archivedThreads]) {
-          if (other.id === threadId) continue;
-          waitingScripts.delete(other.id);
-          if (
-            other.settledAt !== null &&
-            pendingSettleScripts.isQueued(other.id, other.settledAt)
-          ) {
-            const sharedSettledAtMs = DateTime.toEpochMillis(other.settledAt);
-            settleActionRunAt.set(other.id, sharedSettledAtMs);
-            covered.push({
-              id: other.id,
-              settledAt: other.settledAt,
-              settledAtMs: sharedSettledAtMs,
-            });
-          }
-        }
-        return covered;
-      };
-      const dequeueSharing = (
-        covered: ReadonlyArray<{ readonly id: ThreadId; readonly settledAt: DateTime.Utc }>,
-      ) =>
-        Effect.forEach(
-          covered,
-          (shared) => pendingSettleScripts.settle(shared.id, shared.settledAt),
-          { discard: true },
-        );
       if (!(yield* fileSystem.exists(worktreePath))) {
-        const covered = coverSharing(worktree);
         yield* dequeue;
-        yield* dequeueSharing(covered);
         // A settle script that tears something down would otherwise be skipped with no trace.
         const project = Option.getOrUndefined(yield* projectStore.getShell(queued.projectId));
         if (
@@ -1020,20 +887,28 @@ export const make = Effect.gen(function* () {
       // Recheck after worktree I/O; only live, settled threads may run scripts.
       const thread = yield* projections.getThread(threadId);
       if (thread.deletedAt !== null || thread.settledOverride !== "settled") return yield* dequeue;
-      if (
-        thread.worktreePath === null ||
-        normalizeProjectPathForComparison(thread.worktreePath) !==
-          normalizeProjectPathForComparison(worktreePath)
-      ) {
-        return yield* dequeue;
-      }
+      if (thread.worktreePath !== worktreePath) return yield* dequeue;
       const settledAt = thread.settledAt;
       const settledAtMs = toMillis(settledAt);
       if (settledAt === null || settledAtMs === null) return yield* dequeue;
       // The run that started this settlement's script dequeues it once its command is written.
       if (settleActionRunAt.get(threadId) === settledAtMs) return;
-      worktree = yield* readWorktree();
-      if (waitsForSharing(worktree)) return;
+      // The parent's worktree belongs to the parent; shared-worktree children
+      // (subagents, forks, side chats) skip duplicate cleanup there.
+      if (thread.lineage.parentThreadId !== null) {
+        const parent = yield* projections.getThread(thread.lineage.parentThreadId).pipe(
+          Effect.catchTags({
+            ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+          }),
+        );
+        if (parent?.worktreePath === worktreePath) return yield* dequeue;
+      }
+      const worktree = yield* projections.getShellSnapshot({ worktreePath });
+      // Stays queued: the last thread to leave the worktree retries it.
+      if (worktreeUsedByOtherThread(threadId, worktree)) {
+        heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
+        return;
+      }
       const run = yield* projectScripts.runForThread({
         threadId,
         projectId: thread.projectId,
@@ -1042,7 +917,6 @@ export const make = Effect.gen(function* () {
         observeCompletion: {},
       });
       settleActionRunAt.set(threadId, settledAtMs);
-      const coveredSharing = coverSharing(worktree);
       yield* (
         run.status === "started"
           ? (run.commandWritten ?? Effect.succeed(true))
@@ -1052,17 +926,30 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((written) =>
           written
             ? // The script that ran is for the thread's current settlement, which may be newer.
-              pendingSettleScripts
-                .settle(threadId, settledAt)
-                .pipe(Effect.andThen(dequeueSharing(coveredSharing)))
+              pendingSettleScripts.settle(threadId, settledAt).pipe(
+                Effect.andThen(
+                  Effect.forEach(
+                    [...worktree.threads, ...worktree.archivedThreads],
+                    (other) => {
+                      if (
+                        other.id === threadId ||
+                        other.settledAt === null ||
+                        !pendingSettleScripts.isQueued(other.id, other.settledAt)
+                      ) {
+                        return Effect.void;
+                      }
+                      // Covered like its own run: a repeated settle event must not queue it again.
+                      settleActionRunAt.set(other.id, DateTime.toEpochMillis(other.settledAt));
+                      heldSettleScripts.delete(other.id);
+                      return pendingSettleScripts.settle(other.id, other.settledAt);
+                    },
+                    { discard: true },
+                  ),
+                ),
+              )
             : Effect.sync(() => {
                 if (settleActionRunAt.get(threadId) === settledAtMs) {
                   settleActionRunAt.delete(threadId);
-                }
-                for (const shared of coveredSharing) {
-                  if (settleActionRunAt.get(shared.id) === shared.settledAtMs) {
-                    settleActionRunAt.delete(shared.id);
-                  }
                 }
               }),
         ),
@@ -1100,23 +987,6 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  // A thread that leaves its worktree (archived, deleted or moved) may be what a settled
-  // thread's script waits for, or that waiting thread itself; `stillAt` is where it works now.
-  const releaseWaitingScripts = Effect.fn("ThreadSettlementServiceV2.releaseWaitingScripts")(
-    function* (left: ThreadId, stillAt: string | null) {
-      const released = [...waitingScripts].filter(
-        ([waiter, waiting]) =>
-          (waiter === left || waiting.blockers.has(left)) &&
-          (stillAt === null ||
-            normalizeProjectPathForComparison(stillAt) !==
-              normalizeProjectPathForComparison(waiting.worktreePath)),
-      );
-      for (const [waiter, waiting] of released) {
-        yield* runSettleScript(waiter, waiting.queuedAt).pipe(FiberSet.run(settleScriptRuns));
-      }
-    },
-  );
-
   const cleanUpSettledThread = Effect.fn("ThreadSettlementServiceV2.cleanUpSettledThread")(
     function* (threadId: ThreadId) {
       const settled = yield* projections.getThread(threadId);
@@ -1146,20 +1016,31 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  // A thread that settles, archives, is deleted or moves may be the last one a held script waited
+  // for. The event names only that thread's new state, so every held script re-checks its own worktree.
+  const retryHeldSettleScripts = Effect.suspend(() =>
+    Effect.forEach(
+      [...heldSettleScripts],
+      ([threadId, { settledAt }]) =>
+        runSettleScript(threadId, settledAt).pipe(FiberSet.run(settleScriptRuns)),
+      { discard: true },
+    ),
+  );
+
   const isForegroundItem = makeForegroundWorkTracker();
   const processEvent = (event: OrchestrationV2DomainEvent) => {
     const foreground = isForegroundItem(event);
     switch (event.type) {
       case "thread.settled":
         return cleanUpSettledThread(event.threadId).pipe(
-          Effect.andThen(releaseWaitingScripts(event.threadId, null)),
+          Effect.andThen(retryHeldSettleScripts),
           Effect.andThen(enqueueFullSweep()),
         );
       case "thread.archived":
       case "thread.deleted":
-        return releaseWaitingScripts(event.threadId, null).pipe(Effect.andThen(enqueueFullSweep()));
+        return retryHeldSettleScripts.pipe(Effect.andThen(enqueueFullSweep()));
       case "thread.metadata-updated":
-        return releaseWaitingScripts(event.threadId, event.payload.worktreePath);
+        return retryHeldSettleScripts;
       case "thread.pull-request-link-updated":
       case "thread.pull-request-synced":
       case "thread.issue-synced":
@@ -1184,7 +1065,7 @@ export const make = Effect.gen(function* () {
             (definition) => definition.changeRequestCloseCommand?.test(item.input) === true,
           )
         ) {
-          shellClosedThreads.set(event.threadId, event.id);
+          shellClosedThreads.add(event.threadId);
         }
         return !foreground && turnItemUpdateCanEndBackgroundWork(item)
           ? enqueueThread(event.threadId)

@@ -55,13 +55,6 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const [commentText, setCommentText] = useState("");
   const [pickingImages, setPickingImages] = useState(false);
   const [attachments, setAttachments] = useState<ReadonlyArray<DraftComposerImageAttachment>>([]);
-  // Submit reads the ref: a paste's read start may not have rendered before the tap.
-  const loadingImages = useRef(0);
-  const [imagesLoading, setImagesLoading] = useState(false);
-  const changeLoadingImages = (delta: number) => {
-    loadingImages.current += delta;
-    setImagesLoading(loadingImages.current > 0);
-  };
   const attachmentsRef = useRef(attachments);
   const isMountedRef = useRef(true);
   // Store file references before React commits, so closing the sheet can release them.
@@ -105,8 +98,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const lastLine = selectedLines[selectedLines.length - 1] ?? null;
   const firstNumber = firstLine ? getReviewUnifiedLineNumber(firstLine) : null;
   const lastNumber = lastLine ? getReviewUnifiedLineNumber(lastLine) : null;
-  const canQuote =
-    !pickingImages && !imagesLoading && target !== null && !!environmentId && !!threadId;
+  const canQuote = !pickingImages && target !== null && !!environmentId && !!threadId;
   const canSubmit = commentText.trim().length > 0 && canQuote;
   const selectionLabel =
     selectedLines.length === 1
@@ -115,7 +107,13 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         : gt`File comment`
       : firstNumber !== null && lastNumber !== null && firstNumber < lastNumber
         ? gt`Lines ${{ first: firstNumber }}-${{ last: lastNumber }}`
-        : gt`${plural({ count: selectedLines.length }, { one: part`${{ count: selectedLines.length }} lines selected`, other: part`${{ count: selectedLines.length }} lines selected` })}`;
+        : gt`${plural(
+            { count: selectedLines.length },
+            {
+              one: part`${{ count: selectedLines.length }} lines selected`,
+              other: part`${{ count: selectedLines.length }} lines selected`,
+            },
+          )}`;
   const previewHeight = Math.max(
     Math.min(selectedLines.length, REVIEW_COMMENT_PREVIEW_MAX_LINES) * codeSurface.rowHeight,
     codeSurface.rowHeight,
@@ -125,33 +123,26 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     clearReviewCommentTarget();
     navigation.goBack();
   };
-  async function appendPastedImages(uris: ReadonlyArray<string>): Promise<void> {
-    if (uris.length === 0) return;
-    const result = await convertPastedImagesToAttachments({
-      uris,
-      existingCount: attachmentsRef.current.length,
-      resizeImages: await loadResizeImageAttachments(),
-    }).catch((error: unknown) => {
-      console.error("[review comment] error converting pasted images", error);
-      return null;
-    });
-    if (result === null) return;
-    appendImages(result.attachments);
-    if (result.error && isMountedRef.current) {
-      Dialog.alert(gt`Could not paste image`, result.error);
-    }
-  }
-  // An image still loading would land after the comment left with the sheet.
-  const paste = useNativePaste(() => {
-    changeLoadingImages(1);
-    return (uris) => {
-      void appendPastedImages(uris).finally(() => changeLoadingImages(-1));
-    };
+  const handleNativePaste = useNativePaste((uris) => {
+    void (async () => {
+      const result = await convertPastedImagesToAttachments({
+        uris,
+        existingCount: attachmentsRef.current.length,
+        resizeImages: await loadResizeImageAttachments(),
+      }).catch((error: unknown) => {
+        console.error("[review comment] error converting pasted images", error);
+        return null;
+      });
+      if (result === null) return;
+      appendImages(result.attachments);
+      if (result.error && isMountedRef.current) {
+        Dialog.alert(gt`Could not paste image`, result.error);
+      }
+    })();
   });
 
   function handlePickImages(source: ComposerMediaSource): Promise<void> {
     setPickingImages(true);
-    changeLoadingImages(1);
     return loadResizeImageAttachments()
       .then((resizeImages) =>
         pickComposerImages({
@@ -166,14 +157,11 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
           setPendingConnectionError(result.error);
         }
       })
-      .finally(() => {
-        changeLoadingImages(-1);
-        setPickingImages(false);
-      });
+      .finally(() => setPickingImages(false));
   }
 
   const commitReviewComment = (text: string) => {
-    if (!canQuote || loadingImages.current > 0) {
+    if (!canQuote) {
       return;
     }
 
@@ -320,12 +308,12 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
               </Text>
               <View className="min-h-[132px] flex-1 overflow-hidden rounded-[20px] border border-border bg-card">
                 <View className="min-h-0 flex-1 px-4 pt-3.5">
-                  <TextInputWrapper {...paste} style={{ flex: 1, minHeight: 0 }}>
+                  <TextInputWrapper onPaste={handleNativePaste} style={{ flex: 1, minHeight: 0 }}>
                     <TextInput
                       autoFocus
                       multiline
                       scrollEnabled
-                      placeholder={gt`Leave a comment…`}
+                      placeholder={gt`Leave a comment...`}
                       textAlignVertical="top"
                       value={commentText}
                       onChangeText={setCommentText}

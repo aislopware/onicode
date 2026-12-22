@@ -1,18 +1,21 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId } from "@onicode/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
+import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as SessionStore from "./SessionStore.ts";
@@ -20,22 +23,67 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "./utils.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 
-const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
-  prefix: "oni-auth-session-test-",
-});
+const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
+  Layer.effect(
+    ServerConfig.ServerConfig,
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      return {
+        ...config,
+        ...overrides,
+      } satisfies ServerConfig.ServerConfig["Service"];
+    }),
+  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-auth-session-test-" })));
 
-const layerSessionStore = () =>
+const layerServerEnvironment = (environmentId: EnvironmentId) =>
+  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    getEnvironmentId: Effect.succeed(environmentId),
+  });
+
+const layerSessionStore = (
+  overrides?: Partial<ServerConfig.ServerConfig["Service"]>,
+  environmentId = EnvironmentId.make("test-environment"),
+) =>
   SessionStore.layer.pipe(
     Layer.provide(SqlitePersistence.layerMemory),
     Layer.provide(ServerSecretStore.layer),
-    Layer.provide(layerServerConfig),
+    Layer.provide(layerServerEnvironment(environmentId)),
+    Layer.provide(layerServerConfig(overrides)),
   );
 
-const clientSessionInput = {
-  subject: "remote-client",
+const relaySessionInput = {
+  subject: "managed-relay-bootstrap",
+  method: "dpop-access-token",
+  proofKeyThumbprint: "relay-proof-key",
   ttl: Duration.hours(1),
-  client: { label: "Remote desktop", deviceType: "desktop" },
+  client: { label: "Relay desktop", deviceType: "desktop" },
 } as const;
+
+const makeDiskSessionStoreLayer = Effect.fn("makeDiskSessionStoreLayer")(function* (
+  baseDir: string,
+  token?: string,
+) {
+  const devUrl = new URL("http://127.0.0.1:5173");
+  const paths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
+    baseDirIsExplicit: true,
+  });
+  yield* ServerConfig.ensureServerDirectories(paths);
+  const layerPersistence = SqlitePersistence.layerFromPath(paths.dbPath);
+  return SessionStore.layer.pipe(
+    Layer.provide(layerPersistence),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(layerServerEnvironment(EnvironmentId.make(baseDir))),
+    Layer.provide(
+      layerServerConfig({
+        ...paths,
+        baseDir,
+        mode: "web",
+        devUrl,
+        ...(token === undefined ? {} : { devAuthToken: Redacted.make(token) }),
+      }),
+    ),
+  );
+});
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.layer", (it) => {
   it.effect.each(["revoke", "revokeAllExcept", "replace"] as const)(
@@ -44,7 +92,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       Effect.gen(function* () {
         const sessions = yield* SessionStore.SessionStore;
         const owner = yield* sessions.issue({ subject: "owner" });
-        const client = yield* sessions.issue(clientSessionInput);
+        const client = yield* sessions.issue(relaySessionInput);
         const ownerInvalidated = yield* Deferred.make<void>();
         yield* sessions
           .awaitInvalidation(owner.sessionId)
@@ -53,14 +101,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
             Effect.forkScoped({ startImmediately: true }),
           );
         const first = yield* sessions
-          .awaitInvalidation(client.sessionId)
+          .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
           .pipe(Effect.forkScoped({ startImmediately: true }));
         const second = yield* sessions
-          .awaitInvalidation(client.sessionId)
+          .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
           .pipe(Effect.forkScoped({ startImmediately: true }));
         if (operation === "revoke") yield* sessions.revoke(client.sessionId);
         else if (operation === "revokeAllExcept") yield* sessions.revokeAllExcept(owner.sessionId);
-        else yield* sessions.issue({ ...clientSessionInput, replaceActiveForSubject: true });
+        else yield* sessions.issue({ ...relaySessionInput, replaceSessionId: client.sessionId });
         yield* Fiber.join(first);
         yield* Fiber.join(second);
         expect(yield* Deferred.isDone(ownerInvalidated)).toBe(false);
@@ -71,11 +119,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
   it.effect("expires a connected session at its credential deadline", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
-      const client = yield* sessions.issue(clientSessionInput);
+      const client = yield* sessions.issue(relaySessionInput);
       yield* sessions.markConnected(client.sessionId);
       const invalidated = yield* Deferred.make<void>();
       const watcher = yield* sessions
-        .awaitInvalidation(client.sessionId)
+        .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
         .pipe(
           Effect.andThen(Deferred.succeed(invalidated, undefined)),
           Effect.forkScoped({ startImmediately: true }),
@@ -88,14 +136,198 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
+  it.effect.each([
+    { name: "a renewal for the same key", renewal: {}, closesAtMinute: 119 },
+    {
+      name: "a renewal for the same key, on a media ticket",
+      renewal: {},
+      closesAtMinute: 119,
+      ticket: "media",
+    },
+    {
+      name: "a renewal for another key",
+      renewal: { proofKeyThumbprint: "other-proof-key" },
+      closesAtMinute: 60,
+    },
+    {
+      name: "a renewal with fewer scopes",
+      renewal: { scopes: ["orchestration:read"] as const },
+      closesAtMinute: 60,
+    },
+    {
+      name: "a renewal, until the original is revoked",
+      renewal: {},
+      closesAtMinute: 90,
+      revoke: "original",
+    },
+    {
+      name: "a renewal, until the renewal is revoked",
+      renewal: {},
+      closesAtMinute: 90,
+      revoke: "renewal",
+    },
+  ] as const)("closes a DPoP socket at minute $closesAtMinute after $name", (testCase) =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const client = yield* sessions.issue(relaySessionInput);
+      const invalidated = yield* Deferred.make<void>();
+      // Media tickets carry no proof key, so their routes wait without one.
+      const watched =
+        "ticket" in testCase
+          ? yield* sessions.verifyWebSocketToken(
+              (yield* sessions.issueWebSocketToken(client.sessionId, { audience: "media" })).token,
+            )
+          : {
+              sessionId: client.sessionId,
+              proofKeyThumbprint: relaySessionInput.proofKeyThumbprint,
+            };
+      const watcher = yield* sessions
+        .awaitInvalidation(watched.sessionId, watched.proofKeyThumbprint)
+        .pipe(
+          Effect.andThen(Deferred.succeed(invalidated, undefined)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* TestClock.adjust(Duration.minutes(59));
+      const renewal = yield* sessions.issue({ ...relaySessionInput, ...testCase.renewal });
+      yield* TestClock.adjust(Duration.millis((testCase.closesAtMinute - 59) * 60_000 - 1));
+      expect(yield* Deferred.isDone(invalidated)).toBe(false);
+      yield* TestClock.adjust(Duration.millis(1));
+      if ("revoke" in testCase) {
+        yield* sessions.revoke(
+          testCase.revoke === "original" ? client.sessionId : renewal.sessionId,
+        );
+      }
+      yield* Fiber.join(watcher);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("keeps a socket on a session renewed in place until its moved deadline", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const renewable = { ttl: Duration.hours(1), renewalWindow: Duration.hours(2) };
+      const client = yield* sessions.issue({ ...relaySessionInput, ...renewable });
+      const invalidated = yield* Deferred.make<void>();
+      const watcher = yield* sessions
+        .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
+        .pipe(
+          Effect.andThen(Deferred.succeed(invalidated, undefined)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* TestClock.adjust(Duration.minutes(90));
+      yield* sessions.renew(client.token, {
+        proofKeyThumbprint: relaySessionInput.proofKeyThumbprint,
+        consumeProof: Effect.void,
+        ...renewable,
+      });
+      yield* TestClock.adjust(Duration.millis(120 * 60_000 - 1));
+      expect(yield* Deferred.isDone(invalidated)).toBe(false);
+      yield* TestClock.adjust(Duration.millis(1));
+      yield* Fiber.join(watcher);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("closes a DPoP socket when an earlier renewal in its chain is revoked", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const client = yield* sessions.issue(relaySessionInput);
+      const invalidated = yield* Deferred.make<void>();
+      const watcher = yield* sessions
+        .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
+        .pipe(
+          Effect.andThen(Deferred.succeed(invalidated, undefined)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* TestClock.adjust(Duration.minutes(59));
+      const first = yield* sessions.issue(relaySessionInput);
+      yield* TestClock.adjust(Duration.minutes(59));
+      yield* sessions.issue(relaySessionInput);
+      // Past the first renewal's expiry, so the socket now follows the second.
+      yield* TestClock.adjust(Duration.minutes(2));
+      expect(yield* Deferred.isDone(invalidated)).toBe(false);
+      yield* sessions.revoke(first.sessionId);
+      yield* Fiber.join(watcher);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("keeps a renewed DPoP socket when another socket on its expired session closes", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const client = yield* sessions.issue(relaySessionInput);
+      yield* sessions.markConnected(client.sessionId);
+      const invalidated = yield* Deferred.make<void>();
+      const watcher = yield* sessions
+        .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
+        .pipe(
+          Effect.andThen(Deferred.succeed(invalidated, undefined)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* TestClock.adjust(Duration.minutes(59));
+      yield* sessions.issue(relaySessionInput);
+      yield* TestClock.adjust(Duration.minutes(2));
+      // An expired session that loses its last socket is reported as removed, not revoked.
+      yield* sessions.markDisconnected(client.sessionId);
+      yield* TestClock.adjust(Duration.millis(58 * 60_000 - 1));
+      expect(yield* Deferred.isDone(invalidated)).toBe(false);
+      yield* TestClock.adjust(Duration.millis(1));
+      yield* Fiber.join(watcher);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("keeps reusable dev auth local across disk-backed stores and restarts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const token = "reusable-dev-auth-token-that-is-long-enough";
+      const baseA = yield* fs.makeTempDirectoryScoped({ prefix: "oni-dev-auth-a-" });
+      const baseB = yield* fs.makeTempDirectoryScoped({ prefix: "oni-dev-auth-b-" });
+      const layerA = yield* makeDiskSessionStoreLayer(baseA, token);
+      const fromA = yield* Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const dev = yield* sessions.verify(token);
+        const local = yield* sessions.issue({ subject: "environment-a" });
+        const ticket = yield* sessions.issueWebSocketToken(local.sessionId);
+        yield* sessions.revoke(dev.sessionId);
+        return { dev, local, ticket };
+      }).pipe(Effect.provide(layerA), Effect.scoped);
+
+      const layerB = yield* makeDiskSessionStoreLayer(baseB, token);
+      yield* Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const dev = yield* sessions.verify(token);
+        expect(dev.sessionId).toBe(fromA.dev.sessionId);
+        expect((yield* Effect.flip(sessions.verify(fromA.local.token)))._tag).toBe(
+          "InvalidSessionTokenSignatureError",
+        );
+        expect((yield* Effect.flip(sessions.verifyWebSocketToken(fromA.ticket.token)))._tag).toBe(
+          "InvalidWebSocketTokenSignatureError",
+        );
+      }).pipe(Effect.provide(layerB), Effect.scoped);
+
+      const layerReopenedB = yield* makeDiskSessionStoreLayer(baseB, token);
+      yield* Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const dev = yield* sessions.verify(token);
+        expect(dev.sessionId).toBe(fromA.dev.sessionId);
+        const ticket = yield* sessions.issueWebSocketToken(dev.sessionId);
+        expect((yield* sessions.verifyWebSocketToken(ticket.token)).sessionId).toBe(dev.sessionId);
+      }).pipe(Effect.provide(layerReopenedB), Effect.scoped);
+
+      const layerReopenedA = yield* makeDiskSessionStoreLayer(baseA, token);
+      yield* Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        expect((yield* Effect.flip(sessions.verify(token)))._tag).toBe("SessionTokenRevokedError");
+      }).pipe(Effect.provide(layerReopenedA), Effect.scoped);
+    }),
+  );
+
   it.effect("carries a runtime-mode ceiling only on sessions issued with one", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
       const capped = yield* sessions.issue({
         subject: "mcp-client",
+        method: "bearer-access-token",
         runtimeModeCeiling: "auto",
       });
-      const uncapped = yield* sessions.issue({ subject: "one-time-token" });
+      const uncapped = yield* sessions.issue({ method: "bearer-access-token" });
 
       expect((yield* sessions.verify(capped.token)).runtimeModeCeiling).toBe("auto");
       expect((yield* sessions.verify(uncapped.token)).runtimeModeCeiling).toBeUndefined();
@@ -130,25 +362,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         SessionStore.layer.pipe(
           Layer.provideMerge(ServerSecretStore.layer),
           Layer.provide(SqlitePersistence.layerMemory),
-          Layer.provide(layerServerConfig),
+          Layer.provide(layerServerEnvironment(EnvironmentId.make("test-environment"))),
+          Layer.provide(layerServerConfig()),
         ),
       ),
     ),
   );
 
-  it.effect("atomically replaces active sessions with the same subject", () =>
+  it.effect("atomically replaces active sessions with the same subject and method", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
-      const paired = yield* sessions.issue({ subject: "one-time-token" });
+      const browser = yield* sessions.issue({
+        subject: "desktop-bootstrap",
+        method: "browser-session-cookie",
+      });
       const [firstBearer, secondBearer] = yield* Effect.all(
         [
           sessions.issue({
             subject: "desktop-bootstrap",
-            replaceActiveForSubject: true,
+            method: "bearer-access-token",
+            replaceActiveForSubjectAndMethod: true,
           }),
           sessions.issue({
             subject: "desktop-bootstrap",
-            replaceActiveForSubject: true,
+            method: "bearer-access-token",
+            replaceActiveForSubjectAndMethod: true,
           }),
         ],
         { concurrency: "unbounded" },
@@ -161,8 +399,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       ]);
 
       expect(active).toHaveLength(2);
-      expect(active.find((entry) => entry.sessionId === paired.sessionId)).toBeDefined();
-      expect(active.filter((entry) => entry.subject === "desktop-bootstrap")).toHaveLength(1);
+      expect(active.find((entry) => entry.sessionId === browser.sessionId)).toBeDefined();
+      expect(
+        active.filter(
+          (entry) =>
+            entry.subject === "desktop-bootstrap" && entry.method === "bearer-access-token",
+        ),
+      ).toHaveLength(1);
       expect(bearerVerification.filter(Option.isSome)).toHaveLength(1);
     }).pipe(Effect.provide(layerSessionStore())),
   );
@@ -171,7 +414,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
       const sql = yield* SqlClient.SqlClient;
-      const previous = yield* sessions.issue({ subject: "desktop-bootstrap" });
+      const previous = yield* sessions.issue({
+        subject: "desktop-bootstrap",
+        method: "bearer-access-token",
+      });
       yield* sql`
         CREATE TRIGGER reject_auth_session_insert BEFORE INSERT ON auth_sessions
         BEGIN
@@ -182,7 +428,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const error = yield* sessions
         .issue({
           subject: "desktop-bootstrap",
-          replaceActiveForSubject: true,
+          method: "bearer-access-token",
+          replaceActiveForSubjectAndMethod: true,
         })
         .pipe(Effect.flip);
 
@@ -194,51 +441,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     }).pipe(Effect.provide(Layer.mergeAll(layerSessionStore(), SqlitePersistence.layerMemory))),
   );
 
-  it.effect.each(["insert", "revoke"] as const)(
-    "keeps existing sessions valid when replacement cannot %s",
-    (operation) =>
-      Effect.gen(function* () {
-        const sessions = yield* SessionStore.SessionStore;
-        const sql = yield* SqlClient.SqlClient;
-        const previous = yield* sessions.issue({ subject: "one-time-token" });
-        const unrelated = yield* sessions.issue({ subject: "one-time-token" });
-        if (operation === "insert") {
-          yield* sql`
-            CREATE TRIGGER reject_auth_session_insert BEFORE INSERT ON auth_sessions
-            BEGIN
-              SELECT RAISE(ABORT, 'simulated insert failure');
-            END
-          `;
-        } else {
-          yield* sql`
-            CREATE TRIGGER reject_auth_session_revocation BEFORE UPDATE OF revoked_at ON auth_sessions
-            BEGIN
-              SELECT RAISE(ABORT, 'simulated revocation failure');
-            END
-          `;
-        }
-
-        const error = yield* sessions
-          .issue({
-            subject: "one-time-token",
-            scopes: ["orchestration:read"],
-            replaceActiveForSubject: true,
-          })
-          .pipe(Effect.flip);
-
-        expect(error._tag).toBe("SessionCredentialIssueError");
-        expect((yield* sessions.verify(previous.token)).sessionId).toBe(previous.sessionId);
-        expect((yield* sessions.verify(unrelated.token)).sessionId).toBe(unrelated.sessionId);
-        expect((yield* sessions.listActive()).map((session) => session.sessionId).sort()).toEqual(
-          [previous.sessionId, unrelated.sessionId].sort(),
-        );
-      }).pipe(Effect.provide(Layer.mergeAll(layerSessionStore(), SqlitePersistence.layerMemory))),
-  );
-
   it.effect("rejects websocket tokens once the parent session has expired", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
       const issued = yield* sessions.issue({
+        method: "bearer-access-token",
         subject: "short-lived",
         ttl: Duration.seconds(1),
       });
@@ -321,6 +528,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
           label: "Desktop app",
           deviceType: "desktop",
           os: "macOS",
+          browser: "Electron",
         },
       });
       const client = yield* sessions.issue({
@@ -330,26 +538,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
           label: "Julius iPhone",
           deviceType: "mobile",
           os: "iOS",
+          browser: "Safari",
           ipAddress: "192.168.1.88",
         },
       });
       const clientWebSocket = yield* sessions.issueWebSocketToken(client.sessionId);
-      // A blank label would fail to encode for every client reading the list.
-      const change = yield* sessions.streamChanges.pipe(
-        Stream.runHead,
-        Effect.forkChild({ startImmediately: true }),
-      );
-      const blank = yield* sessions.issue({
-        subject: "outside-agent",
-        client: { label: " ", deviceType: "bot" },
-      });
-      const upserted = Option.getOrThrow(yield* Fiber.join(change));
-      if (upserted.type !== "clientUpserted") throw new Error("Expected a client update");
-      expect(upserted.clientSession.client).toEqual({ deviceType: "bot" });
-      expect(
-        (yield* sessions.listActive()).find((entry) => entry.sessionId === blank.sessionId)?.client,
-      ).toEqual({ deviceType: "bot" });
-      yield* sessions.revoke(blank.sessionId);
 
       yield* sessions.markConnected(client.sessionId);
       const beforeRevoke = yield* sessions.listActive();

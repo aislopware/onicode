@@ -1,4 +1,3 @@
-import { translatableError } from "@onicode/client-runtime/errors";
 import { SourceControlProviderKind } from "@onicode/contracts";
 import { it as effectIt } from "@effect/vitest";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
@@ -16,7 +15,6 @@ import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
@@ -39,17 +37,6 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
   },
 }));
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: registry }));
-// Brackets show a message went through the render-time resolver, so it follows a language switch.
-vi.mock("gt-react", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react")>();
-  return {
-    ...gt,
-    useMessages: () =>
-      ((message, options) => `[${gt.mSource(message, options)}]`) as ReturnType<
-        typeof gt.useMessages
-      >,
-  };
-});
 vi.mock("@onicode/client-runtime/state/pull-requests", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@onicode/client-runtime/state/pull-requests")>();
@@ -68,7 +55,6 @@ vi.mock("@onicode/client-runtime/state/pull-requests", async (importOriginal) =>
   };
 });
 import { environmentProjects } from "./projects";
-import { writePullRequestDetailSnapshot } from "../components/pullRequest/pullRequestDetail.logic";
 import {
   deriveSavedPullRequestSummaries,
   withObservedMergeability,
@@ -238,9 +224,7 @@ describe("pull request list answers across a reload", () => {
           detail: null,
         },
       ],
-      errors: [
-        { projectId: ProjectId.make("project-1"), projectTitle: "onicode", message: "boom" },
-      ],
+      errors: [{ projectId: ProjectId.make("project-1"), projectTitle: "onicode", message: "boom" }],
       truncated: true,
       nextCursors: { "aislopware/onicode": "cursor-1" },
     }) as PullRequestListResult;
@@ -406,68 +390,6 @@ describe("pull request list answers across a reload", () => {
     }),
   );
 
-  effectIt.effect(
-    "reuses cached detail snapshots without re-decoding on subsequent atom recomputations",
-    () =>
-      Effect.gen(function* () {
-        const storage = makeStorage();
-        const previousWindow = globalThis.window;
-        Object.defineProperty(globalThis, "window", {
-          configurable: true,
-          value: { localStorage: storage },
-        });
-        const cachedEnvironment = EnvironmentId.make("gitlab-cached-restore");
-        const cachedProject = { ...project, environmentId: cachedEnvironment };
-        const projectLookup = vi
-          .spyOn(environmentProjects, "projectAtom")
-          .mockReturnValue(Atom.make(cachedProject));
-        try {
-          writePullRequestDetailSnapshot(storage, cachedEnvironment, hosted, openMergeRequest);
-          const getItemSpy = vi.spyOn(storage, "getItem");
-          const parseSpy = vi.spyOn(JSON, "parse");
-          const snapshotParses = () =>
-            parseSpy.mock.calls.filter(([text]) => text.includes(openMergeRequest.url)).length;
-
-          const first = useSharedPullRequestSummary(cachedEnvironment, hosted, {
-            restoreDetail: true,
-          });
-          expect(first?.title).toBe(openMergeRequest.title);
-          // Checks the hosted key and hostless checkout key once each (not `reference` + `hosted` twice).
-          expect(getItemSpy).toHaveBeenCalledTimes(2);
-          expect(snapshotParses()).toBe(1);
-
-          // Trigger a live observation update so sharedPullRequestSummaries recomputes.
-          getItemSpy.mockClear();
-          parseSpy.mockClear();
-          yield* observations.handlers!.checks!(
-            { environmentId: cachedEnvironment, input: hosted },
-            {
-              state: "open",
-              checks: [{ name: "ci", status: "success", description: null, url: null }],
-              observedAt: 100,
-            },
-            registry,
-          );
-          const second = useSharedPullRequestSummary(cachedEnvironment, hosted, {
-            restoreDetail: true,
-          });
-          expect(second?.title).toBe(openMergeRequest.title);
-          expect(getItemSpy).toHaveBeenCalledTimes(2);
-          expect(snapshotParses()).toBe(0);
-        } finally {
-          projectLookup.mockRestore();
-          if (previousWindow === undefined) {
-            Reflect.deleteProperty(globalThis, "window");
-          } else {
-            Object.defineProperty(globalThis, "window", {
-              configurable: true,
-              value: previousWindow,
-            });
-          }
-        }
-      }),
-  );
-
   it("restores every environment's first page as one merged list without stale failures or cursors", () => {
     const storage = makeStorage();
     rememberPullRequestListAnswer(
@@ -501,7 +423,9 @@ describe("pull request list answers across a reload", () => {
   });
 
   it("names the environment whose list failed while the others' rows still show", () => {
-    const failure = translatableError(msg("Could not reach the environment endpoint."));
+    const failure = new Error(
+      "Relay could not reach the environment endpoint (endpoint_request_failed).",
+    );
     listAnswers.set(local, Atom.make(AsyncResult.success(answer([listEntry(1)]))));
     listAnswers.set(remote, Atom.make(AsyncResult.failure(Cause.fail(failure))));
 
@@ -513,7 +437,7 @@ describe("pull request list answers across a reload", () => {
     expect(view.data?.entries.map((row) => [row.environmentId, row.number])).toEqual([[local, 1]]);
     expect(view.error).toEqual({
       environmentId: remote,
-      message: "[Could not reach the environment endpoint.]",
+      message: failure.message,
       failure,
     });
   });

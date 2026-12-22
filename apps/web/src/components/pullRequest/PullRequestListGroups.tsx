@@ -1,5 +1,5 @@
 import type { EnvironmentId, PullRequestAction } from "@onicode/contracts";
-import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type IconComponent } from "~/icons";
+import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
 import { useMessages } from "gt-react";
 import { Fragment, useDeferredValue, type RefCallback } from "react";
 
@@ -17,7 +17,7 @@ import {
   type PullRequestSpeedActionResult,
 } from "./PullRequestSpeedActions";
 
-const GROUP_ICONS: Record<string, IconComponent> = {
+const GROUP_ICONS: Record<string, LucideIcon> = {
   authored: PenLineIcon,
   reviewRequested: EyeIcon,
   others: UsersIcon,
@@ -47,10 +47,10 @@ function PullRequestGroupHeader({
   const resolve = useMessages();
   const Icon = GROUP_ICONS[group.key] ?? LayersIcon;
   return (
-    <div className="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground">
+    <div className="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground/70">
       <Icon aria-hidden className="size-3.5 shrink-0" />
       <h2 className="shrink-0">{resolve(group.label)}</h2>
-      <span className="shrink-0 tabular-nums text-muted-foreground">{count}</span>
+      <span className="shrink-0 tabular-nums text-muted-foreground/50">{count}</span>
       <Separator className="min-w-2 flex-1" />
     </div>
   );

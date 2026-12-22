@@ -1,31 +1,26 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the guarded file read needs open
 // flags (O_NOFOLLOW, O_NONBLOCK) the FileSystem service does not expose.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
   type DefaultAppearancePreference,
-  type DefaultThemePreference,
   EnvironmentTheme,
+  type ServerSettingsError,
   EnvironmentThemeFile,
   EnvironmentThemeId,
-  PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES,
-  type ServerSettings as ServerSettingsContract,
-  type ServerSettingsError,
-  type ServerSettingsPatch,
   environmentThemeFileHasColors,
   THEME_CSS_MAX_LENGTH,
 } from "@onicode/contracts";
 import { fromJsonStringPretty } from "@onicode/shared/schemaJson";
-import {
-  sidebarRowLayoutProblem,
-  type StoredSidebarRowLayout,
-} from "@onicode/shared/sidebarRowLayout";
+import type { StoredSidebarRowLayout } from "@onicode/shared/sidebarRowLayout";
 import { themeCssLoadsRemoteFiles } from "@onicode/shared/themeCss";
-import { BUILT_IN_THEME_ID, UNPUBLISHABLE_THEME_IDS } from "@onicode/shared/themePalettes";
+import {
+  MOBILE_DEFAULT_THEME_ID,
+  MOBILE_THEME_IDS,
+  UNPUBLISHABLE_THEME_IDS,
+} from "@onicode/shared/themePalettes";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -42,12 +37,11 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "./config.ts";
 import * as ServerSettings from "./serverSettings.ts";
-import { pollUnreportedChanges, watchDirectoryPath } from "./watchDirectoryReplacements.ts";
+import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
 
 const decodeEnvironmentThemeFileJsonExit = Schema.decodeUnknownExit(
   Schema.fromJsonString(EnvironmentThemeFile),
@@ -65,124 +59,12 @@ const MAX_THEME_FILES = 32;
  * JSON encoding, at up to 6 bytes per character for a `\uXXXX` escape, plus the colors.
  */
 export const MAX_THEME_FILE_BYTES = 6 * THEME_CSS_MAX_LENGTH + 16 * 1024;
-const MAX_THEME_TOTAL_BYTES = 6 * MAX_THEME_FILE_BYTES;
-// Directory identities the poll compares; no listing produces either.
-const MISSING_DIRECTORY = "missing";
-const STALE_READ = "\u0000stale";
+// Clients cache every published theme in localStorage, which holds about 5 MB per origin.
+const MAX_THEME_TOTAL_BYTES = 2 * 1024 * 1024;
 
 /** A theme's background is `<id>.<extension>` beside `<id>.json`; earlier extensions win. */
 const THEME_BACKGROUND_EXTENSIONS = ["webp", "png", "jpg", "jpeg"] as const;
-export const MAX_THEME_BACKGROUND_BYTES = PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES;
-
-export type ThemeBackgroundExtension = (typeof THEME_BACKGROUND_EXTENSIONS)[number];
-
-export interface SyncedThemeBackground {
-  readonly extension: ThemeBackgroundExtension;
-  readonly bytes: Uint8Array;
-  readonly sha256: string;
-}
-
-export type SyncedThemeFile = Omit<EnvironmentThemeFile, "css">;
-
-export interface ExportedSyncableTheme {
-  readonly themeId: string;
-  /** Class A payload (`theme/<id>`): palette/variants/syntax without custom CSS. */
-  readonly theme: SyncedThemeFile;
-  /** Class A background blob (`<= 16 MiB`) when present and within cap. */
-  readonly background?: SyncedThemeBackground;
-  /** Populated when a local background image exceeds the 16 MiB sync cap. */
-  readonly backgroundTooLarge?: { readonly bytes: number; readonly cap: number };
-  /** Class B payload (`theme-css/<id>`): custom CSS stored separately for approval. */
-  readonly css?: string;
-}
-
-export interface AtomicThemeDefaultEntry {
-  readonly defaultTheme: DefaultThemePreference;
-  readonly defaultThemeSetAt: string;
-}
-
-export interface AtomicAppearanceDefaultEntry {
-  readonly defaultAppearance: DefaultAppearancePreference;
-  readonly defaultAppearanceSetAt: string;
-}
-
-export interface AtomicSidebarRowLayoutDefaultEntry {
-  readonly defaultSidebarRowLayout: StoredSidebarRowLayout;
-  readonly defaultSidebarRowLayoutSetAt: string;
-}
-
-export interface ExportedAtomicThemeDefaults {
-  readonly theme: AtomicThemeDefaultEntry;
-  readonly appearance: AtomicAppearanceDefaultEntry;
-  readonly sidebarRowLayout: AtomicSidebarRowLayoutDefaultEntry;
-}
-
-export type AtomicThemeDefaultInput =
-  | { readonly kind: "theme"; readonly value: AtomicThemeDefaultEntry }
-  | { readonly kind: "appearance"; readonly value: AtomicAppearanceDefaultEntry }
-  | {
-      readonly kind: "sidebarRowLayout";
-      readonly value: AtomicSidebarRowLayoutDefaultEntry;
-    };
-
-export type ApplySyncedThemeResult =
-  | { readonly status: "applied" }
-  | { readonly status: "too_large"; readonly bytes: number; readonly cap: number };
-
-const sha256Hex = (bytes: Uint8Array): string =>
-  NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-
-/** Strips Class B custom CSS so Class A `theme/<id>` payloads never carry unapproved styles. */
-function stripThemeFileCss(file: EnvironmentThemeFile): SyncedThemeFile {
-  const { css: _css, ...palette } = file;
-  return palette;
-}
-
-function extractAtomicThemeDefaults(
-  settings: Pick<
-    ServerSettingsContract,
-    | "defaultTheme"
-    | "defaultThemeSetAt"
-    | "defaultAppearance"
-    | "defaultAppearanceSetAt"
-    | "defaultSidebarRowLayout"
-    | "defaultSidebarRowLayoutSetAt"
-  >,
-): ExportedAtomicThemeDefaults {
-  return {
-    theme: {
-      defaultTheme: settings.defaultTheme,
-      defaultThemeSetAt: settings.defaultThemeSetAt,
-    },
-    appearance: {
-      defaultAppearance: settings.defaultAppearance,
-      defaultAppearanceSetAt: settings.defaultAppearanceSetAt,
-    },
-    sidebarRowLayout: {
-      defaultSidebarRowLayout: settings.defaultSidebarRowLayout,
-      defaultSidebarRowLayoutSetAt: settings.defaultSidebarRowLayoutSetAt,
-    },
-  };
-}
-
-function atomicThemeDefaultToSettingsPatch(input: AtomicThemeDefaultInput): ServerSettingsPatch {
-  if (input.kind === "theme") {
-    return {
-      defaultTheme: input.value.defaultTheme,
-      defaultThemeSetAt: input.value.defaultThemeSetAt,
-    };
-  }
-  if (input.kind === "appearance") {
-    return {
-      defaultAppearance: input.value.defaultAppearance,
-      defaultAppearanceSetAt: input.value.defaultAppearanceSetAt,
-    };
-  }
-  return {
-    defaultSidebarRowLayout: input.value.defaultSidebarRowLayout,
-    defaultSidebarRowLayoutSetAt: input.value.defaultSidebarRowLayoutSetAt,
-  };
-}
+const MAX_THEME_BACKGROUND_BYTES = 16 * 1024 * 1024;
 
 interface PublishedThemes {
   readonly seq: number;
@@ -267,18 +149,6 @@ export class EnvironmentThemeNotSelectedError extends Schema.TaggedError<Environ
   }
 }
 
-/** A caller without `providers:manage` attempted to write or delete a theme carrying Class B CSS. */
-export class EnvironmentThemeCssPermissionError extends Schema.TaggedError<EnvironmentThemeCssPermissionError>()(
-  "EnvironmentThemeCssPermissionError",
-  {
-    themeId: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `Theme "${this.themeId}" includes custom CSS and requires providers:manage scope.`;
-  }
-}
-
 export class EnvironmentThemeService extends Context.Service<
   EnvironmentThemeService,
   {
@@ -315,62 +185,8 @@ export class EnvironmentThemeService extends Context.Service<
       },
     ) => Effect.Effect<void, EnvironmentThemeRefusedError | EnvironmentThemeNotSelectedError>;
 
-    /** Publishes or updates a theme file under `themeId`, optionally selecting it as default. */
-    readonly upsertTheme: (input: {
-      readonly themeId: string;
-      readonly theme: EnvironmentThemeFile;
-      readonly select?: boolean;
-      readonly canManageCss?: boolean;
-    }) => Effect.Effect<
-      ReadonlyArray<EnvironmentTheme>,
-      | EnvironmentThemeRefusedError
-      | EnvironmentThemeNotSelectedError
-      | EnvironmentThemeCssPermissionError
-    >;
-
-    /** Deletes a theme file and its background assets, returning whether it existed. */
-    readonly deleteTheme: (
-      themeId: string,
-      options?: { readonly canManageCss?: boolean },
-    ) => Effect.Effect<
-      { readonly removed: boolean; readonly themes: ReadonlyArray<EnvironmentTheme> },
-      EnvironmentThemeRefusedError | EnvironmentThemeCssPermissionError
-    >;
-
     /** Subscribes before reading to retain changes during connection. */
     readonly streamChanges: Stream.Stream<ReadonlyArray<EnvironmentTheme>>;
-
-    /** Exports published themes split into Class A palette+background and Class B custom CSS. */
-    readonly exportSyncableThemes: () => Effect.Effect<ReadonlyArray<ExportedSyncableTheme>>;
-
-    /** Applies a Class A `theme/<id>` palette/background without altering approved local CSS. */
-    readonly applySyncedTheme: (input: {
-      readonly themeId: string;
-      readonly theme: SyncedThemeFile;
-      readonly background?: SyncedThemeBackground | null;
-    }) => Effect.Effect<ApplySyncedThemeResult, EnvironmentThemeRefusedError>;
-
-    /** Applies or removes approved Class B `theme-css/<id>` on an existing published theme. */
-    readonly applyApprovedSyncedThemeCss: (input: {
-      readonly themeId: string;
-      readonly css: string | null;
-    }) => Effect.Effect<void, EnvironmentThemeRefusedError>;
-
-    /** Removes a synced theme file and its background assets. */
-    readonly removeSyncedTheme: (
-      themeId: string,
-    ) => Effect.Effect<void, EnvironmentThemeRefusedError>;
-
-    /** Exports atomic `theme-default/{theme,appearance}` pairs from server settings. */
-    readonly exportAtomicThemeDefaults: () => Effect.Effect<
-      ExportedAtomicThemeDefaults,
-      ServerSettingsError
-    >;
-
-    /** Applies one atomic `theme-default/{theme,appearance}` pair. */
-    readonly applyAtomicThemeDefault: (
-      input: AtomicThemeDefaultInput,
-    ) => Effect.Effect<void, EnvironmentThemeRefusedError | EnvironmentThemeNotSelectedError>;
   }
 >()("onicode/environmentTheme/EnvironmentThemeService") {}
 
@@ -454,59 +270,6 @@ export function findThemeBackground(
   return null;
 }
 
-function readThemeBackgroundForSync(
-  themesDir: string,
-  themeId: string,
-  entries?: ReadonlySet<string>,
-):
-  | { readonly background: SyncedThemeBackground }
-  | { readonly tooLarge: { readonly bytes: number; readonly cap: number } }
-  | null {
-  for (const extension of THEME_BACKGROUND_EXTENSIONS) {
-    const name = `${themeId}.${extension}`;
-    if (entries !== undefined && !entries.has(name)) continue;
-    const filePath = NodePath.join(themesDir, name);
-    let fd: number;
-    try {
-      fd = NodeFS.openSync(
-        filePath,
-        NodeFS.constants.O_RDONLY |
-          (NodeFS.constants.O_NOFOLLOW ?? 0) |
-          (NodeFS.constants.O_NONBLOCK ?? 0),
-      );
-    } catch {
-      continue;
-    }
-    try {
-      const fdInfo = NodeFS.fstatSync(fd);
-      if (!fdInfo.isFile()) continue;
-      if (fdInfo.size > MAX_THEME_BACKGROUND_BYTES) {
-        return { tooLarge: { bytes: fdInfo.size, cap: MAX_THEME_BACKGROUND_BYTES } };
-      }
-      const contents = Buffer.alloc(fdInfo.size);
-      let offset = 0;
-      while (offset < contents.length) {
-        const read = NodeFS.readSync(fd, contents, offset, contents.length - offset, offset);
-        if (read <= 0) break;
-        offset += read;
-      }
-      const bytes = new Uint8Array(contents.subarray(0, offset));
-      return {
-        background: {
-          extension,
-          bytes,
-          sha256: sha256Hex(bytes),
-        },
-      };
-    } catch {
-      continue;
-    } finally {
-      NodeFS.closeSync(fd);
-    }
-  }
-  return null;
-}
-
 export const readPublishedThemes = Effect.fn(function* (
   themesDir: string,
   /** Runs when the directory or a file it listed is gone, as when an ancestor moves mid-read. */
@@ -565,10 +328,6 @@ export const readPublishedThemes = Effect.fn(function* (
       yield* Effect.logWarning("ignoring environment theme without colors", { path: filePath });
       continue;
     }
-    if (file.css !== undefined && themeCssLoadsRemoteFiles(file.css)) {
-      yield* Effect.logWarning("ignoring environment theme with unsafe CSS", { path: filePath });
-      continue;
-    }
 
     totalBytes += Buffer.byteLength(raw);
     if (totalBytes > MAX_THEME_TOTAL_BYTES) {
@@ -586,114 +345,24 @@ export const readPublishedThemes = Effect.fn(function* (
   return themes;
 });
 
-const SyncOwnedThemesFile = Schema.fromJsonString(
-  Schema.Struct({
-    version: Schema.Literal(1),
-    themeIds: Schema.Array(Schema.String),
-  }),
-);
-const decodeSyncOwnedThemesFile = Schema.decodeUnknownOption(SyncOwnedThemesFile);
-const encodeSyncOwnedThemesFile = Schema.encodeSync(SyncOwnedThemesFile);
-
 const make = Effect.gen(function* () {
-  const { environmentThemesDir, stateDir } = yield* ServerConfig.ServerConfig;
+  const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const syncOwnedThemesPath = NodePath.join(stateDir, "synced-themes.json");
-  const initialSyncOwned = new Set<string>();
-  const syncOwnedRaw = yield* fs.readFileString(syncOwnedThemesPath).pipe(Effect.option);
-  if (Option.isSome(syncOwnedRaw)) {
-    const decoded = decodeSyncOwnedThemesFile(syncOwnedRaw.value);
-    if (Option.isSome(decoded)) {
-      for (const id of decoded.value.themeIds) initialSyncOwned.add(id);
-    }
-  }
-  const syncOwnedThemesRef = yield* Ref.make<ReadonlySet<string>>(initialSyncOwned);
-  const persistSyncOwnedThemesLocked = Effect.fn("EnvironmentTheme.persistSyncOwnedThemesLocked")(
-    function* (next: ReadonlySet<string>) {
-      yield* fs.makeDirectory(stateDir, { recursive: true }).pipe(Effect.ignore);
-      const nowMs = yield* Clock.currentTimeMillis;
-      const staging = `${syncOwnedThemesPath}.staging-${process.pid}-${nowMs}`;
-      const serialized = encodeSyncOwnedThemesFile({
-        version: 1,
-        themeIds: [...next].toSorted(),
-      });
-      yield* fs.writeFileString(staging, `${serialized}\n`).pipe(
-        Effect.andThen(fs.rename(staging, syncOwnedThemesPath)),
-        Effect.tapError(() => fs.remove(staging, { force: true }).pipe(Effect.ignore)),
-        Effect.ignore,
-      );
-    },
-  );
   // Sequence numbers let subscribers drop queued events older than their initial snapshot.
   const changes = yield* PubSub.sliding<PublishedThemes>(1);
   const published = yield* Ref.make<PublishedThemes>({ seq: 0, themes: [] });
+  const pathMissing = yield* Ref.make(false);
   // Serialize read/compare/publish so slow older reads cannot publish with newer sequence numbers.
   const refreshSemaphore = yield* Semaphore.make(1);
   const watcherScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
 
-  // The target's stat identity, any link target, and the directory entries as of the last read.
-  // Files past the cap are never themes' own.
-  const statIdentity = fs
-    .stat(environmentThemesDir)
-    .pipe(
-      Effect.map(
-        (info) =>
-          `${info.dev}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.birthtime)?.getTime()}`,
-      ),
-    );
-  const entryIdentity = fs.readLink(environmentThemesDir).pipe(
-    Effect.matchEffect({
-      onSuccess: (link) =>
-        statIdentity.pipe(
-          Effect.map((targetId) => `link:${targetId}:${link}`),
-          Effect.orElseSucceed(() => `link:${MISSING_DIRECTORY}:${link}`),
-        ),
-      onFailure: () =>
-        statIdentity.pipe(
-          Effect.map((id) => `plain:${id}`),
-          Effect.orElseSucceed(() => MISSING_DIRECTORY),
-        ),
-    }),
-  );
-  const readDirectoryIdentity = Effect.zipWith(
-    entryIdentity,
-    fs.readDirectory(environmentThemesDir).pipe(
-      Effect.flatMap((entries) =>
-        Effect.forEach(
-          entries.toSorted().slice(0, MAX_THEME_FILES * 4),
-          (entry) =>
-            fs.stat(`${environmentThemesDir}/${entry}`).pipe(
-              Effect.map(
-                (info) =>
-                  `${entry}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.mtime)?.getTime()}:${info.size}`,
-              ),
-              Effect.orElseSucceed(() => entry),
-            ),
-          { concurrency: 8 },
-        ),
-      ),
-      Effect.map((entries) => ({ entries: entries.join("\n"), missing: false })),
-      Effect.orElseSucceed(() => ({ entries: MISSING_DIRECTORY, missing: true })),
-    ),
-    (root, listing) => ({
-      identity: root === MISSING_DIRECTORY ? MISSING_DIRECTORY : `${root}\n${listing.entries}`,
-      missing: root === MISSING_DIRECTORY || listing.missing,
-    }),
-  );
-  const directoryIdentity = Effect.map(readDirectoryIdentity, ({ identity }) => identity);
-  const readIdentity = yield* SubscriptionRef.make("");
-
   const refresh = refreshSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const { identity, missing } = yield* readDirectoryIdentity;
-      yield* SubscriptionRef.set(readIdentity, identity);
-      // A tree that moves away mid-read and returns unchanged keeps this identity, so mark the
-      // read stale for the poll instead.
       const themes = yield* readPublishedThemes(
         environmentThemesDir,
-        missing ? Effect.void : SubscriptionRef.set(readIdentity, STALE_READ),
+        Ref.set(pathMissing, true),
       ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
       // Compare the whole value so new fields cannot silently miss republishes.
       const [changed, next] = yield* Ref.modify(
@@ -731,13 +400,11 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // A change no watch reported means one missed its start or sits on a replaced directory,
-  // so each registers them all again. A new watch refreshes once it is ready.
-  const watchEvents = Stream.make(undefined).pipe(
-    Stream.concat(pollUnreportedChanges(directoryIdentity, readIdentity)),
-    Stream.switchMap(() =>
-      watchDirectoryPath(environmentThemesDir, watchDirectory(environmentThemesDir)),
-    ),
+  const watchEvents = watchDirectoryPath(
+    environmentThemesDir,
+    watchDirectory(environmentThemesDir),
+    Ref.getAndSet(pathMissing, false),
+  ).pipe(
     // A save emits several events, and fs.watch can fire before content is flushed.
     Stream.debounce(Duration.millis(100)),
   );
@@ -836,11 +503,13 @@ const make = Effect.gen(function* () {
     }
     // Timestamps make clients apply a set again when its value did not change. Theme and
     // appearance have one each, so setting one does not undo a later local choice of the other.
+    // The stock theme is an empty default with a set time, which clients adopt as stock.
+    const defaultTheme = themeId === MOBILE_DEFAULT_THEME_ID ? "" : themeId;
     const select = Effect.gen(function* () {
       const setAt = DateTime.formatIso(yield* DateTime.now);
       yield* settings
         .updateSettings({
-          ...(themeId === undefined ? {} : { defaultTheme: themeId, defaultThemeSetAt: setAt }),
+          ...(defaultTheme === undefined ? {} : { defaultTheme, defaultThemeSetAt: setAt }),
           ...(appearance === undefined
             ? {}
             : { defaultAppearance: appearance, defaultAppearanceSetAt: setAt }),
@@ -859,7 +528,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (themeId === undefined) return yield* select;
         if (theme === undefined) {
-          const known = [BUILT_IN_THEME_ID, ...(yield* refresh).themes.map(({ id }) => id)];
+          const known = [...MOBILE_THEME_IDS, ...(yield* refresh).themes.map(({ id }) => id)];
           if (!known.includes(themeId)) {
             return yield* new EnvironmentThemeRefusedError({
               themeId,
@@ -894,422 +563,10 @@ const make = Effect.gen(function* () {
     return { ...current, themesDir, themes, theme };
   });
 
-  // Called only inside traced applySyncedTheme / removeSyncedTheme.
-  const syncThemeBackgroundLocked = Effect.fnUntraced(function* (
-    themeId: string,
-    background: SyncedThemeBackground | null,
-  ) {
-    let changed = false;
-    const removeOthers = (keepExtension?: ThemeBackgroundExtension) =>
-      Effect.forEach(
-        THEME_BACKGROUND_EXTENSIONS.filter((ext) => ext !== keepExtension),
-        (ext) => {
-          const target = NodePath.join(environmentThemesDir, `${themeId}.${ext}`);
-          if (!pathIsTaken(target)) return Effect.void;
-          changed = true;
-          return fs.remove(target, { force: true }).pipe(Effect.ignore);
-        },
-        { discard: true },
-      );
-
-    if (background === null) {
-      yield* removeOthers();
-      return changed;
-    }
-    const existingBg = readThemeBackgroundForSync(environmentThemesDir, themeId);
-    const matchesExisting =
-      existingBg !== null &&
-      "background" in existingBg &&
-      existingBg.background.extension === background.extension &&
-      existingBg.background.sha256 === background.sha256;
-    if (!matchesExisting) {
-      const destination = NodePath.join(environmentThemesDir, `${themeId}.${background.extension}`);
-      const staging = `${destination}.staging-${process.pid}`;
-      yield* fs.remove(staging, { force: true }).pipe(
-        Effect.andThen(fs.writeFile(staging, background.bytes, { flag: "wx" })),
-        Effect.andThen(fs.rename(staging, destination)),
-        Effect.tapError(() => fs.remove(staging, { force: true }).pipe(Effect.ignore)),
-        Effect.mapError(
-          (cause) => new EnvironmentThemeRefusedError({ themeId, problem: NOT_PUBLISHED, cause }),
-        ),
-      );
-      changed = true;
-    }
-    yield* removeOthers(background.extension);
-    return changed;
-  });
-
-  const exportSyncableThemes: EnvironmentThemeService["Service"]["exportSyncableThemes"] =
-    Effect.fn("EnvironmentThemeService.exportSyncableThemes")(function* () {
-      const { themes } = yield* refresh;
-      const entries = yield* fs
-        .readDirectory(environmentThemesDir)
-        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-      const entryNames = new Set(entries);
-      return themes.map((theme): ExportedSyncableTheme => {
-        const { id, background: _background, css, ...palette } = theme;
-        const bg = readThemeBackgroundForSync(environmentThemesDir, id, entryNames);
-        return {
-          themeId: id,
-          theme: palette,
-          ...(bg !== null && "background" in bg ? { background: bg.background } : {}),
-          ...(bg !== null && "tooLarge" in bg ? { backgroundTooLarge: bg.tooLarge } : {}),
-          ...(css !== undefined ? { css } : {}),
-        };
-      });
-    });
-
-  const applySyncedTheme: EnvironmentThemeService["Service"]["applySyncedTheme"] = Effect.fn(
-    "EnvironmentThemeService.applySyncedTheme",
-  )(function* (input) {
-    if (!isEnvironmentThemeId(input.themeId) || UNPUBLISHABLE_THEME_IDS.has(input.themeId)) {
-      return yield* new EnvironmentThemeRefusedError({
-        themeId: input.themeId,
-        problem: INVALID_ID,
-      });
-    }
-    const palette = stripThemeFileCss(input.theme);
-    if (!environmentThemeFileHasColors(palette)) {
-      return yield* new EnvironmentThemeRefusedError({
-        themeId: input.themeId,
-        problem: "has no colors. Give canvas and accent, or at least one color role.",
-      });
-    }
-    if (input.background !== undefined && input.background !== null) {
-      if (!THEME_BACKGROUND_EXTENSIONS.includes(input.background.extension)) {
-        return yield* new EnvironmentThemeRefusedError({
-          themeId: input.themeId,
-          problem: "has an unsupported background image extension.",
-        });
-      }
-      if (input.background.bytes.byteLength > MAX_THEME_BACKGROUND_BYTES) {
-        return {
-          status: "too_large",
-          bytes: input.background.bytes.byteLength,
-          cap: MAX_THEME_BACKGROUND_BYTES,
-        } as const;
-      }
-      if (sha256Hex(input.background.bytes) !== input.background.sha256) {
-        return yield* new EnvironmentThemeRefusedError({
-          themeId: input.themeId,
-          problem: "has a background image whose digest does not match.",
-        });
-      }
-    }
-
-    return yield* publishSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const destination = `${environmentThemesDir}/${input.themeId}${THEME_FILE_SUFFIX}`;
-        const existedBefore = pathIsTaken(destination);
-        let existingCss: string | undefined;
-        const existingRaw = readThemeFileGuarded(destination, MAX_THEME_FILE_BYTES);
-        if (existingRaw !== null && existingRaw.trim().length > 0) {
-          const decoded = decodeEnvironmentThemeFileJsonExit(existingRaw);
-          if (
-            decoded._tag === "Success" &&
-            decoded.value.css !== undefined &&
-            !themeCssLoadsRemoteFiles(decoded.value.css)
-          ) {
-            existingCss = decoded.value.css;
-          }
-        }
-        const mergedFile: EnvironmentThemeFile = {
-          ...palette,
-          ...(existingCss !== undefined ? { css: existingCss } : {}),
-        };
-        const expectedContents = yield* encodeEnvironmentThemeFileJson(mergedFile).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EnvironmentThemeRefusedError({
-                themeId: input.themeId,
-                problem: NOT_PUBLISHED,
-                cause,
-              }),
-          ),
-        );
-        const revert =
-          existingRaw === expectedContents
-            ? Effect.void
-            : yield* publish(input.themeId, mergedFile);
-        if (input.background !== undefined) {
-          const bgChanged = yield* syncThemeBackgroundLocked(input.themeId, input.background).pipe(
-            Effect.tapError(() => revert),
-          );
-          if (bgChanged) yield* refresh;
-        }
-        // Only mark themes created by sync as sync-owned so removeSyncedTheme never deletes local themes.
-        if (!existedBefore) {
-          const currentOwned = yield* Ref.get(syncOwnedThemesRef);
-          if (!currentOwned.has(input.themeId)) {
-            const nextOwned = new Set(currentOwned);
-            nextOwned.add(input.themeId);
-            yield* Ref.set(syncOwnedThemesRef, nextOwned);
-            yield* persistSyncOwnedThemesLocked(nextOwned);
-          }
-        }
-        return { status: "applied" } as const;
-      }).pipe(Effect.scoped),
-    );
-  });
-
-  const applyApprovedSyncedThemeCss: EnvironmentThemeService["Service"]["applyApprovedSyncedThemeCss"] =
-    Effect.fn("EnvironmentThemeService.applyApprovedSyncedThemeCss")(function* (input) {
-      if (!isEnvironmentThemeId(input.themeId) || UNPUBLISHABLE_THEME_IDS.has(input.themeId)) {
-        return yield* new EnvironmentThemeRefusedError({
-          themeId: input.themeId,
-          problem: INVALID_ID,
-        });
-      }
-      if (input.css !== null) {
-        if (input.css.length > THEME_CSS_MAX_LENGTH) {
-          return yield* new EnvironmentThemeRefusedError({
-            themeId: input.themeId,
-            problem: `has CSS longer than ${THEME_CSS_MAX_LENGTH} characters.`,
-          });
-        }
-        if (themeCssLoadsRemoteFiles(input.css)) {
-          return yield* new EnvironmentThemeRefusedError({
-            themeId: input.themeId,
-            problem:
-              "has CSS that loads files. Remove @import, image-set(), and url() that is not data: or #id.",
-          });
-        }
-      }
-      yield* publishSemaphore.withPermits(1)(
-        Effect.gen(function* () {
-          const destination = `${environmentThemesDir}/${input.themeId}${THEME_FILE_SUFFIX}`;
-          const existingRaw = readThemeFileGuarded(destination, MAX_THEME_FILE_BYTES);
-          if (existingRaw === null || existingRaw.trim().length === 0) {
-            return yield* new EnvironmentThemeRefusedError({
-              themeId: input.themeId,
-              problem: "is not a published theme.",
-            });
-          }
-          const decoded = decodeEnvironmentThemeFileJsonExit(existingRaw);
-          if (decoded._tag === "Failure") {
-            return yield* new EnvironmentThemeRefusedError({
-              themeId: input.themeId,
-              problem: "is not a published theme.",
-            });
-          }
-          const palette = stripThemeFileCss(decoded.value);
-          const nextFile: EnvironmentThemeFile = {
-            ...palette,
-            ...(input.css !== null ? { css: input.css } : {}),
-          };
-          yield* Effect.asVoid(publish(input.themeId, nextFile));
-        }).pipe(Effect.scoped),
-      );
-    });
-
-  const removeSyncedTheme: EnvironmentThemeService["Service"]["removeSyncedTheme"] = Effect.fn(
-    "EnvironmentThemeService.removeSyncedTheme",
-  )(function* (themeId) {
-    if (!isEnvironmentThemeId(themeId) || UNPUBLISHABLE_THEME_IDS.has(themeId)) {
-      return yield* new EnvironmentThemeRefusedError({ themeId, problem: INVALID_ID });
-    }
-    yield* publishSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const currentOwned = yield* Ref.get(syncOwnedThemesRef);
-        // Never delete a local theme that was not installed by sync.
-        if (!currentOwned.has(themeId)) return;
-        yield* acquireThemePublishLock(environmentThemesDir, themeId).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-        );
-        yield* fs
-          .remove(`${environmentThemesDir}/${themeId}${THEME_FILE_SUFFIX}`, { force: true })
-          .pipe(Effect.ignore);
-        yield* syncThemeBackgroundLocked(themeId, null);
-        const nextOwned = new Set(currentOwned);
-        nextOwned.delete(themeId);
-        yield* Ref.set(syncOwnedThemesRef, nextOwned);
-        yield* persistSyncOwnedThemesLocked(nextOwned);
-        yield* refresh;
-      }).pipe(Effect.scoped),
-    );
-  });
-
-  const exportAtomicThemeDefaults: EnvironmentThemeService["Service"]["exportAtomicThemeDefaults"] =
-    Effect.fn("EnvironmentThemeService.exportAtomicThemeDefaults")(function* () {
-      const currentSettings = yield* settings.getSettings;
-      return extractAtomicThemeDefaults(currentSettings);
-    });
-
-  const applyAtomicThemeDefault: EnvironmentThemeService["Service"]["applyAtomicThemeDefault"] =
-    Effect.fn("EnvironmentThemeService.applyAtomicThemeDefault")(function* (input) {
-      if (input.kind === "theme") {
-        const { defaultTheme, defaultThemeSetAt } = input.value;
-        if (
-          defaultTheme !== "" &&
-          defaultTheme !== BUILT_IN_THEME_ID &&
-          !isEnvironmentThemeId(defaultTheme)
-        ) {
-          return yield* new EnvironmentThemeRefusedError({
-            themeId: defaultTheme,
-            problem: INVALID_ID,
-          });
-        }
-        if (defaultThemeSetAt.length > 64) {
-          return yield* new EnvironmentThemeRefusedError({
-            themeId: defaultTheme,
-            problem: "has an invalid selection timestamp.",
-          });
-        }
-      } else if (input.kind === "appearance") {
-        if (input.value.defaultAppearanceSetAt.length > 64) {
-          return yield* new EnvironmentThemeRefusedError({
-            themeId: "",
-            problem: "has an invalid appearance selection timestamp.",
-          });
-        }
-      } else {
-        if (input.value.defaultSidebarRowLayoutSetAt.length > 64) {
-          return yield* new EnvironmentThemeRefusedError({
-            themeId: "",
-            problem: "has an invalid sidebar row layout selection timestamp.",
-          });
-        }
-        const layout = input.value.defaultSidebarRowLayout;
-        if (Object.keys(layout).length > 0) {
-          const problem = sidebarRowLayoutProblem(layout);
-          if (problem !== null) {
-            return yield* new EnvironmentThemeRefusedError({
-              themeId: "",
-              problem,
-            });
-          }
-        }
-      }
-      yield* publishSemaphore.withPermits(1)(
-        settings.updateSettings(atomicThemeDefaultToSettingsPatch(input), { origin: "sync" }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EnvironmentThemeNotSelectedError({
-                ...(input.kind === "theme" ? { themeId: input.value.defaultTheme } : {}),
-                cause,
-              }),
-          ),
-          Effect.asVoid,
-        ),
-      );
-    });
-
-  const upsertTheme: EnvironmentThemeService["Service"]["upsertTheme"] = Effect.fn(
-    "EnvironmentThemeService.upsertTheme",
-  )(function* (input) {
-    if (!isEnvironmentThemeId(input.themeId) || UNPUBLISHABLE_THEME_IDS.has(input.themeId)) {
-      return yield* new EnvironmentThemeRefusedError({
-        themeId: input.themeId,
-        problem: INVALID_ID,
-      });
-    }
-    const canManageCss = input.canManageCss ?? true;
-    if (input.theme.css !== undefined && !canManageCss) {
-      return yield* new EnvironmentThemeCssPermissionError({ themeId: input.themeId });
-    }
-    return yield* publishSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const destination = `${environmentThemesDir}/${input.themeId}${THEME_FILE_SUFFIX}`;
-        let effectiveTheme: EnvironmentThemeFile = input.theme;
-        if (!canManageCss && input.theme.css === undefined) {
-          // Preserve existing Class B CSS on disk so settings:write-only callers cannot strip/tombstone it.
-          const existingRaw = readThemeFileGuarded(destination, MAX_THEME_FILE_BYTES);
-          if (existingRaw !== null && existingRaw.trim().length > 0) {
-            const decoded = decodeEnvironmentThemeFileJsonExit(existingRaw);
-            if (decoded._tag === "Success" && decoded.value.css !== undefined) {
-              effectiveTheme = { ...input.theme, css: decoded.value.css };
-            }
-          }
-        }
-        const revert = yield* publish(input.themeId, effectiveTheme);
-        if (input.select === true) {
-          const setAt = DateTime.formatIso(yield* DateTime.now);
-          yield* settings
-            .updateSettings({
-              defaultTheme: input.themeId,
-              defaultThemeSetAt: setAt,
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) => new EnvironmentThemeNotSelectedError({ themeId: input.themeId, cause }),
-              ),
-              Effect.tapError(() => revert),
-            );
-        }
-        return (yield* refresh).themes;
-      }).pipe(Effect.scoped),
-    );
-  });
-
-  const deleteTheme: EnvironmentThemeService["Service"]["deleteTheme"] = Effect.fn(
-    "EnvironmentThemeService.deleteTheme",
-  )(function* (themeId, options) {
-    if (!isEnvironmentThemeId(themeId) || UNPUBLISHABLE_THEME_IDS.has(themeId)) {
-      return yield* new EnvironmentThemeRefusedError({ themeId, problem: INVALID_ID });
-    }
-    const canManageCss = options?.canManageCss ?? true;
-    return yield* publishSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const destination = `${environmentThemesDir}/${themeId}${THEME_FILE_SUFFIX}`;
-        yield* acquireThemePublishLock(environmentThemesDir, themeId).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-        );
-        const existed = pathIsTaken(destination);
-        if (existed && !canManageCss) {
-          const existingRaw = readThemeFileGuarded(destination, MAX_THEME_FILE_BYTES);
-          if (existingRaw !== null && existingRaw.trim().length > 0) {
-            const decoded = decodeEnvironmentThemeFileJsonExit(existingRaw);
-            if (decoded._tag === "Success" && decoded.value.css !== undefined) {
-              return yield* new EnvironmentThemeCssPermissionError({ themeId });
-            }
-          }
-        }
-        if (existed) {
-          yield* fs.remove(destination, { force: true }).pipe(
-            Effect.mapError(
-              (cause) =>
-                new EnvironmentThemeRefusedError({
-                  themeId,
-                  problem: "could not be removed.",
-                  cause,
-                }),
-            ),
-          );
-        }
-        const bgRemoved = yield* syncThemeBackgroundLocked(themeId, null);
-        const currentOwned = yield* Ref.get(syncOwnedThemesRef);
-        if (currentOwned.has(themeId)) {
-          const nextOwned = new Set(currentOwned);
-          nextOwned.delete(themeId);
-          yield* Ref.set(syncOwnedThemesRef, nextOwned);
-          yield* persistSyncOwnedThemesLocked(nextOwned);
-        }
-        // Clear dangling server defaultTheme if the deleted theme was selected.
-        const currentSettings = yield* settings.getSettings.pipe(Effect.option);
-        if (currentSettings._tag === "Some" && currentSettings.value.defaultTheme === themeId) {
-          const setAt = DateTime.formatIso(yield* DateTime.now);
-          yield* settings
-            .updateSettings({ defaultTheme: "", defaultThemeSetAt: setAt })
-            .pipe(Effect.ignore);
-        }
-        const { themes } = yield* refresh;
-        return { removed: existed || bgRemoved, themes };
-      }).pipe(Effect.scoped),
-    );
-  });
-
   return {
     current: Effect.map(refresh, (state) => state.themes),
     read,
     apply,
-    upsertTheme,
-    deleteTheme,
-    exportSyncableThemes,
-    applySyncedTheme,
-    applyApprovedSyncedThemeCss,
-    removeSyncedTheme,
-    exportAtomicThemeDefaults,
-    applyAtomicThemeDefault,
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {

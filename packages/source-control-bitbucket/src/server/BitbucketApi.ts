@@ -12,9 +12,12 @@ import * as Semaphore from "effect/Semaphore";
 import {
   GitRefName,
   NonNegativeInt,
+  requireSettingsSecretLiteral,
+  SettingsSecretUnresolvedError,
   SourceControlProviderKind,
   TrimmedNonEmptyString,
   trimAsciiWhitespace,
+  type ServerSettings,
   type SourceControlProviderAuth,
   type SourceControlProviderInfo,
   type SourceControlRepositoryCloneUrls,
@@ -312,6 +315,7 @@ export const BitbucketApiError = Schema.Union([
   BitbucketPullRequestBodyReadError,
   BitbucketCheckoutError,
   SourceControlRateLimit.SourceControlRateLimitPausedError,
+  SettingsSecretUnresolvedError,
 ]);
 export type BitbucketApiError = typeof BitbucketApiError.Type;
 const isBitbucketApiError = Schema.is(BitbucketApiError);
@@ -598,27 +602,26 @@ function credentialFrom(input: {
   return null;
 }
 
-function resolveCredential(
+const resolveCredential = Effect.fn("BitbucketApi.resolveCredential")(function* (
   settings: BitbucketClient.BitbucketSettings,
+  secretProviders: ServerSettings["secretProviders"],
   env: Config.Success<typeof BitbucketApiEnvConfig>,
-): BitbucketCredential | null {
-  const accessToken = settings.accessToken ?? "";
-  const apiToken = HEADER_SAFE.test(accessToken) ? "" : (settings.apiToken ?? "");
-  const saved = credentialFrom({ accessToken, email: settings.email, apiToken });
-  if (saved !== null) return saved;
-  // Fail closed when a retired secret reference was cleared: never fall back to ambient env vars.
-  if (settings.credentialRetired === true) return null;
-  return credentialFrom({
-    accessToken: Option.getOrElse(Option.map(env.accessToken, Redacted.value), () => ""),
-    email: Option.getOrElse(env.email, () => ""),
-    apiToken: Option.getOrElse(Option.map(env.apiToken, Redacted.value), () => ""),
-  });
-}
+) {
+  const accessToken = yield* requireSettingsSecretLiteral(settings.accessToken, secretProviders);
+  const apiToken = HEADER_SAFE.test(accessToken)
+    ? ""
+    : yield* requireSettingsSecretLiteral(settings.apiToken, secretProviders);
+  return (
+    credentialFrom({ accessToken, email: settings.email, apiToken }) ??
+    credentialFrom({
+      accessToken: Option.getOrElse(Option.map(env.accessToken, Redacted.value), () => ""),
+      email: Option.getOrElse(env.email, () => ""),
+      apiToken: Option.getOrElse(Option.map(env.apiToken, Redacted.value), () => ""),
+    })
+  );
+});
 
-function authFromCredential(
-  credential: BitbucketCredential | null,
-  credentialRetired = false,
-): SourceControlProviderAuth {
+function authFromCredential(credential: BitbucketCredential | null): SourceControlProviderAuth {
   if (credential?.kind === "access-token") {
     return {
       status: "unknown",
@@ -642,9 +645,7 @@ function authFromCredential(
     account: Option.none(),
     host: Option.some("bitbucket.org"),
     detail: Option.some(
-      credentialRetired
-        ? "Saved Bitbucket credential used a retired secret provider. Enter a new token in Settings → Source control & issues."
-        : "Add a Bitbucket token in Settings → Source control & issues, or set the ONICODE_BITBUCKET_* environment variables on the server.",
+      "Add a Bitbucket token in Settings → Source control & issues, or set the ONICODE_BITBUCKET_* environment variables on the server.",
     ),
   };
 }
@@ -715,23 +716,28 @@ export const make = Effect.gen(function* () {
 
   const apiUrl = (path: string) => `${config.baseUrl.replace(/\/+$/u, "")}${path}`;
 
-  const currentSettings = host.settings.get.pipe(
-    Effect.map((settings) =>
-      readSourceControlHostSettings(
+  const currentCredential = host.settings.getWithSecrets(BitbucketClient.definition.kind).pipe(
+    Effect.map((settings) => ({
+      bitbucket: readSourceControlHostSettings(
         BitbucketClient.settings,
         settings.sourceControlHosts[BitbucketClient.definition.kind],
       ),
-    ),
+      secretProviders: settings.secretProviders,
+    })),
     Effect.catch((error) =>
       // No cause: a settings decode error can quote a hand-edited token.
       Effect.logWarning("failed to read Bitbucket credentials from settings", {
         operation: error.operation,
-      }).pipe(Effect.as(readSourceControlHostSettings(BitbucketClient.settings, {}))),
+      }).pipe(
+        Effect.as({
+          bitbucket: readSourceControlHostSettings(BitbucketClient.settings, {}),
+          secretProviders: {},
+        }),
+      ),
     ),
-  );
-
-  const currentCredential = currentSettings.pipe(
-    Effect.map((bitbucket) => resolveCredential(bitbucket, config)),
+    Effect.flatMap(({ bitbucket, secretProviders }) =>
+      resolveCredential(bitbucket, secretProviders, config),
+    ),
   );
 
   const withAuth = (
@@ -1097,11 +1103,10 @@ export const make = Effect.gen(function* () {
   return BitbucketApi.of({
     request,
     // Bitbucket answers anonymous /user with 401, so without a credential there is nothing to ask.
-    probeAuth: currentSettings.pipe(
-      Effect.flatMap((bitbucket) => {
-        const credential = resolveCredential(bitbucket, config);
-        return credential === null
-          ? Effect.succeed(authFromCredential(null, bitbucket.credentialRetired === true))
+    probeAuth: currentCredential.pipe(
+      Effect.flatMap((credential) =>
+        credential === null
+          ? Effect.succeed(authFromCredential(null))
           : executeJson(
               "probeAuth",
               HttpClientRequest.get(apiUrl("/user")),
@@ -1113,10 +1118,17 @@ export const make = Effect.gen(function* () {
                 host: Option.some("bitbucket.org"),
                 detail: Option.none<string>(),
               })),
-              Effect.orElseSucceed(() =>
-                authFromCredential(credential, bitbucket.credentialRetired === true),
-              ),
-            );
+              Effect.catch(() => currentCredential.pipe(Effect.map(authFromCredential))),
+            ),
+      ),
+      Effect.catchTags({
+        SettingsSecretUnresolvedError: (error) =>
+          Effect.succeed<SourceControlProviderAuth>({
+            status: "unauthenticated",
+            account: Option.none(),
+            host: Option.some("bitbucket.org"),
+            detail: Option.some(error.message),
+          }),
       }),
     ),
     listPullRequests: Effect.fn("BitbucketApi.listPullRequests")(function (input) {

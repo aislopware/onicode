@@ -8,7 +8,7 @@ import {
   SunIcon,
   Trash2Icon,
   UploadIcon,
-} from "~/icons";
+} from "lucide-react";
 import { useState, type ReactElement } from "react";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
@@ -23,6 +23,11 @@ import {
   type ThemeAppearance,
   type ThemeDefinition,
   type ThemeHalves,
+  T3_CHAT_THEME,
+  EMBER_THEME,
+  GROVE_THEME,
+  IRIS_THEME,
+  OCEAN_THEME,
 } from "../../themePalette";
 import {
   AlertDialog,
@@ -50,6 +55,14 @@ import {
 } from "./ThemePreviewCircles";
 import { ThemeWireframe } from "./ThemeWireframe";
 import { T, useGT, plural, part } from "gt-react";
+
+const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
+  T3_CHAT_THEME,
+  GROVE_THEME,
+  OCEAN_THEME,
+  EMBER_THEME,
+  IRIS_THEME,
+];
 
 function collectionVariantLabels(themes: ReadonlyArray<ThemeDefinition>): ReadonlyArray<string> {
   if (themes.length === 0) return [];
@@ -145,7 +158,7 @@ function ThemeLibraryCard({
       render={
         <div
           className={cn(
-            "cursor-pointer overflow-hidden rounded-xl border border-border bg-card/60 transition-colors hover:bg-accent/60",
+            "cursor-pointer overflow-hidden rounded-xl border border-border/70 bg-card/60 transition-colors hover:bg-accent/10",
             isActive && "bg-accent/30",
           )}
           data-theme-library-card={theme.id}
@@ -165,8 +178,7 @@ function ThemeLibraryCard({
                   }
                 }}
                 onKeyDown={(event) => {
-                  // A held Escape that closed a picker must not go on to close Settings.
-                  if (event.key !== "Escape" || (!hasOpenRadialPicker && !event.repeat)) return;
+                  if (event.key !== "Escape" || !hasOpenRadialPicker) return;
                   event.preventDefault();
                   event.stopPropagation();
                   const trigger = event.currentTarget.querySelector<HTMLButtonElement>(
@@ -208,9 +220,8 @@ function ThemeLibraryCard({
                             event.stopPropagation();
                             variantNavigation.onSelectAndUse(selected.option.themeIndex, mode);
                           }}
-                          // A mode with one variant has no radial menu to open.
-                          onFocus={() => setRadialModeOpen(options.length > 1 ? mode : null)}
-                          onMouseEnter={() => setRadialModeOpen(options.length > 1 ? mode : null)}
+                          onFocus={() => setRadialModeOpen(mode)}
+                          onMouseEnter={() => setRadialModeOpen(mode)}
                         >
                           <ThemePreviewCircle
                             colors={selected.preview.colors}
@@ -223,7 +234,7 @@ function ThemeLibraryCard({
                             />
                           ) : null}
                           {isActive ? (
-                            <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-background text-foreground shadow-raised">
+                            <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm">
                               {mode === "light" ? (
                                 <SunIcon className="size-2.5" />
                               ) : (
@@ -275,12 +286,12 @@ function ThemeLibraryCard({
                                     "absolute left-1/2 top-1 z-30 flex size-7 items-center justify-center rounded-full bg-background shadow-sm outline-none transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                                     optionIsActive
                                       ? "ring-2 ring-inset ring-ring"
-                                      : "ring-1 ring-border",
+                                      : "ring-1 ring-border/70",
                                   )}
                                   style={{
                                     opacity: isOpen ? 1 : 0,
                                     pointerEvents: isOpen ? "auto" : "none",
-                                    transform: `translate(calc(-50% + ${isOpen ? childOffsetX : rootOffsetX}px), ${isOpen ? childOffsetY : 28}px) scale(${isOpen ? 1 : 0.9})`,
+                                    transform: `translate(calc(-50% + ${isOpen ? childOffsetX : rootOffsetX}px), ${isOpen ? childOffsetY : 28}px) scale(${isOpen ? 1 : 0.55})`,
                                     transitionDelay: isOpen ? `${optionIndex * 35}ms` : "0ms",
                                   }}
                                   type="button"
@@ -329,7 +340,7 @@ function ThemeLibraryCard({
                         : gt`Use ${{ label: theme.label }} theme`
                   }
                   aria-pressed={isActive}
-                  className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:outline-ring-inset"
+                  className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
                   dir={textDirection(variantNavigation?.collectionLabel ?? theme.label)}
                   type="button"
                   onClick={(event) => {
@@ -358,7 +369,11 @@ function ThemeLibraryCard({
                         <CopyIcon />
                       </Button>
                     }
-                    label={<T>Duplicate theme</T>}
+                    label={
+                      <>
+                        <T>Duplicate theme</T>
+                      </>
+                    }
                   />
                 ) : null}
                 {onEdit ? (
@@ -376,7 +391,11 @@ function ThemeLibraryCard({
                         <PenLineIcon />
                       </Button>
                     }
-                    label={<T>Edit theme</T>}
+                    label={
+                      <>
+                        <T>Edit theme</T>
+                      </>
+                    }
                   />
                 ) : null}
                 {onDownload ? (
@@ -394,7 +413,11 @@ function ThemeLibraryCard({
                         <UploadIcon />
                       </Button>
                     }
-                    label={<T>Export theme file</T>}
+                    label={
+                      <>
+                        <T>Export theme file</T>
+                      </>
+                    }
                   />
                 ) : null}
                 {onRemove ? (
@@ -707,10 +730,11 @@ export function ThemeLibrary({
             }
             aria-pressed={isActive}
             className={cn(
-              "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-ring-inset",
+              // The accent ring marks the picked tile; focus is a neutral ring set inside it with a gap.
+              "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-7 focus-visible:outline-foreground/60",
               isActive
-                ? "border-primary bg-accent forced-colors:border-[HighlightText] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:[--focus-ring:HighlightText] forced-color-adjust-none"
-                : "border-border hover:bg-accent/60",
+                ? "border-transparent bg-accent/30 ring-2 ring-inset ring-ring forced-colors:bg-[Highlight]"
+                : "border-border/70 bg-card/60 hover:bg-accent/10",
             )}
             key={mode}
             onClick={() => setMode(mode)}
@@ -720,9 +744,7 @@ export function ThemeLibrary({
             <span
               className={cn(
                 "flex items-center justify-center text-xs font-medium",
-                isActive
-                  ? "text-foreground forced-colors:text-[HighlightText]"
-                  : "text-muted-foreground",
+                isActive ? "text-foreground" : "text-muted-foreground",
               )}
             >
               {mode === "system" ? gt`System` : mode === "light" ? gt`Light` : gt`Dark`}
@@ -770,6 +792,27 @@ export function ThemeLibrary({
           theme={standardTheme}
         />
       ))}
+      {MAINTAINER_THEMES.map((maintainerTheme) => {
+        const card = getThemeCardDefinition(maintainerTheme);
+        return (
+          <ThemeLibraryCard
+            activeModes={pickedModesFor(maintainerTheme.id)}
+            isActive={false}
+            key={maintainerTheme.id}
+            onDuplicate={() =>
+              openThemeEditor({
+                editingThemeId: null,
+                seedThemeId: maintainerTheme.id,
+                seedName: gt`${{ label: maintainerTheme.label }} copy`,
+                initialAppearance,
+              })
+            }
+            onUse={() => persistTheme(maintainerTheme.id)}
+            onUseMode={handlePairPick(maintainerTheme.id)}
+            theme={card}
+          />
+        );
+      })}
       {environmentThemes
         .filter(
           // Saved themes win id resolution; show only their card to avoid duplicate keys.
@@ -835,14 +878,12 @@ export function ThemeLibrary({
 
   return (
     <div className="space-y-3">
-      <h3 className="flex min-h-7 items-center gap-2 text-sm font-medium tracking-tight text-foreground">
+      <h3 className="flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4">
         {setting("color-scheme").title}
       </h3>
       {renderModeTiles()}
-      <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 pt-5">
-        <h3 className="flex min-h-7 items-center gap-2 text-sm font-medium tracking-tight text-foreground">
-          {setting("theme").title}
-        </h3>
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-5 sm:px-4">
+        <h3 className="text-base font-semibold text-foreground">{setting("theme").title}</h3>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             size="xs"
@@ -870,8 +911,20 @@ export function ThemeLibrary({
         onImportedMany={(importedThemes, { updated }) => {
           if (updated) refreshTheme();
           const title = updated
-            ? gt`${plural({ count: importedThemes.length }, { "=1": part`${{ label: importedThemes[0]!.label }} updated`, other: part`${{ count: importedThemes.length }} themes updated` })}`
-            : gt`${plural({ count: importedThemes.length }, { "=1": part`${{ label: importedThemes[0]!.label }} added`, other: part`${{ count: importedThemes.length }} themes added` })}`;
+            ? gt`${plural(
+                { count: importedThemes.length },
+                {
+                  "=1": part`${{ label: importedThemes[0]!.label }} updated`,
+                  other: part`${{ count: importedThemes.length }} themes updated`,
+                },
+              )}`
+            : gt`${plural(
+                { count: importedThemes.length },
+                {
+                  "=1": part`${{ label: importedThemes[0]!.label }} added`,
+                  other: part`${{ count: importedThemes.length }} themes added`,
+                },
+              )}`;
           toastManager.add(
             stackedThreadToast({
               type: "success",
@@ -931,7 +984,7 @@ export function ThemeLibrary({
                 const checkboxId = `remove-theme-${customTheme.id}`;
                 return (
                   <label
-                    className="group relative flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-border p-3 hover:bg-accent/60 has-checked:border-primary has-checked:bg-accent"
+                    className="group relative flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-border/70 bg-muted/25 p-3 has-checked:border-ring has-checked:bg-accent/20 hover:bg-muted/40"
                     htmlFor={checkboxId}
                     key={customTheme.id}
                   >

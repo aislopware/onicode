@@ -1,5 +1,4 @@
-import { useRouter, type AnyRouter } from "@tanstack/react-router";
-import { useRef } from "react";
+import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -12,23 +11,12 @@ import {
 
 const THREAD_PATH = "/environment-one/thread-one";
 
-/** "Start closing" records the entry a modal's close starts on; "Close modal" ends that close. */
 function ReturnControls() {
   const closeAppModal = useCloseAppModal();
   const navigateToMainApp = useNavigateToMainApp();
-  const router = useRouter();
-  const closedOn = useRef<string | undefined>(undefined);
   return (
     <>
-      <button
-        type="button"
-        onClick={() => {
-          closedOn.current = router.history.location.state.__TSR_key;
-        }}
-      >
-        Start closing
-      </button>
-      <button type="button" onClick={() => void closeAppModal(closedOn.current)}>
+      <button type="button" onClick={() => void closeAppModal()}>
         Close modal
       </button>
       <button type="button" onClick={() => void navigateToMainApp()}>
@@ -82,35 +70,14 @@ describe("main app return location", () => {
     expect(router.state.location.pathname).not.toMatch(/^\/workflows\/?$/);
   });
 
-  it.each(["/environment-one/thread-two", "/usage"])(
-    "keeps a navigation to %s made while Settings was closing",
-    async (destination) => {
-      await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
-      const router = screen.router!;
-      using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
-
-      await settled(router, router.navigate({ href: "/settings/general" }));
-      (screen.getByRole("button", { name: "Start closing" }).element() as HTMLElement).click();
-      // The modal returns only after its exit animation, so a jump can start first. A DOM
-      // click runs the return in the same task, while that jump is still loading.
-      const jump = router.navigate({ href: destination });
-      (screen.getByRole("button", { name: "Close modal" }).element() as HTMLElement).click();
-      await settled(router, jump);
-
-      expect(router.state.location.pathname).toBe(destination);
-    },
-  );
-
-  it("still closes when Esc came while a Settings section was loading", async () => {
+  it("closes Settings opened over agent sign-in approval to the page before it", async () => {
     await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
+    await settled(router, router.navigate({ href: "/approve-agent" }));
     await settled(router, router.navigate({ href: "/settings/general" }));
-    void router.navigate({ href: "/settings/keybindings" });
-    (screen.getByRole("button", { name: "Start closing" }).element() as HTMLElement).click();
-    (screen.getByRole("button", { name: "Close modal" }).element() as HTMLElement).click();
-
+    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
   });
 

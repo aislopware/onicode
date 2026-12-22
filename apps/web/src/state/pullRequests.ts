@@ -1,4 +1,3 @@
-import { enabledEnvironmentIds } from "@onicode/client-runtime/state/connections";
 import { findProjectOnChangeRequestHost } from "@onicode/client-runtime/change-request-links";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
@@ -41,15 +40,14 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "@onicode/client-runtime/thread-pull-requests";
+import { useMessages } from "gt-react";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { useMessages } from "gt-react";
 
-import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
@@ -595,20 +593,12 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
     ),
 );
 
-const linkSummaryCache = new WeakMap<
-  ThreadPullRequestLink,
-  { readonly projectId: ProjectId; readonly summary: PullRequestSummary }
->();
-const linkKeySuffixCache = new WeakMap<ThreadPullRequestLink, string>();
-
 export function threadPullRequestLinkToSummary(
   link: ThreadPullRequestLink,
   projectId: ProjectId,
 ): PullRequestSummary | null {
   if (link.snapshot === null) return null;
-  const cached = linkSummaryCache.get(link);
-  if (cached !== undefined && cached.projectId === projectId) return cached.summary;
-  const summary: PullRequestSummary = {
+  return {
     ...link.snapshot,
     provider: (
       sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined)
@@ -620,8 +610,6 @@ export function threadPullRequestLinkToSummary(
     // Undated links supply fallback fields and can still establish a final merged state.
     updatedAt: link.snapshot.updatedAt ?? UNDATED_PULL_REQUEST_UPDATED_AT,
   };
-  linkSummaryCache.set(link, { projectId, summary });
-  return summary;
 }
 
 function savedPullRequestKey(
@@ -631,18 +619,6 @@ function savedPullRequestKey(
   return reference.host === undefined
     ? ""
     : `${environmentId}:${threadPullRequestKeyOf({ ...reference, host: reference.host })}`;
-}
-
-function savedLinkPullRequestKey(
-  environmentId: EnvironmentId,
-  link: ThreadPullRequestLink,
-): string {
-  let suffix = linkKeySuffixCache.get(link);
-  if (suffix === undefined) {
-    suffix = threadPullRequestKeyOf(link);
-    linkKeySuffixCache.set(link, suffix);
-  }
-  return `${environmentId}:${suffix}`;
 }
 
 interface SavedPullRequestThreadSource {
@@ -693,39 +669,24 @@ export function deriveSavedPullRequestSummaries(
     for (const link of visibleThreadPullRequests(thread.pullRequests)) {
       const summary = threadPullRequestLinkToSummary(link, thread.projectId);
       if (summary === null) continue;
-      const key = savedLinkPullRequestKey(thread.environmentId, link);
+      const key = savedPullRequestKey(thread.environmentId, link);
       summaries.set(key, newestPullRequestSummary(summaries.get(key) ?? null, summary) ?? summary);
     }
   }
   return { sources, summaries };
 }
 
-const savedPullRequestSummariesAtom = Atom.make((get) => {
-  const threads: Array<SavedPullRequestThreadSource> = [];
-  // Read quiet raw environment threads (not visibleThreadShellsAtom) so tag-hidden threads
-  // and moved copies still retain their saved PR snapshots while ignoring streaming ticks.
-  for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
-    for (const thread of get(environmentThreadShells.quietEnvironmentThreadsAtom(environmentId))) {
-      if (thread.pullRequests === undefined || thread.pullRequests.length === 0) continue;
-      threads.push({
-        environmentId,
-        projectId: thread.projectId,
-        pullRequests: thread.pullRequests,
-      });
-    }
-  }
-  return deriveSavedPullRequestSummaries(
-    threads,
+const savedPullRequestSummariesAtom = Atom.make((get) =>
+  deriveSavedPullRequestSummaries(
+    get(environmentThreadShells.threadShellsAtom),
     Option.getOrNull(get.self<SavedPullRequestSummariesState>()),
-  );
-});
+  ),
+);
 
 const savedPullRequestSummaryAtom = Atom.family((key: string) =>
   Atom.make((get) => get(savedPullRequestSummariesAtom).summaries.get(key) ?? null).pipe(
     Atom.withEquality(
-      (previous, next) =>
-        previous === next ||
-        (previous !== null && next !== null && JSON.stringify(previous) === JSON.stringify(next)),
+      (previous, next) => previous === next || JSON.stringify(previous) === JSON.stringify(next),
     ),
     Atom.setIdleTTL(5 * 60_000),
   ),
@@ -764,10 +725,6 @@ export function observedPullRequestTitle(
   );
 }
 
-function pullRequestDetailSelectorKey(reference: PullRequestRef): string {
-  return `${reference.projectId}:${reference.host?.toLowerCase() ?? ""}:${reference.repository.toLowerCase()}#${reference.number}`;
-}
-
 function restoreSharedPullRequestDetail(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
@@ -775,7 +732,6 @@ function restoreSharedPullRequestDetail(
   identity: RepositoryIdentity | null | undefined,
 ): PullRequestSummary | null {
   const storage = snapshotStorage();
-  if (!storage) return null;
   let detail = readPullRequestDetailSnapshot(storage, environmentId, reference);
   if (!identity?.provider || observationReference.host === undefined) return detail;
 
@@ -803,11 +759,7 @@ function restoreSharedPullRequestDetail(
     repository: sourceControlClients.repositorySelector(identity) ?? hosted.repository,
   };
   // Each cache key still uses the original RPC selector.
-  const checkedSelectors = new Set([pullRequestDetailSelectorKey(reference)]);
   for (const alternate of [hosted, checkout]) {
-    const selectorKey = pullRequestDetailSelectorKey(alternate);
-    if (checkedSelectors.has(selectorKey)) continue;
-    checkedSelectors.add(selectorKey);
     const cached = readPullRequestDetailSnapshot(storage, environmentId, alternate);
     if (matches(cached) && newestPullRequestSummary(detail, cached) === cached) detail = cached;
   }
@@ -973,32 +925,16 @@ interface EnvironmentQueryError {
   readonly failure: unknown;
 }
 
-/** Kept unformatted in the cached view so the message follows a language switch. */
-interface EnvironmentQueryFailure {
-  readonly environmentId: EnvironmentId;
-  readonly cause: Cause.Cause<unknown>;
-}
-
 interface MergedEnvironmentQueryView<Input, A> {
   readonly observations: ReadonlyArray<readonly [EnvironmentId, A, number]>;
   readonly values: ReadonlyArray<readonly [EnvironmentId, A]>;
-  readonly failure: EnvironmentQueryFailure | null;
+  readonly error: {
+    readonly environmentId: EnvironmentId;
+    readonly cause: Cause.Cause<unknown>;
+  } | null;
   /** Targets whose latest read failed, even when an earlier answer is still shown. */
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<Input>>;
   readonly isPending: boolean;
-}
-
-function useEnvironmentQueryError(
-  failure: EnvironmentQueryFailure | null,
-): EnvironmentQueryError | null {
-  const messages = useMessages();
-  return failure === null
-    ? null
-    : {
-        environmentId: failure.environmentId,
-        message: formatEnvironmentQueryError(failure.cause, messages),
-        failure: Cause.squash(failure.cause),
-      };
 }
 
 const failedListObservedAt = new WeakMap<object, number>();
@@ -1038,14 +974,17 @@ function createMergedEnvironmentQuery<Input, A>(
       const observations: Array<readonly [EnvironmentId, A, number]> = [];
       const pendingEnvironments = new Set<EnvironmentId>();
       const failed: Array<EnvironmentQueryTarget<Input>> = [];
-      let failure: EnvironmentQueryFailure | null = null;
+      let error: MergedEnvironmentQueryView<Input, A>["error"] = null;
       let isPending = false;
       for (const target of targets) {
         const result = get(atomFor(target));
         isPending ||= result.waiting;
         if (result.waiting) pendingEnvironments.add(target.environmentId);
-        if (result._tag === "Failure" && failure === null) {
-          failure = { environmentId: target.environmentId, cause: result.cause };
+        if (result._tag === "Failure" && error === null) {
+          error = {
+            environmentId: target.environmentId,
+            cause: result.cause,
+          };
         }
         const value = AsyncResult.getOrElse(result, () => null);
         if (value !== null) values.push([target.environmentId, value]);
@@ -1061,7 +1000,7 @@ function createMergedEnvironmentQuery<Input, A>(
       }
       return {
         values,
-        failure,
+        error,
         failed,
         isPending,
         // Another batch can still find a readable checkout on this environment.
@@ -1074,7 +1013,7 @@ function createMergedEnvironmentQuery<Input, A>(
   const empty = Atom.make<MergedEnvironmentQueryView<Input, A>>({
     observations: [],
     values: [],
-    failure: null,
+    error: null,
     failed: [],
     isPending: false,
   }).pipe(Atom.withLabel(`${label}:empty`));
@@ -1099,12 +1038,12 @@ function createMergedEnvironmentQuery<Input, A>(
     };
     const m = useMessages();
     const error =
-      view.failure === null
+      view.error === null
         ? null
         : {
-            environmentId: view.failure.environmentId,
-            message: formatEnvironmentQueryError(view.failure.cause, m),
-            failure: Cause.squash(view.failure.cause),
+            environmentId: view.error.environmentId,
+            message: formatEnvironmentQueryError(view.error.cause, m),
+            failure: Cause.squash(view.error.cause),
           };
     return { ...view, error, refresh, retry };
   };
@@ -1176,10 +1115,9 @@ export function usePullRequestList(
 ): MergedPullRequestListView {
   const query = usePullRequestListsQuery(targets);
   const data = mergePullRequestLists(query.values);
-  const error = useEnvironmentQueryError(query.failure);
   return {
     data,
-    error,
+    error: query.error,
     failed: query.failed,
     isPending: query.isPending,
     observations: query.observations,
@@ -1193,10 +1131,9 @@ export function usePullRequestHostList(
 ): MergedPullRequestListView {
   const query = usePullRequestHostListsQuery(targets);
   const data = mergePullRequestLists(query.values);
-  const error = useEnvironmentQueryError(query.failure);
   return {
     data,
-    error,
+    error: query.error,
     failed: query.failed,
     isPending: query.isPending,
     observations: query.observations,
@@ -1232,7 +1169,7 @@ export function usePullRequestFilterOptions(
     labels: query.values.flatMap(([, options]) => options.labels),
     authors: query.values.flatMap(([, options]) => options.authors),
     references: query.values.flatMap(([, options]) => options.references),
-    failed: query.failure !== null,
+    error: query.error,
     isPending: query.isPending,
   };
 }

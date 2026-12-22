@@ -28,7 +28,7 @@ import {
   fileChangeOperation,
   formatSearchToolLabel,
 } from "@onicode/shared/toolActivity";
-import { compactDynamicToolOutput, toolOutputIndicatesFailure } from "@onicode/shared/toolOutput";
+import { toolOutputIndicatesFailure } from "@onicode/shared/toolOutput";
 
 import {
   summarizeOniToolCalls,
@@ -36,12 +36,7 @@ import {
   oniToolResultIndicatesFailure,
   type OniToolSummaryCall,
 } from "@onicode/client-runtime/oniToolSummary";
-import { mSource, msg, plural, part, select } from "gt-i18n";
-import {
-  resolveCodeModeDelegateSummaryAction,
-  resolveCodeModeWorkPresentation,
-  type CodeModePresentation,
-} from "./codeModePresentation.ts";
+import { mSource, msg, plural, part } from "gt-i18n";
 import { oniToolSentence } from "./oniToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -334,80 +329,14 @@ export function resolveWorkEntryToolPresentation(
   >,
   fallbackStatus?: "inProgress" | "completed",
   resolve: M = mSource,
-): CodeModePresentation | null {
-  const input = workEntryToolInput(entry);
-  const definition = resolveOniMcpToolDefinition(workEntryToolName(entry), input);
+) {
+  const definition = resolveOniMcpToolDefinition(
+    workEntryToolName(entry),
+    workEntryToolInput(entry),
+  );
   const output = workEntryToolOutput(entry);
+  const failed = definition !== null && oniToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
-  const failed =
-    definition !== null &&
-    status !== "stopped" &&
-    oniToolResultIndicatesFailure(output, definition.summaryAction);
-  if (definition?.summaryAction === "run-code") {
-    const codeModePresentation = resolveCodeModeWorkPresentation(
-      entry.structuredPayload,
-      input,
-      failed ? "failed" : status,
-      resolve,
-    );
-    if (codeModePresentation !== null) {
-      if (
-        !failed &&
-        status === "completed" &&
-        entry.structuredPayload?.type === "dynamic_tool" &&
-        entry.structuredPayload.codeModeSummary?.explicitTitle !== true
-      ) {
-        const compactOutput = compactDynamicToolOutput(output, workEntryToolName(entry));
-        const delegateAction = resolveCodeModeDelegateSummaryAction(entry.structuredPayload);
-        const actions = entry.structuredPayload.codeModeSummary?.actions ?? [];
-        const totalActions =
-          entry.structuredPayload.codeModeSummary?.totalActions ?? actions.length;
-        const singleAction = totalActions <= 1 && actions.length <= 1;
-        if (singleAction) {
-          const prOutcomeOp = compactOutput?.prOutcomeOp;
-          const isPrCreateOutcome =
-            prOutcomeOp === "oni.pullRequests.create" ||
-            (prOutcomeOp === undefined &&
-              (delegateAction === "create-pr" ||
-                actions.some(
-                  (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.create",
-                )));
-          const isPrMergeOutcome =
-            prOutcomeOp === "oni.pullRequests.merge" ||
-            (prOutcomeOp === undefined &&
-              (delegateAction === "merge-pr" ||
-                actions.some(
-                  (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.merge",
-                )));
-          const isPrUpdateOutcome = prOutcomeOp === "oni.pullRequests.update";
-          const outcomeLabel =
-            isPrCreateOutcome && compactOutput?.created === false
-              ? oniToolOutcomeLabel(
-                  "create-pr",
-                  { input: undefined, output: compactOutput, outcome: "completed" },
-                  resolve,
-                )
-              : isPrMergeOutcome &&
-                  compactOutput?.state !== undefined &&
-                  compactOutput.state !== "merged"
-                ? oniToolOutcomeLabel(
-                    "merge-pr",
-                    { input: undefined, output: compactOutput, outcome: "completed" },
-                    resolve,
-                  )
-                : isPrUpdateOutcome && compactOutput?.state === "closed"
-                  ? resolve(msg("Closed a pull request"))
-                  : isPrUpdateOutcome && compactOutput?.state === "open"
-                    ? resolve(msg("Reopened a pull request"))
-                    : undefined;
-          if (outcomeLabel !== undefined) {
-            return { ...codeModePresentation, displayName: outcomeLabel };
-          }
-        }
-      }
-      return codeModePresentation;
-    }
-  }
   const presentation = resolveOniMcpToolPresentation(
     definition,
     failed ? "failed" : status,
@@ -419,46 +348,10 @@ export function resolveWorkEntryToolPresentation(
   }
   const outcomeLabel = oniToolOutcomeLabel(
     definition.summaryAction,
-    { input, output, outcome: "completed" },
+    { input: workEntryToolInput(entry), output, outcome: "completed" },
     resolve,
   );
   return outcomeLabel === undefined ? presentation : { ...presentation, displayName: outcomeLabel };
-}
-
-const THREAD_READ_STATUSES = ["inProgress", "completed", "failed", "declined", "stopped"] as const;
-type ThreadReadStatus = (typeof THREAD_READ_STATUSES)[number];
-
-// The label arrives resolved (or still English), so its status is found by resolving each one.
-export function threadReadStatus(
-  label: string,
-  entry: Pick<
-    WorkLogPresentationEntry,
-    "label" | "toolTitle" | "toolData" | "toolLifecycleStatus" | "structuredPayload"
-  >,
-  resolve: M,
-): ThreadReadStatus | null {
-  const payload = entry.structuredPayload;
-  if (payload?.type !== "dynamic_tool") return null;
-  if (entry.toolLifecycleStatus !== "stopped" && oniToolResultIndicatesFailure(payload.output)) {
-    return "failed";
-  }
-  for (const resolver of [resolve, undefined]) {
-    for (const status of THREAD_READ_STATUSES) {
-      const presentation = resolveWorkEntryToolPresentation(
-        { ...entry, toolLifecycleStatus: status },
-        undefined,
-        resolver,
-      );
-      if (presentation?.displayName === label) return status;
-    }
-  }
-  return null;
-}
-
-export function threadReadSentence(status: ThreadReadStatus, title: string, resolve: M): string {
-  return resolve(
-    msg`${select({ status }, { inProgress: part`Reading thread “${{ title }}”`, completed: part`Read thread “${{ title }}”`, failed: part`Failed to read thread “${{ title }}”`, declined: part`Declined to read thread “${{ title }}”`, stopped: part`Stopped reading thread “${{ title }}”`, other: part`Reading thread “${{ title }}”` })}`,
-  );
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -485,18 +378,13 @@ function workEntryIndicatesToolFailureFromOutput(
   ) {
     return true;
   }
-  if (entry.toolLifecycleStatus === "stopped") return false;
   // Reasoning detail is the model's own prose (often tens of KB), not tool
   // output: scanning it is slow on long threads and misreads phrases like
   // "that exit code 2 is expected" as a failed tool.
   if (!workLogEntryIsToolLike(entry) || entry.itemType === "reasoning") return false;
-  const definition = resolveOniMcpToolDefinition(
-    workEntryToolName(entry),
-    workEntryToolInput(entry),
-  );
   if (
-    definition !== null &&
-    oniToolResultIndicatesFailure(workEntryToolOutput(entry), definition.summaryAction)
+    resolveOniMcpToolDefinition(workEntryToolName(entry)) &&
+    oniToolResultIndicatesFailure(workEntryToolOutput(entry))
   ) {
     return true;
   }
@@ -670,15 +558,10 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
 }
 
 export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): string | null {
-  return viewedImageBlocked(entry) ? null : viewedImagePathOf(entry);
-}
-
-// The file may not exist until the call finishes, and an open row never retries a failed asset URL.
-function viewedImageBlocked(entry: WorkLogPresentationEntry): boolean {
-  return (
-    entry.tone === "error" ||
-    (entry.toolLifecycleStatus !== undefined && entry.toolLifecycleStatus !== "completed")
-  );
+  // The file may not exist until the call runs, and an open row never retries a failed asset URL.
+  return entry.toolLifecycleStatus === "failed" || entry.toolLifecycleStatus === "inProgress"
+    ? null
+    : viewedImagePathOf(entry);
 }
 
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
@@ -708,10 +591,10 @@ export function workEntriesViewedImages(
 ): ViewedImage[] {
   const pendingByPath = new Map<string, boolean>();
   for (const entry of entries) {
-    const pending = entry.toolLifecycleStatus === "inProgress" && entry.tone !== "error";
-    if (!pending && viewedImageBlocked(entry)) continue;
+    if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
+    const pending = entry.toolLifecycleStatus === "inProgress";
     pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
   }
   return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
@@ -971,7 +854,6 @@ function summaryActionPriority(action: ToolGroupAction | OniMcpToolSummaryAction
     case "task-cancel":
     case "thread-create":
     case "thread-send":
-    case "output-submit":
     case "thread-interrupt":
     case "workflow-stop":
     case "background-wait":
@@ -996,28 +878,17 @@ function summaryActionPriority(action: ToolGroupAction | OniMcpToolSummaryAction
     case "project-clone":
     case "environment-update":
     case "theme-set":
+    case "widget-set":
+    case "widget-delete":
     case "mcp-server-update":
     case "mcp-server-remove":
-    case "plugin-install":
-    case "plugin-update":
-    case "plugin-uninstall":
-    case "skill-install":
-    case "skill-update":
-    case "skill-delete":
-    case "skill-import":
-    case "skill-switch":
-    case "mcp-repository-trust":
-    case "mcp-repository-untrust":
-    case "memory-save":
-    case "memory-update":
-    case "memory-delete":
-    case "instructions-propose":
     case "attachment-prepare":
     case "attachment-discard":
     case "attachment-send":
       return 0;
     case "other":
     case "update":
+    case "tool-search":
       return 2;
     default:
       return 1;
@@ -1063,14 +934,10 @@ export function summarizeToolGroup(
   >();
   const sources = new Map<string, ToolActivitySource>();
   for (const entry of entries) {
-    const rawOniAction = resolveOniMcpSummaryAction(
+    const oniAction = resolveOniMcpSummaryAction(
       workEntryToolName(entry),
       oniToolSummaryCall(entry).input,
     );
-    const oniAction =
-      rawOniAction === "run-code"
-        ? (resolveCodeModeDelegateSummaryAction(entry.structuredPayload) ?? rawOniAction)
-        : rawOniAction;
     if (entry.toolSource && oniAction === null) {
       sources.set(entry.toolSource.key, entry.toolSource);
       continue;
@@ -1081,39 +948,21 @@ export function summarizeToolGroup(
     if (group) group.entries.push(entry);
     else groups.set(key, { action, oniAction, entries: [entry] });
   }
-  const summaries = [...groups].map(([action, group], index) => {
-    const singleRunCodePresentation =
-      group.oniAction === "run-code" && group.entries.length === 1
-        ? resolveCodeModeWorkPresentation(
-            group.entries[0]!.structuredPayload,
-            workEntryToolInput(group.entries[0]!),
-            workEntryDisplayIndicatesToolFailure(group.entries[0]!)
-              ? "failed"
-              : (group.entries[0]!.toolLifecycleStatus ?? "completed"),
+  const summaries = [...groups].map(([action, group], index) => ({
+    index,
+    count: group.entries.length,
+    priority: summaryActionPriority(action),
+    ...(group.oniAction
+      ? summarizeOniToolCalls(group.oniAction, group.entries.map(oniToolSummaryCall), resolve)
+      : {
+          label: toolGroupActionLabel(
+            group.action,
+            toolGroupActionCount(group.action, group.entries),
             resolve,
-          )
-        : null;
-    return {
-      index,
-      count: group.entries.length,
-      priority: summaryActionPriority(action),
-      ...(singleRunCodePresentation !== null
-        ? {
-            label: singleRunCodePresentation.displayName,
-            failedCount: workEntryDisplayIndicatesToolFailure(group.entries[0]!) ? 1 : 0,
-          }
-        : group.oniAction
-          ? summarizeOniToolCalls(group.oniAction, group.entries.map(oniToolSummaryCall), resolve)
-          : {
-              label: toolGroupActionLabel(
-                group.action,
-                toolGroupActionCount(group.action, group.entries),
-                resolve,
-              ),
-              failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
-            }),
-    };
-  });
+          ),
+          failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
+        }),
+  }));
   const selected = [...summaries]
     .sort((a, b) => a.priority - b.priority || a.index - b.index)
     .slice(0, 2)
@@ -1162,18 +1011,14 @@ export function summarizeToolGroup(
   // catalog's summary labels are lowercased; keep this list in step with that catalog.
   const isGerman = /^de(?:-|$)/i.test(locale ?? "");
   const lowercaseGermanLead =
-    /^(?:An|Auf|Ausstehende|Beobachtet|Deine|Eingereihte|Geplante|Hat|Keine|Nach|Offene|Synchronisierte|Verknüpfte?|Versuchte?|Set up)\b/u;
+    /^(?:An|Auf|Nach|Beobachtet|Eingereihte|Geplante|Offene|Verknüpft(?:e)?|Versucht|Set up)\b/u;
   const sentenceLabels = labels.map((label, index) =>
     index === 0 || (isGerman && !lowercaseGermanLead.test(label))
       ? label
       : label.charAt(0).toLowerCase() + label.slice(1),
   );
   const summary = joinClauses(sentenceLabels, resolve, locale);
-  // Approvals and integration calls stay out of the labels but still fail the group.
-  const hasFailure =
-    summaries.some((group) => group.failedCount > 0) ||
-    toolEntries.some(workEntryDisplayIndicatesToolFailure);
-  return { summary, hasFailure };
+  return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
 }
 
 export function toolGroupSummaryKind(
@@ -1201,34 +1046,6 @@ export function toolGroupSummaryKind(
     }),
   );
   return fallbackKinds.size === 1 ? fallbackKinds.values().next().value! : "mixed";
-}
-
-// A footnote definition with its indented continuation, or a CommonMark link reference definition
-// (one destination and an optional title, either may start a new line); "[Note]: some prose" is neither.
-const REFERENCE_DEFINITION =
-  /^[ \t]{0,3}\[(?:(\^[^\]\s]+)\]:.*(?:\r?\n(?: {4}|\t).*)*|([^\]\r\n]+)\]:[ \t]*(?:\r?\n[ \t]*)?(?:<[^>\r\n]*>|[^\s<>]+)(?:(?:[ \t]+|[ \t]*\r?\n[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\((?:\\.|[^)\\\r\n])*\)))?[ \t]*$)/gm;
-
-function collectReferenceLabels(markdown: string): ReadonlySet<string> | null {
-  if (!markdown.includes("]:")) return null;
-  const labels = new Set(
-    Array.from(markdown.matchAll(REFERENCE_DEFINITION), (match) =>
-      (match[1] ?? match[2]!).toLowerCase(),
-    ),
-  );
-  return labels.size === 0 ? null : labels;
-}
-
-/** Drops definitions and the references they resolve; an undefined `[^a-z]` is literal text. */
-function withoutReferencesWithLabels(labels: ReadonlySet<string> | null, text: string): string {
-  if (labels === null) return text;
-  return text
-    .replace(REFERENCE_DEFINITION, "")
-    .replace(/\[(\^[^\]\s]+)\]/g, (reference, label: string) =>
-      labels.has(label.toLowerCase()) ? "" : reference,
-    )
-    .replace(/(!?)\[([^[\]]*)\]\[([^[\]]*)\]/g, (reference, _image, text: string, label: string) =>
-      labels.has((label === "" ? text : label).toLowerCase()) ? text : reference,
-    );
 }
 
 const isBlank = (char: string) => char === "" || /\s/.test(char);
@@ -1312,321 +1129,20 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
-function findMatchingParens(text: string): Map<number, number> {
-  const matches = new Map<number, number>();
-  const stack: number[] = [];
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (ch === "\\" && i + 1 < text.length) {
-      i += 1;
-      continue;
-    }
-    if (ch === "(") {
-      stack.push(i);
-    } else if (ch === ")" && stack.length > 0) {
-      matches.set(stack.pop()!, i);
-    }
-  }
-  return matches;
-}
-
-function stripInlineMarkdownLinks(text: string): string {
-  if (!text.includes("](")) return text;
-  const matchingParens = findMatchingParens(text);
-  if (matchingParens.size === 0) return text;
-  let out = "";
-  let i = 0;
-  while (i < text.length) {
-    const bang = text[i] === "!" && text[i + 1] === "[";
-    if (bang || text[i] === "[") {
-      const labelStart = bang ? i + 2 : i + 1;
-      const closeBracket = text.indexOf("]", labelStart);
-      const parenPos = closeBracket + 1;
-      if (closeBracket !== -1 && text[parenPos] === "(") {
-        const closeParen = matchingParens.get(parenPos);
-        if (closeParen !== undefined) {
-          out += text.slice(labelStart, closeBracket);
-          i = closeParen + 1;
-          continue;
-        }
-      }
-    }
-    out += text[i];
-    i += 1;
-  }
-  return out;
-}
-
-function normalizeThoughtFragment(
-  referenceLabels: ReadonlySet<string> | null,
-  fragment: string,
-): string {
-  return stripBoldMarkers(
-    stripInlineMarkdownLinks(withoutReferencesWithLabels(referenceLabels, fragment)).replace(
-      /^[ \t]*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+/gm,
-      "",
-    ),
+export function liveThoughtLine(markdown: string): string {
+  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
+  const text = stripBoldMarkers(
+    (heading ?? markdown)
+      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+      .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )
     .replace(/`+|~~/g, "")
     .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function normalizeThoughtText(fullMarkdown: string, fragment: string): string {
-  return normalizeThoughtFragment(collectReferenceLabels(fullMarkdown), fragment);
-}
-
-// CJK sentences end in full-width marks with no space after them.
-const THOUGHT_SENTENCE_END = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/g;
-const THOUGHT_NON_SENTENCE_ABBREV =
-  /(?:^|[\s([{"'“‘])(?:e\.g|i\.e|vs|etc|cf|fig|approx|st|dr|mr|ms|mrs|inc|ltd|dept|est|min|max)$/i;
-const THOUGHT_LEADING_ORDINAL = /^\s*\d{1,3}$/;
-const THOUGHT_NUMBER_ABBREV = /(?:^|[\s([{"'“‘])no$/i;
-const THOUGHT_ORDINAL_ONLY = /^[\d.)(\s-]+$/;
-
-function nextThoughtSentenceEnd(text: string): number {
-  THOUGHT_SENTENCE_END.lastIndex = 0;
-  for (
-    let match = THOUGHT_SENTENCE_END.exec(text);
-    match !== null;
-    match = THOUGHT_SENTENCE_END.exec(text)
-  ) {
-    const end = match.index + match[0].length;
-    if (match[0][0] === ".") {
-      const beforeDot = text.slice(0, match.index);
-      if (
-        THOUGHT_NON_SENTENCE_ABBREV.test(beforeDot) ||
-        THOUGHT_LEADING_ORDINAL.test(beforeDot) ||
-        (THOUGHT_NUMBER_ABBREV.test(beforeDot) && /^\s+\d/.test(text.slice(end)))
-      ) {
-        continue;
-      }
-    }
-    return end;
-  }
-  return -1;
-}
-
-function firstThoughtSentence(text: string): string {
-  const end = nextThoughtSentenceEnd(text);
-  return end === -1 ? text : text.slice(0, end);
-}
-
-export function liveThoughtLine(markdown: string): string {
-  const withoutFences = stripFencedCodeBlocks(markdown);
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(withoutFences)?.[1];
-  const text = normalizeThoughtText(markdown, heading ?? withoutFences);
   if (heading !== undefined) return text;
-  return firstThoughtSentence(text);
-}
-
-interface FenceState {
-  char: "`" | "~" | null;
-  len: number;
-}
-
-function advanceFenceState(state: FenceState, line: string): boolean {
-  const match = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
-  if (state.char === null) {
-    if (!match) return false;
-    const marker = match[1]!;
-    const markerChar = marker[0] as "`" | "~";
-    const rest = line.slice(match[0].length);
-    // CommonMark §4.5: backtick fence info strings cannot contain backticks (so ```foo``` is inline code).
-    if (markerChar === "`" && rest.includes("`")) return false;
-    // Ignore single-line strikethrough like ~~~deleted~~~.
-    if (markerChar === "~" && rest.includes("~".repeat(marker.length))) return false;
-    state.char = markerChar;
-    state.len = marker.length;
-    return true;
-  }
-  if (
-    match &&
-    match[1]![0] === state.char &&
-    match[1]!.length >= state.len &&
-    /^[ \t]*$/.test(line.slice(match[0].length))
-  ) {
-    state.char = null;
-    state.len = 0;
-  }
-  return true;
-}
-
-/** Strips fenced code blocks (including an unclosed trailing fence while streaming). */
-function stripFencedCodeBlocks(markdown: string, initialFence?: FenceState): string {
-  const lines = markdown.split(/\r?\n/);
-  const out: string[] = [];
-  const state: FenceState = initialFence
-    ? { char: initialFence.char, len: initialFence.len }
-    : { char: null, len: 0 };
-  for (const line of lines) {
-    if (!advanceFenceState(state, line)) {
-      out.push(line);
-    }
-  }
-  return out.join("\n");
-}
-
-function parseStandaloneBoldHeading(line: string): string | null {
-  const trimmed = line.trim();
-  if (trimmed.length < 5 || !trimmed.startsWith("**") || !trimmed.endsWith("**")) return null;
-  const inner = trimmed.slice(2, -2);
-  return inner.includes("**") ? null : inner;
-}
-
-function parseAtxHeading(line: string): string | null {
-  let i = 0;
-  while (i < line.length && i < 3 && (line[i] === " " || line[i] === "\t")) i += 1;
-  const hashStart = i;
-  while (i < line.length && i - hashStart < 6 && line[i] === "#") i += 1;
-  if (i === hashStart) return null;
-  if (i >= line.length || (line[i] !== " " && line[i] !== "\t")) return null;
-  let rest = line.slice(i).trim();
-  if (!rest) return null;
-  let end = rest.length;
-  while (end > 0 && rest[end - 1] === "#") end -= 1;
-  if (end === 0) return null;
-  if (end < rest.length && (rest[end - 1] === " " || rest[end - 1] === "\t")) {
-    rest = rest.slice(0, end).trimEnd();
-  }
-  return rest || null;
-}
-
-function isThematicBreakLine(trimmed: string): boolean {
-  if (trimmed.length < 3) return false;
-  const marker = trimmed[0];
-  if (marker !== "-" && marker !== "*" && marker !== "_") return false;
-  let count = 0;
-  for (let i = 0; i < trimmed.length; i += 1) {
-    const ch = trimmed[i];
-    if (ch === marker) count += 1;
-    else if (ch !== " " && ch !== "\t") return false;
-  }
-  return count >= 3;
-}
-
-function isReferenceDefLine(trimmed: string): boolean {
-  if (!trimmed.startsWith("[")) return false;
-  const closeIdx = trimmed.indexOf("]:");
-  if (closeIdx <= 1) return false;
-  const label = trimmed.slice(1, closeIdx);
-  if (label.includes("[") || label.includes("]")) return false;
-  return trimmed.slice(closeIdx + 2).trim().length > 0;
-}
-
-function isListItemLine(trimmed: string): boolean {
-  return (
-    trimmed.startsWith("- ") ||
-    trimmed.startsWith("* ") ||
-    trimmed.startsWith("+ ") ||
-    /^\d{1,3}[.)][ \t]+/.test(trimmed)
-  );
-}
-
-function splitThoughtSentences(text: string): string[] {
-  const parts: string[] = [];
-  let rest = text;
-  while (rest.length > 0) {
-    const end = nextThoughtSentenceEnd(rest);
-    if (end === -1) {
-      const trimmed = rest.trim();
-      if (trimmed) parts.push(trimmed);
-      break;
-    }
-    const sentence = rest.slice(0, end).trim();
-    if (sentence) parts.push(sentence);
-    rest = rest.slice(end).trimStart();
-  }
-  return parts;
-}
-
-function extractRawThoughtBeats(withoutFences: string): string[] {
-  const beats: string[] = [];
-  let proseBuffer: string[] = [];
-
-  const pushBeat = (beat: string) => {
-    const trimmed = beat.trim();
-    if (trimmed && beats.at(-1) !== trimmed) beats.push(trimmed);
-  };
-
-  const flushProse = () => {
-    if (proseBuffer.length === 0) return;
-    const joined = proseBuffer.join(" ");
-    proseBuffer = [];
-    for (const sentence of splitThoughtSentences(joined)) {
-      pushBeat(sentence);
-    }
-  };
-
-  for (const line of withoutFences.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      flushProse();
-      continue;
-    }
-    if (isReferenceDefLine(trimmed) || isThematicBreakLine(trimmed)) {
-      flushProse();
-      continue;
-    }
-    const bold = parseStandaloneBoldHeading(line);
-    if (bold) {
-      flushProse();
-      pushBeat(bold);
-      continue;
-    }
-    const atx = parseAtxHeading(line);
-    if (atx) {
-      flushProse();
-      pushBeat(atx);
-      continue;
-    }
-    if (isListItemLine(trimmed)) {
-      flushProse();
-    }
-    proseBuffer.push(trimmed);
-  }
-  flushProse();
-  return beats;
-}
-
-export interface LiveThoughtSteps {
-  readonly steps: ReadonlyArray<string>;
-  readonly hiddenCount: number;
-  /** Strictly monotonic zero-based index of `steps[0]` in the extracted thought sequence. */
-  readonly startIndex: number;
-}
-
-/**
- * Extracts the most recent reasoning progress beats from a live streaming thought trace
- * as a single monotonic document-order sequence so long-thinking models visibly advance
- * without mode switches, key collisions, or shrinking counters.
- */
-export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSteps {
-  const limit = Math.max(1, maxSteps);
-  const withoutFences = stripFencedCodeBlocks(markdown);
-  if (!withoutFences.trim()) return { steps: [], hiddenCount: 0, startIndex: 0 };
-
-  const rawBeats = extractRawThoughtBeats(withoutFences);
-  if (rawBeats.length === 0) return { steps: [], hiddenCount: 0, startIndex: 0 };
-
-  const referenceLabels = collectReferenceLabels(markdown);
-  const collected: Array<{ readonly index: number; readonly text: string }> = [];
-  for (let i = rawBeats.length - 1; i >= 0 && collected.length < limit; i -= 1) {
-    const cleaned = normalizeThoughtFragment(referenceLabels, rawBeats[i]!);
-    if (!cleaned || THOUGHT_ORDINAL_ONLY.test(cleaned)) continue;
-    if (collected.length > 0 && collected[collected.length - 1]!.text === cleaned) continue;
-    collected.push({ index: i, text: cleaned });
-  }
-
-  if (collected.length === 0) return { steps: [], hiddenCount: 0, startIndex: 0 };
-
-  collected.reverse();
-  const startIndex = collected[0]!.index;
-  return {
-    steps: collected.map((item) => item.text),
-    hiddenCount: startIndex,
-    startIndex,
-  };
+  // CJK sentences end in full-width marks with no space after them.
+  const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
+  return end ? text.slice(0, end.index + end[0].length) : text;
 }

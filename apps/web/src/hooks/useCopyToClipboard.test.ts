@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { EnvironmentId, ThreadId, type ThreadPullRequestLink } from "@onicode/contracts";
 import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@onicode/shared/composerContextClipboard";
-import { formatThreadLink } from "@onicode/shared/threadLinks";
 
 import { toastManager } from "../components/ui/toast";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
@@ -37,61 +36,6 @@ describe("writeTextToClipboard", () => {
     const html = await items[0]!.data["text/html"]!.text();
     expect(html).toContain(rich);
     expect(html).toContain("data-oni-context-fragment=");
-  });
-
-  it("writes an empty string only when allowEmpty is set, over both Clipboard API and execCommand", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("window", {});
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
-
-    await expect(writeTextToClipboard("")).resolves.toBe(false);
-    expect(writeText).not.toHaveBeenCalled();
-
-    await expect(
-      writeTextToClipboard("", undefined, undefined, { allowEmpty: true }),
-    ).resolves.toBe(true);
-    expect(writeText).toHaveBeenCalledWith("");
-
-    // Plain HTTP fallback (no navigator.clipboard): execCommand clears via copy event payload.
-    vi.stubGlobal("navigator", {});
-    const setData = vi.fn();
-    const preventDefault = vi.fn();
-    let copyHandler: ((event: ClipboardEvent) => void) | undefined;
-    let selectionRange: [number, number] | undefined;
-    const textarea = {
-      value: "",
-      style: {} as Record<string, string>,
-      setAttribute: vi.fn(),
-      addEventListener: vi.fn((type: string, handler: (event: ClipboardEvent) => void) => {
-        if (type === "copy") copyHandler = handler;
-      }),
-      removeEventListener: vi.fn(),
-      focus: vi.fn(),
-      select: vi.fn(),
-      setSelectionRange: vi.fn((start: number, end: number) => {
-        selectionRange = [start, end];
-      }),
-      remove: vi.fn(),
-    };
-    vi.stubGlobal("document", {
-      activeElement: null,
-      body: { appendChild: vi.fn() },
-      createElement: vi.fn(() => textarea),
-      execCommand: vi.fn(() => {
-        copyHandler?.({
-          clipboardData: { setData },
-          preventDefault,
-        } as unknown as ClipboardEvent);
-        return true;
-      }),
-    });
-
-    await expect(
-      writeTextToClipboard("", undefined, undefined, { allowEmpty: true }),
-    ).resolves.toBe(true);
-    expect(selectionRange?.[1]).toBeGreaterThan(0);
-    expect(setData).toHaveBeenCalledWith("text/plain", "");
-    expect(preventDefault).toHaveBeenCalledOnce();
   });
 });
 
@@ -166,7 +110,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: formatThreadLink(threadRef, "Main thread"),
+      value: "https://app.t3.codes/threads/env-1/thread-1",
       paletteTitle: "Copy thread",
       successTitle: "Thread copied",
     });
@@ -337,10 +281,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: formatThreadLink(
-        { environmentId: envId, threadId: ThreadId.make("side-1") },
-        "Side investigation",
-      ),
+      value: "https://app.t3.codes/threads/env-1/side-1",
       description: "Side investigation",
       successTitle: "Thread copied",
     });
@@ -360,10 +301,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: formatThreadLink(
-        { environmentId: EnvironmentId.make("env-2"), threadId: ThreadId.make("remote-1") },
-        "Remote thread",
-      ),
+      value: "https://app.t3.codes/threads/env-2/remote-1",
       description: "Remote thread",
       successTitle: "Thread copied",
     });
@@ -377,7 +315,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: formatThreadLink(threadRef, "Main thread"),
+      value: "https://app.t3.codes/threads/env-1/thread-1",
     });
 
     expect(

@@ -1,9 +1,5 @@
 import { afterEach, assert, it } from "vite-plus/test";
-import {
-  getKeyboardLayoutLetters,
-  getKeyboardLayoutMap,
-  trackKeyboardLayout,
-} from "./keyboardLayout";
+import { getKeyboardLayoutMap, trackKeyboardLayout } from "./keyboardLayout";
 import { keybindingFromKeyboardEvent } from "./components/settings/KeybindingsSettings.logic";
 
 let stop: (() => void) | undefined;
@@ -17,7 +13,7 @@ function pendingLayout() {
   return { promise, resolve };
 }
 
-it.each([true, false])(
+it.each([false])(
   "records Option symbols and refreshes the current layout (keyboard events: %s)",
   async (supportsEvents) => {
     let layout = Promise.resolve(new Map([["KeyQ", "a"]]));
@@ -59,27 +55,3 @@ it.each([true, false])(
     assert.strictEqual(getKeyboardLayoutMap(), undefined);
   },
 );
-
-it("publishes layout letters only when they change", async () => {
-  const keyboard = {
-    getLayoutMap: () =>
-      Promise.resolve(
-        new Map([
-          ["KeyQ", "A"],
-          ["Digit1", "&"],
-          ["KeyM", ","],
-          ["Semicolon", "m"],
-        ]),
-      ),
-  };
-  const focusTarget = new EventTarget();
-  stop = trackKeyboardLayout(keyboard, focusTarget);
-  await keyboard.getLayoutMap();
-  const letters = getKeyboardLayoutLetters();
-  assert.deepStrictEqual(letters, { KeyQ: "a", Semicolon: "m" });
-  focusTarget.dispatchEvent(new Event("focus"));
-  await keyboard.getLayoutMap();
-  assert.strictEqual(getKeyboardLayoutLetters(), letters);
-  stop();
-  assert.strictEqual(getKeyboardLayoutLetters(), undefined);
-});

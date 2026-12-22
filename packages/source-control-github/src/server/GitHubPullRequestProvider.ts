@@ -16,6 +16,7 @@ import type {
 
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import {
   PullRequestProviderError,
   type PullRequestProviderFailure,
@@ -131,6 +132,7 @@ function gitHubProviderFailure(
       return { reason: "missing-tool" };
     case "GitHubNotSignedInError":
     case "GitHubHostDisabledError":
+    case "SettingsSecretUnresolvedError":
     case "GitHubApiAuthenticationError":
       return { reason: "unauthenticated" };
     case "GitHubApiRateLimitError":
@@ -142,12 +144,7 @@ function gitHubProviderFailure(
       };
     case "GitHubApiResponseError":
       return {
-        reason:
-          error.status === 403 ||
-          (error.githubErrorTypes?.includes("FORBIDDEN") &&
-            error.githubErrorTypes.every((type) => type === "FORBIDDEN" || type === "NOT_FOUND"))
-            ? "forbidden"
-            : "failed",
+        reason: GitHubRequestPolicy.isForbiddenResponse(error) ? "forbidden" : "failed",
       };
     case "GitHubApiNotFoundError":
       return { reason: "not-found", accessHint: error.accessHint };
@@ -241,8 +238,6 @@ function loginAvatarUrl(login: string, host: string): string | null {
 const SEARCH_COVERAGE_TTL = Duration.hours(1);
 const SEARCH_COVERAGE_CAPACITY = 4096;
 const SEARCH_COVERAGE_CONCURRENCY = 4;
-// The activity reads a pull request's newest 100 commits.
-const ACTIVITY_COMMIT_PAGE_SIZE = 100;
 
 /**
  * Whether GitHub search covers a repository. `cwd` only says where to ask, so equality ignores
@@ -640,8 +635,6 @@ export const make = Effect.gen(function* () {
               },
             ]),
           );
-          const commits =
-            reviewThreads.commits.length > 0 ? reviewThreads.commits : pullRequest.commits;
           return {
             author: withAvatar(
               pullRequest.author,
@@ -651,7 +644,10 @@ export const make = Effect.gen(function* () {
             ),
             reviewers: reviewThreads.reviewers,
             reactions: reviewThreads.reactions,
-            commits: commits.map((commit) => ({
+            commits: (reviewThreads.commits.length > 0
+              ? reviewThreads.commits
+              : pullRequest.commits
+            ).map((commit) => ({
               ...commit,
               ...commitStats.get(commit.oid),
               authors: commit.authors?.map(
@@ -664,7 +660,6 @@ export const make = Effect.gen(function* () {
                   ) ?? author,
               ),
             })),
-            commitsTruncated: commits.length >= ACTIVITY_COMMIT_PAGE_SIZE,
             comments: [...pullRequest.comments, ...reviewThreads.comments]
               .map((comment) => ({
                 ...comment,
@@ -734,8 +729,6 @@ export const make = Effect.gen(function* () {
 
     getDiffFileContents: (input) =>
       cli.getPullRequestDiffFileContents(input).pipe(Effect.mapError(fail("getDiffFileContents"))),
-
-    hasCommit: (input) => cli.pullRequestHasCommit(input).pipe(Effect.mapError(fail("hasCommit"))),
 
     getFilesViewed: (input) =>
       cli.getPullRequestFilesViewed(input).pipe(Effect.mapError(fail("getFilesViewed"))),

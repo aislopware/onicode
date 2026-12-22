@@ -108,7 +108,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
     "reassembles a slow 4000 B/s split-frame handshake without sending initial config Acks",
     () => {
       const wireHost = Rpc.box("rpc-split-host", {
-        capabilities: { wsAckWindow: 4 },
+        capabilities: { repositoryIdentity: true, wsAckWindow: 4 },
       });
 
       return Story.make({ name: "rpc-split-handshake", hosts: [wireHost] })(
@@ -155,8 +155,14 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       }),
 
       Story.Host.setProbeBehavior(wireHost, { mode: "ok", delay: "50 millis" }),
+      Rpc.expectSession(wireHost, "idle before probe", ({ awaitingReply }) => {
+        expect(awaitingReply).toBe(false);
+      }),
       Rpc.probe(wireHost, { spanName: "test.caller", background: true }),
       Story.settle(2),
+      Rpc.expectSession(wireHost, "awaiting reply while probe in flight", ({ awaitingReply }) => {
+        expect(awaitingReply).toBe(true);
+      }),
       Rpc.expectRequests(wireHost, WS_METHODS.serverProbe, "carries trace context", (reqs) => {
         const probeReq = reqs.at(-1)!;
         expect(typeof probeReq.traceId).toBe("string");
@@ -165,6 +171,9 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       }),
       Story.advance("60 millis"),
       Rpc.awaitProbe(wireHost),
+      Rpc.expectSession(wireHost, "idle after probe resolves", ({ awaitingReply }) => {
+        expect(awaitingReply).toBe(false);
+      }),
     );
   });
 
@@ -172,7 +181,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
     "batches stream Acks by wsAckWindow while acknowledging legacy and terminal streams 1-for-1",
     () => {
       const wireHost = Rpc.box("rpc-ack-window-host", {
-        capabilities: { wsAckWindow: 4 },
+        capabilities: { repositoryIdentity: true, wsAckWindow: 4 },
       });
       const legacyHost = Rpc.box("rpc-ack-legacy-host");
 
@@ -224,7 +233,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
 
   it.effect("keeps session.probe responsive after interrupting a stalled 64-chunk burst", () => {
     const wireHost = Rpc.box("rpc-burst-host", {
-      capabilities: { wsAckWindow: 4 },
+      capabilities: { repositoryIdentity: true, wsAckWindow: 4 },
     });
 
     return Story.make({ name: "rpc-burst-interrupt", hosts: [wireHost] })(
@@ -698,8 +707,8 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           ],
         }),
         Rpc.expectDirectClosed(postReadyHost, {
-          tag: "ConnectionBlockedError",
-          reason: "unsupported",
+          tag: "ConnectionTransientError",
+          reason: "remote-unavailable",
           hop: "server",
         }),
         Rpc.closeDirect(postReadyHost),

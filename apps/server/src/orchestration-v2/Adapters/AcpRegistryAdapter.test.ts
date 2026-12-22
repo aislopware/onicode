@@ -294,8 +294,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   options: OpenRegistryHarnessOptions = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const cwd =
-    options.cwd ?? (yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-acp-reg-" }));
+  const cwd = options.cwd ?? (yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-acp-reg-" }));
   const instanceId = options.instanceId ?? ProviderInstanceId.make("acp-registry-test");
   const threadId = options.threadId ?? ThreadId.make("thread-acp-registry-test");
   const settings = yield* decodeRegistrySettings(
@@ -1011,15 +1010,18 @@ describe("AcpRegistryAdapter", () => {
         return { initial, loadActivation };
       });
 
-      const http = (authorization: string) => [
+      const http = (authorization: string, exposure: string) => [
         {
           type: "http",
           name: "onicode",
           url: endpoint,
-          headers: [{ name: "Authorization", value: authorization }],
+          headers: [
+            { name: "Authorization", value: authorization },
+            { name: "oni-tool-exposure", value: exposure },
+          ],
         },
       ];
-      const stdio = (authorization: string) => [
+      const stdio = (authorization: string, proxy: boolean) => [
         {
           name: "onicode",
           command: selfInvocation.command,
@@ -1028,18 +1030,22 @@ describe("AcpRegistryAdapter", () => {
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
             { name: "ONICODE_ACP_MCP_ENDPOINT", value: endpoint },
             { name: "ONICODE_ACP_MCP_AUTHORIZATION", value: authorization },
+            ...(proxy ? [{ name: "ONICODE_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }] : []),
           ],
         },
       ];
 
       const copilot = yield* inspectTransport({ agentId: "github-copilot-cli" });
-      assert.deepEqual(copilot.initial.httpMcpServers, http("Bearer opened-token"));
+      assert.deepEqual(copilot.initial.httpMcpServers, http("Bearer opened-token", "deferred"));
       assert.deepEqual(copilot.initial.acpMcpServers, [
         { type: "acp", name: "onicode", serverId: "onicode" },
       ]);
-      assert.deepEqual(copilot.initial.mcpServers, stdio("Bearer opened-token"));
-      assert.deepEqual(copilot.loadActivation?.httpMcpServers, http("Bearer rotated-token"));
-      assert.deepEqual(copilot.loadActivation?.mcpServers, stdio("Bearer rotated-token"));
+      assert.deepEqual(copilot.initial.mcpServers, stdio("Bearer opened-token", false));
+      assert.deepEqual(
+        copilot.loadActivation?.httpMcpServers,
+        http("Bearer rotated-token", "deferred"),
+      );
+      assert.deepEqual(copilot.loadActivation?.mcpServers, stdio("Bearer rotated-token", false));
       assert.equal(
         copilot.initial.processEnvironment?.ONICODE_THREAD_ID,
         "thread-acp-registry-mcp-transport",
@@ -1052,22 +1058,22 @@ describe("AcpRegistryAdapter", () => {
 
       const gemini = yield* inspectTransport({ agentId: "gemini" });
       assert.deepEqual(gemini.initial.httpMcpServers, []);
-      assert.deepEqual(gemini.initial.mcpServers, stdio("Bearer opened-token"));
+      assert.deepEqual(gemini.initial.mcpServers, stdio("Bearer opened-token", true));
 
       const agy = yield* inspectTransport({
         source: "local",
         commandPath: "agy",
         commandArgs: ["acp"],
       });
-      assert.deepEqual(agy.initial.mcpServers, stdio("Bearer opened-token"));
+      assert.deepEqual(agy.initial.mcpServers, stdio("Bearer opened-token", true));
 
       const cmdc = yield* inspectTransport({
         source: "local",
         commandPath: "C:\\tools\\cmdc.exe",
         commandArgs: ["acp"],
       });
-      assert.deepEqual(cmdc.initial.httpMcpServers, http("Bearer opened-token"));
-      assert.deepEqual(cmdc.initial.mcpServers, stdio("Bearer opened-token"));
+      assert.deepEqual(cmdc.initial.httpMcpServers, http("Bearer opened-token", "deferred-proxy"));
+      assert.deepEqual(cmdc.initial.mcpServers, stdio("Bearer opened-token", true));
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1090,6 +1096,7 @@ describe("AcpRegistryAdapter", () => {
                       interactionMode: "default",
                       hasOniMcp: false,
                       hasDeviceTools: false,
+                      hasBrowserTools: false,
                     },
                   })
                 : "test prompt",
@@ -2007,8 +2014,7 @@ describe("AcpRegistryAdapter", () => {
           [
             "grandchild",
             u.term("nested-terminal", {
-              command:
-                "/usr/bin/node /srv/onicode/bin.ts acp-mcp-call orchestrator_capabilities {}",
+              command: "/usr/bin/node /srv/onicode/bin.ts acp-mcp-call orchestrator_capabilities {}",
             }),
           ],
           ["grandchild", u.termChunk("nested-terminal", "{}\n")],

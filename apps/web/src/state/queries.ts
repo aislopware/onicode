@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { mSource, useMessages, msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import {
   type CheckpointDiffTarget,
   type ComposerPathSearchTarget,
@@ -18,6 +18,7 @@ import {
 import {
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
+  trimAsciiWhitespace,
 } from "@onicode/contracts";
 import { messageSearchTokens } from "@onicode/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@onicode/shared/String";
@@ -40,12 +41,7 @@ import { useEffect, useState } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  COMPOSER_FOLDER_SEARCH_LIMIT,
-  composerFolderMatches,
-  composerFolderSearchQuery,
-} from "@onicode/client-runtime/composer-folder-mentions";
-import { filesystemEnvironment, useFilesystemReadAccess } from "./filesystem";
+import { useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
 import { olderSettledThreads, threadFamilies } from "./threads";
 import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
@@ -268,7 +264,7 @@ export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: Mes
     cursors: INITIAL_BRANCH_CURSORS,
   });
   const { environmentId, cwd } = target;
-  const query = target.query?.trim() ?? "";
+  const query = trimAsciiWhitespace(target.query ?? "");
   const targetKey =
     environmentId !== null && cwd !== null ? JSON.stringify([environmentId, cwd, query]) : null;
   const cursors = pagination.targetKey === targetKey ? pagination.cursors : INITIAL_BRANCH_CURSORS;
@@ -465,37 +461,6 @@ export function useComposerPathSearch(
   );
 }
 
-/** zoxide folders ranked by fzf on the host, for `@` mentions outside the workspace. */
-export function useComposerFolderSearch(target: ComposerPathSearchTarget, enabled: boolean) {
-  const normalizedTarget = {
-    environmentId: target.environmentId,
-    cwd: target.cwd,
-    query: target.query == null ? null : target.query.trim(),
-  };
-  const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
-  const folderQuery = enabled ? composerFolderSearchQuery(debouncedTarget.query) : null;
-  const fileAccess = useFilesystemReadAccess(
-    folderQuery === null ? null : debouncedTarget.environmentId,
-  );
-  const result = useEnvironmentQuery(
-    fileAccess.canReadFiles && debouncedTarget.environmentId !== null && folderQuery !== null
-      ? filesystemEnvironment.findDirectories({
-          environmentId: debouncedTarget.environmentId,
-          input: { query: folderQuery, limit: COMPOSER_FOLDER_SEARCH_LIMIT },
-        })
-      : null,
-  );
-
-  return {
-    entries: composerFolderMatches(result.data?.entries ?? [], debouncedTarget.cwd),
-    searchedTarget: debouncedTarget,
-    isPending:
-      enabled &&
-      composerFolderSearchQuery(normalizedTarget.query) !== null &&
-      (!areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget) || result.isPending),
-  };
-}
-
 interface ProjectContentSearchTarget {
   readonly environmentId: EnvironmentId | null;
   readonly cwd: string | null;
@@ -642,7 +607,7 @@ export function useCheckpointDiff(
   return fullThreadTarget === null ? turn : fullThread;
 }
 
-/** Reads one item's detail from somewhere other than the environment, as a linked thread does. */
+/** Reads one item's detail from somewhere other than the environment, as the guest page does. */
 export type TurnItemDetailSource = (input: {
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
@@ -657,7 +622,6 @@ export function useTurnItemDetail(
     readonly revision: string;
   } | null,
   source?: TurnItemDetailSource,
-  resolve: MessageResolver = mSource,
 ) {
   const input =
     target === null
@@ -669,6 +633,5 @@ export function useTurnItemDetail(
       : source
         ? source(input)
         : orchestrationEnvironment.turnItem({ environmentId: target.environmentId, input }),
-    resolve,
   );
 }

@@ -5,7 +5,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 
-const STORAGE_KEY = "onicode:hidden-navigation-entries";
+const STORAGE_KEY = "onicode:hidden-navigation-entries:v1";
 
 function withCleanHiddenEntries(): Disposable {
   localStorage.removeItem(STORAGE_KEY);

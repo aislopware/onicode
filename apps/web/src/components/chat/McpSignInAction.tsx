@@ -1,19 +1,16 @@
 import {
   AuthSettingsWriteScope,
-  isManagedSettingPath,
   type EnvironmentId,
   type McpStartupFailure,
   type ProviderThreadId,
   type ThreadId,
 } from "@onicode/contracts";
-import { mcpSignInDismissalPatch } from "@onicode/client-runtime/mcp-servers";
 import { useAtomValue } from "@effect/atom-react";
 import { writeAgentMcpServerOff } from "@onicode/client-runtime/state/server";
 import { isAgentMcpServerOff, isOniMcpServer } from "@onicode/shared/agentTools";
-import { T, useGT, getMessages } from "gt-react";
-import { useState, type KeyboardEvent } from "react";
+import { getMessages, T, useGT } from "gt-react";
+import { type KeyboardEvent } from "react";
 
-import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -34,14 +31,12 @@ export function McpSignInAction({
   threadId,
   providerThreadId,
   server,
-  onicode,
   noticeAt,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
   readonly server: string;
-  readonly onicode?: true | undefined;
   /** When the environment raised the notice, in epoch milliseconds. */
   readonly noticeAt: number;
 }) {
@@ -50,20 +45,14 @@ export function McpSignInAction({
   const signedIn = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
-  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const policy = useManagedPolicy(environmentId);
-  const canDismiss = canWriteSettings && !isManagedSettingPath(policy, "dismissedMcpSignIns");
-  const canTurnOff = canWriteSettings && !isManagedSettingPath(policy, "disabledAgentMcpServers");
+  const canDismiss = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server Onicode gives agents is switched in Settings → Tools; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
-  const managedByOnicode =
-    onicode === true || (settings != null && isOniMcpServer(settings, server));
-  const ownServer = settings != null && !managedByOnicode && !server.includes(".");
-  const turnedOff = settings != null && !managedByOnicode && isAgentMcpServerOff(settings, server);
+  const ownServer = settings != null && !isOniMcpServer(settings, server) && !server.includes(".");
+  const turnedOff = settings != null && isAgentMcpServerOff(settings, server);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  const [dismissing, setDismissing] = useState(false);
   if (!allowed) return null;
 
   return (
@@ -83,7 +72,7 @@ export function McpSignInAction({
             target={{ threadId, providerThreadId }}
             server={server}
           />
-          {canTurnOff && settings != null && ownServer ? (
+          {canDismiss && settings != null && ownServer ? (
             <InlineButton
               aria-label={gt`Turn off ${{ server }} for agents in Onicode`}
               onClick={(event) => {
@@ -92,7 +81,11 @@ export function McpSignInAction({
                   environmentId,
                   settings.disabledAgentMcpServers,
                   { server, off: true },
-                  (patch) => updateSettings({ environmentId, input: { patch } }),
+                  (disabledAgentMcpServers) =>
+                    updateSettings({
+                      environmentId,
+                      input: { patch: { disabledAgentMcpServers } },
+                    }),
                 );
               }}
               onKeyDown={stopRowToggle}
@@ -102,17 +95,12 @@ export function McpSignInAction({
           ) : canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
             <InlineButton
               aria-label={gt`Don't ask to sign in to ${{ server }} again`}
-              disabled={dismissing}
               onClick={(event) => {
                 event.stopPropagation();
-                if (dismissing) return;
-                setDismissing(true);
                 void updateSettings({
                   environmentId,
-                  input: {
-                    patch: mcpSignInDismissalPatch({ server, dismissed: true }),
-                  },
-                }).finally(() => setDismissing(false));
+                  input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
+                });
               }}
               onKeyDown={stopRowToggle}
             >

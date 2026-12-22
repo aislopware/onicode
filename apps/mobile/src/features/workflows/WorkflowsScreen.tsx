@@ -32,7 +32,7 @@ import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { formatEnvironmentQueryError } from "../../state/query";
-import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
@@ -220,13 +220,9 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
     )["needs-you"],
   }));
 
-/** The Workflows tab: what waits on you first, in every environment with workflows on in Labs. */
+/** The Workflows tab: what waits on you first, in every environment this device is connected to. */
 export function WorkflowsScreen() {
-  const { environments: all, isReady } = useEnvironments();
-  const configs = useAtomValue(environmentServerConfigsAtom);
-  const environments = all.filter(
-    (environment) => configs.get(environment.environmentId)?.settings.workflowsEnabled === true,
-  );
+  const { environments, isReady } = useEnvironments();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
   const gt = useGT();

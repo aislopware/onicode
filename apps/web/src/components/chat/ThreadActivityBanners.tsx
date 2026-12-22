@@ -31,7 +31,7 @@ import {
   TargetIcon,
   TerminalIcon,
   TriangleAlertIcon,
-} from "~/icons";
+} from "lucide-react";
 import { Fragment } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";
@@ -187,7 +187,6 @@ export function goalNowItem(
 
 /** A Stop the provider has not finished; Force stop once it stops answering. */
 export function runStopNowItem(input: {
-  readonly environmentId: EnvironmentId;
   readonly resolve: MessageResolver;
   readonly threadId: ThreadId;
   readonly stop: RunStopPresentation;
@@ -214,13 +213,10 @@ export function runStopNowItem(input: {
     ) : undefined,
     actions: (
       <>
-        <span
-          ref={tickLiveDuration(requestedAtMs, input.resolve, input.environmentId)}
-          className="tabular-nums"
-        />
+        <span ref={tickLiveDuration(requestedAtMs, input.resolve)} className="tabular-nums" />
         {unresponsive && input.canForceStop ? (
           <InlineButton disabled={input.forceStopping} onClick={input.onForceStop}>
-            {input.forceStopping ? <T>Force stopping…</T> : <T>Force stop</T>}
+            {input.forceStopping ? <T>Force stopping...</T> : <T>Force stop</T>}
           </InlineButton>
         ) : null}
       </>
@@ -359,10 +355,7 @@ function backgroundWorkNowItem(
     actions: (
       <>
         {startedAtMs === null ? null : (
-          <span
-            ref={tickLiveDuration(startedAtMs, resolve, input.environmentId)}
-            className="tabular-nums"
-          />
+          <span ref={tickLiveDuration(startedAtMs, resolve)} className="tabular-nums" />
         )}
         <BackgroundWorkDetailsTrigger
           environmentId={input.environmentId}
@@ -373,7 +366,11 @@ function backgroundWorkNowItem(
         />
         {input.showStop ? (
           <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-            {input.stopping ? <T>Stopping…</T> : <T context="verb, stops background work">Stop</T>}
+            {input.stopping ? (
+              <T>Stopping...</T>
+            ) : (
+              <T context="verb, stops background work">Stop</T>
+            )}
           </InlineButton>
         ) : null}
       </>
@@ -435,7 +432,7 @@ export function branchMismatchBannerItem(
     ),
     actions: (
       <Button size="xs" variant="ghost" disabled={input.restoreDisabled} onClick={input.onRestore}>
-        {input.restoring ? <T>Restoring…</T> : <T>Restore branch</T>}
+        {input.restoring ? <T>Restoring...</T> : <T>Restore branch</T>}
       </Button>
     ),
     dismissLabel: resolve(msg("Dismiss branch change notice")),

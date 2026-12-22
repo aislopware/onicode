@@ -79,35 +79,27 @@ interface FxBackendProbe {
   readonly signedIn: boolean | undefined;
   readonly signInHint: string;
   readonly models: ReadonlyArray<FxListedModel> | undefined;
-  /** `fx models` reported more ids than it listed. */
-  readonly cut: boolean;
 }
 
 /**
  * "Default" runs what fx would start a new session on in the thread's
- * folder; the label shows the machine-wide choice, and it is left out while
- * that choice's backend is signed out. Other models carry their backend in
- * the slug, and only signed-in backends list any.
+ * folder; the label shows the machine-wide choice. Other models carry their
+ * backend in the slug, and only signed-in backends list any.
  */
 const fxModels = (
   settings: FxSettings,
   defaultModel?: string,
   backends: ReadonlyArray<FxBackendProbe> = [],
-  defaultSignedOut = false,
 ): ReadonlyArray<ServerProviderModel> =>
   providerModelsFromSettings(
     [
-      ...(defaultSignedOut
-        ? []
-        : [
-            {
-              slug: FX_DEFAULT_MODEL_SLUG,
-              name: defaultModel === undefined ? "Default" : `Default (${defaultModel})`,
-              isCustom: false,
-              isDefault: true,
-              capabilities: FX_MODEL_CAPABILITIES,
-            },
-          ]),
+      {
+        slug: FX_DEFAULT_MODEL_SLUG,
+        name: defaultModel === undefined ? "Default" : `Default (${defaultModel})`,
+        isCustom: false,
+        isDefault: true,
+        capabilities: FX_MODEL_CAPABILITIES,
+      },
       ...backends.flatMap((backend) =>
         backend.signedIn === false
           ? []
@@ -141,14 +133,13 @@ const snapshot = (
   defaultModel?: string,
   backends: ReadonlyArray<FxBackendProbe> = [],
   fullAccess = false,
-  defaultSignedOut = false,
 ): ServerProviderDraft => ({
   ...buildServerProvider({
     driver: FX_DRIVER_KIND,
     presentation: fxPresentation(fullAccess),
     enabled: settings.enabled,
     checkedAt,
-    models: fxModels(settings, defaultModel, backends, defaultSignedOut),
+    models: fxModels(settings, defaultModel, backends),
     probe,
   }),
   ...(backends.length > 0 ? { subProviders: fxSubProviders(backends) } : {}),
@@ -235,11 +226,9 @@ const FxStatus = Schema.fromJsonString(
   }),
 );
 const decodeFxStatus = Schema.decodeUnknownOption(FxStatus);
-// fx 0.0.17 lists every model with no flag to ask for more, but `more_count` says when `ids` was cut.
 const FxModels = Schema.fromJsonString(
   Schema.Struct({
     ids: Schema.Array(Schema.String),
-    more_count: Schema.optional(Schema.Number),
     models: Schema.optional(
       Schema.NullOr(
         Schema.Array(
@@ -340,11 +329,14 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   );
   const auth = fxAuth(status?.auth).status;
   const signedIn = auth === "unknown" ? undefined : auth === "authenticated";
-  const listing =
+  const models =
     signedIn === false
       ? undefined
       : Option.getOrUndefined(
-          Option.flatMap(yield* readFxCli(settings, ["models", "--json"], env), decodeFxModels),
+          Option.map(
+            Option.flatMap(yield* readFxCli(settings, ["models", "--json"], env), decodeFxModels),
+            parseFxListedModels,
+          ),
         );
   return {
     id: backend.id,
@@ -354,8 +346,7 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
       backend.login === undefined
         ? (nonEmptyTrimmed(status?.auth_help) ?? "fx has no credential for this backend.")
         : `Signed out. Run \`${backend.login}\` on this machine.`,
-    models: listing === undefined ? undefined : parseFxListedModels(listing),
-    cut: (listing?.more_count ?? 0) > 0,
+    models,
   } satisfies FxBackendProbe;
 });
 
@@ -462,13 +453,7 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
                 message:
                   "fx is installed but model listing failed. Model options may be incomplete.",
               }
-            : listed.some((backend) => backend.cut)
-              ? {
-                  // A warning keeps models from earlier refreshes that fell past the cut.
-                  status: "warning" as const,
-                  message: "fx listed only some of its models. Model options may be incomplete.",
-                }
-              : { status: "ready" as const };
+            : { status: "ready" as const };
   return snapshot(
     settings,
     checkedAt,
@@ -476,7 +461,6 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     defaultModelLabel,
     backends,
     status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
-    defaultBackend?.signedIn === false,
   );
 });
 

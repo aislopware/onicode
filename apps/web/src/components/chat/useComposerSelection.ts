@@ -1,26 +1,19 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import type { UnifiedSettings } from "@onicode/contracts";
-import * as Equal from "effect/Equal";
 import { createModelSelection, normalizeSelectionOptions } from "@onicode/shared/model";
-import { useGT, useMessages } from "gt-react";
-import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
+import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
-import { resolvePoolStickyModelOptions } from "./modelPickerPools";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   type EnvironmentId,
   type ModelSelection,
   ProviderInstanceId,
   type ServerProvider,
-  type ThreadAccountRouting,
   type ThreadId,
   RuntimeMode,
 } from "@onicode/contracts";
-import { threadEnvironment } from "../../state/threads";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { deriveThreadStructureRuntime } from "@onicode/client-runtime/state/thread-execution";
 import { type SetStateAction } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -93,20 +86,15 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus,
   } = input;
-  const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
   const setStickyComposerModelSelection = useComposerDraftStore(
     (store) => store.setStickyModelSelection,
   );
   const setComposerDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
-  const setComposerDraftAccountRouting = useComposerDraftStore((store) => store.setAccountRouting);
   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const applyThreadModelPick = useApplyThreadModelPick();
-  const setThreadModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
-    label: "change account routing",
-  });
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
     if (mode === runtimeMode) return;
@@ -147,7 +135,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const onProviderModelSelect = (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean; accountRouting?: ThreadAccountRouting | null },
+    options?: { focusComposer?: boolean },
   ) => {
     if (!activeThread) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
@@ -209,49 +197,13 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         shownSelection.instanceId === instanceId &&
         shownSelection.model === resolvedModel)
     ) {
-      if (resolvedModel && options?.accountRouting !== undefined) {
-        const submittedRouting = options.accountRouting;
-        setComposerDraftAccountRouting(composerDraftTarget, submittedRouting);
-        if (!isLocalDraftThread && instanceId === activeThread.modelSelection.instanceId) {
-          void setThreadModelSelection({
-            environmentId,
-            input: {
-              threadId: activeThread.id,
-              modelSelection: shownSelection,
-              accountRouting: submittedRouting,
-            },
-          }).then((result) => {
-            if (
-              result._tag === "Success" &&
-              Equal.equals(
-                useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
-                  ?.accountRouting,
-                submittedRouting,
-              )
-            ) {
-              setComposerDraftAccountRouting(composerDraftTarget, undefined);
-            }
-          });
-        }
-      }
       // Re-picking the shown model keeps its options and saves it again if that save failed.
       if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    const effectivePools = resolveEffectiveProviderPools({
-      settings,
-      providers: providerStatuses,
-      projectId: activeThread.projectId,
-    });
-    const targetPool = findPoolForInstance(effectivePools, instanceId);
-    const rememberedOptions = resolvePoolStickyModelOptions({
-      stickyOptionsByModelByProvider:
-        useComposerDraftStore.getState().stickyOptionsByModelByProvider,
-      instanceId,
-      model: resolvedModel,
-      poolMemberInstanceIds: targetPool?.members.map((member) => member.instanceId),
-    });
+    const rememberedOptions =
+      useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[resolvedModel];
     const threadSelection = activeThread.modelSelection;
     // This pick replaces the stored options, so the thread's own model carries them over.
     const pickOptions =
@@ -293,71 +245,12 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
       explicit: true,
       replaceOptions: true,
-      ...(options?.accountRouting !== undefined ? { accountRouting: options.accountRouting } : {}),
     });
     setStickyComposerModelSelection(nextModelSelection);
     if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
     if (options?.focusComposer !== false) scheduleComposerFocus();
   };
   const onProviderModelSelectStable = useStableCallback(onProviderModelSelect);
-  const onAccountRoutingChange = (
-    routing: ThreadAccountRouting | null,
-    instanceId: ProviderInstanceId,
-    model?: string,
-  ) => {
-    if (!activeThread) return;
-    cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
-    setComposerDraftAccountRouting(composerDraftTarget, routing);
-    const storedDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-    const draft = draftModelSelectionApplies(storedDraft, threadHasStarted(activeThread))
-      ? storedDraft
-      : null;
-    const shownInstanceId =
-      draft?.activeProvider ??
-      activeRuntime?.providerInstanceId ??
-      activeThread.modelSelection.instanceId;
-    const shownSelection =
-      draft?.modelSelectionByProvider[shownInstanceId] ?? activeThread.modelSelection;
-    if (instanceId !== shownInstanceId) {
-      onProviderModelSelect(instanceId, model ?? shownSelection.model, {
-        focusComposer: false,
-        accountRouting: routing,
-      });
-      return;
-    }
-    // Only push directly to the live thread when targeting its real current instance;
-    // switching to another instance waits for the next sent message so open questions stay intact.
-    if (!isLocalDraftThread && instanceId === activeThread.modelSelection.instanceId) {
-      void setThreadModelSelection({
-        environmentId,
-        input: {
-          threadId: activeThread.id,
-          modelSelection: shownSelection,
-          accountRouting: routing,
-        },
-      }).then((result) => {
-        if (result._tag === "Success") {
-          if (
-            Equal.equals(
-              useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
-                ?.accountRouting,
-              routing,
-            )
-          ) {
-            setComposerDraftAccountRouting(composerDraftTarget, undefined);
-          }
-          return;
-        }
-        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-          toastManager.add({
-            type: "error",
-            title: gt`Could not update account routing`,
-          });
-        }
-      });
-    }
-  };
-  const onAccountRoutingChangeStable = useStableCallback(onAccountRoutingChange);
   const onEnvModeChange = (mode: DraftThreadEnvMode) => {
     if (multipleModelSelections !== null) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
@@ -404,7 +297,6 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   return {
     getModelDisabledReason,
     handleRuntimeModeChangeStable,
-    onAccountRoutingChangeStable,
     onEnvModeChangeStable,
     onProviderModelSelectStable,
     onStartFromOriginChange,

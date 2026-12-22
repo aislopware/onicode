@@ -7,7 +7,6 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
-  ProviderPoolId,
   RunId,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -23,7 +22,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -630,7 +628,6 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
 
 it.effect.each([
   { status: "failed", error: "Weekly usage limit reached", mode: "queue", heldWarning: false },
-  { status: "failed", error: "Weekly usage limit reached", mode: "queue", heldWarning: true },
   { status: "failed", error: "Weekly usage limit reached", mode: "auto", heldWarning: false },
   // A declined steer: the active run completes without it and the message moves on to run:3.
   {
@@ -651,7 +648,6 @@ it.effect.each([
     lateFallback: true,
   },
   { status: "interrupted", error: "The run was stopped.", mode: "queue", heldWarning: false },
-  { status: "cancelled", error: "The run was cancelled.", mode: "queue", heldWarning: false },
   { status: "completed", error: null, mode: "queue", heldWarning: false },
   { status: "completed", error: null, mode: "queue", heldWarning: true },
   // Promoted to steer the active run: its own run is cancelled, its message joins run:1.
@@ -1223,15 +1219,12 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
     const launches = yield* Ref.make(0);
     const sends = yield* Ref.make<Array<{ threadId: ThreadId; freshContext?: boolean }>>([]);
     const launched = ThreadId.make("thread:fresh-session-task");
-    const holdNextSave = yield* Ref.make(false);
-    const heldSaves = yield* Queue.unbounded<Deferred.Deferred<void>>();
     const seedLaunched = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const layer = makeScheduledTaskServiceLayer({
       sql,
-      scheduler: { register: () => Effect.void, kick: () => Effect.void },
+      scheduler: { register: () => Effect.void },
       decorateLaunch: (real) => ({
         ...real,
-        isNonGitProject: () => Effect.succeed(false),
         launch: (input) =>
           Ref.update(launches, (n) => n + 1).pipe(
             Effect.andThen(Effect.flatten(Ref.get(seedLaunched))),
@@ -1248,18 +1241,6 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
               ...(input.freshContext === undefined ? {} : { freshContext: input.freshContext }),
             },
           ]).pipe(Effect.andThen(real.sendToThread(input))),
-      }),
-      // Only a worktree save asks, so a held one waits between its read and its write.
-      decorateManagedFolders: (real) => ({
-        ...real,
-        isScratchProject: () =>
-          Effect.gen(function* () {
-            if (!(yield* Ref.getAndSet(holdNextSave, false))) return false;
-            const release = yield* Deferred.make<void>();
-            yield* Queue.offer(heldSaves, release);
-            yield* Deferred.await(release);
-            return false;
-          }),
       }),
     });
     yield* Effect.gen(function* () {
@@ -1282,19 +1263,6 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
         }).pipe(Effect.orDie),
       );
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const raced = <A, E, E2>(
-        stale: Effect.Effect<A, E>,
-        concurrent: Effect.Effect<unknown, E2>,
-      ) =>
-        Effect.gen(function* () {
-          yield* Ref.set(holdNextSave, true);
-          const fiber = yield* Effect.forkChild(stale);
-          const release = yield* Queue.take(heldSaves);
-          yield* concurrent;
-          yield* Deferred.succeed(release, undefined);
-          return yield* Fiber.join(fiber);
-        });
-      const worktree = { type: "worktree", baseRef: "main" } as const;
       const input = {
         id: ScheduledTaskId.make("task:fresh-session"),
         title: "Triage",
@@ -1346,157 +1314,6 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
       });
       assert.equal(cleared.task.threadId, null);
       assert.equal(cleared.task.threadMode, "continue");
-      // A save that read the binding before another client cleared it leaves it cleared, whether
-      // it sends no thread or the thread it loaded.
-      const bind = service.upsert({ ...input, threadId: launched, threadMode: "continue" });
-      const unbind = service.upsert({
-        ...input,
-        threadId: null,
-        unbindThread: true,
-        threadMode: "continue",
-      });
-      for (const staleInput of [
-        { ...input, workspaceStrategy: worktree },
-        { ...input, workspaceStrategy: worktree, threadId: launched, threadMode: "continue" },
-      ] as const) {
-        yield* bind;
-        const stale = yield* raced(service.upsert(staleInput), unbind);
-        assert.equal(stale.task.threadId, null);
-        assert.equal(stale.task.threadMode, "continue");
-      }
-      // Nor does a save that read a new-thread task undo a bind made meanwhile.
-      yield* service.upsert({ ...input, threadMode: "new_thread" });
-      const rebound = yield* raced(service.upsert({ ...input, workspaceStrategy: worktree }), bind);
-      assert.equal(rebound.task.threadId, launched);
-      assert.equal(rebound.task.threadMode, "continue");
-      // A save that leaves the workspace as it read it keeps another client's change.
-      const renamed = yield* raced(
-        service.upsert({ ...input, title: "Renamed", workspaceStrategy: worktree }),
-        service.upsert({ ...input, threadId: launched, workspaceStrategy: { type: "root" } }),
-      );
-      assert.equal(renamed.task.title, "Renamed");
-      assert.deepEqual(renamed.task.workspaceStrategy, { type: "root" });
-      // A save whose workspace and model came from an earlier read keeps the ones another client
-      // stores during it.
-      const develop = { type: "worktree", baseRef: "develop" } as const;
-      const model = (name: string) => ({
-        instanceId: ProviderInstanceId.make("codex"),
-        model: name,
-      });
-      yield* service.upsert({ ...input, workspaceStrategy: worktree, modelSelection: model("a") });
-      const checked = {
-        expectedThreadId: launched,
-        expected: {
-          projectId: input.projectId,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-        },
-      } as const;
-      const kept = yield* raced(
-        service.upsert(
-          { ...input, title: "Kept", workspaceStrategy: worktree },
-          { ...checked, keepWorkspace: true, keepModelSelection: true },
-        ),
-        service.upsert({ ...input, workspaceStrategy: develop, modelSelection: model("b") }),
-      );
-      assert.equal(kept.task.title, "Kept");
-      assert.deepEqual(kept.task.workspaceStrategy, develop);
-      assert.deepEqual(kept.task.modelSelection, model("b"));
-      // A workspace the caller resets on purpose is written even when it matches what it read.
-      const reset = yield* raced(
-        service.upsert({ ...input, workspaceStrategy: develop }, { keepWorkspace: false }),
-        service.upsert({ ...input, workspaceStrategy: { type: "root" } }),
-      );
-      assert.deepEqual(reset.task.workspaceStrategy, develop);
-      // A save checked against the project and modes is refused when one changes during it.
-      const changed = yield* raced(
-        service
-          .upsert({ ...input, title: "Stale", workspaceStrategy: develop }, checked)
-          .pipe(Effect.flip),
-        service.upsert({ ...input, workspaceStrategy: develop, interactionMode: "plan" }),
-      );
-      assert.equal(changed.message, "The task changed while saving. Read the task again.");
-      const stored = (yield* service.list()).tasks[0];
-      assert.equal(stored?.title, input.title);
-      assert.equal(stored?.interactionMode, "plan");
-      yield* service.upsert({ ...input, threadId: launched, workspaceStrategy: { type: "root" } });
-      // A save made for one binding is refused once the task is bound elsewhere.
-      const refused = yield* raced(
-        service
-          .upsert({ ...input, workspaceStrategy: worktree }, { expectedThreadId: launched })
-          .pipe(Effect.flip),
-        unbind,
-      );
-      assert.equal(refused.message, "The task's thread changed while saving. Read the task again.");
-      assert.equal((yield* service.list()).tasks[0]?.threadId, null);
-      // Nor does it bring back a task deleted meanwhile.
-      const gone = yield* raced(
-        service
-          .upsert({ ...input, workspaceStrategy: worktree }, { expectedThreadId: null })
-          .pipe(Effect.flip),
-        service.delete({ id: input.id }),
-      );
-      assert.equal(gone.message, "Schedule task not found.");
-      assert.deepEqual((yield* service.list()).tasks, []);
-    }).pipe(Effect.provide(layer));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect("a Run Now whose caller goes away mid-launch still binds the launched thread", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const started = yield* Deferred.make<void>();
-    const finish = yield* Deferred.make<void>();
-    const launched = ThreadId.make("thread:caller-gone-task");
-    const layer = makeScheduledTaskServiceLayer({
-      sql,
-      scheduler: { register: () => Effect.void, kick: () => Effect.void },
-      decorateLaunch: (real) => ({
-        ...real,
-        launch: (input) =>
-          Deferred.succeed(started, undefined).pipe(
-            Effect.andThen(Deferred.await(finish)),
-            Effect.as(makeStubLaunchResult(launched, input)),
-            Effect.uninterruptible,
-          ),
-      }),
-      decorateThreadManagement: (real) => ({
-        ...real,
-        getThreadShell: (id) =>
-          id === launched
-            ? Effect.succeed({
-                projectId: ProjectId.make("project:test"),
-                deletedAt: null,
-              } as never)
-            : real.getThreadShell(id),
-      }),
-    });
-    yield* Effect.gen(function* () {
-      yield* seedThread(launched, ProjectId.make("project:test"));
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const { task } = yield* service.upsert({
-        id: ScheduledTaskId.make("task:caller-gone"),
-        title: "Triage",
-        prompt: "Triage new issues",
-        enabled: true,
-        schedule: { type: "interval", everyMs: 60_000 },
-        projectId: ProjectId.make("project:test"),
-        workspaceStrategy: { type: "root" },
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        threadMode: "fresh_session",
-      });
-
-      const run = yield* Effect.forkChild(service.runNow({ id: task.id }));
-      yield* Deferred.await(started);
-      yield* Effect.sync(() => run.interruptUnsafe());
-      yield* Deferred.succeed(finish, undefined);
-      yield* Fiber.await(run);
-
-      const [stored] = (yield* service.list()).tasks;
-      assert.equal(stored?.threadId, launched);
-      assert.notEqual(stored?.lastRunStatus, "failed");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -1506,7 +1323,7 @@ it.effect("a launch that fails because the project is gone records that reason",
     const sql = yield* SqlClient.SqlClient;
     const layer = makeScheduledTaskServiceLayer({
       sql,
-      scheduler: { register: () => Effect.void, kick: () => Effect.void },
+      scheduler: { register: () => Effect.void },
     });
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
@@ -1548,7 +1365,7 @@ it.effect.each([
       const retargeted = yield* Deferred.make<void>();
       const layer = makeScheduledTaskServiceLayer({
         sql,
-        scheduler: { register: () => Effect.void, kick: () => Effect.void },
+        scheduler: { register: () => Effect.void },
         decorateThreadManagement: (real) => ({
           ...real,
           sendToThread: (input) =>
@@ -1612,8 +1429,6 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
     const sql = yield* SqlClient.SqlClient;
     const projectId = ProjectId.make("project:test");
     const boundThreadId = ThreadId.make("thread:bound");
-    const staleSaveRead = yield* Deferred.make<void>();
-    const finishStaleSave = yield* Deferred.make<void>();
     const layer = makeScheduledTaskServiceLayer({
       sql,
       policy: {
@@ -1621,19 +1436,6 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
         organization: "Example Corp",
         limits: { maxRuntimeMode: "auto-accept-edits" },
       },
-      decorateLaunch: (real) => ({
-        ...real,
-        isNonGitProject: () => Effect.succeed(false),
-      }),
-      // Only a worktree save asks, which holds that save between its read and its write.
-      decorateManagedFolders: (real) => ({
-        ...real,
-        isScratchProject: () =>
-          Deferred.succeed(staleSaveRead, undefined).pipe(
-            Effect.andThen(Deferred.await(finishStaleSave)),
-            Effect.as(false),
-          ),
-      }),
     });
     yield* Effect.gen(function* () {
       yield* seedThread(boundThreadId, projectId);
@@ -1678,17 +1480,6 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
       yield* service.upsert({ ...bound, threadId: boundThreadId });
       // Nor when an edit omits the thread it stays bound to.
       yield* service.upsert(bound);
-      // An edit that read the binding is refused once the task is unbound, as its mode would be.
-      const staleSave = yield* Effect.forkChild(
-        service.upsert({ ...bound, workspaceStrategy: { type: "worktree", baseRef: "main" } }),
-      );
-      yield* Deferred.await(staleSaveRead);
-      yield* service.upsert({ ...bound, unbindThread: true, runtimeMode: "auto-accept-edits" });
-      yield* Deferred.succeed(finishStaleSave, undefined);
-      const stale = yield* Fiber.join(staleSave).pipe(Effect.flip);
-      assert.equal(stale.message, "The task's thread changed while saving. Read the task again.");
-      const unbound = (yield* service.list()).tasks.find((task) => task.id === bound.id);
-      assert.equal(unbound?.runtimeMode, "auto-accept-edits");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -1776,342 +1567,6 @@ it.effect("checks a task's destination thread only when the destination changes"
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("an editor's save is refused once the fields it loaded changed elsewhere", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    // Runs between a worktree save's read of the task and its commit.
-    let beforeCommit: Effect.Effect<unknown> = Effect.void;
-    const layer = makeScheduledTaskServiceLayer({
-      sql,
-      scheduler: { register: () => Effect.void, kick: () => Effect.void },
-      decorateLaunch: (real) => ({
-        ...real,
-        isNonGitProject: () =>
-          Effect.suspend(() => {
-            const run = beforeCommit;
-            beforeCommit = Effect.void;
-            return run;
-          }).pipe(Effect.as(false)),
-      }),
-      decorateManagedFolders: (real) => ({
-        ...real,
-        isScratchProject: () => Effect.succeed(false),
-      }),
-    });
-    yield* Effect.gen(function* () {
-      yield* seedThread(ThreadId.make("thread:a"), ProjectId.make("project:test"));
-      yield* seedThread(ThreadId.make("thread:b"), ProjectId.make("project:test"));
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const { task } = yield* service.upsert({
-        title: "Triage",
-        prompt: "Triage new issues",
-        enabled: true,
-        schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 3, 5] },
-        projectId: ProjectId.make("project:test"),
-        workspaceStrategy: { type: "root" },
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      });
-      const loaded = {
-        title: task.title,
-        prompt: task.prompt,
-        enabled: task.enabled,
-        schedule: task.schedule,
-      };
-      const save = { ...task, requireExisting: true, prompt: "Triage and label", expected: loaded };
-
-      // An agent pauses the task while the editor is open: the editor's save must not undo it.
-      yield* service.setEnabled({ id: task.id, enabled: false });
-      const refused = yield* service.upsert(save).pipe(Effect.flip);
-      assert.include(refused.message, "The task changed while saving");
-      const stored = (yield* service.list()).tasks.find((entry) => entry.id === task.id)!;
-      assert.deepInclude(stored, { enabled: false, prompt: "Triage new issues" });
-
-      // Saved against what is stored now, it goes through.
-      yield* service.upsert({ ...save, enabled: false, expected: { ...loaded, enabled: false } });
-      const saved = (yield* service.list()).tasks.find((entry) => entry.id === task.id)!;
-      assert.deepInclude(saved, { enabled: false, prompt: "Triage and label" });
-
-      // Where and how it runs is checked too.
-      const bound = {
-        ...task,
-        threadId: ThreadId.make("thread:a"),
-        threadMode: "continue",
-      } as const;
-      const { title, prompt, enabled, schedule, projectId, threadId, threadMode } = bound;
-      const { workspaceStrategy, modelSelection } = bound;
-      const edit = {
-        ...bound,
-        prompt: "Triage and close",
-        expected: {
-          title,
-          prompt,
-          enabled,
-          schedule,
-          projectId,
-          threadId,
-          threadMode,
-          workspaceStrategy,
-          modelSelection,
-          gateScript: null,
-        },
-      } as const;
-      for (const change of [
-        { threadId: ThreadId.make("thread:b") },
-        { threadMode: "fresh_session" },
-        { projectId: ProjectId.make("project:moved") },
-        { workspaceStrategy: { type: "existing_worktree", worktreePath: "/checkout" } },
-        { modelSelection: { ...modelSelection, model: "gpt-5.5" } },
-        { gateScript: "test -f ready" },
-      ] as const) {
-        yield* service.upsert({ ...bound, gateScript: null });
-        const { task: changed } = yield* service.upsert({ ...bound, gateScript: null, ...change });
-        const stale = yield* service.upsert(edit).pipe(Effect.flip);
-        assert.include(stale.message, "changed while saving", JSON.stringify(change));
-        assert.deepEqual((yield* service.list()).tasks, [changed]);
-      }
-      // A gate script changed between read and commit is refused at commit too.
-      const gateWorktree = { type: "worktree", baseRef: "main" } as const;
-      yield* service.upsert({
-        ...bound,
-        workspaceStrategy: gateWorktree,
-        gateScript: "test -f old",
-      });
-      beforeCommit = service
-        .upsert({ ...bound, workspaceStrategy: gateWorktree, gateScript: "test -f new" })
-        .pipe(Effect.orDie);
-      const racedGate = yield* service
-        .upsert({
-          ...edit,
-          workspaceStrategy: gateWorktree,
-          gateScript: null,
-          expected: {
-            ...edit.expected,
-            workspaceStrategy: gateWorktree,
-            gateScript: "test -f old",
-          },
-        })
-        .pipe(Effect.flip);
-      assert.include(racedGate.message, "changed while saving");
-      assert.equal((yield* service.list()).tasks[0]?.gateScript, "test -f new");
-      // Switching to a webhook clears any stored gate script so switching back never resurrects it.
-      const { task: webhooked } = yield* service.upsert({
-        ...bound,
-        schedule: { type: "webhook", signature: null },
-        gateScript: "test -f should-clear",
-      });
-      assert.isUndefined(webhooked.gateScript);
-      const { task: timedAgain } = yield* service.upsert({
-        ...bound,
-        schedule: bound.schedule,
-      });
-      assert.isUndefined(timedAgain.gateScript);
-      // Rebound after the save read the task, it is refused at commit.
-      const worktree = { type: "worktree", baseRef: "main" } as const;
-      yield* service.upsert({ ...bound, workspaceStrategy: worktree });
-      beforeCommit = service
-        .upsert({ ...bound, workspaceStrategy: worktree, threadId: ThreadId.make("thread:b") })
-        .pipe(Effect.orDie);
-      const raced = yield* service
-        .upsert({
-          ...edit,
-          workspaceStrategy: worktree,
-          expected: { ...edit.expected, workspaceStrategy: worktree },
-        })
-        .pipe(Effect.flip);
-      assert.include(raced.message, "The task's thread changed while saving");
-      // A move drops the thread, so one the first run binds meanwhile refuses it.
-      const { task: unmoved } = yield* service.upsert({
-        ...bound,
-        threadId: null,
-        unbindThread: true,
-        workspaceStrategy: worktree,
-      });
-      beforeCommit = service.upsert({ ...bound, workspaceStrategy: worktree }).pipe(Effect.orDie);
-      const moved = yield* service
-        .upsert({
-          ...edit,
-          threadId: null,
-          projectId: ProjectId.make("project:moved"),
-          workspaceStrategy: worktree,
-          expected: {
-            ...edit.expected,
-            threadId: unmoved.threadId,
-            workspaceStrategy: worktree,
-          },
-        })
-        .pipe(Effect.flip);
-      assert.include(moved.message, "The task's thread changed while saving");
-      // A thread the first run bound meanwhile is kept, so it refuses nothing.
-      yield* service.upsert(bound);
-      const unbound = { ...edit, threadId: null, expected: { ...edit.expected, threadId: null } };
-      const { task: kept } = yield* service.upsert(unbound);
-      assert.deepInclude(kept, { prompt: "Triage and close", threadId: bound.threadId });
-      yield* service.upsert({ ...task, unbindThread: true, enabled: false });
-
-      // A checked save cannot bring back a task deleted meanwhile, even without requireExisting.
-      yield* service.delete({ id: task.id });
-      const { requireExisting: _, ...unchecked } = save;
-      const gone = yield* service
-        .upsert({ ...unchecked, enabled: false, expected: { ...loaded, enabled: false } })
-        .pipe(Effect.flip);
-      assert.include(gone.message, "Schedule task not found");
-      assert.deepEqual((yield* service.list()).tasks, []);
-    }).pipe(Effect.provide(layer));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect(
-  "exports C-3 replicas without webhook secrets, auto-disables movedFrom tasks, warns on consolidation duplicates, and gates missed catch-up on 15s reconcile timeout",
-  () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const launches = yield* Ref.make(0);
-      const reconcileGateDone = yield* Deferred.make<void>();
-      const reconciledFlag = yield* Ref.make(false);
-
-      // Seed a missed scheduled task in the past (before boot).
-      const pastIso = "2020-01-01T00:00:00.000Z";
-      yield* insertRow(
-        sql,
-        {
-          id: "scheduled-task:missed-before-boot",
-          next: pastIso,
-          enabled: 1,
-          status: "never",
-          scheduleJson: '{"type":"interval","everyMs":3600000}',
-        },
-        pastIso,
-      );
-
-      const layer = makeScheduledTaskServiceLayer({
-        sql,
-        decorateLaunch: (real) => ({
-          ...real,
-          isNonGitProject: () => Effect.succeed(false),
-          launch: (input) =>
-            Ref.update(launches, (n) => n + 1).pipe(
-              Effect.as(makeStubLaunchResult(ThreadId.make("thread:launched"), input)),
-            ),
-        }),
-      }).pipe(
-        Layer.provide(
-          Layer.succeed(
-            ScheduledTaskService.ScheduledTaskReconcileGate,
-            ScheduledTaskService.ScheduledTaskReconcileGate.of({
-              awaitFirstReconcile: Deferred.await(reconcileGateDone),
-              isReconciled: Ref.get(reconciledFlag),
-            }),
-          ),
-        ),
-      );
-
-      yield* Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-
-        // Before 15s timeout: gate holds scheduled-tasks source, nothing launches.
-        yield* TestClock.adjust("10 seconds");
-        assert.strictEqual(yield* Ref.get(launches), 0);
-
-        // At 15s timeout without reconcile: missed catch-up fire is skipped, NOT launched!
-        yield* TestClock.adjust("10 seconds");
-        assert.strictEqual(yield* Ref.get(launches), 0);
-
-        // Create a webhook task and a regular task, then export C-3 replicas.
-        const { task: webhookTask } = yield* service.upsert({
-          title: "CI Hook",
-          prompt: "Handle hook",
-          enabled: true,
-          schedule: { type: "webhook" },
-          projectId: ProjectId.make("project:test"),
-          workspaceStrategy: { type: "root" },
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-        });
-        assert.isDefined(webhookTask.webhook);
-
-        const { task: dailyTask } = yield* service.upsert(
-          {
-            title: "Daily Triage",
-            prompt: "Triage",
-            enabled: true,
-            schedule: { type: "fixed_time", timeOfDay: "09:00" },
-            projectId: ProjectId.make("project:test"),
-            workspaceStrategy: { type: "root" },
-            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            gateScript: 'test -n "$(git status --porcelain)"',
-          },
-          { movedFrom: { memberId: "member-other", taskId: "scheduled-task:old-1" } },
-        );
-
-        assert.isDefined(service.exportOwnedScheduleReplicas);
-        assert.isDefined(service.applyRemoteScheduleReplicas);
-        assert.isDefined(service.checkMemoryConsolidationDuplicates);
-
-        const exported = yield* service.exportOwnedScheduleReplicas!({
-          ownerMemberId: "member-self",
-          ownerLabel: "mac-mini",
-          repoScopeKeyForProject: () => "github.com/aislopware/onicode",
-        });
-        const exportedHook = exported.find((r) => r.taskId === webhookTask.id);
-        assert.isDefined(exportedHook);
-        // Never exports webhook token or secret!
-        assert.isFalse("webhook" in (exportedHook as object));
-        assert.isFalse("webhookToken" in (exportedHook as object));
-        assert.isFalse("webhookSecret" in (exportedHook as object));
-        assert.isUndefined(exportedHook?.hasGateScript);
-        const exportedDaily = exported.find((r) => r.taskId === dailyTask.id);
-        assert.strictEqual(exportedDaily?.hasGateScript, true);
-        assert.isFalse("gateScript" in (exportedDaily as object));
-        assert.deepStrictEqual(exportedDaily?.movedFrom, {
-          memberId: "member-other",
-          taskId: "scheduled-task:old-1",
-        });
-
-        // Receiving a remote replica with `movedFrom` targeting our local dailyTask auto-disables it!
-        const applied = yield* service.applyRemoteScheduleReplicas!(
-          [
-            {
-              ownerMemberId: "member-peer",
-              ownerLabel: "MacBook Pro",
-              taskId: ScheduledTaskId.make("scheduled-task:peer-successor"),
-              title: "Daily Triage (Moved)",
-              prompt: "Triage",
-              enabled: true,
-              schedule: { type: "fixed_time", timeOfDay: "09:00" },
-              timeZone: "UTC",
-              threadMode: "new_thread",
-              hasBoundThread: false,
-              nextRunAt: null,
-              lastRunAt: null,
-              lastRunStatus: "never",
-              updatedAt: "2026-12-09T00:00:00.000Z",
-              repoScopeKey: "github.com/aislopware/onicode",
-              movedFrom: { memberId: "member-self", taskId: dailyTask.id },
-              isMemoryConsolidation: true,
-            },
-          ],
-          "member-self",
-        );
-        assert.deepStrictEqual(applied.autoDisabledTaskIds, [dailyTask.id]);
-        const updatedDaily = (yield* service.list()).tasks.find((t) => t.id === dailyTask.id);
-        assert.isFalse(updatedDaily?.enabled);
-
-        // Memory consolidation duplicate check warns about peer's enabled consolidation task on same repo.
-        const warnings = yield* service.checkMemoryConsolidationDuplicates!(
-          "github.com/aislopware/onicode",
-          "member-self",
-        );
-        assert.strictEqual(warnings.length, 1);
-        assert.include(warnings[0]!.warning, "MacBook Pro");
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
 it.effect("a task paused while the scheduler checks for a queued run does not start", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -2146,7 +1601,6 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
                 ),
               )
             : Effect.void,
-        kick: () => Effect.void,
       },
       decorateThreadManagement: (real) => ({
         ...real,
@@ -2199,11 +1653,11 @@ it.effect(
   "a worktree task in a plain folder that holds tracked repositories keeps its worktree",
   () =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
       const launched = yield* Ref.make<Array<{ readonly type: string }>>([]);
+      const sql = yield* SqlClient.SqlClient;
       const layer = makeScheduledTaskServiceLayer({
         sql,
-        scheduler: { register: () => Effect.void, kick: () => Effect.void },
+        scheduler: { register: () => Effect.void },
         decorateLaunch: (real) => ({
           ...real,
           isNonGitProject: () => Effect.succeed(true),
@@ -2246,80 +1700,6 @@ it.effect(
           (yield* Ref.get(launched)).map((strategy) => strategy.type),
           ["worktree"],
         );
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect(
-  "keeps modelSelection independent from accountRouting and clears stale routing on instance change",
-  () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const layer = makeScheduledTaskServiceLayer({
-        sql,
-        scheduler: { register: () => Effect.void, kick: () => Effect.void },
-      });
-      yield* Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        const taskId = ScheduledTaskId.make("task:routing-independence");
-        const base: ScheduledTaskUpsertInput = {
-          id: taskId,
-          title: "Daily sweep",
-          prompt: "Sweep",
-          enabled: true,
-          schedule: { type: "interval" as const, everyMs: 60_000 },
-          projectId: ProjectId.make("project:test"),
-          threadId: null,
-          threadMode: "new_thread" as const,
-          workspaceStrategy: { type: "root" as const },
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("antigravity"),
-            model: "gemini-4-neon",
-          },
-          accountRouting: {
-            mode: "auto" as const,
-            poolId: ProviderPoolId.make("antigravity-accounts"),
-          },
-          runtimeMode: "full-access" as const,
-          interactionMode: "default" as const,
-        };
-        yield* service.upsert(base);
-
-        // Concurrent Settings edit changes the model while MCP updates only accountRouting.
-        yield* service.upsert({
-          ...base,
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("antigravity"),
-            model: "gemini-4-carbon",
-          },
-        });
-        const { task: routingEdited } = yield* service.upsert(
-          {
-            ...base,
-            accountRouting: {
-              mode: "pinned" as const,
-              poolId: ProviderPoolId.make("antigravity-accounts"),
-            },
-          },
-          { keepModelSelection: true, keepAccountRouting: false },
-        );
-        assert.equal(routingEdited.modelSelection.model, "gemini-4-carbon");
-        assert.deepEqual(routingEdited.accountRouting, {
-          mode: "pinned",
-          poolId: ProviderPoolId.make("antigravity-accounts"),
-        });
-
-        // Changing to a different instanceId without supplying accountRouting clears stale routing.
-        const { accountRouting: _omitted, ...withoutRouting } = base;
-        const { task: switchedProvider } = yield* service.upsert({
-          ...withoutRouting,
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
-            model: "claude-opus-5-5",
-          },
-        });
-        assert.equal(switchedProvider.modelSelection.instanceId, "claudeAgent");
-        assert.isNull(switchedProvider.accountRouting ?? null);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

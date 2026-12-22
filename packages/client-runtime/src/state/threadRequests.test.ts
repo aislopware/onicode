@@ -3,7 +3,6 @@ import { threadKey } from "./entities.ts";
 import {
   EnvironmentId,
   EventId,
-  ExecId,
   MessageId,
   ThreadId,
   type ScopedThreadRef,
@@ -12,7 +11,6 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
-  hubCardRequestId,
 } from "@onicode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
@@ -30,9 +28,6 @@ import {
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
-  approvalDecisionBlocked,
-  codeModeCardNotes,
-  codeModeScriptPreview,
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
   appendUnsentAnswers,
@@ -80,7 +75,7 @@ describe("declining approvals before sending", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  it.each([AsyncResult.failure(Cause.fail("decline failed")), undefined])(
+  it.each([AsyncResult.failure(Cause.fail("decline failed"))])(
     "does not send when a decline is unsuccessful: %s",
     async (response) => {
       const send = vi.fn();
@@ -121,128 +116,6 @@ describe("declining approvals before sending", () => {
       true,
     );
     expect(respond.mock.calls).toEqual([[approval.requestId, "decline", "Safer please."]]);
-  });
-});
-
-describe("approving a card that needs providers:manage", () => {
-  it("blocks approving instructions and plugin cards without it, and nothing else", () => {
-    const cards = ["instructions:environment", "plugin:install:acme"].map((key) =>
-      RuntimeRequestId.make(hubCardRequestId(key)),
-    );
-    const other = RuntimeRequestId.make(hubCardRequestId("browser:open"));
-    for (const card of cards) {
-      expect(approvalDecisionBlocked(card, "accept", false)).toBe(true);
-      expect(approvalDecisionBlocked(card, "acceptForSession", false)).toBe(true);
-      expect(approvalDecisionBlocked(card, "decline", false)).toBe(false);
-      expect(approvalDecisionBlocked(card, "cancel", false)).toBe(false);
-      expect(approvalDecisionBlocked(card, "accept", true)).toBe(false);
-    }
-    expect(approvalDecisionBlocked(other, "accept", false)).toBe(false);
-    expect(approvalDecisionBlocked(requestId, "accept", false)).toBe(false);
-  });
-});
-
-describe("a push hooks approval", () => {
-  const pushHooks = {
-    branch: "feature/greeting",
-    files: [".husky/pre-push"],
-    commands: [{ name: "checks", command: "pnpm run checks" }],
-  };
-  const codeMode = {
-    script: "const t = await oni.threads.read({ threadId });",
-    manifest: [],
-  };
-  const proposal = {
-    scope: "environment" as const,
-    patch: "@@ -1,1 +1,1 @@\n-Use npm.\n+Use pnpm.",
-    addedLines: 1,
-    removedLines: 1,
-  };
-  const pending = (
-    item:
-      | { readonly pushHooks: typeof pushHooks }
-      | { readonly appName: string }
-      | {
-          readonly codeMode: typeof codeMode;
-          readonly pushHooksByCwd: Record<string, typeof pushHooks>;
-        }
-      | { readonly appName: string; readonly instructionsProposal: typeof proposal },
-  ) =>
-    derivePendingThreadRequests({
-      runtimeRequests: [{ ...projection.runtimeRequests[0]!, kind: "mcp-elicitation" }],
-      turnItems: [
-        {
-          id: TurnItemId.make("push-hooks-approval-item"),
-          threadId: v2Projection.thread.id,
-          runId: null,
-          nodeId,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 0,
-          status: "waiting",
-          title: null,
-          startedAt: v2Now,
-          completedAt: null,
-          updatedAt: v2Now,
-          type: "approval_request",
-          requestId,
-          requestKind: "mcp-elicitation",
-          prompt: "Push feature/greeting and run this repository's hook file .husky/pre-push?",
-          ...item,
-        },
-      ],
-    }).approvals[0]!;
-
-  it("carries what Onicode names and no app, and another server's request its app", () => {
-    const own = pending({ pushHooks });
-    expect(own.pushHooks).toEqual(pushHooks);
-    expect(own).not.toHaveProperty("appName");
-    expect(own.detail).toBe(
-      "Push feature/greeting and run this repository's hook file .husky/pre-push?",
-    );
-
-    const other = pending({ appName: "deploys" });
-    expect(other.appName).toBe("deploys");
-    expect(other).not.toHaveProperty("pushHooks");
-    expect(other).not.toHaveProperty("codeMode");
-
-    const script = pending({ codeMode, pushHooksByCwd: { "/work/app": pushHooks } });
-    expect(script.codeMode).toEqual(codeMode);
-    expect(script.pushHooksByCwd).toEqual({ "/work/app": pushHooks });
-
-    const instructions = pending({ appName: "Onicode", instructionsProposal: proposal });
-    expect(instructions.instructionsProposal).toEqual(proposal);
-    expect(other).not.toHaveProperty("instructionsProposal");
-  });
-
-  it("notes only a script's background run, whatever else an older server's card carries", () => {
-    expect(codeModeCardNotes(codeMode)).toEqual([]);
-    expect(
-      codeModeCardNotes({
-        ...codeMode,
-        background: true,
-        hydrated: {
-          from: ExecId.make("exec-7"),
-          names: ["rows", "cfg"],
-          declarations: [{ name: "parseRow", execId: ExecId.make("exec-3") }],
-        },
-        packages: [{ name: "yaml", version: "2.9.1", integrity: "sha512-x" }],
-        taint: { sources: ["oni.fetch"], sinks: ["oni.git.push"] },
-        offerServers: ["linear"],
-      }),
-    ).toEqual([{ label: "Background", detail: "Runs for up to 6 hours after this turn." }]);
-  });
-
-  it("collapses a script past twenty lines until expanded", () => {
-    const lines = Array.from({ length: 21 }, (_, index) => `line ${index + 1}`);
-    expect(codeModeScriptPreview(lines.slice(0, 20).join("\n"), false).hiddenLines).toBe(0);
-    expect(codeModeScriptPreview(lines.join("\n"), false)).toEqual({
-      text: lines.slice(0, 20).join("\n"),
-      hiddenLines: 1,
-    });
-    expect(codeModeScriptPreview(lines.join("\n"), true).hiddenLines).toBe(0);
   });
 });
 
@@ -315,27 +188,9 @@ describe("announcing resolved thread requests", () => {
     ]);
 
     expect(recorder.events).toEqual([
-      {
-        environmentId,
-        threadId,
-        pendingRequestIds: [first],
-        unansweredRequestIds: [],
-        settledRequestIds: [],
-      },
-      {
-        environmentId,
-        threadId,
-        pendingRequestIds: [second],
-        unansweredRequestIds: [first],
-        settledRequestIds: [first],
-      },
-      {
-        environmentId,
-        threadId,
-        pendingRequestIds: [],
-        unansweredRequestIds: [first],
-        settledRequestIds: [first, second],
-      },
+      { environmentId, threadId, pendingRequestIds: [first], unansweredRequestIds: [] },
+      { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [first] },
+      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [first] },
     ]);
   });
 });

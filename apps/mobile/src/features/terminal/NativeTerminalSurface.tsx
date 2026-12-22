@@ -34,7 +34,6 @@ import { createTerminalOutputWriter } from "./terminalOutputWriter";
 
 interface TerminalInputEvent {
   readonly data: string;
-  readonly binary?: boolean;
 }
 
 interface TerminalResizeEvent {
@@ -63,7 +62,7 @@ interface TerminalSurfaceProps extends ViewProps {
   readonly captureRequest?: number;
   readonly onCapture?: (text: string) => void;
   readonly theme?: TerminalTheme;
-  readonly onInput: (data: string, binary?: true) => void;
+  readonly onInput: (data: string) => void;
   readonly onPaste?: (text: string) => void;
   readonly onResize: (size: { readonly cols: number; readonly rows: number }) => void;
 }
@@ -92,8 +91,8 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
   const fontSize = props.fontSize ?? MOBILE_TYPOGRAPHY.label.fontSize;
   const gt = useGT();
   const inputRef = useRef<TextInputInstance>(null);
-  const { themeAppearance, terminalFontFamily } = useAppearancePreferences();
-  const theme = props.theme ?? getMobileTerminalTheme(themeAppearance);
+  const { themeAppearance, themeId, monoFontFamily } = useAppearancePreferences();
+  const theme = props.theme ?? getMobileTerminalTheme(themeId, themeAppearance);
   const statusLabel = props.readOnly
     ? gt`Viewing terminal output.`
     : props.isRunning
@@ -146,7 +145,7 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
             selectable
             style={{
               color: theme.foreground,
-              fontFamily: terminalFontFamily,
+              fontFamily: monoFontFamily,
               fontSize,
               lineHeight: Math.round(fontSize * 1.35),
             }}
@@ -174,7 +173,7 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
           style={{
             color: theme.foreground,
             flex: 1,
-            fontFamily: terminalFontFamily,
+            fontFamily: monoFontFamily,
             padding: 0,
           }}
           onSubmitEditing={(event) => {
@@ -220,10 +219,9 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
   grid,
   ...props
 }: ReadyTerminalSurfaceProps) {
-  const gt = useGT();
   const fontSize = props.fontSize ?? MOBILE_TYPOGRAPHY.label.fontSize;
-  const { themeAppearance, terminalFontFamily } = useAppearancePreferences();
-  const theme = props.theme ?? getMobileTerminalTheme(themeAppearance);
+  const { themeAppearance, themeId, monoFontFamily } = useAppearancePreferences();
+  const theme = props.theme ?? getMobileTerminalTheme(themeId, themeAppearance);
   const { onInput, onResize } = props;
   const NativeTerminalSurfaceView = resolveNativeTerminalSurfaceView();
   const gridCols = grid?.cols;
@@ -271,7 +269,7 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
     if (!props.isRunning || props.readOnly) {
       return;
     }
-    onInput(event.nativeEvent.data, event.nativeEvent.binary === true || undefined);
+    onInput(event.nativeEvent.data);
   };
   const handleNativeResize = (event: NativeSyntheticEvent<TerminalResizeEvent>) => {
     // The first grid event comes from the mounted native surface, after registration.
@@ -285,7 +283,6 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
   if (NativeTerminalSurfaceView) {
     return (
       <View style={props.style}>
-        {/* oxlint-disable-next-line react/static-components -- The resolver returns a cached native component with stable identity. */}
         <NativeTerminalSurfaceView
           ref={nativeRef}
           appearanceScheme={themeAppearance}
@@ -298,15 +295,8 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
           terminalKey={props.terminalKey}
           initialBuffer={streaming ? "" : props.buffer}
           fontSize={fontSize}
-          fontFamily={terminalFontFamily}
+          fontFamily={monoFontFamily}
           sharedGrid={sharedGrid}
-          labels={{
-            selectText: gt({ context: "edit menu item" })`Select Text`,
-            title: gt`Terminal text`,
-            copyAll: gt({ context: "button, copies the terminal text" })`Copy All`,
-            output: gt`Terminal output`,
-            done: gt({ context: "button that closes the sheet" })`Done`,
-          }}
           style={{ flex: 1 }}
           themeConfig={buildGhosttyThemeConfig(theme)}
           onInput={handleNativeInput}

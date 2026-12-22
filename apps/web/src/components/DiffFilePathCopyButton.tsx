@@ -1,6 +1,6 @@
 import { formatFilePathForClipboard } from "@onicode/client-runtime/media-actions";
 import { useMessages, useGT } from "gt-react";
-import { CheckIcon, CopyIcon } from "~/icons";
+import { CheckIcon, CopyIcon } from "lucide-react";
 import { useRef } from "react";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { ANCHORED_COPY_TOAST_TIMEOUT_MS, showAnchoredCopyErrorToast } from "./ui/anchoredCopyToast";

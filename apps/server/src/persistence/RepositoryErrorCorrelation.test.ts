@@ -14,7 +14,6 @@ const issuedAt = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const expiresAt = DateTime.makeUnsafe("2027-06-20T00:00:00.000Z");
 const now = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
 const scopes: ReadonlyArray<AuthEnvironmentScope> = ["access:read"];
-
 const layerAuthPairingLink = AuthPairingLinks.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );

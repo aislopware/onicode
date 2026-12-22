@@ -11,13 +11,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Sse from "effect/encoding/Sse";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   EXECUTION_ENDS,
   imagePreviewMime,
-  NativeMediaJob,
+  NativeImageJob,
   OpenCode2Client,
   OpenCode2ImageError,
   OpenCode2SilentStreamError,
@@ -49,7 +50,7 @@ const isExecutionEnd = (type: string): type is (typeof EXECUTION_ENDS)[number] =
 const decodeJobs = Schema.decodeUnknownEffect(
   Schema.Struct({ data: Schema.Array(Schema.Unknown) }),
 );
-const decodeMediaJob = Schema.decodeUnknownOption(NativeMediaJob);
+const decodeImageJob = Schema.decodeUnknownOption(NativeImageJob);
 
 // Heartbeats arrive every 10-15 seconds; longer silence means stuck, not idle.
 const SILENT_STREAM_TIMEOUT = "45 seconds";
@@ -126,6 +127,76 @@ const basicAuthorization = (password: string | Redacted.Redacted) => {
   return `Basic ${Buffer.from(`${OPENCODE_USERNAME}:${plain}`, "utf8").toString("base64")}`;
 };
 
+const MESSAGE_LIST_URL = /\/api\/session\/[^/?#]+\/message(?:[?#]|$)/;
+const MESSAGE_GET_URL = /\/api\/session\/[^/?#]+\/message\/[^/?#]+(?:[?#]|$)/;
+
+/** Reads only the page's shape; each message stays opaque for the real schema to judge. */
+const MessagePage = Schema.fromJsonString(
+  Schema.StructWithRest(Schema.Struct({ data: Schema.Array(Schema.Unknown) }), [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]),
+);
+const decodePage = Schema.decodeUnknownOption(MessagePage);
+const encodePage = Schema.encodeSync(MessagePage);
+const MessageEnvelope = Schema.fromJsonString(
+  Schema.StructWithRest(Schema.Struct({ data: Schema.Unknown }), [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]),
+);
+const decodeMessage = Schema.decodeUnknownOption(MessageEnvelope);
+const encodeMessage = Schema.encodeSync(MessageEnvelope);
+
+const CompactionWithRecent = Schema.Struct({
+  type: Schema.Literal("compaction"),
+  status: Schema.Literals(["running", "completed"]),
+  metadata: Schema.optionalKey(Schema.Unknown),
+});
+const isCompactionWithRecent = Schema.is(CompactionWithRecent);
+const isLegacyMetadata = Schema.is(Schema.Struct({ recent: Schema.String }));
+
+const fillCompactionRecent = (message: unknown) =>
+  isCompactionWithRecent(message) && !("recent" in message)
+    ? { ...message, recent: isLegacyMetadata(message.metadata) ? message.metadata.recent : "" }
+    : message;
+
+/**
+ * OpenCode 2.1 dropped a compaction's `recent`, which the bundled 2.0.28 schema requires.
+ * Migrated pre-2.1 compactions keep it under `metadata.recent`; native 2.1 ones have none.
+ * Onicode never reads it, so fill the gap; every other field still validates downstream.
+ */
+const fillCompactionRecents = HttpClient.transformResponse(
+  Effect.fnUntraced(function* (
+    pending: Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>,
+  ) {
+    const response = yield* pending;
+    const { request } = response;
+    const list = MESSAGE_LIST_URL.test(request.url);
+    if (
+      request.method !== "GET" ||
+      response.status !== 200 ||
+      (!list && !MESSAGE_GET_URL.test(request.url))
+    ) {
+      return response;
+    }
+    const text = yield* response.text;
+    const filled = list
+      ? Option.map(decodePage(text), (page) =>
+          encodePage({ ...page, data: page.data.map(fillCompactionRecent) }),
+        )
+      : Option.map(decodeMessage(text), (envelope) =>
+          encodeMessage({ ...envelope, data: fillCompactionRecent(envelope.data) }),
+        );
+    // The response caches its body, so the untouched one still decodes downstream.
+    if (Option.isNone(filled)) return response;
+    // The filled body is longer than the one the server measured.
+    const { "content-length": _, ...headers } = response.headers;
+    return HttpClientResponse.fromWeb(
+      request,
+      new Response(filled.value, { status: response.status, headers }),
+    );
+  }),
+);
+
 /** @public */
 export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.HttpClient> =
   Effect.gen(function* () {
@@ -138,7 +209,7 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
           HttpClientRequest.setHeader("Authorization", basicAuthorization(password)),
         );
         return OpenCode.make({ baseUrl }).pipe(
-          Effect.provideService(HttpClient.HttpClient, authenticated),
+          Effect.provideService(HttpClient.HttpClient, fillCompactionRecents(authenticated)),
           Effect.map((client) => ({
             client,
             usageLimits: (directory) =>
@@ -175,10 +246,10 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
                 .post(`${baseUrl}/api/experimental/job/${encodeURIComponent(id)}/cancel`)
                 .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.asVoid);
             }),
-            mediaJobs: (sessionID, kind) =>
+            imageJobs: (sessionID: string) =>
               authenticated
                 .get(`${baseUrl}/api/experimental/job`, {
-                  urlParams: { sessionID, kind },
+                  urlParams: { sessionID, kind: "image" },
                 })
                 .pipe(
                   Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -186,10 +257,8 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
                   Effect.flatMap(decodeJobs),
                   Effect.map((page) =>
                     page.data.flatMap((item) => {
-                      const job = decodeMediaJob(item);
-                      return Option.isSome(job) &&
-                        job.value.kind === kind &&
-                        job.value.sessionID === sessionID
+                      const job = decodeImageJob(item);
+                      return Option.isSome(job) && job.value.sessionID === sessionID
                         ? [job.value]
                         : [];
                     }),

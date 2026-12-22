@@ -14,10 +14,7 @@ const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
 }));
 
-vi.mock(import("~/browser/useOpenLink"), async (original) => ({
-  ...(await original()),
-  useOpenLink: () => state.openLink,
-}));
+vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
 
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -57,13 +54,12 @@ function setup() {
   state.update.mockResolvedValue({ _tag: "Success", value: undefined });
   state.canUpdate = true;
   state.timestampFormat = "locale";
-  resetSummaryViewsForTests();
   state.openLink.mockClear();
 }
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
-import { PullRequestSummaryTab, resetSummaryViewsForTests } from "./PullRequestSummaryTab";
+import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),

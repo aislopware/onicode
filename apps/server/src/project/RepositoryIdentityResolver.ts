@@ -4,7 +4,6 @@ import { repositoryPathFromRemoteUrl } from "@onicode/source-control-core/server
 import { withoutRemoteUrlCredentials } from "@onicode/shared/cloneUrl";
 import { canonicalRepositoryPath, normalizeGitRemoteUrl } from "@onicode/shared/git";
 import { isSshRemoteUrl } from "@onicode/shared/sourceControl";
-import * as ByteSize from "effect/ByteSize";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -19,31 +18,26 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import {
-  parseConfiguredRemoteUrls,
-  preferredRemoteUrl,
-  sourceControlDefinitions,
-} from "../sourceControl/sourceControlDefinitions.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
-import {
-  ceilingDirectoriesEnv,
-  explicitBareRepositoryEnv,
-  unsetInheritedRepositoryEnv,
-} from "../vcs/VcsProcess.ts";
+import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
 const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 // Minute-by-minute sweeps need cached hits; clone, publish and PR discovery force refresh.
-const DEFAULT_RESOLVED_CACHE_TTL = Duration.minutes(15);
-const DEFAULT_UNKNOWN_CACHE_TTL = Duration.minutes(1);
+const DEFAULT_POSITIVE_CACHE_TTL = Duration.minutes(15);
+const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 // Pull request reads resolve every project and tracked folder at once, and entries filled
 // together expire together; uncapped, that started hundreds of Git processes in one burst.
 const GIT_PROCESS_CONCURRENCY = 4;
-const MAX_GITFILE_HOPS = 8;
-const MAX_GIT_CONFIG_SCAN_BYTES = 1024n * 1024n;
-const GIT_CONFIG_INCLUDE_SECTION_RE = /^\s*\[\s*include(?:if)?\b/im;
+
+// A repository without a usable remote. With a stamp of the config files that said so, the miss
+// keeps the positive TTL until one of them changes, so sweeps stop re-running Git for it.
+class Unresolved extends Data.Class<{ readonly stamp: string | undefined }> {}
+
+const REMOTE_CONFIG_PATTERN = "^(remote\\..*\\.(url|gh-resolved)|include(if\\..*)?\\.path)$";
+const INCLUDE_CONFIG_LINE = /^include(?:if\..*)?\.path(?: |$)/u;
 
 // Git did not answer (a stalled disk or FUSE mount), so the repository is unknown, not missing.
 export class RepositoryIdentityUnavailableError extends Schema.TaggedError<RepositoryIdentityUnavailableError>()(
@@ -86,6 +80,35 @@ function isLocalRemoteUrl(url: string): boolean {
   return colonIndex === -1 || (slashIndex !== -1 && slashIndex < colonIndex);
 }
 
+// `github:owner/repo` reads as scp syntax with a dotless host; an explicit `https://gitlab/` does not.
+function isInsteadOfShorthand(url: string): boolean {
+  return (
+    !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) &&
+    parseGitRemoteHost(url)?.hostname.includes(".") === false
+  );
+}
+
+const isRecognizedRemote = (url: string) =>
+  (sourceControlDefinitions.recognizeRemote(url)?.kind ?? "unknown") !== "unknown";
+
+// `git remote -v` applies url.*.insteadOf, which can point a GitHub remote at a proxy or mirror.
+// A recognized configured URL wins unless it is a shorthand like `github:` rewritten to a forge.
+function parseConfiguredRemoteUrls(config: string, emptyClears: boolean): Map<string, string> {
+  const urls = new Map<string, string>();
+  for (const line of config.split("\n")) {
+    const match = /^remote\.([^ ]+)\.url(?: (.*))?$/u.exec(line);
+    if (!match?.[1]) continue;
+    // Git fetches from the first of several configured URLs; from Git 2.46 an empty value clears
+    // the ones before it.
+    if (!match[2]) {
+      if (emptyClears) urls.delete(match[1]);
+    } else if (!urls.has(match[1])) {
+      urls.set(match[1], match[2]);
+    }
+  }
+  return urls;
+}
+
 function parseRemoteFetchUrls(
   stdout: string,
   configuredUrls: ReadonlyMap<string, string>,
@@ -99,7 +122,11 @@ function parseRemoteFetchUrls(
     const [, remoteName = "", fetchUrl = "", direction = ""] = match;
     const configuredUrl = configuredUrls.get(remoteName);
     const remoteUrl =
-      configuredUrl === undefined ? fetchUrl : preferredRemoteUrl(configuredUrl, fetchUrl);
+      configuredUrl !== undefined &&
+      isRecognizedRemote(configuredUrl) &&
+      !(isInsteadOfShorthand(configuredUrl) && isRecognizedRemote(fetchUrl))
+        ? configuredUrl
+        : fetchUrl;
     if (
       direction !== "fetch" ||
       remoteName.length === 0 ||
@@ -201,21 +228,14 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
       })
       .pipe(Effect.option);
     if (result._tag === "None" || result.value.code !== 0) return remoteUrl;
-    const lines = result.value.stdout.split("\n");
-    const hostName = lines
+    const hostName = result.value.stdout
+      .split("\n")
       .find((line) => line.startsWith("hostname "))
       ?.slice("hostname ".length)
       .trim()
       .toLowerCase();
-    const port = lines
-      .find((line) => line.startsWith("port "))
-      ?.slice("port ".length)
-      .trim();
-    // Aliases on one self-hosted machine may reach different forges through different ports.
-    const nonDefaultPort = port !== undefined && port !== "22";
     if (
       hostName === undefined ||
-      (nonDefaultPort && !sourceControlDefinitions.findByPublicHost(hostName)) ||
       !SSH_HOST_NAME.test(hostName) ||
       IPV4.test(hostName) ||
       hostName === host.toLowerCase() ||
@@ -276,165 +296,9 @@ class RepositoryIdentityCacheKey extends Data.Class<{
   readonly isBare: boolean;
 }> {}
 
-type RootResolution =
-  | { readonly _tag: "Found"; readonly cacheKey: RepositoryIdentityCacheKey }
-  | { readonly _tag: "NotRepository"; readonly fingerprint: string }
-  | { readonly _tag: "Unknown" };
-
-type IdentityResolution =
-  | { readonly _tag: "Found"; readonly identity: RepositoryIdentity }
-  | { readonly _tag: "NoRemote"; readonly fingerprint: string }
-  | { readonly _tag: "Unknown" };
-
-export type Resolution =
-  | IdentityResolution
-  | Extract<RootResolution, { readonly _tag: "NotRepository" }>;
-
-const readEnvVar = (
-  env: NodeJS.ProcessEnv,
-  key: string,
-  platform: NodeJS.Platform,
-): string | undefined => {
-  if (platform !== "win32") return env[key];
-  const upper = key.toUpperCase();
-  const matched = Object.keys(env).findLast((name) => name.toUpperCase() === upper);
-  return matched === undefined ? undefined : env[matched];
-};
-
-const unsetEnvKey = (
-  inherited: NodeJS.ProcessEnv,
-  key: string,
-  platform: NodeJS.Platform,
-): NodeJS.ProcessEnv => {
-  const upper = key.toUpperCase();
-  return {
-    [key]: undefined,
-    ...Object.fromEntries(
-      Object.keys(inherited)
-        .filter((name) => (platform === "win32" ? name.toUpperCase() === upper : name === key))
-        .map((name) => [name, undefined]),
-    ),
-  };
-};
-
-const ceilingSeparator = (platform: NodeJS.Platform): string => (platform === "win32" ? ";" : ":");
-
-const validCeiling = (baseDir: Option.Option<string>, platform: NodeJS.Platform): string | null =>
-  Option.isSome(baseDir) && !baseDir.value.includes(ceilingSeparator(platform))
-    ? baseDir.value
-    : null;
-
-const gitEnv = (
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  baseDir: Option.Option<string>,
-): NodeJS.ProcessEnv => {
-  const ceiling = validCeiling(baseDir, platform);
-  return {
-    ...unsetInheritedRepositoryEnv(env, platform),
-    // Failures are read by English patterns; LC_ALL overrides LC_MESSAGES, and without LANGUAGE=C
-    // Git follows the system language.
-    ...unsetEnvKey(env, "LC_ALL", platform),
-    LANGUAGE: "C",
-    LC_MESSAGES: "C",
-    ...explicitBareRepositoryEnv(env, platform),
-    ...(ceiling !== null ? ceilingDirectoriesEnv(env, ceiling, platform) : {}),
-  };
-};
-
-const isNotWorkTreeStderr = (stderr: string): boolean =>
-  /not a git repository|must be run in a work tree|cannot use bare repository|safe\.bareRepository/i.test(
-    stderr,
-  );
-
-const isNotRepositoryStderr = (stderr: string): boolean => /not a git repository/i.test(stderr);
-
-function formatStatInfo(info: FileSystem.File.Info): string {
-  const mtimeMs = Option.isSome(info.mtime) ? String(info.mtime.value.getTime()) : "";
-  const ino = Option.isSome(info.ino) ? String(info.ino.value) : "";
-  return `${info.type}:${String(info.dev)}:${ino}:${String(ByteSize.toBigInt(info.size))}:${mtimeMs}`;
-}
-
-const statSignature = (
-  fileSystem: FileSystem.FileSystem,
-  targetPath: string,
-): Effect.Effect<string | null> =>
-  fileSystem.stat(targetPath).pipe(
-    Effect.map(formatStatInfo),
-    Effect.catch((error) =>
-      Effect.succeed(
-        error.reason._tag === "NotFound" || error.reason._tag === "BadResource" ? "missing" : null,
-      ),
-    ),
-  );
-
-const entrySignature = (
-  fileSystem: FileSystem.FileSystem,
-  targetPath: string,
-  options?: { readonly allowPermissionDenied?: boolean },
-): Effect.Effect<string | null> =>
-  fileSystem.lstat(targetPath).pipe(
-    Effect.flatMap((info) =>
-      info.type === "SymbolicLink"
-        ? statSignature(fileSystem, targetPath).pipe(
-            Effect.map((target) => (target === null ? null : `${formatStatInfo(info)}->${target}`)),
-          )
-        : Effect.succeed(formatStatInfo(info)),
-    ),
-    Effect.catch((error) =>
-      Effect.succeed(
-        error.reason._tag === "NotFound" || error.reason._tag === "BadResource"
-          ? "missing"
-          : options?.allowPermissionDenied === true && error.reason._tag === "PermissionDenied"
-            ? "denied"
-            : null,
-      ),
-    ),
-  );
-
-function parseGitDirPointer(content: string): string | null {
-  const trimmed = content.replace(/\r?\n$/, "");
-  if (!trimmed.startsWith("gitdir:")) return null;
-  const target = trimmed.slice("gitdir:".length).replace(/^[ \t]+/, "");
-  return target.length > 0 ? target : null;
-}
-
-const resolveGitDirs = Effect.fnUntraced(function* (
-  fileSystem: FileSystem.FileSystem,
-  path: Path.Path,
-  cacheKey: RepositoryIdentityCacheKey,
-): Effect.fn.Return<{ readonly gitDir: string; readonly gitCommonDir: string } | null> {
-  let gitDir = cacheKey.isBare ? cacheKey.rootPath : path.join(cacheKey.rootPath, ".git");
-  let foundDir = false;
-  for (let hop = 0; hop < MAX_GITFILE_HOPS; hop++) {
-    const info = yield* fileSystem.stat(gitDir).pipe(Effect.option);
-    if (Option.isNone(info)) return null;
-    if (info.value.type === "Directory") {
-      foundDir = true;
-      break;
-    }
-    if (info.value.type !== "File") return null;
-    const content = yield* fileSystem.readFileString(gitDir).pipe(Effect.option);
-    if (Option.isNone(content)) return null;
-    const pointer = parseGitDirPointer(content.value);
-    if (pointer === null) return null;
-    gitDir = path.resolve(path.dirname(gitDir), pointer);
-  }
-  if (!foundDir) return null;
-
-  const commonDirContent: string | null = yield* fileSystem
-    .readFileString(path.join(gitDir, "commondir"))
-    .pipe(
-      Effect.catch((error) =>
-        Effect.succeed(
-          error.reason._tag === "NotFound" || error.reason._tag === "BadResource" ? "" : null,
-        ),
-      ),
-    );
-  if (commonDirContent === null) return null;
-  const commonDirTarget = commonDirContent.replace(/\r?\n$/, "");
-  const gitCommonDir = commonDirTarget.length > 0 ? path.resolve(gitDir, commonDirTarget) : gitDir;
-  return { gitDir, gitCommonDir };
+const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
+  ...unsetInheritedRepositoryEnv(process.env, platform),
+  ...explicitBareRepositoryEnv(process.env, platform),
 });
 
 const runGitProbe = (
@@ -445,248 +309,38 @@ const runGitProbe = (
   processRunner.run({ ...input, timeoutBehavior: "timedOutResult" }).pipe(
     Effect.mapError((cause) => new RepositoryIdentityUnavailableError({ cwd, cause })),
     Effect.filterOrFail(
-      (result) => !result.timedOut && result.code !== null,
+      (result) => !result.timedOut,
       () => new RepositoryIdentityUnavailableError({ cwd }),
     ),
   );
 
-const inspectGitConfigFile = Effect.fnUntraced(function* (
-  fileSystem: FileSystem.FileSystem,
-  configPath: string,
-): Effect.fn.Return<string | null> {
-  const info = yield* fileSystem.stat(configPath).pipe(
-    Effect.map((stat): FileSystem.File.Info | "missing" | null => stat),
-    Effect.catch((error) =>
-      Effect.succeed(
-        error.reason._tag === "NotFound" || error.reason._tag === "BadResource"
-          ? ("missing" as const)
-          : null,
-      ),
+// Git replaces a config file on every write, sometimes within one filesystem clock tick.
+const statStamp = (fileSystem: FileSystem.FileSystem, target: string) =>
+  fileSystem.stat(target).pipe(
+    Effect.map(({ type, mtime, size, ino }) =>
+      Option.match(mtime, {
+        onNone: () => undefined,
+        onSome: (date) => `${type}:${date.getTime()}:${size}:${Option.getOrUndefined(ino)}`,
+      }),
     ),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("missing")),
+    Effect.orElseSucceed(() => undefined),
   );
-  if (info === null) return null;
-  if (info === "missing") return "missing";
-  if (info.type !== "File" || ByteSize.toBigInt(info.size) > MAX_GIT_CONFIG_SCAN_BYTES) {
-    return null;
-  }
-  const content = yield* fileSystem.readFileString(configPath).pipe(Effect.option);
-  if (Option.isNone(content) || GIT_CONFIG_INCLUDE_SECTION_RE.test(content.value)) {
-    return null;
-  }
-  return formatStatInfo(info);
-});
-
-function inheritedGitConfigEnvSignature(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): string | null {
-  if (readEnvVar(env, "GIT_CONFIG_PARAMETERS", platform)?.trim()) {
-    return null;
-  }
-  const rawCount = readEnvVar(env, "GIT_CONFIG_COUNT", platform)?.trim();
-  if (rawCount === undefined || rawCount.length === 0 || rawCount === "0") {
-    return "";
-  }
-  if (!/^\d+$/.test(rawCount)) return null;
-  const count = Number(rawCount);
-  if (!Number.isSafeInteger(count) || count > 256) return null;
-  const entries: Array<string> = [];
-  for (let index = 0; index < count; index += 1) {
-    const key = readEnvVar(env, `GIT_CONFIG_KEY_${index}`, platform);
-    const value = readEnvVar(env, `GIT_CONFIG_VALUE_${index}`, platform);
-    if (key === undefined || value === undefined || /^include(?:if)?\./i.test(key.trim())) {
-      return null;
-    }
-    entries.push(`${key}=${value}`);
-  }
-  return entries.join("\x1f");
-}
-
-function globalGitConfigPaths(
-  path: Path.Path,
-  env: NodeJS.ProcessEnv,
-  homeDir: string,
-  platform: NodeJS.Platform,
-  cwd: string,
-): ReadonlyArray<string> | null {
-  const explicitGlobal = readEnvVar(env, "GIT_CONFIG_GLOBAL", platform);
-  if (explicitGlobal !== undefined) {
-    if (
-      explicitGlobal.length === 0 ||
-      explicitGlobal === "/dev/null" ||
-      (platform === "win32" && explicitGlobal.toUpperCase() === "NUL")
-    ) {
-      return [];
-    }
-    return [path.resolve(cwd, explicitGlobal)];
-  }
-  const trimmedHome = homeDir.trim();
-  if (trimmedHome.length === 0) return null;
-  const xdgConfigHome = readEnvVar(env, "XDG_CONFIG_HOME", platform)?.trim();
-  const xdgConfigPath =
-    xdgConfigHome && xdgConfigHome.length > 0
-      ? path.join(xdgConfigHome, "git", "config")
-      : path.join(trimmedHome, ".config", "git", "config");
-  return [xdgConfigPath, path.join(trimmedHome, ".gitconfig")];
-}
-
-// Fingerprint repository and global config files; `.git` dir mtime and `HEAD` churn during normal
-// work. Refuse 15-minute caching when any config includes external files or cannot be verified.
-const noRemoteFingerprint = Effect.fnUntraced(function* (
-  fileSystem: FileSystem.FileSystem,
-  path: Path.Path,
-  cacheKey: RepositoryIdentityCacheKey,
-  env: NodeJS.ProcessEnv,
-  homeDir: string,
-  platform: NodeJS.Platform,
-): Effect.fn.Return<string | null> {
-  const dirs = yield* resolveGitDirs(fileSystem, path, cacheKey);
-  if (dirs === null) return null;
-  const inheritedConfigSignature = inheritedGitConfigEnvSignature(env, platform);
-  if (inheritedConfigSignature === null) return null;
-  const globalPaths = globalGitConfigPaths(path, env, homeDir, platform, cacheKey.rootPath);
-  if (globalPaths === null) return null;
-  const configPaths = [
-    path.join(dirs.gitCommonDir, "config"),
-    path.join(dirs.gitCommonDir, "config.worktree"),
-    ...(dirs.gitDir === dirs.gitCommonDir ? [] : [path.join(dirs.gitDir, "config.worktree")]),
-    ...globalPaths,
-  ];
-  const signatures = yield* Effect.forEach(
-    configPaths,
-    (configPath) => inspectGitConfigFile(fileSystem, configPath),
-    { concurrency: "unbounded" },
-  );
-  if (signatures.some((signature) => signature === null)) return null;
-  return [
-    dirs.gitCommonDir,
-    dirs.gitDir,
-    inheritedConfigSignature,
-    ...globalPaths,
-    ...signatures,
-  ].join("\0");
-});
-
-function samePath(left: string, right: string, platform: NodeJS.Platform): boolean {
-  return platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
-}
-
-function ancestorGitPaths(
-  path: Path.Path,
-  dir: string,
-  ceiling: string | null,
-  platform: NodeJS.Platform,
-): ReadonlyArray<string> {
-  const paths: Array<string> = [];
-  let current = dir;
-  for (;;) {
-    paths.push(path.join(current, ".git"));
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    if (ceiling !== null && samePath(parent, ceiling, platform)) break;
-    current = parent;
-  }
-  return paths;
-}
-
-const notRepositoryFingerprint = Effect.fnUntraced(function* (
-  fileSystem: FileSystem.FileSystem,
-  path: Path.Path,
-  cwd: string,
-  baseDir: Option.Option<string>,
-  platform: NodeJS.Platform,
-): Effect.fn.Return<string | null> {
-  const resolvedCwd = yield* fileSystem
-    .realPath(cwd)
-    .pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
-  const ceiling = validCeiling(baseDir, platform);
-  const candidateCeiling =
-    ceiling !== null
-      ? yield* fileSystem.realPath(ceiling).pipe(Effect.orElseSucceed(() => path.resolve(ceiling)))
-      : null;
-  const resolvedCeiling =
-    candidateCeiling !== null && !candidateCeiling.includes(ceilingSeparator(platform))
-      ? candidateCeiling
-      : null;
-  const cwdKind = yield* fileSystem.stat(resolvedCwd).pipe(
-    Effect.map((info) => info.type),
-    Effect.catch((error) =>
-      Effect.succeed(
-        error.reason._tag === "NotFound" || error.reason._tag === "BadResource"
-          ? ("missing" as const)
-          : null,
-      ),
-    ),
-  );
-  if (cwdKind === null) return null;
-  if (cwdKind !== "Directory") return `${resolvedCwd}\0${cwdKind}`;
-  // An existing HEAD or .git entry means git rejected a broken/partial repository; stay on the
-  // short Unknown TTL so in-place repairs (e.g. fixing .git/HEAD or .git/objects) recover quickly.
-  const headSignature = yield* entrySignature(fileSystem, path.join(resolvedCwd, "HEAD"));
-  if (headSignature !== "missing") return null;
-  const ancestorPaths = ancestorGitPaths(path, resolvedCwd, resolvedCeiling, platform);
-  const ancestorSignatures = yield* Effect.forEach(
-    ancestorPaths,
-    (probePath, index) =>
-      entrySignature(fileSystem, probePath, { allowPermissionDenied: index > 0 }),
-    { concurrency: "unbounded" },
-  );
-  if (
-    ancestorSignatures.some(
-      (signature) => signature === null || (signature !== "missing" && signature !== "denied"),
-    )
-  ) {
-    return null;
-  }
-  return [resolvedCwd, resolvedCeiling ?? "", cwdKind, headSignature, ...ancestorSignatures].join(
-    "\0",
-  );
-});
 
 const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey")(
-  function* (
-    cwd: string,
-    baseDir: Option.Option<string>,
-  ): Effect.fn.Return<
-    RootResolution,
-    RepositoryIdentityUnavailableError,
-    ProcessRunner.ProcessRunner | FileSystem.FileSystem | Path.Path
-  > {
+  function* (cwd: string) {
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const platform = yield* HostProcess.Platform;
-    const inheritedEnv = yield* HostProcess.Environment;
-    const env = gitEnv(inheritedEnv, platform, baseDir);
-
-    // Capture the negative fingerprint before probing so concurrent git init cannot poison the
-    // 15-minute NotRepository cache with a post-mutation fingerprint.
-    const preFingerprint = yield* notRepositoryFingerprint(
-      fileSystem,
-      path,
-      cwd,
-      baseDir,
-      platform,
-    );
-    const finalizeNotRepository = (): Effect.Effect<RootResolution> => {
-      if (preFingerprint === null) return Effect.succeed({ _tag: "Unknown" });
-      return notRepositoryFingerprint(fileSystem, path, cwd, baseDir, platform).pipe(
-        Effect.map((postFingerprint): RootResolution =>
-          postFingerprint !== null && postFingerprint === preFingerprint
-            ? { _tag: "NotRepository", fingerprint: preFingerprint }
-            : { _tag: "Unknown" },
-        ),
-      );
-    };
+    const env = gitEnv(yield* HostProcess.Platform);
 
     // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
     const isFolder = yield* fileSystem.stat(cwd).pipe(
       Effect.map((info) => info.type === "Directory"),
-      Effect.catch((error) =>
-        Effect.succeed(error.reason._tag !== "NotFound" && error.reason._tag !== "BadResource"),
-      ),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+      Effect.orElseSucceed(() => true),
     );
-    if (!isFolder) return yield* finalizeNotRepository();
+    if (!isFolder) return null;
 
     // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
     const topLevelResult = yield* runGitProbe(processRunner, cwd, {
@@ -698,11 +352,8 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       // Git appends LF on every platform; a preceding CR belongs to the path.
       const rootPath = topLevelResult.stdout.replace(/\n$/, "");
       return rootPath.length > 0
-        ? { _tag: "Found", cacheKey: new RepositoryIdentityCacheKey({ rootPath, isBare: false }) }
-        : { _tag: "Unknown" };
-    }
-    if (!isNotWorkTreeStderr(topLevelResult.stderr)) {
-      return { _tag: "Unknown" };
+        ? new RepositoryIdentityCacheKey({ rootPath, isBare: false })
+        : null;
     }
 
     // Explicit Git directories preserve safe.bareRepository=explicit for both layouts.
@@ -737,21 +388,16 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
         ],
         env,
       });
-      if (bareResult.code !== 0) {
-        if (!isNotRepositoryStderr(bareResult.stderr)) {
-          return { _tag: "Unknown" };
-        }
-        continue;
-      }
+      if (bareResult.code !== 0) continue;
 
       const [isBare, ...rootLines] = bareResult.stdout.split("\n");
       const rootPath = rootLines.join("\n").replace(/\n$/, "");
       // A checkout's .git directory contains remotes but is not a project root.
       return isBare === "true" && rootPath.length > 0
-        ? { _tag: "Found", cacheKey: new RepositoryIdentityCacheKey({ rootPath, isBare: true }) }
-        : yield* finalizeNotRepository();
+        ? new RepositoryIdentityCacheKey({ rootPath, isBare: true })
+        : null;
     }
-    return yield* finalizeNotRepository();
+    return null;
   },
 );
 
@@ -759,30 +405,14 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   "RepositoryIdentityResolver.resolveFromCacheKey",
 )(function* (
   cacheKey: RepositoryIdentityCacheKey,
-  baseDir: Option.Option<string>,
+  configStamp: string | undefined,
 ): Effect.fn.Return<
-  IdentityResolution,
+  RepositoryIdentity | Unresolved,
   RepositoryIdentityUnavailableError,
-  ProcessRunner.ProcessRunner | FileSystem.FileSystem | Path.Path
+  ProcessRunner.ProcessRunner
 > {
   const processRunner = yield* ProcessRunner.ProcessRunner;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const inheritedEnv = yield* HostProcess.Environment;
-  const homeDir = yield* HostProcess.HomeDirectory;
-  const env = gitEnv(inheritedEnv, platform, baseDir);
-
-  // Capture the config fingerprint before probing so a concurrent `git remote add` cannot be
-  // absorbed into a 15-minute NoRemote entry.
-  const preFingerprint = yield* noRemoteFingerprint(
-    fileSystem,
-    path,
-    cacheKey,
-    inheritedEnv,
-    homeDir,
-    platform,
-  );
+  const env = gitEnv(yield* HostProcess.Platform);
   const gitInput = (args: ReadonlyArray<string>) => ({
     command: "git",
     args: ["-C", cacheKey.rootPath, ...(cacheKey.isBare ? ["--git-dir=."] : []), ...args],
@@ -793,22 +423,17 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   const [remoteResult, configResult] = yield* Effect.all(
     [
       runGitProbe(processRunner, cacheKey.rootPath, gitInput(["remote", "-v"])),
-      runGit(["config", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"]),
+      runGit(["config", "--get-regexp", REMOTE_CONFIG_PATTERN]),
     ],
     { concurrency: "unbounded" },
   );
   if (remoteResult.code !== 0) {
-    return { _tag: "Unknown" };
-  }
-  if (configResult._tag === "None" || configResult.value.timedOut) {
-    return yield* new RepositoryIdentityUnavailableError({ cwd: cacheKey.rootPath });
-  }
-  if (configResult.value.code !== 0 && configResult.value.code !== 1) {
-    return { _tag: "Unknown" };
+    return new Unresolved({ stamp: undefined });
   }
 
   // Exits 1 when no key matches.
-  const resolved = configResult.value.code === 0 ? configResult.value.stdout : "";
+  const resolved =
+    configResult._tag === "Some" && configResult.value.code === 0 ? configResult.value.stdout : "";
   const version = resolved.split("\n").some((line) => /^remote\.[^ ]+\.url ?$/u.test(line))
     ? yield* runGit(["version"])
     : Option.none();
@@ -819,18 +444,12 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   );
   const remote = pickPrimaryRemote(remotes, resolved);
   if (!remote) {
-    if (preFingerprint === null) return { _tag: "Unknown" };
-    const postFingerprint = yield* noRemoteFingerprint(
-      fileSystem,
-      path,
-      cacheKey,
-      inheritedEnv,
-      homeDir,
-      platform,
-    );
-    return postFingerprint !== null && postFingerprint === preFingerprint
-      ? { _tag: "NoRemote", fingerprint: preFingerprint }
-      : { _tag: "Unknown" };
+    // The stamp cannot see a file that an include pulls in, so a config with one keeps retrying.
+    const stampCoversConfig =
+      configResult._tag === "Some" &&
+      (configResult.value.code === 0 || configResult.value.code === 1) &&
+      !resolved.split("\n").some((line) => INCLUDE_CONFIG_LINE.test(line));
+    return new Unresolved({ stamp: stampCoversConfig ? configStamp : undefined });
   }
   const originUrl = remotes.get("origin");
   const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl);
@@ -838,16 +457,13 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     originUrl === undefined || originUrl === remote.remoteUrl
       ? keyUrl
       : yield* sshResolvedRemoteUrl(originUrl);
-  return {
-    _tag: "Found",
-    identity: buildRepositoryIdentity({
-      ...remote,
-      keyUrl,
-      originUrl,
-      originKeyUrl,
-      rootPath: cacheKey.rootPath,
-    }),
-  };
+  return buildRepositoryIdentity({
+    ...remote,
+    keyUrl,
+    originUrl,
+    originKeyUrl,
+    rootPath: cacheKey.rootPath,
+  });
 });
 
 export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
@@ -860,29 +476,24 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   });
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  // Optional only so bare RepositoryIdentityResolver test harnesses build; the server always provides it.
-  const baseDir = Option.map(
-    yield* Effect.serviceOption(ServerConfig.ServerConfig),
-    (config) => config.baseDir,
-  );
   const cacheCapacity = options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY;
   const refine = options.refine ?? Effect.succeed;
-  const timeToLive = (
-    exit: Exit.Exit<RootResolution | IdentityResolution, RepositoryIdentityUnavailableError>,
-  ) =>
+  const timeToLive = (exit: Exit.Exit<unknown, unknown>) =>
     Exit.match(exit, {
       onSuccess: (value) =>
-        value._tag === "Unknown" ? DEFAULT_UNKNOWN_CACHE_TTL : DEFAULT_RESOLVED_CACHE_TTL,
+        value === null || (value instanceof Unresolved && value.stamp === undefined)
+          ? DEFAULT_NEGATIVE_CACHE_TTL
+          : DEFAULT_POSITIVE_CACHE_TTL,
       onFailure: () => Duration.zero,
     });
 
   const repositoryRootCache = yield* Cache.makeWith<
     string,
-    RootResolution,
+    RepositoryIdentityCacheKey | null,
     RepositoryIdentityUnavailableError
   >(
     (cwd) =>
-      resolveRepositoryIdentityCacheKey(cwd, baseDir).pipe(
+      resolveRepositoryIdentityCacheKey(cwd).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -890,102 +501,81 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     { capacity: cacheCapacity, timeToLive },
   );
 
-  const repositoryIdentityCache = yield* Cache.makeWith<
-    RepositoryIdentityCacheKey,
-    IdentityResolution,
-    RepositoryIdentityUnavailableError
-  >(
-    (cacheKey) =>
-      resolveRepositoryIdentityFromCacheKey(cacheKey, baseDir).pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.filterOrElse(
-          (resolution): resolution is Exclude<IdentityResolution, { readonly _tag: "Found" }> =>
-            resolution._tag !== "Found",
-          (resolution) =>
-            refine(resolution.identity).pipe(
-              Effect.orElseSucceed(() => resolution.identity),
-              Effect.map((identity): IdentityResolution => ({ _tag: "Found", identity })),
+  // Global and system config can add a remote or an include to every repository. Git names
+  // those files whether or not they exist yet; when it cannot, misses keep the short TTL.
+  const sharedConfigFiles = yield* Effect.cached(
+    Effect.gen(function* () {
+      const env = gitEnv(yield* HostProcess.Platform);
+      const [global, system] = yield* Effect.forEach(
+        ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"],
+        (name) =>
+          processRunner
+            .run({ command: "git", args: ["var", name], env, timeoutBehavior: "timedOutResult" })
+            .pipe(
+              // Exits 1 when the source is disabled, such as with GIT_CONFIG_NOSYSTEM.
+              Effect.map((result) =>
+                result.code === 0 || result.code === 1
+                  ? result.stdout.split("\n").filter((line) => line.length > 0)
+                  : undefined,
+              ),
+              Effect.orElseSucceed(() => undefined),
             ),
+        { concurrency: "unbounded" },
+      );
+      const files = global && system ? [...global, ...system] : undefined;
+      // Git reads a relative path from each repository it runs in; a stat here would not.
+      return files?.every((file) => path.isAbsolute(file)) ? files : undefined;
+    }),
+  );
+
+  // `git config --worktree` writes `config.worktree` once extensions.worktreeConfig is on. A
+  // linked worktree's `.git` is a file, so it has no stamp and keeps the short TTL.
+  const configStamp = Effect.fnUntraced(function* ({
+    rootPath,
+    isBare,
+  }: RepositoryIdentityCacheKey) {
+    const gitDir = isBare ? rootPath : path.join(rootPath, ".git");
+    const config = yield* statStamp(fileSystem, path.join(gitDir, "config"));
+    if (!config?.startsWith("File:")) return undefined;
+    const shared = yield* sharedConfigFiles;
+    if (shared === undefined) return undefined;
+    const stamps = yield* Effect.forEach(
+      [path.join(gitDir, "config.worktree"), ...shared],
+      (file) => statStamp(fileSystem, file),
+    );
+    return stamps.includes(undefined) ? undefined : [config, ...stamps].join("|");
+  });
+
+  const repositoryIdentityCache = yield* Cache.makeWith(
+    (cacheKey: RepositoryIdentityCacheKey) =>
+      // Stamped before Git reads the files, so a write in between changes the next comparison.
+      configStamp(cacheKey).pipe(
+        Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp)),
+        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+        Effect.filterOrElse(
+          (identity): identity is Unresolved => identity instanceof Unresolved,
+          (identity) => refine(identity).pipe(Effect.orElseSucceed(() => identity)),
         ),
       ),
     { capacity: cacheCapacity, timeToLive },
   );
 
-  const getRoot = Effect.fnUntraced(function* (cwd: string, refresh: boolean) {
-    if (refresh) {
-      yield* Cache.invalidate(repositoryRootCache, cwd);
-      return yield* Cache.get(repositoryRootCache, cwd);
-    }
-    const existing = yield* Cache.getOption(repositoryRootCache, cwd);
-    if (Option.isNone(existing)) {
-      return yield* Cache.get(repositoryRootCache, cwd);
-    }
-    const cached = existing.value;
-    if (cached._tag === "NotRepository") {
-      const currentFingerprint = yield* notRepositoryFingerprint(
-        fileSystem,
-        path,
-        cwd,
-        baseDir,
-        yield* HostProcess.Platform,
-      );
-      if (currentFingerprint !== cached.fingerprint) {
-        yield* Cache.invalidateWhen(repositoryRootCache, cwd, (value) => value === cached);
-        return yield* Cache.get(repositoryRootCache, cwd);
-      }
-    }
-    return cached;
-  });
-
-  const getIdentity = Effect.fnUntraced(function* (
-    cwd: string,
-    root: Extract<RootResolution, { readonly _tag: "Found" }>,
-    refresh: boolean,
-  ) {
-    const { cacheKey } = root;
-    if (refresh) {
-      yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
-      return yield* Cache.get(repositoryIdentityCache, cacheKey);
-    }
-    const existing = yield* Cache.getOption(repositoryIdentityCache, cacheKey);
-    if (Option.isNone(existing)) {
-      return yield* Cache.get(repositoryIdentityCache, cacheKey);
-    }
-    const cached = existing.value;
-    if (cached._tag === "NoRemote") {
-      const currentFingerprint = yield* noRemoteFingerprint(
-        fileSystem,
-        path,
-        cacheKey,
-        yield* HostProcess.Environment,
-        yield* HostProcess.HomeDirectory,
-        yield* HostProcess.Platform,
-      );
-      if (currentFingerprint === null) {
-        // The repository's Git directory vanished or became unreadable; re-resolve from the root.
-        yield* Cache.invalidateWhen(repositoryIdentityCache, cacheKey, (value) => value === cached);
-        yield* Cache.invalidateWhen(repositoryRootCache, cwd, (value) => value === root);
-        const refreshedRoot = yield* Cache.get(repositoryRootCache, cwd);
-        if (refreshedRoot._tag !== "Found") return { _tag: "Unknown" } as const;
-        return yield* Cache.get(repositoryIdentityCache, refreshedRoot.cacheKey);
-      }
-      if (currentFingerprint !== cached.fingerprint) {
-        yield* Cache.invalidateWhen(repositoryIdentityCache, cacheKey, (value) => value === cached);
-        return yield* Cache.get(repositoryIdentityCache, cacheKey);
-      }
-    }
-    return cached;
-  });
-
   const resolve: RepositoryIdentityResolver["Service"]["resolve"] = Effect.fnUntraced(
     function* (cwd, options) {
-      const refresh = options?.refresh === true;
-      const root = yield* getRoot(cwd, refresh);
-      if (root._tag !== "Found") return null;
-      const identity = yield* getIdentity(cwd, root, refresh);
-      return identity._tag === "Found" ? identity.identity : null;
+      if (options?.refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
+      const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
+      if (cacheKey === null) return null;
+      if (options?.refresh) yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
+      const cached = Option.getOrUndefined(
+        yield* Cache.getOption(repositoryIdentityCache, cacheKey),
+      );
+      if (cached instanceof Unresolved && cached.stamp !== undefined) {
+        if (cached.stamp === (yield* configStamp(cacheKey))) return null;
+        // Drops only the entry read above; a concurrent caller may have replaced it already.
+        yield* Cache.invalidateWhen(repositoryIdentityCache, cacheKey, (entry) => entry === cached);
+      }
+      const identity = yield* Cache.get(repositoryIdentityCache, cacheKey);
+      return identity instanceof Unresolved ? null : identity;
     },
   );
 

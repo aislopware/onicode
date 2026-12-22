@@ -8,10 +8,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import { IssueTrackerKind, ProjectId } from "@onicode/contracts";
+import { IssueTrackerKind, type ProjectId } from "@onicode/contracts";
 import {
   IssueTrackerError,
-  type IssueTrackerCredential,
   type StandaloneIssueTrackerApi,
 } from "@onicode/source-control-core/server/IssueTracker";
 
@@ -23,28 +22,6 @@ import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const LINEAR = IssueTrackerKind.make("linear");
-const JIRA = IssueTrackerKind.make("jira");
-
-function connectionsLayer(tracker: StandaloneIssueTrackerApi) {
-  const configLayer = ServerConfig.layerTest(process.cwd(), {
-    prefix: "oni-issue-tracker-connections-test-",
-  });
-  return IssueTrackerConnections.layer.pipe(
-    Layer.provideMerge(IssueTrackerBindings.layer),
-    Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provideMerge(
-      Layer.mergeAll(
-        SqlitePersistence.layerMemory,
-        configLayer,
-        Layer.succeed(
-          IssueTrackerRegistry.IssueTrackerRegistry,
-          IssueTrackerRegistry.fromTrackers([tracker]),
-        ),
-      ),
-    ),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-}
 
 const unexpectedTrackerCall = (method: string) => () =>
   Effect.die(new Error(`Unexpected call to StandaloneIssueTrackerApi.${method}`));
@@ -112,7 +89,24 @@ describe("IssueTrackerConnections", () => {
               { account: `user-${token}`, scopes: [] },
             ),
     };
-    const layer = connectionsLayer(tracker);
+    const configLayer = ServerConfig.layerTest(process.cwd(), {
+      prefix: "oni-issue-tracker-connections-test-",
+    });
+    const layer = IssueTrackerConnections.layer.pipe(
+      Layer.provideMerge(IssueTrackerBindings.layer),
+      Layer.provideMerge(ServerSecretStore.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          configLayer,
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers([tracker]),
+          ),
+        ),
+      ),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
       yield* connections.connect({ tracker: LINEAR, token: "work" });
@@ -144,28 +138,6 @@ describe("IssueTrackerConnections", () => {
       // An older client offers the added account's project as unbound; its unbind leaves it.
       yield* connections.bindProject({ projectId: "home" as ProjectId, binding: null });
       expect((yield* connections.list).accountBindings).toHaveProperty("home");
-      // Nor does its bind replace it with the first account's; a bind that names it does.
-      expect(
-        yield* Effect.flip(
-          connections.bindProject({
-            projectId: "home" as ProjectId,
-            binding: { tracker: LINEAR, scope: "ENG" },
-          }),
-        ),
-      ).toMatchObject({
-        detail: "This project is bound with another account. Update Onicode to change it.",
-      });
-      expect((yield* connections.list).accountBindings).toMatchObject({ home: { accountId } });
-      yield* connections.bindProject({
-        projectId: "moved" as ProjectId,
-        binding: { tracker: LINEAR, accountId, scope: "ENG" },
-      });
-      yield* connections.bindProject({
-        projectId: "moved" as ProjectId,
-        binding: { tracker: LINEAR, scope: "ENG" },
-        ...(accountId === undefined ? {} : { accountId }),
-      });
-      expect((yield* connections.list).bindings).toHaveProperty("moved");
       yield* Effect.flip(connections.connect({ tracker: LINEAR, token: "bad", addAccount: true }));
       expect(
         yield* Effect.flip(
@@ -203,197 +175,4 @@ describe("IssueTrackerConnections", () => {
       expect(Object.keys(yield* readSecrets)).toHaveLength(1);
     }).pipe(Effect.provide(layer));
   });
-
-  it.effect("reuses a saved account's fields when an old app replaces its key alone", () => {
-    const probed: Array<IssueTrackerCredential> = [];
-    const racingProbing = Deferred.makeUnsafe<void>();
-    const racingReleased = Deferred.makeUnsafe<void>();
-    const tracker: StandaloneIssueTrackerApi = {
-      kind: JIRA,
-      capabilities: {
-        create: true,
-        edit: true,
-        comment: true,
-        labels: true,
-        assignees: true,
-        reactions: false,
-        templates: false,
-        linkedPullRequests: true,
-        events: true,
-        search: true,
-      },
-      standalone: {
-        tracker: JIRA,
-        displayName: "Jira",
-        host: "atlassian.net",
-        scopeNoun: "project",
-        credential: {
-          label: "API token",
-          helpUrl: null,
-          fields: [
-            { key: "site", label: "Site", placeholder: "" },
-            { key: "email", label: "Account email", placeholder: "" },
-          ],
-        },
-      },
-      getViewer: unexpectedTrackerCall("getViewer"),
-      listIssues: unexpectedTrackerCall("listIssues"),
-      getIssue: unexpectedTrackerCall("getIssue"),
-      getComments: unexpectedTrackerCall("getComments"),
-      parseIssueUrl: () => null,
-      probeCredential: (credential: IssueTrackerCredential) =>
-        Effect.gen(function* () {
-          probed.push(credential);
-          if (credential.token === "racing") {
-            yield* Deferred.succeed(racingProbing, undefined);
-            yield* Deferred.await(racingReleased);
-          }
-          return { account: credential.fields["email"] ?? "unknown", scopes: [] };
-        }),
-    };
-    return Effect.gen(function* () {
-      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
-      const secretStore = yield* ServerSecretStore.ServerSecretStore;
-      const work = { site: "acme.atlassian.net", email: "j@acme.test" };
-      const home = { site: "home.atlassian.net", email: "j@home.test" };
-      yield* connections.connect({ tracker: JIRA, token: "work", fields: work });
-      const workKey = Object.keys(yield* readSecrets)[0]!;
-      const { accountId } = yield* connections.connect({
-        tracker: JIRA,
-        token: "home",
-        addAccount: true,
-        fields: home,
-      });
-      // An app from before the tracker had fields replaces a token with the token alone.
-      yield* connections.connect({ tracker: JIRA, token: "work-new" });
-      yield* connections.connect({ tracker: JIRA, accountId, token: "home-new" });
-      probed.length = 0;
-      yield* connections.list;
-      expect(probed).toHaveLength(2);
-      expect(probed).toEqual(
-        expect.arrayContaining([
-          { token: "work-new", fields: work },
-          { token: "home-new", fields: home },
-        ]),
-      );
-
-      expect(
-        yield* Effect.flip(connections.connect({ tracker: JIRA, token: "new", addAccount: true })),
-      ).toMatchObject({
-        reason: "rejected",
-        detail:
-          "Jira also needs its site and account email, which this version of the app can't send. " +
-          "Update the app, or connect Jira from the desktop app.",
-      });
-
-      // The fields read before the probe must not bring back an account disconnected meanwhile.
-      const racing = yield* connections
-        .connect({ tracker: JIRA, token: "racing" })
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(racingProbing);
-      yield* secretStore.remove(workKey);
-      yield* Deferred.succeed(racingReleased, undefined);
-      expect(yield* Effect.flip(Fiber.join(racing))).toMatchObject({
-        detail: "This Jira account changed while connecting. Try again.",
-      });
-      expect(Object.prototype.hasOwnProperty.call(yield* readSecrets, workKey)).toBe(false);
-      expect(
-        yield* Effect.flip(connections.connect({ tracker: JIRA, token: "work-again" })),
-      ).toMatchObject({ reason: "rejected" });
-    }).pipe(Effect.provide(connectionsLayer(tracker)));
-  });
-
-  it.effect(
-    "clears redirected Jira site credentials and migrates legacy reference-backed empty blobs to disconnected while preserving bindings",
-    () => {
-      const probed: Array<IssueTrackerCredential> = [];
-      const tracker: StandaloneIssueTrackerApi = {
-        kind: JIRA,
-        capabilities: {
-          create: true,
-          edit: true,
-          comment: true,
-          labels: true,
-          assignees: true,
-          reactions: false,
-          templates: false,
-          linkedPullRequests: true,
-          events: true,
-          search: true,
-        },
-        standalone: {
-          tracker: JIRA,
-          displayName: "Jira",
-          host: "atlassian.net",
-          scopeNoun: "project",
-          credential: {
-            label: "API token",
-            helpUrl: null,
-            fields: [
-              { key: "site", label: "Site", placeholder: null },
-              { key: "email", label: "Account email", placeholder: null },
-            ],
-          },
-        },
-        getViewer: unexpectedTrackerCall("getViewer"),
-        listIssues: unexpectedTrackerCall("listIssues"),
-        getIssue: unexpectedTrackerCall("getIssue"),
-        getComments: unexpectedTrackerCall("getComments"),
-        parseIssueUrl: () => null,
-        probeCredential: (credential: IssueTrackerCredential) =>
-          Effect.sync(() => {
-            probed.push(credential);
-            return { account: `${credential.fields["email"]}:${credential.token}`, scopes: [] };
-          }),
-      };
-
-      return Effect.gen(function* () {
-        const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
-        const connected = yield* connections.connect({
-          tracker: JIRA,
-          token: "jira-token-1",
-          fields: { site: "acme.atlassian.net", email: "dev@acme.test" },
-        });
-        expect(connected.account).toBe("dev@acme.test:jira-token-1");
-
-        // Replacing token with updated fields probes and saves the new credential.
-        probed.length = 0;
-        const updatedEmail = yield* connections.connect({
-          tracker: JIRA,
-          token: "jira-token-2",
-          fields: { site: "https://ACME.atlassian.net/", email: "new@acme.test" },
-        });
-        expect(updatedEmail.account).toBe("new@acme.test:jira-token-2");
-        expect(probed).toHaveLength(1);
-
-        // Legacy reference-backed blob `{ token: "", fields, secret }` degrades to disconnected
-        // while preserving saved fields, notice, and project bindings across repeated reads.
-        const projectId = ProjectId.make("proj-1");
-        yield* connections.bindProject({
-          projectId,
-          binding: { tracker: JIRA, scope: "ENG" },
-        });
-        const secretStore = yield* ServerSecretStore.ServerSecretStore;
-        yield* secretStore.set(
-          "issue-tracker-amlyYQ-token",
-          new TextEncoder().encode(
-            JSON.stringify({
-              token: "",
-              fields: { site: "acme.atlassian.net", email: "dev@acme.test" },
-              secret: { provider: "corp_bw", reference: "bw://1111/password" },
-            }),
-          ),
-        );
-        const listed = yield* connections.list;
-        expect(listed.trackers[0]?.connected).toBe(false);
-        expect(listed.trackers[0]?.detail).toContain("retired secret provider");
-        expect(listed.trackers[0]?.fields).toEqual({
-          site: "acme.atlassian.net",
-          email: "dev@acme.test",
-        });
-        expect(Object.keys(yield* readSecrets)).toHaveLength(1);
-        expect(listed.bindings[projectId]).toMatchObject({ tracker: JIRA, scope: "ENG" });
-      }).pipe(Effect.provide(connectionsLayer(tracker)));
-    },
-  );
 });

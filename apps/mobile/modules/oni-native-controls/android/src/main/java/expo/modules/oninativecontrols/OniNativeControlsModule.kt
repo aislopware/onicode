@@ -3,7 +3,6 @@ package expo.modules.oninativecontrols
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -13,7 +12,6 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import expo.modules.kotlin.Promise
-import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
@@ -26,40 +24,7 @@ import kotlinx.coroutines.withContext
 class OniNativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
 
-  private fun setFreeRotation(enabled: Boolean) {
-    val activity = appContext.currentActivity ?: return
-    if (activity.resources.configuration.smallestScreenWidthDp >= 600) return
-    activity.requestedOrientation = if (enabled) {
-      ActivityInfo.SCREEN_ORIENTATION_USER
-    } else {
-      ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-    }
-  }
-
   @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
-  private fun openFile(uri: String, mimeType: String, promise: Promise) {
-    check(filePreviewPromise == null) { "A document viewer is already open." }
-    val activity = appContext.currentActivity ?: error("The app is not active.")
-    val file = File(URI(uri)).canonicalFile
-    require(file.isFile) { "The file is no longer available." }
-    val contentUri = FileProvider.getUriForFile(
-      activity,
-      "${activity.packageName}.FileSystemFileProvider",
-      file
-    )
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-      setDataAndType(contentUri, mimeType)
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    filePreviewPromise = promise
-    try {
-      activity.startActivityForResult(intent, 7343)
-    } catch (error: Exception) {
-      filePreviewPromise = null
-      throw error
-    }
-  }
-
   override fun definition() = ModuleDefinition {
     Name("OniNativeControls")
 
@@ -72,16 +37,6 @@ class OniNativeControlsModule : Module() {
       controller.isAppearanceLightNavigationBars = light
     }.runOnQueue(Queues.MAIN)
 
-    // Lets a phone turn sideways while a screen that needs the width is open. Tablets always turn.
-    AsyncFunction("setFreeRotation") { enabled: Boolean ->
-      setFreeRotation(enabled)
-    }.runOnQueue(Queues.MAIN)
-
-    // A reload drops the screen that asked for rotation without telling it to let go.
-    OnDestroy {
-      appContext.currentActivity?.runOnUiThread { setFreeRotation(false) }
-    }
-
     Function("is24HourFormat") {
       val context = appContext.reactContext ?: error("The app is not active.")
       DateFormat.is24HourFormat(context)
@@ -89,7 +44,36 @@ class OniNativeControlsModule : Module() {
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
-    AsyncFunction("openFile", ::openFile)
+    AsyncFunction("generateDpopKey") { OniDpopKeys.generate() }
+
+    AsyncFunction("dpopKeyMatches") { privateKey: ByteArray, publicKey: ByteArray ->
+      OniDpopKeys.matches(privateKey, publicKey)
+    }
+
+    AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> OniDpopKeys.sign(key, input) }
+
+    AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
+      check(filePreviewPromise == null) { "A document viewer is already open." }
+      val activity = appContext.currentActivity ?: error("The app is not active.")
+      val file = File(URI(uri)).canonicalFile
+      require(file.isFile) { "The file is no longer available." }
+      val contentUri = FileProvider.getUriForFile(
+        activity,
+        "${activity.packageName}.FileSystemFileProvider",
+        file
+      )
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(contentUri, mimeType)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      filePreviewPromise = promise
+      try {
+        activity.startActivityForResult(intent, 7343)
+      } catch (error: Exception) {
+        filePreviewPromise = null
+        throw error
+      }
+    }
 
     // Off the shared module queue: copying a long video must not hold up other native calls.
     AsyncFunction("saveToMediaLibrary").Coroutine { uri: String, mimeType: String, name: String ->
@@ -186,10 +170,6 @@ internal fun isConsumableLaunchIntent(
   else -> false
 }
 
-// JS translates by code; the English text is for JS that shows the message as is.
-private fun failSave(code: String, message: String): Nothing =
-  throw CodedException(code, message, null)
-
 // Android 10+ lets apps add their own media without a storage permission.
 @RequiresApi(Build.VERSION_CODES.Q)
 private fun saveToMediaLibrary(context: Context, source: Uri, mimeType: String, name: String) {
@@ -210,20 +190,13 @@ private fun saveToMediaLibrary(context: Context, source: Uri, mimeType: String, 
   } else {
     MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
   }
-  val saveFailedCode = if (video) "ERR_MOVIES_SAVE_FAILED" else "ERR_PICTURES_SAVE_FAILED"
-  val missingCode = if (video) "ERR_VIDEO_MISSING" else "ERR_IMAGE_MISSING"
-  val folder = if (video) "Movies" else "Pictures"
   val target =
     resolver.insert(collection, values)
-      ?: failSave(saveFailedCode, "Could not create the $kind in $folder.")
+      ?: error("Could not create the $kind in the gallery.")
   runCatching {
-    val input =
-      resolver.openInputStream(source)
-        ?: failSave(missingCode, "The $kind is no longer available.")
+    val input = resolver.openInputStream(source) ?: error("The $kind is no longer available.")
     input.use { from ->
-      val output =
-        resolver.openOutputStream(target)
-          ?: failSave(saveFailedCode, "Could not write the $kind.")
+      val output = resolver.openOutputStream(target) ?: error("Could not write the $kind.")
       output.use { from.copyTo(it) }
     }
     resolver.update(

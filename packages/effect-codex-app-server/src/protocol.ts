@@ -205,18 +205,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
           }),
         ),
         Effect.andThen(Ref.set(pending, new Map())),
-        Effect.uninterruptible,
       );
-
-    // Closing the scope interrupts the reader without a termination, so nothing else fails
-    // these: a request still waiting on a released app-server would wait forever.
-    yield* Effect.addFinalizer(() =>
-      Ref.updateAndGet(terminationFailure, (failure) =>
-        Option.isSome(failure)
-          ? failure
-          : Option.some(new CodexError.CodexAppServerInputStreamEndedError({})),
-      ).pipe(Effect.flatMap((failure) => failAllPending(Option.getOrThrow(failure)))),
-    );
 
     const handleTermination = (classify: () => Effect.Effect<CodexError.CodexAppServerError>) =>
       Ref.modify(terminationHandled, (handled) => {
@@ -264,14 +253,9 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
 
     const offerOutgoing =
       /* Every protocol write reaches this helper; request spans cover the operation. */
-      Effect.fnUntraced(function* (
-        message: Record<string, unknown>,
-        refused: (closed: CodexError.CodexAppServerError) => CodexError.CodexAppServerError = (
-          closed,
-        ) => closed,
-      ) {
+      Effect.fnUntraced(function* (message: Record<string, unknown>) {
         const failure = yield* Ref.get(terminationFailure);
-        if (Option.isSome(failure)) return yield* refused(failure.value);
+        if (Option.isSome(failure)) return yield* failure.value;
 
         yield* logProtocol({
           direction: "outgoing",
@@ -287,8 +271,9 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         const accepted = yield* Queue.offer(outgoing, encoded);
         if (!accepted) {
           const closed = yield* Ref.get(terminationFailure);
-          return yield* refused(
-            Option.getOrElse(closed, () => new CodexError.CodexAppServerInputStreamEndedError({})),
+          return yield* Option.getOrElse(
+            closed,
+            () => new CodexError.CodexAppServerInputStreamEndedError({}),
           );
         }
       });
@@ -303,7 +288,6 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         return next;
       });
 
-    // Once off the map only this handler settles the request, so interruption must not cut it.
     const resolvePending = (
       requestId: string,
       handler: (pendingRequest: CodexAppServerPendingRequest) => Effect.Effect<void>,
@@ -316,7 +300,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         const next = new Map(current);
         next.delete(requestId);
         return [handler(pendingRequest), next] as const;
-      }).pipe(Effect.flatten, Effect.uninterruptible);
+      }).pipe(Effect.flatten);
 
     const respond = (requestId: string | number, result: unknown) =>
       offerOutgoing(toProtocolMessage(requestId, { result }));
@@ -598,15 +582,11 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         ),
         () =>
           Effect.gen(function* () {
-            yield* offerOutgoing(
-              {
-                id: requestId,
-                method,
-                ...(payload !== undefined ? { params: payload } : {}),
-              },
-              // Unlike a request pending when the transport closes, a refused one is safe to retry.
-              (cause) => new CodexError.CodexAppServerRequestNotSentError({ method, cause }),
-            ).pipe(Effect.withSpan("CodexAppServerProtocol.request.enqueue", { attributes }));
+            yield* offerOutgoing({
+              id: requestId,
+              method,
+              ...(payload !== undefined ? { params: payload } : {}),
+            }).pipe(Effect.withSpan("CodexAppServerProtocol.request.enqueue", { attributes }));
             // Includes queue/stdin delivery, Codex work and response routing, not just Onicode CPU.
             return yield* Deferred.await(deferred).pipe(
               Effect.withSpan("CodexAppServerProtocol.request.awaitResponse", { attributes }),

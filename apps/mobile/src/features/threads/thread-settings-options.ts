@@ -2,11 +2,10 @@ import {
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
 } from "@onicode/client-runtime/contract-labels";
-import {
-  stepDownRuntimeMode,
-  type ManagedPolicySummary,
-  type ProviderRuntimeModeLimit,
-  type RuntimeMode,
+import type {
+  ManagedPolicySummary,
+  ProviderRuntimeModeLimit,
+  RuntimeMode,
 } from "@onicode/contracts";
 import { mSource, msg } from "gt-react-native";
 
@@ -102,16 +101,11 @@ export function resolveNewThreadRuntimeMode(
 
 export function compatibleRuntimeModeForChoices(
   runtimeMode: RuntimeMode,
-  choices: ReadonlyArray<{ readonly mode: RuntimeMode; readonly disabledReason?: string }>,
+  choices: ReadonlyArray<{ readonly mode: RuntimeMode }>,
 ): RuntimeMode {
-  if (choices.some((choice) => choice.mode === runtimeMode)) return runtimeMode;
-  const enabledModes = choices
-    .filter((choice) => choice.disabledReason === undefined)
-    .map((choice) => choice.mode);
-  return stepDownRuntimeMode(
-    runtimeMode,
-    enabledModes.length > 0 ? enabledModes : choices.map((choice) => choice.mode),
-  );
+  return choices.some((choice) => choice.mode === runtimeMode)
+    ? runtimeMode
+    : (choices[0]?.mode ?? runtimeMode);
 }
 
 export { selectableProviderOptionChoices as selectableChoices } from "@onicode/client-runtime/model-traits";

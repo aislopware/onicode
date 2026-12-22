@@ -2,7 +2,6 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
-  type ThreadToolOverrides,
   CommandId,
   MessageId,
   EventId,
@@ -455,133 +454,96 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "a thread's server switches apply live; its skill switches wait and replace the session",
-  () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const threadId = ThreadId.make("thread:tool-overrides");
-      const sessionId = ProviderSessionId.make("session:tool-overrides");
-      const now = yield* DateTime.now;
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("create-tool-overrides"),
-        threadId,
-        projectId: ProjectId.make("project:tool-overrides"),
-        title: "Tools",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* projections.apply({
-        id: EventId.make("session:tool-overrides"),
-        type: "provider-session.attached",
+it.effect("a change to a thread's tool overrides waits for its work and replaces its session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:tool-overrides");
+    const sessionId = ProviderSessionId.make("session:tool-overrides");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-tool-overrides"),
+      threadId,
+      projectId: ProjectId.make("project:tool-overrides"),
+      title: "Tools",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("session:tool-overrides"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const request = (status: "pending" | "resolved") =>
+      projections.apply({
+        id: EventId.make(`request:tool-overrides:${status}`),
+        type: "runtime-request.updated",
         threadId,
         occurredAt: now,
         payload: {
-          id: sessionId,
-          driver: adapter.driver,
-          providerInstanceId: instanceId,
-          status: "ready",
-          cwd: "/repo",
-          model: modelSelection.model,
-          capabilities: CodexProviderCapabilities,
+          id: RuntimeRequestId.make("tool-overrides"),
+          nodeId: NodeId.make("node:tool-overrides"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status,
+          responseCapability: {
+            type: "live",
+            providerSessionId: sessionId,
+            supportsFeedback: false,
+          },
           createdAt: now,
-          updatedAt: now,
-          lastError: null,
+          resolvedAt: status === "resolved" ? now : null,
         },
       });
-      const request = (status: "pending" | "resolved") =>
-        projections.apply({
-          id: EventId.make(`request:tool-overrides:${status}`),
-          type: "runtime-request.updated",
-          threadId,
-          occurredAt: now,
-          payload: {
-            id: RuntimeRequestId.make("tool-overrides"),
-            nodeId: NodeId.make("node:tool-overrides"),
-            providerTurnId: null,
-            nativeRequestRef: null,
-            kind: "command",
-            status,
-            responseCapability: {
-              type: "live",
-              providerSessionId: sessionId,
-              supportsFeedback: false,
-            },
-            createdAt: now,
-            resolvedAt: status === "resolved" ? now : null,
-          },
-        });
-      const setOverrides = (commandId: CommandId, toolOverrides: ThreadToolOverrides) =>
-        orchestrator.dispatch({
-          type: "thread.tool-overrides.set",
-          commandId,
-          threadId,
-          toolOverrides,
-        });
-      const servers = { mcpServers: { github: true } };
-      const serversAndSkills = { ...servers, skills: { review: false } };
-
-      yield* request("pending");
-      // Code mode's pool takes a server switch live, mid-work, without replacing the session.
-      const live = CommandId.make("tool-overrides:live");
-      yield* setOverrides(live, servers);
-      assert.deepEqual(
-        (yield* projections.getThreadProjection(threadId)).thread.toolOverrides,
-        servers,
-      );
-      assert.deepEqual(
-        (yield* outbox.listByCommandId(live)).map((effect) => effect.request),
-        [{ type: "provider-session.refresh-mcp-servers" }],
-      );
-      const busy = CommandId.make("tool-overrides:busy");
-      assert.isTrue(
-        Result.isFailure(yield* setOverrides(busy, serversAndSkills).pipe(Effect.result)),
-      );
-      assert.deepEqual(yield* outbox.listByCommandId(busy), []);
-
-      yield* request("resolved");
-      const changed = CommandId.make("tool-overrides:changed");
-      yield* setOverrides(changed, serversAndSkills);
-      assert.deepEqual(
-        (yield* projections.getThreadProjection(threadId)).thread.toolOverrides,
-        serversAndSkills,
-      );
-      assert.deepEqual(
-        (yield* outbox.listByCommandId(changed)).map((effect) => effect.request),
-        [
-          {
-            type: "provider-session.detach",
-            providerSessionId: sessionId,
-            detail: "Tools changed.",
-          },
-        ],
-      );
-      // The same switches again leave the session alone.
-      const unchanged = CommandId.make("tool-overrides:unchanged");
-      yield* setOverrides(unchanged, serversAndSkills);
-      assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
-
-      // Leaving Full access re-reads the pool's servers: some start only in Full access threads.
-      const lowered = CommandId.make("tool-overrides:lowered");
-      yield* orchestrator.dispatch({
-        type: "thread.runtime-mode.set",
-        commandId: lowered,
+    const setOverrides = (commandId: CommandId) =>
+      orchestrator.dispatch({
+        type: "thread.tool-overrides.set",
+        commandId,
         threadId,
-        runtimeMode: "auto",
+        toolOverrides: { mcpServers: { github: true } },
       });
-      assert.deepEqual(
-        (yield* outbox.listByCommandId(lowered)).map((effect) => effect.request),
-        [{ type: "provider-session.refresh-mcp-servers" }],
-      );
-    }).pipe(Effect.provide(layerTest)),
+
+    yield* request("pending");
+    const busy = CommandId.make("tool-overrides:busy");
+    assert.isTrue(Result.isFailure(yield* setOverrides(busy).pipe(Effect.result)));
+    assert.deepEqual(yield* outbox.listByCommandId(busy), []);
+
+    yield* request("resolved");
+    const changed = CommandId.make("tool-overrides:changed");
+    yield* setOverrides(changed);
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.toolOverrides, {
+      mcpServers: { github: true },
+    });
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(changed)).map((effect) => effect.request),
+      [{ type: "provider-session.detach", providerSessionId: sessionId, detail: "Tools changed." }],
+    );
+    // The same switches again leave the session alone.
+    const unchanged = CommandId.make("tool-overrides:unchanged");
+    yield* setOverrides(unchanged);
+    assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("marks a never-visited thread's first completion unread", () =>
@@ -1164,7 +1126,6 @@ it.effect("settles only the stopped run's background work, once", () =>
       },
     });
     const commandItem = (ordinal: number) => TurnItemId.make(`turn-item:settle-binding:${ordinal}`);
-    const toolNode = (ordinal: number) => NodeId.make(`node:settle-binding:${ordinal}:tool`);
     for (const ordinal of [1, 2]) {
       const runId = RunId.make(`run:settle-binding:${ordinal}`);
       const attemptId = RunAttemptId.make(`attempt:settle-binding:${ordinal}`);
@@ -1230,31 +1191,6 @@ it.effect("settles only the stopped run's background work, once", () =>
         },
       });
       yield* projections.apply({
-        id: EventId.make(`settle-binding:tool-node:${ordinal}`),
-        type: "node.updated",
-        threadId,
-        runId,
-        nodeId: toolNode(ordinal),
-        occurredAt: now,
-        payload: {
-          id: toolNode(ordinal),
-          threadId,
-          runId,
-          parentNodeId: nodeId,
-          rootNodeId: nodeId,
-          kind: "tool_call",
-          status: "running",
-          countsForRun: true,
-          providerThreadId,
-          providerTurnId,
-          nativeItemRef: null,
-          runtimeRequestId: null,
-          checkpointScopeId: null,
-          startedAt: now,
-          completedAt: null,
-        },
-      });
-      yield* projections.apply({
         id: EventId.make(`settle-binding:item:${ordinal}`),
         type: "turn-item.updated",
         threadId,
@@ -1264,7 +1200,7 @@ it.effect("settles only the stopped run's background work, once", () =>
           id: commandItem(ordinal),
           threadId,
           runId,
-          nodeId: toolNode(ordinal),
+          nodeId,
           providerThreadId,
           providerTurnId,
           nativeItemRef: null,
@@ -1285,11 +1221,6 @@ it.effect("settles only the stopped run's background work, once", () =>
         .flatMap((item) => (item.type === "command_execution" ? [`${item.id}:${item.status}`] : []))
         .toSorted(),
     );
-    const toolNodeStatuses = Effect.map(projections.getThreadProjection(threadId), (projection) =>
-      projection.nodes
-        .flatMap((node) => (node.kind === "tool_call" ? [`${node.id}:${node.status}`] : []))
-        .toSorted(),
-    );
     const settle = {
       type: "thread.background-work.settle",
       commandId: CommandId.make("stop-run-1:background-work-settled"),
@@ -1301,10 +1232,6 @@ it.effect("settles only the stopped run's background work, once", () =>
     assert.deepEqual(yield* itemStatuses, [
       `${commandItem(1)}:interrupted`,
       `${commandItem(2)}:running`,
-    ]);
-    assert.deepEqual(yield* toolNodeStatuses, [
-      `${toolNode(1)}:interrupted`,
-      `${toolNode(2)}:running`,
     ]);
 
     const emptySettle = {
@@ -1395,17 +1322,6 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       creationSource: "mcp",
     });
     const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
-    const taskBackground = Effect.map(
-      projections.getThreadProjection(parentThreadId),
-      (projection) => {
-        const item = projection.turnItems.find(
-          (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
-        );
-        return item?.type === "subagent" ? item.background : "missing";
-      },
-    );
-    // A waiting delegation parks the parent on the task.
-    assert.strictEqual(yield* taskBackground, undefined);
     const childRun = (yield* projections.getThreadRecords(task.childThreadId!, ["runs"])).runs[0]!;
     const now = yield* DateTime.now;
     const requestEvent = (
@@ -1610,7 +1526,6 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       taskId: task.id,
       completionWake: "always",
     });
-    assert.strictEqual(yield* taskBackground, true);
     const upgradedQuestion = requestEvent(
       "event:upgraded-question",
       "request:upgraded-question",
@@ -3046,11 +2961,7 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     const projection = yield* projections.getThreadProjection(threadId);
     assert.equal(projection.thread.worktreePath, "/repo-worktrees/oni-send-before-bind");
     assert.lengthOf(projection.runs, 1);
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(layerTest, WorktreeSetupTracker.layer.pipe(Layer.provide(layerDatabase))),
-    ),
-  ),
+  }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
 
 it.effect("refuses a live question answer keyed by an unknown question id", () =>

@@ -128,10 +128,7 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
   await expect.poll(optionLabels).toEqual(["VPS", "This machine", "Studio"]);
   expect(document.querySelectorAll('[data-slot="select-separator"]')).toHaveLength(1);
 
-  const pinStudio = page
-    .getByRole("option", { name: "Studio" })
-    .element()
-    .querySelector<HTMLButtonElement>("button");
+  const pinStudio = document.querySelector<HTMLButtonElement>('button[title^="Pin Studio"]');
   expect(pinStudio).not.toBeNull();
   await userEvent.click(pinStudio!);
 
@@ -147,9 +144,10 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
 
   // Keyboard users can toggle pin on the highlighted row using the thread.pin shortcut.
   // Base UI focuses the highlighted row a moment after opening; keys sent before that only move focus.
-  const thisMachineOption = page.getByRole("option", { name: "This machine" });
-  await expect.element(thisMachineOption).toHaveFocus();
-  await expect.element(thisMachineOption).toHaveAttribute("data-highlighted", "");
+  await expect.element(page.getByRole("option", { name: "This machine" })).toHaveFocus();
+  await expect
+    .element(page.getByRole("option", { name: "This machine" }))
+    .toHaveAttribute("data-highlighted", "");
   await userEvent.keyboard("{ArrowUp}");
   await expect
     .element(page.getByRole("option", { name: "VPS" }))

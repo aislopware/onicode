@@ -1,6 +1,6 @@
 {
   "name": "@onicode/contracts",
-  "version": "0.43.1",
+  "version": "0.1.16",
   "private": true,
   "files": [
     "dist"
@@ -15,9 +15,9 @@
       "types": "./src/settings.ts",
       "import": "./src/settings.ts"
     },
-    "./pushGateway": {
-      "types": "./src/pushGateway.ts",
-      "import": "./src/pushGateway.ts"
+    "./relay": {
+      "types": "./src/relay.ts",
+      "import": "./src/relay.ts"
     }
   },
   "scripts": {
@@ -28,8 +28,6 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@tanstack/oracles": "catalog:",
-    "fast-check": "catalog:",
     "vite-plus": "catalog:"
   }
 }

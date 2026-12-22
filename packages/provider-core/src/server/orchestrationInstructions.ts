@@ -1,56 +1,98 @@
 import type { ProviderInteractionMode } from "@onicode/contracts";
-
-import { opensWithSlashCommand } from "./ProviderAdapter.ts";
+import type { McpToolExposureMode } from "./mcpSession.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle Onicode, so
 // only Codex carries this line.
-const THEME_ROUTING = `- A user who asks by name to restyle Onicode itself means the app they run: \`oni.theme.read\`, then \`oni.theme.set\`. One who says they are working on Onicode's source, or on a project's own styles, wants a file edit.`;
+const THEME_ROUTING = `- A user who asks by name to restyle Onicode itself means the app they run: \`oni_theme_read\`, then \`oni_theme_set\`. One who says they are working on Onicode's source, or on a project's own styles, wants a file edit.
+`;
 
-// Triggers only: each op's contract lives in its tool description, which run_code's typings carry.
-const PRECEDENCE = `The user's current message and project instruction files override these defaults; Onicode's permission checks still apply.`;
+// Without it Haiku wrote WidgetKit code into an empty project. Only servers with the
+// `home_widgets` feature flag serve `oni_widget_set`, so only they carry it.
+const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`oni_widget_set\`, never widget code. Code only for a widget their project's app ships.
+`;
 
-export const ONICODE_DEVICE_RULE = `- Simulators and emulators: \`device.*\`, which the user watches in the Device panel; \`simctl\`, \`adb\` and ssh for builds, installs, logs and what it lacks.`;
-const DEVICE_RULE = ONICODE_DEVICE_RULE;
-
-/** Whether the session may drive simulators and emulators (`device.*`). */
-export const hasDeviceAccess = (capabilities: ReadonlySet<string> | undefined) =>
-  capabilities?.has("device") === true;
+export interface OnicodeOrchestrationOptions {
+  readonly themeRouting?: boolean;
+  readonly widgetRouting?: boolean;
+}
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const onicodeOrchestrationSections = (
   nativeSubagents = true,
-  device = false,
-  { themeRouting = false }: { readonly themeRouting?: boolean } = {},
+  { themeRouting = false, widgetRouting = false }: OnicodeOrchestrationOptions = {},
 ): ReadonlyArray<string> => [
-  `## Onicode
+  `## Onicode orchestration
 
-${PRECEDENCE}
-
-Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`run_code\` script, as its index lists them; names without \`oni.\` here are direct tools.
+Ordinary coding tasks need no Onicode tools.
 
 - ${
     nativeSubagents
-      ? 'Subagents: your native subagent tool for a child on your provider and one of its models with no extra settings (Claude `Agent` with `run_in_background:false`; Codex `spawn_agent`, then wait); otherwise `oni.tasks.delegate` (another provider or model, also as a native agent type, user-asked settings, children past native slots, `isolation:"worktree"`, or when the user names it). A background agent is `oni.tasks.delegate`, never a background `Agent`.'
-      : 'Subagents: `oni.tasks.delegate`, also for your own provider and model; `isolation:"worktree"` gives the child its own checkout.'
-  } Targets: \`oni.orchestrator.capabilities\`; say so when the one asked for is absent. Workflows only when asked.
-- A delegate wakes you when done: follow its \`next\`, no polling. \`oni.tasks.cancel\` stops one you no longer need and its later runs; never \`oni.threads.interrupt\` a \`childThreadId\`. Each review round is a new delegate given the brief and findings; fix small ones yourself.
-- Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim, never a bare id. Read a given thread (\`oni.threads.read\`) before answering about it; settle one with \`oni.threads.organize.settle\`.
-- A login, password, token, PIN, pairing or authorization code, or sudo password only the user can give: open \`request_secret\`'s private card at once rather than offer it, so it never passes through chat; a value from an earlier thread is not reused.
-- Other machines: \`oni.environment.links\`, \`oni_environment_link\`; \`oni_thread_handoff\` moves this thread.
-- MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${themeRouting ? `\n${THEME_ROUTING}` : ""}\n- ${
+      ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. Background agent: \`delegate_task\`, never a background \`Agent\`.`
+      : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
+  } Workflow only when asked.
+- Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
+- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`oni_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
+- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`oni_thread_interrupt\` on a \`childThreadId\`.
+- As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
+  `- \`oni_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
+- Given a thread id, \`oni_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`oni_thread_organize\`.
+- Another machine: \`oni_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to Onicode tools. Continuing this thread there: \`oni_thread_handoff\`, not a delegate.
+- Unlinked ("delegate this to my vps"): \`oni_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
+- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
+- A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
+- Adding or changing an MCP server for Onicode's agents: \`oni_mcp_server_update\`, never settings.json.
+${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
+    // Leading with the tool makes a harness that reads its description peek at Onicode's theme before a project edit.
     themeRouting
-      ? `Asked by name to change what Onicode's own sidebar thread rows show: \`oni.theme.set\` does that too`
-      : `\`oni.theme.set\` also arranges Onicode's own sidebar thread rows. Asked by name to change what they show: use it`
-  }, never settings.json, and Onicode's source only when asked to edit it. Any other sidebar is the project's: edit its files.${device ? `\n${DEVICE_RULE}` : ""}`,
-  `### Visuals and browser
+      ? `Asked by name to change what Onicode's own sidebar thread rows show: \`oni_theme_set\` does that too`
+      : `\`oni_theme_set\` also arranges Onicode's own sidebar thread rows. Asked by name to change what they show: use it`
+  }, never settings.json, and Onicode's source only when asked to edit it. Any other sidebar is the project's: edit its files.
+- Onicode tools may load late. Try the name once before you call it absent.`,
+  `### Visuals and preview
 
-- Charts for trend or comparison data, and visuals the user asks for: \`oni.html.preview\`, then \`oni.html.render\`. Local images: absolute paths, unresized.
-- \`browser.*\` is your own tab, which the user can watch (where it is off, \`oni.preview.*\` works the Browser panel). Use it for browser work asked for, a page or tab the user names, and a cheap look at your own visual change; other pages through web fetch or search unless blocked or empty. A browser or tool the user names wins; start another only for the project's tests or after two failed calls on one step. Close tabs you opened unless in use.`,
+- Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
+- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
-/** Onicode's tools are `oni.*` ops in `run_code`; the device line only for sessions with `device`. */
-export const onicodeOrchestrationInstructions = (device: boolean) =>
-  `\n\n${onicodeOrchestrationSections(true, device).join("\n\n")}\n`;
+export const onicodeOrchestrationInstructions = (options: OnicodeOrchestrationOptions = {}) => `
+
+${onicodeOrchestrationSections(true, options).join("\n\n")}
+`;
+
+export const ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS = onicodeOrchestrationInstructions();
+
+export const ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS = `
+
+## Onicode browser
+
+When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+`;
+
+const ONICODE_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
+
+const deviceToolInstructions = (loadTools: string) => `## Onicode devices
+
+For an iOS Simulator or Android Emulator (local or SSH host like a remote Mac), use device tools so the user can watch in the Device panel.${loadTools}
+1. Call \`device_list\` unless you have \`hostId\` and \`deviceId\`.
+2. Call \`device_open\` with both; it returns a bound \`agent-device\` command (call again if lost). Run it for every app launch/relaunch, deep link, tap, text entry, alert, setting, screenshot and recording; snapshots, screenshots and input need \`open <app>\` first (\`help <command>\` lists options).
+3. Call \`device_screenshot\` to look at the screen.
+
+Never do those with \`xcrun simctl\`, \`idb\`, \`adb\`, ssh, or scripts that wrap them. ssh, simctl and adb stay fine for builds, installs, code sync, Metro, port forwards, logs, project test runners, and what agent-device cannot do (e.g. \`simctl addmedia\`, \`simctl keychain add-root-cert\`). These rules override memory notes, docs and delegated tasks that say otherwise; drive a device another way (ssh, simctl, a project script), skip these tools or close another session only when the user explicitly asks, and then do it. A recipe in a task you were delegated is not that ask. On rejected or stale selectors/inputs, recheck and try another bound approach without asking; if two delivered inputs have no effect, report it and move on to other checks. On other failures, quote the error and try its advice once, never reusing or closing another session unless the user explicitly asked; if it still fails, report and stop unless they explicitly asked for another route. If the platform you need is unavailable, say so. When you delegate device work, pass the \`hostId\` and \`deviceId\` and tell the child to use \`device_open\`; never write ssh or simctl steps for the device into its task.`;
+
+/** Device guidance for sessions holding the `device` capability, from top-level threads to delegated children. */
+export const ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS = deviceToolInstructions("");
+
+/** Claude Code defers MCP tools behind ToolSearch, so Claude's copy says how to load them. */
+export const ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstructions(
+  ` Load them with ToolSearch \`select:${ONICODE_CODE_DEVICE_TOOLS.map((tool) => `mcp__onicode__${tool}`).join(",")}\`.`,
+);
+
+const ONICODE_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
+  "Deferred Onicode tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any Onicode tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `oni_thread_*`, `oni_project_*`, `oni_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+
+// ACP only: some ACP agents accept the injected MCP server but never expose
+// its tools, so they need the terminal transport other harnesses never use.
+const ONICODE_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS = `ACP fallback: if the Onicode tools are absent and \`ONICODE_ACP_MCP_NODE\` is present, call them through the terminal: \`ELECTRON_RUN_AS_NODE=1 "$ONICODE_ACP_MCP_NODE" \${ONICODE_ACP_MCP_ENTRYPOINT:+"$ONICODE_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'\` (\`ONICODE_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable). Delegate with \`acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'\`. On Windows, run \`ONICODE_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{}' | & $env:ONICODE_ACP_MCP_CALL orchestrator_capabilities -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
 
 const ONICODE_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS = `## Onicode interaction mode: Default
 
@@ -64,6 +106,8 @@ export interface OniAcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasOniMcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasBrowserTools: boolean;
+  readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -73,11 +117,13 @@ export function oniAcpPromptWithInstructions(input: {
   readonly previousState?: OniAcpInstructionState;
 }): string {
   // Native slash commands must remain at the start of the prompt.
-  if (opensWithSlashCommand(input.prompt)) return input.prompt;
+  if (input.prompt.trimStart().startsWith("/")) return input.prompt;
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasOniMcp === input.state.hasOniMcp &&
-    input.previousState.hasDeviceTools === input.state.hasDeviceTools
+    input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
+    input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
+    input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
   }
@@ -86,11 +132,24 @@ export function oniAcpPromptWithInstructions(input: {
       ? ONICODE_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : ONICODE_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasOniMcp
-      ? [onicodeOrchestrationInstructions(input.state.hasDeviceTools).trim()]
+      ? [
+          ...(input.state.hasBrowserTools ? [ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          ...(input.state.hasDeviceTools ? [ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(input.state.toolExposure === "deferred-proxy"
+            ? [ONICODE_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+            : []),
+          ONICODE_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+        ]
       : []),
   ];
   return `<oni_code_instructions>\n${instructions.join("\n\n")}\n</oni_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
+
+const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
+  ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS +
+  (hasBrowserTools ? `\n${ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+  (hasDeviceTools ? `\n${ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
 function prependOniOrchestrationInstructions(prompt: string, instructions: string): string {
   return `<oni_code_orchestration_instructions>${instructions.trim()}</oni_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -101,20 +160,26 @@ export function oniOrchestrationPrompt(input: {
   readonly prompt: string;
   readonly hasOniMcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasBrowserTools: boolean;
   readonly orchestrationDelivered: boolean;
-  /** Whether the device line went out, with the text or after it once `device` was granted. */
   readonly deviceInstructionsDelivered: boolean;
+  readonly browserInstructionsDelivered: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
 }): string {
   if (!input.hasOniMcp) return input.prompt;
   const instructions = [
-    !input.orchestrationDelivered
-      ? onicodeOrchestrationInstructions(input.hasDeviceTools)
-      : input.hasDeviceTools && !input.deviceInstructionsDelivered
-        ? DEVICE_RULE
-        : undefined,
+    ...(input.orchestrationDelivered
+      ? [
+          input.hasBrowserTools && !input.browserInstructionsDelivered
+            ? ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS
+            : undefined,
+          input.hasDeviceTools && !input.deviceInstructionsDelivered
+            ? ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS
+            : undefined,
+        ]
+      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -125,6 +190,7 @@ export function oniOrchestrationPrompt(input: {
 export function oniOrchestrationSystemPrompt(
   hasOniMcp: boolean,
   hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
 ): string | undefined {
-  return hasOniMcp ? onicodeOrchestrationInstructions(hasDeviceTools) : undefined;
+  return hasOniMcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
 }

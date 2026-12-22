@@ -1065,9 +1065,7 @@ export const size = <K, V>(self: HashMap<K, V>): number => (self as HashMapImpl<
 /** @internal */
 export const beginMutation = <K, V>(self: HashMap<K, V>): HashMap<K, V> => {
   const impl = self as HashMapImpl<K, V>
-  // An open source must stop editing the nodes it now shares with the new batch.
-  const edit = impl._editable ? ++impl._edit : impl._edit + 1
-  return new HashMapImpl(true, edit, impl._root, impl._size)
+  return new HashMapImpl(true, impl._edit + 1, impl._root, impl._size)
 }
 
 /** @internal */

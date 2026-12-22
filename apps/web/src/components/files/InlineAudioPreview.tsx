@@ -1,19 +1,15 @@
 import type { AssetResource, EnvironmentId } from "@onicode/contracts";
-import { useGT } from "gt-react";
 import { use, useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
-import { FileIcon } from "~/icons";
 
-import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
-import { middleTruncateAttachmentName } from "../composerInlineChip";
-import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
+
+import { AudioPreview } from "./AudioPreview";
 import { useVoiceSource } from "./voiceWaveform";
 
 export function InlineAudioPreview(props: {
   readonly name: string;
-  readonly mimeType?: string;
   readonly environmentId?: EnvironmentId | undefined;
   readonly resource?: AssetResource | undefined;
   readonly voiceDuration?: number | null;
@@ -25,13 +21,6 @@ export function InlineAudioPreview(props: {
   readonly variant?: "chip" | "bubble";
   readonly workspaceMutationId?: string | null | undefined;
 }) {
-  const gt = useGT();
-  const mimeType =
-    props.mimeType ?? (props.resource?._tag === "attachment" ? props.resource.mimeType : undefined);
-  const playable = browserCanPlayAudio({
-    name: props.name,
-    ...(mimeType === undefined ? {} : { mimeType }),
-  });
   const container = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -39,8 +28,8 @@ export function InlineAudioPreview(props: {
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
   const resource = props.resource;
   const asset = useAssetUrlState(
-    playable && visible ? (props.environmentId ?? null) : null,
-    playable && visible ? (resource ?? null) : null,
+    visible ? (props.environmentId ?? null) : null,
+    visible ? (resource ?? null) : null,
     // Its own revision, so opening the file preview still re-mints and the chip sees a file
     // replaced outside a turn.
     workspaceMutationId !== undefined &&
@@ -65,7 +54,6 @@ export function InlineAudioPreview(props: {
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
   useEffect(() => {
-    if (!playable) return;
     const element = container.current;
     if (!element) return;
     const observer = new IntersectionObserver((entries) => {
@@ -76,55 +64,7 @@ export function InlineAudioPreview(props: {
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [playable]);
-
-  if (!playable) {
-    const label = middleTruncateAttachmentName(props.name);
-    const chipContent = (
-      <>
-        <FileIcon aria-hidden className="size-[1em] shrink-0" />
-        <ContextChipLabel className={props.variant === "bubble" ? "flex-1" : "max-w-72"}>
-          {label}
-        </ContextChipLabel>
-      </>
-    );
-    return (
-      <span data-markdown-copy={props.copyMarkdown}>
-        {props.onOpen ? (
-          <ContextChip
-            kind="file"
-            {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
-            render={<button type="button" />}
-            onClick={props.onOpen}
-            aria-label={gt`Preview ${{ name: props.name }}`}
-            title={props.name}
-          >
-            {chipContent}
-          </ContextChip>
-        ) : props.src ? (
-          <ContextChip
-            kind="file"
-            {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
-            render={
-              <a href={props.src} target="_blank" rel="noopener noreferrer" download={props.name} />
-            }
-            aria-label={gt`Open ${{ name: props.name }}`}
-            title={props.name}
-          >
-            {chipContent}
-          </ContextChip>
-        ) : (
-          <ContextChip
-            kind="file"
-            {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
-            title={props.name}
-          >
-            {chipContent}
-          </ContextChip>
-        )}
-      </span>
-    );
-  }
+  }, []);
 
   return (
     <span

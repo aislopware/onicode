@@ -28,23 +28,10 @@ export function useOlderSettledShelf(input: {
   /** Rows the shelf shows; pages are read until it lists that many. */
   readonly visibleCount: number;
 }) {
-  // The compiler caches what a hook derives from its arguments, which it knows are never mutated,
-  // but not from a list sorted between hook calls. So the sorted scopes arrive as an argument.
-  return useSortedOlderSettledShelf(
-    sortOlderSettledScopes(input.scopes),
-    input.expanded,
-    input.visibleCount,
-  );
-}
-
-function useSortedOlderSettledShelf(
-  scopes: ReadonlyArray<OlderSettledScope>,
-  expanded: boolean,
-  visibleCount: number,
-) {
+  const scopes = sortOlderSettledScopes(input.scopes);
   const scopeKey = JSON.stringify(scopes);
   const [requested, setRequested] = useState({ scopeKey, pages: NO_PAGES });
-  const pages = requested.scopeKey === scopeKey && expanded ? requested.pages : NO_PAGES;
+  const pages = requested.scopeKey === scopeKey && input.expanded ? requested.pages : NO_PAGES;
   const shelfScopes = scopes.map((scope) => ({
     scope,
     pages: pages.get(scope.environmentId) ?? 0,
@@ -73,13 +60,10 @@ function useSortedOlderSettledShelf(
   const olderOf = (environmentId: EnvironmentId) => shelf.get(environmentId)?.older ?? null;
   const pagesOf = (environmentId: EnvironmentId) => shelf.get(environmentId)?.pages;
   const frontier = settledShelfFrontier([...shelf.values()]);
-  const loaded = scopes.flatMap((scope) => {
-    const count = pages.get(scope.environmentId) ?? 0;
-    return count > 0 ? [{ scope, pages: count }] : [];
-  });
+  const loaded = shelfScopes.filter(({ pages }) => pages > 0);
   return {
     environments: shelf,
-    visibleCount: expanded ? visibleCount : 0,
+    visibleCount: input.expanded ? input.visibleCount : 0,
     pages,
     grow: (next: ReadonlyMap<EnvironmentId, number>) => setRequested({ scopeKey, pages: next }),
     isListed: (thread: EnvironmentThreadShell) => isListedSettledThread(thread.source, frontier),

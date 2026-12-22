@@ -1,12 +1,10 @@
 import {
   ProviderDriverKind,
   type AntigravitySettings,
-  type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import { sortUsageWindows } from "@onicode/shared/usageLimits";
@@ -19,7 +17,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -48,7 +45,6 @@ const UsageBucket = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),
   window: Schema.optional(Schema.String),
-  disabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
   remaining_fraction: Schema.optional(Schema.Number),
   reset_time: Schema.optional(Schema.String),
 });
@@ -97,7 +93,6 @@ function antigravityUsageOutputToLimits(
   for (const group of decoded.value.command.data.groups) {
     const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
     for (const bucket of group.buckets ?? []) {
-      if (bucket.disabled === true) continue;
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
       const window = WINDOWS[bucket.window ?? ""];
@@ -140,9 +135,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
-  readonly authStatus?: Effect.Effect<ServerProvider["auth"]["status"]>;
-  /** False for non-default instances so they never read or fall back to the shared OS keyring. */
-  readonly allowKeyringFallback?: boolean;
   /** The executable sessions use, held for the duration of the read. */
   readonly executable: Effect.Effect<
     { readonly executablePath: string; readonly version: string | null },
@@ -154,10 +146,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const platform = yield* HostProcess.Platform;
-  const readKeychainStatus = yield* MacOsKeychain.captureDefaultKeychainStatus;
-  const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
-  const accessGate = yield* Semaphore.make(1);
+  const caBundlePath = yield* resolveAntigravityCaBundle(
+    yield* HostProcess.Platform,
+    input.environment,
+  );
   const profile = path.join(input.profileDirectory, "antigravity-acp");
   const legacy = "antigravity-oauth-token";
   const unified = `${legacy}-unified`;
@@ -180,8 +172,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined;
     return { email, fingerprint };
   });
-  // Stale profile token fingerprint rejected before falling back to the OS keyring; its email does not own those limits.
-  let staleProfileToken: string | undefined;
   let lastRead:
     | {
         token: string | undefined;
@@ -203,53 +193,19 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    const status = input.authStatus ? yield* input.authStatus : "authenticated";
     yield* removeOldCopy;
-    if (status === "unauthenticated") {
-      lastRead = undefined;
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
-    }
     const token = yield* activeToken;
     // A missing unified credential must not fall through to a different terminal login.
-    if (token === unified && !(yield* fs.exists(path.join(profile, token)))) {
+    if (
+      (!token && input.authMethod !== "oauth-personal") ||
+      (token === unified && !(yield* fs.exists(path.join(profile, token))))
+    ) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
         message: SIGN_IN_MESSAGE,
       });
-    }
-    // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
-    // Non-default instances (`allowKeyringFallback === false`) NEVER read the shared OS keyring.
-    const keyringAllowed =
-      input.allowKeyringFallback !== false &&
-      input.authMethod === "oauth-personal" &&
-      (platform !== "linux" || status === "authenticated");
-    const keychainStatus =
-      platform === "darwin"
-        ? readKeychainStatus
-        : Effect.succeed("unlocked" as MacOsKeychain.MacOsKeychainStatus);
-    if (!token) {
-      if (!keyringAllowed) {
-        lastRead = undefined;
-        return makeUnavailableUsageLimits({
-          checkedAt,
-          reason: "unsupported",
-          message: SIGN_IN_MESSAGE,
-        });
-      }
-      const currentKeychain = yield* keychainStatus;
-      if (currentKeychain !== "unlocked") {
-        return makeUnavailableUsageLimits({
-          checkedAt,
-          reason: "probeFailed",
-          message: MacOsKeychain.macOsKeychainBlockedMessage(currentKeychain, "Antigravity limits"),
-        });
-      }
     }
     const executable = yield* input.executable;
     if (
@@ -262,58 +218,43 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: UPDATE_MESSAGE,
       });
     }
-    const directoryOptions =
-      platform !== "win32"
-        ? ({ recursive: true, mode: 0o700 } as const)
-        : ({ recursive: true } as const);
     const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-usage-" });
-    if (platform !== "win32") {
-      yield* fs.chmod(usageHome, 0o700);
-    }
-    let activeLogFile = path.join(usageHome, "usage.log");
+    const logFile = path.join(usageHome, "usage.log");
     let copy: string | undefined;
     if (token) {
       const dir = path.join(usageHome, ".gemini", "antigravity-cli");
-      yield* fs.makeDirectory(dir, directoryOptions);
+      yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
       copy = path.join(dir, token);
       yield* fs.copyFile(path.join(profile, token), copy);
-      if (platform !== "win32") {
-        yield* fs.chmod(copy, 0o600);
-      }
+      yield* fs.chmod(copy, 0o600);
       if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
     }
     const stored = copy ? yield* tokenIdentity(copy) : undefined;
-    const runUsage = Effect.fn("AntigravityUsageProbe.runUsage")(function* (
-      home: string | undefined,
-      logFile: string,
-    ) {
-      const env = antigravityUsageEnvironment(input.environment, home, caBundlePath);
-      const args = ["--log-file", logFile, "usage", "--json"];
-      const resolved = yield* resolveSpawnCommand(executable.executablePath, args, {
+    const env = antigravityUsageEnvironment(
+      input.environment,
+      token ? usageHome : undefined,
+      caBundlePath,
+    );
+    const args = ["--log-file", logFile, "usage", "--json"];
+    const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
+    const child = yield* spawner.spawn(
+      ChildProcess.make(resolved.command, resolved.args, {
+        cwd: usageHome,
         env,
         extendEnv: false,
-      }).pipe(Effect.provideService(HostProcess.Platform, platform));
-      const child = yield* spawner.spawn(
-        ChildProcess.make(resolved.command, resolved.args, {
-          cwd: usageHome,
-          env,
-          extendEnv: false,
-          shell: resolved.shell,
-          stdin: "ignore",
-        }),
-      );
-      const [stdout, stderr, exitCode] = yield* Effect.all(
-        [
-          collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
-          collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
-          child.exitCode,
-        ],
-        { concurrency: "unbounded" },
-      );
-      return { stdout: stdout.text, stderr: stderr.text, exitCode: Number(exitCode) };
-    });
+        shell: resolved.shell,
+        stdin: "ignore",
+      }),
+    );
+    const [stdout, stderr, exitCode] = yield* Effect.all(
+      [
+        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+        child.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    );
 
-    let result = yield* runUsage(token ? usageHome : undefined, activeLogFile);
     // The CLI used a private copy. A session may have replaced the original while it ran,
     // even when neither credential carries an email.
     if (
@@ -324,44 +265,24 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       lastRead = undefined;
       return yield* Effect.fail("credentialChanged" as const);
     }
-    let fellBackToKeyring = false;
-    // Only the default instance (`allowKeyringFallback !== false`) may fall back to the OS keyring
-    // when a leftover legacy profile token is stale. Non-default instances and unified logins stay
-    // strictly isolated so an expired account never displays another account's quota.
-    if (
-      token === legacy &&
-      result.exitCode !== 0 &&
-      /please sign in/i.test(result.stderr) &&
-      keyringAllowed &&
-      (yield* keychainStatus) === "unlocked"
-    ) {
-      fellBackToKeyring = true;
-      staleProfileToken = stored?.fingerprint;
-      activeLogFile = path.join(usageHome, "usage-keyring.log");
-      result = yield* runUsage(undefined, activeLogFile);
-    }
-    if (result.exitCode === 0) {
-      const limits = antigravityUsageOutputToLimits(result.stdout, checkedAt);
+    if (Number(exitCode) === 0) {
+      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
       if (!limits.windows.length) return limits;
 
       // The JSON omits identity. Only trust the auth record from this invocation, since
       // a shared Keychain login can change between separate CLI commands.
       const log = yield* collectUint8StreamText({
-        stream: fs.stream(activeLogFile, { bytesToRead: 256 * 1024 }),
+        stream: fs.stream(logFile, { bytesToRead: 256 * 1024 }),
       }).pipe(Effect.orElseSucceed(() => undefined));
-      const logEmail = log?.text.match(
-        /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
-      )?.[1];
-      const email = fellBackToKeyring ? logEmail : (logEmail ?? stored?.email);
-      if (!fellBackToKeyring) staleProfileToken = undefined;
+      const email =
+        log?.text.match(
+          /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
+        )?.[1] ?? stored?.email;
       lastRead = { token, fingerprint: stored?.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
-    if (/please sign in/i.test(result.stderr)) {
+    if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
-      if (token && !fellBackToKeyring) {
-        staleProfileToken = stored?.fingerprint;
-      }
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -369,7 +290,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
-    if (/unexpected argument "usage"/.test(result.stderr)) {
+    if (/unexpected argument "usage"/.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -377,7 +298,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     return yield* Effect.logWarning("Antigravity usage read failed.", {
-      exitCode: result.exitCode,
+      exitCode: Number(exitCode),
     }).pipe(
       Effect.as(
         makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
@@ -386,47 +307,33 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   });
 
   return {
-    probe: accessGate
-      .withPermit(
-        read.pipe(
-          Effect.scoped,
-          Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
-        ),
-      )
-      .pipe(
-        Effect.timeout(PROBE_TIMEOUT_MS),
-        Effect.catch(() =>
-          Effect.map(DateTime.now, (now) =>
-            makeUnavailableUsageLimits({
-              checkedAt: DateTime.formatIso(now),
-              reason: "probeFailed",
-              message: FAILED_MESSAGE,
-            }),
-          ),
+    probe: read.pipe(
+      Effect.scoped,
+      Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
+      Effect.timeout(PROBE_TIMEOUT_MS),
+      Effect.catch(() =>
+        Effect.map(DateTime.now, (now) =>
+          makeUnavailableUsageLimits({
+            checkedAt: DateTime.formatIso(now),
+            reason: "probeFailed",
+            message: FAILED_MESSAGE,
+          }),
         ),
       ),
+    ),
     // A health check can detect a profile switch before the next quota read.
     accountEmail: Effect.gen(function* () {
       if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business")
         return undefined;
       const token = yield* activeToken;
       const stored = token ? yield* tokenIdentity(path.join(profile, token)) : undefined;
-      if (lastRead && lastRead.token === token && lastRead.fingerprint === stored?.fingerprint) {
-        return lastRead.email;
-      }
-      if (staleProfileToken !== undefined && stored?.fingerprint === staleProfileToken) {
-        return undefined;
-      }
-      return stored?.email;
+      return lastRead && lastRead.token === token && lastRead.fingerprint === stored?.fingerprint
+        ? lastRead.email
+        : stored?.email;
     }).pipe(Effect.orElseSucceed(() => undefined)),
-    // Sign-out removes any legacy copied credential and clears cached identity.
-    clear: accessGate
-      .withPermit(
-        Effect.sync(() => {
-          lastRead = undefined;
-          staleProfileToken = undefined;
-        }).pipe(Effect.andThen(removeOldCopy)),
-      )
-      .pipe(Effect.ignore),
+    clear: Effect.gen(function* () {
+      lastRead = undefined;
+      yield* removeOldCopy;
+    }),
   };
 });

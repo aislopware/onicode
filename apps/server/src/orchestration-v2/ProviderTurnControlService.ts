@@ -20,15 +20,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
-import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
-import { delegatedTaskQuestionRequestId } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
-const RESTART_INTERRUPT_CONFIRMATION_TIMEOUT = "5 seconds";
 
 export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnControlError>()(
   "ProviderTurnControlError",
@@ -37,8 +34,6 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     operation: Schema.Literals(["interrupt", "restart", "steer"]),
     providerTurnId: ProviderTurnId,
     turnCompleted: Schema.optional(Schema.Boolean),
-    /** The turn failed or was stopped before it took the steer. */
-    turnAbandoned: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
@@ -47,9 +42,6 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
 ) {}
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlError);
-
-const turnAbandoned = (status: string | undefined) =>
-  status === "failed" || status === "interrupted";
 
 export interface ProviderTurnControlServiceV2Shape {
   readonly interrupt: (input: {
@@ -73,20 +65,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelSelection?: ModelSelection;
-  }) => Effect.Effect<void | ProviderAdapter.ProviderAdapterSteerResult, ProviderTurnControlError>;
-  /** A turn that ended or a session that is gone needs nothing: the unread steer is queued again. */
-  readonly sendSteerNow: (input: {
-    readonly threadId: ThreadId;
-    readonly providerSessionId: ProviderSessionId;
-    readonly providerThreadId: ProviderThreadId;
-    readonly providerTurnId: ProviderTurnId;
-    readonly messageId: MessageId;
-  }) => Effect.Effect<
-    void,
-    | ProjectionStore.ProjectionStoreV2Error
-    | ProviderSessionManager.ProviderSessionManagerV2Error
-    | ProviderAdapter.ProviderAdapterError
-  >;
+  }) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
     readonly threadId: ThreadId;
@@ -99,12 +78,10 @@ export interface ProviderTurnControlServiceV2Shape {
     | ProviderSessionManager.ProviderSessionManagerV2Error
     | ProviderAdapter.ProviderAdapterError
   >;
-  /**
-   * Best effort: pushes the thread's current title, which a later rename may have changed since
-   * this was queued. A provider thread that is no longer live picks it up on its next turn.
-   */
+  /** Best effort: a provider thread that is no longer live picks the title up when its next turn starts. */
   readonly applyThreadTitle: (input: {
     readonly threadId: ThreadId;
+    readonly title: string;
   }) => Effect.Effect<
     void,
     | ProjectionStore.ProjectionStoreV2Error
@@ -140,10 +117,6 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
-    // A provider may wait for its open `run_code` call before it confirms the interrupt.
-    const hub = yield* Effect.serviceOption(HubExecControl.HubExecControl);
-    const stopForeground = (threadId: ThreadId, cause: HubExecControl.ExecStopCause) =>
-      Option.isSome(hub) ? hub.value.stopForeground(threadId, cause) : Effect.void;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -192,7 +165,6 @@ export const layer: Layer.Layer<
             operation: "steer",
             providerTurnId: input.providerTurnId,
             turnCompleted: providerTurn.status === "completed",
-            turnAbandoned: turnAbandoned(providerTurn.status),
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }
@@ -251,7 +223,6 @@ export const layer: Layer.Layer<
               providerTurn?.status !== "running" && attempt?.status !== "running",
           ),
         );
-      if (yield* isSettled) return;
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       if (yield* isSettled) return;
       yield* quiescence.waiting(
@@ -298,27 +269,7 @@ export const layer: Layer.Layer<
         if (!providerThread?.providerSessionId) return;
         const session = yield* sessions.get(providerThread.providerSessionId);
         if (Option.isNone(session) || session.value.applyThreadTitle === undefined) return;
-        yield* session.value.applyThreadTitle({ providerThread, title: thread.title });
-      }),
-      sendSteerNow: Effect.fn("ProviderTurnControlService.sendSteerNow")(function* (input) {
-        const { providerThread, providerTurn } = yield* projections.getProviderControlContext(
-          input.threadId,
-          input,
-        );
-        if (
-          providerThread === undefined ||
-          providerTurn?.status !== "running" ||
-          providerThread.providerSessionId !== input.providerSessionId
-        ) {
-          return;
-        }
-        const session = yield* sessions.get(input.providerSessionId);
-        if (Option.isNone(session) || session.value.sendSteerNow === undefined) return;
-        yield* session.value.sendSteerNow({
-          providerThread,
-          providerTurnId: providerTurn.id,
-          messageId: input.messageId,
-        });
+        yield* session.value.applyThreadTitle({ providerThread, title: input.title });
       }),
       interrupt: Effect.fn("ProviderTurnControlService.interrupt")(
         function* (input) {
@@ -354,7 +305,6 @@ export const layer: Layer.Layer<
                 : { requestedAt: input.subagent.requestedAt }),
             });
           }
-          yield* stopForeground(input.threadId, "stop");
           // Settled turns still reach adapters, which alone know whether background work remains.
           yield* session.value
             .interruptTurn({
@@ -418,18 +368,16 @@ export const layer: Layer.Layer<
             return;
           }
 
-          yield* stopForeground(input.threadId, "interrupted");
           yield* loaded.session.value.interruptTurn({
             providerThread: loaded.providerThread,
             providerTurnId: loaded.providerTurn.id,
           });
 
-          // Event-driven wait so detached ingestion wakes immediately without busy-polling SQLite.
           const settled = yield* awaitSettled(input.threadId, {
             providerThreadId: input.providerThreadId,
             providerTurnId: input.providerTurnId,
             attemptId: input.interruptedAttemptId,
-          }).pipe(Effect.timeoutOption(RESTART_INTERRUPT_CONFIRMATION_TIMEOUT));
+          }).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT));
           if (Option.isSome(settled)) return;
           return yield* new ProviderTurnControlError({
             threadId: input.threadId,
@@ -482,33 +430,11 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
-          const shell = yield* projections
-            .getThreadShell(input.threadId)
-            .pipe(Effect.orElseSucceed(() => null));
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
-            run.id,
-            shell?.projectId,
-            loaded.providerThread.driver,
-            loaded.providerThread.createdAt,
           );
-          // The reactor cancels only a queued wake; one steered here can be answered first.
-          // Read last: an answer that commits while the offer is prepared still stops it.
-          const questionId = delegatedTaskQuestionRequestId(input.threadId, input.messageId);
-          const question = message.notification?.source;
-          if (
-            questionId !== undefined &&
-            question?.kind === "delegated_task" &&
-            question.childThreadId !== undefined
-          ) {
-            // A child that cannot be read gives no evidence the question is obsolete.
-            const request = yield* projections
-              .getRuntimeRequest(question.childThreadId, questionId)
-              .pipe(Effect.orElseSucceed(() => undefined));
-            if (request !== undefined && request.status !== "pending") return;
-          }
-          return yield* loaded.session.value
+          yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
               runId: run.id,
@@ -517,17 +443,7 @@ export const layer: Layer.Layer<
               ...(input.modelSelection === undefined
                 ? {}
                 : { modelSelection: input.modelSelection }),
-              ...(appContext.length === 0
-                ? {}
-                : {
-                    appContext,
-                    appContextDelivered: McpAppModelContext.contextDelivered(input.threadId).pipe(
-                      Effect.provide(yield* Effect.context<never>()),
-                    ),
-                  }),
-              ...(message.notification !== undefined || message.delegatedCompletion !== undefined
-                ? { notice: true }
-                : {}),
+              ...(appContext.length === 0 ? {} : { appContext }),
               message: {
                 messageId: message.id,
                 text: withMessageSenderNote(
@@ -574,7 +490,6 @@ export const layer: Layer.Layer<
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
                     turnCompleted: status === "completed",
-                    turnAbandoned: turnAbandoned(status),
                     cause,
                   });
                 }),

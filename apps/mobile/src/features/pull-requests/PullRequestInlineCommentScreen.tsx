@@ -84,7 +84,6 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
     const result = await settlePromise(() => store.flush());
     pending.current = false;
     setBusy(false);
-    // Dismissed while saving, goBack would pop the screen underneath.
     if (AsyncResult.isSuccess(result) && result.value && navigation.isFocused())
       navigation.goBack();
   };

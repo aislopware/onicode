@@ -39,24 +39,6 @@ export class CheckpointCaptureExecutionError extends Schema.TaggedError<Checkpoi
 
 const isCheckpointCaptureExecutionError = Schema.is(CheckpointCaptureExecutionError);
 
-const isStopped = (run: OrchestrationV2Run) =>
-  run.status === "interrupted" || run.status === "cancelled";
-
-// A checkpoint on a settled run proves this at-least-once effect already committed. Rollback
-// uses the same lane and can precede a capture retry; preserve the restored workspace and run.
-const isCaptured = (run: OrchestrationV2Run) =>
-  run.status === "rolled_back" ||
-  (run.checkpointId !== null &&
-    (run.status === "completed" || isStopped(run) || run.status === "failed"));
-
-// Runs settle before capture; `waiting` is a run persisted before captures ran after settling, or
-// one a command that read it as held wrote back.
-const awaitsCapture = (run: OrchestrationV2Run) =>
-  run.status === "waiting" ||
-  run.status === "completed" ||
-  isStopped(run) ||
-  run.status === "failed";
-
 export interface CheckpointCaptureServiceV2Shape {
   readonly execute: (input: {
     readonly threadId: ThreadId;
@@ -97,18 +79,25 @@ export const layer: Layer.Layer<
       });
       const { run, rootNode, scope, providerThread, preservedCheckpointOrdinals, sideChat } =
         context;
+      // Runs settle before capture; `waiting` is a run persisted before captures ran after settling.
+      const settled =
+        run?.status === "completed" ||
+        run?.status === "interrupted" ||
+        run?.status === "cancelled" ||
+        run?.status === "failed";
 
-      // A steering restart superseded the attempt this capture was for; the new attempt enqueues its own.
-      if (
-        run !== undefined &&
-        (isCaptured(run) || run.status === "starting" || run.status === "running")
-      ) {
+      // A checkpoint on a settled run proves this at-least-once effect already committed.
+      if (run !== undefined && run.checkpointId !== null && settled) {
+        return;
+      }
+      // Rollback uses the same lane and can precede a capture retry; preserve the restored workspace and discarded run.
+      if (run?.status === "rolled_back") {
         return;
       }
 
       if (
         run === undefined ||
-        !awaitsCapture(run) ||
+        (run.status !== "waiting" && !settled) ||
         rootNode === undefined ||
         scope === undefined ||
         rootNode.checkpointScopeId !== scope.id ||
@@ -222,112 +211,81 @@ export const layer: Layer.Layer<
           ],
           { concurrency: 2 },
         );
-
-      // A run ends under the dispatch lock, so a dispatch that read it active acts before it ends.
+      const commandId = CommandId.make(`command:effect:checkpoint.capture:${run.id}`);
+      const checkpointEvent = (payload: OrchestrationV2Checkpoint) =>
+        Effect.map(ids.allocate.event({ threadId: input.threadId, commandId }), (id) => ({
+          id,
+          type: "checkpoint.captured" as const,
+          threadId: input.threadId,
+          ...(payload.runId === null ? {} : { runId: payload.runId }),
+          nodeId: payload.nodeId,
+          driver: providerThread.driver,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: capturedAt,
+          payload,
+        }));
+      const repositoryEvents = yield* Effect.forEach(repositoryCaptures.flat(), (capture) =>
+        Effect.gen(function* () {
+          return [
+            ...(capture.scope === null
+              ? []
+              : [
+                  {
+                    id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
+                    type: "checkpoint-scope.created" as const,
+                    threadId: input.threadId,
+                    runId: run.id,
+                    nodeId: rootNode.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: capturedAt,
+                    payload: capture.scope,
+                  },
+                ]),
+            ...(capture.baseline === null ? [] : [yield* checkpointEvent(capture.baseline)]),
+            yield* checkpointEvent(capture.checkpoint),
+          ];
+        }),
+      );
+      // Stop and deletion may commit while Git captures; reread under their lock before finalizing.
       yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
-          const current = yield* projections.getCheckpointCaptureContext(input.threadId, input, {
-            preservedCheckpoints: "baselines",
+          const { runs } = yield* projections.getThreadRecords(input.threadId, ["runs"], {
+            runIds: [run.id],
           });
-          const currentRun = current.run;
-          const currentRootNode = current.rootNode;
-          // A steering restart's new attempt captures its own work once it ends; until then this
-          // capture's snapshots are dropped below.
+          const currentRun = runs[0];
+          if (currentRun === undefined || currentRun.activeAttemptId !== run.activeAttemptId) {
+            return;
+          }
+          const legacyWaiting = currentRun.status === "waiting";
           if (
-            currentRun !== undefined &&
-            currentRun.activeAttemptId !== run.activeAttemptId &&
-            awaitsCapture(currentRun)
+            !legacyWaiting &&
+            currentRun.status !== "completed" &&
+            currentRun.status !== "interrupted" &&
+            currentRun.status !== "cancelled" &&
+            currentRun.status !== "failed"
           ) {
             return;
           }
-          if (
-            currentRun === undefined ||
-            currentRootNode === undefined ||
-            isCaptured(currentRun) ||
-            !awaitsCapture(currentRun)
-          ) {
-            // Left behind, a snapshot at this ordinal would pass for a later turn's baseline.
-            // Dropped under the lock: a capture that could write them again starts after it.
-            if (
-              (currentRun?.checkpointId == null || currentRun.status === "rolled_back") &&
-              repositoryScopes.length > 0 &&
-              context.thread !== undefined
-            ) {
-              yield* checkpoints.discardRepositorySnapshots({
-                rootScope: scope,
-                thread: context.thread,
-                ordinals: [run.ordinal],
-                scopes: repositoryScopes,
-              });
-            }
-            return;
-          }
-          // A Stop accepted once the provider's turn had ended stored only its request. That Stop
-          // still wins, and gets its result here.
+          // A Stop accepted once the provider's turn had ended stored only its request: the
+          // terminal already wrote `completed` (or legacy `waiting`). That Stop still wins here.
           const stopSignals =
-            isStopped(currentRun) || currentRun.status === "failed"
+            !legacyWaiting && currentRun.status !== "completed"
               ? []
               : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
                   turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
                   turnItemStatuses: ["completed", "interrupted"],
-                  turnItemRunIds: [currentRun.id],
+                  turnItemRunIds: [run.id],
                 })).turnItems;
-          // A Stop that reached a completed turn with no provider turn to interrupt came after the
-          // turn ended: the turn stays completed, as Stop reported no active run.
           const stopRequest = stopSignals.some((item) => item.type === "run_interrupt_result")
             ? undefined
-            : stopSignals.find(
-                (item) =>
-                  item.type === "run_interrupt_request" &&
-                  (item.providerTurnId !== null || currentRun.status === "waiting"),
-              );
-          // Null keeps the status the run settled with; the checkpoint is all that is missing.
+            : stopSignals.find((item) => item.type === "run_interrupt_request");
           const settledStatus =
-            stopRequest !== undefined
-              ? ("interrupted" as const)
-              : currentRun.status === "waiting"
-                ? ("completed" as const)
-                : null;
-          const completedAt = currentRun.completedAt ?? capturedAt;
+            stopRequest === undefined ? ("completed" as const) : ("interrupted" as const);
+          const settlesRun = legacyWaiting || stopRequest !== undefined;
           // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
           const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
             currentRun;
-          const commandId = CommandId.make(`command:effect:checkpoint.capture:${currentRun.id}`);
-          const checkpointEvent = (payload: OrchestrationV2Checkpoint) =>
-            Effect.map(ids.allocate.event({ threadId: input.threadId, commandId }), (id) => ({
-              id,
-              type: "checkpoint.captured" as const,
-              threadId: input.threadId,
-              ...(payload.runId === null ? {} : { runId: payload.runId }),
-              nodeId: payload.nodeId,
-              driver: providerThread.driver,
-              providerInstanceId: currentRun.providerInstanceId,
-              occurredAt: capturedAt,
-              payload,
-            }));
-          const repositoryEvents = yield* Effect.forEach(repositoryCaptures.flat(), (capture) =>
-            Effect.gen(function* () {
-              return [
-                ...(capture.scope === null
-                  ? []
-                  : [
-                      {
-                        id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
-                        type: "checkpoint-scope.created" as const,
-                        threadId: input.threadId,
-                        runId: currentRun.id,
-                        nodeId: currentRootNode.id,
-                        providerInstanceId: currentRun.providerInstanceId,
-                        occurredAt: capturedAt,
-                        payload: capture.scope,
-                      },
-                    ]),
-                ...(capture.baseline === null ? [] : [yield* checkpointEvent(capture.baseline)]),
-                yield* checkpointEvent(capture.checkpoint),
-              ];
-            }),
-          );
           yield* eventSink.commitCommand({
             commandId,
             threadId: input.threadId,
@@ -346,7 +304,7 @@ export const layer: Layer.Layer<
                       threadId: input.threadId,
                       nodeId: threadStartCheckpoint.nodeId,
                       driver: providerThread.driver,
-                      providerInstanceId: currentRun.providerInstanceId,
+                      providerInstanceId: run.providerInstanceId,
                       occurredAt: capturedAt,
                       payload: threadStartCheckpoint,
                     },
@@ -360,7 +318,7 @@ export const layer: Layer.Layer<
                       threadId: input.threadId,
                       nodeId: baselineCheckpoint.nodeId,
                       driver: providerThread.driver,
-                      providerInstanceId: currentRun.providerInstanceId,
+                      providerInstanceId: run.providerInstanceId,
                       occurredAt: capturedAt,
                       payload: baselineCheckpoint,
                     },
@@ -369,10 +327,10 @@ export const layer: Layer.Layer<
                 id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
                 type: "checkpoint.captured",
                 threadId: input.threadId,
-                runId: currentRun.id,
-                nodeId: currentRootNode.id,
+                runId: run.id,
+                nodeId: rootNode.id,
                 driver: providerThread.driver,
-                providerInstanceId: currentRun.providerInstanceId,
+                providerInstanceId: run.providerInstanceId,
                 occurredAt: capturedAt,
                 payload: checkpoint,
               },
@@ -380,15 +338,15 @@ export const layer: Layer.Layer<
                 id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
                 type: "turn-item.updated",
                 threadId: input.threadId,
-                runId: currentRun.id,
-                nodeId: currentRootNode.id,
+                runId: run.id,
+                nodeId: rootNode.id,
                 driver: providerThread.driver,
-                providerInstanceId: currentRun.providerInstanceId,
+                providerInstanceId: run.providerInstanceId,
                 occurredAt: capturedAt,
                 payload: makeCheckpointTurnItem({
                   idAllocator: ids,
-                  run: currentRun,
-                  rootNode: currentRootNode,
+                  run,
+                  rootNode,
                   providerThread,
                   checkpoint,
                   completedAt: capturedAt,
@@ -401,14 +359,14 @@ export const layer: Layer.Layer<
                       id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
                       type: "turn-item.updated" as const,
                       threadId: input.threadId,
-                      runId: currentRun.id,
-                      nodeId: currentRootNode.id,
-                      providerInstanceId: currentRun.providerInstanceId,
+                      runId: run.id,
+                      nodeId: rootNode.id,
+                      providerInstanceId: run.providerInstanceId,
                       occurredAt: capturedAt,
                       payload: makeInterruptResultTurnItem({
                         idAllocator: ids,
-                        run: currentRun,
-                        rootNode: currentRootNode,
+                        run,
+                        rootNode,
                         providerThread,
                         reason: stopRequest.message,
                         completedAt: capturedAt,
@@ -419,35 +377,34 @@ export const layer: Layer.Layer<
                 id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
                 type: "run.updated",
                 threadId: input.threadId,
-                runId: currentRun.id,
-                nodeId: currentRootNode.id,
-                providerInstanceId: currentRun.providerInstanceId,
+                runId: run.id,
+                nodeId: rootNode.id,
+                providerInstanceId: run.providerInstanceId,
                 occurredAt: capturedAt,
-                payload:
-                  settledStatus === null
-                    ? { ...runWithoutDelegatedCompletion, checkpointId: checkpoint.id }
-                    : {
-                        ...runWithoutDelegatedCompletion,
-                        status: settledStatus,
-                        completedAt,
-                        checkpointId: checkpoint.id,
-                      },
+                payload: settlesRun
+                  ? {
+                      ...runWithoutDelegatedCompletion,
+                      status: settledStatus,
+                      completedAt: capturedAt,
+                      checkpointId: checkpoint.id,
+                    }
+                  : { ...runWithoutDelegatedCompletion, checkpointId: checkpoint.id },
               },
-              ...(settledStatus === null
+              ...(!settlesRun
                 ? []
                 : [
                     {
                       id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
                       type: "node.updated" as const,
                       threadId: input.threadId,
-                      runId: currentRun.id,
-                      nodeId: currentRootNode.id,
-                      providerInstanceId: currentRun.providerInstanceId,
+                      runId: run.id,
+                      nodeId: rootNode.id,
+                      providerInstanceId: run.providerInstanceId,
                       occurredAt: capturedAt,
                       payload: {
-                        ...currentRootNode,
+                        ...rootNode,
                         status: settledStatus,
-                        completedAt,
+                        completedAt: capturedAt,
                         checkpointScopeId: scope.id,
                       },
                     },

@@ -1,4 +1,3 @@
-import { toServerClock } from "@onicode/client-runtime/clock";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import {
@@ -22,7 +21,7 @@ import { ListSection } from "../../components/ui/ListSection";
 import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
-import { useQuietThreadShell } from "../../state/entities";
+import { useThreadShell } from "../../state/entities";
 import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {
@@ -94,7 +93,7 @@ export function ThreadWorkflowGroup(props: {
             >
               {statusLabel}
             </Text>
-            <WorkflowElapsed environmentId={props.environmentId} timing={group.workflow} />
+            <WorkflowElapsed timing={group.workflow} />
           </>
         }
         onPress={
@@ -207,7 +206,7 @@ function WorkflowMemberRow(props: {
   const gt = useGT();
   const m = useMessages();
   const threadId = member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
-  const shell = useQuietThreadShell(
+  const shell = useThreadShell(
     threadId === null ? null : scopeThreadRef(props.environmentId, threadId),
   );
   const presentation = resolveSubagentRowPresentation(
@@ -243,7 +242,7 @@ function WorkflowMemberRow(props: {
             {presentation.statusLabel}
           </Text>
           {cached === null ? (
-            <WorkflowElapsed environmentId={props.environmentId} timing={member} />
+            <WorkflowElapsed timing={member} />
           ) : (
             <>
               <MetaSeparator />
@@ -323,11 +322,8 @@ export function MetaSeparator() {
   );
 }
 
-function WorkflowElapsed(props: {
-  readonly environmentId: EnvironmentId;
-  readonly timing: ElapsedTiming;
-}) {
-  const elapsed = useElapsedLabel(props.environmentId, props.timing);
+function WorkflowElapsed(props: { readonly timing: ElapsedTiming }) {
+  const elapsed = useElapsedLabel(props.timing);
   return elapsed === null ? null : (
     <>
       <MetaSeparator />
@@ -340,14 +336,13 @@ function WorkflowElapsed(props: {
 
 type ElapsedTiming = Parameters<typeof deriveSubagentElapsedMs>[0];
 
-function useElapsedLabel(environmentId: EnvironmentId, timing: ElapsedTiming): string | null {
+function useElapsedLabel(timing: ElapsedTiming): string | null {
   const running = isActiveSubagentStatus(timing.status);
   const nowMs = useVisibleElapsedClock(
     running && timing.startedAt ? Date.parse(timing.startedAt) : null,
-    environmentId,
   );
   const messages = useMessages();
-  const elapsedMs = deriveSubagentElapsedMs(timing, toServerClock(environmentId, nowMs));
+  const elapsedMs = deriveSubagentElapsedMs(timing, nowMs);
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
   return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);
 }

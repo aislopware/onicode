@@ -16,7 +16,7 @@ import { sideThreadKindOf } from "../sideThread.ts";
 import {
   deriveWorkflowGroups,
   isActiveSubagentStatus,
-  isSettledSubagentStatus,
+  isTerminalSubagentStatus,
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
 } from "./subagentRuntime.ts";
@@ -98,7 +98,7 @@ export function deriveThreadTurnSubagents(
   let settledCount = 0;
   for (const subagent of subagents) {
     if (isActiveSubagentStatus(subagent.status)) liveCount += 1;
-    else if (isSettledSubagentStatus(subagent.status)) settledCount += 1;
+    else if (isTerminalSubagentStatus(subagent.status)) settledCount += 1;
   }
   return {
     runId,
@@ -197,7 +197,6 @@ export function resolveSubagentStopTarget(
     | "id"
     | "threadId"
     | "childThreadId"
-    | "remoteChild"
     | "status"
     | "origin"
     | "driver"
@@ -218,11 +217,7 @@ export function resolveSubagentStopTarget(
         }
       : null;
   }
-  if (
-    subagent.origin === "app_owned" &&
-    (subagent.childThreadId !== null ||
-      (subagent.remoteChild !== undefined && subagent.runId !== null))
-  ) {
+  if (subagent.origin === "app_owned" && subagent.childThreadId !== null) {
     return {
       kind: "subagent" as const,
       input: { threadId: subagent.threadId, subagentId: subagent.id },
@@ -649,28 +644,21 @@ export function deriveThreadSubagentsOverview(input: {
     else childSubagentsByParentId.set(parentId, [shell]);
   }
 
-  // Mark every visible active subagent shell and its ancestors (including unloaded parents absent
-  // from `shells`) so settled ancestors of live sub-subagents stay in primaryRows.
+  // Mark every active shell and its ancestors so settled ancestors of live sub-subagents stay in primaryRows.
   const activeSubtreeThreadIds = new Set<ThreadId>();
   for (const shell of shellsById.values()) {
-    if (
-      isHidden(shell.id) ||
-      shell.lineage.relationshipToParent !== "subagent" ||
-      shell.lineage.sideChat === true ||
-      !isSubagentShellActive(shell)
-    ) {
-      continue;
-    }
-    let currentId: ThreadId | null = shell.id;
-    while (
-      currentId !== null &&
-      currentId !== input.currentThreadId &&
-      !isHidden(currentId) &&
-      !activeSubtreeThreadIds.has(currentId)
-    ) {
-      activeSubtreeThreadIds.add(currentId);
-      const currentShell = shellsById.get(currentId);
-      currentId = currentShell?.lineage.parentThreadId ?? null;
+    if (!isSubagentShellActive(shell)) continue;
+    let current: OrchestrationV2ThreadShell | undefined = shell;
+    while (current !== undefined && !activeSubtreeThreadIds.has(current.id)) {
+      activeSubtreeThreadIds.add(current.id);
+      const parentId: ThreadId | null = current.lineage.parentThreadId;
+      if (parentId === null || parentId === input.currentThreadId) break;
+      const parentShell = shellsById.get(parentId);
+      if (parentShell === undefined) {
+        activeSubtreeThreadIds.add(parentId);
+        break;
+      }
+      current = parentShell;
     }
   }
 
@@ -874,7 +862,7 @@ export function deriveThreadSubagentsOverview(input: {
         childShell,
         workflowGroup,
         stopTarget: resolveOverviewSubagentStopTarget({
-          subagent: projected?.remoteChild !== undefined ? reconciled : projected,
+          subagent: projected,
           childThreadId,
           childShell,
           active,
@@ -1180,7 +1168,7 @@ export function deriveThreadSubagentsOverview(input: {
     totalCount += 1;
     statuses.push(effectiveStatus);
     if (isActiveSubagentStatus(effectiveStatus)) liveCount += 1;
-    else if (isSettledSubagentStatus(effectiveStatus)) settledCount += 1;
+    else if (isTerminalSubagentStatus(effectiveStatus)) settledCount += 1;
   };
   const countRow = (row: ThreadSubagentOverviewRow) => {
     const effectiveStatus =

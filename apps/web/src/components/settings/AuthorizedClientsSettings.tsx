@@ -1,10 +1,8 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+
 import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@onicode/shared/authScopeOptions";
-import { buildPairingAppLink } from "@onicode/shared/remote";
-import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
-import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon } from "~/icons";
+import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import {
@@ -12,7 +10,9 @@ import {
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   AuthFilesystemReadScope,
+  AuthRelayConfigureScope,
   AuthStandardClientScopes,
+  AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type AuthClientMetadata,
   type AuthEnvironmentScope,
@@ -30,7 +30,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { formatElapsedDurationLabel, formatExpiresInLabel } from "../../timestampFormat";
-import { resolveDesktopPairingUrl } from "./pairingUrls";
+import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import {
   canRevokeOtherClients,
   isQrShareableEndpoint,
@@ -55,13 +55,16 @@ import { QRCodeSvg } from "../ui/qr-code";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
-import type { ServerClientSessionRecord, ServerPairingLinkRecord } from "~/environments/primary";
+import {
+  type ServerClientSessionRecord,
+  type ServerPairingLinkRecord,
+} from "~/environments/primary";
 import { authEnvironment } from "~/state/auth";
-import { useEnvironment } from "~/state/environments";
 import { readEnvironmentScope } from "~/state/session";
 import { useManagedPolicy, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ManagedControl } from "../ManagedPolicy";
+import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import {
@@ -70,6 +73,8 @@ import {
   isTailscaleHttpsEndpoint,
   endpointDefaultPreferenceKey,
   resolveAdvertisedEndpointPairingUrl,
+  resolveCurrentOriginPairingUrl,
+  isHostedAppPairingUrl,
   endpointShareHint,
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -82,7 +87,13 @@ function AccessScopeSummary({
   readonly label: string;
 }) {
   const gt = useGT();
-  const scopeCountLabel = gt`${plural({ count: scopes.length }, { one: part`${{ count: scopes.length }} scope`, other: part`${{ count: scopes.length }} scopes` })}`;
+  const scopeCountLabel = gt`${plural(
+    { count: scopes.length },
+    {
+      one: part`${{ count: scopes.length }} scope`,
+      other: part`${{ count: scopes.length }} scopes`,
+    },
+  )}`;
 
   return (
     <Popover>
@@ -111,7 +122,7 @@ function AccessScopeSummary({
         </p>
         <div className="flex flex-col gap-0.5">
           {scopes.map((scope) => (
-            <code key={scope} className="font-mono text-foreground">
+            <code key={scope} className="font-mono text-foreground/85">
               {scope}
             </code>
           ))}
@@ -124,7 +135,7 @@ function AccessScopeSummary({
 function endpointRowClassName(isAvailable: boolean) {
   return cn(
     "relative first:rounded-t-xl last:rounded-b-xl px-3 py-3 sm:px-4",
-    !isAvailable && "bg-muted",
+    !isAvailable && "bg-muted/15",
   );
 }
 
@@ -132,6 +143,8 @@ type PairingLinkListRowProps = {
   pairingLink: ServerPairingLinkRecord;
   credential: string | undefined;
   defaultShareOpen: boolean;
+  /** Whether this page is served by the environment the link pairs with. */
+  servedByEnvironment: boolean;
   endpointUrl: string | null | undefined;
   endpoints: ReadonlyArray<AdvertisedEndpoint>;
   defaultEndpointKey: string | null;
@@ -144,6 +157,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   pairingLink,
   credential,
   defaultShareOpen,
+  servedByEnvironment,
   endpointUrl,
   endpoints,
   defaultEndpointKey,
@@ -154,7 +168,6 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const gt = useGT();
   const m = useMessages();
   const nowMs = useNowSecond();
-  const locale = useFormattingLocale();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const expiresAtMs = new Date(pairingLink.expiresAt).getTime();
   const [isRevealDialogOpen, setIsRevealDialogOpen] = useState(false);
@@ -162,6 +175,11 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const [qrEndpointId, setQrEndpointId] = useState<string | null>(null);
   const qrPanelId = useId();
 
+  const currentOriginPairingUrl = credential ? resolveCurrentOriginPairingUrl(credential) : null;
+  const hostedPairingUrl =
+    credential && endpointUrl != null && endpointUrl !== ""
+      ? resolveHostedPairingUrl(endpointUrl, credential)
+      : null;
   const endpointPairingUrl = (() => {
     const endpoint = selectPairingEndpoint(endpoints, defaultEndpointKey);
     return endpoint && credential
@@ -188,7 +206,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
         preferenceKey: endpointDefaultPreferenceKey(endpoint),
         label: endpoint.label,
         url,
-        detail: endpointShareHint(endpoint, m),
+        detail: endpointShareHint(endpoint, url, m),
         qrShareable: isQrShareableEndpoint(endpoint),
       });
     }
@@ -197,11 +215,14 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const shareablePairingUrl =
     endpointPairingUrl ??
     (credential && endpointUrl != null && endpointUrl !== ""
-      ? resolveDesktopPairingUrl(endpointUrl, credential)
-      : null);
+      ? (hostedPairingUrl ?? resolveDesktopPairingUrl(endpointUrl, credential))
+      : servedByEnvironment
+        ? currentOriginPairingUrl
+        : null);
   const [failedCopyValue, setFailedCopyValue] = useState<string | null>(null);
   const revealValue = failedCopyValue ?? shareablePairingUrl ?? credential ?? "";
   const isRevealValueUrl = revealValue !== credential;
+  const isRevealValueHostedAppPairingUrl = isRevealValueUrl && isHostedAppPairingUrl(revealValue);
   const isRevealValueQrShareable =
     endpointCopyOptions.find((option) => option.url === revealValue)?.qrShareable ?? true;
   const canCopyToClipboard =
@@ -212,7 +233,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard<{
     value: string;
-    kind: "code" | "link";
+    kind: "code" | "hosted-link" | "link";
   }>({
     onCopy: ({ value }) => setCopiedValue(value),
     onError: (error, { value, kind }) => {
@@ -224,9 +245,11 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
         stackedThreadToast({
           type: "error",
           title: canCopyToClipboard
-            ? kind === "link"
-              ? gt`Could not copy pairing URL`
-              : gt`Could not copy pairing code`
+            ? kind === "hosted-link"
+              ? gt`Could not copy hosted app link`
+              : kind === "link"
+                ? gt`Could not copy pairing URL`
+                : gt`Could not copy pairing code`
             : gt`Clipboard copy unavailable`,
           description: canCopyToClipboard
             ? (thrownErrorMessage(error, m) ?? error.message)
@@ -236,16 +259,19 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     },
   });
 
-  const copyPairingValue = (value: string, kind: "code" | "link") => {
+  const copyPairingValue = (value: string, kind: "code" | "hosted-link" | "link") => {
     copyToClipboard(value, { value, kind });
   };
+
+  const copyKindForUrl = (url: string): "hosted-link" | "link" =>
+    isHostedAppPairingUrl(url) ? "hosted-link" : "link";
 
   const handleCopyCode = () => {
     if (credential) copyPairingValue(credential, "code");
   };
   const isCodeCopied = isCopied && copiedValue === credential;
 
-  const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt, timestampFormat, locale);
+  const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt, timestampFormat);
 
   const primaryLabel = pairingLink.label ?? gt`Pairing link`;
   const selectedQrOption = selectQrEndpointOption(
@@ -266,7 +292,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <ConnectionStatusDot
-              tooltipText={gt`Link created at ${{ time: formatAccessTimestamp(pairingLink.createdAt, timestampFormat, locale) }}`}
+              tooltipText={gt`Link created at ${{ time: formatAccessTimestamp(pairingLink.createdAt, timestampFormat) }}`}
               dotClassName="bg-warning"
             />
             <h3 className="text-sm font-medium text-foreground">{primaryLabel}</h3>
@@ -279,11 +305,11 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             <AccessScopeSummary scopes={pairingLink.scopes} label={gt`Pairing link scopes`} />
           </p>
           {!credential ? (
-            <p className="text-2xs text-muted-foreground">
+            <p className="text-2xs text-muted-foreground/70">
               <T>Create a new link to share from this client.</T>
             </p>
           ) : shareablePairingUrl === null ? (
-            <p className="text-2xs text-muted-foreground">
+            <p className="text-2xs text-muted-foreground/70">
               <T>
                 Copy the token and pair from another client using this backend&apos;s reachable
                 host.
@@ -325,10 +351,18 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             )}
             <DialogPopup className="max-w-md">
               <DialogHeader>
-                <DialogTitle>{isRevealValueUrl ? gt`Pairing link` : gt`Pairing code`}</DialogTitle>
+                <DialogTitle>
+                  {isRevealValueUrl
+                    ? isRevealValueHostedAppPairingUrl
+                      ? gt`Hosted app pairing link`
+                      : gt`Pairing link`
+                    : gt`Pairing code`}
+                </DialogTitle>
                 <DialogDescription>
                   {isRevealValueUrl
-                    ? gt`Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.`
+                    ? isRevealValueHostedAppPairingUrl
+                      ? gt`Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.`
+                      : gt`Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.`
                     : gt`Clipboard copy is unavailable here. Manually copy this code into another client.`}
                 </DialogDescription>
               </DialogHeader>
@@ -341,9 +375,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                   onClick={(event) => event.currentTarget.select()}
                 />
                 {isRevealValueUrl && isRevealValueQrShareable ? (
-                  <div className="flex justify-center rounded-xl border border-border p-4">
+                  <div className="flex justify-center rounded-xl border border-border/60 bg-muted/30 p-4">
                     <QRCodeSvg
-                      value={buildPairingAppLink(revealValue)}
+                      value={revealValue}
                       size={132}
                       level="M"
                       marginSize={2}
@@ -378,7 +412,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
       {isQrPanelOpen && qrPairingUrl !== null ? (
         <div
           id={qrPanelId}
-          className="mt-3 flex flex-col gap-4 border-t border-border pt-3 sm:flex-row sm:items-start sm:justify-between"
+          className="mt-3 flex flex-col gap-4 border-t border-border/50 pt-3 sm:flex-row sm:items-start sm:justify-between"
         >
           <div className="min-w-0 flex-1 space-y-3">
             {endpointCopyOptions.length > 1 ? (
@@ -387,7 +421,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 role="radiogroup"
                 aria-label={gt`Endpoint the pairing QR code and URL use`}
               >
-                <p className="text-2xs text-muted-foreground">
+                <p className="text-2xs text-muted-foreground/70">
                   <T>Reach this machine via</T>
                 </p>
                 {endpointCopyOptions.map((option) => {
@@ -399,10 +433,10 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                       role="radio"
                       aria-checked={isSelected}
                       className={cn(
-                        "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:outline-ring-inset forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-checked:focus-visible:outline-4 forced-colors:aria-checked:focus-visible:outline-double forced-colors:aria-checked:focus-visible:-outline-offset-4",
+                        "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-checked:focus-visible:outline-4 forced-colors:aria-checked:focus-visible:outline-double forced-colors:aria-checked:focus-visible:-outline-offset-4",
                         isSelected
-                          ? "border-primary bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-                          : "border-border hover:bg-accent/60",
+                          ? "border-foreground/60 bg-muted/30 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+                          : "border-border/50 hover:bg-muted/20",
                       )}
                       onClick={() => setQrEndpointId(option.id)}
                     >
@@ -414,7 +448,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                       >
                         {option.label}
                       </span>
-                      <span className="min-w-0 truncate text-2xs text-muted-foreground">
+                      <span className="min-w-0 truncate text-2xs text-muted-foreground/70">
                         {option.detail}
                       </span>
                     </button>
@@ -422,7 +456,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 })}
               </div>
             ) : null}
-            <div className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-1.5">
+            <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">
               <SharedTooltipTrigger
                 render={
                   <code className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
@@ -435,7 +469,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 size="xs"
                 variant="ghost"
                 className="shrink-0"
-                onClick={() => copyPairingValue(qrPairingUrl, "link")}
+                onClick={() => copyPairingValue(qrPairingUrl, copyKindForUrl(qrPairingUrl))}
               >
                 {isLinkCopied ? <CheckIcon aria-hidden /> : null}
                 {isLinkCopied ? gt`Copied` : gt`Copy link`}
@@ -449,7 +483,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           {canRenderQrForSelection ? (
             <div className="w-fit shrink-0 self-center rounded-xl bg-white p-3 sm:self-start">
               <QRCodeSvg
-                value={buildPairingAppLink(qrPairingUrl)}
+                value={qrPairingUrl}
                 size={168}
                 level="M"
                 marginSize={1}
@@ -457,8 +491,8 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
               />
             </div>
           ) : (
-            <div className="flex size-[192px] shrink-0 items-center justify-center self-center rounded-xl border border-border p-4 sm:self-start">
-              <p className="text-center text-2xs text-muted-foreground">
+            <div className="flex size-[192px] shrink-0 items-center justify-center self-center rounded-xl border border-border/50 p-4 sm:self-start">
+              <p className="text-center text-2xs text-muted-foreground/70">
                 <T>
                   No QR for this endpoint. Another device scanning a loopback link would dial
                   itself; copy the URL for use on this machine instead.
@@ -471,10 +505,6 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     </div>
   );
 });
-
-export function clientSessionLabel(clientSession: ServerClientSessionRecord): string {
-  return clientSession.client.label ?? clientSession.client.os ?? clientSession.subject;
-}
 
 const DEVICE_TYPE_LABELS: Record<
   Exclude<AuthClientMetadata["deviceType"], "unknown">,
@@ -508,25 +538,25 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
 }: ConnectedClientListRowProps) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const isLive = clientSession.current || clientSession.connected;
   const lastConnectedAt = clientSession.lastConnectedAt;
   const statusLabel = isLive
     ? gt`Connected`
     : lastConnectedAt
-      ? gt`Last connected at ${{ time: formatAccessTimestamp(lastConnectedAt, timestampFormat, locale) }}`
-      : // Agents use /mcp, which records no connection, so one in use may have none.
-        clientSession.client.deviceType === "bot"
-        ? gt`Added ${{ time: formatAccessTimestamp(clientSession.issuedAt, timestampFormat, locale) }}`
-        : gt`Not connected yet.`;
+      ? gt`Last connected at ${{ time: formatAccessTimestamp(lastConnectedAt, timestampFormat) }}`
+      : gt`Not connected yet.`;
   const { deviceType } = clientSession.client;
   const deviceInfoBits = [
     deviceType !== "unknown" ? m(DEVICE_TYPE_LABELS[deviceType]) : null,
     clientSession.client.os ?? null,
+    clientSession.client.browser ?? null,
     clientSession.client.ipAddress ?? null,
   ].filter((value): value is string => value !== null);
-  const primaryLabel = clientSessionLabel(clientSession);
+  const primaryLabel =
+    clientSession.client.label ??
+    ([clientSession.client.os, clientSession.client.browser].filter(Boolean).join(" · ") ||
+      clientSession.subject);
 
   return (
     <div className={ITEM_ROW_CLASSNAME}>
@@ -544,7 +574,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             />
             <h3 className="text-sm font-medium text-foreground">{primaryLabel}</h3>
             {clientSession.current ? (
-              <span className="text-3xs text-muted-foreground rounded-md border border-border px-1 py-0.5">
+              <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
                 <T>This device</T>
               </span>
             ) : null}
@@ -580,7 +610,6 @@ type AuthorizedClientsHeaderActionProps = {
   environmentId: EnvironmentId;
   onPairingLinkCreated: (result: AuthPairingCredentialResult) => void;
   clientSessions: ReadonlyArray<ServerClientSessionRecord> | null;
-  pairingLinkCount: number;
   isRevokingOtherClients: boolean;
   onRevokeOtherClients: () => void;
   delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
@@ -590,7 +619,6 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   environmentId,
   onPairingLinkCreated,
   clientSessions,
-  pairingLinkCount,
   isRevokingOtherClients,
   onRevokeOtherClients,
   delegatableScopes,
@@ -605,7 +633,6 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
     reportFailure: false,
   });
-  const supportsOutsideAgents = useEnvironment(environmentId)?.serverConfig != null;
   const [dialogOpen, setDialogOpen] = useState(false);
   const pairingDialogSessionRef = useRef(0);
   const [pairingLabel, setPairingLabel] = useState("");
@@ -613,13 +640,14 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
     ...AuthStandardClientScopes,
   ]);
   const selectedScopes = pairingScopes.filter((scope) => delegatableScopes.includes(scope));
+  const terminalSelected = selectedScopes.includes(AuthTerminalOperateScope);
+  const relayAdminSelected = selectedScopes.includes(AuthRelayConfigureScope);
   const [isCreatingPairingLink, setIsCreatingPairingLink] = useState(false);
 
   const handlePairingDialogOpenChange = (open: boolean) => {
     setDialogOpen(open);
     if (!open) {
       pairingDialogSessionRef.current += 1;
-      setIsCreatingPairingLink(false);
       setPairingLabel("");
       setPairingScopes(
         AuthStandardClientScopes.filter((scope) => delegatableScopes.includes(scope)),
@@ -660,8 +688,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
         }),
       );
     }
-    // A request from a closed dialog must not end a newer request's pending state.
-    if (dialogSession === pairingDialogSessionRef.current) setIsCreatingPairingLink(false);
+    setIsCreatingPairingLink(false);
   };
 
   const togglePairingScope = (scope: AuthGrantScope, checked: boolean) => {
@@ -670,24 +697,20 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {supportsOutsideAgents ? (
-        <Button
-          size="xs-multiline"
-          className="max-w-full"
-          variant="outline"
-          onClick={() => openUseInAnotherApp(environmentId)}
-        >
-          <PlugIcon className="size-3" />
-          <T>Use in another app (MCP)</T>
-        </Button>
-      ) : null}
+      <Button
+        size="xs-multiline"
+        className="max-w-full"
+        variant="outline"
+        onClick={() => openUseInAnotherApp(environmentId)}
+      >
+        <PlugIcon className="size-3" />
+        <T>Use in another app (MCP)</T>
+      </Button>
       <Button
         size="xs-multiline"
         className="max-w-full"
         variant="destructive-outline"
-        disabled={
-          isRevokingOtherClients || !canRevokeOtherClients(clientSessions, pairingLinkCount)
-        }
+        disabled={isRevokingOtherClients || !canRevokeOtherClients(clientSessions)}
         onClick={() => void onRevokeOtherClients()}
       >
         {isRevokingOtherClients ? gt`Revoking…` : gt`Revoke others`}
@@ -790,12 +813,12 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                   </Button>
                 </div>
               </div>
-              <div className="divide-y divide-border rounded-lg border border-input">
+              <div className="divide-y divide-border/60 rounded-lg border border-input bg-muted/25">
                 {PAIRING_SCOPE_OPTIONS.filter(({ scope }) => delegatableScopes.includes(scope)).map(
                   ({ scope, title, description }) => (
                     <label
                       key={scope}
-                      className="flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:bg-accent/60"
+                      className="flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:bg-muted/40"
                     >
                       <Checkbox
                         className="mt-0.5"
@@ -810,6 +833,16 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                         <span className="block text-xs leading-snug text-muted-foreground">
                           {m(description)}
                         </span>
+                        {terminalSelected && scope === AuthTerminalOperateScope ? (
+                          <span className="block text-xs text-warning">
+                            {gt`Terminal commands can read or change files within the server account’s permissions.`}
+                          </span>
+                        ) : null}
+                        {relayAdminSelected && scope === AuthRelayConfigureScope ? (
+                          <span className="block text-xs text-warning">
+                            {gt`This client can change who can issue pairing credentials.`}
+                          </span>
+                        ) : null}
                       </span>
                     </label>
                   ),
@@ -848,6 +881,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
 });
 
 type PairingClientsListProps = {
+  servedByEnvironment: boolean;
   endpointUrl: string | null | undefined;
   endpoints: ReadonlyArray<AdvertisedEndpoint>;
   defaultEndpointKey: string | null;
@@ -864,6 +898,7 @@ type PairingClientsListProps = {
 };
 
 export const PairingClientsList = memo(function PairingClientsList({
+  servedByEnvironment,
   endpointUrl,
   endpoints,
   defaultEndpointKey,
@@ -886,6 +921,7 @@ export const PairingClientsList = memo(function PairingClientsList({
           pairingLink={pairingLink}
           credential={createdPairingCredentials.get(pairingLink.id)}
           defaultShareOpen={pairingLink.id === sharedPairingLinkId}
+          servedByEnvironment={servedByEnvironment}
           endpointUrl={endpointUrl}
           endpoints={endpoints}
           defaultEndpointKey={defaultEndpointKey}
@@ -907,7 +943,7 @@ export const PairingClientsList = memo(function PairingClientsList({
 
       {pairingLinks.length === 0 && clientSessions.length === 0 && !isLoading ? (
         <div className={ITEM_ROW_CLASSNAME}>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground/60">
             <T>No pairing links or client sessions.</T>
           </p>
         </div>
@@ -962,7 +998,7 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
             />
           ) : null}
           {!isAvailable ? (
-            <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-border px-1.5 text-3xs text-muted-foreground">
+            <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-border/70 px-1.5 text-3xs text-muted-foreground">
               <T>Setup required</T>
             </span>
           ) : null}

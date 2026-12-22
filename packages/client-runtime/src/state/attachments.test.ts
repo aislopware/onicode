@@ -10,7 +10,7 @@ import * as Fiber from "effect/Fiber";
 import { AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
-import { formatAttachmentSize, runAttachmentUploadCycle } from "./attachments.ts";
+import { runAttachmentUploadCycle } from "./attachments.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const registry = {} as AtomRegistry.AtomRegistry;
@@ -107,16 +107,4 @@ describe("runAttachmentUploadCycle", () => {
       expect(removeCalls).toEqual([]);
     }),
   );
-});
-
-describe("formatAttachmentSize", () => {
-  it.each([
-    ["en-US", 1_572_864, "1.5 MB"],
-    ["fr", 1_572_864, "1,5 MB"],
-    ["de", 1_048_576, "1,0 MB"],
-    ["de", 1_572_864, "1,5 MB"],
-    ["de", 2_147_483_648, "2048,0 MB"],
-  ])("writes decimals the %s way (%d bytes as %s)", (locale, sizeBytes, label) => {
-    expect(formatAttachmentSize(sizeBytes, locale)).toBe(label);
-  });
 });

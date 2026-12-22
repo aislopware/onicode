@@ -188,12 +188,6 @@ describe("GitLabIssueTracker", () => {
       });
       const target = { cwd: "/w", host: "gitlab.example.com", scope: "acme/web", key: "42" };
       const issue = yield* api.getIssue(target);
-      const summary = yield* api.getIssueSummary!(target);
-      expect(summary).toMatchObject({
-        key: "42",
-        commentCount: 3,
-        labels: [{ name: "bug", color: "#E24329", description: "Something is broken" }],
-      });
       // A later page of comments carries its own awards, found by the cursor's second half.
       const later = yield* api.getComments({ ...target, cursor: "2:after-100" });
       expect(later.comments.map((comment) => comment.reactions?.[0]?.count)).toEqual([2]);
@@ -248,70 +242,6 @@ describe("GitLabIssueTracker", () => {
       ).toEqual([
         [50, true, false],
         [51, false, true],
-      ]);
-    }),
-  );
-
-  it.effect("loads the detail without comment reactions where GitLab cannot give them", () =>
-    Effect.gen(function* () {
-      const graphqlFailures: Array<GitLabCli.GitLabCliError> = [];
-      const api = yield* GitLabIssueTracker.make.pipe(
-        Effect.provide(
-          Layer.mock(GitLabCli.GitLabCli)({
-            execute: (input) => {
-              const failure = input.args[1] === "graphql" ? graphqlFailures.shift() : undefined;
-              return failure === undefined
-                ? Effect.succeed(TestSourceControlHost.processOutput(answer(input.args[1]!)))
-                : Effect.fail(failure);
-            },
-          }),
-        ),
-      );
-      const context = { operation: "execute", command: "glab", cwd: "/w" } as const;
-      const target = { cwd: "/w", host: "gitlab.example.com", scope: "acme/web", key: "42" };
-      // GitLab before 16.1 has no `Note.awardEmoji` and glab exits 1 on any query naming it; a
-      // refused or too complex query fails the same way on every read.
-      for (const stderr of [
-        "glab: Field 'awardEmoji' doesn't exist on type 'Note'",
-        "glab: 403 Forbidden",
-        "glab: Query has complexity of 300, which exceeds max complexity of 250",
-      ]) {
-        const refused = new GitLabCli.GitLabCliCommandError({
-          ...context,
-          cause: new Error(stderr),
-        });
-        graphqlFailures.push(refused, refused);
-        const issue = yield* api.getIssue(target);
-        expect(issue.comments.map((comment) => [comment.id, comment.reactions])).toEqual([
-          ["7", []],
-        ]);
-        expect(issue.reactions).toEqual([
-          { content: "eyes", count: 1, actors: ["theo"], viewerHasReacted: false },
-        ]);
-        const later = yield* api.getComments({ ...target, cursor: "2:after-100" });
-        expect(later.comments.map((comment) => comment.reactions)).toEqual([[]]);
-      }
-
-      // A timeout, server error or rate limit fails the page rather than hand out a cursor
-      // without awards, so reactions come back on the next read.
-      for (const [transient, reason] of [
-        [
-          new GitLabCli.GitLabCliUnreachableError({ ...context, cause: new Error("timed out") }),
-          "failed",
-        ],
-        [
-          new GitLabCli.GitLabCliRateLimitError({ ...context, cause: new Error("429") }),
-          "rate-limited",
-        ],
-      ] as const) {
-        graphqlFailures.push(transient, transient);
-        expect((yield* api.getIssue(target).pipe(Effect.flip)).reason).toBe(reason);
-        expect(
-          (yield* api.getComments({ ...target, cursor: "2:after-100" }).pipe(Effect.flip)).reason,
-        ).toBe(reason);
-      }
-      expect((yield* api.getIssue(target)).comments[0]?.reactions).toEqual([
-        { content: "thumbs-up", count: 2, actors: ["theo"], viewerHasReacted: true },
       ]);
     }),
   );
@@ -485,9 +415,7 @@ describe("GitLabIssueTracker", () => {
       ];
       const seen = new Set<string>();
       const api = yield* tracker((args) => {
-        const params = new URLSearchParams(args[1]!.split("?")[1]);
-        expect(params.get("with_labels_details")).toBe("true");
-        const keys = params.getAll("iids[]");
+        const keys = new URLSearchParams(args[1]!.split("?")[1]).getAll("iids[]");
         if (seen.size === 0) expect(keys).toHaveLength(rows.length);
         // Fail immediately if a truncated singleton is retried.
         const batch = keys.join(",");

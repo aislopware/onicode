@@ -32,17 +32,12 @@ export function useApplyThreadModelPick() {
     // Another instance replaces the live session, which may hold an open question; that pick
     // still waits for a sent message.
     if (pick.instanceId !== thread.modelSelection.instanceId) return;
-    const submittedRouting = draft.accountRouting;
     const result = await setModelSelection({
       environmentId: target.environmentId,
-      input: {
-        threadId: target.threadId,
-        modelSelection: pick,
-        ...(submittedRouting !== undefined ? { accountRouting: submittedRouting } : {}),
-      },
+      input: { threadId: target.threadId, modelSelection: pick },
     });
     if (result._tag === "Success") {
-      useComposerDraftStore.getState().releaseModelSelection(target, pick, submittedRouting);
+      useComposerDraftStore.getState().releaseModelSelection(target, pick);
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(

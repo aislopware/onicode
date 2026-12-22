@@ -1,31 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isLoopbackHost,
   normalizePreviewUrl,
   PreviewUrlNormalizationError,
   resolveAddressBarInput,
   previewPdfAssetUrl,
   resolveSearchUrlTemplate,
 } from "./preview.ts";
-
-describe("isLoopbackHost", () => {
-  it("names this machine's loopback, `*.localhost` included", () => {
-    for (const host of [
-      "localhost",
-      "localhost.",
-      "127.0.0.1",
-      "[::1]",
-      "app.localhost",
-      "A.LocalHost.",
-    ]) {
-      expect(isLoopbackHost(host)).toBe(true);
-    }
-    for (const host of ["notlocalhost", "localhost.example.com", "192.168.1.5"]) {
-      expect(isLoopbackHost(host)).toBe(false);
-    }
-  });
-});
 
 describe("previewPdfAssetUrl", () => {
   it.each(["https://host.tailnet.test"])(
@@ -97,8 +78,6 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
-    // The host follows the last `@`, as the URL parser reads it.
-    expect(resolveAddressBarInput("a@b@localhost")).toBe("http://a%40b@localhost/");
   });
 
   it.each([
@@ -224,7 +203,6 @@ describe("normalizePreviewUrl", () => {
       );
     }
     expect(normalizePreviewUrl("localhost:3000")).toBe("http://localhost:3000/");
-    expect(normalizePreviewUrl("app.localhost:5173")).toBe("http://app.localhost:5173/");
     expect(normalizePreviewUrl("devbox:8080")).toBe("https://devbox:8080/");
   });
 });

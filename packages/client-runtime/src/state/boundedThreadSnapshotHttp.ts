@@ -3,9 +3,12 @@ import { boundedSnapshotProjection } from "@onicode/shared/orchestrationV2Bounde
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { HttpClient } from "effect/http";
 
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   executeAuthenticatedEnvironmentHttpRequest,
   withOrchestrationProtocolHeader,
@@ -19,6 +22,11 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
 )(function* (input: {
   readonly prepared: PreparedConnection;
   readonly threadId: ThreadId;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+  readonly deferTurns?: boolean;
   readonly historyGap?: boolean;
   readonly timeoutMs?: number;
 }) {
@@ -31,8 +39,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
       compactItemBodies: "1",
       pruneOffWindowMessages: "1",
       deferWork: "1",
-      historyGaps: "1",
-      deferTurns: "1",
+      ...(input.deferTurns === false ? {} : { deferTurns: "1" }),
       ...(input.historyGap === true ? { historyGap: "1" } : {}),
     },
   };
@@ -67,6 +74,10 @@ export const layer: Layer.Layer<
   ThreadSnapshotLoader.ThreadSnapshotLoader,
   Effect.gen(function* () {
     const httpClient = yield* HttpClient.HttpClient;
+    const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+    const remoteAuthorization = yield* Effect.serviceOption(
+      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+    );
     return ThreadSnapshotLoader.ThreadSnapshotLoader.of({
       load: Effect.fn("ThreadSnapshotLoader.load")(function (
         prepared: PreparedConnection,
@@ -76,6 +87,9 @@ export const layer: Layer.Layer<
         return fetchEnvironmentBoundedThreadSnapshot({
           prepared,
           threadId,
+          signer,
+          remoteAuthorization,
+          ...(options?.deferTurns === undefined ? {} : { deferTurns: options.deferTurns }),
           ...(options?.historyGap === undefined ? {} : { historyGap: options.historyGap }),
         }).pipe(
           Effect.map((bounded): ThreadSnapshotLoader.ThreadSnapshotLoadResult => ({
@@ -89,7 +103,6 @@ export const layer: Layer.Layer<
               historyCursor: bounded.historyCursor,
               hasMoreHistory: bounded.hasMoreHistory,
               latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
-              ...(bounded.historyGaps === undefined ? {} : { historyGaps: bounded.historyGaps }),
               ...(bounded.historyGapCursor === undefined
                 ? {}
                 : { historyGapCursor: bounded.historyGapCursor }),

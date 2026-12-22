@@ -6,7 +6,6 @@ import type {
   PullRequestReferenceSigil,
 } from "@onicode/contracts";
 
-import { splitsSurrogatePair } from "./assistantCitations.ts";
 import { replaceTextRange } from "./composerTrigger.ts";
 import { foldSearchText } from "./path.ts";
 
@@ -71,27 +70,23 @@ export function insertPullRequestCompletion(
   return { ...inserted, cursor: inserted.cursor + 1 };
 }
 
-const MAX_HOST_SEARCH_UNITS = 100;
-
-/**
- * `query` cut to the 100 code units a host search takes, without ending on half a surrogate pair:
- * a lone surrogate fails the host's search.
- */
-export function boundedPullRequestHostSearch(raw: string): string {
-  // Only an oversized query is composed: some hosts route on a short query's UTF-16 length.
-  const query = raw.length > MAX_HOST_SEARCH_UNITS ? raw.normalize("NFC") : raw;
-  const end = splitsSurrogatePair(query, MAX_HOST_SEARCH_UNITS)
-    ? MAX_HOST_SEARCH_UNITS - 1
-    : MAX_HOST_SEARCH_UNITS;
-  return query.slice(0, end);
-}
+const MAX_COMPLETION_SEARCH_UNITS = 100;
 
 /** The key a debounce delays: the trigger's sigil and its host search, or `null` with no trigger. */
 export function pullRequestCompletionKey(
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query"> | null,
 ): string | null {
   if (trigger === null) return null;
-  return `${trigger.sigil}${boundedPullRequestHostSearch(trigger.query)}`;
+  // Only an oversized query is composed: some hosts route on a short query's UTF-16 length.
+  const query =
+    trigger.query.length > MAX_COMPLETION_SEARCH_UNITS
+      ? trigger.query.normalize("NFC")
+      : trigger.query;
+  let end = MAX_COMPLETION_SEARCH_UNITS;
+  const before = query.charCodeAt(end - 1);
+  const after = query.charCodeAt(end);
+  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end -= 1;
+  return `${trigger.sigil}${query.slice(0, end)}`;
 }
 
 /**

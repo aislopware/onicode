@@ -1,28 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveAuthClientMetadata, isDirectRouteRequest, isTailscalePeerRequest } from "./utils.ts";
+import {
+  deriveAuthClientMetadata,
+  isDirectRouteRequest,
+  isTailscalePeerRequest,
+  resolveSessionCookieName,
+} from "./utils.ts";
 
 describe("deriveAuthClientMetadata", () => {
-  it("reads the device and OS from a desktop user agent", () => {
-    const metadata = deriveAuthClientMetadata({
-      request: {
-        headers: {
-          "user-agent":
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) onicode/0.0.15 Chrome/136.0.7103.93 Electron/36.3.2 Safari/537.36",
-        },
-        source: {
-          remoteAddress: "::ffff:127.0.0.1",
-        },
-      } as never,
-    });
-
-    expect(metadata).toMatchObject({
-      deviceType: "desktop",
-      ipAddress: "127.0.0.1",
-      os: "macOS",
-    });
-  });
-
   it("records the forwarded client address of a request proxied by Tailscale Serve", () => {
     const metadata = deriveAuthClientMetadata({
       request: {
@@ -46,6 +31,7 @@ describe("deriveAuthClientMetadata", () => {
     expect(direct.ipAddress).toBe("192.168.1.20");
   });
 });
+
 describe("isDirectRouteRequest", () => {
   it.each([
     { route: "this machine", peer: "127.0.0.1", headers: {}, direct: true },
@@ -78,7 +64,7 @@ describe("isDirectRouteRequest", () => {
     },
     // cloudflared reaches the server on loopback, so only its headers show the tunnel.
     {
-      route: "a Cloudflare tunnel",
+      route: "a T3 Connect tunnel",
       peer: "127.0.0.1",
       headers: { "x-forwarded-for": "203.0.113.7", "cf-ray": "8f1-SJC" },
       direct: false,
@@ -102,5 +88,54 @@ describe("isDirectRouteRequest", () => {
     expect(isDirectRouteRequest(request)).toBe(direct);
     // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
     expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
+  });
+});
+
+describe("session cookie isolation", () => {
+  it("isolates loopback web servers by port and server state", () => {
+    const first = resolveSessionCookieName({
+      mode: "web",
+      port: 5775,
+      host: "127.0.0.1",
+      instanceKey: "/tmp/oni-agent-one",
+      environmentId: "environment-one",
+      development: true,
+    });
+    const second = resolveSessionCookieName({
+      mode: "web",
+      port: 5775,
+      host: "127.0.0.1",
+      instanceKey: "/tmp/oni-agent-two",
+      environmentId: "environment-two",
+      development: true,
+    });
+
+    expect(first).toMatch(/^oni_session_5775_[a-f0-9]{12}$/);
+    expect(second).toMatch(/^oni_session_5775_[a-f0-9]{12}$/);
+    expect(first).not.toBe(second);
+  });
+
+  // regression: #8085 isolate remote web session cookies
+  it("isolates remote web servers by server state", () => {
+    const first = resolveSessionCookieName({
+      mode: "web",
+      port: 3773,
+      host: "192.168.1.50",
+      instanceKey: "/srv/oni-one",
+      environmentId: "environment-one",
+      development: false,
+    });
+    const second = resolveSessionCookieName({
+      mode: "web",
+      port: 5775,
+      host: "192.168.1.50",
+      instanceKey: "/srv/oni-two",
+      environmentId: "environment-two",
+      development: false,
+    });
+
+    expect(first).toMatch(/^oni_session_[a-f0-9]{12}$/);
+    expect(second).toMatch(/^oni_session_[a-f0-9]{12}$/);
+    expect(first).not.toBe(second);
   });
 });

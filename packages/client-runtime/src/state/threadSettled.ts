@@ -31,7 +31,6 @@ interface SettlementRuntimeLike {
 }
 
 interface QueuedThreadShell {
-  readonly queuedUserRun?: boolean;
   readonly latestUserMessageAt?: string | null;
   readonly latestTurn?: SettlementRunLike | null;
   readonly latestRun?: SettlementRunLike | null;
@@ -49,8 +48,6 @@ export function hasQueuedTurnStart(
   shell: QueuedThreadShell,
   options: { readonly now: string },
 ): boolean {
-  // The server's own snooze rule: only the user's queued message holds it, not a scheduled task's.
-  if (shell.queuedUserRun !== undefined) return shell.queuedUserRun;
   if (
     shell.runtime?.status === "preparing" ||
     shell.runtime?.status === "queued" ||
@@ -84,6 +81,7 @@ export interface ThreadSnoozeShell extends QueuedThreadShell {
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
   readonly pendingSubagentRequest?: PendingSubagentRequest | null;
+  readonly pendingGuestMessageCount?: number;
 }
 
 function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
@@ -114,6 +112,7 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
     return true;
   }
   if (shell.pendingSubagentRequest != null) return true;
+  if ((shell.pendingGuestMessageCount ?? 0) > 0) return true;
   const failedAt = failureEdgeAt(shell);
   return (
     failedAt !== undefined &&
@@ -140,7 +139,7 @@ export function canSnooze(
     | "hasPendingApprovals"
     | "hasPendingUserInput"
     | "pendingSubagentRequest"
-    | "queuedUserRun"
+    | "pendingGuestMessageCount"
     | "latestUserMessageAt"
     | "latestTurn"
     | "latestRun"
@@ -154,6 +153,8 @@ export function canSnooze(
   const request = shell.source?.pendingRuntimeRequest;
   if (request != null && request.kind !== "user_input") return false;
   if (shell.pendingSubagentRequest != null) return false;
+  // A waiting guest message would wake it at once.
+  if ((shell.pendingGuestMessageCount ?? 0) > 0) return false;
   if (hasQueuedTurnStart(shell, options)) return false;
   return true;
 }
@@ -229,9 +230,11 @@ export interface SnoozePresetOptions {
   readonly locale?: string | undefined;
 }
 
+// toLocaleTimeString builds a new ICU formatter per call, which is slow on Hermes.
+let timeOfDayFormat: Intl.DateTimeFormat | undefined;
 function snoozeTimeOfDayLabel(date: Date): string {
-  // oxlint-disable-next-line onicode/no-system-locale-format -- a time of day follows the device clock
-  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  timeOfDayFormat ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  return timeOfDayFormat.format(date);
 }
 
 // Calendar-day advance instead of adding DAY_MS: fixed millisecond offsets

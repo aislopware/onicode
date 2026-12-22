@@ -1,6 +1,3 @@
-// oxlint-disable effecttsgo/node-builtin-import -- spawns and communicates with the Kiro CLI over Node child process/path APIs
-import * as NodeCrypto from "node:crypto";
-
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@onicode/shared/nodeRuntime";
 import { type ModelSelection, ProviderDriverKind } from "@onicode/contracts";
@@ -456,40 +453,16 @@ const decodeKiroSubagentInput = Schema.decodeUnknownOption(
   Schema.Struct({ name: Schema.String, prompt: Schema.String }),
 );
 
-const decodeKiroSummarization = Schema.decodeUnknownOption(
-  Schema.Struct({
-    kiro: Schema.Struct({
-      kind: Schema.Literal("summarization_completed"),
-      conversationSummary: Schema.optionalKey(Schema.String),
-    }),
-  }),
-);
-
 /**
- * Sub-agent frames carry `_meta.kiro.agentSubtaskId` and route to that id as their session.
- * Kiro reports every compaction only as a `summarization_completed` info update (live 2.33.1),
- * which becomes ACP's completed compaction, keyed by its summary.
+ * Kiro runs sub-agents inside the parent's session: frames from an
+ * `invoke_sub_agent` call carry `_meta.kiro.agentSubtaskId`, and routing them
+ * to that id as their session gives the shared adapter the child to project.
  */
 function normalizeKiroSessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
 ): EffectAcpSchema.SessionNotification {
   const { update } = notification;
-  const meta = "_meta" in update ? update._meta : undefined;
-  const summarization =
-    update.sessionUpdate === "session_info_update" ? decodeKiroSummarization(meta) : Option.none();
-  if (Option.isSome(summarization)) {
-    const summary = summarization.value.kiro.conversationSummary ?? "";
-    return {
-      ...notification,
-      update: {
-        sessionUpdate: "compaction_update",
-        compactionId: `kiro-summary-${NodeCrypto.createHash("sha256").update(summary).digest("hex").slice(0, 16)}`,
-        status: "completed",
-        ...(summary === "" ? {} : { summary: [{ type: "text", text: summary }] }),
-      },
-    };
-  }
-  const subtask = decodeKiroAgentSubtask(meta);
+  const subtask = decodeKiroAgentSubtask("_meta" in update ? update._meta : undefined);
   return Option.isSome(subtask) && subtask.value.kiro.kind !== "agent-subtask"
     ? { ...notification, sessionId: subtask.value.kiro.agentSubtaskId }
     : notification;
@@ -543,6 +516,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor
     driver: KIRO_PROVIDER,
     runtimeHarness: "Kiro",
     capabilities: KiroProviderCapabilities,
+    deferMcpTools: "proxy",
     // Kiro V3 loads the user's hooks only when the client opts in. `v2` makes
     // Kiro run them itself; `enabled` alone hands them to the client as
     // `_kiro/hooks/*` requests, which Onicode does not answer.

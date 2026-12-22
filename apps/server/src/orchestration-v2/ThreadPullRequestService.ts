@@ -91,10 +91,9 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
   options?: { readonly refresh?: boolean },
 ) {
   // Post-turn discovery refreshes 15-minute identity caches because agents may add remotes.
-  // Transient Git timeouts propagate RepositoryIdentityUnavailableError so backfill retries.
-  const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-    refresh: options?.refresh ?? false,
-  });
+  const repositoryIdentity = yield* repositoryIdentities
+    .resolve(project.workspaceRoot, { refresh: options?.refresh ?? false })
+    .pipe(Effect.orElseSucceed(() => null));
   return {
     project: { ...project, repositoryIdentity },
     repository: sourceControlDefinitions.repositorySelector(repositoryIdentity),
@@ -326,11 +325,9 @@ export const make = Effect.gen(function* () {
           if (project === undefined) return finishBackfill(group);
           if (scheduled.has(key) && !scheduledLookups.has(key)) return;
           const { project: resolvedProject, repository } =
-            first.branch === null
-              ? { project, repository: null }
-              : yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
-                  refresh: request.refresh,
-                });
+            yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
+              refresh: request.refresh,
+            });
           if (first.branch !== null && repository === null) return finishBackfill(group);
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
@@ -582,10 +579,6 @@ export const make = Effect.gen(function* () {
       case "checkpoint.captured":
         return enqueueThread(event.threadId, true);
       case "run.updated":
-        // A turn that completes before its checkpoint capture is read fresh once that capture lands.
-        if (event.payload.status === "completed" && event.payload.checkpointId === null) {
-          return enqueueThread(event.threadId, false);
-        }
         if (
           event.payload.status === "completed" ||
           event.payload.status === "failed" ||

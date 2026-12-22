@@ -7,6 +7,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
 import { appendUserInputAttachmentPaths } from "./userInputAttachments.ts";
@@ -75,10 +76,10 @@ describe("userInputAttachments", () => {
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [file] },
       });
-      const extracted = DocumentText.extractedTextPath(path);
       expect(answers.q).toContain(JSON.stringify(path));
-      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(extracted)}`);
-      expect(NodeFS.readFileSync(extracted, "utf8")).toContain("Vessel: Larkspur");
+      const sidecar = extractedTextPath(path);
+      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(sidecar)}`);
+      expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Vessel: Larkspur");
     }).pipe(Effect.provide(layer)),
   );
 
@@ -102,7 +103,7 @@ describe("userInputAttachments", () => {
           });
           expect(answers.q).toContain(JSON.stringify(path));
           expect(answers.q).not.toContain("text extracted");
-          expect(NodeFS.existsSync(DocumentText.extractedTextPath(path))).toBe(false);
+          expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
           expect(NodeFS.readFileSync(path, "utf8")).toBe("invalid document");
         }
       }).pipe(Effect.provide(layer)),

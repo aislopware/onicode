@@ -137,22 +137,6 @@ export function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftK
   return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
 }
 
-const SHORTCUT_SYMBOL_KEYS: ReadonlySet<string> = new Set(Object.values(EVENT_CODE_SHORTCUT_KEYS));
-
-/**
- * Ranks a matched shortcut key for an event: a typed symbol ranks first (2),
- * then the bracket a Shift-typed brace stands for (1), then positional fallbacks (0).
- */
-export function shortcutKeyMatchRank(
-  event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">,
-  shortcutKey: string,
-): 0 | 1 | 2 {
-  const typedKey = normalizeEventKey(event.key);
-  const bracketKey = shiftedBracketKey(event);
-  const typedSymbol = SHORTCUT_SYMBOL_KEYS.has(typedKey) || bracketKey ? typedKey : undefined;
-  return shortcutKey === typedSymbol ? 2 : shortcutKey === bracketKey ? 1 : 0;
-}
-
 // French AZERTY types "." on Shift+Comma. Dvorak puts comma and period on
 // letter keys, where falling back to Ctrl+Shift+E would open the effort picker.
 export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {

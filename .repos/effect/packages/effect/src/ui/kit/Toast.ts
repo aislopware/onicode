@@ -60,11 +60,12 @@
  * - `title`, `description`, `action`, `close`: `data-type`
  *
  * The stack is expanded while the pointer is on the viewport or keyboard
- * focus is in it. A finger or pen tap anywhere in the viewport, including
- * on a lone toast or a button, also holds the stack expanded and pauses
- * dismissal timers. This tap expansion ends when any pointer presses outside
- * the viewport, the last toast closes or `limit` becomes 0. Hover or keyboard
- * focus can still keep the stack expanded.
+ * focus is in it. Tapping a toast also expands the stack when at least two
+ * non-closing toasts fit within `limit`. Touching outside the viewport or
+ * dropping below two ends tap expansion; hover or keyboard focus can
+ * still hold the stack open. Tapping a button, link, form control or
+ * element marked `data-swipe-ignore` doesn't expand it, nor does tapping a
+ * toast whose root is marked.
  *
  * `data-behind` marks the content of every toast but the front one.
  * `data-limited` marks a toast past the provider's `limit`, which is also
@@ -80,14 +81,12 @@
  *
  * With `swipeDirections` on the provider, a toast follows a drag from a
  * finger, a pen or the primary mouse button, locked to the axis it first
- * moves `swipeLock` px along (6 by default). Movement against allowed
- * directions uses square-root damping or `swipeResistance`. Released in an
- * allowed direction, it dismisses past `swipeDistance` px (40 by default)
- * or `swipeVelocity` px/ms (0.5 by default, measured by
- * `swipeVelocityType`). Any other release, or a cancelled drag, puts it
- * back. Buttons, links, form controls and anything with `data-swipe-ignore`,
- * the root included, never start a drag. A drag pauses the timers, as
- * hovering does.
+ * moves 6px along. Released in an allowed direction, it dismisses once it
+ * has moved `swipeDistance` px (40 by default), or 10px while still moving
+ * at `swipeVelocity` px/ms (0.5 by default). Any other release, or a
+ * cancelled drag, puts it back. Buttons, links, form controls and anything
+ * with `data-swipe-ignore`, the root included, never start a drag. A drag
+ * pauses the timers, as hovering does.
  *
  * While dragging, the root has `data-swiping`, inline `transition: none`,
  * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
@@ -204,7 +203,7 @@
  * if (!/<div class="toasts"[^>]* aria-live="polite"/.test(html)) throw new Error("the viewport isn't a live region")
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -221,18 +220,10 @@ import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
 import { attrSelector, flag, visuallyHidden, withStyle } from "./internal/attributes.ts"
-import { activeOf, focusVisible, listenTrees } from "./internal/dom.ts"
-import { isHover, lateClick, onHover } from "./internal/interaction.ts"
+import { activeOf, focusVisible, isElement, listenTrees } from "./internal/dom.ts"
+import { isHover, onHover } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
-import {
-  axisLockSlop,
-  isHorizontal,
-  swipe,
-  SwipeDirection,
-  SwipeOptions,
-  SwipeResistance,
-  SwipeVelocityType
-} from "./internal/swipe.ts"
+import { axisLockSlop, isHorizontal, noSwipe, swipe, SwipeDirection } from "./internal/swipe.ts"
 import { keepOnTop, layered } from "./internal/topLayer.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
 
@@ -254,7 +245,7 @@ import { frameOf, whenFinished } from "./internal/transition.ts"
  *   live region, and makes the root an `alertdialog`. `"low"`, the
  *   default, waits for the screen reader to be idle.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -270,7 +261,7 @@ export const ToastData = Schema.Struct({
 /**
  * The content of a toast, as a sender posts it in `RequestedAdd`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -287,7 +278,7 @@ export type ToastData = typeof ToastData.Type
  *   ends, and `undefined` in between.
  * - `limited`: the toast is past the provider's `limit`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -311,15 +302,10 @@ export interface ToastItem extends ToastData {
  * - `swipeDirections`: the directions a swipe dismisses a toast in, as the
  *   module's **Swiping** describes. Left out or empty, toasts don't swipe.
  * - `swipeDistance`: dismissal distance in px, 40 by default.
- * - `swipeVelocity`: dismissal speed threshold in px/ms, 0.5 by default.
- * - `swipeLock`: axis-lock distance in px, 6 by default.
- * - `swipeVelocityType`: `"release"` (default, release speed after 10px) or
- *   `"average"` (distance over drag duration, floored at 50ms, at any distance).
- * - `swipeResistance`: `{ stiffness, limit }` curve
- *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
- *   square-root damping.
+ * - `swipeVelocity`: release speed threshold in px/ms (default 0.5).
+ *   Dismisses below `swipeDistance` after at least 10px of movement.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -329,16 +315,13 @@ export const ToastProviderProps = Schema.Struct({
   topLayer: Schema.optional(Schema.Boolean),
   swipeDirections: Schema.optional(Schema.Array(SwipeDirection)),
   swipeDistance: Schema.optional(Schema.Number),
-  swipeVelocity: Schema.optional(Schema.Number),
-  swipeLock: Schema.optional(Schema.Number),
-  swipeVelocityType: Schema.optional(SwipeVelocityType),
-  swipeResistance: Schema.optional(SwipeResistance)
+  swipeVelocity: Schema.optional(Schema.Number)
 })
 
 /**
  * The props of a `ToastProvider`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -349,7 +332,7 @@ export type ToastProviderProps = typeof ToastProviderProps.Type
  * part, Escape or a swipe, or that its timeout ran out. A `RequestedClose` sent to the
  * provider emits nothing. Handling it is optional.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -360,7 +343,7 @@ export const ToastProviderEvents = UiSchema.TaggedEnum({
 /**
  * What a `ToastProvider` emits.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -380,7 +363,7 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
   FocusedViewport: {},
   BlurredViewport: {},
   TappedViewport: {},
-  PressedOutside: {},
+  TouchedOutside: {},
   ChangedLimit: {},
   FocusedWindow: {},
   BlurredWindow: {},
@@ -502,7 +485,12 @@ const movementX = "--toast-swipe-movement-x"
 const movementY = "--toast-swipe-movement-y"
 
 // Restarting cuts off a swipe without reporting it; clear `data-swiping` here.
-const follow = (node: HTMLElement, options: SwipeOptions) =>
+const follow = (
+  node: HTMLElement,
+  directions: ReadonlyArray<SwipeDirection>,
+  distance?: number,
+  velocity?: number
+) =>
   Stream.callback<Tracked>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -514,7 +502,15 @@ const follow = (node: HTMLElement, options: SwipeOptions) =>
           report({ _tag: "EndedSwipe", dismissed: false })
         }
         const unmeasure = measure(node, report)
-        const unswipe = swipe(node, movementX, movementY, report, options)
+        const unswipe = swipe(
+          node,
+          directions,
+          movementX,
+          movementY,
+          report,
+          distance,
+          velocity
+        )
         return () => {
           unmeasure()
           unswipe()
@@ -534,11 +530,17 @@ const TrackToast = Mount.makeStream(
     args: {
       id: Schema.String,
       ending: Schema.Boolean,
-      ...SwipeOptions.fields
+      swipeDirections: Schema.Array(SwipeDirection),
+      swipeDistance: Schema.optional(Schema.Number),
+      swipeVelocity: Schema.optional(Schema.Number)
     }
   },
   (node: HTMLElement, _args, changes) =>
-    Stream.switchMap(changes, (args) => args.ending ? exited(node) : follow(node, args))
+    Stream.switchMap(
+      changes,
+      ({ ending, swipeDirections, swipeDistance, swipeVelocity }) =>
+        ending ? exited(node) : follow(node, swipeDirections, swipeDistance, swipeVelocity)
+    )
 )
 
 type ViewportFact =
@@ -546,7 +548,7 @@ type ViewportFact =
   | "BlurredViewport"
   | "LeftViewport"
   | "TappedViewport"
-  | "PressedOutside"
+  | "TouchedOutside"
 
 // Distinguishes this provider's toast roots from nested dialogs and other providers.
 const rootAttr = "data-toast-root"
@@ -569,7 +571,8 @@ const TrackViewport = Mount.makeStream(
       Effect.gen(function*() {
         const document = node.ownerDocument
         let { empty, hovering, tapped, topLayer } = args
-        // WebKit's click lacks pointerType; remember the press to identify taps.
+        // WebKit's click lacks pointerType. Keep the touch press until movement
+        // reaches the swipe threshold.
         let press: PointerEvent | undefined
         let unkeep = () => {}
         let focused = false
@@ -679,33 +682,26 @@ const TrackViewport = Mount.makeStream(
           }
         }
         // listenTrees includes the viewport's tree, so a closed shadow root
-        // cannot hide an inside press.
+        // cannot hide an inside touch.
         const onPointerDown = (event: PointerEvent) => {
-          const outside = !event.composedPath().includes(node)
-          press = outside || event.pointerType === "mouse" ? undefined : event
-          if (outside && tapped) {
+          press = event.pointerType === "touch" ? event : undefined
+          if (press && tapped && !event.composedPath().includes(node)) {
             tapped = false
-            Queue.offerUnsafe(queue, "PressedOutside")
+            Queue.offerUnsafe(queue, "TouchedOutside")
           }
         }
-        const onClick = () => {
-          if (press && !tapped) Queue.offerUnsafe(queue, "TappedViewport")
-          press = undefined
-        }
-        const onPointerCancel = (event: PointerEvent) => {
-          if (press?.pointerId === event.pointerId) press = undefined
-        }
-        // Allow a delayed click before discarding the released press.
-        const onPointerUp = (event: PointerEvent) => {
-          const held = press
-          if (held?.pointerId !== event.pointerId) return
-          setTimeout(() => {
-            if (press === held) press = undefined
-          }, lateClick)
+        // Inspect the path because event.target can hide a shadow-hosted control.
+        // Excluding controls keeps dismissals from expanding the stack.
+        const onClick = (event: MouseEvent) => {
+          const path = event.composedPath()
+          if (
+            press && !tapped &&
+            !path.slice(0, path.indexOf(node)).some((target) => isElement(target) && target.matches(noSwipe))
+          ) Queue.offerUnsafe(queue, "TappedViewport")
         }
         const onPointerMove = (event: PointerEvent) => {
           if (
-            press?.pointerId === event.pointerId &&
+            press &&
             Math.max(
                 Math.abs(event.clientX - press.clientX),
                 Math.abs(event.clientY - press.clientY)
@@ -732,11 +728,6 @@ const TrackViewport = Mount.makeStream(
             })
             const controller = new AbortController()
             const { signal } = controller
-            // Clear before other handlers can stop propagation, so keyboard clicks
-            // cannot reuse a touch or pen press.
-            document.addEventListener("keydown", () => {
-              press = undefined
-            }, { capture: true, signal })
             document.addEventListener("keydown", onKeyDown, { signal })
             document.addEventListener("pointerover", onPointerOver, {
               capture: true,
@@ -747,11 +738,7 @@ const TrackViewport = Mount.makeStream(
               signal
             })
             node.addEventListener("pointermove", onPointerMove, { signal })
-            node.addEventListener("pointercancel", onPointerCancel, { signal })
-            // A press can be released outside the viewport.
-            document.addEventListener("pointerup", onPointerUp, { capture: true, signal })
-            // Count taps even when an action stops click propagation.
-            node.addEventListener("click", onClick, { capture: true, signal })
+            node.addEventListener("click", onClick, { signal })
             node.addEventListener("focusin", onFocusIn, { signal })
             node.addEventListener("focusout", onFocusOut, { signal })
             return () => {
@@ -843,10 +830,10 @@ type ProviderUpdate = Component.Update<
 
 const without = (ids: ReadonlyArray<string>, id: string) => ids.filter((other) => other !== id)
 
-const showsAny = (model: ToastProviderModel, props: ToastProviderProps) =>
-  (props.limit ?? 3) > 0 && model.toasts.some((toast) => toast.transition !== "ending")
+const stacked = (props: ToastProviderProps, toasts: ReadonlyArray<Entry>) =>
+  Math.min(toasts.filter((toast) => toast.transition !== "ending").length, props.limit ?? 3) > 1
 
-// Reconcile tap expansion when a prop change hides all toasts.
+// A lower `limit` can leave a tapped stack with one toast.
 const changedLimit = Subscription.make("changedLimit", Stream.make(ToastProviderMessage.ChangedLimit()))
 
 // The toast `id` while it shows. A closing one only waits for its exit.
@@ -862,10 +849,10 @@ const timer = ($: ProviderUpdate, entry: Entry) =>
     ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
     : [stop(entry.id)]
 
-// End tap expansion once no toast shows, then pause or restart the timers
-// when the combined pause state changes.
+// Clear tap expansion when fewer than two non-closing toasts fit within limit,
+// then pause or restart timers when the combined pause state changes.
 const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
-  const next = model.tapped && !showsAny(model, $.props) ? UiStruct.evolve(model, { tapped: false }) : model
+  const next = model.tapped && !stacked($.props, model.toasts) ? UiStruct.evolve(model, { tapped: false }) : model
   const step = $.set(next)
   const paused = pausedBy($.model)
   if (!paused && pausedBy(next)) {
@@ -950,7 +937,7 @@ const withToast = <Tag extends string, R>(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability experimental
+ * @stability unstable
  * @category components
  * @since 4.2.0
  */
@@ -1015,7 +1002,7 @@ export const ToastProvider = Html.component({
     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
     BlurredViewport: ($) => settle($, UiStruct.evolve($.model, { focused: false })),
     TappedViewport: ($) => settle($, UiStruct.evolve($.model, { tapped: true })),
-    PressedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
+    TouchedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
     ChangedLimit: ($) => settle($, $.model),
     FocusedWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: true })),
     BlurredWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: false })),
@@ -1055,7 +1042,7 @@ export const ToastProvider = Html.component({
         : $.model
   },
   subscriptions: ({ model, props }) =>
-    model.tapped && !showsAny(model, props) ? [...attention, changedLimit] : attention,
+    model.tapped && !stacked(props, model.toasts) ? [...attention, changedLimit] : attention,
   parts: (p, model) => {
     const expanded = expandedBy(model)
     const stack = stackOf(model.toasts, p.props.limit ?? 3)
@@ -1184,12 +1171,9 @@ export const ToastProvider = Html.component({
           TrackToast({
             id: toast.id,
             ending,
-            directions: swipeDirections,
-            distance: p.props.swipeDistance,
-            velocity: p.props.swipeVelocity,
-            lock: p.props.swipeLock,
-            velocityType: p.props.swipeVelocityType,
-            resistance: p.props.swipeResistance
+            swipeDirections,
+            swipeDistance: p.props.swipeDistance,
+            swipeVelocity: p.props.swipeVelocity
           }).pipe(
             Mount.map((tracked): ToastProviderMessage => ({
               ...tracked,

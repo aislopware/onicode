@@ -142,9 +142,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const initialsTab =
     !isCustomEndpoint && props.showBadge && badgeContent === "initials" ? (
       <span
-        data-slot="provider-instance-badge"
         className={cn(
-          "pointer-events-none z-30 flex shrink-0 items-center justify-center whitespace-nowrap wrap-normal font-bold leading-none tracking-wide",
+          "pointer-events-none z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide whitespace-nowrap",
           inline ? "relative self-end" : "absolute",
           accentColor
             ? "bg-(--provider-accent) text-(--provider-accent-foreground)"
@@ -195,7 +194,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
         // The tile is a size container: below ~18px it keeps one letter and drops the mark.
         <span
           className={cn(
-            "@container relative flex size-5 shrink-0 items-center justify-center whitespace-nowrap wrap-normal rounded-md border bg-card text-4xs font-semibold leading-none text-foreground",
+            "@container relative flex size-5 shrink-0 items-center justify-center rounded-md border bg-card text-4xs font-semibold leading-none text-foreground",
             iconClassName,
           )}
           aria-hidden
@@ -204,7 +203,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           <span className="@max-[1.1rem]:hidden">{restGlyphs.join("")}</span>
           <span
             className={cn(
-              "pointer-events-none absolute right-[-0.3125rem] bottom-[-0.3125rem] z-10 flex size-3 items-center justify-center rounded-full border bg-card text-foreground @max-[1.1rem]:hidden",
+              "pointer-events-none absolute right-[-0.3125rem] bottom-[-0.3125rem] z-10 flex size-3 items-center justify-center rounded-full border bg-card text-foreground shadow-sm @max-[1.1rem]:hidden",
               props.badgeClassName,
             )}
             style={{ borderColor: indicatorBackground }}
@@ -223,7 +222,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       ) : (
         <span
           className={cn(
-            "inline-flex items-center justify-center whitespace-nowrap wrap-normal text-3xs font-semibold leading-none",
+            "inline-flex items-center justify-center text-3xs font-semibold leading-none",
             iconClassName,
           )}
         >

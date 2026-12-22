@@ -11,7 +11,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
-import * as BootService from "../service/bootService.ts";
+import * as BootService from "../cloud/bootService.ts";
 import {
   findPosixLauncher,
   generatedWindowsShimTarget,
@@ -19,14 +19,13 @@ import {
   launcherOwnsVersionsDir,
   pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
-  resolveExistingRealPath,
   resolveLauncherPath,
-} from "../service/pinnedRuntime.ts";
+} from "../cloud/pinnedRuntime.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 import { awaitDetachedSpawn } from "../process/windowsVerbatimSpawn.ts";
 import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
-import { findWindowsShims } from "./update.ts";
+import { findWindowsShim } from "./update.ts";
 
 export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
   "CliUninstallError",
@@ -56,10 +55,9 @@ export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(functi
   const platform = yield* HostProcess.Platform;
   if (input.launchedAs === undefined) return undefined;
   if (platform === "win32") {
-    for (const shimPath of yield* findWindowsShims(input.launchedAs, input.versionsDir)) {
-      if (yield* ownsLauncher(shimPath, input.versionsDir)) return shimPath;
-    }
-    return undefined;
+    const shimPath = yield* findWindowsShim(input.launchedAs);
+    if (shimPath === undefined) return undefined;
+    return (yield* ownsLauncher(shimPath, input.versionsDir)) ? shimPath : undefined;
   }
   return yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir: input.versionsDir });
 });
@@ -72,31 +70,33 @@ const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
-  const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
-  const scriptTarget = platform === "win32" ? undefined : yield* readPosixLauncherTarget(launcher);
+  const realVersionsDir = yield* fs
+    .realPath(versionsDir)
+    .pipe(Effect.orElseSucceed(() => versionsDir));
+  const scriptTarget =
+    platform === "win32"
+      ? yield* fs.readFileString(launcher).pipe(
+          Effect.map(generatedWindowsShimTarget),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : yield* readPosixLauncherTarget(launcher);
   // The link or script text keeps a pruned (dangling) target; the real path sees through a
   // symlinked or junctioned Onicode home.
-  let targets: Array<string | undefined>;
-  if (platform === "win32") {
-    const shimTarget = yield* fs.readFileString(launcher).pipe(
-      Effect.map(generatedWindowsShimTarget),
-      Effect.orElseSucceed(() => undefined),
-    );
-    targets =
-      shimTarget === undefined ? [] : [shimTarget, yield* resolveExistingRealPath(shimTarget)];
-  } else {
-    targets = [
-      yield* fs.readLink(launcher).pipe(
-        Effect.map((link) => path.resolve(path.dirname(launcher), link)),
-        Effect.orElseSucceed(() => undefined),
-      ),
-      yield* fs.realPath(launcher).pipe(Effect.orElseSucceed(() => undefined)),
-      scriptTarget,
-      scriptTarget !== undefined
-        ? yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => undefined))
-        : undefined,
-    ];
-  }
+  const targets = [
+    ...(platform === "win32"
+      ? []
+      : [
+          yield* fs.readLink(launcher).pipe(
+            Effect.map((link) => path.resolve(path.dirname(launcher), link)),
+            Effect.orElseSucceed(() => undefined),
+          ),
+          yield* fs.realPath(launcher).pipe(Effect.orElseSucceed(() => undefined)),
+        ]),
+    scriptTarget,
+    scriptTarget !== undefined
+      ? yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => undefined))
+      : undefined,
+  ];
   return targets.some(
     (target) =>
       target !== undefined &&
@@ -138,9 +138,7 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
   const home = yield* HostProcess.HomeDirectory;
   const candidates = [
     // Resolved as `onicode install` resolves it.
-    path.resolve(
-      environment["ONICODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin"),
-    ),
+    path.resolve(environment["ONICODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin")),
     // A relative PATH entry names a different folder in every working directory.
     ...(environment["PATH"] ?? environment["Path"] ?? "")
       .split(platform === "win32" ? ";" : ":")
@@ -251,7 +249,7 @@ export const uninstallCommand = Command.make("uninstall", {
 const logLeftService = (plan: UninstallPlan) =>
   plan.unknownHomeService !== undefined
     ? Console.log(
-        `An Onicode service definition was found, but its Onicode home could not be determined, so it was not removed. Check ${plan.unknownHomeService}.`,
+        `A Onicode service definition was found, but its Onicode home could not be determined, so it was not removed. Check ${plan.unknownHomeService}.`,
       )
     : plan.otherHomeService === undefined
       ? Effect.void

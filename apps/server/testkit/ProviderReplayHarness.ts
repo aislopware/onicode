@@ -117,12 +117,16 @@ export function makeReplayServerConfig(
       otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
       otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
       otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
-      mode: "standalone",
+      mode: "web",
       port: 0,
       host: undefined,
       cwd: process.cwd(),
       baseDir,
-      dev: false,
+      staticDir: undefined,
+      devUrl: undefined,
+      devAllowedOrigins: [],
+      noBrowser: false,
+      startupPresentation: "browser",
       tailscaleServeEnabled: false,
       tailscaleServePort: 443,
       desktopBootstrapToken: undefined,
@@ -145,6 +149,7 @@ export function makeReplayServerConfig(
       providerLogsDir,
       providerEventLogPath: path.join(providerLogsDir, "events.log"),
       terminalLogsDir,
+      anonymousIdPath: path.join(stateDir, "anonymous-id"),
       environmentIdPath: path.join(stateDir, "environment-id"),
       serverRuntimeStatePath: path.join(stateDir, "server-runtime.json"),
       secretsDir: path.join(stateDir, "secrets"),
@@ -360,6 +365,7 @@ export function layerWithRegistry<Error>(
             ),
       ),
     ),
+    layerProjectionStore,
     CommandOutputRecorder.layer.pipe(
       Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
     ),
@@ -403,7 +409,7 @@ export function layerWithRegistry<Error>(
             }),
           ),
         ).pipe(Layer.provide(layerThreadWorktreeRestore)),
-  ).pipe(Layer.provideMerge(layerProjectionStore));
+  );
   const layerReplayRuntime = Layer.mergeAll(
     RuntimeLayer.layerCore,
     RuntimeLayer.layerEventSink,

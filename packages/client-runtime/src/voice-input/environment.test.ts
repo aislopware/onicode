@@ -4,12 +4,9 @@ import {
   EnvironmentId,
   type EnvironmentSpeechModel,
 } from "@onicode/contracts";
-import { encodeSpeechPcmRequest } from "@onicode/shared/speech";
-import * as Deferred from "effect/Deferred";
+import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@onicode/shared/speech";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import * as TestClock from "effect/testing/TestClock";
 
 import {
   BearerConnectionTarget,
@@ -25,7 +22,6 @@ import {
   isSpeechModelBusyError,
   requireCloudSpeechKey,
   startSpeechSynthesis,
-  transcribeCloudPcm,
   transcribeEnvironmentPcm,
 } from "./environment.ts";
 
@@ -106,7 +102,7 @@ const SPEECH_PREPARED: PreparedConnection = {
   label: SPEECH_TARGET.label,
   httpBaseUrl: SPEECH_TARGET.httpBaseUrl,
   socketUrl: SPEECH_TARGET.wsBaseUrl,
-  httpAuthorization: { _tag: "Bearer", token: "token" },
+  httpAuthorization: null,
   target: SPEECH_TARGET,
 };
 
@@ -145,84 +141,6 @@ describe("startSpeechSynthesis", () => {
   );
 });
 
-describe("transcribeCloudPcm", () => {
-  it.effect("scales HTTP request timeout with audio length above the 130-second floor", () =>
-    Effect.gen(function* () {
-      let started = Deferred.makeUnsafe<void>();
-      let reply = Deferred.makeUnsafe<Response>();
-      const client = HttpClient.make((request) =>
-        Effect.gen(function* () {
-          yield* Deferred.succeed(started, undefined);
-          return HttpClientResponse.fromWeb(request, yield* Deferred.await(reply));
-        }),
-      );
-
-      // 6 minutes of 16 kHz mono Float32 PCM => 370s client timeout (6m + 10s margin).
-      const sixMinutesPcm = new Uint8Array(16_000 * Float32Array.BYTES_PER_ELEMENT * 6 * 60);
-      const longFiber = yield* transcribeCloudPcm(
-        SPEECH_PREPARED,
-        "openai",
-        sixMinutesPcm,
-        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        () => true,
-      ).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.forkChild);
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("5 minutes");
-      expect(longFiber.pollUnsafe()).toBeUndefined();
-      yield* Deferred.succeed(reply, Response.json({ text: "long cloud transcript" }));
-      expect(yield* Fiber.join(longFiber)).toEqual({ text: "long cloud transcript" });
-
-      // 6 minutes of 16 kHz mono 16-bit PCM => same 370s client timeout (2 bytes/sample).
-      started = Deferred.makeUnsafe<void>();
-      reply = Deferred.makeUnsafe<Response>();
-      const sixMinutesPcm16 = {
-        s16le: new Uint8Array(16_000 * Int16Array.BYTES_PER_ELEMENT * 6 * 60),
-      };
-      const longPcm16Fiber = yield* transcribeCloudPcm(
-        SPEECH_PREPARED,
-        "openai",
-        sixMinutesPcm16,
-        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        () => true,
-      ).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.forkChild);
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("5 minutes");
-      expect(longPcm16Fiber.pollUnsafe()).toBeUndefined();
-      yield* Deferred.succeed(reply, Response.json({ text: "long s16le transcript" }));
-      expect(yield* Fiber.join(longPcm16Fiber)).toEqual({ text: "long s16le transcript" });
-
-      // 6-minute recording still times out once its full scaled budget (370s) elapses.
-      started = Deferred.makeUnsafe<void>();
-      reply = Deferred.makeUnsafe<Response>();
-      const timedOutLongFiber = yield* transcribeCloudPcm(
-        SPEECH_PREPARED,
-        "openai",
-        sixMinutesPcm,
-        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        () => true,
-      ).pipe(Effect.flip, Effect.provideService(HttpClient.HttpClient, client), Effect.forkChild);
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("370 seconds");
-      expect((yield* Fiber.join(timedOutLongFiber))._tag).toBe("RemoteEnvironmentAuthTimeoutError");
-
-      // Short recordings keep the 130-second timeout floor.
-      started = Deferred.makeUnsafe<void>();
-      reply = Deferred.makeUnsafe<Response>();
-      const shortPcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
-      const shortFiber = yield* transcribeCloudPcm(
-        SPEECH_PREPARED,
-        "openai",
-        shortPcm,
-        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        () => true,
-      ).pipe(Effect.flip, Effect.provideService(HttpClient.HttpClient, client), Effect.forkChild);
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("130 seconds");
-      expect((yield* Fiber.join(shortFiber))._tag).toBe("RemoteEnvironmentAuthTimeoutError");
-    }),
-  );
-});
-
 describe("isSpeechModelBusyError", () => {
   it.effect.each([
     { reason: "speech_busy", busy: true },
@@ -255,7 +173,10 @@ describe("isSpeechModelBusyError", () => {
 
 describe("transcribeEnvironmentPcm", () => {
   const s16le = new Uint8Array(new Int16Array([16384, -32768]).buffer);
-  it.effect("uploads 16-bit PCM as recorded", () =>
+  it.effect.each([
+    { name: "uploads 16-bit PCM as recorded to a server that reads it", voicePcm16: true },
+    { name: "widens 16-bit PCM to Float32 for an older server", voicePcm16: false },
+  ])("$name", ({ voicePcm16 }) =>
     Effect.gen(function* () {
       let body: ArrayBuffer | undefined;
       yield* transcribeEnvironmentPcm(
@@ -266,7 +187,7 @@ describe("transcribeEnvironmentPcm", () => {
             label: "Speech",
             platform: { os: "linux", arch: "x64" },
             serverVersion: "1.0.0",
-            capabilities: {},
+            capabilities: { repositoryIdentity: true, voicePcm16 },
           },
         },
         { s16le },
@@ -281,7 +202,10 @@ describe("transcribeEnvironmentPcm", () => {
         ),
       );
       expect(new Uint8Array(body!)).toEqual(
-        encodeSpeechPcmRequest({ s16le }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
+        encodeSpeechPcmRequest(
+          voicePcm16 ? { s16le } : speechPcm16ToFloat32(s16le),
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        ),
       );
     }),
   );

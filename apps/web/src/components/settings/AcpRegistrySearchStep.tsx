@@ -14,7 +14,7 @@ import type {
   EnvironmentId,
   ProviderInstanceConfig,
 } from "@onicode/contracts";
-import { ExternalLinkIcon, SearchIcon } from "~/icons";
+import { ExternalLinkIcon, SearchIcon } from "lucide-react";
 import { type M, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type FormEvent, useState } from "react";
 
@@ -30,7 +30,6 @@ import { isConfiguredAcpRegistryAgent } from "./AddProviderInstanceDialog.logic"
 import { ProviderDriverKind } from "@onicode/contracts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "./providerDriverMeta";
-import { clearSearchOnEscape } from "./searchFieldEscape";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function errorMessage(error: unknown, m: M): string {
@@ -178,13 +177,23 @@ export function AcpRegistrySearchStep({
           <InputGroupAddon>
             <SearchIcon />
           </InputGroupAddon>
+          {/* Native search inputs clear on Escape even during IME composition. */}
           <InputGroupInput
             aria-label={gt`Search ACP Registry`}
             maxLength={ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH}
             disabled={preparingId !== null}
             enterKeyHint="search"
             onChange={(event) => registry.type(event.currentTarget.value)}
-            onKeyDown={(event) => clearSearchOnEscape(event, query, () => registry.type(""))}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.defaultPrevented) return;
+              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+              if (!composing && !query && !event.repeat) return;
+              event.stopPropagation();
+              if (composing) return;
+              event.preventDefault();
+              if (query) registry.type("");
+            }}
             placeholder={gt`Search agents…`}
             role="searchbox"
             size="sm"
@@ -220,7 +229,13 @@ export function AcpRegistrySearchStep({
           : isRefreshing
             ? gt`Refreshing ACP Registry results.`
             : results
-              ? gt`${plural({ count: resultCount }, { one: part`${{ count: resultCount }} compatible agent found.`, other: part`${{ count: resultCount }} compatible agents found.` })}`
+              ? gt`${plural(
+                  { count: resultCount },
+                  {
+                    one: part`${{ count: resultCount }} compatible agent found.`,
+                    other: part`${{ count: resultCount }} compatible agents found.`,
+                  },
+                )}`
               : ""}
       </div>
 
@@ -232,7 +247,7 @@ export function AcpRegistrySearchStep({
 
       {isInitialSearch ? (
         <div className="flex min-h-20 items-center justify-center text-sm text-muted-foreground">
-          <T>Searching the registry…</T>
+          <T>Searching the registry...</T>
         </div>
       ) : null}
 
@@ -242,7 +257,7 @@ export function AcpRegistrySearchStep({
             <p className="text-sm font-medium">
               <T>No compatible agents found</T>
             </p>
-            <p className="mt-1 text-ui text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground">
               <T>Try a broader search.</T>
             </p>
           </div>

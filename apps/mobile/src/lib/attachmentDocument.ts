@@ -3,8 +3,8 @@ import {
   errorDisplayMessage,
   MarkedText,
   messageFromError,
-  translatableError,
   translatableMessage,
+  translatableError,
 } from "@onicode/client-runtime/errors";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
@@ -20,10 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
-import { Platform } from "react-native";
 
 import type { FileBackedComposerAttachment } from "./composerImages";
-import { isAudioSupportedOnPlatform } from "./filePreview";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
 import { downloadAndShareAttachment, shareLocalAttachment } from "./attachmentDownload";
 import { refreshAssetUrl, useFreshAssetUrl, useRefreshAssetUrl } from "../state/assets";
@@ -85,7 +83,7 @@ export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
       try: (signal) => readAttachmentText(key, signal),
       catch: (cause) =>
         new AttachmentTextReadError({
-          ...(cause instanceof Error && cause.message.trim().length > 0
+          ...(cause instanceof Error
             ? messageFromError(cause)
             : translatableMessage(msg("Could not read this file."))),
           cause,
@@ -108,15 +106,11 @@ export function useAttachmentDocument(input: {
   readonly attachment: FileBackedComposerAttachment | null;
 }) {
   const resolve = useMessages();
-  // EPUB is the one rich document mobile renders itself; a sent one needs its environment's URL.
-  const baseKind =
-    (input.attachment || input.environmentId) && filePreviewKind(input) === "epub"
+  const richKind = filePreviewKind(input);
+  const kind =
+    richKind === "epub" && !input.attachment && input.environmentId
       ? "epub"
       : filePreviewKind(input, { richDocuments: false });
-  const kind =
-    baseKind === "audio" && !isAudioSupportedOnPlatform(input, Platform.OS)
-      ? "unsupported"
-      : baseKind;
   const delimiter = filePreviewDelimiter(input);
   const shareController = useRef<AbortController | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- aborts the in-flight attachment share download when the component unmounts

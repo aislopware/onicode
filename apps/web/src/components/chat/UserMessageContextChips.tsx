@@ -1,6 +1,5 @@
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@onicode/shared/fileLinks";
@@ -13,6 +12,7 @@ import { COMPOSER_CONTEXT_KINDS } from "@onicode/contracts";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { fileQuotePreview } from "@onicode/client-runtime/user-message";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { lazy, Suspense, use, type ReactNode } from "react";
 import {
   type ChatFileAttachment,
@@ -25,12 +25,16 @@ import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
 import { HighlightedTokens } from "./HighlightedTokens";
-import { CitationCardTitle, ResponseReplyCard } from "./AssistantCitationChip";
+import {
+  CitationCardTitle,
+  citationCardClassName,
+  ResponseReplyCard,
+} from "./AssistantCitationChip";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { isFileQuoteReviewComment } from "@onicode/shared/reviewCommentFormat";
-import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "~/icons";
+import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@onicode/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
@@ -95,10 +99,7 @@ function FileQuoteCard(props: {
         onPointerEnter={preloadUserMessageReviewCommentCard}
         onFocus={preloadUserMessageReviewCommentCard}
         render={
-          <button
-            type="button"
-            className="block min-w-0 w-full cursor-pointer rounded-lg bg-secondary px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word outline-none hover:bg-secondary-hover focus-visible:outline-ring-inset"
-          />
+          <button type="button" className={cn(citationCardClassName, "w-full cursor-pointer")} />
         }
       >
         <CitationCardTitle>{props.label}</CitationCardTitle>
@@ -230,11 +231,11 @@ function UserMessagePreviewAnnotationDetails(props: {
   const pageLabel =
     props.record.pageTitle?.trim() || props.record.pageUrl || gt`Preview annotation`;
   return (
-    <div className="max-w-full overflow-hidden rounded-lg border border-border bg-background/70">
+    <div className="max-w-full overflow-hidden rounded-lg border border-border/70 bg-background/70">
       {props.image?.previewUrl ? (
         <button
           type="button"
-          className="block max-h-64 w-full cursor-zoom-in overflow-hidden border-b border-border bg-muted"
+          className="block max-h-64 w-full cursor-zoom-in overflow-hidden border-b border-border/70 bg-muted"
           aria-label={gt`Preview ${{ name: props.image.name }}`}
           onClick={() => {
             if (!props.image) return;
@@ -249,7 +250,7 @@ function UserMessagePreviewAnnotationDetails(props: {
           />
         </button>
       ) : (
-        <div className="border-b border-border bg-muted px-3 py-2 text-secondary-label text-xs">
+        <div className="border-b border-border/70 bg-muted/40 px-3 py-2 text-secondary-label text-xs">
           <T>Screenshot unavailable</T>
         </div>
       )}
@@ -275,7 +276,7 @@ function UserMessagePreviewAnnotationDetails(props: {
           ) : null}
         </div>
         {visibleElements.length > 0 ? (
-          <div className="mt-2 space-y-2 border-t border-border pt-2">
+          <div className="mt-2 space-y-2 border-t border-border/60 pt-2">
             {visibleElements.map((element) => {
               const source = element.source;
               const sourceLabel = source?.fileName
@@ -295,7 +296,7 @@ function UserMessagePreviewAnnotationDetails(props: {
                     ) : null}
                   </div>
                   {element.htmlPreview?.trim() ? (
-                    <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap rounded-sm bg-muted/60 px-2 py-1.5 text-3xs leading-relaxed">
+                    <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-muted/60 px-2 py-1.5 text-3xs leading-relaxed">
                       {element.htmlPreview.trim()}
                     </pre>
                   ) : null}
@@ -319,8 +320,8 @@ function UserMessageElementDetails({
     : null;
   const pageLabel = record.pageTitle?.trim() || record.pageUrl;
   return (
-    <div className="max-w-full overflow-hidden rounded-lg border border-border bg-background/70">
-      <div className="border-b border-border px-3 py-2.5">
+    <div className="max-w-full overflow-hidden rounded-lg border border-border/70 bg-background/70">
+      <div className="border-b border-border/70 px-3 py-2.5">
         <div
           className="truncate text-message-foreground text-xs font-medium"
           dir={textDirection(pageLabel)}
@@ -339,12 +340,12 @@ function UserMessageElementDetails({
           ) : null}
         </div>
         {record.htmlPreview?.trim() ? (
-          <div className="flex h-40 flex-col overflow-hidden rounded-sm border border-border">
+          <div className="flex h-40 flex-col overflow-hidden rounded border border-border">
             <ReadOnlySourcePreview name="element.html" text={record.htmlPreview} />
           </div>
         ) : null}
         {record.styles?.trim() ? (
-          <div className="flex h-32 flex-col overflow-hidden rounded-sm border border-border">
+          <div className="flex h-32 flex-col overflow-hidden rounded border border-border">
             <ReadOnlySourcePreview name="styles.css" text={record.styles} />
           </div>
         ) : null}
@@ -455,7 +456,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         return (
           <ImageChipButton
             name={record.name}
-            size={formatAttachmentSize(record.sizeBytes, context.locale, context.m)}
+            size={formatAttachmentSize(record.sizeBytes, context.m, context.locale)}
             data-markdown-copy={context.copyMarkdown}
             onClick={() => context.onExpandImage(attachment)}
           />
@@ -482,7 +483,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         const size =
           attachment.downloadable === false
             ? context.m(msg("Sending…"))
-            : formatAttachmentSize(record.sizeBytes, context.locale, context.m);
+            : formatAttachmentSize(record.sizeBytes, context.m, context.locale);
         return (
           <FileChip
             name={label}

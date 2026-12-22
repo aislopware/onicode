@@ -2,13 +2,14 @@
 
 ## Ghostty / libghostty-vt
 
-The iOS and Android terminal renderers vendor upstream `libghostty-vt` (a static xcframework on
-iOS, shared libraries on Android); its C headers live in the repository-root `native/libghostty-vt`.
+The Android terminal renderer vendors upstream `libghostty-vt` shared libraries and C headers.
 The web terminal vendors a WebAssembly build from the same revision and uses the same C ABI.
+The iOS terminal renderer vendors the iOS slices of the official
+[`libghostty-vt` 1.0.2 XCFramework](https://release.files.ghostty.org/libghostty-vt/1.0.2/ghostty-vt-1.0.2.xcframework.zip).
 
 - Upstream project: https://github.com/ghostty-org/ghostty
-- Vendored revision: `58deb5fb92503433c9da25047f9e7932b0ef1a2c`
+- Vendored revision: `573c4a21e02311ae87844af26b6a7a179f82858e`
 - License: MIT
 
-Ghostty's MIT license applies to the vendored iOS, Android, and web libraries. Keep this notice and
-every artifact in sync when updating the repository-root `native/libghostty-vt`.
+Ghostty's MIT license applies to the vendored Android, iOS, and web libraries. Keep this notice and the
+artifacts in sync when updating the repository-root `native/libghostty-vt`.

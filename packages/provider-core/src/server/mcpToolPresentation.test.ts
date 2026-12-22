@@ -9,25 +9,10 @@ describe("mcpToolPresentation", () => {
         toolName: "get_weather",
         iconUrl,
         title: "x".repeat(161),
-        ownServers: [],
       }),
     ).toEqual({
       title: "get weather",
       toolSource: { key: "mcp:weather", name: "weather", kind: "integration" },
-    });
-  });
-
-  it("shows the computer driver's tool under the driver, not as an integration", () => {
-    const toolName = "mcp__computer__get_window_state";
-    const title = "get window state";
-    expect(mcpToolPresentation({ toolName, ownServers: ["computer"] })).toEqual({
-      title,
-      toolSource: { key: "computer-use", name: "Computer Use", kind: "computer" },
-    });
-    // A server of the user's under that name, while Onicode's own is off.
-    expect(mcpToolPresentation({ toolName, ownServers: [] })).toEqual({
-      title,
-      toolSource: { key: "mcp:computer", name: "computer", kind: "integration" },
     });
   });
 });

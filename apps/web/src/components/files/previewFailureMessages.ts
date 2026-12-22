@@ -1,20 +1,21 @@
-import { errorDisplayMessage, translatableError } from "@onicode/client-runtime/errors";
+import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { isZipError } from "@onicode/client-runtime/zip/error";
-import { EPUB_FAILURE_MESSAGES } from "@onicode/client-runtime/preview/epub-failure-messages";
-import { mSource, msg } from "gt-react";
+import { ZIP_ERROR_MESSAGES } from "@onicode/client-runtime/zip/error-messages";
+import { type M, mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 
 import { isPreviewError, type PreviewFailure } from "./previewFailure";
 
 const PREVIEW_FAILURE_MESSAGES = {
-  ...EPUB_FAILURE_MESSAGES,
+  ...ZIP_ERROR_MESSAGES,
   "file-load-failed": msg("The file could not be loaded. Close it and try again."),
   "file-unavailable": msg("The file is unavailable."),
   "document-unavailable": msg("This file is unavailable."),
   "document-too-large": msg("This file is too large to preview."),
   "preview-failed": msg("Could not preview this file."),
   "read-failed": msg("Could not read this file."),
+  "parse-failed": msg("Could not parse this file."),
   "tar-numeric-format": msg("This TAR uses an unsupported numeric format."),
   "tar-header-damaged": msg("The TAR header is damaged."),
   "archive-entry-damaged": msg("An archive entry is too large or damaged."),
@@ -42,12 +43,19 @@ const PREVIEW_FAILURE_MESSAGES = {
   "text-download-incomplete": msg("The file download was incomplete. Close it and try again."),
   "text-copy-before-loaded": msg("Wait for the file to finish loading before copying."),
   "sheet-unavailable": msg("This sheet is unavailable."),
+  "xml-invalid": msg("This document contains invalid or unsupported XML."),
+  "xml-too-deep": msg("This document is nested too deeply to preview."),
+  "xml-too-much-content": msg("This document has too much content to preview."),
+  "rendered-too-large": msg("The rendered document is too large to preview."),
   "repeated-content-invalid": msg("This document contains invalid repeated content."),
   "odf-no-content": msg("This OpenDocument file has no readable content."),
   "ods-sheet-count": msg("This workbook has no sheets or too many sheets to preview."),
   "ods-cell-too-large": msg("A spreadsheet cell is too large to preview."),
   "ods-too-much-text": msg("This spreadsheet has too much text to preview."),
   "odf-page-count": msg("This document has no pages or too many pages to preview."),
+  "epub-no-package": msg("This EPUB has no readable package."),
+  "epub-chapter-count": msg("This EPUB has no chapters or too many chapters to preview."),
+  "epub-no-chapters": msg("This EPUB has no readable chapters or image pages."),
   "notebook-cell-too-large": msg("A notebook cell is too large to preview."),
   "notebook-unsupported": msg("Preview supports version 4 notebooks with up to 500 cells."),
   "notebook-too-many-outputs": msg("A notebook cell has too many outputs to preview."),
@@ -99,7 +107,10 @@ const PREVIEW_FAILURE_MESSAGES = {
   "workbook-duplicate-styles": msg("This workbook contains duplicate stylesheet blocks."),
   "workbook-sheet-count": msg("This workbook has invalid or too many sheets."),
   "workbook-missing-sheet": msg("This workbook has a missing worksheet."),
+  "office-too-large-expanded": msg("The expanded document is too large to preview safely."),
   "office-decryption-limit": msg("This document requires too much work to decrypt in the preview."),
+  "office-invalid": msg("This file is damaged or is not a valid Office document."),
+  "epub-drm": msg("This ebook requires a reader that supports its DRM."),
   "office-too-many-entries": msg("This file contains too many archive entries to preview."),
   "office-not-open-xml": msg("This is not a valid Office Open XML file."),
   "office-timeout": msg("This document took too long to preview. Open it in another app."),
@@ -139,22 +150,7 @@ export function previewFailureText(
   return failure.code ? resolve(PREVIEW_FAILURE_MESSAGES[failure.code]) : failure.message;
 }
 
-/** A worker's failure as an `Error` a viewer keeps and words where it renders. */
-export function previewFailureError(failure: PreviewFailure): Error {
-  return failure.code
-    ? translatableError(PREVIEW_FAILURE_MESSAGES[failure.code])
-    : new Error(failure.message);
-}
-
-/**
- * A failure as an `Error` a viewer keeps in state and words with `thrownErrorMessage` at render,
- * so it follows a language switch. `fallback` is a `msg()`.
- */
-export function previewError(cause: unknown, fallback: string): Error {
-  if (isPreviewError(cause) || isZipError(cause)) {
-    return translatableError(PREVIEW_FAILURE_MESSAGES[cause.code]);
-  }
-  return cause instanceof Error && errorDisplayMessage(cause) !== null
-    ? cause
-    : translatableError(fallback);
+export function previewErrorText(cause: unknown, fallback: string, m: M): string {
+  if (isPreviewError(cause) || isZipError(cause)) return m(PREVIEW_FAILURE_MESSAGES[cause.code]);
+  return errorDisplayMessage(cause, m) ?? fallback;
 }

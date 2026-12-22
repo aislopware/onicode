@@ -42,11 +42,8 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.commandHistoryAtom,
-  threadFamilies.rowSequence,
 );
-const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {
-  notifyInterval: "33 millis",
-});
+const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
@@ -148,7 +145,7 @@ function isDetailDone<E>(result: AsyncResult.AsyncResult<EnvironmentThreadState,
 /**
  * Keep-alive only targets desktop-managed local backends (primary and local WSL):
  * local loopback streams preserve instant thread switches without burning wire
- * bandwidth on remote or SSH-tunnel environments.
+ * bandwidth on remote, relay, or SSH-tunnel environments.
  */
 export function localKeepAliveEnvironmentIds(
   catalog: EnvironmentCatalogState,
@@ -226,6 +223,6 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
 
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   environmentIdsAtom: createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom),
-  threadsAtom: environmentThreadShells.quietEnvironmentThreadsAtom,
+  threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
 });

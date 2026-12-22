@@ -5,12 +5,13 @@ import {
   clampFileAttachmentUploadBytes,
   formatAttachmentSize,
 } from "@onicode/client-runtime/state/attachments";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
+
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { voiceMessageDuration } from "@onicode/shared/speech";
 import { useAttachmentDocument } from "../../lib/attachmentDocument";
@@ -159,7 +160,6 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           title: sharing ? gt`Opening share sheet…` : gt`Save or share`,
           icon: "square.and.arrow.up",
           inline: false,
-          disabled: sharing,
           onPress: () => void share(),
         } as const)
       : null,
@@ -215,7 +215,6 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           title: action.title,
           icon: action.icon,
           destructive: "destructive" in action,
-          disabled: "disabled" in action && action.disabled,
           onPress: action.onPress,
         })),
     ],
@@ -223,8 +222,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const subtitle =
     sizeBytes > 0
       ? draftKey
-        ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, locale, messages) }}`
-        : gt`Attachment · ${{ size: formatAttachmentSize(sizeBytes, locale, messages) }}`
+        ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
+        : gt`Attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
       : draftKey
         ? gt`Draft attachment`
         : gt`Attachment`;
@@ -238,8 +237,6 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         : null;
     return (
       <ZipArchiveView
-        // A refreshed URL keeps the archive; another attachment loads its own.
-        key={JSON.stringify([environmentId, params.threadId, params.attachmentId, params.name])}
         name={params.name}
         subtitle={subtitle}
         sizeBytes={sizeBytes}
@@ -250,11 +247,10 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         // Entries go to the thread's chat composer, also from a question-answer draft.
         draftKey={threadDraftKey ?? draftKey}
         maxAttachmentBytes={
-          capabilities?.fileAttachments
+          capabilities?.attachmentUploads && capabilities.fileAttachments
             ? clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
             : undefined
         }
-        saving={sharing}
         onSave={() => void share()}
         onRemove={draftKey ? removeFromDraft : null}
       />

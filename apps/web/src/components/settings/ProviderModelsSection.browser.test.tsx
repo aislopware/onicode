@@ -1,9 +1,5 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProviderModel,
-} from "@onicode/contracts";
-import { type ComponentProps, useState } from "react";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts";
+import { type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -75,67 +71,6 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
   await act(() => saves[4]!(true));
   await expect.element(displayName).not.toBeInTheDocument();
-});
-
-const models: ServerProviderModel[] = ["a", "b", "c", "d", "e"].map((id) => ({
-  slug: `model-${id}`,
-  name: `Model ${id.toUpperCase()}`,
-  isCustom: false,
-  capabilities: null,
-}));
-
-function StatefulModelsSection({ shown = [] }: { readonly shown?: ReadonlyArray<string> }) {
-  const [hiddenModels, setHiddenModels] = useState<ReadonlyArray<string>>(
-    models.map((model) => model.slug).filter((slug) => !shown.includes(slug)),
-  );
-  const [modelOrder, setModelOrder] = useState<ReadonlyArray<string>>([]);
-  return section({
-    models,
-    hiddenModels,
-    onHiddenModelsChange: setHiddenModels,
-    modelOrder,
-    onModelOrderChange: setModelOrder,
-  });
-}
-
-const rowSlugs = (container: HTMLElement) =>
-  Array.from(container.querySelectorAll<HTMLElement>("[data-model-slug]"), (row) =>
-    row.getAttribute("data-model-slug"),
-  );
-
-it("moves a model shown in place past its visible neighbour", async () => {
-  await using screen = await render(<StatefulModelsSection shown={["model-a"]} />);
-  const toggle = screen.getByRole("switch", { name: "Show Model B in the model picker" });
-  await toggle.click();
-  await expect.element(toggle).toBeChecked();
-
-  const moveUp = screen.getByRole("button", { name: "Move Model B up" });
-  await expect.element(moveUp).toBeEnabled();
-  await expect.element(screen.getByRole("button", { name: "Move Model B down" })).toBeDisabled();
-  await moveUp.click();
-  await expect.element(screen.getByRole("button", { name: "Move Model B up" })).toBeDisabled();
-  expect(rowSlugs(screen.container)).toEqual([
-    "model-b",
-    "model-a",
-    "model-c",
-    "model-d",
-    "model-e",
-  ]);
-
-  // Shown below a model still hidden, it moves up to the nearest visible one.
-  const showD = screen.getByRole("switch", { name: "Show Model D in the model picker" });
-  await showD.click();
-  await expect.element(showD).toBeChecked();
-  await expect.element(screen.getByRole("button", { name: "Move Model D down" })).toBeDisabled();
-  await screen.getByRole("button", { name: "Move Model D up" }).click();
-  await expect.element(screen.getByRole("button", { name: "Move Model D down" })).toBeEnabled();
-  expect(rowSlugs(screen.container)).toEqual([
-    "model-b",
-    "model-d",
-    "model-a",
-    "model-c",
-    "model-e",
-  ]);
 });
 
 it("names the custom model field and links its error for screen readers", async () => {

@@ -3,7 +3,7 @@ import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThreadCheckpointSummary } from "@onicode/client-runtime/state/thread-checkpoints";
 import { turnChanges, turnHasChanges } from "@onicode/client-runtime/state/thread-repositories";
 import type { ReviewDiffPreviewSource } from "@onicode/contracts";
-import { quoteGitPatchPath, unquoteGitPatchPath } from "@onicode/shared/gitPatchPath";
+import { quoteGitPatchPath } from "@onicode/shared/gitPatchPath";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
@@ -22,14 +22,6 @@ const GIT_PLACEHOLDER_TITLES = {
   "branch-range": msg({ context: "diff section: branch changes" })`Changes`,
 } as const satisfies Record<ReviewGitSectionKind, unknown>;
 const UNCOMMITTED_SUBTITLE = msg("Staged, unstaged, and untracked files");
-
-/**
- * The diff-preview query for one git section. The sheet shows only complete previews, so this
- * skips the shared query's tracked-only first pass, which would send the same patch twice.
- */
-export function reviewGitPreviewInput(cwd: string, sourceKind: ReviewGitSectionKind) {
-  return { cwd, sourceKind, trackedOnly: false } as const;
-}
 
 /** A folder of a turn's patch: the thread's own (`relativePath` empty) or a tracked repository. */
 export interface ReviewRepositoryGroup {
@@ -198,19 +190,6 @@ function compareCheckpointTurnCountDescending(
 const readyCheckpointOrder = Order.make<ThreadCheckpointSummary>(
   compareCheckpointTurnCountDescending,
 );
-
-// The server's own title for a diff is English.
-function gitTitle(section: ReviewDiffPreviewSource, resolve: MessageResolver): string {
-  if (section.kind === "working-tree") {
-    return resolve(GIT_PLACEHOLDER_TITLES["working-tree"]);
-  }
-  if (section.kind === "branch-range" && section.baseRef) {
-    return resolve(msg`Changes vs ${{ ref: section.baseRef }}`);
-  }
-  return section.kind === "branch-range"
-    ? resolve(GIT_PLACEHOLDER_TITLES["branch-range"])
-    : section.title;
-}
 
 function gitSubtitle(section: ReviewDiffPreviewSource, resolve: MessageResolver): string | null {
   if (section.kind === "working-tree") {
@@ -651,7 +630,7 @@ export function buildReviewSectionItems(input: {
         {
           id: `git:${kind}`,
           kind,
-          title: gitTitle(section, resolve),
+          title: section.title,
           subtitle: gitSubtitle(section, resolve),
           diff: section.diff,
           source: section,
@@ -679,11 +658,6 @@ export function buildReviewSectionItems(input: {
   return [...turnItems, ...gitItems];
 }
 
-/** A git section's placeholder after its preview failed: no diff and nothing loading. */
-function isFailedGitSection(section: ReviewSectionItem): boolean {
-  return section.kind !== "turn" && section.source === undefined && !section.isLoading;
-}
-
 /** The section kind picked last; a thread without its own pick opens on it. */
 export type ReviewDefaultSection = "branch-range" | "working-tree" | "latest-turn";
 
@@ -692,16 +666,10 @@ export function getDefaultReviewSectionId(
   preferred: ReviewDefaultSection = "branch-range",
 ): string | null {
   const kind = preferred === "latest-turn" ? "turn" : preferred;
-  const usable = sections.filter((section) => !isFailedGitSection(section));
-  const preferredMatch = usable.find((section) => section.kind === kind);
-  if (preferredMatch) return preferredMatch.id;
-  const changes = sections.find((section) => section.id === CHANGES_SECTION_ID);
-  if (changes && !isFailedGitSection(changes)) return changes.id;
-  // A failed comparison opens on Uncommitted, the git section still showing this branch's work.
   return (
     (
-      (changes ? usable.find((section) => section.kind === "working-tree") : undefined) ??
-      usable[0] ??
+      sections.find((section) => section.kind === kind) ??
+      sections.find((section) => section.id === CHANGES_SECTION_ID) ??
       sections[0]
     )?.id ?? null
   );
@@ -854,59 +822,6 @@ export function applyReviewDiffMetadata(
   return { ...previewDiff, ...totals, files, fileCount: selectedSection.files.length, notice };
 }
 
-const QUOTED_GIT_PATH = /"(?:[^"\\]|\\.)*"/g;
-
-/** A block's `diff --git` line with quoted paths decoded, as the parser reports names. */
-function decodedGitDiffHeader(block: string): string {
-  return (block.split("\n", 1)[0] ?? "").replace(QUOTED_GIT_PATH, (token) =>
-    unquoteGitPatchPath(token),
-  );
-}
-
-/** A block's new path, as parsed files are placed; `a/x b/x` reads as `x` even with spaces. */
-function gitDiffHeaderPath(header: string): string {
-  if (!header.startsWith("diff --git a/")) return "";
-  const paths = header.slice("diff --git a/".length);
-  const half = (paths.length - " b/".length) / 2;
-  if (
-    Number.isInteger(half) &&
-    half > 0 &&
-    paths.slice(half, half + " b/".length) === " b/" &&
-    paths.slice(0, half) === paths.slice(-half)
-  ) {
-    return paths.slice(-half);
-  }
-  const split = paths.lastIndexOf(" b/");
-  return split === -1 ? paths : paths.slice(split + " b/".length);
-}
-
-function splitGitPatchBlocks(diff: string): string[] {
-  return diff.split(/(?=^diff --git )/m);
-}
-
-/** The blocks of a raw patch for `files`, so the raw fallback follows the review's filters. */
-export function reviewRawPatchForFiles(
-  diff: string,
-  files: ReadonlyArray<Pick<ReviewRenderableFile, "path" | "previousPath">>,
-): string {
-  const headers = new Set(
-    files.map((file) => `diff --git a/${file.previousPath ?? file.path} b/${file.path}`),
-  );
-  return splitGitPatchBlocks(diff)
-    .filter((block) => headers.has(decodedGitDiffHeader(block)))
-    .join("");
-}
-
-function folderOwning(path: string, folders: ReadonlyArray<string>): string {
-  let owner = "";
-  for (const candidate of folders) {
-    if (candidate.length > owner.length && path.startsWith(`${candidate}/`)) {
-      owner = candidate;
-    }
-  }
-  return owner;
-}
-
 /**
  * The files of one folder of a turn's patch. A file belongs to the deepest folder holding it,
  * and to the thread's own (the empty folder) when no repository does.
@@ -916,17 +831,16 @@ export function filterReviewParsedDiffToFolder(
   folder: string,
   folders: ReadonlyArray<string>,
 ): ReviewParsedDiff {
-  // Unparsed Git blocks still start with `diff --git a/<path> `, which is enough to place them.
-  if (parsedDiff.kind === "raw" && /^diff --git /m.test(parsedDiff.text)) {
-    const text = splitGitPatchBlocks(parsedDiff.text)
-      .filter((block) => {
-        return folderOwning(gitDiffHeaderPath(decodedGitDiffHeader(block)), folders) === folder;
-      })
-      .join("");
-    return text.length === 0 ? { kind: "empty" } : { ...parsedDiff, text };
-  }
   if (parsedDiff.kind !== "files") return parsedDiff;
-  const files = parsedDiff.files.filter((file) => folderOwning(file.path, folders) === folder);
+  const files = parsedDiff.files.filter((file) => {
+    let owner = "";
+    for (const candidate of folders) {
+      if (candidate.length > owner.length && file.path.startsWith(`${candidate}/`)) {
+        owner = candidate;
+      }
+    }
+    return owner === folder;
+  });
   return {
     ...parsedDiff,
     files,

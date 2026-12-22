@@ -1,5 +1,6 @@
 import type { TerminalSummary } from "@onicode/contracts";
-import { mSource, msg, type M } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { getTerminalLabel as getServerTerminalLabel, terminalNumber } from "./terminalLabels.ts";
 
@@ -10,17 +11,16 @@ export function getTerminalLabel(terminalId: string, resolve: M = mSource): stri
 }
 
 /**
- * The server sends the running process name, or its English default, which is shown translated.
- * The default also arrives while a process runs whose name the server has not read yet.
+ * The server sends the running process name, or its English idle default, which is shown translated.
  * @public
  */
 export function resolveTerminalSessionLabel(
   terminalId: string,
-  summary: Pick<TerminalSummary, "label"> | null | undefined,
+  summary: Pick<TerminalSummary, "label" | "hasRunningSubprocess"> | null | undefined,
   resolve: M = mSource,
 ): string {
   const trimmed = summary?.label.trim();
-  return trimmed && trimmed !== getServerTerminalLabel(terminalId)
-    ? trimmed
-    : getTerminalLabel(terminalId, resolve);
+  const isIdleDefault =
+    !summary?.hasRunningSubprocess && trimmed === getServerTerminalLabel(terminalId);
+  return trimmed && !isIdleDefault ? trimmed : getTerminalLabel(terminalId, resolve);
 }

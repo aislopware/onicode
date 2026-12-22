@@ -15,14 +15,13 @@ import type {
   PullRequestReactionContent,
 } from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -44,7 +43,7 @@ export function ReactionPills(props: {
   // Keyed by what the host last reported, so a refresh that lands the change drops the overlay.
   const gt = useGT();
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const locale = useLocale();
   const [pending, setPending] = useState({ signature: "", values: EMPTY_PENDING });
   const signature = pullRequestReactionsSignature(props.reactions);
   let values = pending.values;

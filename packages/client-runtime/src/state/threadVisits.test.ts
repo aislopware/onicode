@@ -65,7 +65,6 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
-  const viewingAtom = Atom.make(true);
   const threadOpens = makeThreadOpenLedger();
   const tracker = createThreadVisitTracker({
     threadOpens,
@@ -85,7 +84,6 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
         }),
     },
     markLocalVisit: (_ref, visitedAt) => localVisits.push(visitedAt),
-    viewingAtom,
   });
   const registry = AtomRegistry.make();
   return {
@@ -101,7 +99,6 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     },
     reconnect: () => registry.set(sessionGenerationAtom, registry.get(sessionGenerationAtom) + 1),
     mount: () => registry.mount(tracker(ref)),
-    setViewing: (value: boolean) => registry.set(viewingAtom, value),
     setOnline: (value: boolean) => {
       online = value;
     },
@@ -178,21 +175,6 @@ it("drops a pending visit when the thread is no longer viewed", () => {
   unmount();
   vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS);
   expect(t.visits).toHaveLength(1);
-});
-
-it("claims the open only once the thread is seen", () => {
-  using t = setup("thread-unseen-mount", {
-    updatedAt: at(10),
-    lastVisitedAt: at(0),
-    latestRun: null,
-  });
-  t.setViewing(false);
-  const unmount = t.mount();
-  unmount();
-  vi.runOnlyPendingTimers();
-  t.setViewing(true);
-  t.mount();
-  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
 });
 
 it("retries a failed visit when the same shell returns after reconnect", async () => {
@@ -543,214 +525,5 @@ it("bypasses throttling for unvisited wakes even when wokeAt equals updatedAt, a
     t.update({ updatedAt: at(15), wokeAt: at(20) });
     expect(t.visits).toEqual([]);
     expect(t.localVisits).toEqual([at(10), at(15), at(20)]);
-  }
-});
-
-it("retries an urgent notification-open visit immediately on reconnect without waiting 10s", async () => {
-  using t = setup("thread-notification-wake-reconnect", {
-    updatedAt: at(10),
-    lastVisitedAt: null,
-    latestRun: { completedAt: at(10) },
-  });
-  // Simulates tapping a Done notification on iOS while the pre-background socket is dead/offline.
-  t.setOnline(false);
-  const unmount = t.mount();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.attempts).toHaveLength(1);
-  expect(t.visits).toEqual([]);
-
-  // Fresh WebSocket connects 200ms later: urgent open/completion must send at once, before Back.
-  await vi.advanceTimersByTimeAsync(200);
-  t.setOnline(true);
-  t.reconnect();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
-
-  // Backing out 2s later (well under the 10s retry cooldown) leaves the visit delivered.
-  await vi.advanceTimersByTimeAsync(2_000);
-  unmount();
-  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
-});
-
-it("caps immediate urgent retries on flapping reconnects before falling back to the 10s cooldown", async () => {
-  using t = setup("thread-urgent-flap-cap", {
-    updatedAt: at(10),
-    lastVisitedAt: null,
-    latestRun: { completedAt: at(10) },
-  });
-  t.setOnline(false);
-  t.mount();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.attempts).toHaveLength(1);
-
-  // First two reconnects retry immediately (covers dead-socket replacement + a transient blip).
-  await vi.advanceTimersByTimeAsync(200);
-  t.reconnect();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.attempts).toHaveLength(2);
-
-  await vi.advanceTimersByTimeAsync(200);
-  t.reconnect();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.attempts).toHaveLength(3);
-
-  // Third consecutive failure across sessions falls back to VISIT_RETRY_THROTTLE_MS.
-  await vi.advanceTimersByTimeAsync(200);
-  t.setOnline(true);
-  t.reconnect();
-  await vi.advanceTimersByTimeAsync(VISIT_RETRY_THROTTLE_MS - 201);
-  expect(t.visits).toEqual([]);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
-});
-
-it("advances visitedAt to latestRun.completedAt when completedAt is newer than updatedAt", () => {
-  using t = setup("thread-completed-ahead-of-updated", {
-    updatedAt: at(10),
-    lastVisitedAt: at(5),
-    latestRun: { completedAt: at(12) },
-  });
-  t.mount();
-  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(12), opened: true }]);
-});
-
-it("retries a failed unseen wake visit immediately when the socket reconnects", async () => {
-  using t = setup("thread-wake-reconnect", {
-    updatedAt: at(10),
-    lastVisitedAt: at(10),
-    latestRun: null,
-  });
-  t.mount();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.visits).toHaveLength(1);
-
-  await vi.advanceTimersByTimeAsync(1_000);
-  t.setOnline(false);
-  t.update({ updatedAt: at(15), wokeAt: at(15) });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.attempts).toHaveLength(2);
-  expect(t.visits).toHaveLength(1);
-
-  await vi.advanceTimersByTimeAsync(300);
-  t.setOnline(true);
-  t.reconnect();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
-});
-
-it("does not treat an optimistic in-flight lastVisitedAt echo as server confirmation on failure", async () => {
-  vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
-  try {
-    const threadId = ThreadId.make("thread-optimistic-rollback");
-    const ref = { environmentId, threadId };
-    let serverLastVisitedAt: string | null = null;
-    const baseShell = {
-      environmentId,
-      id: threadId,
-      updatedAt: at(10),
-      lastVisitedAt: serverLastVisitedAt as string | null,
-      latestRun: { completedAt: at(10) },
-    };
-    const shellAtom = Atom.make<Shell | null>(baseShell);
-    const sessionGenerationAtom = Atom.make(1);
-    const visits: Array<VisitThreadInput> = [];
-    let online = false;
-    const threadOpens = makeThreadOpenLedger();
-    const tracker = createThreadVisitTracker({
-      threadOpens,
-      threadShellAtom: () => shellAtom,
-      sessionGenerationAtom: () => sessionGenerationAtom,
-      visit: {
-        label: "optimistic-visit",
-        run: (registry, value) =>
-          Effect.suspend(() => {
-            // Mirror optimistic.wrap: apply synchronously, then roll back via onExit if failed.
-            registry.set(shellAtom, { ...baseShell, lastVisitedAt: value.input.visitedAt });
-            const op: Effect.Effect<void, string> = online
-              ? Effect.sync(() => {
-                  serverLastVisitedAt = value.input.visitedAt;
-                  visits.push(value.input);
-                })
-              : Effect.fail("disconnected");
-            return op.pipe(
-              Effect.onExit((exit) =>
-                Effect.sync(() => {
-                  if (exit._tag === "Failure") {
-                    registry.set(shellAtom, { ...baseShell, lastVisitedAt: serverLastVisitedAt });
-                  }
-                }),
-              ),
-            );
-          }),
-      },
-    });
-    const registry = AtomRegistry.make();
-    const unmount = registry.mount(tracker(ref));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(visits).toEqual([]);
-    expect(registry.get(shellAtom)?.lastVisitedAt).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(200);
-    online = true;
-    registry.set(sessionGenerationAtom, 2);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(visits).toEqual([{ threadId, visitedAt: at(10), opened: true }]);
-    expect(registry.get(shellAtom)?.lastVisitedAt).toBe(at(10));
-    unmount();
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-it("recovers when an external optimistic visit (e.g. Command Palette) fails and rolls back", async () => {
-  vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
-  try {
-    const threadId = ThreadId.make("thread-external-optimistic-rollback");
-    const ref = { environmentId, threadId };
-    // Simulate Command Palette already claiming the open and writing an unconfirmed optimistic lastVisitedAt.
-    const threadOpens = makeThreadOpenLedger();
-    threadOpens.claim(environmentId, threadId, Date.UTC(2026, 0, 1));
-    const unconfirmedVisitAtom = Atom.make(true);
-    const shellAtom = Atom.make<Shell | null>({
-      environmentId,
-      id: threadId,
-      updatedAt: at(10),
-      lastVisitedAt: at(10),
-      latestRun: { completedAt: at(10) },
-    });
-    const sessionGenerationAtom = Atom.make(1);
-    const visits: Array<VisitThreadInput> = [];
-    const tracker = createThreadVisitTracker({
-      threadOpens,
-      threadShellAtom: () => shellAtom,
-      sessionGenerationAtom: () => sessionGenerationAtom,
-      hasUnconfirmedVisitAtom: () => unconfirmedVisitAtom,
-      visit: {
-        label: "tracker-visit",
-        run: (_registry, value) =>
-          Effect.sync(() => {
-            visits.push(value.input);
-          }),
-      },
-    });
-    const registry = AtomRegistry.make();
-    const unmount = registry.mount(tracker(ref));
-    // While the palette's optimistic visit is in flight, tracker does not duplicate-dispatch.
-    expect(visits).toEqual([]);
-
-    // Palette's RPC fails: optimistic overlay rolls back and unconfirmedVisitAtom clears.
-    registry.set(shellAtom, {
-      environmentId,
-      id: threadId,
-      updatedAt: at(10),
-      lastVisitedAt: null,
-      latestRun: { completedAt: at(10) },
-    });
-    registry.set(unconfirmedVisitAtom, false);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(visits).toEqual([{ threadId, visitedAt: at(10) }]);
-    unmount();
-  } finally {
-    vi.useRealTimers();
   }
 });

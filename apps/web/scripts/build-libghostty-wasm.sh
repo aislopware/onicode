@@ -10,11 +10,8 @@ VENDOR_DIR="${WEB_DIR}/src/terminal/ghostty/vendor"
 
 GHOSTTY_REVISION="$(tr -d '[:space:]' < "${CANONICAL_VENDOR_DIR}/VERSION")"
 GHOSTTY_SOURCE_DIR="${GHOSTTY_SOURCE_DIR:-${HOME}/.cache/onicode/ghostty-${GHOSTTY_REVISION:0:8}}"
-GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.17.1}"
+GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.17.0}"
 GHOSTTY_ZIG="${GHOSTTY_ZIG:-}"
-# The desktop renderer draws no images and uses none of these C APIs; leaving them out keeps the
-# WASM near its old size.
-GHOSTTY_VT_FEATURES="${GHOSTTY_VT_FEATURES:--snapshot,-search,-color,-glyph-protocol,-kitty-graphics}"
 
 log() {
   printf '[libghostty-vt-wasm] %s\n' "$*"
@@ -80,11 +77,10 @@ ensure_ghostty_source() {
   fi
 
   # A cached checkout may still be on a previously pinned revision; converge on
-  # the pinned one instead of failing the rebuild. A fresh clone has no files yet,
-  # even when the pin is the remote's HEAD.
+  # the pinned one instead of failing the rebuild.
   local actual_revision
   actual_revision="$(git -C "${GHOSTTY_SOURCE_DIR}" rev-parse HEAD 2>/dev/null || echo none)"
-  if [[ "${actual_revision}" != "${GHOSTTY_REVISION}" || ! -f "${GHOSTTY_SOURCE_DIR}/build.zig" ]]; then
+  if [[ "${actual_revision}" != "${GHOSTTY_REVISION}" ]]; then
     log "checking out Ghostty ${GHOSTTY_REVISION}"
     git -C "${GHOSTTY_SOURCE_DIR}" fetch --depth=1 origin "${GHOSTTY_REVISION}"
     git -C "${GHOSTTY_SOURCE_DIR}" checkout --detach "${GHOSTTY_REVISION}"
@@ -98,28 +94,24 @@ ensure_ghostty_source() {
 ensure_zig
 ensure_ghostty_source
 
-# Upstream's build.zig keeps `const lib_version = "...";` on one line as its
-# contract for CMakeLists.txt and CI (including `-dev` between `vt-*` releases).
-GHOSTTY_LIB_VERSION="$(sed -nE '/^const lib_version = "([^"]+)";$/{ s//\1/p; q; }' "${GHOSTTY_SOURCE_DIR}/build.zig")"
-[[ -n "${GHOSTTY_LIB_VERSION}" ]] || \
-  die "failed to read lib_version from ${GHOSTTY_SOURCE_DIR}/build.zig"
-
 build_root="$(mktemp -d)"
 trap 'rm -rf "${build_root}"' EXIT
 
-log "building ${GHOSTTY_REVISION} (${GHOSTTY_LIB_VERSION}) for wasm32-freestanding"
+log "building ${GHOSTTY_REVISION} for wasm32-freestanding"
 (
   cd "${GHOSTTY_SOURCE_DIR}"
-  # The pinned full revision rides along as semver build metadata so the
-  # artifact identifies its own provenance through ghostty_build_info()
-  # (asserted by runtimeAbi.test.ts); VERSION stays the source of truth.
+  # The pinned revision rides along as semver build metadata so the artifact
+  # identifies its own provenance through ghostty_build_info(); mobile's
+  # VERSION file stays the single source of truth for the pin.
+  # The web terminal never calls the snapshot, search, or color C APIs;
+  # dropping them keeps the download inside the runtime ABI test budget.
   "${GHOSTTY_ZIG}" build \
     -Demit-lib-vt \
     -Dtarget=wasm32-freestanding \
     -Doptimize=ReleaseSmall \
     -Dstrip=true \
-    -Dvt-features="${GHOSTTY_VT_FEATURES}" \
-    -Dlib-version-string="${GHOSTTY_LIB_VERSION}+${GHOSTTY_REVISION}" \
+    -Dvt-features=-snapshot,-search,-color \
+    -Dlib-version-string="1.0.2+${GHOSTTY_REVISION}" \
     -p "${build_root}"
 )
 

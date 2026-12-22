@@ -36,13 +36,6 @@ export function offersNotAppliedVersion(state: DesktopUpdateState): boolean {
   );
 }
 
-export function offersPendingInstallVersion(state: DesktopUpdateState): boolean {
-  return (
-    state.pendingInstallVersion !== undefined &&
-    (state.downloadedVersion ?? state.availableVersion) === state.pendingInstallVersion
-  );
-}
-
 export function nextRemoteDesktopUpdateStep(
   state: DesktopUpdateState,
   attempts: RemoteDesktopUpdateAttempts,
@@ -54,9 +47,6 @@ export function nextRemoteDesktopUpdateStep(
       outcome: "failed",
       reason: disabledReason ?? "Automatic updates are disabled on this machine.",
     };
-  }
-  if (state.status === "downloading" || state.status === "checking") {
-    return { action: "wait" };
   }
   // Reinstalling a failed version disrupts threads without updating; retries require the local user.
   // The feed may have a replacement by now, so only refuse after this request's own check.
@@ -70,19 +60,12 @@ export function nextRemoteDesktopUpdateStep(
       reason: `Update ${state.notAppliedVersion} did not apply on this machine. Retry it from the desktop app there.`,
     };
   }
-  if (offersPendingInstallVersion(state)) {
-    if (attempts.checks === 0) {
-      return { action: "check" };
-    }
-    return {
-      action: "done",
-      outcome: "failed",
-      reason: `Update ${state.pendingInstallVersion} is still applying on this machine. Wait a few minutes or retry it from the desktop app there.`,
-    };
-  }
   // Match install admission, including retained downloads after unrelated background or earlier install errors.
   if (isInstallableDesktopUpdateState(state)) {
     return { action: "install" };
+  }
+  if (state.status === "downloading" || state.status === "checking") {
+    return { action: "wait" };
   }
   if (state.status === "available") {
     if (attempts.downloads >= MAX_REMOTE_UPDATE_DOWNLOADS) {

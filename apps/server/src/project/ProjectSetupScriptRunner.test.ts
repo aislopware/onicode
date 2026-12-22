@@ -605,14 +605,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
     }),
   );
 
-  it.live.each([
-    { name: "an explicit exit", command: "exit 7", exitCodes: [7] },
-    // macOS ships bash 3.2, which reports an eval syntax error as 1.
-    { name: "a syntax error", command: "if then", exitCodes: [2, 1] },
-  ])("reports a nonzero completion for $name", ({ command, exitCodes }) =>
+  it.live("reports a nonzero completion for an explicit exit", () =>
     Effect.gen(function* () {
-      const result = yield* runObservedSetup(command);
-      assert.include(exitCodes, result.exitCode);
+      const result = yield* runObservedSetup("exit 7");
+      assert.equal(result.exitCode, 7);
     }),
   );
 });

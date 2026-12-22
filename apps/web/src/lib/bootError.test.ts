@@ -16,9 +16,7 @@ const notOnPath = (launcherPath: string | null): DesktopCliCommandState => ({
 describe("resolveTriageCommand", () => {
   it("prefers onicode on PATH, then the desktop launcher", async () => {
     const onPath = { ...notOnPath("/home/me/.onicode/bin/onicode"), onPath: true };
-    await expect(resolveTriageCommand(desktopWith(async () => onPath))).resolves.toBe(
-      "onicode triage",
-    );
+    await expect(resolveTriageCommand(desktopWith(async () => onPath))).resolves.toBe("onicode triage");
     await expect(
       resolveTriageCommand(desktopWith(async () => notOnPath("/home/me/.onicode/bin/onicode"))),
     ).resolves.toBe("/home/me/.onicode/bin/onicode triage");
@@ -26,8 +24,9 @@ describe("resolveTriageCommand", () => {
 });
 
 const environment: BootErrorEnvironment = {
-  version: "0.1.3",
-  channel: "stable",
+  version: "0.1.3-nightly.20261026.3707",
+  channel: "nightly",
+  surface: "web",
   platform: "MacIntel",
   userAgent: "Test",
   time: "2026-10-26T00:00:00.000Z",
@@ -49,6 +48,6 @@ describe("buildErrorReport", () => {
     expect(report).not.toContain("tail1234");
     expect(report).toContain("module: /assets/a.js\n    at /src/main.tsx:10:5");
     expect(report).toContain("Caused by: Error: /ws closed, main-a.js");
-    expect(report).toContain("Version: 0.1.3");
+    expect(report).toContain("Version: 0.1.3-nightly.20261026.3707");
   });
 });

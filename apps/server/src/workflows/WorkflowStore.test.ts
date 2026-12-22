@@ -11,19 +11,17 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
+import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunIndexesMigration from "../persistence/Migrations/114_WorkflowRunIndexes.ts";
+import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
-import WorkflowsMigration from "../persistence/Migrations/114_Workflows.ts";
-import WorkflowSkippedRunsMigration from "../persistence/Migrations/122_WorkflowSkippedRuns.ts";
-import WorkflowRunIndexesMigration from "../persistence/Migrations/123_WorkflowRunIndexes.ts";
-import WorkflowRunTagsMigration from "../persistence/Migrations/124_WorkflowRunTags.ts";
-import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/149_WorkflowRunResultPreviews.ts";
-import WorkflowMailSenderMigration from "../persistence/Migrations/126_WorkflowMailSender.ts";
-import WorkflowPoolsMigration from "../persistence/Migrations/127_WorkflowPools.ts";
-import WorkflowRunSubjectMigration from "../persistence/Migrations/128_WorkflowRunSubject.ts";
-import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/134_WorkflowOpenedRunReceipts.ts";
-import WorkflowRunTagIndexMigration from "../persistence/Migrations/135_WorkflowRunTagIndex.ts";
-import { KeyValues, layerKeyValues } from "./stepServices.ts";
-import { detailCut } from "./labels.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
 const sender = { answeredBy: "onicode CLI", answeredAt: "2026-01-01T00:00:00.000Z" };
@@ -85,8 +83,6 @@ it.effect("a run still waits while one of the things it started side by side is 
             idempotencyKey: "k",
             input: {},
           });
-          // Nor is a sweep that finds no step left to mark cancelled.
-          yield* store.stepsCancelled("r1", "onEnd", [], true);
           assert.equal(yield* PubSub.remaining(told), 0);
         }),
       );
@@ -714,24 +710,6 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
   ),
 );
 
-it.effect("KeyValues.list matches keys whose next character is the highest code point", () =>
-  withStore(
-    Effect.gen(function* () {
-      const keyValues = yield* KeyValues;
-      const maxScalar = String.fromCodePoint(0x10ffff);
-      for (const key of ["case/abc", `case/${maxScalar}tail`, "case0", `${maxScalar}x`]) {
-        yield* keyValues.set(key, "1");
-      }
-      const keys = (prefix: string) =>
-        Effect.map(keyValues.list(prefix), (rows) => rows.map((row) => row.key));
-
-      assert.deepStrictEqual(yield* keys("case/"), ["case/abc", `case/${maxScalar}tail`]);
-      assert.deepStrictEqual(yield* keys(maxScalar), [`${maxScalar}x`]);
-      assert.include(yield* keys(""), `${maxScalar}x`);
-    }).pipe(Effect.provide(layerKeyValues)),
-  ),
-);
-
 it.effect("pages of runs, each after the last run of the one before, list every run once", () =>
   withStore(
     Effect.gen(function* () {
@@ -942,8 +920,8 @@ it.effect("a run paused again before its places came back keeps nobody waiting",
 
 it("cuts a long detail between grapheme clusters", () => {
   const flag = "\u{1F1FA}\u{1F1F8}";
-  assert.strictEqual(detailCut(`${"a".repeat(1998)}${flag}`), "a".repeat(1998));
-  assert.strictEqual(detailCut(`${"a".repeat(1999)}e\u0301`), "a".repeat(1999));
-  assert.strictEqual(detailCut(`${"a".repeat(1999)}\u1000\u102b`), "a".repeat(1999));
-  assert.strictEqual(detailCut("a".repeat(2001)), "a".repeat(2000));
+  assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1998)}${flag}`), "a".repeat(1998));
+  assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}e\u0301`), "a".repeat(1999));
+  assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}\u1000\u102b`), "a".repeat(1999));
+  assert.strictEqual(WorkflowStore.detailCut("a".repeat(2001)), "a".repeat(2000));
 });

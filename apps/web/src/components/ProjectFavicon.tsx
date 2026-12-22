@@ -4,7 +4,7 @@ import {
   isProjectFaviconFallbackUrl,
 } from "@onicode/shared/projectFavicon";
 import type { ProjectIconOverride, ThreadGroup } from "@onicode/contracts";
-import { FolderCodeIcon, ListTreeIcon } from "~/icons";
+import { FolderCodeIcon, ListTreeIcon } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { createElement, lazy, Suspense, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
@@ -22,7 +22,6 @@ const LucideProjectIcon = lazy(() =>
     default: function LucideProjectIcon(props: { name: string; className: string }) {
       return createElement(lucideIconByName(props.name) ?? FolderCodeIcon, {
         className: props.className,
-        strokeWidth: 1.5,
       });
     },
   })),
@@ -109,8 +108,6 @@ function previewProjectIcon(input: ProjectFaviconProps): ReactNode {
         />
       );
     }
-    // Wait for a known miss before previewing a member checkout's icon.
-    if (cached === undefined) break;
   }
   return (
     <ProjectFaviconFallback
@@ -182,9 +179,7 @@ function AutomaticProjectFavicon(input: ProjectFaviconProps) {
 
   if (!src || isProjectFaviconFallbackUrl(src)) {
     const [nextProject, ...laterProjects] = input.fallbackProjects ?? [];
-    // Asks the next project only once this one is known to have none, so a member's icon never
-    // flashes in before this project's own.
-    if (nextProject && src !== undefined) {
+    if (nextProject) {
       return (
         <ProjectFavicon
           project={nextProject}

@@ -83,7 +83,6 @@ vi.mock("../../../state/sourceControl", () => ({
 }));
 vi.mock("../../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
 vi.mock("../../../state/session", () => ({ environmentSession: {} }));
-vi.mock("../../../state/filesystem", () => ({ filesystemEnvironment: {} }));
 vi.mock("../../../state/presentation", () => ({ useEnvironmentPresentation: () => ({}) }));
 vi.mock("../../../state/pull-requests", () => ({ composerPullRequests: {} }));
 vi.mock("../../../state/projects", () => ({ projectEnvironment: {} }));

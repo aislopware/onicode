@@ -1,4 +1,5 @@
-import { displayedPlanMarkdown } from "@onicode/shared/proposedPlanText";
+import { thrownErrorMessage } from "@onicode/client-runtime/errors";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@onicode/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -19,7 +20,7 @@ import {
   normalizePlanMarkdownForExport,
 } from "../../proposedPlan";
 import ChatMarkdown from "../ChatMarkdown";
-import { EllipsisIcon } from "~/icons";
+import { EllipsisIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -92,22 +93,24 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           type: "error",
           title: gt`Could not copy plan`,
           description:
-            error instanceof Error ? error.message : gt`An error occurred while copying.`,
+            error instanceof Error
+              ? (thrownErrorMessage(error, messages) ?? error.message)
+              : gt`An error occurred while copying.`,
         }),
       );
     },
   });
-  const displayedPlan = displayedPlanMarkdown(planMarkdown);
-  const title = displayedPlan.title ?? gt`Proposed plan`;
+  const title = proposedPlanTitle(planMarkdown) ?? gt`Proposed plan`;
   const canCollapse = planMarkdown.length > 900 || planMarkdown.split(/\r\n?|\n/, 21).length > 20;
+  const displayedPlanMarkdown = stripDisplayedPlanMarkdown(planMarkdown);
   const collapsedPreview = canCollapse
-    ? buildCollapsedProposedPlanPreviewMarkdown(displayedPlan, { maxLines: 10 }, messages)
+    ? buildCollapsedProposedPlanPreviewMarkdown(planMarkdown, { maxLines: 10 }, messages)
     : null;
   const isCollapsed = canCollapse && !expanded;
   // Mount clipped plans during find to count hidden matches without revealing them.
   const showPreview = isCollapsed && !findActive;
   const revealRef = findRevealRef(() => setExpanded(true));
-  const downloadFilename = buildProposedPlanMarkdownFilename(displayedPlan.title);
+  const downloadFilename = buildProposedPlanMarkdownFilename(planMarkdown);
   const saveContents = normalizePlanMarkdownForExport(planMarkdown);
 
   const handleDownload = () => {
@@ -182,7 +185,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   };
 
   return (
-    <div className="rounded-2xl border border-border bg-card/70 p-4 sm:p-5">
+    <div className="rounded-2xl border border-border/80 bg-card/70 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Badge variant="secondary">{gt({ context: "badge, noun" })`Plan`}</Badge>
@@ -236,7 +239,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           ) : citationSource ? (
             <AssistantCitationSource {...citationSource}>
               <ChatMarkdown
-                text={displayedPlan.markdown}
+                text={displayedPlanMarkdown}
                 cwd={cwd}
                 environmentId={environmentId}
                 threadRef={threadRef}
@@ -246,7 +249,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
             </AssistantCitationSource>
           ) : (
             <ChatMarkdown
-              text={displayedPlan.markdown}
+              text={displayedPlanMarkdown}
               cwd={cwd}
               environmentId={environmentId}
               threadRef={threadRef}
@@ -364,7 +367,7 @@ function SavePlanToWorkspaceForm({
           <T>Cancel</T>
         </Button>
         <Button type="submit" size="sm" disabled={!canWriteFiles || saving}>
-          {saving ? gt`Saving…` : gt`Save`}
+          {saving ? gt`Saving...` : gt`Save`}
         </Button>
       </DialogFooter>
     </form>

@@ -16,13 +16,13 @@ import type {
   ThreadContextRecord,
 } from "@onicode/contracts";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { videoMimeType } from "@onicode/shared/video";
 import { voiceMessageDuration } from "@onicode/shared/speech";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
-import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "~/icons";
+import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { useFormattingLocale } from "../i18n/I18nProvider";
 import type { MessageResolver } from "../i18n/messages";
 import { ComposerContextActionsContext } from "./composerContextActions";
 
@@ -244,20 +244,15 @@ function useUploadStatusSuffix(
   return progress;
 }
 
-function attachmentTooltipDescription(
+function attachmentTooltip(
   attachment: Pick<ComposerImageContextAttachment | ComposerFileAttachment, "name" | "sizeBytes">,
   upload: AttachmentUploadState | undefined,
-  locale: string | undefined,
   resolve: MessageResolver,
-): ReactNode {
-  const size = formatAttachmentSize(attachment.sizeBytes, locale, resolve);
-  if (upload?.status !== "failed") return size;
-  return (
-    <>
-      <div>{size}</div>
-      <div className="mt-1">{attachmentUploadFailureText(upload, resolve)}</div>
-    </>
-  );
+  locale: string | undefined,
+): string {
+  const lines = [attachment.name, formatAttachmentSize(attachment.sizeBytes, resolve, locale)];
+  if (upload?.status === "failed") lines.push("", attachmentUploadFailureText(upload, resolve));
+  return lines.join("\n");
 }
 
 function ImageContextChip(props: {
@@ -273,13 +268,13 @@ function ImageContextChip(props: {
       render={
         <ImageChipButton
           name={props.record.name}
-          size={formatAttachmentSize(props.record.sizeBytes, locale, messages)}
+          size={formatAttachmentSize(props.record.sizeBytes, messages, locale)}
           suffix={suffix}
           onClick={() => actions.expandImage(props.record.id)}
         />
       }
-      label={props.record.name}
-      description={attachmentTooltipDescription(props.record, props.upload, locale, messages)}
+      label={attachmentTooltip(props.record, props.upload, messages, locale)}
+      className="whitespace-pre-wrap"
     />
   );
 }
@@ -296,7 +291,7 @@ function FileContextChip(props: {
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
   const suffix = needsReattach ? gt`attach again` : uploadSuffix;
-  const size = formatAttachmentSize(props.record.sizeBytes, locale, messages);
+  const size = formatAttachmentSize(props.record.sizeBytes, messages, locale);
   const isVideo = videoMimeType(props.record) !== null;
   // A failed file has no row in the composer, so its name carries the retry.
   const retry =
@@ -352,12 +347,7 @@ function FileContextChip(props: {
       tooltip={
         needsReattach
           ? gt`${{ name: displayName }} was not saved with this draft. Attach it again to send it.`
-          : displayName
-      }
-      tooltipDescription={
-        needsReattach
-          ? undefined
-          : attachmentTooltipDescription(record, props.upload, locale, messages)
+          : attachmentTooltip({ ...record, name: displayName }, props.upload, messages, locale)
       }
     />
   );
@@ -426,28 +416,52 @@ function previewAnnotationTooltip(
   if (elements.length > 0) {
     targets.push(
       resolve(
-        msg`${plural({ count: elements.length }, { one: part`${{ count: elements.length }} element`, other: part`${{ count: elements.length }} elements` })}`,
+        msg`${plural(
+          { count: elements.length },
+          {
+            one: part`${{ count: elements.length }} element`,
+            other: part`${{ count: elements.length }} elements`,
+          },
+        )}`,
       ),
     );
   }
   if (regions.length > 0) {
     targets.push(
       resolve(
-        msg`${plural({ count: regions.length }, { one: part`${{ count: regions.length }} region`, other: part`${{ count: regions.length }} regions` })}`,
+        msg`${plural(
+          { count: regions.length },
+          {
+            one: part`${{ count: regions.length }} region`,
+            other: part`${{ count: regions.length }} regions`,
+          },
+        )}`,
       ),
     );
   }
   if (strokes.length > 0) {
     targets.push(
       resolve(
-        msg`${plural({ count: strokes.length }, { one: part`${{ count: strokes.length }} drawing`, other: part`${{ count: strokes.length }} drawings` })}`,
+        msg`${plural(
+          { count: strokes.length },
+          {
+            one: part`${{ count: strokes.length }} drawing`,
+            other: part`${{ count: strokes.length }} drawings`,
+          },
+        )}`,
       ),
     );
   }
   if (styleChanges.length > 0) {
     targets.push(
       resolve(
-        msg`${plural({ count: styleChanges.length }, { one: part`${{ count: styleChanges.length }} style change`, other: part`${{ count: styleChanges.length }} style changes` })}`,
+        msg`${plural(
+          { count: styleChanges.length },
+          {
+            one: part`${{ count: styleChanges.length }} style change`,
+            other: part`${{ count: styleChanges.length }} style changes`,
+          },
+        )}`,
       ),
     );
   }
@@ -465,7 +479,7 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
       ? comment.filePath || `review.${comment.fenceLanguage || "txt"}`
       : "review.diff";
   return (
-    <div className="space-y-2 overflow-hidden rounded-lg border border-border bg-background/70 p-3">
+    <div className="space-y-2 overflow-hidden rounded-lg border border-border/70 bg-background/70 p-3">
       <div className="space-y-1">
         <div className="truncate text-xs font-medium text-foreground">{comment.filePath}</div>
         <div className="text-secondary-label text-2xs">
@@ -526,15 +540,15 @@ function ComposerPreviewAnnotationDetails({
   const summary = previewAnnotationTooltip(annotation, m);
   const screenshotUrl = annotation.screenshot?.dataUrl || screenshot?.previewUrl;
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-background/70">
+    <div className="overflow-hidden rounded-lg border border-border/70 bg-background/70">
       {screenshotUrl ? (
         <img
           src={screenshotUrl}
           alt={gt`Annotated preview crop`}
-          className="max-h-64 w-full border-border border-b bg-muted object-contain"
+          className="max-h-64 w-full border-border/70 border-b bg-muted object-contain"
         />
       ) : (
-        <div className="border-border border-b bg-muted px-3 py-2 text-secondary-label text-xs">
+        <div className="border-border/70 border-b bg-muted/40 px-3 py-2 text-secondary-label text-xs">
           <T>Screenshot unavailable</T>
         </div>
       )}

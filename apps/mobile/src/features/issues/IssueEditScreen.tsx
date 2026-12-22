@@ -52,8 +52,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
       return;
     }
     refreshIssueLists(target.environmentId);
-    // Dismissed while saving, goBack would pop the screen underneath.
-    if (navigation.isFocused()) navigation.goBack();
+    navigation.goBack();
   };
   return (
     <PullRequestSheetContent

@@ -29,19 +29,9 @@ import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
-
-export const OrchestrationEffectRecoveryV2 = Schema.Struct({
-  kind: Schema.Literals(["crash", "network", "hang"]),
-  attempt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-  priorInTurnAttempts: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  promptDropped: Schema.optional(Schema.Literal(true)),
-  progressBeforeFailure: Schema.optional(Schema.Boolean),
-});
-export type OrchestrationEffectRecoveryV2 = typeof OrchestrationEffectRecoveryV2.Type;
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
@@ -50,7 +40,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     processLossCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
     /** Set when the provider process exited under a live server; absent means a server restart. */
     cause: Schema.optional(Schema.Literal("provider_exit")),
-    recovery: Schema.optional(OrchestrationEffectRecoveryV2),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),
@@ -65,9 +54,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     providerThreadId: ProviderThreadId,
     modelSelection: ModelSelection,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("provider-session.refresh-mcp-servers"),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.apply-thread-title"),
@@ -92,14 +78,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     messageId: MessageId,
     modelSelection: Schema.optional(ModelSelection),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
-    steerFollowUpAfterMessageIds: Schema.optional(Schema.Array(MessageId)),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("provider-turn.steer-now"),
-    providerSessionId: ProviderSessionId,
-    providerThreadId: ProviderThreadId,
-    providerTurnId: ProviderTurnId,
-    messageId: MessageId,
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.restart"),
@@ -143,8 +121,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("terminal.cleanup"),
-    /** Set by delete; archive and rows written before it leave it out. */
-    threadDeleted: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("preview.cleanup"),
@@ -162,7 +138,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     kind: Schema.Union([
       Schema.Struct({ type: Schema.Literal("initial"), messageId: MessageId }),
       Schema.Struct({ type: Schema.Literal("regenerate") }),
-      Schema.Struct({ type: Schema.Literal("refresh") }),
     ]),
   }),
   Schema.Struct({
@@ -175,7 +150,6 @@ export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.T
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-runtime.continue",
   "provider-session.detach",
-  "provider-session.refresh-mcp-servers",
   "provider-thread.rollback",
   "checkpoint.capture",
   "scheduled-tasks.cleanup",
@@ -193,7 +167,6 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-turn.start",
   "provider-turn.interrupt",
   "provider-turn.steer",
-  "provider-turn.steer-now",
   "provider-turn.restart",
   "runtime-request.respond",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -207,13 +180,11 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "runtime-request.respond": "control",
   "provider-session.detach": "control",
   "provider-session.apply-model-selection": "control",
-  "provider-session.refresh-mcp-servers": "control",
   "provider-session.apply-thread-title": "control",
   "delegated-tasks.stop": "control",
   "provider-turn.start": "turns",
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
-  "provider-turn.steer-now": "turns",
   "provider-runtime.continue": "turns",
   "thread-title.generate": "titles",
   "checkpoint.capture": "housekeeping",
@@ -333,22 +304,14 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     messageId?: MessageId,
   ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
-  readonly listUnsettledContinuations: (
-    threadId: ThreadId,
-  ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
-  /** A message's steer effects, oldest first. Each records the queue its message stays behind. */
-  readonly steers: (
+  /** A message's first steer effect: it records which runs were queued before the message. */
+  readonly firstSteer: (
     threadId: ThreadId,
     messageId: MessageId,
-  ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
-  /** Every turn-end capture that has not landed, whatever process queued it. */
-  readonly unsettledCaptures: Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
-    EffectOutboxError
-  >;
+  ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
     readonly threadIds?: ReadonlyArray<ThreadId>;
@@ -356,19 +319,10 @@ export interface EffectOutboxV2Shape {
     readonly reason: string;
   }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
-  /** Fires for effects cancelled while still pending (never claimed by a worker). */
-  readonly onCancelled?: (
-    listener: (effect: OrchestrationEffectV2) => Effect.Effect<void>,
-  ) => Effect.Effect<void, never, Scope.Scope>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
-  /** The ids of this message's steers that are pending or running. */
-  readonly steersInFlight: (input: {
-    readonly threadId: ThreadId;
-    readonly messageId: MessageId;
-  }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
@@ -452,7 +406,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   EffectOutboxV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const layerScope = yield* Effect.scope;
     const available = {
       control: yield* Queue.dropping<void>(64),
       turns: yield* Queue.dropping<void>(64),
@@ -460,10 +413,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       housekeeping: yield* Queue.dropping<void>(64),
     } satisfies Record<EffectLane, Queue.Queue<void>>;
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
-    // Tracks which IDs in a `cancelUnsettled` return array were still `pending` (unclaimed)
-    // without mutating shared global state inside a potentially rolling-back transaction.
-    const pendingByBatch = new WeakMap<ReadonlyArray<string>, ReadonlySet<string>>();
-    const cancellationListeners = new Set<(effect: OrchestrationEffectV2) => Effect.Effect<void>>();
     const settledSignals = new Map<string, Deferred.Deferred<void>>();
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
       Effect.forEach(
@@ -577,11 +526,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
               AND active.effect_type = 'checkpoint.capture'
             )
-            -- A provider can hold a steer or Send now for seconds/minutes; Stop and user
-            -- answers to pending requests must not wait behind them.
+            -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
+            -- not wait for it. A steer the interrupt overtakes is requeued as unread.
             AND NOT (
-              candidate.effect_type IN ('provider-turn.interrupt', 'runtime-request.respond')
-              AND active.effect_type IN ('provider-turn.steer', 'provider-turn.steer-now')
+              candidate.effect_type = 'provider-turn.interrupt'
+              AND active.effect_type = 'provider-turn.steer'
             )
         )
       `;
@@ -693,27 +642,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
-      listUnsettledContinuations: Effect.fn("EffectOutbox.listUnsettledContinuations")(
-        (threadId) =>
-          sql<EffectRow>`
-            SELECT *
-            FROM orchestration_v2_effect_outbox
-            WHERE thread_id = ${threadId}
-              AND status IN ('pending', 'running')
-              AND effect_type = 'provider-runtime.continue'
-            ORDER BY created_at ASC, effect_id ASC
-          `,
-        (effect) =>
-          effect.pipe(
-            NodeSqliteClient.readOnly,
-            Effect.flatMap((rows) => decodeRows("list-unsettled-continuations", rows)),
-            Effect.mapError((cause) =>
-              isEffectOutboxError(cause)
-                ? cause
-                : new EffectOutboxError({ operation: "list-unsettled-continuations", cause }),
-            ),
-          ),
-      ),
       notifyAvailable,
       awaitAvailable: (lane) => Queue.take(available[lane]),
       listByCommandId: (commandId) =>
@@ -731,7 +659,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : new EffectOutboxError({ operation: "list", cause }),
           ),
         ),
-      steers: (threadId, messageId) =>
+      firstSteer: (threadId, messageId) =>
         sql<EffectRow>`
           SELECT *
           FROM orchestration_v2_effect_outbox
@@ -739,135 +667,51 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type = 'provider-turn.steer'
             AND json_extract(payload_json, '$.messageId') = ${messageId}
           ORDER BY rowid ASC
+          LIMIT 1
         `.pipe(
           NodeSqliteClient.readOnly,
-          Effect.flatMap((rows) => decodeRows("steers", rows)),
+          Effect.flatMap((rows) => decodeRows("first-steer", rows)),
+          Effect.map((effects) => Option.fromNullishOr(effects[0])),
           Effect.mapError((cause) =>
             isEffectOutboxError(cause)
               ? cause
-              : new EffectOutboxError({ operation: "steers", cause }),
+              : new EffectOutboxError({ operation: "first-steer", cause }),
           ),
         ),
-      unsettledCaptures: sql<EffectRow>`
-        SELECT *
-        FROM orchestration_v2_effect_outbox
-        WHERE effect_type = 'checkpoint.capture'
-          AND status IN ('pending', 'running')
-      `.pipe(
-        NodeSqliteClient.readOnly,
-        Effect.flatMap((rows) => decodeRows("unsettled-captures", rows)),
-        Effect.map((effects) =>
-          effects.flatMap(({ threadId, request }) =>
-            request.type === "checkpoint.capture" ? [{ threadId, runId: request.runId }] : [],
-          ),
-        ),
-        Effect.mapError((cause) =>
-          isEffectOutboxError(cause)
-            ? cause
-            : new EffectOutboxError({ operation: "unsettled-captures", cause }),
-        ),
-      ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
         function* ({ threadId, threadIds, effectTypes, reason }) {
           const targetThreadIds = Array.from(new Set(threadIds ?? [threadId]));
           if (effectTypes.length === 0 || targetThreadIds.length === 0) return [];
           const now = DateTime.formatIso(yield* DateTime.now);
-          const { pendingIds, runningIds } = yield* sql.withTransaction(
-            Effect.gen(function* () {
-              const pendingRows = yield* sql<{ readonly effect_id: string }>`
-                UPDATE orchestration_v2_effect_outbox
-                SET
-                  status = 'cancelled',
-                  lease_owner = NULL,
-                  completed_at = ${now},
-                  updated_at = ${now},
-                  last_error = ${reason}
-                WHERE thread_id IN ${sql.in(targetThreadIds)}
-                  AND status = 'pending'
-                  AND effect_type IN ${sql.in(effectTypes)}
-                RETURNING effect_id
-              `;
-              const runningRows = yield* sql<{ readonly effect_id: string }>`
-                UPDATE orchestration_v2_effect_outbox
-                SET
-                  status = 'cancelled',
-                  lease_owner = NULL,
-                  completed_at = ${now},
-                  updated_at = ${now},
-                  last_error = ${reason}
-                WHERE thread_id IN ${sql.in(targetThreadIds)}
-                  AND status = 'running'
-                  AND effect_type IN ${sql.in(effectTypes)}
-                RETURNING effect_id
-              `;
-              return {
-                pendingIds: pendingRows.map(({ effect_id }) => effect_id),
-                runningIds: runningRows.map(({ effect_id }) => effect_id),
-              };
-            }),
-          );
-          const allIds = [...pendingIds, ...runningIds];
-          if (allIds.length > 0) {
-            pendingByBatch.set(allIds, new Set(pendingIds));
-          }
-          return allIds;
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET
+              status = 'cancelled',
+              lease_owner = NULL,
+              completed_at = ${now},
+              updated_at = ${now},
+              last_error = ${reason}
+            WHERE thread_id IN ${sql.in(targetThreadIds)}
+              AND status IN ('pending', 'running')
+              AND effect_type IN ${sql.in(effectTypes)}
+            RETURNING effect_id
+          `;
+          return rows.map(({ effect_id }) => effect_id);
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "cancel-unsettled", cause })),
       ),
       signalCancellations: Effect.fn("EffectOutbox.signalCancellations")(function* (effectIds) {
-        const pendingSet = pendingByBatch.get(effectIds);
-        if (pendingSet !== undefined) pendingByBatch.delete(effectIds);
-        const unclaimedPendingCancelled: Array<string> = [];
         yield* Effect.forEach(
           effectIds,
           (effectId) => {
-            const wasPending = pendingSet === undefined ? true : pendingSet.has(effectId);
             const signal = cancellationSignals.get(effectId);
-            if (signal === undefined) {
-              if (wasPending) unclaimedPendingCancelled.push(effectId);
-              return Effect.void;
-            }
-            return Deferred.succeed(signal, undefined);
+            return signal === undefined ? Effect.void : Deferred.succeed(signal, undefined);
           },
           { discard: true },
         );
         yield* signalSettled(effectIds);
         if (effectIds.length > 0) yield* notifyAvailable(EFFECT_LANES, effectIds.length);
-        // Dispatch listeners off-fiber so commit/publish callers holding non-reentrant locks
-        // (threadDispatch.withLock, EventSink publishLane) never deadlock on reconciliation.
-        if (unclaimedPendingCancelled.length > 0 && cancellationListeners.size > 0) {
-          const listeners = [...cancellationListeners];
-          yield* Effect.forEach(
-            unclaimedPendingCancelled,
-            (effectId) =>
-              service.get(effectId).pipe(
-                Effect.orElseSucceed(() => Option.none<OrchestrationEffectV2>()),
-                Effect.flatMap(
-                  Option.match({
-                    onNone: () => Effect.void,
-                    onSome: (effect) =>
-                      Effect.forEach(
-                        listeners,
-                        (listener) => listener(effect).pipe(Effect.ignore),
-                        { discard: true },
-                      ),
-                  }),
-                ),
-              ),
-            { discard: true },
-          ).pipe(Effect.forkIn(layerScope), Effect.asVoid);
-        }
       }),
-      onCancelled: (listener) =>
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            cancellationListeners.add(listener);
-          }),
-          () =>
-            Effect.sync(() => {
-              cancellationListeners.delete(listener);
-            }),
-        ),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
       clearCancellation: (effectId) =>
         Effect.sync(() => {
@@ -882,19 +726,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           return yield* Deferred.await(signal);
         }
         yield* signalSettled([effectId]);
-      }),
-      steersInFlight: Effect.fn("EffectOutbox.steersInFlight")(function* (input) {
-        const rows = yield* sql<{ readonly effect_id: string }>`
-          SELECT effect_id FROM orchestration_v2_effect_outbox
-          WHERE thread_id = ${input.threadId}
-            AND effect_type = 'provider-turn.steer'
-            AND status IN ('pending', 'running')
-            AND json_extract(payload_json, '$.messageId') = ${input.messageId}
-        `.pipe(
-          NodeSqliteClient.readOnly,
-          Effect.mapError((cause) => new EffectOutboxError({ operation: "list", cause })),
-        );
-        return rows.map((row) => row.effect_id);
       }),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);

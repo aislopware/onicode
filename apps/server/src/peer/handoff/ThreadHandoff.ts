@@ -1,7 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
-  isMovedThread,
+  isMovedThreadId,
   linkOriginIsFenced,
   MessageId,
   type OrchestratorMcpFailure,
@@ -11,6 +11,7 @@ import {
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
+  type ThreadGroup,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
   type ThreadId,
@@ -19,7 +20,6 @@ import {
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -41,7 +41,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
-import { forkParked, ServerActivation } from "../../serverActivation.ts";
+import { forkParked } from "../../serverActivation.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
@@ -138,10 +138,20 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
+// An older peer can omit the group, but must not silently lose the branches.
+const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
+  failure.code === "invalid_request" &&
+  /^Invalid parameters for tool 'oni_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
+    .exec(failure.message)?.[1]
+    ?.split(", ")
+    .includes(`"${name}"`) === true;
+
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
-    message: cause.message,
+    message: refusesArgument(cause, "subagentBranches")
+      ? "Update Onicode on the other machine before moving a thread with subagent branches."
+      : cause.message,
     cause,
   });
 
@@ -298,19 +308,6 @@ const make = Effect.gen(function* () {
           : link.access,
       ),
     );
-
-  /** Resolves the peer link and verifies reachability and version sync. */
-  const resolveDestinationLink = Effect.fn("ThreadHandoff.resolveDestinationLink")(function* (
-    environmentId: EnvironmentId,
-  ) {
-    yield* links
-      .resolve(environmentId)
-      .pipe(
-        Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
-        ),
-      );
-  });
 
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
@@ -745,17 +742,21 @@ const make = Effect.gen(function* () {
         interactionMode: thread.interactionMode,
         messages: yield* conversation(threadId, subagentReports(subagents, extras)),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
-        ...(thread.toolOverrides === undefined ? {} : { toolOverrides: thread.toolOverrides }),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
-        ...(thread.group == null ? {} : { group: thread.group }),
       };
-      const importThere = forwarding.call(
-        scope,
-        ProjectToolkit.tools.oni_thread_import,
-        handoff.environmentId,
-        importArgs,
-      );
+      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
+        forwarding.call(scope, ProjectToolkit.tools.oni_thread_import, handoff.environmentId, args);
+      const group = thread.group;
+      const importThere = group
+        ? importWith({ ...importArgs, group }).pipe(
+            Effect.catchIf(
+              (error) =>
+                refusesArgument(error, "group") && !refusesArgument(error, "subagentBranches"),
+              () => importWith(importArgs),
+            ),
+          )
+        : importWith(importArgs);
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
@@ -975,7 +976,7 @@ const make = Effect.gen(function* () {
       if (scope.thread === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
-          message: "Only an agent running in an Onicode thread can ask to move it.",
+          message: "Only an agent running in a Onicode thread can ask to move it.",
         });
       }
       const threadId = scope.thread.threadId;
@@ -1087,7 +1088,6 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
-      yield* resolveDestinationLink(input.environmentId);
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??
@@ -1204,7 +1204,7 @@ const make = Effect.gen(function* () {
       const { thread } = yield* threads
         .getThreadRecords(threadId, [])
         .pipe(Effect.mapError(notFound));
-      if (!isMovedThread(thread) || thread.linkOrigin === undefined) {
+      if (!isMovedThreadId(thread.id) || thread.linkOrigin === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "This thread was not moved here from a linked environment.",
@@ -1280,59 +1280,40 @@ const make = Effect.gen(function* () {
     Effect.ignoreCause({ log: true }),
   );
 
-  const start_: ThreadHandoff["Service"]["start_"] = Effect.fn("ThreadHandoff.start_")(
-    function* () {
-      const snapshotReady = yield* Deferred.make<void>();
-      const activation = yield* ServerActivation;
-      yield* forkParked(
-        Effect.gen(function* () {
-          // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
-          // Snapshot rows and snapshotSequence share one transaction, so streaming after that
-          // sequence catches any turn that finishes while startup settles are still running.
-          const snapshot = yield* projections.getPendingHandoffSnapshot().pipe(
-            Effect.asSome,
-            Effect.orElseSucceed(() => Option.none()),
-          );
-          yield* Deferred.succeed(snapshotReady, undefined);
-          if (Option.isSome(snapshot)) {
-            yield* Effect.forEach(
-              snapshot.value.threadIds,
-              (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
-              { discard: true },
-            );
-          }
-          // Turns that ended from the snapshot on, during that sweep included, still settle.
-          const runEvents = Option.match(snapshot, {
-            onNone: () => threads.streamDomainEvents,
-            onSome: ({ snapshotSequence }) => threads.streamDomainEventsFrom(snapshotSequence),
-          });
-          yield* runEvents.pipe(
-            Stream.filter(
-              (event) =>
-                event.type === "run.updated" &&
-                ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
-                  event.payload.status,
-                ),
-            ),
-            Stream.map((event) => event.threadId),
-            Stream.merge(
-              Stream.tick("30 seconds").pipe(
-                Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+  const start_: ThreadHandoff["Service"]["start_"] = () =>
+    forkParked(
+      Effect.gen(function* () {
+        const snapshot = yield* projections.getPendingHandoffSnapshot().pipe(Effect.option);
+        // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
+        yield* Effect.forEach(
+          Option.getOrUndefined(snapshot)?.threadIds ?? [],
+          (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
+          { discard: true },
+        );
+        // Turns that ended from the snapshot on, during that sweep included, still settle.
+        const ended = Option.match(snapshot, {
+          onNone: () => threads.streamDomainEvents,
+          onSome: ({ snapshotSequence }) => threads.streamDomainEventsFrom(snapshotSequence),
+        });
+        yield* ended.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
+                event.payload.status,
               ),
+          ),
+          Stream.map((event) => event.threadId),
+          Stream.merge(
+            Stream.tick("30 seconds").pipe(
+              Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
             ),
-            // Each thread settles on its own fiber: one stalled move must not hold up the others.
-            Stream.runForEach((threadId) => settle(threadId).pipe(Effect.forkIn(handoffs))),
-          );
-        }).pipe(
-          Effect.ensuring(Deferred.succeed(snapshotReady, undefined)),
-          Effect.ignoreCause({ log: true }),
-        ),
-      );
-      if (activation === undefined) {
-        yield* Deferred.await(snapshotReady);
-      }
-    },
-  );
+          ),
+          // Each thread settles on its own fiber: one stalled move must not hold up the others.
+          Stream.runForEach((threadId) => settle(threadId).pipe(Effect.forkIn(handoffs))),
+        );
+      }).pipe(Effect.ignoreCause({ log: true })),
+    );
 
   return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
 });

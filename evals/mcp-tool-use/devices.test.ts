@@ -12,15 +12,11 @@ import { AGENT_DEVICE_SHELL, deviceFailure, makeDeviceTools, type ShellCall } fr
 import {
   buildBase,
   buildMessages,
-  directToolText,
   makeSample,
   McpToolUseCase,
-  shellRequest,
   oniSubagentContext,
   oniSystemAppend,
-  withDevices,
 } from "./run.ts";
-import { DeviceOperationError } from "@onicode/contracts";
 
 const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const IPHONE = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB";
@@ -95,121 +91,35 @@ it.effect("answers device calls with Onicode's handlers over the case's world", 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("lists the boot state Onicode left a device in", () =>
+it.effect("gives a native subagent Onicode's SubagentStart context instead of Onicode's append", () =>
   Effect.gen(function* () {
-    const { devices, deviceHosts } = deviceCase({}).setup.world ?? {};
-    const stopped = (devices ?? []).map((device) => ({ ...device, booted: false }));
-    const tools = yield* makeDeviceTools({ devices: stopped, deviceHosts }, base.environment);
-    const before = json((yield* tools.call("device_list", {})).text);
-    assert.isFalse(before.devices.find((d: { id: string }) => d.id === IPHONE).booted);
-    yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE });
-    const after = json((yield* tools.call("device_list", {})).text);
-    assert.isTrue(after.devices.find((d: { id: string }) => d.id === IPHONE).booted);
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it("decodes only Onicode device errors as injected failures", () => {
-  assert.isDefined(deviceFailure(screenshotFailure));
-  assert.isUndefined(deviceFailure({ error: "Synthetic hub is unavailable", isError: true }));
-  assert.isUndefined(deviceFailure("default"));
-});
-
-it.effect(
-  "rebuilds prior device results with Onicode, whose sessions reach the measured turn",
-  () =>
-    Effect.gen(function* () {
-      const testCase = deviceCase({
-        priorTurns: [
-          { role: "user", text: "Show me Settings on the iPhone on build-mac." },
-          {
-            role: "assistant",
-            toolCalls: [
-              { tool: "device_list", input: {}, result: "default" },
-              { tool: "device_open", input: { hostId: MAC, deviceId: IPHONE }, result: "default" },
-            ],
-          },
-        ],
-        mocks: { device_screenshot: screenshotFailure },
-      });
-      const sample = makeSample(testCase, base);
-      assert.throws(() => buildMessages(sample), /run withDevices/);
-      yield* withDevices(sample);
-      const shown = JSON.stringify(buildMessages(sample));
-      const [launcher = ""] = sample.devices?.launchers ?? [];
-      assert.include(shown, launcher);
-      assert.notInclude(shown, `"content":"default"`);
-      const tools = sample.devices!;
-      assert.isFalse((yield* tools.call("device_screenshot", {})).isError);
-      const mock = deviceFailure(testCase.setup.mocks?.device_screenshot);
-      assert.isTrue((yield* tools.call("device_screenshot", {}, mock)).isError);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect(
-  "gives a native subagent Onicode's SubagentStart context instead of Onicode's append",
-  () =>
-    Effect.gen(function* () {
-      const subagentContext = yield* Effect.promise(() => oniSubagentContext(model));
-      const native = {
-        ...buildBase(capture, { model, keepUserInstructions: false, nativeSubagent: true }),
-        subagentContext,
-      };
-      const system = (blocks: typeof base.system) =>
-        blocks.map((block) => String(block.text)).join("");
-      const append = directToolText(oniSystemAppend(model));
-      assert.include(system(base.system), append);
-      assert.notInclude(system(native.system), append);
-      const testCase = deviceCase({ role: "native-subagent" });
-      const shown = (sample: typeof native) =>
-        buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));
-      const reminders = shown(native)?.join("\n") ?? "";
-      // A ref without Onicode's hook gives the subagent nothing.
-      assert.equal(
-        reminders.includes("SubagentStart hook additional context"),
-        subagentContext !== "",
-      );
-      assert.include(reminders, subagentContext);
-      // Claude Code 2.1.310 records the hook's context after the task, and sends it that way.
-      const blocks = shown({ ...native, subagentContext: "## Onicode devices" }) ?? [];
-      assert.equal(blocks.at(-2), testCase.prompt);
-      assert.equal(
-        blocks.at(-1),
-        "<system-reminder>\nSubagentStart hook additional context: ## Onicode devices\n</system-reminder>",
-      );
-    }),
-);
-
-it.effect(
-  "tells the shell simulator the launchers Onicode returned and agent-device's real CLI",
-  () =>
-    Effect.gen(function* () {
-      const sample = makeSample(deviceCase({}), base);
-      yield* withDevices(sample);
-      const call = { tool: "Bash", input: { command: "ls /tmp" } };
-      const told = (request: ReturnType<typeof shellRequest>) => JSON.stringify(request.messages);
-      assert.notInclude(
-        told(shellRequest(sample, call, "claude-haiku-5-5")),
-        "launchers Onicode's",
-      );
-      const opened = yield* sample.devices!.call("device_open", { hostId: MAC, deviceId: IPHONE });
-      const { command } = json(opened.text).agentDevice;
-      const request = shellRequest(sample, call, "claude-haiku-5-5");
-      assert.include(
-        told(request),
-        `agent-device launchers Onicode's device_open returned: ${command}`,
-      );
-      // agent-device's own syntax: a positional recording path, and `record stop` with no flag.
-      assert.include(request.system, AGENT_DEVICE_SHELL);
-      assert.include(
-        request.system,
-        "agent-device record start [path] [--scope <app|device|system>]",
-      );
-      assert.include(request.system, "| record stop |");
-      assert.include(request.system, "Unknown flag: --stop. Did you mean --scope?");
-      // A case without devices keeps the shell prompt every other case has.
-      const plain = makeSample(deviceCase({ world: {} }), base);
-      assert.notInclude(shellRequest(plain, call, "claude-haiku-5-5").system, "agent-device");
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    const subagentContext = yield* Effect.promise(() => oniSubagentContext(model));
+    const native = {
+      ...buildBase(capture, { model, keepUserInstructions: false, nativeSubagent: true }),
+      subagentContext,
+    };
+    const system = (blocks: typeof base.system) =>
+      blocks.map((block) => String(block.text)).join("");
+    assert.include(system(base.system), oniSystemAppend(model));
+    assert.notInclude(system(native.system), oniSystemAppend(model));
+    const testCase = deviceCase({ role: "native-subagent" });
+    const shown = (sample: typeof native) =>
+      buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));
+    const reminders = shown(native)?.join("\n") ?? "";
+    // A ref without Onicode's hook gives the subagent nothing.
+    assert.equal(
+      reminders.includes("SubagentStart hook additional context"),
+      subagentContext !== "",
+    );
+    assert.include(reminders, subagentContext);
+    // Claude Code 2.1.310 records the hook's context after the task, and sends it that way.
+    const blocks = shown({ ...native, subagentContext: "## Onicode devices" }) ?? [];
+    assert.equal(blocks.at(-2), testCase.prompt);
+    assert.equal(
+      blocks.at(-1),
+      "<system-reminder>\nSubagentStart hook additional context: ## Onicode devices\n</system-reminder>",
+    );
+  }),
 );
 
 it("pins agent-device's help to the version Onicode installs", () => {
@@ -299,102 +209,3 @@ it.effect("answers the returned launcher as agent-device does before and after o
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
-
-const SPARE_MAC = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
-const SPARE_PHONE = "DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD";
-const twoMacs = {
-  devices: [
-    ...world.devices,
-    { ...world.devices[0]!, hostId: SPARE_MAC, id: SPARE_PHONE, name: "Acme Spare iPhone" },
-  ],
-  deviceHosts: { ...world.deviceHosts, [SPARE_MAC]: "spare-mac" },
-};
-const deviceTools = (extra: object) =>
-  makeDeviceTools(
-    { ...twoMacs, ...extra } as Parameters<typeof makeDeviceTools>[0],
-    base.environment,
-  );
-
-it.effect(
-  "lists a host whose discovery fails as Onicode does: failed, with none of its devices",
-  () =>
-    Effect.gen(function* () {
-      // F1's saved device_list: the hub answered, but its device list timed out.
-      const failure = new DeviceOperationError({
-        operation: "list",
-        reason: "request_failed",
-        cause: null,
-      });
-      const tools = yield* deviceTools({ deviceDiscoveryFailures: { [MAC]: failure } });
-      const listed = json((yield* tools.call("device_list", {})).text);
-      assert.deepEqual(listed.hostStatuses[MAC], {
-        status: "failed",
-        detail:
-          "Device list failed: Could not communicate with device support. Try refreshing devices.",
-      });
-      assert.equal(listed.hostStatuses[SPARE_MAC].status, "ready");
-      assert.deepEqual(
-        listed.devices.map((device: { id: string }) => device.id),
-        [SPARE_PHONE],
-      );
-      const opened = yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE });
-      assert.isTrue(opened.isError);
-      assert.include(opened.text, IPHONE);
-      assert.isFalse(
-        (yield* tools.call("device_open", { hostId: SPARE_MAC, deviceId: SPARE_PHONE })).isError,
-      );
-      // A failed host with no devices of its own still needs its label.
-      const unlabeled = yield* Effect.exit(
-        deviceTools({
-          deviceDiscoveryFailures: { "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee": failure },
-        }),
-      );
-      assert.isTrue(unlabeled._tag === "Failure");
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("denies every device tool with Onicode's own error when agent device access is off", () =>
-  Effect.gen(function* () {
-    const tools = yield* deviceTools({ deviceAgentAccess: false });
-    for (const [name, input] of [
-      ["device_list", {}],
-      ["device_open", { hostId: MAC, deviceId: IPHONE }],
-      ["device_screenshot", {}],
-      ["device_close", {}],
-    ] as const) {
-      const result = yield* tools.call(name, input);
-      assert.isTrue(result.isError, name);
-      // Refs before typed screenshot errors print their generic screenshot failure instead, and
-      // later refs may add how to turn access on.
-      const denied = result.text.startsWith(
-        "Agent device access is turned off for this environment.",
-      );
-      assert.isTrue(
-        denied || (name === "device_screenshot" && result.text === "Device screenshot failed."),
-        `${name}: ${result.text}`,
-      );
-    }
-    // Onicode drops its device text for a thread without the capability, on refs that have it.
-    assert.notInclude(oniSystemAppend(model, false), "Simulators and emulators: `device.*`");
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("reports an unreadable capture as Onicode does: rejects a 0×0 screenshot", () =>
-  Effect.gen(function* () {
-    const tools = yield* deviceTools({ deviceInvalidCapture: true });
-    yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE });
-    const shot = yield* tools.call("device_screenshot", {});
-    assert.isTrue(shot.isError);
-    assert.include(shot.text, "invalid image");
-    assert.include(shot.text, "invalid PNG dimensions");
-    const sample = makeSample(
-      deviceCase({ world: { ...world, deviceInvalidCapture: true } }),
-      base,
-    );
-    yield* withDevices(sample);
-    const told = JSON.stringify(shellRequest(sample, { tool: "Bash", input: {} }, model).messages);
-    assert.include(told, "agent-device's own screenshot is unaffected");
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-/** This ref's command line for a launcher: a bound one needs no flags; the shared one takes them. */

@@ -1,24 +1,25 @@
 import {
   type EnvironmentId,
+  isSecretReference,
   type ProviderInstanceId,
+  type SecretReference,
   type ServerProvider,
   TextGeneratorConfig,
   type TextGeneratorModel,
   type TextGeneratorUpdate,
 } from "@onicode/contracts";
 import { pickModelSelection } from "@onicode/shared/model";
-import type * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { formatEnvironmentQueryError } from "~/state/query";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { CheckIcon, MoreVerticalIcon as MoreVertical, PlusIcon, ServerIcon } from "~/icons";
+import { CheckIcon, MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useServerConfigs } from "../../state/entities";
-import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import {
   checkTextGeneratorConfig,
@@ -63,8 +64,7 @@ import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
-import { SecretInput } from "./SecretInput";
-import { clearSearchOnEscape } from "./searchFieldEscape";
+import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { useSearchableSetting } from "./settingsSearch";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -90,7 +90,8 @@ export function TextGeneratorsSettings({
   const messages = useMessages();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
-  const acceptsUpdates = useServerConfigs().has(environmentId);
+  const acceptsUpdates =
+    useServerConfigs().get(environmentId)?.environment.capabilities.textGeneratorUpdates === true;
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<ProviderInstanceId | null>(null);
   const [viewing, setViewing] = useState<Saved | null>(null);
@@ -195,23 +196,15 @@ export function TextGeneratorsSettings({
           providers={providers}
           onClose={() => setEditing(null)}
           onSave={(id, entry) =>
-            new Promise<boolean>((resolve) => {
-              updateSettings(
-                // Older servers reject `{ update }`; they keep the plain upsert they always took.
-                {
-                  textGenerators: {
-                    [id]: "update" in entry && !acceptsUpdates ? entry.update : entry,
-                  },
+            updateSettings(
+              // Older servers reject `{ update }`; they keep the plain upsert they always took.
+              {
+                textGenerators: {
+                  [id]: "update" in entry && !acceptsUpdates ? entry.update : entry,
                 },
-                {
-                  onSaved: () => {
-                    rereadTextGeneratorModels(environmentId, id);
-                    resolve(true);
-                  },
-                  onFailed: () => resolve(false),
-                },
-              );
-            })
+              },
+              { onSaved: () => rereadTextGeneratorModels(environmentId, id) },
+            )
           }
           newId={(preset) => nextTextGeneratorId(preset.id, settings, providers)}
         />
@@ -301,7 +294,7 @@ function TextGeneratorWizard({
   readonly onSave: (
     id: ProviderInstanceId,
     entry: TextGeneratorConfig | TextGeneratorUpdate,
-  ) => Promise<boolean>;
+  ) => void;
   readonly newId: (preset: TextGeneratorPreset) => ProviderInstanceId;
 }) {
   const messages = useMessages();
@@ -312,26 +305,22 @@ function TextGeneratorWizard({
   const [preset, setPreset] = useState(TEXT_GENERATOR_PRESETS[0]!);
   const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? preset.baseUrl);
   const [label, setLabel] = useState(existing?.label ?? "");
-  const [keyDraft, setKeyDraft] = useState("");
+  const secretSources = useSecretSources(environmentId);
+  const [keyDraft, setKeyDraft] = useState<string | SecretReference>(
+    isSecretReference(existing?.apiKey) ? existing.apiKey : "",
+  );
+  const [keyValid, setKeyValid] = useState(true);
   const [checking, setChecking] = useState(false);
-  const [checkFailure, setCheckError] = useState<Cause.Cause<unknown> | null>(null);
-  const checkError = checkFailure && formatEnvironmentQueryError(checkFailure, messages);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [modelCount, setModelCount] = useState(0);
   // Fixed once saved, so editing the form again after Back updates the same generator.
   const [savedId, setSavedId] = useState<ProviderInstanceId | null>(
     editing === "new" ? null : editing.id,
   );
-  // A newly saved generator is not removed until the settings push has shown it once.
-  const [observedSavedId, setObservedSavedId] = useState<ProviderInstanceId | null>(
-    editing === "new" ? null : editing.id,
-  );
-  if (savedId !== null && observedSavedId !== savedId && Object.hasOwn(generators, savedId)) {
-    setObservedSavedId(savedId);
-  }
 
   // A saved literal key arrives redacted; sending the marker back keeps it.
-  const storedKey = existing?.apiKey ?? "";
-  const apiKey = keyDraft.trim() || storedKey;
+  const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
+  const apiKey = typeof keyDraft === "string" ? keyDraft.trim() || storedKey : keyDraft;
   const kind = existing?.kind ?? preset.kind;
   const config = decodeTextGenerator({
     kind,
@@ -346,14 +335,13 @@ function TextGeneratorWizard({
     existing === null
       ? preset.id === "custom"
       : !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing));
-  const canConnect = Option.isSome(config) && (!keyRequired || apiKey !== "");
+  const canConnect = keyValid && Option.isSome(config) && (!keyRequired || apiKey !== "");
   const name = Option.isSome(config)
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
 
   // Another client or an agent removed the saved generator; saving would add it back.
-  const removed =
-    savedId !== null && observedSavedId === savedId && !Object.hasOwn(generators, savedId);
+  const removed = savedId !== null && !Object.hasOwn(generators, savedId);
 
   const connect = async () => {
     if (!canConnect || checking || removed) return;
@@ -362,30 +350,18 @@ function TextGeneratorWizard({
     setCheckError(null);
     // The form is disabled while this runs, so the checked config is the one saved below.
     const result = await checkTextGeneratorConfig(environmentId, id, config.value);
-    if ("failure" in result) {
-      setChecking(false);
-      setCheckError(result.failure);
+    setChecking(false);
+    if ("error" in result) {
+      setCheckError(result.error);
       return;
     }
     // A removal can land during the check, after this render read `generators`.
     const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
-    if (
-      savedId !== null &&
-      observedSavedId === savedId &&
-      latest !== null &&
-      !Object.hasOwn(latest.textGenerators, savedId)
-    ) {
-      setChecking(false);
+    if (savedId !== null && latest !== null && !Object.hasOwn(latest.textGenerators, savedId)) {
       return;
     }
-    const saved = await onSave(id, savedId === null ? config.value : { update: config.value });
-    setChecking(false);
-    if (!saved) return;
+    onSave(id, savedId === null ? config.value : { update: config.value });
     setSavedId(id);
-    const afterSave = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
-    if (afterSave !== null && Object.hasOwn(afterSave.textGenerators, id)) {
-      setObservedSavedId(id);
-    }
     setModelCount(result.models.length);
     setStep(1);
   };
@@ -444,8 +420,8 @@ function TextGeneratorWizard({
                             aria-checked={selected}
                             className={
                               selected
-                                ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-accent px-2 py-3 text-sm font-medium text-foreground outline-none focus-visible:outline-ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:outline-double forced-colors:focus-visible:-outline-offset-4"
-                                : "flex flex-col items-center gap-2 rounded-lg border border-border px-2 py-3 text-sm font-medium text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:outline-ring-inset forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2"
+                                ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-primary/5 px-2 py-3 text-sm font-medium text-foreground ring-1 ring-primary ring-inset outline-none focus-visible:ring-2 focus-visible:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:outline-double forced-colors:focus-visible:-outline-offset-4"
+                                : "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2"
                             }
                             onClick={() => {
                               setPreset(candidate);
@@ -491,16 +467,19 @@ function TextGeneratorWizard({
                   <Label htmlFor="text-generator-key">
                     {keyRequired ? gt`API key` : gt`API key (optional)`}
                   </Label>
-                  <SecretInput
+                  <SecretSourceInput
                     id="text-generator-key"
                     aria-label={gt`API key`}
                     value={keyDraft}
                     configured={storedKey !== ""}
+                    sources={secretSources}
                     onChange={(event) => {
                       setKeyDraft(event.target.value);
                       setCheckError(null);
                     }}
+                    onSecretChange={(secret) => setKeyDraft(secret ?? "")}
                     autoFocus={existing === null && preset.id !== "custom"}
+                    onValidityChange={setKeyValid}
                   />
                 </div>
                 <div className="grid gap-1.5">
@@ -601,7 +580,6 @@ function TextGenerationTaskPicker({
   readonly settingKey: (typeof TASKS)[number]["key"];
   readonly label: string;
 }) {
-  const messages = useMessages();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const own = settings[settingKey];
@@ -620,23 +598,18 @@ function TextGenerationTaskPicker({
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{
     readonly key: string;
-    readonly failure: Cause.Cause<unknown> | null;
+    readonly error: string | null;
   } | null>(null);
-  const shown =
-    result?.key === testKey
-      ? {
-          error: result.failure && formatEnvironmentQueryError(result.failure, messages),
-        }
-      : null;
+  const shown = result?.key === testKey ? result : null;
   const test = async () => {
     setTesting(true);
-    const failure = await testTextGeneratorModel(
+    const error = await testTextGeneratorModel(
       environmentId,
       selection.instanceId,
       selection.model,
     );
     setTesting(false);
-    setResult({ key: testKey, failure });
+    setResult({ key: testKey, error });
   };
   return (
     <>
@@ -726,6 +699,7 @@ function TextGeneratorModelList({
   return (
     <div className="grid gap-2">
       {models.length > 8 ? (
+        // Native search inputs clear on Escape even during IME composition.
         <Input
           type="text"
           role="searchbox"
@@ -735,10 +709,17 @@ function TextGeneratorModelList({
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => clearSearchOnEscape(event, query, () => setQuery(""))}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Escape" && (query || event.repeat)) {
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery("");
+            }
+          }}
         />
       ) : null}
-      <div className="max-h-80 overflow-y-auto rounded-lg border divide-y divide-border">
+      <div className="max-h-80 overflow-y-auto rounded-lg border divide-y divide-border/60">
         {shown.length === 0 ? (
           <p className="px-3 py-2 text-sm text-muted-foreground">
             <T>No models match.</T>
@@ -815,9 +796,8 @@ function TextGeneratorModelsDialog({
     }
   };
   const models = AsyncResult.isSuccess(result) ? result.value : null;
-  const error = AsyncResult.isFailure(result)
-    ? formatEnvironmentQueryError(result.cause, messages)
-    : undefined;
+  const error =
+    result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, messages) : undefined;
   return (
     <Dialog
       open

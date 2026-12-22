@@ -24,6 +24,8 @@ import {
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
+  closeGuestShare,
+  resolveGuestMessage,
   cancelQueuedRun,
   createThread,
   deleteThread,
@@ -34,9 +36,7 @@ import {
   markThreadUnread,
   mergeThreadBack,
   promoteQueuedRun,
-  moveQueuedRunFirst,
   reorderQueuedRun,
-  sendSteerNow,
   resumeThreadQueue,
   retryWorkspacePreparation,
   linkThreadPullRequest,
@@ -56,7 +56,6 @@ import {
   settleThread,
   snoozeThread,
   startThreadTurn,
-  stopCodeExec,
   stopThreadSession,
   unarchiveThread,
   unlinkThreadPullRequest,
@@ -87,32 +86,6 @@ export type LoadEarlierThreadHistoryInput = {
   readonly runId?: RunId | null;
 };
 
-type McpSignInTarget = { readonly threadId: ThreadId; readonly server: string };
-
-// The environment's time of the last sign-in to a server in a thread, until the app reloads.
-// Shared with /mcp's sign-in (providerSession.ts), so each surface sees the other's.
-const mcpSignedInAtFamily = Atom.family((_key: string) =>
-  Atom.make<number | null>(null).pipe(Atom.keepAlive),
-);
-const mcpSignInKey = (environmentId: EnvironmentId, input: McpSignInTarget) =>
-  JSON.stringify([environmentId, input.threadId, input.server]);
-
-/** Records a sign-in at `signedInAt`, epoch milliseconds on the environment's clock. */
-export const markMcpSignedIn = (
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  input: McpSignInTarget,
-  signedInAt: number,
-) =>
-  registry.update(mcpSignedInAtFamily(mcpSignInKey(environmentId, input)), (current) =>
-    Math.max(current ?? 0, signedInAt),
-  );
-
-export const clearMcpSignedIn = (
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  input: McpSignInTarget,
-) => registry.set(mcpSignedInAtFamily(mcpSignInKey(environmentId, input)), null);
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     | EnvironmentRegistry
@@ -126,7 +99,6 @@ export function createThreadEnvironmentAtoms<R, E>(
   commandHistoryAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
-  rowSequence?: (snapshot: OrchestrationV2ShellSnapshot, threadId: ThreadId) => number | undefined,
 ) {
   const scheduler = createAtomCommandScheduler();
   type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: Input };
@@ -240,6 +212,23 @@ export function createThreadEnvironmentAtoms<R, E>(
       }),
   });
 
+  // The environment's time of the last sign-in to a server in a thread, until the app reloads.
+  const mcpSignedInAtFamily = Atom.family((_key: string) =>
+    Atom.make<number | null>(null).pipe(Atom.keepAlive),
+  );
+  const mcpSignInKey = (
+    environmentId: EnvironmentId,
+    input: { readonly threadId: ThreadId; readonly server: string },
+  ) => JSON.stringify([environmentId, input.threadId, input.server]);
+  const markMcpSignedIn = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    input: { readonly threadId: ThreadId; readonly server: string },
+    signedInAt: string,
+  ) =>
+    registry.update(mcpSignedInAtFamily(mcpSignInKey(environmentId, input)), (current) =>
+      Math.max(current ?? 0, Date.parse(signedInAt)),
+    );
   const mcpNoticeSignedInFamily = Atom.family((key: string) => {
     const [signInKey, noticeAt] = JSON.parse(key) as [string, number];
     // A notice newer than the sign-in means the server needs one again.
@@ -259,6 +248,8 @@ export function createThreadEnvironmentAtoms<R, E>(
 
     create: threadCommand("create", createThread),
     delete: threadCommand("delete", deleteThread),
+    closeGuestShare: threadCommand("close-guest-share", closeGuestShare),
+    resolveGuestMessage: threadCommand("resolve-guest-message", resolveGuestMessage),
     archive: threadCommand("archive", archiveThread),
     unarchive: threadCommand("unarchive", unarchiveThread),
     settle: threadCommand("settle", settleThread),
@@ -294,7 +285,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     dismissUserInput: threadCommand("dismiss-user-input", dismissThreadUserInput),
     revertCheckpoint: threadCommand("revert-checkpoint", revertThreadCheckpoint),
     stopSession: threadCommand("stop-session", stopThreadSession),
-    stopCodeExec: threadCommand("stop-code-exec", stopCodeExec),
     forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),
     forkSideChat: threadCommand("fork-side-chat", forkSideChat, (input) => input.sourceThreadId),
     mergeBack: createEnvironmentCommand(runtime, {
@@ -309,8 +299,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     resumeThreadQueue: threadCommand("resume-queue", resumeThreadQueue),
     promoteQueuedRun: threadCommand("promote-queued-run", promoteQueuedRun),
-    moveQueuedRunFirst: threadCommand("move-queued-run-first", moveQueuedRunFirst),
-    sendSteerNow: threadCommand("send-steer-now", sendSteerNow),
     cancelQueuedRun: threadCommand("cancel-queued-run", cancelQueuedRun),
     reorderQueuedRun: threadCommand("reorder-queued-run", reorderQueuedRun),
     retryWorkspacePreparation: threadCommand(
@@ -342,7 +330,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       onSuccess: ({ environmentId, input }, registry, result) =>
         Effect.sync(() => {
           if (result.signedInAt !== null) {
-            markMcpSignedIn(registry, environmentId, input, Date.parse(result.signedInAt));
+            markMcpSignedIn(registry, environmentId, input, result.signedInAt);
           }
         }),
     }),
@@ -351,7 +339,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       tag: WS_METHODS.providerMcpSignInComplete,
       onSuccess: ({ environmentId, input }, registry, result) =>
         Effect.sync(() => {
-          markMcpSignedIn(registry, environmentId, input, Date.parse(result.signedInAt));
+          markMcpSignedIn(registry, environmentId, input, result.signedInAt);
           // A gateway sign-in from a thread changes the server's state and icon too.
           bumpMcpGatewayRevision(registry, environmentId);
         }),
@@ -368,9 +356,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
-    markUnread: rowAction(sent.markUnread),
   };
-  const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom, rowSequence);
+  const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const connection = AsyncResult.getOrElse(
@@ -415,7 +402,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
-    hasUnconfirmedVisitAtom: optimistic.hasUnconfirmedUpdateAtom("visit"),
     pendingSyncAtom: optimistic.pendingSyncAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
@@ -445,16 +431,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     setModelSelection: optimistic.wrap(
       commands.setModelSelection,
       ThreadShellUpdates.setModelSelection,
-    ),
-    // Advance/rewind read state immediately so Back navigation and Mark as unread never flash stale badges.
-    visit: optimistic.wrap(commands.visit, ThreadShellUpdates.visit, {
-      trackPending: false,
-      kind: "visit",
-    }),
-    markUnread: rowAction(
-      optimistic.wrap(sent.markUnread, () => ThreadShellUpdates.markUnread, {
-        trackPending: false,
-      }),
     ),
   };
 }

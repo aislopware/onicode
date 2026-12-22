@@ -1,5 +1,5 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { type ReactNode, use, useState } from "react";
+import { type ReactNode, use, useRef, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
@@ -17,16 +17,23 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { FabTopContext } from "./FabScrollContext";
+import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
   dismissThreadUndoNotice,
   readThreadUndoNotice,
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
+/**
+ * The bottom notice slot: an undo while one is offered, otherwise the machine load pill.
+ * `onClearanceChange` reports how far above the bottom a list must end to stay clear of the
+ * pill. The brief undo notice keeps what was reserved, so the list does not jump around it.
+ */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
-  readonly onClearanceChange?: (clearance: number) => void;
-  /** Shown in place of the undo toast while selecting threads. */
+  readonly onOpenThread: OpenThread;
+  readonly onClearanceChange: (clearance: number) => void;
+  /** Shown in place of the load pill and undo toast while selecting threads. */
   readonly selectionBar?: ReactNode;
 }) {
   const gt = useGT();
@@ -55,9 +62,11 @@ export function ThreadUndoNotice(props: {
       : 8;
   // Replacing a notice must also cancel the native gesture tracking the old one.
   const [instance, setInstance] = useState({ notice, key: 0 });
+  // Kept while the undo notice stands in for the pill; cleared once the slot is empty.
+  const pillHeight = useRef<number | null>(null);
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
+  if (!props.visible) return null;
   const hasSelectionBar = props.selectionBar !== undefined && props.selectionBar !== null;
-  if (!props.visible || (!hasSelectionBar && notice === null)) return null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
@@ -84,11 +93,13 @@ export function ThreadUndoNotice(props: {
               columnMetrics?.safeArea.bottom ?? 0,
               (workspace?.bottomClearance ?? 0) - workspacePadding,
             ) + 8
-      : Math.max(
-          Math.max(insets.bottom, fabTop ?? 0) + 12,
-          // The floating bar hides while the keyboard is up; the FAB it holds reports fabTop.
-          floatingTabsEnabled && keyboardHeight === 0 ? (workspace?.bottomClearance ?? 0) : 0,
-        );
+      : floatingTabsEnabled && keyboardHeight === 0
+        ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
+        : Math.max(insets.bottom, fabTop ?? 0) + 12;
+  const reportClearance = (measuredHeight?: number) => {
+    const height = measuredHeight ?? pillHeight.current;
+    props.onClearanceChange(height === null ? 0 : bottom + height + 8);
+  };
   const noticeCount = notice?.count ?? 1;
   const undoMessage =
     notice === null
@@ -131,14 +142,26 @@ export function ThreadUndoNotice(props: {
       pointerEvents="box-none"
       // Also fires when the slot moves, such as above the keyboard, so the clearance follows it.
       onLayout={(event) => {
-        if (!hasSelectionBar) return;
         const height = event.nativeEvent.layout.height;
-        props.onClearanceChange?.(height > 0 ? bottom + height + 8 : 0);
+        if (hasSelectionBar) {
+          reportClearance(height > 0 ? height : undefined);
+          return;
+        }
+        if (height === 0) pillHeight.current = null;
+        reportClearance();
       }}
     >
       {hasSelectionBar ? (
         props.selectionBar
-      ) : notice !== null ? (
+      ) : notice === null ? (
+        <HostPressurePill
+          onOpenThread={props.onOpenThread}
+          onCollapsedHeightChange={(height) => {
+            pillHeight.current = height;
+            reportClearance();
+          }}
+        />
+      ) : (
         <Toast
           message={undoMessage}
           action={{
@@ -153,7 +176,7 @@ export function ThreadUndoNotice(props: {
             if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
           }}
         />
-      ) : null}
+      )}
     </View>
   );
 }

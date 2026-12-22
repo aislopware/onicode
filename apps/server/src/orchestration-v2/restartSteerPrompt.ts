@@ -6,6 +6,7 @@ import {
 import { projectComposerContextForProvider } from "@onicode/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 
+import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
@@ -16,11 +17,6 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly supportsReceipts: boolean;
-    readonly isNativeCommand: (message: {
-      readonly role: string;
-      readonly text: string;
-      readonly attachments?: ReadonlyArray<unknown> | undefined;
-    }) => boolean;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -29,7 +25,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       attempt.reason === "steering_restart" &&
       input.supportsReceipts &&
       !input.manualResume &&
-      !input.isNativeCommand(providerMessage) &&
+      !isSlashCommandMessage(providerMessage) &&
       !isProviderCommand(providerMessage) &&
       input.attempts.some(
         (previous) =>
@@ -48,11 +44,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&
-              !input.isNativeCommand({
-                role: "user",
-                text: item.text,
-                attachments: item.attachments,
-              }) &&
+              !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
                 ? [item]
                 : [],

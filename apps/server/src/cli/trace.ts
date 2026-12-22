@@ -37,29 +37,20 @@ const decodeTraceSpanLine = Schema.decodeUnknownOption(
   ),
 );
 
-const NS_PER_MS = 1_000_000n;
-const NS_PER_MINUTE = 60_000_000_000;
-
-const msToUnixNano = (ms: number): bigint => {
-  const wholeMs = Math.trunc(ms);
-  return BigInt(wholeMs) * NS_PER_MS + BigInt(Math.round((ms - wholeMs) * 1_000_000));
-};
-
 export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duration.Duration }) {
   const sinceMs = window ? window.nowMs - Duration.toMillis(window.duration) : -Infinity;
-  // Integer nanoseconds: `now - duration` in float ms loses sub-microsecond precision at epoch scale.
-  const sinceNs =
+  const sinceNanos =
     window && Duration.isFinite(window.duration)
-      ? BigInt(window.nowMs) * NS_PER_MS - Duration.toNanosUnsafe(window.duration)
+      ? BigInt(window.nowMs) * 1_000_000n - Duration.toNanosUnsafe(window.duration)
       : undefined;
   // The CLI clock has millisecond precision; keep the current millisecond intact.
   const untilMs = window ? window.nowMs + 1 : Infinity;
-  const untilNs = window ? BigInt(untilMs) * NS_PER_MS : undefined;
+  const untilNanos = window ? BigInt(untilMs) * 1_000_000n : undefined;
   const byName = new Map<string, { durations: number[]; interrupted: number; failures: number }>();
   let spanCount = 0;
   let skippedLineCount = 0;
-  let firstEndNs: bigint | undefined;
-  let lastEndNs: bigint | undefined;
+  let firstEndNanos: bigint | undefined;
+  let lastEndNanos: bigint | undefined;
   let firstPrintedMs = Infinity;
   let lastPrintedMs = -Infinity;
 
@@ -70,24 +61,32 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
       skippedLineCount += 1;
       return;
     }
-    const printedMs =
-      typeof span.endTimeUnixNano === "bigint"
-        ? Number(span.endTimeUnixNano / NS_PER_MS)
-        : span.endTimeUnixNano / 1_000_000;
+    const endMs = Number(span.endTimeUnixNano) / 1_000_000;
     // The report prints end times as dates, so skip ones outside the Date range.
-    if (Option.isNone(DateTime.make(printedMs))) {
+    if (Option.isNone(DateTime.make(endMs))) {
       skippedLineCount += 1;
       return;
     }
-    const endNs =
-      typeof span.endTimeUnixNano === "bigint" ? span.endTimeUnixNano : msToUnixNano(printedMs);
-    const beforeWindow = sinceNs !== undefined ? endNs < sinceNs : printedMs < sinceMs;
-    const afterWindow = untilNs !== undefined ? endNs >= untilNs : printedMs >= untilMs;
+    const beforeWindow =
+      sinceNanos !== undefined && typeof span.endTimeUnixNano === "bigint"
+        ? span.endTimeUnixNano < sinceNanos
+        : endMs < sinceMs;
+    const afterWindow =
+      untilNanos !== undefined && typeof span.endTimeUnixNano === "bigint"
+        ? span.endTimeUnixNano >= untilNanos
+        : endMs >= untilMs;
     if (beforeWindow || afterWindow) return;
 
     spanCount += 1;
-    firstEndNs = firstEndNs === undefined || endNs < firstEndNs ? endNs : firstEndNs;
-    lastEndNs = lastEndNs === undefined || endNs > lastEndNs ? endNs : lastEndNs;
+    // Epoch nanoseconds exceed float precision, so rate bounds stay exact until subtracted.
+    const endNanos =
+      typeof span.endTimeUnixNano === "bigint"
+        ? span.endTimeUnixNano
+        : BigInt(Math.round(span.endTimeUnixNano));
+    if (firstEndNanos === undefined || endNanos < firstEndNanos) firstEndNanos = endNanos;
+    if (lastEndNanos === undefined || endNanos > lastEndNanos) lastEndNanos = endNanos;
+    const printedMs =
+      typeof span.endTimeUnixNano === "bigint" ? Number(span.endTimeUnixNano / 1_000_000n) : endMs;
     firstPrintedMs = Math.min(firstPrintedMs, printedMs);
     lastPrintedMs = Math.max(lastPrintedMs, printedMs);
     const stats = byName.get(span.name) ?? { durations: [], interrupted: 0, failures: 0 };
@@ -104,10 +103,7 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
   };
 
   const finish = () => {
-    const minutes =
-      firstEndNs === undefined || lastEndNs === undefined
-        ? 0
-        : Number(lastEndNs - firstEndNs) / NS_PER_MINUTE;
+    const minutes = Number((lastEndNanos ?? 0n) - (firstEndNanos ?? 0n)) / 60_000_000_000;
     const spans = [...byName]
       .map(([name, { durations, interrupted, failures }]) => {
         const sorted = durations.toSorted((left, right) => left - right);
@@ -214,7 +210,7 @@ const traceSummaryCommand = Command.make("summary", {
       );
       const traceFilePath =
         (yield* traceFileConfig) ??
-        (yield* ServerConfig.deriveServerPaths(baseDir, false)).serverTracePath;
+        (yield* ServerConfig.deriveServerPaths(baseDir, undefined)).serverTracePath;
       const window = Option.isSome(flags.since)
         ? { nowMs: yield* Clock.currentTimeMillis, duration: flags.since.value }
         : undefined;

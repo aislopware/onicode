@@ -16,7 +16,6 @@ vi.mock(import("./state/primaryEnvironment"), async () => {
 vi.mock(import("./state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
   return {
-    profileGatewayEnvironmentIdAtom: Atom.make(EnvironmentId.make("host")),
     themeServerEnvironmentThemesAtom: Atom.make([{ id: "nightfall", background: "revision-1" }]),
   } as never;
 });

@@ -13,7 +13,6 @@ import {
   type ConnectionAttemptError,
   ConnectionTransientError,
   Connectivity,
-  environmentCompatibilityError,
   mapRemoteEnvironmentError,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
@@ -23,6 +22,7 @@ import {
 } from "@onicode/client-runtime/connection";
 import { bootstrapRemoteBearerSession } from "@onicode/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@onicode/client-runtime/environment";
+import { managedRelayAccountChanges, managedRelaySessionAtom } from "@onicode/client-runtime/relay";
 import { clearIssueCommentDraftsEnvironment } from "@onicode/client-runtime/state/issues";
 import {
   AuthStandardClientScopes,
@@ -41,7 +41,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
@@ -53,7 +52,9 @@ import {
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
+import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   desktopLocalConnectionId,
@@ -154,6 +155,27 @@ const layerWakeups = Layer.effect(
             }),
         ).pipe(Effect.asVoid),
       ),
+      // A window left visible beside another app never fires visibilitychange when refocused.
+      Stream.callback<"application-focused">((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const listener = () => {
+              if (document.visibilityState === "visible") {
+                Queue.offerUnsafe(queue, "application-focused");
+              }
+            };
+            window.addEventListener("focus", listener);
+            return listener;
+          }),
+          (listener) =>
+            Effect.sync(() => {
+              window.removeEventListener("focus", listener);
+            }),
+        ).pipe(Effect.asVoid),
+      ),
+      managedRelayAccountChanges(appAtomRegistry).pipe(
+        Stream.map(() => "credentials-changed" as const),
+      ),
       networkPathChanges,
     ],
     { concurrency: "unbounded" },
@@ -167,6 +189,12 @@ const layerWakeups = Layer.effect(
 export function currentClientMetadata() {
   return clientPresentationMetadata({
     appVersion: APP_VERSION,
+    hosted: isHostedStaticApp(),
+    identity: {
+      userAgent: navigator.userAgent,
+      platform: navigator.platform,
+      maxTouchPoints: navigator.maxTouchPoints,
+    },
     desktopBridge: window.desktopBridge,
   });
 }
@@ -289,8 +317,6 @@ const authenticateDesktopSshEnvironment = Effect.fn(
   if (expectedEnvironmentId !== undefined && descriptor.environmentId !== expectedEnvironmentId) {
     return yield* new ConnectionBlockedError({
       reason: "configuration",
-      hop: "server",
-      environmentMismatch: true,
       detail: m(
         msg`That host reaches ${{ label: descriptor.label }}, a different machine. Add it as its own environment instead.`,
       ),
@@ -300,16 +326,13 @@ const authenticateDesktopSshEnvironment = Effect.fn(
     try: () => bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, pairingToken),
     catch: (cause) => {
       const error = sshPreparationError(cause);
-      if (error._tag === "ConnectionBlockedError") {
-        return error;
-      }
-      if (error.detail.includes("[ssh_http:426]")) {
-        const incompatible = environmentCompatibilityError(descriptor, APP_VERSION);
-        if (incompatible !== null) return incompatible;
-      }
       // A reused remote server on another build can fail to decode the grant
       // the desktop's runner just minted, and answers 500 on every retry.
-      if (descriptor.serverVersion === APP_VERSION || !error.detail.includes("[ssh_http:500]")) {
+      if (
+        error._tag === "ConnectionBlockedError" ||
+        descriptor.serverVersion === APP_VERSION ||
+        !error.detail.includes("[ssh_http:500]")
+      ) {
         return error;
       }
       return new ConnectionBlockedError({
@@ -353,8 +376,6 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
         return yield* new ConnectionBlockedError({
           reason: "configuration",
-          hop: "server",
-          environmentMismatch: true,
           detail: m(
             msg`That host reaches ${{ label: descriptor.label }}, a different machine. Add it as its own environment instead.`,
           ),
@@ -362,17 +383,10 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       }
       const session = yield* Effect.tryPromise({
         try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
-        catch: (cause) => {
-          const error = sshPreparationError(cause);
-          if (error._tag !== "ConnectionBlockedError" && error.detail.includes("[ssh_http:426]")) {
-            const incompatible = environmentCompatibilityError(descriptor, APP_VERSION);
-            if (incompatible !== null) return incompatible;
-          }
-          return error;
-        },
+        catch: sshPreparationError,
       });
       // Stored grants never widen; re-pair tokens missing newer standard scopes.
-      const granted = session.scopes ?? [];
+      const granted = session.permissions ?? session.scopes ?? [];
       if (
         session.authenticated &&
         AuthStandardClientScopes.every((scope) => granted.includes(scope))
@@ -389,12 +403,60 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
   },
 );
 
+const ANALYTICS_DEVICE_ID_KEY = "onicode:analytics-device-id";
+
+// Lives as long as this browser profile's site data. Storage can be blocked, which only drops the id.
+const analyticsDevice = {
+  id: Effect.sync(
+    Option.liftThrowable(() => {
+      const existing = window.localStorage.getItem(ANALYTICS_DEVICE_ID_KEY);
+      if (existing) return existing;
+      const created = randomUUID();
+      window.localStorage.setItem(ANALYTICS_DEVICE_ID_KEY, created);
+      return created;
+    }),
+  ),
+};
+
 const layerCapabilities = Layer.effectContext(
   Effect.sync(() => {
     const presentation = ClientCapabilities.ClientPresentation.of({
       metadata: currentClientMetadata(),
     });
-
+    const cloudSession = ClientCapabilities.CloudSession.of({
+      identity: Effect.sync(() =>
+        Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
+      ),
+      clerkToken: Effect.gen(function* () {
+        const m = yield* Effect.promise(() => getMessages());
+        const session = appAtomRegistry.get(managedRelaySessionAtom);
+        if (session === null) {
+          return yield* new ConnectionBlockedError({
+            reason: "authentication",
+            detail: m(msg("Sign in to T3 Connect to connect this environment.")),
+          });
+        }
+        const token = yield* session.readClerkToken().pipe(
+          Effect.mapError(
+            (error) =>
+              new ConnectionTransientError({
+                reason: "network",
+                detail: error.message,
+              }),
+          ),
+        );
+        if (token === null) {
+          return yield* new ConnectionBlockedError({
+            reason: "authentication",
+            detail: m(msg("The T3 Connect session is unavailable.")),
+          });
+        }
+        return token;
+      }),
+    });
+    const identity = ClientCapabilities.RelayDeviceIdentity.of({
+      deviceId: Effect.succeedNone,
+    });
     const primaryAuth = ClientCapabilities.PrimaryEnvironmentAuth.of({
       bearerToken: Effect.tryPromise({
         try: readDesktopPrimaryBearerToken,
@@ -451,8 +513,10 @@ const layerCapabilities = Layer.effectContext(
       }),
     });
 
-    return Context.make(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth).pipe(
-      Context.add(ClientCapabilities.ClientAppVersion, APP_VERSION),
+    return Context.make(ClientCapabilities.CloudSession, cloudSession).pipe(
+      Context.add(ClientCapabilities.AnalyticsDevice, analyticsDevice),
+      Context.add(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
+      Context.add(ClientCapabilities.RelayDeviceIdentity, identity),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
     );
@@ -463,7 +527,7 @@ const loadPrimaryConnectionRegistration = Effect.fn(
   "web.connectionPlatform.loadPrimaryConnectionRegistration",
 )(function* (resolved: PrimaryEnvironmentTarget) {
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
-    httpBaseUrl: resolved.httpBaseUrl,
+    httpBaseUrl: resolved.target.httpBaseUrl,
   }).pipe(
     Effect.provide(PrimaryEnvironmentHttpLayer.layer),
     Effect.mapError(mapRemoteEnvironmentError),
@@ -472,8 +536,8 @@ const loadPrimaryConnectionRegistration = Effect.fn(
     target: new PrimaryConnectionTarget({
       environmentId: descriptor.environmentId,
       label: descriptor.label,
-      httpBaseUrl: resolved.httpBaseUrl,
-      wsBaseUrl: resolved.wsBaseUrl,
+      httpBaseUrl: resolved.target.httpBaseUrl,
+      wsBaseUrl: resolved.target.wsBaseUrl,
     }),
   });
 });
@@ -503,7 +567,6 @@ const loadSecondaryConnectionRegistration = Effect.fn(
     credential: entry.bootstrapToken,
     scopes: AuthStandardClientScopes,
     clientMetadata: currentClientMetadata(),
-    ...(descriptor.minClientVersion === undefined ? { omitClientVersionHeader: true } : {}),
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
   // Desktop operations need the pool backend id to reach the owning instance; RPC uses the environment id.
   const connectionId = desktopLocalConnectionId(entry.id);
@@ -529,75 +592,18 @@ const loadSecondaryConnectionRegistration = Effect.fn(
   };
 });
 
-// Push signals wake immediately; keep a slow tick for bearer expiry, rejected-bootstrap retries, and primary discovery.
+// The bridge has no topology event. Cache registrations until bearer credentials near expiry.
 const PLATFORM_POLL_INTERVAL = "3 seconds";
-const PLATFORM_PUSH_POLL_INTERVAL = "30 seconds";
-// Keep skew wider than the 30 s slow maintenance tick so bearers refresh before expiry.
-const SECONDARY_BEARER_REFRESH_SKEW_MS = 60_000;
+const SECONDARY_BEARER_REFRESH_SKEW_MS = 5_000;
 
-const signalStream = (subscribe: (listener: () => void) => () => void): Stream.Stream<void> =>
-  Stream.callback<void>(
-    (queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() =>
-          subscribe(() => {
-            Queue.offerUnsafe(queue, undefined);
-          }),
-        ),
-        (unsubscribe) => Effect.sync(unsubscribe),
-      ).pipe(Effect.asVoid),
-    { bufferSize: 1, strategy: "sliding" },
-  );
-
-export function createPlatformRegistrationTriggers(options?: {
-  readonly subscribeBootstrapsChanged?: (listener: () => void) => () => void;
-  readonly addFocusListener?: (listener: () => void) => () => void;
-  readonly addVisibilityListener?: (listener: () => void) => () => void;
-  readonly hasPendingReadyTargets?: () => boolean;
-}): Stream.Stream<void> {
-  const subscribe = options?.subscribeBootstrapsChanged;
-  if (subscribe === undefined) {
-    return Stream.tick(PLATFORM_POLL_INTERVAL);
-  }
-  const hasPendingReadyTargets = options?.hasPendingReadyTargets ?? (() => false);
-  const wakeSources: Array<Stream.Stream<void>> = [signalStream(subscribe)];
-  if (options?.addFocusListener !== undefined) {
-    wakeSources.push(signalStream(options.addFocusListener));
-  }
-  if (options?.addVisibilityListener !== undefined) {
-    wakeSources.push(signalStream(options.addVisibilityListener));
-  }
-  // Subscribe to event sources before the initial t=0 tick so early push signals are never missed.
-  wakeSources.push(Stream.tick(PLATFORM_PUSH_POLL_INTERVAL));
-
-  return Stream.unwrap(
-    Effect.gen(function* () {
-      const wakeQueue = yield* Queue.sliding<void>(1);
-      yield* Effect.forkScoped(
-        Stream.mergeAll(wakeSources, { concurrency: "unbounded" }).pipe(
-          Stream.runForEach(() => Queue.offer(wakeQueue, undefined).pipe(Effect.asVoid)),
-        ),
-        { startImmediately: true },
-      );
-      const waitForNextTrigger: Effect.Effect<void> = Effect.suspend(() => {
-        const takeWake = Queue.take(wakeQueue);
-        return hasPendingReadyTargets()
-          ? takeWake.pipe(Effect.timeoutOption(PLATFORM_POLL_INTERVAL), Effect.asVoid)
-          : takeWake;
-      });
-      return Stream.fromEffect(waitForNextTrigger).pipe(Stream.repeat(Schedule.forever));
-    }),
-  );
-}
-
-export function secondaryBearerExpiresAtEpochMs(
+function secondaryBearerExpiresAtEpochMs(
   issuedAtEpochMs: number,
   expiresInSeconds: number,
 ): number {
   return issuedAtEpochMs + Math.max(0, expiresInSeconds * 1_000);
 }
 
-export function secondaryBearerRefreshAtEpochMs(
+function secondaryBearerRefreshAtEpochMs(
   issuedAtEpochMs: number,
   expiresInSeconds: number,
 ): number {
@@ -626,7 +632,7 @@ export type PrimaryEnvironmentTargetRead =
       readonly cause: unknown;
     };
 
-export function readPrimaryEnvironmentTargetResult(
+function readPrimaryEnvironmentTargetResult(
   topologyRead: DesktopBootstrapsRead,
 ): PrimaryEnvironmentTargetRead {
   if (topologyRead._tag === "Failure") return topologyRead;
@@ -637,7 +643,7 @@ export function readPrimaryEnvironmentTargetResult(
   }
 }
 
-export function primaryRegistrationToRetainAfterTopologyRead(
+function primaryRegistrationToRetainAfterTopologyRead(
   previous: ReadonlyMap<string, CachedPlatformRegistration>,
   topologyRead: PrimaryEnvironmentTargetRead,
 ): CachedPlatformRegistration | undefined {
@@ -720,177 +726,98 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
   );
 }
 
-function isReadySecondaryBootstrap(entry: DesktopEnvironmentBootstrap): boolean {
-  return (
-    entry.httpBaseUrl !== null && entry.wsBaseUrl !== null && entry.bootstrapToken !== undefined
-  );
-}
+const layerPlatformConnectionSource = Layer.effect(
+  PlatformConnectionSource.PlatformConnectionSource,
+  Effect.gen(function* () {
+    if (isHostedStaticApp() || isLocalEnvironmentDisabled()) {
+      return PlatformConnectionSource.PlatformConnectionSource.of({
+        registrations: Stream.empty,
+      });
+    }
+    const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
+    const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
 
-export interface SecondaryConnectionRegistrationLoad {
-  readonly registration: BearerConnectionRegistration;
-  readonly expiresAtEpochMs: number;
-  readonly refreshAtEpochMs: number;
-}
+    const buildPlatformRegistrations = Effect.gen(function* () {
+      const previous = yield* Ref.get(cacheRef);
+      const nowEpochMs = yield* Clock.currentTimeMillis;
+      const next = new Map<string, CachedPlatformRegistration>();
+      const registrations: Array<PlatformConnectionRegistration> = [];
 
-export interface PlatformRegistrationStreamOptions {
-  readonly readBootstraps?: () => DesktopBootstrapsRead;
-  readonly loadPrimary?: (
-    target: PrimaryEnvironmentTarget,
-  ) => Effect.Effect<PrimaryConnectionRegistration, ConnectionAttemptError>;
-  readonly loadSecondary?: (
-    entry: DesktopEnvironmentBootstrap,
-  ) => Effect.Effect<SecondaryConnectionRegistrationLoad, ConnectionAttemptError>;
-  readonly subscribeBootstrapsChanged?: (listener: () => void) => () => void;
-  readonly addFocusListener?: (listener: () => void) => () => void;
-  readonly addVisibilityListener?: (listener: () => void) => () => void;
-}
+      const topologyRead = readDesktopBootstrapsResult();
+      const primaryTopologyRead = readPrimaryEnvironmentTargetResult(topologyRead);
+      const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
+        previous,
+        primaryTopologyRead,
+      );
+      if (retainedPrimary !== undefined) {
+        next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, retainedPrimary);
+        registrations.push(retainedPrimary.registration);
+      }
 
-export function createPlatformRegistrationStream(
-  options?: PlatformRegistrationStreamOptions,
-): Stream.Stream<ReadonlyArray<PlatformConnectionRegistration>> {
-  const readBootstraps = options?.readBootstraps ?? readDesktopBootstrapsResult;
-  const loadPrimary = options?.loadPrimary ?? loadPrimaryConnectionRegistration;
-  const loadSecondary = options?.loadSecondary ?? loadSecondaryConnectionRegistration;
-
-  return Stream.unwrap(
-    Effect.gen(function* () {
-      const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
-      const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
-      let pendingReadyTargets = false;
-
-      const buildPlatformRegistrations = Effect.gen(function* () {
-        const previous = yield* Ref.get(cacheRef);
-        const nowEpochMs = yield* Clock.currentTimeMillis;
-        const next = new Map<string, CachedPlatformRegistration>();
-        const registrations: Array<PlatformConnectionRegistration> = [];
-        let nextHasPendingReadyTargets = false;
-
-        const topologyRead = readBootstraps();
-        const primaryTopologyRead = readPrimaryEnvironmentTargetResult(topologyRead);
-        const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
-          previous,
-          primaryTopologyRead,
-        );
-        if (retainedPrimary !== undefined) {
-          next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, retainedPrimary);
-          registrations.push(retainedPrimary.registration);
-        }
-
-        if (primaryTopologyRead._tag === "Failure") {
-          yield* Effect.logWarning("Could not read the primary environment topology.", {
-            cause: primaryTopologyRead.cause,
-          });
-        } else if (primaryTopologyRead.target !== null) {
-          const primaryTarget = primaryTopologyRead.target;
-          const signature = `primary|${primaryTarget.httpBaseUrl}|${primaryTarget.wsBaseUrl}`;
-          const cached = previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID);
-          if (
-            cached !== undefined &&
-            canReuseCachedPlatformRegistration(cached, signature, nowEpochMs)
-          ) {
-            next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cached);
-            registrations.push(cached.registration);
-          } else {
-            const built = yield* loadPrimary(primaryTarget).pipe(
-              Effect.tapError((error) =>
-                Effect.logWarning("Could not discover the primary environment.", { error }),
-              ),
-              Effect.option,
-            );
-            if (Option.isSome(built)) {
-              const cacheEntry = { signature, registration: built.value };
-              next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
-              registrations.push(built.value);
-            } else {
-              nextHasPendingReadyTargets = true;
-            }
+      if (primaryTopologyRead._tag === "Failure") {
+        yield* Effect.logWarning("Could not read the primary environment topology.", {
+          cause: primaryTopologyRead.cause,
+        });
+      } else if (primaryTopologyRead.target !== null) {
+        const primaryTarget = primaryTopologyRead.target;
+        const signature = `primary|${primaryTarget.target.httpBaseUrl}|${primaryTarget.target.wsBaseUrl}`;
+        const cached = previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID);
+        if (
+          cached !== undefined &&
+          canReuseCachedPlatformRegistration(cached, signature, nowEpochMs)
+        ) {
+          next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cached);
+          registrations.push(cached.registration);
+        } else {
+          const built = yield* loadPrimaryConnectionRegistration(primaryTarget).pipe(
+            Effect.tapError((error) =>
+              Effect.logWarning("Could not discover the primary environment.", { error }),
+            ),
+            Effect.option,
+          );
+          if (Option.isSome(built)) {
+            const cacheEntry = { signature, registration: built.value };
+            next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
+            registrations.push(built.value);
           }
         }
+      }
 
-        for (const [id, cached] of secondaryRegistrationsToRetainAfterTopologyRead(
-          previous,
-          topologyRead,
-          nowEpochMs,
-        )) {
-          next.set(id, cached);
-          registrations.push(cached.registration);
-        }
+      for (const [id, cached] of secondaryRegistrationsToRetainAfterTopologyRead(
+        previous,
+        topologyRead,
+        nowEpochMs,
+      )) {
+        next.set(id, cached);
+        registrations.push(cached.registration);
+      }
 
-        if (topologyRead._tag === "Failure") {
-          yield* Effect.logWarning("Could not read the desktop-local backend topology.", {
-            cause: topologyRead.cause,
-          });
-        } else {
-          const rejected = yield* Ref.get(rejectedRef);
-          const nextRejected = new Map<string, RejectedSecondaryBootstrap>();
-          for (const bootstrap of topologyRead.secondaries) {
-            // Token rotation only controls exchange retries; dropping endpoint bearers also clears drafts.
-            const endpointSignature = `${bootstrap.httpBaseUrl}|${bootstrap.wsBaseUrl}`;
-            const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}`;
-            const cached = previous.get(bootstrap.id);
-            // Rotation may mean a restart; retain the old bearer if the new exchange fails.
+      if (topologyRead._tag === "Failure") {
+        yield* Effect.logWarning("Could not read the desktop-local backend topology.", {
+          cause: topologyRead.cause,
+        });
+      } else {
+        const rejected = yield* Ref.get(rejectedRef);
+        const nextRejected = new Map<string, RejectedSecondaryBootstrap>();
+        for (const bootstrap of topologyRead.secondaries) {
+          // Token rotation only controls exchange retries; dropping endpoint bearers also clears drafts.
+          const endpointSignature = `${bootstrap.httpBaseUrl}|${bootstrap.wsBaseUrl}`;
+          const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}`;
+          const cached = previous.get(bootstrap.id);
+          // Rotation may mean a restart; retain the old bearer if the new exchange fails.
+          if (
+            cached !== undefined &&
+            cached.bootstrapToken === bootstrap.bootstrapToken &&
+            canReuseCachedPlatformRegistration(cached, endpointSignature, nowEpochMs)
+          ) {
+            next.set(bootstrap.id, cached);
+            registrations.push(cached.registration);
+            continue;
+          }
+          const previouslyRejected = rejected.get(bootstrap.id);
+          if (isRejectedSecondaryBootstrap(previouslyRejected, signature, nowEpochMs)) {
+            nextRejected.set(bootstrap.id, previouslyRejected);
             if (
-              cached !== undefined &&
-              cached.bootstrapToken === bootstrap.bootstrapToken &&
-              canReuseCachedPlatformRegistration(cached, endpointSignature, nowEpochMs)
-            ) {
-              next.set(bootstrap.id, cached);
-              registrations.push(cached.registration);
-              continue;
-            }
-            const previouslyRejected = rejected.get(bootstrap.id);
-            if (isRejectedSecondaryBootstrap(previouslyRejected, signature, nowEpochMs)) {
-              nextRejected.set(bootstrap.id, previouslyRejected);
-              if (
-                cached !== undefined &&
-                canRetainCachedPlatformRegistrationAfterRefreshFailure(
-                  cached,
-                  endpointSignature,
-                  nowEpochMs,
-                )
-              ) {
-                next.set(bootstrap.id, cached);
-                registrations.push(cached.registration);
-              }
-              continue;
-            }
-            const built = yield* loadSecondary(bootstrap).pipe(
-              Effect.tapError((error) =>
-                Effect.logWarning("Could not connect a desktop-local backend.", {
-                  id: bootstrap.id,
-                  error,
-                }),
-              ),
-              Effect.tapError((error) =>
-                isRejectedBootstrapCredentialError(error)
-                  ? // Start backoff at rejection; this poll can outlast the first delay.
-                    Clock.currentTimeMillis.pipe(
-                      Effect.map((rejectedAtEpochMs) =>
-                        nextRejected.set(
-                          bootstrap.id,
-                          nextRejectedSecondaryBootstrap(
-                            previouslyRejected,
-                            signature,
-                            rejectedAtEpochMs,
-                          ),
-                        ),
-                      ),
-                    )
-                  : Effect.void,
-              ),
-              Effect.option,
-            );
-            if (Option.isSome(built)) {
-              const cacheEntry = {
-                signature: endpointSignature,
-                ...(bootstrap.bootstrapToken === undefined
-                  ? {}
-                  : { bootstrapToken: bootstrap.bootstrapToken }),
-                ...built.value,
-              };
-              next.set(bootstrap.id, cacheEntry);
-              registrations.push(built.value.registration);
-            } else if (
               cached !== undefined &&
               canRetainCachedPlatformRegistrationAfterRefreshFailure(
                 cached,
@@ -901,80 +828,67 @@ export function createPlatformRegistrationStream(
               next.set(bootstrap.id, cached);
               registrations.push(cached.registration);
             }
-            if (
-              isReadySecondaryBootstrap(bootstrap) &&
-              !next.has(bootstrap.id) &&
-              !nextRejected.has(bootstrap.id)
-            ) {
-              nextHasPendingReadyTargets = true;
-            }
+            continue;
           }
-          yield* Ref.set(rejectedRef, nextRejected);
+          const built = yield* loadSecondaryConnectionRegistration(bootstrap).pipe(
+            Effect.tapError((error) =>
+              Effect.logWarning("Could not connect a desktop-local backend.", {
+                id: bootstrap.id,
+                error,
+              }),
+            ),
+            Effect.tapError((error) =>
+              isRejectedBootstrapCredentialError(error)
+                ? // Start backoff at rejection; this poll can outlast the first delay.
+                  Clock.currentTimeMillis.pipe(
+                    Effect.map((rejectedAtEpochMs) =>
+                      nextRejected.set(
+                        bootstrap.id,
+                        nextRejectedSecondaryBootstrap(
+                          previouslyRejected,
+                          signature,
+                          rejectedAtEpochMs,
+                        ),
+                      ),
+                    ),
+                  )
+                : Effect.void,
+            ),
+            Effect.option,
+          );
+          if (Option.isSome(built)) {
+            const cacheEntry = {
+              signature: endpointSignature,
+              ...(bootstrap.bootstrapToken === undefined
+                ? {}
+                : { bootstrapToken: bootstrap.bootstrapToken }),
+              ...built.value,
+            };
+            next.set(bootstrap.id, cacheEntry);
+            registrations.push(built.value.registration);
+          } else if (
+            cached !== undefined &&
+            canRetainCachedPlatformRegistrationAfterRefreshFailure(
+              cached,
+              endpointSignature,
+              nowEpochMs,
+            )
+          ) {
+            next.set(bootstrap.id, cached);
+            registrations.push(cached.registration);
+          }
         }
+        yield* Ref.set(rejectedRef, nextRejected);
+      }
 
-        yield* Ref.set(cacheRef, next);
-        pendingReadyTargets = nextHasPendingReadyTargets;
-        return registrations as ReadonlyArray<PlatformConnectionRegistration>;
-      }).pipe(
-        Effect.provide(FetchHttpClient.layer),
-        Effect.provideService(ClientCapabilities.ClientAppVersion, APP_VERSION),
-      );
+      yield* Ref.set(cacheRef, next);
+      return registrations as ReadonlyArray<PlatformConnectionRegistration>;
+    }).pipe(Effect.provide(FetchHttpClient.layer));
 
-      const triggers = createPlatformRegistrationTriggers({
-        ...(options?.subscribeBootstrapsChanged === undefined
-          ? {}
-          : { subscribeBootstrapsChanged: options.subscribeBootstrapsChanged }),
-        ...(options?.addFocusListener === undefined
-          ? {}
-          : { addFocusListener: options.addFocusListener }),
-        ...(options?.addVisibilityListener === undefined
-          ? {}
-          : { addVisibilityListener: options.addVisibilityListener }),
-        hasPendingReadyTargets: () => pendingReadyTargets,
-      });
-
-      return triggers.pipe(Stream.mapEffect(() => buildPlatformRegistrations));
-    }),
-  );
-}
-
-const layerPlatformConnectionSource = Layer.effect(
-  PlatformConnectionSource.PlatformConnectionSource,
-  Effect.sync(() => {
-    if (isLocalEnvironmentDisabled()) {
-      return PlatformConnectionSource.PlatformConnectionSource.of({
-        registrations: Stream.empty,
-      });
-    }
-    const bridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
-    const onBootstrapsChanged = bridge?.onLocalEnvironmentBootstrapsChanged;
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: createPlatformRegistrationStream({
-        ...(onBootstrapsChanged === undefined
-          ? {}
-          : {
-              subscribeBootstrapsChanged: (listener) => onBootstrapsChanged.call(bridge, listener),
-            }),
-        ...(typeof window === "undefined"
-          ? {}
-          : {
-              addFocusListener: (listener) => {
-                window.addEventListener("focus", listener);
-                return () => window.removeEventListener("focus", listener);
-              },
-            }),
-        ...(typeof document === "undefined"
-          ? {}
-          : {
-              addVisibilityListener: (listener) => {
-                const onVisibilityChange = () => {
-                  if (!document.hidden) listener();
-                };
-                document.addEventListener("visibilitychange", onVisibilityChange);
-                return () => document.removeEventListener("visibilitychange", onVisibilityChange);
-              },
-            }),
-      }),
+      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
+        Stream.mapEffect(() => buildPlatformRegistrations),
+      ),
     });
   }),
 );

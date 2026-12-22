@@ -5,17 +5,14 @@ import {
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  ProjectId,
   ThreadId,
 } from "@onicode/contracts";
-import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
@@ -200,21 +197,15 @@ vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   )) as never,
 }));
 
-import { DraftId, composerTargetKey, useComposerDraftStore } from "~/composerDraftStore";
-import {
-  addPreparingComposerImages,
-  removePreparingComposerImages,
-} from "../chat/preparingComposerImages";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
-import { dispatchPreviewAction } from "./previewActionBus";
 import { PreviewView } from "./PreviewView";
-import { ToastProvider, toastManager } from "~/components/ui/toast";
+import { ToastProvider } from "~/components/ui/toast";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 
-const PNG = "data:image/png;base64,iVBORw0KGgo=";
 const TEST_THREAD_REF = {
   environmentId: EnvironmentId.make("environment-1"),
   threadId: ThreadId.make("thread-1"),
@@ -230,21 +221,6 @@ function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnot
       {...(onSendAnnotation ? { onSendAnnotation } : {})}
     />
   );
-}
-
-function annotation(id: string, screenshot: unknown = null) {
-  return {
-    id,
-    pageUrl: "https://example.com/dashboard",
-    pageTitle: "Dashboard",
-    comment: "Tighten this spacing",
-    elements: [],
-    regions: [],
-    strokes: [],
-    styleChanges: [],
-    screenshot,
-    createdAt: "2026-07-27T00:00:00.000Z",
-  };
 }
 
 // The mocked modules and stores are shared by the whole file, so every test starts by
@@ -298,7 +274,6 @@ describe("PreviewView", () => {
 
   it.each([
     { kind: "screenshot", capture: "Capture screenshot", saved: "Screenshot saved" },
-    { kind: "recording", capture: "Stop recording", saved: "Recording saved" },
   ] as const)("stages a saved $kind in its chat from Attach to chat", async (capture) => {
     setup();
     const artifact = savedCapture(capture.kind);
@@ -327,85 +302,5 @@ describe("PreviewView", () => {
       .element(page.getByText("Open the chat this capture came from and try again."))
       .toBeVisible();
     expect(mocks.readArtifact).toHaveBeenCalledOnce();
-  });
-
-  it.each([
-    { reason: "its crop is malformed", dataUrl: "data:image/png;base64,%%%", full: false },
-    { reason: "pending attachments hold the last slot", dataUrl: PNG, full: true },
-    { reason: "an unsent thread's reservations fill it", dataUrl: PNG, full: true, unsent: true },
-  ])("still sends annotation text without the screenshot when $reason", async (row) => {
-    setup();
-    const store = useComposerDraftStore.getState();
-    // An unsent thread keeps its draft and reservations under its draft id.
-    const draftId = DraftId.make("preview-unsent-thread");
-    if (row.unsent) {
-      store.setProjectDraftThreadId(
-        scopeProjectRef(TEST_THREAD_REF.environmentId, ProjectId.make("preview-project")),
-        draftId,
-        { threadId: TEST_THREAD_REF.threadId },
-      );
-    }
-    const key = row.unsent ? draftId : composerTargetKey(TEST_THREAD_REF);
-    using _draft = {
-      [Symbol.dispose]: () => {
-        store.clearComposerContent(TEST_THREAD_REF);
-        if (row.unsent) store.clearDraftThread(draftId);
-        removePreparingComposerImages(key, new Set(["reserved"]));
-      },
-    };
-    using toasts = vi.spyOn(toastManager, "add");
-    if (row.full) {
-      store.addFiles(
-        TEST_THREAD_REF,
-        Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) => ({
-          type: "file" as const,
-          id: `held-${index}`,
-          name: `held-${index}.txt`,
-          mimeType: "text/plain",
-          sizeBytes: 1,
-          file: new File(["x"], `held-${index}.txt`),
-        })),
-      );
-      addPreparingComposerImages(key, [
-        { id: "reserved", name: "shot.png", file: new File(["png"], "shot.png"), hidden: false },
-      ]);
-    }
-    const picked = annotation("annotation-2", {
-      dataUrl: row.dataUrl,
-      width: 10,
-      height: 10,
-      cropRect: { x: 0, y: 0, width: 10, height: 10 },
-    });
-    const onSendAnnotation = vi.fn();
-    mocks.pickElement.mockResolvedValue({ annotation: picked, submission: "send" });
-    await using _screen = await render(view(onSendAnnotation));
-    await userEvent.click(page.getByRole("button", { name: "Annotate preview" }));
-
-    const sent = { ...picked, screenshot: null };
-    await vi.waitFor(() => expect(onSendAnnotation).toHaveBeenCalledWith(sent, null));
-    expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(TEST_THREAD_REF, sent);
-    expect(mocks.addImage).not.toHaveBeenCalled();
-    expect(toasts).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: row.full
-          ? "The attachment limit has been reached."
-          : "Could not capture the picked element",
-      }),
-    );
-  });
-
-  it("keeps the find query when Escape cancels an IME composition", async () => {
-    setup();
-    await using _screen = await render(
-      <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible />,
-    );
-    act(() => dispatchPreviewAction("find"));
-    const find = page.getByRole("searchbox", { name: "Find in page" });
-    await userEvent.fill(find, "read");
-    // Only a trusted key runs the input's native Escape.
-    await cdp().send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
-    await expect.element(find).toHaveValue("readに");
-    await userEvent.keyboard("{Escape}");
-    await expect.element(find).toHaveValue("readに");
   });
 });

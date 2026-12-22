@@ -1,12 +1,10 @@
-import {
-  parseRunCodeHeader,
-  type ProviderApprovalOption,
-  type ProviderUserInputAnswers,
-  type UserInputQuestion,
+import type {
+  ProviderApprovalOption,
+  ProviderUserInputAnswers,
+  UserInputQuestion,
 } from "@onicode/contracts";
 import { isWorkspaceImagePreviewPath } from "@onicode/shared/filePreview";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
-import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -15,7 +13,6 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type * as EffectAcpErrors from "effect-acp/errors";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
 import {
@@ -43,11 +40,7 @@ import {
 } from "./AntigravityEditLocation.ts";
 
 const TOOL_TEXT_LIMIT = 8_000;
-/** Matches `RESULT_TEXT_MAX_BYTES.antigravity` so inline `run_code` results keep their whole body in preview. */
-const RUN_CODE_TEXT_LIMIT = 9 * 1024;
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
-const RUN_CODE_PREVIEW_TRUNCATED = "\n\n… [output truncated in preview] …\n\n";
-const COMPARED_CUT_TAIL = TOOL_TEXT_LIMIT - 64;
 const COMMAND_LINE_TRUNCATED = "\n\n[Command truncated]";
 const QUESTION_LABEL_LIMIT = 512;
 
@@ -66,10 +59,6 @@ const NativeToolFields = Schema.Struct({
   exitCode: Schema.optional(Schema.Int),
   exit_code: Schema.optional(Schema.Int),
   imagePath: Schema.optional(Schema.String),
-  image_path: Schema.optional(Schema.String),
-  Path: Schema.optional(Schema.String),
-  AbsolutePath: Schema.optional(Schema.String),
-  absolute_path: Schema.optional(Schema.String),
 });
 const decodeNativeToolFields = Schema.decodeUnknownOption(NativeToolFields);
 const decodeSingleAnswer = Schema.decodeUnknownOption(
@@ -89,17 +78,11 @@ export function antigravityToolOutlivesPrompt(toolCall: AcpToolCallState): boole
   return antigravityCommandOutlivesPrompt(toolCall);
 }
 
-/** A background daemon command (`IsDaemon: true`) that runs indefinitely and must stay untouched. */
-export function isAntigravityDaemonCommand(toolCall: AcpToolCallState): boolean {
-  if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return false;
-  const input = toolCall.data.rawInput;
-  return toolCall.kind === "execute" && Predicate.isObject(input) && input.IsDaemon === true;
-}
-
 /** A non-daemon command the agent awaits; unlike a schedule, it reports progress while it runs. */
 export function antigravityCommandOutlivesPrompt(toolCall: AcpToolCallState): boolean {
   if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return false;
-  return toolCall.kind === "execute" && !isAntigravityDaemonCommand(toolCall);
+  const input = toolCall.data.rawInput;
+  return toolCall.kind === "execute" && !(Predicate.isObject(input) && input.IsDaemon === true);
 }
 
 /** Native questions share the permission method, but their choices are not approvals. */
@@ -126,7 +109,9 @@ function antigravitySecurityWarning(option: EffectAcpSchema.PermissionOption): s
   const warning = Option.getOrUndefined(decodeSecurityWarning(meta[SECURITY_WARNING_META_KEY]));
   const text = warning?.message?.trim() || warning?.title?.trim();
   if (!text) return undefined;
-  return boundQuestionText(text, WARNING_TEXT_LIMIT);
+  return text.length > WARNING_TEXT_LIMIT
+    ? copyBoundedText(`${text.slice(0, WARNING_TEXT_LIMIT - 3)}...`)
+    : text;
 }
 
 export function antigravityApprovalOptions(
@@ -162,7 +147,8 @@ function copyBoundedText(text: string): string {
 
 function boundQuestionText(text: string, limit: number): string {
   if (text.length <= limit) return text;
-  return copyBoundedText(`${text.slice(0, graphemeFloor(text, limit - 3))}...`);
+  const prefix = text.slice(0, limit - 3).replace(/[\uD800-\uDBFF]$/u, "");
+  return copyBoundedText(`${prefix}...`);
 }
 
 function questionLabel(option: EffectAcpSchema.PermissionOption): string {
@@ -317,8 +303,6 @@ export const extractAntigravityElicitationForm: NonNullable<
   AcpAdapterFlavor["extractElicitationForm"]
 > = (request) => {
   if (request.mode !== "form" || !isAskQuestionForm(request.requestedSchema)) return undefined;
-  // A form with no question (Onicode's own consent form) would be a card nobody can answer.
-  if (Object.keys(request.requestedSchema.properties).length === 0) return undefined;
   const form = parseElicitationForm(request.requestedSchema, request.message);
   if (form === undefined) return undefined;
   const { properties } = request.requestedSchema;
@@ -484,30 +468,10 @@ export function makeAntigravityUserInputResponse(
   return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : undefined;
 }
 
-function boundRunCodeText(text: string, limit = TOOL_TEXT_LIMIT): string {
-  if (text.length <= limit) return text;
-  const headerEnd = text.indexOf("\n");
-  if (headerEnd < 0) {
-    return copyBoundedText(
-      `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
-    );
-  }
-  const header = text.slice(0, headerEnd);
-  const available = limit - header.length - RUN_CODE_PREVIEW_TRUNCATED.length;
-  if (available <= 64) {
-    return copyBoundedText(
-      `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
-    );
-  }
-  const tail = text.slice(graphemeCeil(text, text.length - available));
-  return copyBoundedText(`${header}${RUN_CODE_PREVIEW_TRUNCATED}${tail}`);
-}
-
 function boundText(text: string, limit = TOOL_TEXT_LIMIT): string {
-  if (text.length <= limit) return text;
-  return copyBoundedText(
-    `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
-  );
+  return text.length <= limit
+    ? text
+    : copyBoundedText(`${TOOL_TEXT_TRUNCATED}${text.slice(-limit)}`);
 }
 
 function boundCommandText(text: string, limit = TOOL_TEXT_LIMIT): string {
@@ -517,10 +481,7 @@ function boundCommandText(text: string, limit = TOOL_TEXT_LIMIT): string {
   ) {
     return text;
   }
-  if (parseRunCodeHeader(text) !== undefined) {
-    return boundRunCodeText(text, limit);
-  }
-  const tail = text.slice(graphemeCeil(text, text.length - limit));
+  const tail = text.slice(-limit).replace(/^[\uDC00-\uDFFF]/u, "");
   return copyBoundedText(`${TOOL_TEXT_TRUNCATED}${tail}`);
 }
 
@@ -532,7 +493,7 @@ function boundCommandLine(text: string, limit = TOOL_TEXT_LIMIT): string {
   ) {
     return text;
   }
-  const head = text.slice(0, graphemeFloor(text, limit));
+  const head = text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
   return copyBoundedText(`${head}${COMMAND_LINE_TRUNCATED}`);
 }
 
@@ -550,25 +511,7 @@ const COMMAND_TEXT_FIELDS = new Set([
 export { boundText as boundAntigravityToolText };
 
 /** True when bounding cut some of this text. */
-export const isCutAntigravityToolText = (text: string) =>
-  text.includes(TOOL_TEXT_TRUNCATED) || text.includes(RUN_CODE_PREVIEW_TRUNCATED);
-// Builds cut at different places inside the character at the boundary (an emoji's low half, a
-// skin tone), so cut text compares by the tail every build kept.
-export const comparableAntigravityToolText = (text: string) => {
-  if (text.startsWith(TOOL_TEXT_TRUNCATED)) {
-    return `${TOOL_TEXT_TRUNCATED}${text.slice(-COMPARED_CUT_TAIL)}`;
-  }
-  const markerIndex = text.indexOf(RUN_CODE_PREVIEW_TRUNCATED);
-  if (markerIndex !== -1) {
-    const tail = text.slice(markerIndex + RUN_CODE_PREVIEW_TRUNCATED.length);
-    const comparedTailLength = Math.max(
-      0,
-      TOOL_TEXT_LIMIT - markerIndex - RUN_CODE_PREVIEW_TRUNCATED.length - 64,
-    );
-    return `${text.slice(0, markerIndex)}${RUN_CODE_PREVIEW_TRUNCATED}${tail.slice(-comparedTailLength)}`;
-  }
-  return text;
-};
+export const isCutAntigravityToolText = (text: string) => text.includes(TOOL_TEXT_TRUNCATED);
 
 interface ToolPayloadBudget {
   nodes: number;
@@ -606,9 +549,7 @@ function sanitizeToolValue(
           : COMMAND_TEXT_FIELDS.has(field)
             ? boundCommandText
             : boundText;
-    const isRunCodeText = bound === boundCommandText && parseRunCodeHeader(value) !== undefined;
-    const textLimit = isRunCodeText ? RUN_CODE_TEXT_LIMIT : TOOL_TEXT_LIMIT;
-    const text = bound(value, Math.min(textLimit, budget.text));
+    const text = bound(value, Math.min(TOOL_TEXT_LIMIT, budget.text));
     budget.text -= text.length;
     return text;
   }
@@ -931,12 +872,6 @@ function antigravityUpdateSteps(
   );
 }
 
-const ANTIGRAVITY_UPDATE_STEPS_TITLES = new Set([
-  "Run update_steps",
-  "Running update_steps",
-  "Run update_steps?",
-]);
-
 const isAntigravityConversationId = Schema.is(Schema.String.check(Schema.isUUID()));
 
 /**
@@ -983,7 +918,6 @@ export function isAntigravityForwardedChildToolUpdate(
  */
 export function makeAntigravityUpdateStepsPlans() {
   const calls = new Set<string>();
-  const lastSignatureByCall = new Map<string, string>();
   return (
     notification: EffectAcpSchema.SessionNotification,
   ): EffectAcpSchema.SessionNotification | undefined => {
@@ -996,34 +930,17 @@ export function makeAntigravityUpdateStepsPlans() {
     }
     const key = `${notification.sessionId}\u0000${update.toolCallId}`;
     if (
-      typeof update.title === "string" &&
-      ANTIGRAVITY_UPDATE_STEPS_TITLES.has(update.title) &&
+      update.title === "Run update_steps" &&
       (update.kind === undefined || update.kind === null || update.kind === "other")
     ) {
       calls.add(key);
     }
     if (!calls.has(key)) return notification;
-    const isTerminal = update.status === "completed" || update.status === "failed";
-    if (isTerminal) calls.delete(key);
-    // A rejected or failed update_steps call never committed its steps.
-    if (update.status === "failed") {
-      lastSignatureByCall.delete(key);
-      return undefined;
-    }
+    if (update.status === "completed" || update.status === "failed") calls.delete(key);
     const entries = antigravityUpdateSteps(update.rawInput);
-    if (entries === undefined) {
-      if (isTerminal) lastSignatureByCall.delete(key);
-      return undefined;
-    }
-    const signature = JSON.stringify(entries);
-    const duplicate = lastSignatureByCall.get(key) === signature;
-    if (isTerminal) {
-      lastSignatureByCall.delete(key);
-    } else {
-      lastSignatureByCall.set(key, signature);
-    }
-    if (duplicate) return undefined;
-    return { ...notification, update: { sessionUpdate: "plan", entries } };
+    return entries === undefined
+      ? undefined
+      : { ...notification, update: { sessionUpdate: "plan", entries } };
   };
 }
 
@@ -1049,9 +966,7 @@ function localImagePath(imagePath: string | undefined): string | undefined {
 }
 
 function hasTruncatedText(value: unknown): boolean {
-  if (typeof value === "string") {
-    return value.startsWith(TOOL_TEXT_TRUNCATED) || value.includes(RUN_CODE_PREVIEW_TRUNCATED);
-  }
+  if (typeof value === "string") return value.startsWith(TOOL_TEXT_TRUNCATED);
   return Predicate.isObject(value) && Object.values(value).some(hasTruncatedText);
 }
 
@@ -1112,7 +1027,7 @@ const ANTIGRAVITY_EDIT_PATH_KEYS = [
   "absolute_path",
   "Path",
 ] as const;
-export const ANTIGRAVITY_READ_PATH_KEYS = [
+const ANTIGRAVITY_READ_PATH_KEYS = [
   "AbsolutePath",
   "absolute_path",
   "Path",
@@ -1233,11 +1148,7 @@ export function normalizeAntigravityToolCall(
   const nativeOutput = output?.combinedOutput ?? output?.combined_output;
   const aggregatedOutput = nativeOutput === undefined ? undefined : boundCommandText(nativeOutput);
   const exitCode = output?.exitCode ?? output?.exit_code;
-  const imagePath =
-    localImagePath(output?.imagePath ?? output?.image_path) ??
-    (toolCall.kind === undefined || toolCall.kind === "read" || toolCall.kind === "other"
-      ? localImagePath(input?.Path ?? input?.AbsolutePath ?? input?.absolute_path)
-      : undefined);
+  const imagePath = localImagePath(output?.imagePath);
   const sanitizedData = sanitizeAntigravityToolPayload(toolCall.data);
   const data: Record<string, unknown> = Predicate.isObject(sanitizedData) ? sanitizedData : {};
   const kind = toolCall.kind ?? (command !== undefined ? "execute" : undefined);
@@ -1620,18 +1531,6 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
 }
 
-const ANTIGRAVITY_STEER_WAITING_FOR_INTERACTION = /waiting for a permission or question answer/i;
-
-export function isAntigravitySteerWaitingForInteractionError(
-  error: EffectAcpErrors.AcpError,
-): boolean {
-  return (
-    error._tag === "AcpRequestError" &&
-    error.code === -32603 &&
-    ANTIGRAVITY_STEER_WAITING_FOR_INTERACTION.test(error.errorMessage)
-  );
-}
-
 /**
  * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
  * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
@@ -1661,9 +1560,6 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       ingestsOutput,
       hasPendingSteers,
       hasCompletedPreSteerReply,
-      hasCompletedPreSteerBoundary,
-      hasOpenForegroundTools,
-      isForegroundToolUpdate,
       isKnownToolCall,
     }) => {
       const update = notification.update;
@@ -1676,14 +1572,6 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         answeringSteer = false;
         answeredSteer = true;
         return "finalize_reply";
-      }
-      if (
-        update.sessionUpdate === "tool_call_update" &&
-        isKnownToolCall &&
-        isForegroundToolUpdate !== false &&
-        (update.status === "completed" || update.status === "failed")
-      ) {
-        return hasPendingSteers && hasOpenForegroundTools !== true ? "mark_tool_boundary" : "none";
       }
       if (
         !ingestsOutput ||
@@ -1699,21 +1587,9 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
         replyEndsInText = false;
       }
-      if (!hasPendingSteers) return "none";
-      if (hasCompletedPreSteerReply) return "release_deferred";
-      const startsPlannerOutput =
-        update.sessionUpdate === "agent_thought_chunk" ||
-        update.sessionUpdate === "agent_message_chunk" ||
-        update.sessionUpdate === "agent_thought" ||
-        update.sessionUpdate === "agent_message";
-      if (
-        hasCompletedPreSteerBoundary === true &&
-        hasOpenForegroundTools !== true &&
-        startsPlannerOutput
-      ) {
-        return "release_deferred";
-      }
-      return "none";
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      answeringSteer = true;
+      return "release_deferred";
     },
     onPermissionRequest: ({
       request,
@@ -1729,19 +1605,16 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       }
       replyOpen = true;
       answeredSteer = false;
-      if (!hasPendingSteers) return "none";
-      if (!hasCompletedPreSteerReply) return "sync_delivery";
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      answeringSteer = true;
       return "release_deferred";
     },
     onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
       replyOpen = true;
       answeredSteer = false;
       if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
-      return "release_deferred";
-    },
-    onSteerReleased: () => {
       answeringSteer = true;
-      answeredSteer = false;
+      return "release_deferred";
     },
     onReplyResumed: () => {
       replyOpen = true;

@@ -1,10 +1,13 @@
 import "vite-plus/test/config";
-import * as NodeModule from "node:module";
-import { defineConfig, mergeConfig, type UserConfig } from "vite-plus";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
+import * as NodePath from "node:path";
+import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
+import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 
 // NSIS install time tracks file count, not bytes.
@@ -16,12 +19,19 @@ import {
 
 export { shouldBundleCliDependency };
 
-// Release builds set the release channel; local builds and forks use "dev".
-const RELEASE_CHANNELS = ["stable", "dev"];
-const releaseChannel = process.env.ONICODE_RELEASE_CHANNEL?.trim() || "dev";
-if (!RELEASE_CHANNELS.includes(releaseChannel)) {
+const repoEnv = loadRepoEnv();
+const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
+// The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
+const buildVersion =
+  process.env.APP_VERSION?.trim() ||
+  resolveTaggedSourceVersion(NodePath.join(import.meta.dirname, "../.."), packageJson.version);
+const cliBuildChannel = /^[^-+]+-(?:nightly|preview)\./.test(buildVersion) ? "nightly" : "latest";
+// Official release workflows set the telemetry channel; local builds and forks use "dev".
+const TELEMETRY_CHANNELS = ["stable", "nightly", "preview", "dev"];
+const telemetryChannel = process.env.ONICODE_TELEMETRY_CHANNEL?.trim() || "dev";
+if (!TELEMETRY_CHANNELS.includes(telemetryChannel)) {
   throw new Error(
-    `ONICODE_RELEASE_CHANNEL must be one of ${RELEASE_CHANNELS.join(", ")}, got "${releaseChannel}".`,
+    `ONICODE_TELEMETRY_CHANNEL must be one of ${TELEMETRY_CHANNELS.join(", ")}, got "${telemetryChannel}".`,
   );
 }
 
@@ -60,92 +70,6 @@ const packExecutableTargets = packExecutableTarget
     ]
   : undefined;
 
-const BUILTIN_MODULES = new Set<string>(NodeModule.builtinModules);
-const isNodeBuiltin = (id: string) => id.startsWith("node:") || BUILTIN_MODULES.has(id);
-
-type PackConfig = Extract<NonNullable<UserConfig["pack"]>, readonly unknown[]>[number];
-
-const serverPackConfig: PackConfig = {
-  // SEA embeds one entry; expose the workers as hidden subcommands.
-  entry: packBootstrap
-    ? ["src/bin.ts"]
-    : packExecutable
-      ? ["src/binMain.ts"]
-      : ["src/bin.ts", "src/claude-history-worker.ts", "src/process-launcher.ts"],
-  outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
-  sourcemap: !packExecutable,
-  // V8 keeps every loaded module's source resident.
-  minify: true,
-  clean: true,
-  outputOptions: {
-    // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
-    charset: "ascii" as const,
-    keepNames: true,
-    // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
-    ...(packBootstrap ? { codeSplitting: false } : {}),
-  },
-  ...(packBootstrap
-    ? {
-        exe: {
-          fileName: "onicode",
-          outDir: "dist-exe",
-          ...(packExecutableTargets ? { targets: packExecutableTargets } : {}),
-          // Node SEA useCodeCache breaks import(), which the server needs.
-          seaConfig: {
-            useCodeCache: false,
-            // The bootstrap loads the embedded CLI with require(esm).
-            execArgv: ["--require-module"],
-            assets: cliAssets(cliAssetDir),
-          },
-        },
-      }
-    : {}),
-  // jsonc-parser's UMD main requires its own files at runtime, which the bundle cannot follow.
-  alias: { "jsonc-parser": "jsonc-parser/lib/esm/main.js" },
-  deps: {
-    // alwaysBundle=false has no opinion; neverBundle must retain transitive native acceleration.
-    alwaysBundle: shouldBundleCliDependency,
-    neverBundle: (id: string) =>
-      (packBootstrap && id === "./binMain.ts") || isExternalCliDependency(id),
-    onlyBundle: false,
-  },
-  banner: {
-    js: "#!/usr/bin/env node\n",
-  },
-  define: {
-    __ONICODE_RELEASE_CHANNEL__: JSON.stringify(releaseChannel),
-    // A build of the app with its own push gateway names it here, so its installs need no setup.
-    __ONICODE_PUSH_GATEWAY_URLS__: JSON.stringify(
-      loadRepoEnv().ONICODE_PUSH_GATEWAY_URLS?.trim() ?? "",
-    ),
-    // A build with a Sentry project names it here; without one the server never starts Sentry.
-    __ONICODE_SENTRY_SERVER_DSN__: JSON.stringify(
-      loadRepoEnv().ONICODE_SENTRY_SERVER_DSN?.trim() ?? "",
-    ),
-  },
-};
-
-const bunBridgePackConfig: PackConfig = {
-  entry: ["src/acp-mcp-bridge-bun.ts"],
-  outDir: packExecutable ? cliAssetDir : "dist",
-  format: "esm" as const,
-  sourcemap: false,
-  minify: true,
-  clean: false,
-  fixedExtension: true,
-  outputOptions: {
-    charset: "ascii" as const,
-    keepNames: true,
-    codeSplitting: false,
-  },
-  deps: {
-    // Self-contained single file materialized outside app.asar for Bun; only node:* builtins stay external.
-    alwaysBundle: (id: string) => !isNodeBuiltin(id),
-    neverBundle: (id: string) => isNodeBuiltin(id),
-    onlyBundle: false,
-  },
-};
-
 // The root config's `projects` route repo-root runs to package configs,
 // including this one. Inheriting them would make this config a container.
 const { projects: _rootTestProjects, ...baseTestConfig } = baseConfig.test ?? {};
@@ -164,7 +88,87 @@ export default mergeConfig(
         },
       },
     },
-    pack: packBootstrap ? serverPackConfig : [serverPackConfig, bunBridgePackConfig],
+    pack: {
+      plugins: [
+        {
+          // Every server module reads its version from this manifest import.
+          name: "onicode:build-version",
+          load(id) {
+            if (NodePath.resolve(id) !== serverManifestPath) return;
+            return {
+              code: JSON.stringify({ ...packageJson, version: buildVersion }),
+              moduleType: "json",
+            };
+          },
+        },
+      ],
+      // SEA embeds one entry; expose the workers as hidden subcommands.
+      entry: packBootstrap
+        ? ["src/bin.ts"]
+        : packExecutable
+          ? ["src/binMain.ts"]
+          : ["src/bin.ts", "src/claude-history-worker.ts"],
+      outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
+      sourcemap: !packExecutable,
+      // V8 keeps every loaded module's source resident.
+      minify: true,
+      clean: true,
+      outputOptions: {
+        // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
+        charset: "ascii",
+        keepNames: true,
+        // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
+        ...(packBootstrap ? { codeSplitting: false } : {}),
+      },
+      ...(packBootstrap
+        ? {
+            exe: {
+              fileName: "onicode",
+              outDir: "dist-exe",
+              ...(packExecutableTargets ? { targets: packExecutableTargets } : {}),
+              // Node SEA useCodeCache breaks import(), which the server needs.
+              seaConfig: {
+                useCodeCache: false,
+                // The bootstrap loads the embedded CLI with require(esm).
+                execArgv: ["--require-module"],
+                assets: cliAssets(cliAssetDir),
+              },
+            },
+          }
+        : {}),
+      // jsonc-parser's UMD main requires its own files at runtime, which the bundle cannot follow.
+      alias: { "jsonc-parser": "jsonc-parser/lib/esm/main.js" },
+      deps: {
+        // alwaysBundle=false has no opinion; neverBundle must retain transitive native acceleration.
+        alwaysBundle: shouldBundleCliDependency,
+        neverBundle: (id: string) =>
+          (packBootstrap && id === "./binMain.ts") || isExternalCliDependency(id),
+        onlyBundle: false,
+      },
+      banner: {
+        js: "#!/usr/bin/env node\n",
+      },
+      define: {
+        __ONICODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
+        __ONICODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
+        __ONICODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.ONICODE_RELAY_URL?.trim() ?? ""),
+        __ONICODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
+          repoEnv.ONICODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
+        ),
+        __ONICODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: JSON.stringify(
+          repoEnv.ONICODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() ?? "",
+        ),
+        __ONICODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: JSON.stringify(
+          repoEnv.ONICODE_RELAY_CLIENT_OTLP_TRACES_URL?.trim() ?? "",
+        ),
+        __ONICODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: JSON.stringify(
+          repoEnv.ONICODE_RELAY_CLIENT_OTLP_TRACES_DATASET?.trim() ?? "",
+        ),
+        __ONICODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: JSON.stringify(
+          repoEnv.ONICODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() ?? "",
+        ),
+      },
+    },
     test: {
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
       fileParallelism: false,

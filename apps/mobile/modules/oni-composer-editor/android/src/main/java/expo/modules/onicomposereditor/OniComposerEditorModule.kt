@@ -11,12 +11,7 @@ import org.json.JSONArray
 internal object OniComposerClipboard {
   // Pasted thread links become chips in JS; packages/shared/src/threadLinks.ts parses them.
   fun hasThreadLink(text: String): Boolean =
-    text.contains("oni-thread://v2/") || text.contains("oni-thread://v3/")
-
-  // JS keeps a rich-text link's destination; packages/shared/src/pastedMarkdownLinks.ts restores it.
-  private val webLink = Regex("<a\\s[^>]*href", RegexOption.IGNORE_CASE)
-
-  fun hasWebLink(html: String): Boolean = webLink.containsMatchIn(html)
+    text.contains("oni-thread://v2/") || text.contains("https://app.t3.codes/threads/")
 
   // Clipboard bridges can echo our text back without its HTML context metadata.
   private var copiedContext: Pair<String, String>? = null
@@ -117,22 +112,6 @@ internal object OniComposerClipboard {
     )
   }
 
-  // Keeps the HTML a selection copy carries.
-  @Synchronized
-  fun replaceText(context: Context, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    val clip = clipboard.primaryClip
-    val html = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).htmlText else null
-    copiedContext = null
-    clipboard.setPrimaryClip(
-      if (html == null) {
-        ClipData.newPlainText("Onicode", text)
-      } else {
-        ClipData.newHtmlText("Onicode", text, html)
-      }
-    )
-  }
-
   @Synchronized
   fun read(context: Context): Map<String, String> {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -160,10 +139,6 @@ class OniComposerEditorModule : Module() {
 
     AsyncFunction("writeContextClipboard") { text: String, fragment: String ->
       OniComposerClipboard.write(requireNotNull(appContext.reactContext), text, fragment)
-    }
-
-    AsyncFunction("replaceClipboardText") { text: String ->
-      OniComposerClipboard.replaceText(requireNotNull(appContext.reactContext), text)
     }
 
     AsyncFunction("attachContextClipboard") {
@@ -223,9 +198,6 @@ class OniComposerEditorModule : Module() {
       Prop("submitEnabled") { view: OniComposerEditorView, enabled: Boolean ->
         view.setSubmitEnabled(enabled)
       }
-      Prop("promptRecallEnabled") { view: OniComposerEditorView, enabled: Boolean ->
-        view.setPromptRecallEnabled(enabled)
-      }
       Prop("scrollEnabled") { view: OniComposerEditorView, scrollEnabled: Boolean ->
         view.setScrollEnabled(scrollEnabled)
       }
@@ -251,7 +223,6 @@ class OniComposerEditorModule : Module() {
         "onComposerFocus",
         "onComposerBlur",
         "onComposerSubmit",
-        "onComposerRecallPrompt",
         "onComposerPasteImages",
         "onComposerContextPress",
         "onComposerPasteContext",

@@ -1,10 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
 import { ProviderInstanceId } from "@onicode/contracts";
 import { RegistryContext } from "@effect/atom-react";
@@ -124,97 +121,6 @@ describe("mobile preferences state", () => {
       expect(persisted.streamingHapticsEnabled).toBe(false);
 
       unmountPreferences();
-      registry.dispose();
-    }),
-  );
-
-  it.effect("keeps a cleared preference undefined across later saves", () =>
-    Effect.gen(function* () {
-      let persisted: MobilePreferences.Preferences = { workflowQuestionKind: "feature" };
-      const persist = (patch: Partial<MobilePreferences.Preferences>) => {
-        const next: MobilePreferences.Preferences = { ...persisted, ...patch };
-        persisted = JSON.parse(JSON.stringify(next)) as MobilePreferences.Preferences;
-        return next;
-      };
-      const state = makePreferencesState({
-        load: Effect.sync(() => persisted),
-        savePatch: (patch) => Effect.sync(() => persist(patch)),
-      });
-      const registry = AtomRegistry.make();
-      const unmount = registry.mount(state.preferencesAtom);
-      yield* AtomRegistry.getResult(registry, state.preferencesAtom, { suspendOnWaiting: true });
-
-      yield* state.savePreferences.run(registry, { workflowQuestionKind: undefined });
-      yield* state.savePreferences.run(registry, { baseFontSize: 18 });
-
-      const preferences = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
-        suspendOnWaiting: true,
-      });
-      expect(preferences.workflowQuestionKind).toBeUndefined();
-      expect(preferences).toEqual({ baseFontSize: 18 });
-
-      unmount();
-      registry.dispose();
-    }),
-  );
-
-  it.effect("resolves two overlapping saves without reverting an earlier clear", () =>
-    Effect.gen(function* () {
-      let persisted: MobilePreferences.Preferences = {
-        workflowQuestionKind: "feature",
-        baseFontSize: 16,
-      };
-      const firstStarted = yield* Deferred.make<void>();
-      const releaseFirst = yield* Deferred.make<void>();
-      let calls = 0;
-      const persist = (patch: Partial<MobilePreferences.Preferences>) => {
-        const next: MobilePreferences.Preferences = { ...persisted, ...patch };
-        persisted = JSON.parse(JSON.stringify(next)) as MobilePreferences.Preferences;
-        return next;
-      };
-      const state = makePreferencesState({
-        load: Effect.sync(() => persisted),
-        savePatch: (patch) =>
-          Effect.gen(function* () {
-            calls += 1;
-            if (calls === 1) {
-              yield* Deferred.succeed(firstStarted, undefined);
-              yield* Deferred.await(releaseFirst);
-            }
-            return persist(patch);
-          }),
-      });
-      const registry = AtomRegistry.make();
-      const unmount = registry.mount(state.preferencesAtom);
-      yield* AtomRegistry.getResult(registry, state.preferencesAtom, { suspendOnWaiting: true });
-
-      const first = yield* Effect.forkChild(
-        Effect.exit(state.savePreferences.run(registry, { workflowQuestionKind: undefined })),
-        { startImmediately: true },
-      );
-      yield* Deferred.await(firstStarted);
-
-      const second = yield* Effect.forkChild(
-        Effect.exit(state.savePreferences.run(registry, { baseFontSize: 18 })),
-        { startImmediately: true },
-      );
-      expect(AsyncResult.getOrElse(registry.get(state.preferencesAtom), () => ({}))).toEqual({
-        workflowQuestionKind: undefined,
-        baseFontSize: 18,
-      });
-
-      yield* Deferred.succeed(releaseFirst, undefined);
-      const firstResult = yield* Fiber.join(first);
-      const secondResult = yield* Fiber.join(second);
-      expect(Exit.isFailure(firstResult)).toBe(false);
-      expect(Exit.isFailure(secondResult)).toBe(false);
-      expect(
-        yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
-          suspendOnWaiting: true,
-        }),
-      ).toEqual({ baseFontSize: 18 });
-
-      unmount();
       registry.dispose();
     }),
   );

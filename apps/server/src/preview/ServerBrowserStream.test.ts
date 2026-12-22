@@ -7,13 +7,11 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
-  CLIENT_VERSION_HEADER,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
   type AuthEnvironmentScope,
 } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
-import packageJson from "../../package.json" with { type: "json" };
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -361,7 +359,7 @@ it.effect.each([
         new Request(
           `http://onicode.test/api/preview-stream/ws?threadId=thread&tabId=tab${ticketParam}`,
           {
-            headers: { upgrade: "websocket", [CLIENT_VERSION_HEADER]: packageJson.version },
+            headers: { upgrade: "websocket" },
           },
         ),
       ),
@@ -394,13 +392,7 @@ it.effect("serves a tab's download only to an authorized session", () =>
     const serve = (scopes: ReadonlyArray<AuthEnvironmentScope>, url: string) =>
       Effect.gen(function* () {
         const { ticket } = yield* issueMediaTicket(auth, scopes);
-        return yield* Effect.promise(() =>
-          handler(
-            new Request(`${url}&wsTicket=${ticket}`, {
-              headers: { [CLIENT_VERSION_HEADER]: packageJson.version },
-            }),
-          ),
-        );
+        return yield* Effect.promise(() => handler(new Request(`${url}&wsTicket=${ticket}`)));
       });
     const base = "http://onicode.test/api/preview-stream/download?threadId=thread&tabId=tab";
     const denied = yield* serve([], `${base}&id=download-1`);
@@ -455,7 +447,7 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
           handler(
             new Request(
               `http://onicode.test/api/preview-stream/upload?threadId=thread&tabId=tab&chooser=${chooser}&wsTicket=${ticket}`,
-              { method: "POST", body, headers: { [CLIENT_VERSION_HEADER]: packageJson.version } },
+              { method: "POST", body },
             ),
           ),
         );
@@ -506,7 +498,7 @@ it.effect.each([
       libraries: ["libnss3.so"],
     }),
     need: "libraries",
-    command: "sudo onicode browser setup",
+    command: "sudo npx onicode browser setup",
   },
 ])("tells viewers the command that sets up the host ($need)", ({ error, need, command }) =>
   Effect.gen(function* () {

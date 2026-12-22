@@ -1,11 +1,6 @@
-import type { EnvironmentId } from "@onicode/contracts";
 import { createListedThreadGroupsCache } from "@onicode/client-runtime/state/thread-groups";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "../../state/project-icon-fallbacks";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { pickableProjectGroups } from "@onicode/client-runtime/state/project-grouping";
@@ -23,6 +18,7 @@ import {
   IDLE_THREAD_SELECTION,
   type ThreadSelectionState,
 } from "@onicode/client-runtime/state/thread-selection";
+import type { OpenThread } from "../home/HostPressurePill";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
@@ -76,6 +72,7 @@ import {
 } from "../home/home-list-filter-menu";
 import {
   buildHomeProjectScopes,
+  homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
 } from "../home/homeThreadList";
@@ -135,12 +132,14 @@ interface ThreadNavigationSidebarProps {
   readonly visible: boolean;
   readonly selectedThreadKey: string | null;
   readonly onOpenSettings: () => void;
-  readonly onOpenEnvironmentSettings: (environmentId?: EnvironmentId) => void;
+  readonly onOpenEnvironmentSettings: () => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onOpenPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onSearchQueryChange: (query: string) => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  /** Opens a thread by id, such as one named in a warning whose shell is not loaded. */
+  readonly onOpenThread: OpenThread;
   readonly onOpenThreadPullRequests: (
     thread: EnvironmentThreadShell,
     pr: ThreadPrPresentation,
@@ -247,7 +246,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
   );
-  const projectIconFallbacksByKey = useProjectIconFallbacksByKey(options.projectGroupingMode);
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
@@ -259,6 +257,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     key: scope.key,
     label: scope.title,
   }));
+  const projectIconFallbacksByKey = useMemo(
+    () => homeProjectIconFallbacksByKey(projectScopes),
+    [projectScopes],
+  );
   const projectTitleByProjectKey = useMemo(
     () =>
       new Map(
@@ -332,12 +334,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
-  const listedThreadGroups = readListedThreadGroups(
-    launchingThreads,
-    (thread) =>
-      thread.settledOverride === "settled" &&
-      !queuedThreadKeys.has(`${thread.environmentId}:${thread.id}`),
-  );
+  const listedThreadGroups = readListedThreadGroups(launchingThreads);
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -366,11 +363,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
-  const {
-    locale: snoozeMenuLocale,
-    is24Hour: snoozeMenuIs24Hour,
-    presetsByEnvironment: resolvedSnoozePresets,
-  } = useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
+  const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
+    useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
   const {
@@ -441,13 +435,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         ]
       : threadListItems;
   const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
-  const iosListPaddingBottom = Math.max(
-    selectionMode ? noticeClearance : 0,
-    Math.max(insets.bottom, 16) + 16,
-  );
+  const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.
-    selectionMode ? noticeClearance - insets.bottom : 0,
+    noticeClearance - insets.bottom,
     floatingTabsEnabled
       ? (workspace?.bottomClearance ??
           insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize) - insets.bottom
@@ -512,14 +503,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     openSwipeableRef.current?.close();
   };
   const onFabScroll = useFabScroll();
-  const { gate: swipeGate, scrollGateHandlers } = useSwipeableScrollGate({
+  const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
     onScroll: onFabScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   // Recycle equality needs project/search data for titles and favicons; keep reorder support and the minute clock on items to limit updates.
   const listExtraData = {
     snoozeMenuLocale,
-    snoozeMenuIs24Hour,
     activeNewTask,
     selectedThreadKey: selectedThreadKey ?? "",
     selectionMode,
@@ -579,9 +569,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 ) === selectedThreadKey)
             }
             project={projectByKey.get(pendingScopeKey) ?? null}
-            projectIconFallbacks={
-              projectIconFallbacksByKey.get(pendingScopeKey) ?? NO_PROJECT_ICON_FALLBACKS
-            }
+            projectIconFallbacks={projectIconFallbacksByKey.get(pendingScopeKey)}
             environmentLabel={
               environmentLabelsById.size > 1
                 ? (environmentLabelsById.get(item.pendingTask.environmentId) ?? null)
@@ -634,9 +622,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             snoozeWakeLabelText={item.snoozeWakeLabelText}
             timeLabel={item.timeLabel}
             project={projectByKey.get(scopeKey) ?? null}
-            projectIconFallbacks={
-              projectIconFallbacksByKey.get(scopeKey) ?? NO_PROJECT_ICON_FALLBACKS
-            }
+            projectIconFallbacks={projectIconFallbacksByKey.get(scopeKey)}
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={
@@ -674,6 +660,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
             canOperateThread={rowPermissions.canOperateThread}
             triageOnly={rowPermissions.triageOnly}
+            canShareWithGuest={rowPermissions.canShareWithGuest}
             canMoveThreads={rowPermissions.canMoveThreads}
             settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
             onSettleThread={settleThread}
@@ -848,7 +835,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       <>
         {header}
         <View ref={bindContainer} className="flex-1">
-          <SwipeableScrollGateProvider gate={swipeGate}>
+          <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <AnimatedLegendList
                 ref={listRef}
@@ -890,6 +877,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           </SwipeableScrollGateProvider>
           <ThreadUndoNotice
             visible={props.visible}
+            onOpenThread={props.onOpenThread}
             onClearanceChange={setNoticeClearance}
             selectionBar={selectionBar}
           />
@@ -916,7 +904,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         {listItems.length === 0 ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (
-          <SwipeableScrollGateProvider gate={swipeGate}>
+          <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
               {/* oxlint-disable-next-line onicode/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
               <AnimatedLegendList
@@ -955,6 +943,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       {header}
       <ThreadUndoNotice
         visible={props.visible}
+        onOpenThread={props.onOpenThread}
         onClearanceChange={setNoticeClearance}
         selectionBar={selectionBar}
       />

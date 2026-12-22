@@ -16,7 +16,6 @@ import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
@@ -77,13 +76,6 @@ export class BackgroundCompactions extends Context.Service<
       id: ProviderThreadId | null,
     ) => Effect.Effect<boolean>;
     readonly has: (providerThreadId: ProviderThreadId) => Effect.Effect<boolean>;
-    /** Keeps a native session ID protected from orphan cleanup across release -> SQLite commit. */
-    readonly hold: (nativeThreadId: string) => Effect.Effect<void, never, Scope.Scope>;
-    /** Snapshot of in-flight prepares and protected prepared/applying/held native session IDs. */
-    readonly activeState: Effect.Effect<{
-      readonly hasPreparing: boolean;
-      readonly nativeThreadIds: ReadonlySet<string>;
-    }>;
     readonly dropWhere: (
       predicate: (source: BackgroundCompactionSource | BackgroundCompactionStart) => boolean,
     ) => Effect.Effect<ReadonlyArray<Entry>>;
@@ -96,7 +88,6 @@ const sourceOf = (entry: Entry): BackgroundCompactionSource | BackgroundCompacti
 export const layer = Layer.sync(BackgroundCompactions, () => {
   // Each transition is synchronous. The previous object identifies its attempt.
   const entries = new Map<ProviderThreadId, Entry>();
-  const heldNativeThreadIds = new Map<string, number>();
   const current = (id: ProviderThreadId) => {
     const entry = entries.get(id);
     if (entry?.state === "ready" && entry.prepared.isInstalled?.() === false) {
@@ -114,7 +105,7 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
     ),
     take: Effect.fn("BackgroundCompactions.take")((copy) =>
       Effect.sync(() => {
-        const entry = current(copy.providerThreadId);
+        const entry = entries.get(copy.providerThreadId);
         if (entry?.state !== "ready" || entry !== copy) return false;
         entries.set(copy.providerThreadId, { ...entry, state: "applying" });
         return true;
@@ -163,37 +154,6 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
     has: Effect.fn("BackgroundCompactions.has")((id) =>
       Effect.sync(() => current(id) !== undefined),
     ),
-    hold: Effect.fn("BackgroundCompactions.hold")(function* (nativeThreadId) {
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          heldNativeThreadIds.set(
-            nativeThreadId,
-            (heldNativeThreadIds.get(nativeThreadId) ?? 0) + 1,
-          );
-        }),
-        () =>
-          Effect.sync(() => {
-            const count = heldNativeThreadIds.get(nativeThreadId);
-            if (count === undefined || count <= 1) {
-              heldNativeThreadIds.delete(nativeThreadId);
-            } else {
-              heldNativeThreadIds.set(nativeThreadId, count - 1);
-            }
-          }),
-      );
-    }),
-    activeState: Effect.sync(() => {
-      let hasPreparing = false;
-      const nativeThreadIds = new Set<string>(heldNativeThreadIds.keys());
-      for (const entry of entries.values()) {
-        if (entry.state === "starting" || entry.state === "preparing") {
-          hasPreparing = true;
-        } else {
-          nativeThreadIds.add(entry.prepared.nativeThreadId);
-        }
-      }
-      return { hasPreparing, nativeThreadIds };
-    }),
     dropWhere: Effect.fnUntraced(function* (predicate) {
       return yield* Effect.sync(() => {
         const dropped: Entry[] = [];

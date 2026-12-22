@@ -9,10 +9,10 @@ import {
   ProviderSetupError,
   type ProviderSetupInput,
 } from "@onicode/contracts";
+import { resolveCommandPath } from "@onicode/shared/shell";
 import type { VendorCliInstallDriver } from "@onicode/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -21,7 +21,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as CodexInstallation from "./CodexInstallation.ts";
-import { configuredBinaryPaths } from "./configuredBinaryPaths.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
@@ -36,6 +35,7 @@ import {
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
+const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
 const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
@@ -88,12 +88,6 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
-  // A start during a running install joins it; keep the requesting instance first for that operation.
-  let preferredCheck:
-    | { readonly operationId: string; readonly instanceId: ProviderInstanceId }
-    | undefined;
-  // A newer install's check replaces an older one, so an older runtime cannot publish last.
-  const managedRuntimeCheck = yield* FiberHandle.make();
 
   const readEntries = Effect.fn("ProviderInstallation.readEntries")(function* (
     instanceId: ProviderInstanceId,
@@ -270,32 +264,17 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   // replaces the runtime behind all of their model lists, not only the instance that asked.
   const checkManagedRuntimeInstances = Effect.fn(
     "ProviderInstallation.checkManagedRuntimeInstances",
-  )(function* (preferredInstanceId?: ProviderInstanceId) {
+  )(function* () {
     const entries = deriveProviderInstanceConfigMap(yield* settings.getSettings);
-    const listed = yield* instances.listInstances;
-    // Each check launches a runtime that unpacks about 1 GB, so they run one at a time,
-    // starting with the instance whose user asked for the install when one initiated it.
-    const ordered = preferredInstanceId
-      ? [
-          ...listed.filter((instance) => instance.instanceId === preferredInstanceId),
-          ...listed.filter((instance) => instance.instanceId !== preferredInstanceId),
-        ]
-      : listed;
-    for (const instance of ordered) {
-      // An instance missing from settings was deleted and is about to be retired.
-      const entry = entries[instance.instanceId];
-      if (
-        entry === undefined ||
-        instance.driverKind !== ANTIGRAVITY ||
-        !instance.enabled ||
-        !instance.refreshModels
-      ) {
+    for (const instance of yield* instances.listInstances) {
+      if (instance.driverKind !== ANTIGRAVITY || !instance.enabled || !instance.refreshModels) {
         continue;
       }
-      const config = yield* decodeAntigravitySettings(entry.config ?? {}).pipe(Effect.option);
+      const config = yield* decodeAntigravitySettings(
+        entries[instance.instanceId]?.config ?? {},
+      ).pipe(Effect.option);
       if (Option.isNone(config) || config.value.binaryPath) continue;
-      // A sign-out or disable interrupts this instance's check; the others still need theirs.
-      yield* instance.refreshModels().pipe(Effect.ignoreCause({ log: true }));
+      yield* instance.refreshModels().pipe(Effect.ignore({ log: true }));
       yield* providers.refreshInstance(instance.instanceId);
     }
   });
@@ -321,15 +300,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   // can finish while every client is disconnected. An operation is checked once.
   yield* antigravityInstallation.changes.pipe(
     succeededOnce,
-    Stream.runForEach((state) => {
-      const preferredInstanceId =
-        preferredCheck?.operationId === state.operationId ? preferredCheck.instanceId : undefined;
-      if (preferredCheck?.operationId === state.operationId) preferredCheck = undefined;
-      return FiberHandle.run(
-        managedRuntimeCheck,
-        checkManagedRuntimeInstances(preferredInstanceId).pipe(Effect.ignore({ log: true })),
-      );
-    }),
+    Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
     Effect.forkIn(scope),
   );
   // A vendor script finished: re-probe so instances report the new CLI without a restart. A
@@ -352,16 +323,8 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   }
 
   const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
-    const { route, driver } = yield* requireRoute(input.instanceId, "install", true);
-    const started = yield* route.start.pipe(Effect.mapError(failure(input.instanceId)));
-    if (
-      driver === ANTIGRAVITY &&
-      started.operationId !== null &&
-      preferredCheck?.operationId !== started.operationId
-    ) {
-      preferredCheck = { operationId: started.operationId, instanceId: input.instanceId };
-    }
-    return started;
+    const { route } = yield* requireRoute(input.instanceId, "install", true);
+    return yield* route.start.pipe(Effect.mapError(failure(input.instanceId)));
   });
 
   const cancel = Effect.fn("ProviderInstallation.cancel")(function* (
@@ -401,12 +364,24 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       });
     }
     const entries = yield* readEntries(input.instanceId, "remove-install");
-    const protectedPaths = yield* configuredBinaryPaths(Object.values(entries)).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
+    const protectedPaths = yield* Effect.forEach(
+      Object.values(entries),
+      Effect.fnUntraced(function* (entry) {
+        if (!hasBinaryPath(entry.config) || !entry.config.binaryPath.trim()) {
+          return [];
+        }
+        const binaryPath = entry.config.binaryPath.trim();
+        const resolved = yield* resolveCommandPath(binaryPath, {
+          env: yield* mergeProviderInstanceEnvironment(entry.environment),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        return resolved === null ? [binaryPath] : [binaryPath, resolved];
+      }),
     );
     const state = yield* route
-      .remove(protectedPaths)
+      .remove(protectedPaths.flat())
       .pipe(Effect.mapError(failure(input.instanceId)));
     yield* refreshDriverInstances(driver);
     return state;

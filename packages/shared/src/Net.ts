@@ -1,5 +1,4 @@
 import * as NodeNet from "node:net";
-import * as NodeOS from "node:os";
 
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,7 +6,6 @@ import * as Context from "effect/Context";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import * as HostProcess from "./HostProcess.ts";
 import { isWildcardHost, listensOnLoopback, normalizeHostname } from "./hostClassification.ts";
 
 const WILDCARD_PORT_ATTEMPTS = 8;
@@ -168,32 +166,6 @@ export const make = () => {
     );
   });
 
-  // Outside Linux a wildcard bind can share a port with a listener on one interface address, which
-  // a bind to that exact address still reports. "::" and "" are dual-stack, so they check IPv4 too.
-  const hasInterfaceListener = Effect.fn("Net.hasInterfaceListener")(function* (
-    port: number,
-    wildcardHost: string,
-  ): Effect.fn.Return<boolean> {
-    if ((yield* HostProcess.Platform) === "linux") return false;
-    const free = yield* Effect.forEach(
-      Object.values(NodeOS.networkInterfaces())
-        .flatMap((entries) => entries ?? [])
-        .filter(
-          (entry) =>
-            !entry.internal &&
-            (entry.family === "IPv4" || (wildcardHost !== "0.0.0.0" && entry.scopeid === 0)),
-        )
-        .map((entry) => entry.address),
-      // Only EADDRINUSE counts; an odd interface error must not mark every port taken.
-      (address) =>
-        probeListenOnHost(port, address).pipe(
-          Effect.catchTags({ NetListenError: () => Effect.succeed(true) }),
-        ),
-      { concurrency: "unbounded" },
-    );
-    return free.includes(false);
-  });
-
   const isPortAvailableForHost = Effect.fn("Net.isPortAvailableForHost")(function* (
     port: number,
     host: string | undefined,
@@ -256,9 +228,7 @@ export const make = () => {
       if (
         preferred > 0 &&
         (yield* isPortAvailableForHost(preferred, host)) &&
-        (wildcardHost === undefined ||
-          ((yield* canListenOnHost(preferred, wildcardHost)) &&
-            !(yield* hasInterfaceListener(preferred, wildcardHost))))
+        (wildcardHost === undefined || (yield* canListenOnHost(preferred, wildcardHost)))
       ) {
         return preferred;
       }
@@ -269,12 +239,7 @@ export const make = () => {
       // A wildcard bind can succeed while another address family owns the localhost port.
       for (let attempt = 0; attempt < WILDCARD_PORT_ATTEMPTS; attempt += 1) {
         const port = yield* reserveLoopbackPort(wildcardHost);
-        if (
-          (yield* isPortAvailableOnLoopback(port)) &&
-          !(yield* hasInterfaceListener(port, wildcardHost))
-        ) {
-          return port;
-        }
+        if (yield* isPortAvailableOnLoopback(port)) return port;
       }
       return yield* new NetError({ message: "Failed to find an available wildcard port" });
     }),

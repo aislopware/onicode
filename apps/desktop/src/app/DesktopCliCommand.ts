@@ -16,7 +16,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { pathSetup, readUserLoginShell } from "@onicode/shared/shell";
-import { windowsPowerShellPath } from "@onicode/shared/windowsSystem";
 
 import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -134,9 +133,10 @@ export const make = Effect.gen(function* () {
   const powershell = (overrides: Record<string, string>) =>
     Effect.scoped(
       Effect.gen(function* () {
+        const root = env.SystemRoot ?? env.WINDIR;
         const handle = yield* spawner.spawn(
           ChildProcess.make(
-            windowsPowerShellPath(env),
+            root ? `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe` : "powershell.exe",
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_USER_PATH_SCRIPT],
             { stdin: "ignore", stderr: "ignore", env: overrides, extendEnv: true },
           ),
@@ -471,9 +471,7 @@ export const make = Effect.gen(function* () {
           const present =
             (yield* exists(other)) || Option.isSome(yield* fs.readLink(other).pipe(Effect.option));
           if (present && (windows || !(yield* isOurLink(other)))) {
-            return yield* logInfo("left the onicode command to Settings beside another onicode", {
-              other,
-            });
+            return yield* logInfo("left the onicode command to Settings beside another onicode", { other });
           }
         }
       }

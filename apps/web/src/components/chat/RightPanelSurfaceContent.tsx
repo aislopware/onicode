@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import type {
   EditorId,
   EnvironmentId,
+  IssueTrackerKind,
   PreviewAnnotationPayload,
   ProjectId,
   ProjectScript,
@@ -17,7 +18,6 @@ import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
-import { issueSurfaceRef } from "../../lib/openIssueLink";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
@@ -222,12 +222,17 @@ export function RightPanelSurfaceContent(props: {
       return (
         <Suspense fallback={null}>
           <IssueDetailPanel
-            // Another workspace's issue under the same key is another issue, with its own comments.
-            key={`${surface.environmentId ?? props.environmentId}:${surface.id}:${issueSurfaceRef(surface).workspace ?? ""}`}
+            key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
             environmentId={
               (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
             }
-            reference={issueSurfaceRef(surface)}
+            reference={{
+              projectId: surface.projectId as ProjectId,
+              tracker: surface.tracker as IssueTrackerKind,
+              ...(surface.host ? { host: surface.host } : {}),
+              scope: surface.scope,
+              key: surface.key,
+            }}
             threadRef={threadRef}
             onSelectPullRequest={(reference) => {
               useRightPanelStore.getState().openPullRequest(threadRef, {

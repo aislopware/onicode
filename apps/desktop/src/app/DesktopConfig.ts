@@ -35,7 +35,6 @@ const compactEnv = (env: Readonly<Record<string, string | undefined>>): Record<s
 
 export const DesktopConfig = Config.all({
   appDataDirectory: trimmedString("APPDATA"),
-  appDataDirectoryOverride: trimmedString("ONICODE_DESKTOP_APP_DATA_DIR"),
   xdgConfigHome: trimmedString("XDG_CONFIG_HOME"),
   xdgDataHome: trimmedString("XDG_DATA_HOME"),
   oniHome: trimmedString("ONICODE_HOME"),

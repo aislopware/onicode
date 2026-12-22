@@ -5,7 +5,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
-import { networkPathReachedBy } from "../workspace/networkLinks.ts";
 import { readFileRevision } from "./MediaFile.ts";
 
 const MAX_TRACKED_DOCUMENTS = 64;
@@ -54,37 +53,14 @@ const make = Effect.gen(function* () {
   const documentKey = (document: PreviewDocument) =>
     JSON.stringify([document.workspaceRoot, document.entryRelativePath]);
 
-  // A file behind a link onto a network share reads as missing; following it would sign in there.
-  const fileRevision = (document: PreviewDocument, relativePath: string) =>
-    Effect.promise(() =>
-      networkPathReachedBy(path, relativePath, {
-        from: document.workspaceRoot,
-        allowedRoot: document.workspaceRoot,
-      }),
-    ).pipe(
-      Effect.flatMap((reached) =>
-        reached === null
-          ? readFileRevision(path.join(document.workspaceRoot, relativePath))
-          : Effect.succeed(null),
-      ),
-    );
-
   const record = (state: DocumentState, relativePath: string, revision: string | null) => {
-    if (state.overflowed) return;
     if (!state.files.has(relativePath)) {
-      if (state.files.size < MAX_TRACKED_FILES_PER_DOCUMENT) {
-        state.files.set(relativePath, revision);
-        return;
-      }
-      state.overflowed = true;
-      state.files.clear();
+      if (state.files.size >= MAX_TRACKED_FILES_PER_DOCUMENT) state.overflowed = true;
+      else state.files.set(relativePath, revision);
       return;
     }
     if (state.files.get(relativePath) === revision) return;
-    // A file that went away is forgotten, so old hashed bundles do not pile up. The reload this
-    // revision causes tracks it again if the page still asks for it.
-    if (revision === null) state.files.delete(relativePath);
-    else state.files.set(relativePath, revision);
+    state.files.set(relativePath, revision);
     state.version = ++versions;
   };
 
@@ -106,13 +82,12 @@ const make = Effect.gen(function* () {
         break;
       }
     }
-    if (state.overflowed) return undefined;
     return yield* state.comparing.withPermits(1)(
       Effect.gen(function* () {
         const relativePaths = [...new Set([document.entryRelativePath, ...state.files.keys()])];
         const revisions = yield* Effect.forEach(
           relativePaths,
-          (relativePath) => fileRevision(document, relativePath),
+          (relativePath) => readFileRevision(path.join(document.workspaceRoot, relativePath)),
           { concurrency: REVISION_READ_CONCURRENCY },
         );
         for (const [index, relativePath] of relativePaths.entries()) {
@@ -129,9 +104,9 @@ const make = Effect.gen(function* () {
   ) {
     // A document nobody minted here gets a new revision on its next mint, which reloads it.
     const state = documents.get(documentKey(document));
-    if (state === undefined || state.overflowed) return;
+    if (state === undefined) return;
     yield* state.comparing.withPermits(1)(
-      Effect.map(fileRevision(document, relativePath), (revision) =>
+      Effect.map(readFileRevision(path.join(document.workspaceRoot, relativePath)), (revision) =>
         record(state, relativePath, revision),
       ),
     );

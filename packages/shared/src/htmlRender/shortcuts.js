@@ -1,17 +1,14 @@
 import { EVENT_CODE_SHORTCUT_KEYS, shiftedBracketKey } from "../keybindingMatching.ts";
 import { KEY_DOWN_METHOD, SHORTCUTS_METHOD } from "./protocol.ts";
 
-function candidateKeys(event, layout) {
+function candidateKeys(event) {
   const key = event.key.toLowerCase();
   if (/^[a-z]$/.test(key)) return [key];
   const code = event.code || "";
   const keys = [key];
   const bracket = shiftedBracketKey(event);
   if (bracket) keys.push(bracket);
-  const layoutKey = event.altKey && Object.hasOwn(layout, code) ? layout[code] : "";
-  if (layoutKey) {
-    keys.push(layoutKey);
-  } else if ((event.key.length === 1 || event.key === "Dead") && /^Key[A-Z]$/.test(code)) {
+  if ((event.key.length === 1 || event.key === "Dead") && /^Key[A-Z]$/.test(code)) {
     keys.push(code.slice(3).toLowerCase());
   }
   const dedicatedPlus =
@@ -25,15 +22,13 @@ function candidateKeys(event, layout) {
 export function listenForShortcuts() {
   let shortcuts = [];
   let blocked = [];
-  let layout = {};
   window.addEventListener("message", ({ source, data }) => {
     if (source !== window.parent || data?.jsonrpc !== "2.0" || data.method !== SHORTCUTS_METHOD)
       return;
     const params = data.params;
-    if (Array.isArray(params?.shortcuts) && Array.isArray(params?.blocked)) {
+    if (Array.isArray(params?.shortcuts) && Array.isArray(params.blocked)) {
       shortcuts = params.shortcuts;
       blocked = params.blocked;
-      layout = params.layout && typeof params.layout === "object" ? params.layout : {};
     }
   });
 
@@ -50,7 +45,7 @@ export function listenForShortcuts() {
       )
         return;
 
-      const keys = candidateKeys(event, layout);
+      const keys = candidateKeys(event);
       const { key, code, metaKey, ctrlKey, shiftKey, altKey, repeat } = event;
       const matches = (binding) =>
         binding &&

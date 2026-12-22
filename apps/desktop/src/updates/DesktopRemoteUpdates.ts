@@ -3,7 +3,6 @@ import type {
   DesktopUpdateRemoteOutcome,
   DesktopUpdateState,
 } from "@onicode/contracts";
-import { compareSemverVersions } from "@onicode/shared/semver";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -11,16 +10,18 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import { desktopUpdateChannelOf } from "@onicode/shared/cliRelease";
+import { compareSemverVersions } from "@onicode/shared/semver";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
+import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import {
   nextRemoteDesktopUpdateStep,
   offersNotAppliedVersion,
-  offersPendingInstallVersion,
   normalizeRemoteUpdateReason,
   type RemoteDesktopUpdateAttempts,
 } from "./remoteUpdateFlow.ts";
@@ -32,6 +33,8 @@ const PREPARED_UPDATE_TTL = Duration.minutes(5);
 
 interface PreparedUpdate {
   readonly requestId: string;
+  readonly channel: DesktopTelemetryRequestDesktopUpdate["channel"];
+  readonly targetVersion: DesktopTelemetryRequestDesktopUpdate["targetVersion"];
   readonly downloadedVersion: string;
   readonly status: "prepared" | "committing" | "failed";
   readonly failureReason?: string;
@@ -47,9 +50,13 @@ type CommitClaim =
 export const listen: Effect.Effect<
   void,
   never,
-  DesktopUpdates.DesktopUpdates | DesktopTelemetryPublisher.DesktopTelemetryPublisher | Scope.Scope
+  | DesktopUpdates.DesktopUpdates
+  | DesktopTelemetryPublisher.DesktopTelemetryPublisher
+  | DesktopBackendPool.DesktopBackendPool
+  | Scope.Scope
 > = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
+  const backends = yield* DesktopBackendPool.DesktopBackendPool;
   const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
   const activeRequestIdRef = yield* Ref.make(Option.none<string>());
   const requestControlRef = yield* Ref.make<{
@@ -161,11 +168,6 @@ export const listen: Effect.Effect<
         });
         if (!shouldStart) return;
 
-        const behindTarget = (version: string | null) => {
-          const target = request.targetVersion;
-          if (target === undefined || version === null) return false;
-          return compareSemverVersions(version, target) < 0;
-        };
         const now = yield* Clock.currentTimeMillis;
         // One snapshot decides both clearing and reuse, so a replacement download landing between
         // two reads cannot report a stale preparation as busy.
@@ -179,45 +181,83 @@ export const listen: Effect.Effect<
             : ([current, current] as const),
         );
         if (Option.isSome(prepared) && prepared.value.status !== "failed") {
-          const preparedFileLost =
-            prepared.value.status === "prepared" && (yield* updates.forgetLostDownload);
-          // A lost archive prepares again, downloading it first, unless a commit already claimed it.
-          const prepareAgain =
-            preparedFileLost &&
-            (yield* Ref.modify(preparedUpdateRef, (current) =>
-              Option.isSome(current) &&
-              current.value.requestId === prepared.value.requestId &&
-              current.value.status === "prepared"
-                ? ([true, Option.none()] as const)
-                : ([false, current] as const),
-            ));
-          if (!prepareAgain) {
-            if (
-              !preparedFileLost &&
-              prepared.value.status === "prepared" &&
-              state.downloadedVersion === prepared.value.downloadedVersion &&
-              !behindTarget(prepared.value.downloadedVersion)
-            ) {
-              yield* publishReport(
-                state,
-                { outcome: "ready-to-install", preparedRequestId: prepared.value.requestId },
-                request.requestId,
-              );
-              return;
-            }
+          if (
+            prepared.value.status === "prepared" &&
+            prepared.value.channel === request.channel &&
+            prepared.value.targetVersion === request.targetVersion &&
+            state.downloadedVersion === prepared.value.downloadedVersion
+          ) {
             yield* publishReport(
               state,
+              { outcome: "ready-to-install", preparedRequestId: prepared.value.requestId },
+              request.requestId,
+            );
+            return;
+          }
+          yield* publishReport(
+            state,
+            {
+              outcome: "failed",
+              reason: "A prepared desktop update is already in progress.",
+            },
+            request.requestId,
+          );
+          return;
+        }
+        yield* Ref.set(activeRequestIdRef, Option.some(request.requestId));
+        yield* logInfo("remote update requested", {
+          requestId: request.requestId,
+          channel: request.channel,
+        });
+        // A switch saves its track first, so the step machine never sees the old track's offer.
+        // The saved track is the user's intent and stays even if this request fails: a track saved
+        // toward Stable never offers an older build outside a guarded switch.
+        if (request.channel !== undefined) {
+          // A reinstall restarts every backend, but the requesting server checked only its own
+          // database. A WSL backend keeps its own, so cross tracks only where all can be checked.
+          const current = yield* updates.getState;
+          if (
+            desktopUpdateChannelOf(current.currentVersion) !== request.channel &&
+            (yield* backends.list).length > 1
+          ) {
+            yield* publishReport(
+              current,
               {
                 outcome: "failed",
-                reason: "A prepared desktop update is already in progress.",
+                reason:
+                  "This desktop app also runs WSL backends, whose databases a remote switch cannot check. Switch it on that machine.",
               },
               request.requestId,
             );
             return;
           }
+          const switched = yield* Effect.raceFirst(
+            updates.setChannel(request.channel, { minimumVersion: request.targetVersion }).pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                updates.getState.pipe(
+                  Effect.flatMap((state) =>
+                    publishReport(
+                      state,
+                      { outcome: "failed", reason: error.message },
+                      request.requestId,
+                    ),
+                  ),
+                  Effect.as(false),
+                ),
+              ),
+            ),
+            Deferred.await(cancellation).pipe(Effect.as(false)),
+          );
+          if (!switched) return;
+          // A host already running the target only needed its track saved; installing a newer
+          // build here would restart it without the dialog having said so.
+          const state = yield* updates.getState;
+          if (request.targetVersion === state.currentVersion) {
+            yield* publishReport(state, { outcome: "up-to-date" }, request.requestId);
+            return;
+          }
         }
-        yield* Ref.set(activeRequestIdRef, Option.some(request.requestId));
-        yield* logInfo("remote update requested", { requestId: request.requestId });
         const { latest, changes } = yield* updates.subscribe;
         const disabledReason = Option.getOrNull(yield* updates.disabledReason);
         let attempts: RemoteDesktopUpdateAttempts = { checks: 0, downloads: 0 };
@@ -230,6 +270,22 @@ export const listen: Effect.Effect<
             Effect.forkScoped,
           );
 
+        // A host leaving its build's track may need an older build, down to the checked release;
+        // the updater offers nothing below it.
+        const crossing = (state: DesktopUpdateState) =>
+          request.channel !== undefined &&
+          request.targetVersion !== undefined &&
+          desktopUpdateChannelOf(state.currentVersion) !== request.channel;
+        const behindTarget = (version: string | null) => {
+          const target = request.targetVersion;
+          if (target === undefined || version === null) return false;
+          // A stable client can update a nightly host without switching tracks. As in
+          // the fleet planner, compare only the core version across tracks.
+          return desktopUpdateChannelOf(version) === desktopUpdateChannelOf(target)
+            ? compareSemverVersions(version, target) < 0
+            : compareSemverVersions(version.replace(/[-+].*$/, ""), target.replace(/[-+].*$/, "")) <
+                0;
+        };
         const step = Effect.fn("DesktopRemoteUpdates.step")(function* (
           state: DesktopUpdateState,
         ): Effect.fn.Return<boolean, never, Scope.Scope> {
@@ -254,12 +310,11 @@ export const listen: Effect.Effect<
               return false;
             case "check":
               attempts = { ...attempts, checks: attempts.checks + 1 };
-              yield* updates.check("remote-update").pipe(
+              yield* updates.check("remote-update", { allowDowngrade: crossing(state) }).pipe(
                 Effect.flatMap((result) => {
-                  // A feed still offering the failed or pending version emits no state change to step on.
+                  // A feed still offering the failed version emits no state change to step on.
                   if (result.checked) {
                     return offersNotAppliedVersion(result.state) ||
-                      offersPendingInstallVersion(result.state) ||
                       behindTarget(result.state.downloadedVersion)
                       ? Queue.offer(retries, undefined).pipe(Effect.asVoid)
                       : Effect.void;
@@ -282,8 +337,6 @@ export const listen: Effect.Effect<
               );
               return false;
             case "install": {
-              // A cache cleaner may have deleted the archive; its "available" state change downloads it again.
-              if (yield* updates.forgetLostDownload) return false;
               if (state.downloadedVersion === null) {
                 yield* publishReport(
                   state,
@@ -299,6 +352,8 @@ export const listen: Effect.Effect<
                 preparedUpdateRef,
                 Option.some({
                   requestId: request.requestId,
+                  channel: request.channel,
+                  targetVersion: request.targetVersion,
                   downloadedVersion: state.downloadedVersion,
                   status: "prepared",
                   expiresAt:
@@ -310,10 +365,12 @@ export const listen: Effect.Effect<
               return true;
             }
             case "done": {
+              // A switch that leaves the host on its old track, or below its checked release, did
+              // not reach it; a track-only host already at the release is done.
               const done =
                 request.targetVersion !== undefined &&
                 next.outcome === "up-to-date" &&
-                behindTarget(state.currentVersion)
+                (crossing(state) || behindTarget(state.currentVersion))
                   ? {
                       outcome: "failed" as const,
                       reason: `The desktop app found no build of ${request.targetVersion}.`,
@@ -340,11 +397,8 @@ export const listen: Effect.Effect<
         yield* Effect.raceFirst(
           Effect.gen(function* () {
             if (yield* step(latest)) return;
-            yield* Stream.merge(
-              changes,
-              Stream.fromQueue(retries).pipe(Stream.mapEffect(() => updates.getState)),
-            ).pipe(
-              Stream.mapEffect(step),
+            yield* Stream.merge(changes, Stream.fromQueue(retries)).pipe(
+              Stream.mapEffect(() => updates.getState.pipe(Effect.flatMap(step))),
               Stream.takeUntil((done) => done),
               Stream.runDrain,
             );
@@ -482,10 +536,7 @@ export const listen: Effect.Effect<
         }
         return;
       }
-      // Clients wait for exactly the prepared version, so a newer release must not replace it here.
-      const result = yield* updates.installPrepared(claim.prepared.downloadedVersion, {
-        pinned: true,
-      });
+      const result = yield* updates.installPrepared(claim.prepared.downloadedVersion);
       if (
         !result.accepted &&
         result.state.downloadedVersion === claim.prepared.downloadedVersion &&

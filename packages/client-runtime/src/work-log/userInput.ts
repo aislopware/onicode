@@ -50,21 +50,15 @@ export function getQuestionAnswerHistory(
   ]);
   const entries = Array.from(ids, (id) => {
     const question = questions?.find((candidate) => candidate.id === id);
-    const value = Object.hasOwn(answer.answers, id) ? answer.answers[id] : undefined;
-    const recordedQuestion =
-      answer.questionTextById && Object.hasOwn(answer.questionTextById, id)
-        ? answer.questionTextById[id]
-        : undefined;
+    const value = answer.answers[id];
     return {
       id,
-      question: recordedQuestion || question?.question,
+      question: answer.questionTextById?.[id] || question?.question,
       text:
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0
           ? resolve(msg("None selected"))
           : getQuestionAnswerText(value, question),
-      attachments: Object.hasOwn(answer.attachmentsByQuestionId, id)
-        ? (answer.attachmentsByQuestionId[id] ?? [])
-        : [],
+      attachments: answer.attachmentsByQuestionId[id] ?? [],
     };
   });
   const preview =

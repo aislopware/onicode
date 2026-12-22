@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import { SecretReference } from "./secretReference.ts";
 
 /** The http(s) page a secret card may open, or null for anything else. */
 export function secretRequestPageUrl(value: string): URL | null {
@@ -25,13 +26,8 @@ export const SecretRequestAnswerInput = Schema.Struct({
       values: Schema.Record(Schema.String, TrimmedNonEmptyString),
     }),
     Schema.Struct({ type: Schema.Literal("decline") }),
-    /** Approver-signed HPKE decision relayed opaquely to the zero-exposure broker; server never sees plaintext. */
-    Schema.Struct({
-      type: Schema.Literal("sealed_lease"),
-      brokerRequestId: TrimmedNonEmptyString,
-      signedDecisionB64: TrimmedNonEmptyString,
-      itemLabel: Schema.optional(TrimmedNonEmptyString),
-    }),
+    /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
+    Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
@@ -53,13 +49,14 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   fields_mismatch: "This request asks for different values. Update the app and try again.",
   agent_stopped: "The agent that asked has stopped, so this secret can't be used.",
   store_failed: "Could not store the secret.",
-  record_failed: "Could not save the secret. Try again.",
+  reference_unreadable: "Could not read the secret from the secret provider.",
+  record_failed: "Saved the secret, but could not update the request.",
   invalid_ref: "That secretRef is not valid.",
   read_failed: "Could not read the secret.",
   ref_unavailable:
-    "That secret was already used or does not exist. Ask the user again with request_secret.",
-  ref_expired: "That secret expired. Ask the user again with request_secret.",
-  consume_failed: "Could not use that secret. Try again.",
+    "That secretRef was already used or does not exist. Ask the user again with request_secret.",
+  ref_expired: "That secretRef expired. Ask the user again with request_secret.",
+  consume_failed: "Could not use that secretRef. Try again.",
   not_a_file_request:
     'The user did not save this secret for shell use. Ask again with request_secret and delivery: "file".',
 } as const;
@@ -75,10 +72,15 @@ export class SecretRequestError extends Schema.TaggedError<SecretRequestError>()
   "SecretRequestError",
   {
     reason: SecretRequestFailureReason,
+    /** The secret provider a `reference_unreadable` answer named. */
+    provider: Schema.optionalKey(Schema.String),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
   override get message(): string {
+    if (this.reason === "reference_unreadable" && this.provider !== undefined) {
+      return `Could not read the secret from the secret provider "${this.provider}". Unlock it and try again, or enter the value.`;
+    }
     return SECRET_REQUEST_FAILURE_MESSAGES[this.reason];
   }
 }

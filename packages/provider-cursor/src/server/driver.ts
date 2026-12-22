@@ -14,7 +14,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import { cursorRateModel } from "./accountUsage.ts";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
-import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
@@ -106,19 +105,15 @@ export const CursorDriver: ProviderDriver<
     const path = yield* Path.Path;
     const httpClient = yield* HttpClient.HttpClient;
     const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
-    );
+    const processEnv = yield* mergeProviderInstanceEnvironment(environment);
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
     });
-    let liveDisplayName = displayName;
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
-      displayName,
+      displayName: displayName ?? "Grok Build",
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
@@ -144,7 +139,7 @@ export const CursorDriver: ProviderDriver<
     );
     const auth = yield* makeCursorAuth({
       instanceId,
-      displayName: () => liveDisplayName || "Grok Build",
+      displayName: displayName ?? "Grok Build",
       enabled,
       ...(processEnv.CURSOR_API_KEY ? { apiKey: processEnv.CURSOR_API_KEY } : {}),
       store: credentials.store,
@@ -344,9 +339,6 @@ export const CursorDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
-      rename: (next) => {
-        liveDisplayName = next;
-      },
       auth: auth.controller,
       snapshot,
       snapshotForCwd: (cwd) =>

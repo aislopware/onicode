@@ -5,7 +5,7 @@ import {
 import { PullRequestEntryRow } from "./PullRequestEntryRow";
 import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import hugeiconsGitCommit from "@hugeicons/core-free-icons/GitCommitIcon";
+import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
 import {
   pullRequestConversationThreads,
   type PullRequestActivity,
@@ -17,7 +17,6 @@ import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
-import { createIcon } from "../../components/ui/createIcon";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { byTimestamp, relativeTime } from "../../lib/time";
 import { PullRequestAvatar } from "./PullRequestPresentation";
@@ -29,8 +28,6 @@ import { discussionCommentCountLabel } from "./pullRequestDiffComments";
 import { normalizedReviewState } from "./pullRequestStatus";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import type { MessageResolver } from "../../i18n/messages";
-
-const IconGitCommit = createIcon(hugeiconsGitCommit);
 
 function TimelineEvent(props: {
   icon: AppSymbolName | "commit";
@@ -120,7 +117,7 @@ function TimelineComment({
       tone={approved ? "success" : changes ? "danger" : undefined}
     >
       <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-        <PullRequestAvatar actor={comment.author} size={22} decorative />
+        <PullRequestAvatar actor={comment.author} size={22} />
         <View className="min-w-0 flex-1">
           <Text className="text-sm">
             {approved ? (
@@ -224,7 +221,7 @@ export function pullRequestTimelineRows(
       content: (
         <TimelineEvent icon="text.bubble" tone={thread.isResolved ? "success" : undefined}>
           <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-            <PullRequestAvatar actor={thread.comments[0]?.author ?? null} size={22} decorative />
+            <PullRequestAvatar actor={thread.comments[0]?.author ?? null} size={22} />
             <Text className="flex-1 text-sm">
               <T>
                 <Text className="font-oni-medium">

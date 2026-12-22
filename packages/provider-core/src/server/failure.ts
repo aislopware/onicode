@@ -1,9 +1,10 @@
+import { graphemeSegmenter } from "./graphemes.ts";
+
 import {
   GoogleAccountVerificationUrl,
   type NodeId,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,
-  type OrchestrationV2ProviderLimitKind,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2TurnItem,
   type ProviderDriverKind,
@@ -13,7 +14,6 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@onicode/contracts";
-import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -37,15 +37,6 @@ export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<Contex
 ) {
   override get message() {
     return "The target provider still has background work running. Wait for it to finish or stop it before retrying the handoff.";
-  }
-}
-
-export class ContextHandoffPendingCompactionError extends Schema.TaggedError<ContextHandoffPendingCompactionError>()(
-  "ContextHandoffPendingCompactionError",
-  {},
-) {
-  override get message() {
-    return "Nothing to compact yet. This thread's earlier conversation reaches the agent with your next message. Send a message before compacting.";
   }
 }
 
@@ -150,18 +141,12 @@ function curatedCauseMessages(cause: unknown): {
             known: new ContextHandoffBackgroundWorkError().message,
             category: categoryMessage(),
           };
-        case "ContextHandoffPendingCompactionError":
-          return {
-            known: new ContextHandoffPendingCompactionError().message,
-            category: categoryMessage(),
-          };
         case "AcpModelSelectionError":
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
         case "ClaudeAppendSystemPromptFileError":
         case "ClaudeAppendSystemPromptMissingValueError":
         case "ClaudeSettingsLaunchArgError":
         case "ClaudeMcpRegistrationTimeoutError":
-        case "ClaudeSessionForkTimeoutError":
         case "ClaudeCodeRootRefusalError":
         case "ClaudeCodeStartupExitError":
         case "ClaudeConversationNotFoundError":
@@ -326,48 +311,32 @@ function replaceUnsafeControlCharacters(value: string): string {
   return sanitized.join("");
 }
 
-const CREDENTIAL_WORD =
-  "access[_-]?token|api[_-]?key|authorization|credential|password|secret|token";
-const CREDENTIAL_KEY = new RegExp(`^[\\w-]*(?:${CREDENTIAL_WORD})$`, "iu");
-// Escaped quotes stay inside, and an unterminated string runs to the end of a truncated text.
-const QUOTED_VALUE = String.raw`"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?`;
-const QUOTED_CREDENTIAL_FIELD = new RegExp(
-  String.raw`(["'][\w-]*(?:${CREDENTIAL_WORD})["']\s*:\s*)(${QUOTED_VALUE})`,
-  "giu",
-);
-const CREDENTIAL_ASSIGNMENT = new RegExp(
-  String.raw`((?<![\w-])[\w-]*(?:${CREDENTIAL_WORD})\b\s*[:=]\s*)(?:${QUOTED_VALUE}|[^\s,;]+)`,
-  "giu",
-);
-
-/** Whether a field of this name holds a credential, by the rule failure text redaction uses. */
-export const isCredentialKey = (key: string): boolean => CREDENTIAL_KEY.test(key);
-
 function redactProviderFailureText(value: string): string {
   return replaceUnsafeControlCharacters(value)
     .replace(/\bhttps?:\/\/[^\s<>"']+/giu, redactUrl)
     .replace(/\b(Bearer|Basic)\s+[^\s,;]+/giu, "$1 [REDACTED]")
     .replace(
-      QUOTED_CREDENTIAL_FIELD,
-      (_match, field: string, quoted: string) =>
-        `${field}${quoted.charAt(0)}[REDACTED]${quoted.charAt(0)}`,
+      /(["'][\w-]*(?:access[_-]?token|api[_-]?key|authorization|credential|password|secret|token)["']\s*:\s*["'])[^"']*(["'])/giu,
+      "$1[REDACTED]$2",
     )
-    .replace(CREDENTIAL_ASSIGNMENT, "$1[REDACTED]")
+    .replace(
+      /((?<![\w-])[\w-]*(?:access[_-]?token|api[_-]?key|authorization|credential|password|secret|token)\b\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu,
+      "$1[REDACTED]",
+    )
     .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/gu, "[REDACTED]")
     .trim();
 }
 
-export function boundedRedactedText(value: string, maxLength: number): string {
+function boundedText(value: string, maxLength: number): string {
   const redacted = redactProviderFailureText(value);
   if (redacted.length <= maxLength) return redacted;
-  return `${redacted.slice(0, graphemeFloor(redacted, maxLength - 1))}…`;
-}
-
-/** Like boundedRedactedText, but keeps the end, where CLI output usually puts the error. */
-export function boundedRedactedTail(value: string, maxLength: number): string {
-  const redacted = redactProviderFailureText(value);
-  if (redacted.length <= maxLength) return redacted;
-  return `…${redacted.slice(graphemeCeil(redacted, redacted.length - Math.max(0, maxLength - 1)))}`;
+  const limit = Math.max(0, maxLength - 1);
+  let prefix = "";
+  for (const { segment } of graphemeSegmenter().segment(redacted)) {
+    if (prefix.length + segment.length > limit) break;
+    prefix += segment;
+  }
+  return `${prefix}…`;
 }
 
 const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);
@@ -379,7 +348,6 @@ export function makeProviderFailure(input: {
   readonly class?: OrchestrationV2ProviderFailureClass;
   readonly retryable?: boolean | null;
   readonly resetAt?: string | null;
-  readonly limitKind?: OrchestrationV2ProviderLimitKind | undefined;
   readonly verificationUrl?: unknown;
 }): OrchestrationV2ProviderFailure {
   const curated = curatedCauseMessages(input.cause);
@@ -389,12 +357,10 @@ export function makeProviderFailure(input: {
   const rawMessage = requestTooLarge
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
-  const message = boundedRedactedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
+  const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
   const code =
-    rawCode === null
-      ? null
-      : boundedRedactedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
+    rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
 
   return {
@@ -406,9 +372,6 @@ export function makeProviderFailure(input: {
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }
-      : {}),
-    ...(input.class === "usage_limit" && input.limitKind !== undefined
-      ? { limitKind: input.limitKind }
       : {}),
     ...(verificationUrl === undefined ? {} : { verificationUrl }),
   };

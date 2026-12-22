@@ -7,9 +7,9 @@ import type {
   ThreadId,
 } from "@onicode/contracts";
 
-import { scopedThreadKey, scopeProjectRef } from "@onicode/client-runtime/environment";
-import { providerSessionViews } from "@onicode/client-runtime/provider-session-views";
+import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { isScratchProject } from "@onicode/client-runtime/state/projects";
+
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
 import { useOniProjectFileState } from "../../hooks/useOniProjectFileScripts";
 import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
@@ -19,7 +19,6 @@ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../Projec
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
-import type { SessionTarget } from "./ProviderSessionDialogs";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
@@ -32,7 +31,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
-import type { TaskListPlan } from "@onicode/client-runtime/state/task-list";
+import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
   resolveThreadDetailsOrder,
@@ -51,7 +50,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
-import { SlidersHorizontalIcon } from "~/icons";
+import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -121,22 +120,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
-  const sessionTarget: SessionTarget = {
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-    threadRef: activeThreadRef,
-    threadKey: scopedThreadKey(activeThreadRef),
-    cwd: props.gitCwd,
-    availableEditors: props.availableEditors,
-  };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const scratchWorkspaceRoot = useAtomValue(scratchWorkspaceRootAtomFamily(props.environmentId));
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
     // Asked whatever the project tracks now: a thread keeps its task folder when that changes.
-    // A server that sends no folder list predates task folders.
-    props.isServerThread && props.worktreePath !== null && project?.trackedFolders !== undefined
+    props.isServerThread && props.worktreePath !== null
       ? filesystemEnvironment.taskFolder({
           environmentId: props.environmentId,
           input: { worktreePath: props.worktreePath },
@@ -185,14 +175,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
-      // Essential density cannot see the rows it leaves out (open in, repositories) come and go.
-      contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter(
-        (item) =>
-          visible[item.id] &&
-          (item.id !== "tasks" || props.taskList !== null) &&
-          (item.id !== "openIn" || props.showOpenInPicker) &&
-          (item.id !== "gitActions" || offersGit),
-      )
+      contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
         .join()}`}
       onContextMenu={(event) => {
@@ -351,31 +334,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             ) : null,
           tasks:
             visible.tasks && props.taskList ? (
-              <ThreadDetailsTasks
-                key={sessionTarget.threadKey}
-                plan={props.taskList}
-                compact={density !== "full"}
-              />
+              <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
             ) : null,
           usage: visible.usage ? (
             <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
           ) : null,
           context:
             visible.context && props.usage.contextWindow ? (
-              <ThreadDetailsContext
-                usage={props.usage.contextWindow}
-                breakdown={
-                  props.isServerThread &&
-                  !props.draftId &&
-                  providerSessionViews(
-                    props.usage.providers.find(
-                      (provider) => provider.instanceId === props.usage.providerInstanceId,
-                    ),
-                  ).includes("context")
-                    ? sessionTarget
-                    : undefined
-                }
-              />
+              <ThreadDetailsContext usage={props.usage.contextWindow} />
             ) : null,
           machineLoad: visible.machineLoad ? (
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />

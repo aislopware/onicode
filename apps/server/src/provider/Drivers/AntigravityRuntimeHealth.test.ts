@@ -4,13 +4,6 @@ import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
-import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
-import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
-import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
-import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
-import * as ProcessRunner from "../../processRunner.ts";
-import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import * as Effect from "effect/Effect";
@@ -28,14 +21,9 @@ import * as ModelManifest from "../ModelManifest.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 
-const dependencies = GitVcsDriver.layer.pipe(
-  Layer.provide(VcsProcess.layer),
-  Layer.provide(ProcessRunner.layer),
-  Layer.provideMerge(
-    ServerConfig.layerTest(process.cwd(), {
-      prefix: "oni-antigravity-runtime-health-",
-    }),
-  ),
+const dependencies = ServerConfig.layerTest(process.cwd(), {
+  prefix: "oni-antigravity-runtime-health-",
+}).pipe(
   Layer.provideMerge(
     BackgroundPolicy.layer.pipe(
       Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
@@ -51,18 +39,6 @@ const dependencies = GitVcsDriver.layer.pipe(
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provideMerge(CodeModeTestkit.driverServicesLayer),
-  Layer.provideMerge(McpBridgeReadiness.layer),
-  Layer.provideMerge(McpSessionRegistryTestkit.layer),
-  Layer.provideMerge(
-    Layer.succeed(
-      PullRequestPushTarget.PullRequestPushTarget,
-      PullRequestPushTarget.PullRequestPushTarget.of({
-        resolve: () => Effect.die("unused"),
-        runsHooksUnasked: () => Effect.succeed(false),
-      }),
-    ),
-  ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(
@@ -75,11 +51,11 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(function* (
   source: "path" | "override",
   symlink: boolean,
-  threadLauncher = false,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const node = yield* HostProcess.ExecutablePath;
+  const environment = yield* HostProcess.Environment;
   const agent = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
@@ -99,11 +75,6 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
                 'if [ "$1" = "acp" ] && [ "$2" = "--help" ]; then exit 0; fi',
               ]
             : []),
-          ...(threadLauncher
-            ? [
-                `if [ -n "$ONICODE_THREAD_ID" ]; then export ONICODE_ACP_AGENT_VERSION=1.5.25; exec ${shellQuote(node)} ${shellQuote(agent)} "$@"; fi`,
-              ]
-            : []),
           `export ONICODE_ACP_AGENT_VERSION=${version === "variable" ? `$(cat ${shellQuote(versionFile)})` : shellQuote(version)}`,
           `exec ${shellQuote(node)} ${shellQuote(agent)} "$@"`,
           "",
@@ -112,7 +83,7 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
       .pipe(Effect.andThen(fs.chmod(file, 0o755)));
   const initialTarget = symlink ? path.join(root, "original-runtime") : executable;
   yield* writeRuntime(initialTarget, "variable");
-  yield* fs.writeFileString(versionFile, "1.5.25");
+  yield* fs.writeFileString(versionFile, "1.5.12");
   if (symlink) yield* fs.symlink(initialTarget, executable);
 
   const installation = yield* AntigravityInstallation.makeAntigravityInstallation({
@@ -129,15 +100,10 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
       ...(source === "override" ? { binaryPath: executable } : {}),
     },
     environment: [
-      // Isolate PATH and HOME from any real host `agy` install so incompatible fake PATH tests stay hermetic.
-      { name: "PATH", value: `${root}:/bin:/usr/bin`, sensitive: false },
-      { name: "HOME", value: root, sensitive: false },
+      { name: "PATH", value: `${root}:${environment.PATH ?? ""}`, sensitive: false },
       { name: "ONICODE_ACP_ANTIGRAVITY", value: "1", sensitive: false },
     ],
-  }).pipe(
-    Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation),
-    Effect.provideService(HostProcess.HomeDirectory, root),
-  );
+  }).pipe(Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation));
   if (!instance.refreshModels) return yield* Effect.die("Antigravity model refresh is missing");
   return {
     fs,
@@ -147,8 +113,6 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
     writeRuntime,
     refresh: instance.refreshModels,
     check: instance.snapshot.refresh,
-    instance,
-    root,
   };
 });
 
@@ -174,16 +138,16 @@ it.layer(layerTest)("external Antigravity runtime health", (it) => {
             message: refused.detail,
           });
           if (upgrade === "in-place upgrade") {
-            yield* h.writeRuntime(h.executable, "1.5.25");
+            yield* h.writeRuntime(h.executable, "1.5.12");
           } else if (upgrade === "symlink retarget") {
             yield* h.writeRuntime(h.target, "variable");
             yield* h.fs.remove(h.executable);
             yield* h.fs.symlink(h.target, h.executable);
-            yield* h.fs.writeFileString(h.versionFile, "1.5.25");
+            yield* h.fs.writeFileString(h.versionFile, "1.5.12");
           } else {
             yield* h.fs.writeFileString(
               h.versionFile,
-              upgrade === "compatible handshake" ? "1.5.25" : "",
+              upgrade === "compatible handshake" ? "1.5.12" : "",
             );
             yield* h.refresh();
           }
@@ -205,11 +169,11 @@ it.layer(layerTest)("external Antigravity runtime health", (it) => {
       Effect.gen(function* () {
         const h = yield* makeHarness("path", false);
         yield* h.refresh();
-        expect(yield* h.check).toMatchObject({ status: "ready", version: "1.5.25" });
+        expect(yield* h.check).toMatchObject({ status: "ready", version: "1.5.12" });
         yield* h.writeRuntime(h.executable, "1.5.0");
         expect(yield* h.check).toMatchObject({ status: "error", version: "1.5.0" });
-        yield* h.writeRuntime(h.executable, "1.5.25");
-        expect(yield* h.check).toMatchObject({ status: "ready", version: "1.5.25" });
+        yield* h.writeRuntime(h.executable, "1.5.12");
+        expect(yield* h.check).toMatchObject({ status: "ready", version: "1.5.12" });
       }),
   );
 });

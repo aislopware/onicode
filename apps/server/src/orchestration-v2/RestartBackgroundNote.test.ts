@@ -24,7 +24,6 @@ import {
   previousTurnInterruptedOnFailure,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
-  stoppedNoteToldAt,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
 
@@ -107,8 +106,6 @@ it("lists each native child once across unfinished restarts, including pre-upgra
   const { work } = restartContinuationNote(runs.at(-1)!, runs, [], []);
   assert.deepEqual(work, [...runs[0]!.restartCancelledBackgroundWork!, shell]);
 });
-
-// regression: #19750 wake threads whose subagents' background work a restart cut
 
 it("counts a prompted mid-turn or chained continuation as delivering the note", () => {
   const cut = run(1, claudeThread, { status: "cancelled", restartCancelledBackgroundWork: lost });
@@ -227,24 +224,6 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([spawning, racing, run(3, claudeThread, { requestedAt: at(2) })]), []);
   // A fresh-context turn on another provider thread never carried the note.
   assert.deepEqual(pending([spawning, run(3, codexThread, { requestedAt: at(2) })]), [stopped]);
-  // A turn requested as the task ended may not have seen it; turn starts read from that time.
-  const sameTime = [spawning, run(3, claudeThread, { requestedAt: at(1) })];
-  assert.deepEqual(pending(sameTime), [stopped]);
-  const toldAt = (
-    runs: ReadonlyArray<OrchestrationV2Run>,
-    compactionMessageIds = new Set<string>(),
-  ) =>
-    stoppedNoteToldAt({
-      providerThreadId: claudeThread,
-      runs,
-      providerTurns: runs.map(turnFor),
-      attempts: runs.map((source) => ({ id: source.activeAttemptId!, runId: source.id })),
-      compactionMessageIds,
-    });
-  const told = run(3, claudeThread, { requestedAt: at(2) });
-  assert.deepEqual(toldAt([spawning, racing, told]), at(2));
-  // A compaction turn carries no note.
-  assert.deepEqual(toldAt([spawning, racing, told], new Set([told.userMessageId])), at(0));
   // Rolling back the turn that delivered the note must not suppress re-delivery.
   assert.deepEqual(
     pending([spawning, run(3, claudeThread, { requestedAt: at(2), status: "rolled_back" })]),
@@ -372,121 +351,4 @@ it("tells the next turn only after a failed run whose turn Onicode interrupted",
   );
   const later = run(3, claudeThread, { status: "starting", startedAt: at(3), completedAt: null });
   assert.isFalse(told([failed, started(2), later], "interrupted"));
-
-  // A /compact turn defers the correction instead of swallowing it for the next ordinary prompt.
-  const compact = started(2);
-  const compactIds = new Set<string>([compact.userMessageId]);
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: compact,
-      runs: [failed, compact],
-      providerTurns: [turn(failed, "interrupted")],
-      compactionMessageIds: () => compactIds,
-    }),
-  );
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, compact, later],
-      providerTurns: [turn(failed, "interrupted")],
-      compactionMessageIds: () => compactIds,
-    }),
-  );
-  const afterDelivered = run(4, claudeThread, {
-    status: "starting",
-    startedAt: at(4),
-    completedAt: null,
-  });
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: afterDelivered,
-      runs: [failed, compact, started(3), afterDelivered],
-      providerTurns: [turn(failed, "interrupted")],
-      compactionMessageIds: () => compactIds,
-    }),
-  );
-
-  // Undelivered failed attempts (no provider turn or promptDropped) do not swallow the note.
-  const failedBeforeDelivery = started(2, { status: "failed" });
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, failedBeforeDelivery, later],
-      providerTurns: [turn(failed, "interrupted")],
-    }),
-  );
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, failedBeforeDelivery, later],
-      providerTurns: [
-        turn(failed, "interrupted"),
-        { ...turn(failedBeforeDelivery, "failed"), promptDropped: true as const },
-      ],
-    }),
-  );
-  // A failed attempt whose prompt the provider accepted IS a delivery boundary.
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, failedBeforeDelivery, later],
-      providerTurns: [turn(failed, "interrupted"), turn(failedBeforeDelivery, "failed")],
-    }),
-  );
-  // A cancelled or interrupted run with no delivered turn is skipped; a dropped interrupted failure needs no note.
-  const cancelledBeforeDelivery = started(2, { status: "cancelled" });
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, cancelledBeforeDelivery, later],
-      providerTurns: [turn(failed, "interrupted")],
-    }),
-  );
-  const interruptedBeforeDelivery = started(2, { status: "interrupted" });
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, interruptedBeforeDelivery, later],
-      providerTurns: [turn(failed, "interrupted")],
-    }),
-  );
-  // An earlier attempt delivered on another provider thread does not count as delivery on this one.
-  const switchedAttempt = RunAttemptId.make("attempt:2-codex");
-  const switchedRun = started(2, { status: "failed" });
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, switchedRun, later],
-      providerTurns: [
-        turn(failed, "interrupted"),
-        { runAttemptId: switchedAttempt, ordinal: 1, status: "completed" },
-      ],
-      attempts: [
-        { id: switchedAttempt, runId: switchedRun.id, providerThreadId: codexThread },
-        { id: switchedRun.activeAttemptId!, runId: switchedRun.id, providerThreadId: claudeThread },
-      ],
-    }),
-  );
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: next,
-      runs: [failed, next],
-      providerTurns: [{ ...turn(failed, "interrupted"), promptDropped: true as const }],
-    }),
-  );
-
-  // Normal turns without an earlier failed run skip the lazy compactionMessageIds lookup.
-  let compactionReads = 0;
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: next,
-      runs: [started(1), next],
-      providerTurns: [],
-      compactionMessageIds: () => {
-        compactionReads++;
-        return new Set();
-      },
-    }),
-  );
-  assert.strictEqual(compactionReads, 0);
 });

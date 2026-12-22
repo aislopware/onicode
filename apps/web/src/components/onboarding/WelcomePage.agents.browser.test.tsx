@@ -52,6 +52,10 @@ vi.mock(import("@onicode/client-runtime/state/session"), async (original) => {
     })) as never,
   };
 });
+vi.mock(import("../../cloud/publicConfig"), async (original) => ({
+  ...(await original()),
+  hasCloudPublicConfig: () => false,
+}));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({
@@ -243,6 +247,8 @@ function setup(
     auth: {
       policy: "remote-reachable",
       bootstrapMethods: ["one-time-token"],
+      sessionMethods: ["bearer-access-token"],
+      sessionCookieName: "oni_session",
     },
   };
   state.session = Atom.make<SessionResult>(AsyncResult.success(session)).pipe(Atom.keepAlive);

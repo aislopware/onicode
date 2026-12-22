@@ -1,5 +1,5 @@
 import { T } from "gt-react";
-import { HistoryIcon } from "~/icons";
+import { HistoryIcon } from "lucide-react";
 
 import { MiddleTruncate } from "./ui/middle-truncate";
 

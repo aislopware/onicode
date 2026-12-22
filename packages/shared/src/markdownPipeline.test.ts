@@ -133,10 +133,6 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         `见\n(${link("https://example.com/a_(b)")})，下一句`,
       ],
       [
-        `> 见\n> https://example.com/${"(".repeat(20_000)}${")".repeat(20_000)}a，下一句`,
-        `见\n${link(`https://example.com/${"(".repeat(20_000)}${")".repeat(20_000)}a`)}，下一句`,
-      ],
-      [
         "https://example.com/search?q=hello，world",
         `${link("https://example.com/search?q=hello")}，world`,
       ],
@@ -710,25 +706,10 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
     expect(links("Use <textarea><a></textarea> and /Users/me/app.ts:42")).toEqual([
       "/Users/me/app.ts:42",
     ]);
-    expect(links('Use <noscript><a href="x"></noscript> and /Users/me/app.ts:42')).toEqual([
-      "/Users/me/app.ts:42",
-    ]);
-    expect(links('<!--> <a href="x">\n/Users/me/a.ts</a> /Users/me/b.ts')).toEqual([
-      "/Users/me/b.ts",
-    ]);
-    expect(links(`<div title=it's><a href="x">'>\n\n/Users/me/a.ts</a> /Users/me/b.ts`)).toEqual([
-      "/Users/me/b.ts",
-    ]);
     expect(links('[<a href="x">label](https://example.com) /Users/me/app.ts:42')).toEqual([
       "https://example.com",
       "/Users/me/app.ts:42",
     ]);
-    const repeatedBare = "<a>[x](https://example.com) ".repeat(1000);
-    expect(
-      links(
-        `${repeatedBare}<a href="x">outer [inner](https://other.com) /Users/me/app.ts:42`,
-      ).slice(-2),
-    ).toEqual(["https://other.com", "/Users/me/app.ts:42"]);
     expect(
       links("Config lives in /Users/me/Library/Application Support/Onicode/settings.json now."),
     ).toEqual([]);

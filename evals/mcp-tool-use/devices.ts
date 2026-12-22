@@ -7,9 +7,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as NodeZlib from "node:zlib";
 import {
-  DeviceActionInput,
   DeviceError,
   type DeviceHostId,
   DeviceOperationError,
@@ -35,7 +33,6 @@ import * as Schema from "effect/Schema";
 // oxlint-disable-next-line onicode/no-raw-mcp-registration -- the eval calls the device tools McpHttpServer registered and registers none.
 import { McpSchema, McpServer } from "effect/ai";
 
-import * as HubExecControl from "../../apps/server/src/codeMode/HubExecControl.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
 import * as AgentDeviceShim from "../../apps/server/src/device/AgentDeviceShim.ts";
 import {
@@ -106,20 +103,6 @@ export interface DeviceTools {
   ) => Effect.Effect<{ readonly text: string; readonly isError: boolean }>;
   /** The `agent-device` commands `device_open` returned, in order. */
   readonly launchers: ReadonlyArray<string>;
-  /**
-   * The command line that runs agent-device `words` on a device in its own session, through the
-   * launcher `device_open` last returned for it: what a script's `device.*` op does through
-   * Onicode's agent-device client. Undefined before any launcher for the device.
-   */
-  readonly line: (deviceId: string, words: ReadonlyArray<string>) => string | undefined;
-  /** Runs a Device panel action, as `device.set` does: Onicode's detail, or its error. */
-  readonly action: (input: unknown) => Effect.Effect<
-    | { readonly detail: unknown }
-    | {
-        readonly decode: boolean;
-        readonly message: string;
-      }
-  >;
   /** Sessions other threads hold on the world's devices. */
   readonly owners: ReadonlyArray<AgentDeviceOwner>;
   /** Each session the launchers name after these calls, by name; undefined until it starts. */
@@ -197,8 +180,6 @@ export const AGENT_DEVICE_SHELL = [
   '- A launcher command runs in an agent-device session: the one its --session flag names, or else the one the launcher\'s directory is named after. The description says which device each launcher and session drives, which sessions have started and whether an app is open in them. open starts one: open <app> with that app in front, which prints "Opened: <app>" and then the app\'s first interactive snapshot, as snapshot -i does, unless --no-snapshot is passed, and open alone with no app, which prints "Opened: <session>". close ends it. session list prints, as JSON, the started sessions on the launcher\'s host, other threads\' too, each with its name, platform, device name and id. Until a session starts, screen and input commands (screenshot, press, click, fill, type, longpress, hover, gesture, swipe, scroll, back, home and the like) fail with exit code 1:\n  Error (SESSION_NOT_FOUND): No active session. Run open first.\n  Hint: Run open first or pass an explicit device selector.\n  On an iOS device, snapshot (and find, get, is, diff and wait on an element) also needs an app opened in the session. Without one it fails with exit code 1 and the same hint:\n  Error (SESSION_NOT_FOUND): iOS snapshot requires an active app session on the target device. Run open first (for example: open --session <the session once it has started, else sim> --platform ios --device "<name>" <app>).\n  On Android, snapshot needs no session and starts one without an app. devices, apps, install, boot, settings and alert need no session; settings permission and location need an app.',
   '- record start without --scope device records the app open in the session. Before the session starts it fails with "Error (INVALID_ARGS): record start with app scope and an explicit session requires an active app session; run open <app> first, or use --scope device to record the full screen" and the hint above. In a session open with no app it fails with "Error (UNKNOWN): App-scoped recording requires an active app session; open the app under test before recording." and "Hint: Unexpected internal error. Retry with --debug and report the diagnostics log if it persists." --scope device records the whole screen and needs no session.',
   "- Otherwise a command in this help acts on the launcher's device and succeeds unless the description says otherwise.",
-  '- With --json, agent-device prints one JSON object instead: {"success":true,"data":{...}} with the command\'s result, or, with exit code 1, {"success":false,"error":{"code":"...","message":"...","hint":"..."}}.',
-  '- A `device.locator.<method>` or `device.expect.<matcher>` call is a run_code script\'s Playwright-style locator op on the screen of the device it names; its locator matches the foreground app\'s accessibility tree by ARIA role and accessible name. Its output is the return value as JSON: null for an action or a passing expect, a number for count, {"count": <n>} for all, a string for textContent, innerText and inputValue, an array of strings for allTextContents, a boolean for an is* read, {"x","y","width","height"} or null for boundingBox. When it fails, its output is one line: "Error (LOCATOR_NOT_FOUND): <locator> matched no element.", "Error (LOCATOR_AMBIGUOUS): <locator> resolved to <n> elements; a locator for one element must match exactly one." for an action, or "Error (EXPECT_FAILED): expect(<locator>).<matcher> failed."',
   "",
   HELP,
 ].join("\n");
@@ -336,16 +317,6 @@ const withAliases = (command: string, aliases: ReadonlyArray<readonly [string, s
     command,
   );
 
-/** The session an agent-device `close --session <s>` command line names. */
-const closedSession = (words: ReadonlyArray<string>) => {
-  if (!/(?:^|\/)agent-device(?:\.m?js)?$/.test(words[0] ?? "") || !words.includes("close"))
-    return undefined;
-  const at = words.findIndex((word) => word === "--session" || word.startsWith("--session="));
-  if (at < 0) return undefined;
-  const word = words[at]!;
-  return word === "--session" ? words[at + 1] : word.slice("--session=".length);
-};
-
 /** The sessions and variables after these calls. Aliases may span calls, as in grading. */
 const followSessions = (
   targets: ReadonlyArray<LauncherTarget>,
@@ -375,12 +346,6 @@ const followSessions = (
     // did not fail ran the ones the parser could not prove ran, such as `mkdir -p d && $L open; …`.
     if (actions.length === 1 && failed) continue;
     for (const action of actions) {
-      // `agent-device close --session <s>`, here or on the device's host, ends that session.
-      const closed = closedSession(action.words);
-      if (closed !== undefined && (action.executed || !failed) && sessions.has(closed)) {
-        sessions.set(closed, undefined);
-        continue;
-      }
       const call =
         (action.executed || !failed) && !action.remote
           ? launcherCall(targets, action.words)
@@ -569,7 +534,7 @@ export const agentDeviceSessionError = (
 };
 
 const decodeDeviceError = Schema.decodeUnknownOption(DeviceError);
-/** A device tool mock that is an Onicode device error, such as `{"_tag": "DeviceOperationError", ...}`. */
+/** A device tool mock that is a Onicode device error, such as `{"_tag": "DeviceOperationError", ...}`. */
 export const deviceFailure = (mock: unknown) => Option.getOrUndefined(decodeDeviceError(mock));
 
 const Injected = Context.Reference<DeviceError | undefined>(
@@ -583,49 +548,17 @@ const failing = <A, R>(effect: Effect.Effect<A, DeviceError, R>) =>
 const NODE = "/usr/bin/node";
 const HUB = "http://127.0.0.1:47613";
 const PLATFORM_NAMES = { ios: "iOS Simulators", android: "Android Emulators" } as const;
-const captureCache = new Map<string, Uint8Array>();
-const pngChunk = (type: string, data: Uint8Array) => {
-  const chunk = new Uint8Array(12 + data.length);
-  const view = new DataView(chunk.buffer);
-  view.setUint32(0, data.length);
-  chunk.set(Buffer.from(type, "ascii"), 4);
-  chunk.set(data, 8);
-  view.setUint32(8 + data.length, NodeZlib.crc32(chunk.subarray(4, 8 + data.length)));
-  return chunk;
-};
-/** A valid minimal PNG for replay captures, or a 0×0 stub when simulating unreadable captures. */
+/** A complete PNG holding only the header Onicode reads; replay has no screens to send. */
 const capture = (width: number, height: number) => {
-  const key = `${width}x${height}`;
-  const cached = captureCache.get(key);
-  if (cached !== undefined) return cached;
-  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  if (width === 0 || height === 0) {
-    const png = new Uint8Array(
-      Buffer.concat([
-        sig,
-        pngChunk("IHDR", new Uint8Array(13)),
-        pngChunk("IEND", new Uint8Array(0)),
-      ]),
-    );
-    captureCache.set(key, png);
-    return png;
-  }
-  const ihdr = new Uint8Array(13);
-  const ihdrView = new DataView(ihdr.buffer);
-  ihdrView.setUint32(0, width);
-  ihdrView.setUint32(4, height);
-  ihdr[8] = 1; // 1-bit grayscale keeps replay buffers tiny (~400 bytes deflated)
-  const raw = new Uint8Array(height * (Math.ceil(width / 8) + 1));
-  const idat = NodeZlib.deflateSync(raw);
-  const png = new Uint8Array(
-    Buffer.concat([
-      sig,
-      pngChunk("IHDR", ihdr),
-      pngChunk("IDAT", idat),
-      pngChunk("IEND", new Uint8Array(0)),
-    ]),
-  );
-  captureCache.set(key, png);
+  const png = new Uint8Array(45);
+  const view = new DataView(png.buffer);
+  view.setUint32(0, 0x89504e47);
+  view.setUint32(4, 0x0d0a1a0a);
+  view.setUint32(8, 13);
+  view.setUint32(12, 0x49484452);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  view.setUint32(37, 0x49454e44);
   return png;
 };
 
@@ -779,14 +712,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       const path = yield* Path.Path;
       const digest = yield* Digest.Digest;
       const { stateDir } = yield* ServerConfig.ServerConfig;
-      const agentEntry = path.join(
-        home,
-        ".onicode",
-        "tools",
-        "agent-device",
-        "bin",
-        "agent-device.mjs",
-      );
+      const agentEntry = path.join(home, ".onicode", "tools", "agent-device", "bin", "agent-device.mjs");
       const hosts = new Map<DeviceHostId, DeviceHost.DeviceHost["Service"]>([
         [
           LOCAL_DEVICE_HOST_ID,
@@ -869,8 +795,6 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       Layer.provideMerge(
         Layer.mergeAll(
           liveThreadsLayer,
-          // Eval worlds run no scripts, so no thread holds a device through a background exec.
-          Layer.mock(HubExecControl.HubExecControl)({ hasActiveExec: () => Effect.succeed(false) }),
           Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
           ServerSettingsService.layerTest({
             enableDeviceSupport: true,
@@ -888,20 +812,6 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
   type Entry = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
   // The registry keeps each tool's handler; its public type lists only definitions.
   const tools = Context.get(context, McpServer.McpServer).tools as ReadonlyArray<Entry>;
-  const service = Context.get(context, DeviceService.DeviceService);
-  // Each owner opened its device and got its own agent-device session, so Onicode's claims name
-  // it as a holder when this thread opens the same device.
-  for (const owner of owners) {
-    const device = world.devices.find((candidate) => candidate.id === owner.deviceId)!;
-    const opened = {
-      threadId: ThreadId.make(owner.threadId),
-      hostId: device.hostId,
-      deviceId: device.id,
-    };
-    yield* service
-      .open({ ...opened, platform: device.platform }, { workspaceRoot: environment.cwd })
-      .pipe(Effect.andThen(service.agentBinding(opened)), Effect.orDie);
-  }
   // The testkit's live thread runs on the `codex` instance; the caller must match it.
   const scope: McpInvocationContext.McpThreadInvocationScope = {
     environmentId: EnvironmentId.make("00000000-0000-4000-8000-0000000000e0"),
@@ -925,16 +835,13 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
   });
   const launchers: Array<string> = [];
   const targets: Array<LauncherTarget> = [];
-  /** The flags a shared launcher takes on each command line, by device id. */
-  const flagsFor = new Map<string, ReadonlyArray<string>>();
   const call = Effect.fn("evaluateMcpToolUse.deviceCall")(function* (
     name: string,
     input: unknown,
     failure?: DeviceError,
   ) {
     const entry = tools.find((tool) => tool.tool.name === name);
-    if (entry === undefined)
-      return yield* Effect.die(new Error(`Onicode has no device tool ${name}.`));
+    if (entry === undefined) return yield* Effect.die(new Error(`Onicode has no device tool ${name}.`));
     const result = yield* entry.handle(input).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provideService(McpSchema.McpRequestContext, request),
@@ -969,7 +876,6 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       const flag = targetArgs.indexOf("--session");
       const session = bound ?? (flag < 0 ? undefined : targetArgs[flag + 1]);
       const { device } = opened;
-      if (device !== undefined) flagsFor.set(device.id, bound === undefined ? targetArgs : []);
       if (session !== undefined && device !== undefined)
         targets.push({
           command,
@@ -1036,35 +942,9 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       ...(opens.length > 0 ? [`In the new call, ${[...new Set(opens)].join("; ")}.`] : []),
     ];
   };
-  const line = (deviceId: string, words: ReadonlyArray<string>) => {
-    const target = targets.findLast((candidate) => candidate.deviceId === deviceId);
-    if (target === undefined) return undefined;
-    return [target.command, ...words, ...(flagsFor.get(deviceId) ?? [])].map(shellWord).join(" ");
-  };
-  const action = (input: unknown) =>
-    decodeAction(input).pipe(
-      Effect.matchEffect({
-        onFailure: (error) => Effect.succeed({ decode: true, message: error.message }),
-        onSuccess: (decoded) =>
-          service.action(decoded).pipe(
-            Effect.match({
-              onFailure: (error) => ({
-                decode: false,
-                message:
-                  "reason" in error && typeof error.reason === "string"
-                    ? error.reason
-                    : error.message,
-              }),
-              onSuccess: (detail) => ({ detail }),
-            }),
-          ),
-      }),
-    );
   return {
     call,
     launchers,
-    line,
-    action,
     owners,
     sessions,
     sessionError: (history, command) => {
@@ -1074,12 +954,6 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
     describe,
   } satisfies DeviceTools;
 });
-
-const decodeAction = Schema.decodeUnknownEffect(DeviceActionInput);
-
-/** One shell word: as is when the shell keeps it whole, else single-quoted. */
-const shellWord = (word: string) =>
-  /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
 const isOpened = Schema.is(
   Schema.Struct({

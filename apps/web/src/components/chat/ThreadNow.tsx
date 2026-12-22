@@ -1,4 +1,4 @@
-import { CircleAlertIcon, RefreshCwIcon } from "~/icons";
+import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
 import {
   createContext,
   use,
@@ -44,7 +44,7 @@ const lineClassName = cn(
   "mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) items-center gap-1.5 px-1 pb-2 text-xs text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0",
   // Inline actions keep their text size but get a finger-sized hit area on touch.
   "pointer-coarse:[&_[data-slot=inline-button]]:relative pointer-coarse:[&_[data-slot=inline-button]]:after:absolute pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-x-1.5 pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-y-3.5",
-  "transition-opacity duration-150 ease-out-quint starting:opacity-0 motion-reduce:transition-none",
+  "transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
 );
 
 /** One line of thread state at the end of the timeline: icon, title, detail, then actions. */
@@ -87,7 +87,9 @@ function ThreadNowLine({
             {item.description ? (
               <>
                 {" "}
-                <span className="ms-0.5 text-muted-foreground">{item.description}</span>
+                <span className="ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80">
+                  {item.description}
+                </span>
               </>
             ) : null}
           </span>
@@ -131,9 +133,9 @@ export function ThreadNow({
 }): ReactNode {
   return (
     <>
-      {attention ? <ThreadNowLine key={attention.id} item={attention} announce /> : null}
-      {work ? <ThreadNowLine key={work.id} item={work} /> : null}
-      {goal ? <ThreadNowLine key={goal.id} item={goal} /> : null}
+      {attention ? <ThreadNowLine item={attention} announce /> : null}
+      {work ? <ThreadNowLine item={work} /> : null}
+      {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );
 }

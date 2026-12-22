@@ -20,7 +20,7 @@ export function NativeAppBar(props: {
     // instead of at zero height until Compose has measured and reported the bar.
     <NativeThemeHost style={{ width: "100%", height: layout.height }}>
       <TopAppBar
-        windowInsets={{ start: 0, top: 0, end: 0, bottom: 0 }}
+        windowInsets={{}}
         // Every header shares the list toolbar's height, so titles line up across panes.
         modifiers={[fillMaxWidth(), height(layout.height)]}
         colors={{

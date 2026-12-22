@@ -2,19 +2,24 @@ import {
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
 } from "@onicode/client-runtime/contract-labels";
-import {
-  stepDownRuntimeMode,
-  type ManagedPolicySummary,
-  type ProviderRuntimeModeLimit,
-  type RuntimeMode,
+import type {
+  ManagedPolicySummary,
+  ProviderRuntimeModeLimit,
+  RuntimeMode,
 } from "@onicode/contracts";
-import { msg, type Msg, mSource } from "gt-react";
-import { type MessageResolver } from "~/i18n/messages";
-import { type IconComponent, LockIcon, PenLineIcon, ShieldCheckIcon, ShieldOffIcon } from "~/icons";
+import { mSource, msg, type Msg } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
+import {
+  type LucideIcon,
+  LockIcon,
+  PenLineIcon,
+  ShieldCheckIcon,
+  ShieldOffIcon,
+} from "lucide-react";
 
 export const runtimeModeConfig: Record<
   RuntimeMode,
-  { label: string | Msg; description: string; icon: IconComponent }
+  { label: string | Msg; description: string; icon: LucideIcon }
 > = {
   "approval-required": {
     label: msg({ context: "permission mode, agent asks before acting" })`Supervised`,
@@ -50,7 +55,7 @@ export function resolveCompatibleRuntimeMode(
     supportedRuntimeModes && supportedRuntimeModes.length > 0
       ? runtimeModeOptions.filter((mode) => supportedRuntimeModes.includes(mode))
       : runtimeModeOptions;
-  return { modes, mode: stepDownRuntimeMode(runtimeMode, modes) };
+  return { modes, mode: modes.includes(runtimeMode) ? runtimeMode : (modes[0] ?? runtimeMode) };
 }
 
 /**
@@ -100,7 +105,7 @@ export function resolveRuntimeModeOption(
   mode: RuntimeMode;
   label: string;
   description: string;
-  icon: IconComponent;
+  icon: LucideIcon;
   disabledReason?: string;
 } {
   const config = runtimeModeConfig[mode];

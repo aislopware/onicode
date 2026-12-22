@@ -1,6 +1,5 @@
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
-  ISSUE_SUMMARY_KEY_MAX_LENGTH,
   WS_METHODS,
   type EnvironmentId,
   type IssueAssigneeCandidate,
@@ -32,7 +31,6 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
-  isQueryResultStale,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -52,7 +50,6 @@ class IssueSummaryRequest extends Request.Class<
   IssueSummary | null,
   | Effect.Error<RpcSession["initialConfig"]>
   | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
-  | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummary>>>
 > {}
 
 type IssueCommentDraft = {
@@ -270,10 +267,6 @@ type IssueListRefreshMode = "manual" | "background";
  */
 export function createIssueEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | PullRequestRefreshes | R, E>,
-  /** The pull request atoms' `linkChanges`, so an environment holds one link-change stream. */
-  linkChanges: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<unknown> = createLinkedThreadRefreshesAtomFamily(runtime),
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const serialPerEnvironment = {
@@ -317,134 +310,67 @@ export function createIssueEnvironmentAtoms<R, E>(
     collectWhile: () => true,
     runAll: Effect.fnUntraced(function* (entries) {
       const { session, supervisor } = entries[0].request;
-      // Short-circuit keys that would fail IssueSummariesInput validation so one malformed key
-      // cannot reject the rest of the 64-key batch.
-      const validEntries: Array<{
-        readonly entry: (typeof entries)[number];
-        readonly trimmedKey: string;
-      }> = [];
-      for (const entry of entries) {
-        const trimmedKey = entry.request.ref.key.trim();
-        if (trimmedKey.length === 0 || trimmedKey.length > ISSUE_SUMMARY_KEY_MAX_LENGTH) {
-          entry.completeUnsafe(Exit.succeed(null));
-          continue;
-        }
-        validEntries.push({ entry, trimmedKey });
+      // Mounted badges can reconnect before the sidebar sees the replacement server's config.
+      const config = yield* Effect.exit(session.initialConfig);
+      if (
+        Exit.isFailure(config) ||
+        config.value.environment.capabilities.gitLabIssueSummaries !== true
+      ) {
+        const unavailable = Exit.map(config, () => null);
+        for (const entry of entries) entry.completeUnsafe(unavailable);
+        return;
       }
-      if (validEntries.length === 0) return;
-      const groups = Arr.groupBy(
-        validEntries,
-        ({
-          entry: {
-            request: { ref },
-          },
-        }) => JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
+      const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
+        JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
       yield* Effect.forEach(
         Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
         Effect.fnUntraced(function* (batch) {
-          const { projectId, tracker, host, scope } = batch[0].entry.request.ref;
+          const { key: _key, ...scope } = batch[0].request.ref;
           const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
-            projectId,
-            tracker,
-            ...(host === undefined ? {} : { host }),
-            scope,
-            keys: [...new Set(batch.map(({ trimmedKey }) => trimmedKey))],
+            ...scope,
+            keys: [...new Set(batch.map(({ request }) => request.ref.key))],
           }).pipe(
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
             Effect.map((items) => new Map(items.map((item) => [item.key, item]))),
             Effect.exit,
           );
-          for (const { entry, trimmedKey } of batch) {
-            entry.completeUnsafe(Exit.map(result, (items) => items.get(trimmedKey) ?? null));
+          for (const entry of batch) {
+            entry.completeUnsafe(
+              Exit.map(result, (items) => items.get(entry.request.ref.key) ?? null),
+            );
           }
         }),
         { concurrency: 2, discard: true },
       );
     }),
   });
-  const ISSUE_SUMMARY_STALE_TIME_MS = 30_000;
-  /**
-   * An issue's live summary, without its conversation. GitLab reads batch per project and session
-   * via `issues.summaries`; other trackers use `issues.summary`.
-   */
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
-    staleTimeMs: ISSUE_SUMMARY_STALE_TIME_MS,
+    staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (ref: IssueRef) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* currentSession();
-      if (ref.tracker === "gitlab") {
-        return yield* Effect.request(
-          new IssueSummaryRequest({ ref, session, supervisor }),
-          resolver,
-        );
-      }
-      return yield* requestInSession(session, WS_METHODS.issuesSummary, ref);
+      return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
     }),
   });
-  const detailRef = ({ projectId, tracker, host, scope, key, workspace }: IssueRef): IssueRef => ({
-    projectId,
-    tracker,
-    ...(host === undefined ? {} : { host }),
-    scope,
-    key,
-    ...(workspace === undefined ? {} : { workspace }),
-  });
-  const refreshCachedSummary = (
-    registry: AtomRegistry.AtomRegistry,
-    target: IssueTarget,
-    options?: { readonly force?: boolean },
-  ) => {
-    const linked = summary({
-      environmentId: target.environmentId,
-      input: detailRef(target.input),
-    });
-    const cache = linked.initialValueTarget ?? linked;
-    const node = registry.getNodes().get(cache);
-    if (node === undefined) return;
-    if (options?.force !== true) {
-      const result = Option.getOrUndefined(
-        node.valueOption() as Option.Option<AsyncResult.AsyncResult<IssueSummary | null, unknown>>,
-      );
-      if (result?.waiting === true) return;
-    }
-    registry.refresh(linked);
-  };
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        // Refresh an existing badge when the panel sees a change. Inspect the node without
-        // evaluating it so a detail read never starts an unmounted or stale summary request.
+        if (target.input.tracker !== "gitlab") return;
+        // Refresh an existing badge when the panel sees a change. A detail read alone
+        // must not start a summary request (including on older environments).
         const linked = summary({
           environmentId: target.environmentId,
           input: detailRef(target.input),
         });
         const cache = linked.initialValueTarget ?? linked;
-        const node = registry.getNodes().get(cache);
-        if (node === undefined || node.currentState() !== "valid") return;
-        const result = Option.getOrUndefined(
-          node.valueOption() as Option.Option<
-            AsyncResult.AsyncResult<IssueSummary | null, unknown>
-          >,
-        );
-        if (result === undefined || result.waiting || result._tag === "Initial") return;
-        // A fresh `Success(null)` means no summary was available (unsupported server or oversized
-        // > 8 MB GitLab issue); skip repeated reads until stale so temporary omissions can recover
-        // later without firing a wasted batch read on every detail load.
+        if (!registry.getNodes().has(cache)) return;
+        const current = AsyncResult.getOrElse(registry.get(cache), () => null);
         if (
-          result._tag === "Success" &&
-          result.value === null &&
-          !isQueryResultStale(result, ISSUE_SUMMARY_STALE_TIME_MS)
-        ) {
-          return;
-        }
-        const current = AsyncResult.getOrElse(result, () => null);
-        if (
-          current === null ||
-          current.updatedAt !== issue.updatedAt ||
+          current?.updatedAt !== issue.updatedAt ||
           current.state.category !== issue.state.category ||
           current.commentCount !== issue.commentCount
         ) {
@@ -467,18 +393,23 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
+  const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
+    projectId,
+    tracker,
+    ...(host === undefined ? {} : { host }),
+    scope,
+    key,
+  });
   const refreshDetail = (
     { environmentId, input }: IssueTarget,
     registry: AtomRegistry.AtomRegistry,
   ) =>
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
-      // Refresh any cached summary before detail so a fast/synchronous detail answer sees it is
-      // already in flight (or stale when idle) instead of starting a duplicate read first.
-      // Force supersedes any in-flight summary read that started before this mutation committed.
-      refreshCachedSummary(registry, target, { force: true });
       registry.refresh(detail(target));
+      if (input.tracker === "gitlab") registry.refresh(summary(target));
     });
+  const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
@@ -510,7 +441,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       label: "environment-data:issues:linked-threads",
       tag: WS_METHODS.issuesLinkedThreads,
       staleTimeMs: 0,
-      refreshTrigger: ({ environmentId }) => linkChanges(environmentId),
+      refreshTrigger: ({ environmentId }) => linkedThreadSignals(environmentId),
     }),
     list,
     refreshList(
@@ -525,16 +456,18 @@ export function createIssueEnvironmentAtoms<R, E>(
     /**
      * A continuation of the listing, run as a command rather than read as a query: a page is
      * asked for once and laid over the rows held, and a refresh of the first page forgets it.
-     * Never shared: a reread after a write asks with the same cursors as the read before it.
      */
     listPage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:list-page",
       tag: WS_METHODS.issuesList,
+      scheduler: commandScheduler,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
+      },
     }),
-    detail,
     summary,
-    /** Refreshes an already-cached summary without creating an orphan node or duplicating an in-flight read. */
-    refreshCachedSummary,
+    detail,
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */
@@ -545,14 +478,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>
-          JSON.stringify([
-            environmentId,
-            input.projectId,
-            input.scope,
-            input.key,
-            input.workspace,
-            input.cursor,
-          ]),
+          JSON.stringify([environmentId, input.projectId, input.scope, input.key, input.cursor]),
       },
     }),
     /** Read when the composer opens: what a scope offers a new issue changes with a commit. */

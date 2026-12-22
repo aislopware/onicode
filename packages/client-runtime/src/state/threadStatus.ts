@@ -8,6 +8,7 @@ export type ThreadListStatus =
   | "approval"
   | "input"
   | "action"
+  | "request"
   | "preparing"
   | "working"
   | "waiting"
@@ -20,6 +21,7 @@ export type ThreadListStatusInput = Pick<
   | "hasPendingApprovals"
   | "hasPendingUserInput"
   | "pendingSubagentRequest"
+  | "pendingGuestMessageCount"
   | "runtime"
   | "blockedOnThreadWait"
   | "connectionPhase"
@@ -73,6 +75,10 @@ export function resolveThreadRequest(thread: ThreadListStatusInput) {
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return waitsOnlyOnUserAction(thread) ? "action" : "input";
   }
+  // A guest is waiting on the owner; the agent's own requests come first.
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
+    return "request";
+  }
   return null;
 }
 
@@ -119,18 +125,16 @@ export function shouldRecedeThreadListRow(input: {
   readonly isActive: boolean;
   readonly isSelected: boolean;
 }): boolean {
-  if (input.isActive || input.isSelected || input.status === "input" || input.status === "action") {
+  if (
+    input.isActive ||
+    input.isSelected ||
+    input.status === "input" ||
+    input.status === "action" ||
+    input.status === "request"
+  ) {
     return false;
   }
-  // Connection statuses only replace these on threads with work open, so they recede alike.
-  if (
-    input.status === "preparing" ||
-    input.status === "working" ||
-    input.status === "waiting" ||
-    input.status === "connecting" ||
-    input.status === "reconnecting" ||
-    input.status === "offline"
-  ) {
+  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
     return true;
   }
   if (input.status === "ready" || input.status === "approval") {

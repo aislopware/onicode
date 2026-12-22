@@ -9,8 +9,6 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
   let onNavigationChange = EventDispatcher()
   let onLoadError = EventDispatcher()
   let onPageScroll = EventDispatcher()
-  let onAuthRequest = EventDispatcher()
-  let onAuthCancel = EventDispatcher()
 
   private var webView: WKWebView?
   private var proxyPort: UInt16?
@@ -24,7 +22,6 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
   private var scrolledDistance: CGFloat = 0
   private var lastOffsetY: CGFloat = 0
   private var topInset: CGFloat = 0
-  private let authChallenges = OniAuthChallenges()
 
   /// JavaScript remounts the view for another environment, so only the first one counts.
   func setEnvironment(_ environmentId: String) {
@@ -124,14 +121,6 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
     if atTop { scrollView.contentOffset.y = -topInset }
   }
 
-  /// A nil username cancels, and the page shows the site's own 401 response.
-  func resolveAuth(_ requestId: String, username: String?, password: String?) {
-    let credential = username.map {
-      URLCredential(user: $0, password: password ?? "", persistence: .forSession)
-    }
-    authChallenges.resolve(requestId, credential: credential)
-  }
-
   func goBack() { webView?.goBack() }
   func goForward() { webView?.goForward() }
   // After a failed load the webview may show no page or the previous one, so retry what failed.
@@ -214,16 +203,8 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
   ) {
     let url = navigationAction.request.url
-    let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-    // Loading it would open a server on this device. A new window's link leaves this page be.
-    if let url, let host = url.host(percentEncoded: false), OniLoopback.isUncarried(host) {
-      decisionHandler(.cancel)
-      guard navigationAction.targetFrame?.isMainFrame == true else { return }
-      failedUrl = url
-      onLoadError(["code": -1, "description": "", "url": url.absoluteString, "cause": "address"])
-      return
-    }
-    guard let url, isMainFrame, OniLoopback.standIn(url) != url
+    guard let url, navigationAction.targetFrame?.isMainFrame ?? true,
+      OniLoopback.standIn(url) != url
     else { return decisionHandler(.allow) }
     decisionHandler(.cancel)
     // The same request at the stand-in host, so a form keeps its method, headers and body.
@@ -234,51 +215,8 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
     webView.load(request)
   }
 
-  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-    // A challenge never follows its own navigation's start, so one still asked is abandoned.
-    let requestIds = authChallenges.cancelAll()
-    if !requestIds.isEmpty { onAuthCancel(["requestIds": requestIds]) }
-  }
-
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     failedUrl = nil
-    // Clear only until a page commits, so loading shows the sheet rather than a white flash.
-    // A transparent canvas would draw a page that sets no background on the dark sheet.
-    webView.isOpaque = true
-  }
-
-  /// Asks the user for a site's own Basic or Digest sign-in; WebKit keeps handling the rest.
-  func webView(
-    _ webView: WKWebView,
-    didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping @MainActor @Sendable (
-      URLSession.AuthChallengeDisposition, URLCredential?
-    ) -> Void
-  ) {
-    let space = challenge.protectionSpace
-    let method = space.authenticationMethod
-    guard
-      method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest,
-      !space.isProxy()
-    else { return completionHandler(.performDefaultHandling, nil) }
-    let origin = Self.origin(of: space)
-    let realm = space.realm ?? ""
-    let requestId = authChallenges.add(origin: origin, realm: realm) { credential in
-      // Unanswered, WebKit loads on without credentials and shows the site's 401 page.
-      completionHandler(credential == nil ? .performDefaultHandling : .useCredential, credential)
-    }
-    guard let requestId else { return }
-    onAuthRequest(["requestId": requestId, "origin": origin, "realm": realm])
-  }
-
-  /// The origin as the page knows it: a stand-in host shows as localhost.
-  private static func origin(of space: URLProtectionSpace) -> String {
-    var components = URLComponents()
-    components.scheme = space.protocol
-    components.host = space.host
-    let defaultPort = space.protocol == NSURLProtectionSpaceHTTPS ? 443 : 80
-    if space.port > 0 && space.port != defaultPort { components.port = space.port }
-    return components.url.map(OniLoopback.shown)?.absoluteString ?? space.host
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -289,17 +227,14 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
     let error = error as NSError
     if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
     let failingUrl = (error.userInfo[NSURLErrorFailingURLStringErrorKey] as? String)
-      .flatMap(URL.init(string:)).map(OniLoopback.shown)
-    // Only loopback pages go through the tunnel, so only they carry its failure.
-    let tunneled = failingUrl?.host(percentEncoded: false).map(OniLoopback.isLoopbackHost) ?? true
+      .flatMap(URL.init(string:)).map(OniLoopback.shown)?.absoluteString
     onLoadError([
       "code": error.code,
       "description": error.localizedDescription,
-      "url": failingUrl?.absoluteString ?? "",
+      "url": failingUrl ?? "",
       "debug": "\(error.domain) \(error.code), port \(proxyPort.map(String.init) ?? "none"), " + OniTunnelDiagnostics.shared.summary,
-      "cause": tunneled
-        ? environmentId.flatMap { OniEnvironmentProxy.forEnvironment($0).lastFailure?.rawValue } ?? ""
-        : "",
+      "cause": environmentId
+        .flatMap { OniEnvironmentProxy.forEnvironment($0).lastFailure?.rawValue } ?? "",
     ])
   }
 }
@@ -338,7 +273,7 @@ private final class OniEnvironmentProxy {
     var proxy = ProxyConfiguration(
       socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: proxyPort)!)
     )
-    // Only the stand-in host and its subdomains belong to the environment; the rest loads directly.
+    // Only the stand-in host belongs to the environment; everything else loads directly.
     proxy.matchDomains = [OniLoopback.standInHost]
     proxy.allowFailover = false
     store.proxyConfigurations = [proxy]
@@ -415,47 +350,26 @@ private struct WeakView {
 /// Real iPhones never send loopback addresses to a webview's proxy (the simulator does), so the
 /// view loads them under a stand-in host the proxy does carry, and shows `localhost` instead.
 /// It is as long as `localhost`, so the proxy can swap the two in plain HTTP without
-/// changing a message's length. A `.localhost` subdomain keeps its labels in front of it.
+/// changing a message's length.
 enum OniLoopback {
-  static let standInHost = "onil.test"
+  static let standInHost = "onilo.test"
 
-  /// The names of the environment's `localhost`, which it dials at 127.0.0.1 and then ::1; another
-  /// loopback address, ::1 included, could reach a different server there.
   static func isLoopbackHost(_ host: String) -> Bool {
-    let host = normalized(host)
-    return host == "localhost" || host.hasSuffix(".localhost") || IPv4Address(host) == .loopback
-  }
-
-  /// A loopback address other than the environment's `localhost`, which the stand-in can't carry.
-  static func isUncarried(_ host: String) -> Bool {
-    let normalized = normalized(host)
-    let ipv6 = IPv6Address(normalized)
-    let ipv4 = IPv4Address(normalized) ?? ipv6?.asIPv4
-    return (ipv4?.rawValue.first == 127 || ipv6?.isLoopback == true) && !isLoopbackHost(host)
-  }
-
-  static func isStandIn(_ host: String) -> Bool {
-    let host = normalized(host)
-    return host == standInHost || host.hasSuffix("." + standInHost)
+    let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    if host == "localhost" || host.hasSuffix(".localhost") { return true }
+    if let address = IPv4Address(host) { return address.rawValue.first == 127 }
+    if let address = IPv6Address(host) { return address.isLoopback }
+    return false
   }
 
   static func standIn(_ url: URL) -> URL {
-    guard let typed = url.host(percentEncoded: false), isLoopbackHost(typed) else { return url }
-    let host = normalized(typed)
-    let subdomain = host.hasSuffix(".localhost") ? String(host.dropLast("localhost".count)) : ""
-    return replacingHost(url, with: subdomain + standInHost)
+    guard let host = url.host(percentEncoded: false), isLoopbackHost(host) else { return url }
+    return replacingHost(url, with: standInHost)
   }
 
   static func shown(_ url: URL) -> URL {
-    guard let host = url.host(percentEncoded: false), isStandIn(host) else { return url }
-    return replacingHost(url, with: String(normalized(host).dropLast(standInHost.count)) + "localhost")
-  }
-
-  /// Lowercased, without IPv6 brackets or a fully qualified name's trailing dot.
-  private static func normalized(_ host: String) -> String {
-    var host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-    if host.hasSuffix(".") { host.removeLast() }
-    return host
+    guard url.host(percentEncoded: false)?.lowercased() == standInHost else { return url }
+    return replacingHost(url, with: "localhost")
   }
 
   private static func replacingHost(_ url: URL, with host: String) -> URL {

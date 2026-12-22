@@ -42,7 +42,7 @@ type Snapshot =
     }
   | {
       readonly type: "plan.updated";
-      readonly plan: { readonly id: string; readonly threadId: string; readonly kind: string };
+      readonly plan: { readonly id: string; readonly threadId: string };
     };
 const isSnapshot = (event: { readonly type: string }): event is Snapshot =>
   event.type === "node.updated" ||
@@ -58,12 +58,7 @@ const snapshotEntity = (event: Snapshot) => {
         : event.type === "turn_item.updated"
           ? event.turnItem
           : event.plan;
-  return {
-    key: `${event.type}:${entity.id}`,
-    threadId: entity.threadId,
-    // Step durations are derived from each todo list state in turn, so none may be skipped.
-    combinable: event.type !== "plan.updated" || event.plan.kind !== "todo_list",
-  };
+  return { key: `${event.type}:${entity.id}`, threadId: entity.threadId };
 };
 
 /** Who a provider stream writes for; ranks its snapshots against other streams'. */
@@ -80,14 +75,10 @@ export const isCommitBatchError = Schema.is(CommitBatchError);
 
 interface StreamState {
   readonly owner: { active: boolean };
-  /** What the snapshot that stopped this stream failed with; its later snapshots fail with it. */
-  failure: Exit.Exit<void, CommitBatchError> | undefined;
   readonly priority: StreamPriority | undefined;
   /** Queued snapshots not yet taken into a batch, in stream order. */
   readonly jobs: Array<Job>;
   unsettled: number;
-  /** Jobs of this stream that a write, control or EOF elsewhere is waiting on. */
-  awaited: number;
   servedAt: number;
   /** A control, failure or EOF of this stream waits for its queued snapshots. */
   finishing: boolean;
@@ -97,7 +88,6 @@ interface Job {
   /** Still in its stream's queue, holding one of the backlog's `MAX_QUEUED` slots. */
   queued: boolean;
   readonly key: string;
-  readonly combinable: boolean;
   readonly threadId: string;
   readonly queuedAt: number;
   readonly bytes: number;
@@ -111,22 +101,6 @@ interface Job {
   readonly cancel: Effect.Effect<void>;
   readonly settled: Effect.Effect<void>;
 }
-interface Reservation {
-  readonly threadIds: ReadonlyArray<string> | undefined;
-  readonly priority: "command" | "background";
-  /** Snapshots it waits on directly. */
-  readonly jobs: ReadonlySet<Job>;
-  /** Earlier writes it waits on; an interrupted one no longer holds it up. */
-  readonly earlier: ReadonlyArray<Reservation>;
-  readonly done: Deferred.Deferred<void>;
-}
-const overlaps = (
-  threadIds: ReadonlyArray<string> | undefined,
-  others: ReadonlyArray<string> | undefined,
-) =>
-  threadIds === undefined ||
-  others === undefined ||
-  threadIds.some((threadId) => others.includes(threadId));
 interface Unit {
   readonly job: Job;
   readonly superseded: ReadonlyArray<Job>;
@@ -153,7 +127,7 @@ function coalesce(jobs: ReadonlyArray<Job>): Array<Unit> {
     const job = jobs[index]!;
     const next = nextOfKey.get(job.key);
     nextOfKey.set(job.key, index);
-    if (next === undefined || !job.combinable || !jobs[next]!.combinable) continue;
+    if (next === undefined) continue;
     let replaced = true;
     for (let between = index + 1; replaced && between < next; between++) {
       if (firstSeen.get(jobs[between]!.key)! > index) replaced = false;
@@ -190,10 +164,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   const backlog = yield* Semaphore.make(MAX_QUEUED);
   const streams = new Set<StreamState>();
   const pending = new Set<Job>();
-  // Writes in `barrier`; a snapshot for their threads that arrives later waits for them.
-  const reservations = new Set<Reservation>();
   let closed = false;
   let servings = 0;
+  // The snapshots each unfinished `barrier` write waits on.
+  const waitingWrites = new Map<ReadonlySet<Job>, "command" | "background">();
   const shutdown = Effect.gen(function* () {
     closed = true;
     yield* Queue.shutdown(wake);
@@ -201,37 +175,11 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     yield* backlog.releaseAll;
   });
   yield* Effect.addFinalizer(() => shutdown);
-  // A write can run once its earlier writes are done and its snapshots ran; one still behind an
-  // earlier write waits for that one, which is checked on its own.
-  const canRun = (reservation: Reservation, ran: ReadonlySet<Job>) => {
-    if (reservation.earlier.some((earlier) => reservations.has(earlier))) return false;
-    for (const job of reservation.jobs) if (pending.has(job) && !ran.has(job)) return false;
-    return true;
-  };
-  // Waits for snapshots and writes registered so far on `threadIds`; omitted, on every thread.
-  // Streams holding those snapshots rank first meanwhile, so a busier stream cannot starve them.
-  const earlierWork = (threadIds?: ReadonlyArray<string>) => {
-    const jobs = Array.from(pending).filter((job) => overlaps(threadIds, [job.threadId]));
-    const writes = Array.from(reservations)
-      .filter((reservation) => overlaps(threadIds, reservation.threadIds))
-      .map((reservation) => Deferred.await(reservation.done));
-    if (jobs.length === 0) return Effect.all(writes, { discard: true });
-    return Effect.acquireUseRelease(
-      Effect.sync(() => {
-        for (const job of jobs) job.stream.awaited++;
-      }),
-      () => Effect.all([...jobs.map((job) => job.settled), ...writes], { discard: true }),
-      () =>
-        Effect.sync(() => {
-          for (const job of jobs) job.stream.awaited--;
-        }),
-    );
-  };
   // These helpers run once per raw event; the shared transaction owns the tracing span.
   const enqueue = Effect.fnUntraced(function* <A, E, R>(
     effect: Effect.Effect<A, E, R>,
     stream: StreamState,
-    entity: { readonly key: string; readonly threadId: string; readonly combinable: boolean },
+    entity: { readonly key: string; readonly threadId: string },
     bytes: number,
     skipped: A,
   ) {
@@ -246,7 +194,6 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       stream,
       queued: false,
       key: entity.key,
-      combinable: entity.combinable,
       threadId: entity.threadId,
       queuedAt: yield* Clock.currentTimeMillis,
       bytes,
@@ -272,7 +219,6 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         release();
         if (Exit.isFailure(exit)) {
           stream.owner.active = false;
-          stream.failure ??= exit;
           yield* Deferred.failCause(
             reply,
             preserveFailure && ownFailure !== undefined ? ownFailure : exit.cause,
@@ -299,20 +245,14 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         if (closed) return yield* Deferred.interrupt(reply);
-        const earlier = Array.from(reservations)
-          .filter((reservation) => overlaps([job.threadId], reservation.threadIds))
-          .map((reservation) => Deferred.await(reservation.done));
-        // Pending before it waits, so a write registered meanwhile waits for it in turn.
-        pending.add(job);
-        stream.unsettled++;
-        yield* restore(
-          Effect.all(earlier, { discard: true }).pipe(Effect.andThen(backlog.take(1))),
-        ).pipe(Effect.onError(() => job.cancel));
+        yield* restore(backlog.take(1));
         if (closed) {
           yield* backlog.release(1);
-          return yield* job.cancel;
+          return yield* Deferred.interrupt(reply);
         }
         job.queued = true;
+        pending.add(job);
+        stream.unsettled++;
         stream.jobs.push(job);
         yield* Queue.offer(wake, undefined);
       }),
@@ -322,13 +262,9 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   const rank = (stream: StreamState, now: number) => {
     // A command must see preceding snapshots of its thread, even for an
     // unfocused agent. Advance those streams before unrelated work.
-    for (const reservation of reservations) {
-      if (
-        reservation.priority === "command" &&
-        stream.jobs.some((job) => reservation.jobs.has(job))
-      ) {
-        return [-2, 0, stream.servedAt];
-      }
+    for (const [jobs, priority] of waitingWrites) {
+      if (priority === "command" && stream.jobs.some((job) => jobs.has(job)))
+        return [-1, 0, stream.servedAt];
     }
     const tier =
       stream.priority === undefined
@@ -339,14 +275,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
             ? 2
             : 1;
     const starved = now - stream.jobs[0]!.queuedAt >= STARVATION_MILLIS;
-    return [
-      stream.awaited > 0 ? -1 : starved ? Math.min(tier, 1) : tier,
-      stream.finishing ? 0 : 1,
-      stream.servedAt,
-    ];
+    return [starved ? Math.min(tier, 1) : tier, stream.finishing ? 0 : 1, stream.servedAt];
   };
-  // Streams a waiter needs first, then viewed streams, main threads, then subagents; within a
-  // tier, streams finishing a control first, then the stream served longest ago.
+  // Viewed streams first, then main threads, then subagents; within a tier, streams finishing a
+  // control first, then the stream served longest ago.
   const nextBatch = (now: number): Batch | undefined => {
     const ready = Array.from(streams, (stream) =>
       stream.jobs.length === 0 ? [] : [{ stream, rank: rank(stream, now) }],
@@ -388,45 +320,33 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const outcomes = new Map<Job, Exit.Exit<void, CommitBatchError>>();
-        // Units of a stream that stopped; they settle once the transaction's outcome is known.
-        const stopped = new Set<Unit>();
         let taken = 0;
-        // Jobs of the units taken so far, settled once this transaction commits.
-        const ran = new Set<Job>();
         const work = Effect.gen(function* () {
           // A retried transaction runs this again from the first unit.
           outcomes.clear();
-          stopped.clear();
-          ran.clear();
           taken = 0;
           const startedAt = yield* Clock.monotonicTimeNanos;
-          for (const unit of units) {
-            const { job } = unit;
-            // Cutting helps a background write only when it can run right after this commit;
-            // a waiting command cuts immediately unless the current stream still holds one of its snapshots.
-            if (taken > 0 && reservations.size > 0) {
+          for (const { job, superseded } of units) {
+            // A waiting command needs only its own thread's earlier snapshots.
+            if (taken > 0 && waitingWrites.size > 0) {
               const elapsed = (yield* Clock.monotonicTimeNanos) - startedAt;
-              for (const reservation of reservations) {
-                if (reservation.priority === "command") {
-                  if (reservation.earlier.some((earlier) => reservations.has(earlier))) continue;
-                  const currentStreamNeeded = units.some(
-                    (remaining, index) =>
+              for (const [jobs, priority] of waitingWrites) {
+                if (priority !== "command" && elapsed < MAX_HOLD_NANOS) continue;
+                if (
+                  !units.some(
+                    (unit, index) =>
                       index >= taken &&
-                      remaining.job.stream === job.stream &&
-                      (reservation.jobs.has(remaining.job) ||
-                        remaining.superseded.some((j) => reservation.jobs.has(j))),
-                  );
-                  if (!currentStreamNeeded) return;
-                } else if (elapsed >= MAX_HOLD_NANOS && canRun(reservation, ran)) {
+                      (priority !== "command" || unit.job.stream === job.stream) &&
+                      (jobs.has(unit.job) || unit.superseded.some((j) => jobs.has(j))),
+                  )
+                )
                   return;
-                }
               }
             }
             taken++;
-            ran.add(job);
-            for (const replaced of unit.superseded) ran.add(replaced);
             if (!job.stream.owner.active) {
-              stopped.add(unit);
+              yield* job.cancel;
+              for (const replaced of superseded) yield* replaced.cancel;
               continue;
             }
             const outcome = yield* (units.length > 1 ? isolate(job.execute) : job.execute).pipe(
@@ -434,7 +354,6 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
             );
             outcomes.set(job, outcome);
             if (Exit.isFailure(outcome)) {
-              // Its failure is recorded once settled, when the transaction's outcome is known.
               job.stream.owner.active = false;
               if (units.length === 1) return yield* Effect.failCause(outcome.cause);
             }
@@ -456,15 +375,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           "orchestration_v2.batch_wait_ms":
             (yield* Clock.currentTimeMillis) - Math.min(...jobs.map((job) => job.queuedAt)),
         });
-        for (const unit of committed) {
-          const { job, superseded } = unit;
-          if (stopped.has(unit)) {
-            // A superseded snapshot arrived before the failure, so its reply must carry it too.
-            const failure = job.stream.failure;
-            for (const each of [job, ...superseded])
-              yield* failure === undefined ? each.cancel : each.skip(failure);
-            continue;
-          }
+        for (const { job, superseded } of committed) {
           const outcome = outcomes.get(job) ?? Exit.void;
           const final = Exit.isSuccess(exit) ? outcome : exit;
           yield* job.settle(
@@ -487,14 +398,11 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         const taken = yield* commitPrefix(batch.units, batch.reason);
         let released = batch.dequeued;
         if (taken < batch.units.length) {
-          // A command may now need a different stream. Restore only the unfinished jobs
-          // dequeued for this batch in enqueue order, including coalesced snapshots.
-          const deferred = new Set(
-            batch.units.slice(taken).flatMap((unit) => [unit.job, ...unit.superseded]),
-          );
+          // A command may now need a different stream. Restore the unfinished jobs
+          // in enqueue order, including snapshots coalesced into a deferred unit.
           for (const job of Array.from(pending).reverse()) {
-            if (!deferred.has(job)) continue;
-            if (!job.stream.owner.active && job.stream.failure === undefined) {
+            if (job.queued) continue;
+            if (!job.stream.owner.active) {
               yield* job.cancel;
               continue;
             }
@@ -508,8 +416,8 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
   }
   /**
-   * Runs `effect` after snapshots and writes queued for `threadIds` commit, and before ones that
-   * arrive later; omitted, every thread. Other threads' work never delays it.
+   * Runs `effect` after queued snapshots for `threadIds` commit; omitted, after every queued
+   * snapshot. Other threads' snapshots never delay it.
    */
   const barrier = Effect.fnUntraced(function* <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -517,33 +425,25 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     priority: "command" | "background" = "background",
   ) {
     if (closed) return yield* Effect.interrupt;
-    if (!enabled || (yield* CurrentWorker) === (yield* Effect.fiberId)) return yield* effect;
+    if (!enabled || pending.size === 0 || (yield* CurrentWorker) === (yield* Effect.fiberId))
+      return yield* effect;
+    const jobs: ReadonlySet<Job> = new Set(
+      Array.from(pending).filter(
+        (job) => threadIds === undefined || threadIds.includes(job.threadId),
+      ),
+    );
     return yield* Effect.uninterruptibleMask((restore) => {
-      const jobs = new Set(
-        Array.from(pending).filter((job) => overlaps(threadIds, [job.threadId])),
-      );
-      const reservation: Reservation = {
-        threadIds,
-        priority,
-        jobs,
-        earlier: Array.from(reservations).filter((earlier) =>
-          overlaps(threadIds, earlier.threadIds),
-        ),
-        done: Deferred.makeUnsafe(),
-      };
-      const earlier = earlierWork(threadIds);
-      reservations.add(reservation);
+      waitingWrites.set(jobs, priority);
       return restore(
         Effect.gen(function* () {
-          yield* earlier;
+          for (const job of jobs) yield* job.settled;
           if (closed) return yield* Effect.interrupt;
           return yield* effect;
         }),
       ).pipe(
         Effect.ensuring(
-          Effect.suspend(() => {
-            reservations.delete(reservation);
-            return Deferred.done(reservation.done, Exit.void);
+          Effect.sync(() => {
+            waitingWrites.delete(jobs);
           }),
         ),
       );
@@ -568,11 +468,9 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       );
     const stream: StreamState = {
       owner: { active: true },
-      failure: undefined,
       priority,
       jobs: [],
       unsettled: 0,
-      awaited: 0,
       servedAt: 0,
       finishing: false,
     };
@@ -583,10 +481,8 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       Stream.concat(Stream.succeed({ _tag: "End" as const })),
     );
     let resume: Effect.Effect<void> = Effect.void;
-    // Its own thread and those it has queued snapshots for; its controls read them.
-    const threadIds = new Set(priority === undefined ? [] : [priority.threadId]);
-    // Replies run in order after this stream's earlier snapshots. EOF, failures and controls also
-    // wait for the other work queued before them that they may read.
+    // Replies run in order, so EOF, failures and controls follow this stream's earlier snapshots
+    // without waiting for other streams' work.
     yield* signals.pipe(
       Stream.mapEffect((signal) =>
         Effect.gen(function* () {
@@ -600,35 +496,22 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               : undefined;
           if (snapshot !== undefined) {
             const bytes = estimateSerializedBytes(snapshot);
-            const entity = snapshotEntity(snapshot);
-            threadIds.add(entity.threadId);
             reply = yield* enqueue(
               process(snapshot).pipe(Effect.as(false)),
               stream,
-              entity,
+              snapshotEntity(snapshot),
               bytes,
               false,
             );
           } else {
             if (stream.unsettled > 0) stream.finishing = true;
-            if (signal._tag !== "Event") {
-              // Cleanup after a stream ends reads other threads' work, so let what they queued land.
-              const end =
-                signal._tag === "End" ? Effect.succeed(true) : Effect.failCause(signal.cause);
-              reply = earlierWork().pipe(Effect.andThen(end));
-            } else {
+            if (signal._tag === "End") reply = Effect.succeed(true);
+            else if (signal._tag === "Failure") reply = Effect.failCause(signal.cause);
+            else {
               const event = signal.event;
-              const earlier =
-                threadIds.size === 0 ? Effect.void : earlierWork(Array.from(threadIds));
-              reply = earlier.pipe(
-                Effect.andThen(
-                  Effect.sync(() => {
-                    stream.finishing = false;
-                  }),
-                ),
-                Effect.andThen(process(event)),
-                Effect.as(false),
-              );
+              reply = Effect.sync(() => {
+                stream.finishing = false;
+              }).pipe(Effect.andThen(process(event)), Effect.as(false));
               check = true;
               resume = Deferred.await(processed);
             }

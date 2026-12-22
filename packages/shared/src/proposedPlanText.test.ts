@@ -1,8 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { displayedPlanMarkdown } from "./proposedPlanText.ts";
-
-const proposedPlanTitle = (markdown: string) => displayedPlanMarkdown(markdown).title;
-const stripDisplayedPlanMarkdown = (markdown: string) => displayedPlanMarkdown(markdown).markdown;
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
 
 it("takes the plan title from headings outside code", () => {
   for (const [open, inner, close] of [
@@ -31,46 +28,4 @@ it("decodes Markdown escapes and character references in the title", () => {
     "Fix *.ts & `a\\*b` in **R&D**",
   );
   expect(proposedPlanTitle("# &#32;")).toBeNull();
-  expect(displayedPlanMarkdown("# &#32;\n")).toEqual({
-    title: null,
-    titleMarkdown: null,
-    markdown: "",
-  });
-  expect(displayedPlanMarkdown("# &nbsp;\n")).toEqual({
-    title: null,
-    titleMarkdown: null,
-    markdown: "",
-  });
-  expect(displayedPlanMarkdown("&#32;\n===\n")).toEqual({
-    title: null,
-    titleMarkdown: null,
-    markdown: "",
-  });
-  expect(displayedPlanMarkdown("# &#32;\n\n## Real Title\n\nBody text")).toEqual({
-    title: "Real Title",
-    titleMarkdown: "Real Title",
-    markdown: "Body text",
-  });
-  expect(displayedPlanMarkdown("# &nbsp;\n\n## Summary\n\nBody text")).toEqual({
-    title: "Summary",
-    titleMarkdown: "Summary",
-    markdown: "Body text",
-  });
-  expect(displayedPlanMarkdown("# &#32;\n\nBody text")).toEqual({
-    title: null,
-    titleMarkdown: null,
-    markdown: "Body text",
-  });
-});
-
-it("decodes backslash hard breaks in Setext plan headings without a stray backslash", () => {
-  expect(proposedPlanTitle("Foo\\\nBar\n===\n\nBody")).toBe("Foo Bar");
-  expect(proposedPlanTitle("Foo \\\nBar\n===\n\nBody")).toBe("Foo Bar");
-  expect(proposedPlanTitle("**Foo\\\nBar**\n===\n\nBody")).toBe("**Foo Bar**");
-  expect(proposedPlanTitle("Foo  \nBar\n===\n\nBody")).toBe("Foo Bar");
-  expect(displayedPlanMarkdown("Fix \\*.ts\\\n&amp; **R&amp;D**\n===\n")).toEqual({
-    title: "Fix *.ts & **R&D**",
-    titleMarkdown: "Fix \\*.ts &amp; **R&amp;D**",
-    markdown: "",
-  });
 });

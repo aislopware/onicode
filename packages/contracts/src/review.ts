@@ -105,8 +105,6 @@ export const ReviewDiffFileContentsInput = Schema.Struct({
   changeType: ReviewDiffChangeType,
   baseRef: Schema.NullOr(GitRefName),
   headRef: Schema.NullOr(GitRefName),
-  // Branch-range only: the preview's merge base, so expanded context matches its hunks.
-  mergeBase: Schema.optionalKey(ReviewMergeBase),
   oldPath: Schema.NonEmptyString,
   newPath: Schema.NonEmptyString,
 });

@@ -13,7 +13,7 @@ import type {
 
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
-import { mergeIssueListPage, type IssueListTarget } from "./state/issues.ts";
+import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
 
@@ -23,7 +23,7 @@ export interface EnvironmentIssueEntry extends IssueListEntry {
 
 /** Rows from every environment that answered, with any continuation pages laid over them. */
 export interface HeldIssuePage {
-  /** Which listing (the environment's own filters) the pages belong to; another starts over. */
+  /** Which listing (its filters) the pages belong to; another listing starts over. */
   readonly list: string;
   readonly answer: IssueListResult;
   readonly entries: ReadonlyArray<IssueListEntry>;
@@ -42,13 +42,9 @@ export interface HeldIssuePage {
   readonly moreFailed: boolean;
   /** How many pages "Load more" laid over the first page, per cursor. */
   readonly depth: Readonly<Record<string, number>>;
-  /** How deep "Load more" asked to read, per cursor: past `depth` while a page is on its way. */
-  readonly goal: Readonly<Record<string, number>>;
   /** A newer first page these rows are being read again under. */
   readonly rereading: IssueListResult | null;
 }
-
-type IssuePageAnswer = IssueListResult | { readonly failure: string };
 
 export function issueTrackerKey(tracker: Pick<IssueTrackerSummary, "tracker" | "host">): string {
   return `${tracker.tracker} ${tracker.host.toLowerCase()}`;
@@ -66,26 +62,22 @@ function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {
     moreFailures: {},
     moreFailed: false,
     depth: {},
-    goal: {},
     rereading: null,
   };
 }
 
 /**
  * Continuations are laid over the first page they continue. A new first page of the same list
- * keeps showing the pages held, marked `rereading`, until `readIssuePages` has read as deep again
- * under it; another list starts over. Each environment's list is its own target's input, so one
- * joining, leaving or changing its filters leaves the others' pages alone.
+ * (`list` names its filters) keeps showing the pages held, marked `rereading`, until
+ * `rereadIssuePage` has read as deep again under it; another list starts over.
  */
 export function holdIssuePages(
   answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
-  targets: ReadonlyArray<IssueListTarget> = [],
+  list = "",
 ): ReadonlyMap<EnvironmentId, HeldIssuePage> {
   const next = new Map<EnvironmentId, HeldIssuePage>();
   for (const [environmentId, answer] of answers) {
-    const input = targets.find((target) => target.environmentId === environmentId)?.input;
-    const list = input === undefined ? "" : JSON.stringify(input);
     const previous = pages.get(environmentId);
     next.set(
       environmentId,
@@ -93,7 +85,7 @@ export function holdIssuePages(
         ? freshIssuePage(answer, list)
         : previous.answer === answer
           ? previous
-          : Object.keys(previous.goal).length > 0
+          : Object.keys(previous.depth).length > 0
             ? { ...previous, rereading: answer }
             : freshIssuePage(answer, list),
     );
@@ -101,109 +93,88 @@ export function holdIssuePages(
   return next;
 }
 
-/** Whether a read for the page is under way: a newer first page, or a page "Load more" asked for. */
-export function issuePageLoading(page: HeldIssuePage, host?: string): boolean {
-  if (page.rereading !== null) return true;
-  return Object.keys(page.nextCursors).some(
-    (key) =>
-      (host === undefined || key.startsWith(`${host} `)) &&
-      (page.depth[key] ?? 0) < (page.goal[key] ?? 0),
-  );
+/** Applies settled continuations against the first pages available at the time of the write. */
+export function applyIssueContinuations(
+  pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+  list: string,
+  continuations: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly page: HeldIssuePage;
+    readonly result: IssueListResult | { readonly failure: string };
+    readonly cursors?: IssueListCursors;
+  }>,
+): ReadonlyMap<EnvironmentId, HeldIssuePage> {
+  const held = holdIssuePages(answers, pages, list);
+  let updated: Map<EnvironmentId, HeldIssuePage> | undefined;
+  for (const { environmentId, page, result, cursors } of continuations) {
+    const current = held.get(environmentId);
+    if (
+      current?.list === page.list &&
+      current.answer === page.answer &&
+      current.rereading === null &&
+      current.nextCursors === page.nextCursors
+    ) {
+      updated ??= new Map(pages);
+      updated.set(environmentId, continueIssuePage(current, result, cursors));
+    } else if (
+      current?.list === page.list &&
+      current.answer !== page.answer &&
+      current.rereading === null &&
+      !("failure" in result)
+    ) {
+      // A refresh replaced the first page before "Load more" answered: keep the page under the
+      // first page it continued, so `holdIssuePages` reads as deep again under the new one.
+      updated ??= new Map(pages);
+      updated.set(environmentId, continueIssuePage(page, result, cursors));
+    }
+  }
+  return updated ?? pages;
 }
 
-/** Asks for one more page of `cursors`, which `createIssuePageReader` reads. */
-export function askMoreIssues(page: HeldIssuePage, cursors: IssueListCursors): HeldIssuePage {
-  const keys = Object.keys(cursors).filter((key) => key in page.nextCursors);
-  if (keys.length === 0 || issuePageLoading(page)) return page;
-  return {
-    ...page,
-    moreFailure: null,
-    moreFailures: Object.fromEntries(
-      Object.entries(page.moreFailures).filter(([key]) => !keys.includes(key)),
-    ),
-    goal: {
-      ...page.goal,
-      ...Object.fromEntries(keys.map((key) => [key, (page.depth[key] ?? 0) + 1])),
-    },
-  };
-}
-
-/**
- * Reads what the page owes: the pages "Load more" asked for, under a newer first page read again
- * as deep as they had reached, so they show what changed.
- */
-export async function readIssuePages(
-  page: HeldIssuePage,
-  load: (cursors: IssueListCursors) => Promise<IssuePageAnswer>,
-  signal?: AbortSignal,
+/** Reads the pages "Load more" had reached again under the newer first page, so they show what changed. */
+export async function rereadIssuePage(
+  page: HeldIssuePage & { readonly rereading: IssueListResult },
+  load: (cursors: IssueListCursors) => Promise<IssueListResult | { readonly failure: string }>,
 ): Promise<HeldIssuePage> {
-  let next =
-    page.rereading === null
-      ? page
-      : { ...freshIssuePage(page.rereading, page.list), goal: page.goal };
+  let next = freshIssuePage(page.rereading, page.list);
   for (;;) {
     const asked = Object.fromEntries(
       Object.entries(next.nextCursors).filter(
-        ([key]) => (next.depth[key] ?? 0) < (next.goal[key] ?? 0),
+        ([key]) => (next.depth[key] ?? 0) < (page.depth[key] ?? 0),
       ),
     );
-    if (Object.keys(asked).length === 0 || signal?.aborted) return next;
+    if (Object.keys(asked).length === 0) return next;
     next = continueIssuePage(next, await load(asked), asked);
     if (next.moreFailure !== null) return next;
   }
 }
 
 /**
- * Runs one read per environment whose held page owes one, and commits what it read. A newer
- * first page, another list, the environment leaving or `stop` cancels the read, so a page
- * "Load more" had on its way is read again under the newer first page instead of lost.
+ * Starts one reread per newer first page an environment shows. Only the reread of the first page
+ * it shows last is committed, so an older one that answers later cannot overwrite it.
  */
-export function createIssuePageReader() {
-  const running = new Map<
-    EnvironmentId,
-    { readonly list: string; readonly answer: IssueListResult; readonly cancel: AbortController }
-  >();
-  const cancel = (environmentId: EnvironmentId) => {
-    running.get(environmentId)?.cancel.abort();
-    running.delete(environmentId);
-  };
-  return {
-    sync(
-      held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
-      load: (
-        environmentId: EnvironmentId,
-        cursors: IssueListCursors,
-        signal: AbortSignal,
-      ) => Promise<IssuePageAnswer>,
-      commit: (environmentId: EnvironmentId, page: HeldIssuePage) => void,
-    ) {
-      for (const environmentId of running.keys()) {
-        if (!held.has(environmentId)) cancel(environmentId);
-      }
-      for (const [environmentId, page] of held) {
-        if (!issuePageLoading(page)) {
-          cancel(environmentId);
-          continue;
-        }
-        const answer = page.rereading ?? page.answer;
-        const current = running.get(environmentId);
-        if (current?.list === page.list && current.answer === answer) continue;
-        cancel(environmentId);
-        const read = { list: page.list, answer, cancel: new AbortController() };
-        running.set(environmentId, read);
-        const { signal } = read.cancel;
-        void readIssuePages(page, (cursors) => load(environmentId, cursors, signal), signal).then(
-          (next) => {
-            if (running.get(environmentId) !== read) return;
-            running.delete(environmentId);
-            commit(environmentId, next);
-          },
-        );
-      }
-    },
-    stop() {
-      for (const environmentId of running.keys()) cancel(environmentId);
-    },
+export function createIssuePageRereader() {
+  const latest = new Map<EnvironmentId, IssueListResult>();
+  return (
+    held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+    load: (
+      environmentId: EnvironmentId,
+      cursors: IssueListCursors,
+    ) => Promise<IssueListResult | { readonly failure: string }>,
+    commit: (environmentId: EnvironmentId, page: HeldIssuePage) => void,
+  ) => {
+    for (const [environmentId, page] of held) {
+      const rereading = page.rereading;
+      if (rereading === null) latest.delete(environmentId);
+      if (rereading === null || latest.get(environmentId) === rereading) continue;
+      latest.set(environmentId, rereading);
+      void rereadIssuePage({ ...page, rereading }, (cursors) => load(environmentId, cursors)).then(
+        (next) => {
+          if (latest.get(environmentId) === rereading) commit(environmentId, next);
+        },
+      );
+    }
   };
 }
 
@@ -223,21 +194,16 @@ export function issueMoreFailureForHost(page: HeldIssuePage, host: string): stri
  */
 export function continueIssuePage(
   page: HeldIssuePage,
-  next: IssuePageAnswer,
+  next: IssueListResult | { readonly failure: string },
   asked: IssueListCursors = page.nextCursors,
 ): HeldIssuePage {
-  // A failed page is no longer owed; "Retry" asks for it again.
   if ("failure" in next) {
     const failed = Object.fromEntries(Object.keys(asked).map((key) => [key, next.failure]));
     const moreFailures = { ...page.moreFailures, ...failed };
-    return { ...page, moreFailure: next.failure, moreFailures, moreFailed: true, goal: page.depth };
+    return { ...page, moreFailure: next.failure, moreFailures, moreFailed: true };
   }
   const moreErrors = page.moreErrors.filter((more) => !more.asked.some((key) => key in asked));
   if (next.errors.length > 0) moreErrors.push({ asked: Object.keys(asked), errors: next.errors });
-  const depth = {
-    ...page.depth,
-    ...Object.fromEntries(Object.keys(asked).map((key) => [key, (page.depth[key] ?? 0) + 1])),
-  };
   return {
     list: page.list,
     answer: page.answer,
@@ -254,12 +220,9 @@ export function continueIssuePage(
     ),
     // A scope that failed keeps its cursor, so the page failed even though the request answered.
     moreFailed: next.errors.length > 0,
-    depth,
-    goal: {
-      ...page.goal,
-      ...Object.fromEntries(
-        Object.entries(depth).filter(([key, reached]) => reached > (page.goal[key] ?? 0)),
-      ),
+    depth: {
+      ...page.depth,
+      ...Object.fromEntries(Object.keys(asked).map((key) => [key, (page.depth[key] ?? 0) + 1])),
     },
     rereading: page.rereading,
   };
@@ -349,8 +312,8 @@ export function issueFilterScopes(
 ) {
   const scopes: Array<{ readonly environmentId: EnvironmentId; readonly input: IssueScopeRef }> =
     [];
-  // Two accounts may both have an ENG team, so a bound tracker's scopes are not deduplicated
-  // against each other, only against the server's repository scopes and older servers' rows.
+  // A repository's scope is the same scope on every server. A bound tracker's scope is not: two
+  // accounts, or two servers, may both have an ENG team, so those are deduplicated per server only.
   const fromRepository = new Set<IssueScopeRef>();
   for (const [environmentId, page] of held) {
     for (const project of projects) {
@@ -364,11 +327,7 @@ export function issueFilterScopes(
         if (!tracker?.configured || tracker.capabilities === null) continue;
         if (
           scopes.some(
-            (s) =>
-              s.environmentId === environmentId &&
-              s.input.tracker === tracker.tracker &&
-              s.input.scope.toLowerCase() === scope.toLowerCase() &&
-              s.input.host === host,
+            (s) => s.input.scope.toLowerCase() === scope.toLowerCase() && s.input.host === host,
           )
         )
           continue;
@@ -394,14 +353,12 @@ export function issueFilterScopes(
       );
       if (!tracker?.configured) continue;
       if (!tracker.capabilities?.labels && !tracker.capabilities?.assignees) continue;
-      // An answer names each scope once per account; rows standing in for one repeat. Each
-      // environment keeps its own, so one whose read fails does not hide another's.
+      // An answer names each scope once per account; rows standing in for one repeat.
       if (
         scopes.some(
           (s) =>
-            s.environmentId === environmentId &&
-            s.input.tracker === input.tracker &&
-            (fromRepository.has(s.input) || page.answer.scopes === undefined) &&
+            (fromRepository.has(s.input) ||
+              (page.answer.scopes === undefined && s.environmentId === environmentId)) &&
             s.input.scope.toLowerCase() === input.scope.toLowerCase() &&
             s.input.host?.toLowerCase() === host,
         )
@@ -412,6 +369,7 @@ export function issueFilterScopes(
   }
   return scopes;
 }
+
 /** The issue list's label and assignee filters, shared by the list and its filter pickers. */
 export interface IssueListFilters {
   readonly labels: ReadonlyArray<string>;

@@ -1,6 +1,7 @@
 import type { DesktopBridge, DesktopUpdateState } from "@onicode/contracts";
 
 const FALLBACK_TRIAGE_COMMAND = "npx onicode triage";
+const DOWNLOAD_URL = "https://github.com/aislopware/onicode/blob/main/docs/user/install.md";
 const ISSUE_URL = "https://github.com/aislopware/onicode/issues/new";
 const LAST_FAILURE_KEY = "onicode:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
@@ -85,6 +86,7 @@ function redact(text: string) {
 export interface BootErrorEnvironment {
   readonly version: string;
   readonly channel: string;
+  readonly surface: "desktop" | "web";
   readonly platform: string;
   readonly userAgent: string;
   readonly time: string;
@@ -113,6 +115,7 @@ export function buildErrorReport(error: unknown, environment: BootErrorEnvironme
     "",
     `Version: ${environment.version}`,
     `Channel: ${environment.channel}`,
+    `Surface: ${environment.surface}`,
     `Platform: ${environment.platform}`,
     `User agent: ${environment.userAgent}`,
     `Time: ${environment.time}`,
@@ -131,7 +134,9 @@ function readEnvironment(bridge: DesktopBridge | undefined): BootErrorEnvironmen
   const version = import.meta.env.APP_VERSION;
   return {
     version,
-    channel: import.meta.env.VITE_RELEASE_CHANNEL || "stable",
+    channel:
+      import.meta.env.VITE_RELEASE_CHANNEL || /-(nightly|preview)\./.exec(version)?.[1] || "stable",
+    surface: bridge ? "desktop" : "web",
     platform: clientPlatform(bridge),
     userAgent: navigator.userAgent,
     time: new Date().toISOString(),
@@ -150,11 +155,11 @@ function isRepeatFailure(now: number) {
 }
 
 const icon = (paths: string) =>
-  `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const COPY_ICON = icon(
-  '<path d="M7.5 14.5C7.5 11.2 7.5 9.55 8.53 8.53C9.55 7.5 11.2 7.5 14.5 7.5C17.8 7.5 19.45 7.5 20.47 8.53C21.5 9.55 21.5 11.2 21.5 14.5C21.5 17.8 21.5 19.45 20.47 20.47C19.45 21.5 17.8 21.5 14.5 21.5C11.2 21.5 9.55 21.5 8.53 20.47C7.5 19.45 7.5 17.8 7.5 14.5Z"/><path d="M7.5 16.5C6.1 16.5 5.41 16.5 4.84 16.3C3.84 15.95 3.05 15.16 2.7 14.16C2.5 13.59 2.5 12.9 2.5 11.5V9.5C2.5 6.2 2.5 4.55 3.53 3.53C4.55 2.5 6.2 2.5 9.5 2.5H11.5C12.9 2.5 13.59 2.5 14.16 2.7C15.16 3.05 15.95 3.84 16.3 4.84C16.5 5.41 16.5 6.1 16.5 7.5"/>',
+  '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
 );
-const CHECK_ICON = icon('<path d="M5 14L8.5 17.5L19 6.5"/>');
+const CHECK_ICON = icon('<path d="M20 6 9 17l-5-5"/>');
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -350,12 +355,23 @@ export function showBootError(error: unknown) {
   issue.searchParams.set("title", "Onicode failed to start");
   issue.searchParams.set("area", "apps/web");
   issue.searchParams.set("version", `${environment.version} (${environment.channel})`);
-  issue.searchParams.set("environment", `desktop, ${environment.platform}`);
+  issue.searchParams.set("environment", `${environment.surface}, ${environment.platform}`);
   const link = (href: string, textContent: string) =>
     element("a", { href, textContent, target: "_blank", rel: "noreferrer" });
+  const nightly = environment.channel === "nightly";
 
   const more = element("details", { open: isRepeatFailure(Date.now()) }, [
     element("summary", { textContent: "More options if it keeps failing" }),
+    ...(bridge
+      ? [
+          link(
+            nightly ? `${DOWNLOAD_URL}?channel=nightly` : DOWNLOAD_URL,
+            nightly
+              ? "Download and reinstall the latest nightly build"
+              : "Download and reinstall Onicode",
+          ),
+        ]
+      : []),
     element("div", {}, [
       element("p", {
         textContent:

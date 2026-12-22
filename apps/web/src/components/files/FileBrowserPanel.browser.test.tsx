@@ -5,7 +5,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 import { render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
-import { writeExpandedDirectories } from "./fileTreeExpansion";
 
 const entries: readonly ProjectEntry[] = [
   { path: "src", kind: "directory" },
@@ -54,33 +53,6 @@ function findTreeRow(path: string): HTMLElement | null {
     if (row) return row;
   }
   return null;
-}
-
-function findTreeScroller(): HTMLElement | null {
-  for (const host of document.querySelectorAll("*")) {
-    const scroller = host.shadowRoot?.querySelector<HTMLElement>(
-      "[data-file-tree-virtualized-scroll]",
-    );
-    if (scroller) return scroller;
-  }
-  return null;
-}
-
-function isTreeRowInView(path: string): boolean {
-  const rowRect = findTreeRow(path)?.getBoundingClientRect();
-  const scrollerRect = findTreeScroller()?.getBoundingClientRect();
-  return (
-    rowRect !== undefined &&
-    scrollerRect !== undefined &&
-    rowRect.top >= scrollerRect.top &&
-    rowRect.bottom <= scrollerRect.bottom
-  );
-}
-
-function sizedContainer(): HTMLElement {
-  const container = document.createElement("div");
-  container.style.cssText = "display:flex;flex-direction:column;height:300px;width:300px";
-  return container;
 }
 
 function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
@@ -189,73 +161,5 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
     expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
     await expect.element(search).toHaveValue("generated-");
-  });
-
-  describe("revealing a folder while folders above it are still loading", () => {
-    const roots = Array.from({ length: 12 }, (_, index): ProjectEntry => {
-      return { path: `d${String(index).padStart(2, "0")}`, kind: "directory" };
-    });
-    const listing = (parent: string, count: number) =>
-      Array.from({ length: count }, (_, index): ProjectEntry => {
-        return { path: `${parent}/f${String(index).padStart(3, "0")}.ts`, kind: "file" };
-      });
-    const renderPanel = (cwd: string) => (
-      <FileBrowserPanel
-        environmentId={EnvironmentId.make("env-files")}
-        cwd={cwd}
-        projectName="repo"
-        selectedPath="d09"
-        selectedPathRevealId={1}
-        onOpenFile={() => {}}
-        workspaceMutationId={null}
-      />
-    );
-    // The tree mounts empty and measures itself before the first listing arrives, as it does for real.
-    async function renderRevealedPanel(cwd: string) {
-      writeExpandedDirectories(`env-files:${cwd}`, ["d01/", "d01/sub/"]);
-      directory.ready = false;
-      await using stack = new AsyncDisposableStack();
-      const screen = stack.use(await render(renderPanel(cwd), { container: sizedContainer() }));
-      directory.entries = roots;
-      directory.ready = true;
-      await screen.rerender(renderPanel(cwd));
-      await vi.waitFor(() => expect(isTreeRowInView("d09/")).toBe(true));
-      stack.move();
-      return screen;
-    }
-
-    it.each([
-      {
-        input: "the wheel",
-        cwd: "/repo-reveal-user-wheel",
-        moveToTop: async (scroller: HTMLElement) => {
-          scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, composed: true }));
-          scroller.scrollTop = 0;
-        },
-      },
-      {
-        input: "a key the tree handles",
-        cwd: "/repo-reveal-user-key",
-        moveToTop: async (scroller: HTMLElement) => {
-          findTreeRow("d09/")!.focus();
-          await userEvent.keyboard("{Home}");
-          await vi.waitFor(() => expect(scroller.scrollTop).toBe(0));
-        },
-      },
-    ])(
-      "leaves the scroll position alone once the user moves with $input",
-      async ({ cwd, moveToTop }) => {
-        using _listing = withDirectoryListing([]);
-        await using screen = await renderRevealedPanel(cwd);
-
-        const scroller = findTreeScroller()!;
-        await moveToTop(scroller);
-        directory.entries = [...roots, ...listing("d01", 60)];
-        await screen.rerender(renderPanel(cwd));
-        await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(60 * 24));
-
-        expect(scroller.scrollTop).toBe(0);
-      },
-    );
   });
 });

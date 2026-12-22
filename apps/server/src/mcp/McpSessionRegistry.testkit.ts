@@ -1,7 +1,6 @@
 import { EnvironmentId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 
@@ -20,7 +19,6 @@ export const layer = Layer.succeed(
           browserToolsAvailable: true,
         },
       }),
-    issued: Stream.empty,
     resolve: () => Effect.undefined,
     touch: () => Effect.void,
     revokeProviderSession: () => Effect.void,

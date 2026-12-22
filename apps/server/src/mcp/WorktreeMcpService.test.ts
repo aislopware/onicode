@@ -5,7 +5,6 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
-  GitCommandError,
   MessageId,
   type OrchestrationV2ThreadProjection,
   ProjectId,
@@ -93,7 +92,6 @@ interface HarnessOptions {
   readonly dispatchInterrupts?: boolean;
   readonly dispatchGate?: Effect.Effect<void>;
   readonly existingBranchWorktreePath?: string | null;
-  readonly fetchWorktreeBaseFails?: boolean;
   readonly worktreeBaseMissing?: boolean;
 }
 
@@ -114,11 +112,9 @@ const makeHarness = (options: HarnessOptions = {}) => {
   const removeWorktree = vi.fn((_: unknown) => Effect.void);
   const deleteLocalBranch = vi.fn((_: unknown) => Effect.void);
   const fetchWorktreeBaseCommit = vi.fn((_: unknown) =>
-    options.fetchWorktreeBaseFails
-      ? (Effect.fail("simulated fetch failure") as never)
-      : options.worktreeBaseMissing
-        ? Effect.succeed(null)
-        : Effect.succeed({ commitSha: "abc123", remoteRefName: "origin/dev" }),
+    options.worktreeBaseMissing
+      ? Effect.succeed(null)
+      : Effect.succeed({ commitSha: "abc123", remoteRefName: "origin/dev" }),
   );
   const createWorktree = vi.fn(
     (input: { readonly newRefName?: string | undefined; readonly path: string | null }) =>
@@ -308,7 +304,6 @@ const makeHarness = (options: HarnessOptions = {}) => {
         listRefs,
         listLocalBranchNames,
         localStatus,
-        checkWorktreeSource: () => Effect.void,
         fetchWorktreeBaseCommit,
         createWorktree,
         removeWorktree,
@@ -462,36 +457,6 @@ describe("oni_worktree_handoff", () => {
         expect.objectContaining({ refName: "dev", baseRefName: "dev" }),
       );
       expect(result.startedFromOrigin).toBe(false);
-    });
-  });
-
-  it.effect("refuses a folder its repository does not track before fetching from origin", () => {
-    const detail = `Cannot create a worktree from "${workspaceRoot}" because it is not tracked`;
-    const harness = makeHarness({
-      fetchWorktreeBaseFails: true,
-      git: {
-        checkWorktreeSource: ({ cwd }) =>
-          Effect.fail(
-            new GitCommandError({
-              operation: "GitVcsDriver.createWorktree",
-              command: "git worktree add",
-              cwd,
-              detail,
-            }),
-          ),
-      },
-    });
-    return Effect.gen(function* () {
-      const exit = yield* Effect.exit(
-        runHandoff(harness, { branch: "feature/untracked", startFromOrigin: true }),
-      );
-      expectTypedFailure(exit, {
-        _tag: "WorktreeMcpFailure",
-        code: "operation_failed",
-        message: expect.stringContaining(detail),
-      });
-      expect(harness.fetchWorktreeBaseCommit).not.toHaveBeenCalled();
-      expect(harness.createWorktree).not.toHaveBeenCalled();
     });
   });
 

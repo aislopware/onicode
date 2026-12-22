@@ -3,7 +3,7 @@
 import type { OrchestrationV2ThreadOpens } from "@onicode/contracts";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
-import { graphemeCeil, graphemeFloor } from "./String.ts";
+import { graphemeCutIndex } from "./String.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
 // A vowel sign or accent; variation selectors follow emoji ("⚠️"), not letters.
@@ -111,21 +111,15 @@ const STROKE_LETTERS: Readonly<Record<string, string>> = {
   ı: "i",
 };
 
-/** Folds stroked / dotless Latin letters (`đ`→`d`, `ł`→`l`, `ø`→`o`, etc.) after lowercasing. */
-export function foldStrokeLetters(text: string): string {
-  return text.replace(/[łøđðħı]/g, (letter) => STROKE_LETTERS[letter]!);
-}
-
 function foldCharacter(character: string): string {
   // A typed straight apostrophe finds a curly one: iOS keyboards type "’".
-  return foldStrokeLetters(
-    character
-      .normalize("NFKD")
-      .replace(COMBINING_MARKS, "")
-      .toLowerCase()
-      .replace("ς", "σ")
-      .replace(/[‘’]/, "'"),
-  );
+  return character
+    .normalize("NFKD")
+    .replace(COMBINING_MARKS, "")
+    .toLowerCase()
+    .replace("ς", "σ")
+    .replace(/[‘’]/, "'")
+    .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
 }
 
 /**
@@ -157,8 +151,8 @@ function isCjk(character: string): boolean {
   );
 }
 
-/** Two Chinese, Japanese, or Korean characters already make a common word. */
-export function hasCjkWord(token: string): boolean {
+// Two Chinese, Japanese, or Korean characters already make a common word.
+function hasCjkWord(token: string): boolean {
   return Array.from(token).some((character) => {
     const code = character.codePointAt(0)!;
     return isCjk(character) || (code >= 0xac00 && code <= 0xd7af);
@@ -174,31 +168,37 @@ function marksContinueWord(text: string, end: number): boolean {
     (JOIN_CONTROL.test(character) && ALPHANUMERIC.test(text[end + 1] ?? ""))
   );
 }
+
+// "ताब" is not a word in "किताब": the vowel sign continues the letter before it.
+function continuesWord(previous: string, character: string): boolean {
+  return (
+    ALPHANUMERIC.test(previous) ||
+    (LETTER_MARK.test(previous) && ALPHANUMERIC.test(character) && !SPACELESS.test(character))
+  );
+}
+
 /**
  * Whether `character` starts a word after `previous` and `beforePrevious`
  * ("" at the start): after a non-letter, at a camelCase or digit boundary, or
  * at any Chinese or Japanese character. The one rule for titles and messages.
- * `base` is the character before the vowel signs and accents ending at `previous`.
  */
 function isWordStart(
   beforePrevious: string,
   previous: string,
   character: string,
   next: string,
-  base: string,
 ): boolean {
   // "Julius’s": a possessive or contraction does not start a word.
   const afterApostrophe = APOSTROPHE.test(previous) && ALPHANUMERIC.test(beforePrevious);
   return (
     (ALPHANUMERIC.test(character) || SYMBOL.test(character)) &&
     !afterApostrophe &&
-    (!ALPHANUMERIC.test(base) ||
-      // "ताब" is not a word in "किताब": the vowel sign continues the letter before it.
-      (base !== previous && (!ALPHANUMERIC.test(character) || SPACELESS.test(character))) ||
-      (LOWERCASE.test(base) && UPPERCASE.test(character)) ||
+    (previous === "" ||
+      !continuesWord(previous, character) ||
+      (LOWERCASE.test(previous) && UPPERCASE.test(character)) ||
       // The last capital of an acronym starts the next word: "JSONSchema".
-      (UPPERCASE.test(base) && UPPERCASE.test(character) && LOWERCASE.test(next)) ||
-      DIGIT.test(base) !== DIGIT.test(character) ||
+      (UPPERCASE.test(previous) && UPPERCASE.test(character) && LOWERCASE.test(next)) ||
+      DIGIT.test(previous) !== DIGIT.test(character) ||
       isCjk(character))
   );
 }
@@ -289,17 +289,15 @@ function foldSearchField(source: string): SearchField {
   let beforePrevious = "";
   let previous = "";
   let index = 0;
-  let base = "";
   let nextPosition = 0;
   for (const [position, character] of characters.entries()) {
     // One cursor per accent run: rescanning it from every mark is quadratic.
     if (nextPosition <= position) nextPosition = skipAccents(characters, position + 1);
     const next = characters[nextPosition] ?? "";
-    if (isWordStart(beforePrevious, previous, character, next, base)) {
+    if (isWordStart(beforePrevious, previous, character, next)) {
       wordStarts[index] = 1;
       wordStartIndices.push(index);
     }
-    if (!LETTER_MARK.test(character)) base = character;
     if (!COMBINING_ACCENT.test(character) || previous === "") {
       beforePrevious = previous;
       previous = character;
@@ -1466,15 +1464,12 @@ function startsWordAt(text: string, index: number): boolean {
   const character = text[index]!;
   // A token that opens with punctuation (such as ".ts") brings its own boundary.
   if (!ALPHANUMERIC.test(character) && !SYMBOL.test(character)) return true;
-  let base = index - 1;
-  while (base >= 0 && LETTER_MARK.test(text[base]!)) base--;
   const previousIndex = skipAccentsBack(text, index - 1);
   return isWordStart(
     text[skipAccentsBack(text, previousIndex - 1)] ?? "",
     text[previousIndex] ?? "",
     character,
     text[skipAccents(text, index + 1)] ?? "",
-    text[base] ?? "",
   );
 }
 
@@ -1503,15 +1498,12 @@ function makeWordEndCheck(text: string) {
     if (next === undefined) return true;
     if (marksContinueWord(text, run.end)) return false;
     if (!ALPHANUMERIC.test(next)) return true;
-    let base = run.start - 1;
-    while (base >= 0 && LETTER_MARK.test(text[base]!)) base--;
     // As in `foldSearchField`, the accented letter stands before the next one: "CaféTools".
     return isWordStart(
       text[run.start - 2] ?? "",
       text[run.start - 1] ?? "",
       next,
-      text[skipAccents(text, run.end + 1)] ?? "",
-      text[base] ?? "",
+      text[run.end + 1] ?? "",
     );
   };
 }
@@ -1848,6 +1840,16 @@ export interface SearchTextPart {
   readonly start: number;
 }
 
+// A bold part is shaped alone, so a cut inside किताबें or 👍🏽 draws a dotted circle or a lone swatch.
+function graphemeBoundary(text: string, index: number, forward: boolean): number {
+  if (index <= 0 || index >= text.length || text.charCodeAt(index) < 0x80) return index;
+  const characters = Array.from(text);
+  let cut = Array.from(text.slice(0, index)).length;
+  if (!forward) cut = graphemeCutIndex(characters, cut);
+  while (forward && cut < characters.length && graphemeCutIndex(characters, cut) < cut) cut += 1;
+  return characters.slice(0, cut).join("").length;
+}
+
 /** `text` cut into plain and highlighted parts at sorted, non-overlapping `ranges`. */
 export function splitSearchText(
   text: string,
@@ -1856,9 +1858,8 @@ export function splitSearchText(
   const parts: SearchTextPart[] = [];
   let cursor = 0;
   for (const range of ranges) {
-    // A bold part is shaped alone, so a cut inside किताबें or 👍🏽 draws a dotted circle or a lone swatch.
-    const start = Math.max(cursor, graphemeFloor(text, range.start));
-    const end = graphemeCeil(text, range.end);
+    const start = Math.max(cursor, graphemeBoundary(text, range.start, false));
+    const end = graphemeBoundary(text, range.end, true);
     if (end <= start) continue;
     if (start > cursor) {
       parts.push({ text: text.slice(cursor, start), highlighted: false, start: cursor });
@@ -2059,18 +2060,17 @@ function matchReference(
 
 const ITEM_ROUTE = String.raw`\/(?:pulls?|pull-requests|issues?|merge_requests)\/(?:\d+|[a-z][a-z0-9_]*-\d+)(?=[/?#]|$)`;
 const HAS_ITEM_ROUTE = new RegExp(ITEM_ROUTE);
-const LINK = /^(?:https?:\/\/[^\s/]+|[^\s/.]+\.[^\s/]+)\/\S+$/;
+const LINK = /^(?:https?:\/\/[^\s/]+|[^\s/]+\.[^\s/]+)\/\S+$/;
 // The last item route wins, so an owner or repo named "issues" is not cut.
 const THROUGH_LAST_ITEM_ROUTE = new RegExp(`^.*${ITEM_ROUTE}`);
 
 // A link without its scheme and anything past the item: ".../pull/12/files?w=1" is ".../pull/12".
 const canonicalLink = (link: string) => {
-  let bare = link.toLowerCase().replace(/^https?:\/\//, "");
-  const queryOrFragment = bare.search(/[?#]/);
-  if (queryOrFragment !== -1) bare = bare.slice(0, queryOrFragment);
-  let end = bare.length;
-  while (end > 0 && bare.charCodeAt(end - 1) === 47) end -= 1;
-  if (end !== bare.length) bare = bare.slice(0, end);
+  const bare = link
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "");
   return THROUGH_LAST_ITEM_ROUTE.exec(bare)?.[0] ?? bare;
 };
 
@@ -2097,7 +2097,7 @@ let lastLinkedItemQuery:
 function parseLinkedItemQuery(normalizedQuery: string): LinkedItemQuery | null {
   if (lastLinkedItemQuery?.query === normalizedQuery) return lastLinkedItemQuery.parsed;
   const query = (exactPhrase(normalizedQuery) ?? normalizedQuery).trim();
-  const number = /^(?:(pr|pull request|pull|issue)\s*)?(?:#\s*)?(\d+)$/.exec(query);
+  const number = /^(?:(pr|pull request|pull|issue)\s*)?#?\s*(\d+)$/.exec(query);
   const parsed: LinkedItemQuery | null = number
     ? { ...(number[1] ? { kind: number[1] === "issue" ? "issue" : "pr" } : {}), key: number[2]! }
     : /^[a-z][a-z0-9_]*-\d+$/.test(query)
@@ -2256,16 +2256,16 @@ export interface SearchMatchHint {
   readonly ranges: ReadonlyArray<SearchRange>;
 }
 
-// Most threads' branches start with the app's own worktree prefix ("onicode/", or
-// "onicode-<hex>" when an "onicode" branch blocks nested refs), so "oni connect"
-// would match nearly every thread.
+// Most threads' branches start with the app's own worktree prefix ("onicode/", and
+// "onicode/" before it, "oni-<hex>" when a "onicode" branch blocks nested refs), so
+// "t3 connect" would match nearly every thread.
 // Only before more text, so typing "onicode/" does not empty the list for a keystroke.
 const WORKTREE_BRANCH_PREFIX_PATTERN = new RegExp(
-  `^(?:${WORKTREE_BRANCH_PREFIX}/(?=\\S)|${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{8}$))`,
+  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|onicode)/(?=\\S)|${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{8}$))`,
 );
 
 // The flat prefix anywhere in a query, while its hex is still being typed, so
-// "onicode-abcd" and "connect onicode-abcd1234" still reach the stripped branch field.
+// "oni-abcd" and "connect oni-abcd1234" still reach the stripped branch field.
 const FLAT_BRANCH_QUERY_PREFIX_PATTERN = new RegExp(
   `(^| )${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{1,8}(?: |$))`,
   "g",

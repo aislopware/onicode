@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
-  type ServerSelfUpdateProgressEvent,
+  type RelayClientInstallProgressEvent,
+  type ServerConfig,
   type ServerLifecycleStreamEvent,
   WS_METHODS,
 } from "@onicode/contracts";
@@ -28,7 +29,7 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { runStream, subscribe, subscribeDynamicWithSession, refreshVcsBranch } from "./client.ts";
+import { runStream, subscribe, refreshVcsBranch } from "./client.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -37,13 +38,13 @@ const TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://environment.example.test",
 });
 
-const UPDATE_DOWNLOADING: ServerSelfUpdateProgressEvent = {
+const INSTALL_CHECKING: RelayClientInstallProgressEvent = {
+  type: "progress",
+  stage: "checking",
+};
+const INSTALL_DOWNLOADING: RelayClientInstallProgressEvent = {
   type: "progress",
   stage: "downloading",
-};
-const UPDATE_INSTALLING: ServerSelfUpdateProgressEvent = {
-  type: "progress",
-  stage: "installing",
 };
 
 const decodeNumber = Schema.decodeUnknownEffect(Schema.Number);
@@ -56,7 +57,7 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
-    requestUnanswered: () => Effect.never,
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
 }
@@ -76,7 +77,6 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Ref.update(retryCount, (count) => count + 1),
-    closed: Effect.never,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   return {
     activeSession,
@@ -88,20 +88,18 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
 describe("environment RPC", () => {
   it.effect("binds finite streaming commands to one active session", () =>
     Effect.gen(function* () {
-      const firstEvents = yield* Queue.unbounded<ServerSelfUpdateProgressEvent>();
-      const secondEvents = yield* Queue.unbounded<ServerSelfUpdateProgressEvent>();
+      const firstEvents = yield* Queue.unbounded<RelayClientInstallProgressEvent>();
+      const secondEvents = yield* Queue.unbounded<RelayClientInstallProgressEvent>();
       const firstClient = {
-        [WS_METHODS.serverUpdateServerWithProgress]: () => Stream.fromQueue(firstEvents),
+        [WS_METHODS.cloudInstallRelayClient]: () => Stream.fromQueue(firstEvents),
       } as unknown as WsRpcProtocolClient;
       const secondClient = {
-        [WS_METHODS.serverUpdateServerWithProgress]: () => Stream.fromQueue(secondEvents),
+        [WS_METHODS.cloudInstallRelayClient]: () => Stream.fromQueue(secondEvents),
       } as unknown as WsRpcProtocolClient;
       const { activeSession, supervisor } = yield* makeHarness();
 
       yield* SubscriptionRef.set(activeSession, Option.some(session(firstClient)));
-      const resultFiber = yield* runStream(WS_METHODS.serverUpdateServerWithProgress, {
-        targetVersion: "1.2.3",
-      }).pipe(
+      const resultFiber = yield* runStream(WS_METHODS.cloudInstallRelayClient, {}).pipe(
         Stream.take(2),
         Stream.runCollect,
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -109,12 +107,12 @@ describe("environment RPC", () => {
       );
       yield* Effect.yieldNow;
 
-      yield* Queue.offer(firstEvents, UPDATE_DOWNLOADING);
+      yield* Queue.offer(firstEvents, INSTALL_CHECKING);
       yield* SubscriptionRef.set(activeSession, Option.some(session(secondClient)));
-      yield* Queue.offer(secondEvents, UPDATE_INSTALLING);
-      yield* Queue.offer(firstEvents, UPDATE_INSTALLING);
+      yield* Queue.offer(secondEvents, INSTALL_DOWNLOADING);
+      yield* Queue.offer(firstEvents, INSTALL_DOWNLOADING);
 
-      expect(yield* Fiber.join(resultFiber)).toEqual([UPDATE_DOWNLOADING, UPDATE_INSTALLING]);
+      expect(yield* Fiber.join(resultFiber)).toEqual([INSTALL_CHECKING, INSTALL_DOWNLOADING]);
     }),
   );
 
@@ -477,73 +475,36 @@ describe("environment RPC", () => {
       expect(yield* Ref.get(retryCount)).toBe(0);
     }),
   );
-
-  it.effect("restarts resubscribe signals that die and resubscribes once per failure streak", () =>
-    Effect.gen(function* () {
-      let signalRuns = 0;
-      const subscriptions = yield* Queue.unbounded<void>();
-      const client = {
-        [WS_METHODS.subscribeTerminalMetadata]: () => {
-          Queue.offerUnsafe(subscriptions, undefined);
-          return Stream.never;
-        },
-      } as unknown as WsRpcProtocolClient;
-      const { activeSession, supervisor } = yield* makeHarness();
-      yield* SubscriptionRef.set(activeSession, Option.some(session(client)));
-
-      const subscriptionFiber = yield* subscribeDynamicWithSession(
-        WS_METHODS.subscribeTerminalMetadata,
-        () => Effect.succeed({}),
-        {
-          resubscribe: Stream.suspend(() => {
-            signalRuns += 1;
-            const died = Stream.die(new Error("platform wakeups died"));
-            if (signalRuns === 1) {
-              return Stream.fromEffect(Effect.sleep("1 second")).pipe(
-                Stream.drain,
-                Stream.concat(died),
-              );
-            }
-            return signalRuns === 2 ? died : Stream.never;
-          }),
-        },
-      ).pipe(
-        Stream.runDrain,
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.forkChild,
-      );
-      yield* Queue.take(subscriptions);
-      yield* TestClock.adjust("1 second");
-      expect(subscriptionFiber.pollUnsafe()).toBeUndefined();
-
-      yield* TestClock.adjust("250 millis");
-      yield* Queue.take(subscriptions);
-
-      // Dying again at once is the same streak: it backs off and restarts without resubscribing.
-      yield* TestClock.adjust("500 millis");
-      expect(signalRuns).toBe(3);
-      expect(yield* Queue.size(subscriptions)).toBe(0);
-      yield* Fiber.interrupt(subscriptionFiber);
-    }),
-  );
 });
 
-it.effect("refreshes branches via vcsRefreshBranch", () =>
-  Effect.gen(function* () {
-    const { activeSession, supervisor } = yield* makeHarness();
-    const inputs: unknown[] = [];
-    const client = {
-      [WS_METHODS.vcsRefreshBranch]: (input: unknown) => {
-        inputs.push(input);
-        return Effect.void;
-      },
-    } as unknown as WsRpcProtocolClient;
-    yield* SubscriptionRef.set(activeSession, Option.some(session(client)));
-    expect(
-      yield* refreshVcsBranch({ cwd: "/repo" }).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-      ),
-    ).toBeUndefined();
-    expect(inputs).toEqual([{ cwd: "/repo" }]);
-  }),
+it.effect.each([true, false])(
+  "refreshes branches using the connected server capability (%s)",
+  (supported) =>
+    Effect.gen(function* () {
+      const { activeSession, supervisor } = yield* makeHarness();
+      const inputs: unknown[] = [];
+      const client = {
+        [supported ? WS_METHODS.vcsRefreshBranch : WS_METHODS.vcsRefreshStatus]: (
+          input: unknown,
+        ) => {
+          inputs.push(input);
+          return Effect.void;
+        },
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(
+        activeSession,
+        Option.some({
+          ...session(client),
+          initialConfig: Effect.succeed({
+            environment: { capabilities: supported ? { vcsBranchStatus: true } : {} },
+          } as ServerConfig),
+        }),
+      );
+      expect(
+        yield* refreshVcsBranch({ cwd: "/repo" }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        ),
+      ).toBeUndefined();
+      expect(inputs).toEqual(supported ? [{ cwd: "/repo" }] : []);
+    }),
 );

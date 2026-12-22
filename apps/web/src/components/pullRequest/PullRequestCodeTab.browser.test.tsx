@@ -5,24 +5,14 @@ import {
   type PullRequestDetailView,
   type PullRequestDiffResult,
 } from "@onicode/contracts";
-import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
 
-const {
-  diffAtom,
-  whitespaceOnlyDiffAtom,
-  onlyTestFilesDiffAtom,
-  leadingSpaceDiffAtom,
-  testFileDiffAtom,
-  testFileFirstDiffAtom,
-  pagedDiffAtom,
-  singlePage,
-} = await vi.hoisted(async () => {
+const diffAtoms = await vi.hoisted(async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const filePatch = (path: string, addition = "after()") =>
     [
@@ -45,7 +35,7 @@ const {
     truncated: false,
     nextCursor: null,
   };
-  const pagedDiffAtom = Atom.family(([shortPages, cursor]: readonly [boolean, string]) => {
+  const pagedDiffAtom = Atom.family((shortPages: boolean) => {
     const pages: Record<string, PullRequestDiffResult> = {
       first: {
         patch: Array.from({ length: shortPages ? 2 : 40 }, (_, index) =>
@@ -60,16 +50,12 @@ const {
         nextCursor: null,
       },
     };
-    return Atom.make(AsyncResult.success(pages[cursor]!));
+    return Atom.family((cursor: string) => Atom.make(AsyncResult.success(pages[cursor]!)));
   });
-  const singlePage = { current: firstPage, first: firstPage };
   return {
-    singlePage,
     // An environment query whose refetch returns equal content hands back the previous value
     // itself, so a refresh publishes a new result around the very same page.
-    diffAtom: Atom.family((_environmentId: string) =>
-      Atom.make(() => AsyncResult.success(singlePage.current)),
-    ),
+    diffAtom: Atom.make(() => AsyncResult.success(firstPage)),
     whitespaceOnlyDiffAtom: Atom.make(
       AsyncResult.success({ ...firstPage, patch: filePatch("a.ts", "  before()") }),
     ),
@@ -105,19 +91,17 @@ const {
         nextCursor: null,
       }),
     ),
-    // Only the first file renders here, so the test file leads.
-    testFileFirstDiffAtom: Atom.make(() =>
-      AsyncResult.success({
-        patch:
-          filePatch("early-1.test.ts", mocks.testChanged ? "testChanged()" : "testOnly()") +
-          (mocks.refreshed ? filePatch("early-3.ts") : ""),
-        truncated: false,
-        nextCursor: null,
-      }),
-    ),
     pagedDiffAtom,
   };
 });
+const {
+  diffAtom,
+  whitespaceOnlyDiffAtom,
+  onlyTestFilesDiffAtom,
+  leadingSpaceDiffAtom,
+  testFileDiffAtom,
+  pagedDiffAtom,
+} = diffAtoms;
 
 const mocks = vi.hoisted(() => ({
   paged: false,
@@ -127,8 +111,6 @@ const mocks = vi.hoisted(() => ({
   whitespaceOnly: false,
   withLeadingSpaceFile: false,
   refreshed: false,
-  testChanged: false,
-  testFileFirst: false,
   diffCommits: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
@@ -176,25 +158,17 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
-      diff: (({
-        environmentId,
-        input,
-      }: {
-        environmentId: string;
-        input: { cursor?: string; commit?: string };
-      }) => {
+      diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
         mocks.diffCommits.push(input.commit);
-        if (mocks.paged) return pagedDiffAtom([mocks.shortPages, input.cursor ?? "first"] as const);
-        if (mocks.testFileFirst) return testFileFirstDiffAtom;
+        if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
         if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
         if (mocks.withLeadingSpaceFile) return leadingSpaceDiffAtom;
-        return mocks.withTestFile ? testFileDiffAtom : diffAtom(environmentId);
+        return mocks.withTestFile ? testFileDiffAtom : diffAtom;
       }) as never,
     },
   };
 });
-
 import { render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
@@ -254,15 +228,12 @@ function setup({ paged }: { paged: boolean }) {
   window.localStorage.removeItem("onicode.diffHideTestFiles");
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   mocks.paged = paged;
-  singlePage.current = singlePage.first;
   mocks.shortPages = false;
   mocks.withTestFile = false;
   mocks.onlyTestFiles = false;
   mocks.whitespaceOnly = false;
   mocks.withLeadingSpaceFile = false;
   mocks.refreshed = false;
-  mocks.testChanged = false;
-  mocks.testFileFirst = false;
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
   mocks.viewedListeners.clear();
@@ -368,8 +339,6 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
     .toHaveAttribute("aria-expanded", "true");
 });
 
-// regression: #13279 a Viewed answer that lands after a link reveals a file must not fold it
-
 function pagedContainer() {
   const container = document.createElement("div");
   container.className = "flex h-[500px] w-[900px]";
@@ -444,187 +413,6 @@ it("keeps an unfinished inline comment when a background refresh changes another
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
-});
-
-it("keeps a Viewed test file folded under Expand all until its own diff changes", async () => {
-  const { tab } = setup({ paged: false });
-  mocks.testFileFirst = true;
-  mocks.viewedPaths = new Set();
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: true });
-  using _preferences = {
-    [Symbol.dispose]() {
-      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-    },
-  };
-  const container = document.createElement("div");
-  container.className = "flex h-[700px] w-[900px]";
-  await using screen = await render(tab(0), { container });
-  await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
-  await expect.element(screen.getByText("testOnly()", { exact: true })).toBeVisible();
-  screen.getByRole("checkbox", { name: "Viewed" }).element().focus();
-  await userEvent.keyboard(" ");
-  // Under Expand all only the Viewed test file can be folded.
-  const foldedFile = screen.getByRole("button", { name: "Expand diff", exact: true });
-  await expect.element(foldedFile).toBeInTheDocument();
-
-  mocks.refreshed = true;
-  await screen.rerender(tab(1));
-  await expect.element(screen.getByText("2 files", { exact: true })).toBeVisible();
-  await expect.element(foldedFile).toBeInTheDocument();
-
-  mocks.testChanged = true;
-  await screen.rerender(tab(2));
-  await expect.element(screen.getByText("testChanged()", { exact: true })).toBeVisible();
-});
-
-// regression: a source file's fold was keyed by the whole patch's hash, so any refresh dropped it
-
-it("keeps a Viewed source file folded under Expand all when a background refresh changes another file", async () => {
-  setup({ paged: false });
-  mocks.withTestFile = true;
-  mocks.viewedPaths = new Set();
-  // Its own registry, so the refreshed patch an earlier test cached is not the starting diff.
-  const backgroundTab = (backgroundRefreshToken: number) => (
-    <RegistryProvider>
-      <PullRequestCodeTab
-        scrollerRef={() => {}}
-        environmentId={EnvironmentId.make("environment")}
-        reference={detail}
-        detail={detail}
-        selectedCommitOid={null}
-        onSelectedCommitChange={() => {}}
-        onRefresh={() => {}}
-        backgroundRefreshToken={backgroundRefreshToken}
-      />
-    </RegistryProvider>
-  );
-  const container = document.createElement("div");
-  container.className = "flex h-[700px] w-[900px]";
-  await using screen = await render(backgroundTab(0), { container });
-  await expect.element(screen.getByText("3 files", { exact: true })).toBeVisible();
-  await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
-  const fileHost = async (path: string) => {
-    const header = screen.getByText(path, { exact: true }).first();
-    await expect.element(header).toBeVisible();
-    return page.elementLocator((header.element().getRootNode() as ShadowRoot).host);
-  };
-  const early = await fileHost("early-0.ts");
-  const toggle = early.getByRole("button", { name: /^(Expand|Collapse) diff$/ });
-  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
-  early.getByRole("checkbox", { name: "Viewed" }).element().focus();
-  await userEvent.keyboard(" ");
-  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-
-  mocks.refreshed = true;
-  await screen.rerender(backgroundTab(1));
-
-  await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
-  await expect
-    .element(
-      (await fileHost("early-0.ts")).getByRole("button", { name: /^(Expand|Collapse) diff$/ }),
-    )
-    .toHaveAttribute("aria-expanded", "false");
-});
-
-// Two short pages of a source and a test file each; the next page loads only through the file tree.
-
-// regression: #37996
-
-it("keeps an open line comment and its text through a refresh that changes the page", async () => {
-  setup({ paged: false });
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
-  using _settings = {
-    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
-  };
-  const commentable: PullRequestDetailView = {
-    ...detail,
-    capabilities: {
-      ...detail.capabilities,
-      review: { ...detail.capabilities.review, inlineComment: true },
-    },
-    viewerPermissions: { ...detail.viewerPermissions, comment: true },
-  };
-  const view = (refreshToken: number) => (
-    <>
-      <input aria-label="Elsewhere" />
-      <PullRequestCodeTab
-        scrollerRef={() => {}}
-        environmentId={EnvironmentId.make("environment")}
-        reference={commentable}
-        detail={commentable}
-        selectedCommitOid={null}
-        onSelectedCommitChange={() => {}}
-        onRefresh={() => {}}
-        refreshToken={refreshToken}
-      />
-    </>
-  );
-  const container = document.createElement("div");
-  container.className = "flex h-[700px] w-[900px]";
-  await using screen = await render(view(0), { container });
-  const numberCell = (line: number) =>
-    Array.from(container.querySelectorAll("diffs-container"))
-      .map((host) =>
-        host.shadowRoot?.querySelector<HTMLElement>(
-          `[data-additions] [data-column-number="${line}"], [data-column-number="${line}"]`,
-        ),
-      )
-      .find((cell) => cell != null) ?? null;
-  await vi.waitFor(() => expect(numberCell(3)).not.toBeNull());
-  await userEvent.click(numberCell(3)!);
-  const draft = screen.getByRole("textbox", { name: /Comment on lines/ });
-  await draft.fill("Unsent");
-  const elsewhere = screen.getByRole("textbox", { name: "Elsewhere" });
-  await elsewhere.click();
-
-  // A push changes the page, and with it every file's render key on it.
-  singlePage.current = {
-    ...singlePage.first,
-    patch:
-      singlePage.first.patch +
-      singlePage.first.patch.replaceAll("a.ts", "other.ts").replace("after()", "otherFile()"),
-  };
-  await screen.rerender(view(1));
-
-  await expect.element(screen.getByText("otherFile()")).toBeVisible();
-  await expect.element(draft).toHaveValue("Unsent");
-  // The remounted editor leaves focus where the user put it.
-  await userEvent.keyboard("x");
-  await expect.element(elsewhere).toHaveValue("x");
-
-  // A push that removes the draft's line from the diff detaches the editor and reopens selection,
-  // keeping the typed text when the user picks a new line in the same file.
-  singlePage.current = {
-    ...singlePage.first,
-    patch: [
-      "diff --git a/a.ts b/a.ts",
-      "index 1111111..3333333 100644",
-      "--- a/a.ts",
-      "+++ a/a.ts",
-      "@@ -20,2 +20,2 @@",
-      "-oldTail()",
-      "+newTail()",
-      " tail()",
-      "",
-    ].join("\n"),
-  };
-  await screen.rerender(view(2));
-  await expect.element(screen.getByText("newTail()")).toBeVisible();
-  await expect.element(draft).not.toBeInTheDocument();
-  await vi.waitFor(() => expect(numberCell(20)).not.toBeNull());
-  await userEvent.click(numberCell(20)!);
-  await expect.element(draft).toHaveValue("Unsent");
-
-  // A refresh that drops the draft's file takes its Cancel button too, so selection reopens.
-  singlePage.current = {
-    ...singlePage.first,
-    patch: singlePage.first.patch.replaceAll("a.ts", "b.ts"),
-  };
-  await screen.rerender(view(3));
-  await expect.element(screen.getByText("b.ts")).toBeVisible();
-  await vi.waitFor(() => expect(numberCell(3)).not.toBeNull());
-  await userEvent.click(numberCell(3)!);
-  await expect.element(draft).toHaveValue("");
 });
 
 // An agent's push re-keys every file, which remounts the conversations drawn on their lines.

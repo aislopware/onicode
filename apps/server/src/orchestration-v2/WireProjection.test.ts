@@ -10,12 +10,8 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  RunId,
   ThreadId,
   TurnItemId,
-  OrchestrationV2DomainEvent as OrchestrationV2DomainEventSchema,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -28,7 +24,6 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { restoreSubagentBodies } from "@onicode/shared/orchestrationV2DedupedBodies";
-import { runCodeItemOutput } from "@onicode/shared/toolOutput";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   compactHistoryPageForWire,
@@ -45,7 +40,6 @@ import { threadShellFromProjection } from "./ProjectionStore.ts";
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const encodeTurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 const decodeTurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
-const decodeDomainEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventSchema);
 
 const base = {
   id: TurnItemId.make("tool-1"),
@@ -137,7 +131,6 @@ describe("orchestration V2 wire projection", () => {
       ],
       providerSessions: [],
       providerThreads: [],
-      subagents: [],
       turnItems: [],
       visibleTurnItems: [],
       plans: [],
@@ -200,61 +193,6 @@ describe("orchestration V2 wire projection", () => {
     expect(projectTurnItemForDetail(item)).toEqual(item);
     const short = { ...item, detail: "printf ok" };
     expect(projectTurnItemForWire(short)).toBe(short);
-  });
-
-  it("sends a wake message bounded, without the command its notification item carries", () => {
-    const command = `cat > notes.md <<'EOF'\n${"line\n".repeat(10_000)}EOF`;
-    const message = {
-      id: MessageId.make("wake-message"),
-      threadId: base.threadId,
-      runId: null,
-      nodeId: null,
-      role: "user",
-      text: "Background command completed: cat > notes.md <<'EOF'...",
-      attachments: [],
-      streaming: false,
-      createdAt: base.updatedAt,
-      updatedAt: base.updatedAt,
-      notification: {
-        source: { kind: "command" },
-        outcome: "completed",
-        summary: "Background command finished",
-        detail: command,
-      },
-    } as unknown as OrchestrationV2ConversationMessage;
-    const event: OrchestrationV2DomainEvent = {
-      id: EventId.make("wake-message-event"),
-      type: "message.updated",
-      threadId: base.threadId,
-      occurredAt: base.updatedAt,
-      payload: message,
-    };
-    const projection = {
-      runs: [],
-      checkpoints: [],
-      contextHandoffs: [],
-      turnItems: [],
-      visibleTurnItems: [],
-      messages: [message],
-    } as unknown as OrchestrationV2ThreadProjection;
-    const { detail: _detail, ...notification } = message.notification!;
-
-    expect(projectDomainEventForWire(event)).toEqual({
-      ...event,
-      payload: { ...message, notification },
-    });
-    expect(projectThreadProjectionForWire(projection).messages).toEqual([
-      { ...message, notification },
-    ]);
-    expect(message.notification?.detail).toBe(command);
-    const result = { ...message, text: `Subagent finished:\n${"result ".repeat(10_000)}` };
-    const projected = projectDomainEventForWire({ ...event, payload: result });
-    expect(projected.type === "message.updated" && projected.payload.text).toContain(
-      "… output truncated for transport",
-    );
-    expect(projectDomainEventForWire(projected)).toBe(projected);
-    const reply = { ...message, notification: undefined, text: result.text };
-    expect(projectDomainEventForWire({ ...event, payload: reply }).payload).toBe(reply);
   });
 
   it("leaves a screenshot's bytes out of the fetched tool output", () => {
@@ -330,20 +268,20 @@ describe("orchestration V2 wire projection", () => {
     });
   });
 
-  it.each([
-    "logs/app.log:12: Error: ENOENT: no such file or directory",
-    "fixtures/ci.txt:3: Process exited with exit code 2",
-  ])("trusts a zero exit code over failure text in the output: %s", (output) => {
-    const projected = projectTurnItemForWire({
-      ...base,
-      type: "command_execution" as const,
-      input: "rg -n error logs fixtures",
-      output,
-      exitCode: 0,
-    });
-    expect(projected).not.toHaveProperty("outputIndicatesFailure");
-    expect(projected).toMatchObject({ exitCode: 0, outputOmitted: true });
-  });
+  it.each(["logs/app.log:12: Error: ENOENT: no such file or directory"])(
+    "trusts a zero exit code over failure text in the output: %s",
+    (output) => {
+      const projected = projectTurnItemForWire({
+        ...base,
+        type: "command_execution" as const,
+        input: "rg -n error logs fixtures",
+        output,
+        exitCode: 0,
+      });
+      expect(projected).not.toHaveProperty("outputIndicatesFailure");
+      expect(projected).toMatchObject({ exitCode: 0, outputOmitted: true });
+    },
+  );
 
   it("omits inline file bodies but preserves file identity and change counts", () => {
     const item = {
@@ -400,113 +338,6 @@ describe("orchestration V2 wire projection", () => {
     expect(JSON.stringify(projected)).not.toContain("PRIVATE_BODY");
     expect(event.payload.output).toBe(output);
     expect(projectDomainEventForWire(projected)).toEqual(projected);
-  });
-
-  it("preserves failed and interrupted run_code item statuses and failure metadata on the wire", () => {
-    const failedRunCode = {
-      ...base,
-      status: "failed" as const,
-      toolName: "mcp__onicode__run_code",
-      input: { code: "throw new Error('boom');" },
-      output: {
-        isError: true,
-        content: [{ type: "text", text: "[exit 1 · 0.20 s · exec-wire-1]\nError: boom" }],
-        _meta: { "io.onicode/runCode": { ok: false, execId: "exec-wire-1" } },
-      },
-    } satisfies OrchestrationV2TurnItem;
-    const projectedFailed = projectTurnItemForWire(failedRunCode);
-    expect(projectedFailed).toMatchObject({
-      status: "failed",
-      toolName: "mcp__onicode__run_code",
-      output: { isError: true },
-      outputOmitted: true,
-    });
-
-    const stoppedRunCode = {
-      ...base,
-      status: "interrupted" as const,
-      toolName: "onicode.run_code",
-      input: { code: "await new Promise(() => {});" },
-      output: "[stopped · 0.10 s · exec-wire-2]\nStopped.",
-    } satisfies OrchestrationV2TurnItem;
-    const projectedStopped = projectTurnItemForWire(stoppedRunCode);
-    expect(projectedStopped).toMatchObject({
-      status: "interrupted",
-      toolName: "onicode.run_code",
-      outputOmitted: true,
-    });
-    expect(projectedStopped).not.toHaveProperty("output");
-
-    const stoppedEnvelopeRunCode = {
-      ...base,
-      status: "interrupted" as const,
-      toolName: "mcp__onicode__run_code",
-      input: { code: "await new Promise(() => {});" },
-      output: runCodeItemOutput("[stopped · 0.10 s · exec-wire-3]\nStopped.", {
-        ok: false,
-        execId: "exec-wire-3",
-        error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
-      }),
-    } satisfies OrchestrationV2TurnItem;
-    const projectedStoppedEnvelope = projectTurnItemForWire(stoppedEnvelopeRunCode);
-    expect(projectedStoppedEnvelope).toMatchObject({
-      status: "interrupted",
-      toolName: "mcp__onicode__run_code",
-      outputOmitted: true,
-    });
-    expect(projectedStoppedEnvelope).not.toHaveProperty("output");
-  });
-
-  it("sends that a run asks for a result and has one, without the schema or the value", () => {
-    const run: OrchestrationV2Run = {
-      id: RunId.make("run-result"),
-      threadId: base.threadId,
-      ordinal: 1,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-      providerThreadId: null,
-      userMessageId: MessageId.make("message-result"),
-      rootNodeId: null,
-      activeAttemptId: null,
-      status: "completed",
-      requestedAt: base.startedAt,
-      startedAt: null,
-      completedAt: null,
-      checkpointId: null,
-      contextHandoffId: null,
-      outputSchema: { type: "object", description: "PRIVATE_SCHEMA" },
-      output: { value: { verdict: "PRIVATE_VALUE" }, submittedAt: "2026-08-13T00:00:01.000Z" },
-    };
-    const output = { value: null, submittedAt: "2026-08-13T00:00:01.000Z" };
-    const blank = { ...run, outputSchema: {}, output };
-    const at = { threadId: base.threadId, runId: run.id, occurredAt: base.updatedAt };
-    const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
-      { ...at, id: EventId.make("run-created"), type: "run.created", payload: run },
-      { ...at, id: EventId.make("run-updated"), type: "run.updated", payload: run },
-      {
-        ...at,
-        id: EventId.make("run-output"),
-        type: "run.output-submitted",
-        payload: { runId: run.id, output: run.output! },
-      },
-    ];
-    for (const event of events) {
-      const projected = projectDomainEventForWire(event);
-      expect(JSON.stringify(projected)).not.toContain("PRIVATE_");
-      expect(decodeDomainEvent(projected).payload).toEqual(
-        event.type === "run.output-submitted" ? { runId: run.id, output } : blank,
-      );
-    }
-    const projection = {
-      runs: [run],
-      messages: [],
-      checkpoints: [],
-      contextHandoffs: [],
-      turnItems: [],
-      visibleTurnItems: [],
-    } as unknown as OrchestrationV2ThreadProjection;
-    expect(projectThreadProjectionForWire(projection).runs).toEqual([blank]);
-    expect(run.output?.value).toEqual({ verdict: "PRIVATE_VALUE" });
   });
 });
 
@@ -841,20 +672,10 @@ describe("compactItemBodies wire projection", () => {
       expect(compactedUntitled.promptOmitted).toBe(true);
     }
 
-    for (const activeStatus of ["pending", "running", "waiting"] as const) {
+    for (const activeStatus of ["pending", "running", "waiting", "idle"] as const) {
       const active = makeSubagentItem({ status: activeStatus });
       expect(projectTurnItemForWire(active, { compactItemBodies: true })).toEqual(active);
     }
-
-    // Parked Antigravity `idle` subagents compact like settled rows so historical parked
-    // workers do not bloat snapshot budgets while full detail remains fetchable via getTurnItem.
-    const idle = makeSubagentItem({ status: "idle" });
-    expect(projectTurnItemForWire(idle, { compactItemBodies: true })).toMatchObject({
-      status: "idle",
-      prompt: "",
-      promptOmitted: true,
-      resultOmitted: true,
-    });
 
     const detail = projectTurnItemForDetail(settled);
     expect(detail).toMatchObject({ prompt: settled.prompt, result: settled.result });
@@ -970,11 +791,9 @@ describe("compactItemBodies wire projection", () => {
       visibleTurnItems: [{ item }],
     } as unknown as OrchestrationV2ThreadProjection;
     const capped = capProjectionCheckpointFilesForWire(projection);
-    const cappedItem = capped.visibleTurnItems[0]?.item;
-    expect(cappedItem?.type).toBe("checkpoint");
-    if (cappedItem?.type !== "checkpoint") return;
-    expect(cappedItem.files).toEqual(item.files.slice(0, 200));
-    expect(cappedItem.filesTotal).toEqual({ count: 205, additions: 205, deletions: 0 });
+    expect(capped.visibleTurnItems[0]?.item).toMatchObject({
+      filesTotal: { count: 205, additions: 205, deletions: 0 },
+    });
     expect(item.files).toHaveLength(205);
   });
 

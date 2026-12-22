@@ -1,4 +1,4 @@
-import { displayedPlanMarkdown } from "@onicode/shared/proposedPlanText";
+import { stripDisplayedPlanMarkdown } from "@onicode/shared/proposedPlanText";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,18 +6,17 @@ import {
   buildProposedPlanMarkdownFilename,
 } from "./proposedPlan";
 
-const preview = (plan: string, maxLines: number) =>
-  buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown(plan), { maxLines });
-
 describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
-  it.each(["node smoke-check.mjs", "[0]: <>"])(
+  it.each(["node smoke-check.mjs"])(
     "keeps an exact-fit preview with %s in the code example",
     (example) => {
       const body = Array.from({ length: 7 }, (_, index) => `Step ${index + 1}`).join("\n");
       const plan = ["```sh", example, "```", "", "# Release plan", "", body].join("\n");
-      const displayed = displayedPlanMarkdown(plan).markdown;
-      expect(preview(plan, 10)).toBe(displayed);
-      expect(preview(`${plan}\nAnother step`, 10)).toBe(`${displayed}\n\n...`);
+      const displayed = stripDisplayedPlanMarkdown(plan);
+      expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 10 })).toBe(displayed);
+      expect(
+        buildCollapsedProposedPlanPreviewMarkdown(`${plan}\nAnother step`, { maxLines: 10 }),
+      ).toBe(`${displayed}\n\n...`);
     },
   );
 
@@ -26,49 +25,34 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
       name: "closes an indented code block it cuts through",
       plan: ["- Step", "  ```ts", "  const a = 1;", "  const b = 2;", "  ```", "", "Done."],
       maxLines: 3,
-      expectedPreview: ["- Step", "  ```ts", "  const a = 1;", "  ```"],
+      preview: ["- Step", "  ```ts", "  const a = 1;", "  ```"],
     },
     {
       name: "closes a code block opened on a list marker line at the item's indent",
       plan: ["10. ```sh", "    npm i", "    npm test", "    ```", "11. Next"],
       maxLines: 2,
-      expectedPreview: ["10. ```sh", "    npm i", "    ```"],
+      preview: ["10. ```sh", "    npm i", "    ```"],
     },
     {
       name: "adds no fence after a closed code block opened on a list marker line",
       plan: ["- ```sh", "  npm i", "  ```", "- Next", "- More"],
       maxLines: 4,
-      expectedPreview: ["- ```sh", "  npm i", "  ```", "- Next"],
+      preview: ["- ```sh", "  npm i", "  ```", "- Next"],
     },
     {
       name: "adds no fence after an unclosed code block that ended with its list item",
       plan: ["- ~~~sh", "  npm i", "- Next", "", "Step 1", "Step 2"],
       maxLines: 4,
-      expectedPreview: ["- ~~~sh", "  npm i", "- Next", "", "Step 1"],
+      preview: ["- ~~~sh", "  npm i", "- Next", "", "Step 1"],
     },
-  ])("$name, so the ellipsis stays outside it", ({ plan, maxLines, expectedPreview }) => {
-    expect(preview(plan.join("\n"), maxLines)).toBe([...expectedPreview, "", "..."].join("\n"));
+  ])("$name, so the ellipsis stays outside it", ({ plan, maxLines, preview }) => {
+    expect(buildCollapsedProposedPlanPreviewMarkdown(plan.join("\n"), { maxLines })).toBe(
+      [...preview, "", "..."].join("\n"),
+    );
   });
 
   it("falls back to the title as authored, since the preview renders Markdown", () => {
-    expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("# Fix \\*.ts\n"))).toBe(
-      "Fix \\*.ts",
-    );
-    expect(
-      buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("Foo\\\nBar\n===\n")),
-    ).toBe("Foo Bar");
-  });
-
-  it("shows the unavailable placeholder when the only heading decodes to whitespace", () => {
-    expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("# &#32;\n"))).toBe(
-      "Plan preview unavailable.",
-    );
-    expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("# &nbsp;\n"))).toBe(
-      "Plan preview unavailable.",
-    );
-    expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("&#32;\n===\n"))).toBe(
-      "Plan preview unavailable.",
-    );
+    expect(buildCollapsedProposedPlanPreviewMarkdown("# Fix \\*.ts\n")).toBe("Fix \\*.ts");
   });
 });
 

@@ -10,6 +10,7 @@ import {
   type WorkflowRunSubject,
   WorkflowStep,
 } from "@onicode/contracts";
+import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -22,7 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
-import { cutGraphemes, detailCut } from "./labels.ts";
+import { graphemePrefix } from "../utils/graphemePrefix.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
@@ -74,6 +75,7 @@ export interface RunSummaryRow {
 export interface RunRow extends RunSummaryRow {
   readonly input_json: string | null;
 }
+const CANCEL_STOP_PASS = "engine/cancel-stop-pass";
 
 interface RunningThread {
   readonly name: string;
@@ -137,6 +139,13 @@ interface ReferenceRow {
 export const jsonText = (value: Schema.Json): string => JSON.stringify(value);
 export const jsonValue = (text: string): Schema.Json => JSON.parse(text) as Schema.Json;
 
+const cutGraphemes = (text: string, maxLength: number): string => {
+  const prefix = graphemePrefix(text, maxLength);
+  if (prefix || maxLength <= 0 || !text) return prefix;
+  // Keep some text even when the first cluster exceeds the whole budget.
+  return text.slice(0, splitsSurrogatePair(text, maxLength) ? maxLength - 1 : maxLength);
+};
+
 // A list shows a run's result as one line, so a larger one is sent as that line alone.
 const LISTED_RESULT_BYTES = 2_000;
 const LISTED_LINE_KEPT = 300;
@@ -194,7 +203,6 @@ type WorkflowMilestoneNews = WorkflowMilestone extends infer Event
       >
     : never
   : never;
-
 // A wake is one write away from its claim. A claim this old without its run moving had none.
 const WAKE_REDONE_AFTER = Duration.seconds(30);
 // Long enough for a sender's retries, short enough that the table stays small.
@@ -203,6 +211,8 @@ const STEP_RESULT_KEPT = 8_000;
 const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}…`;
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
+const DETAIL_KEPT = 2_000;
+export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
@@ -382,7 +392,7 @@ export class WorkflowStore extends Context.Service<
       stopped: ReadonlyArray<RunningThread>,
       closeAgentSteps: boolean,
     ) => Effect.Effect<void>;
-    /** Whether cleanup can start: every agent step is stopped, gone, or let go. */
+    /** Whether cleanup can start after giving recorded turns a chance to stop. */
     readonly cancelStopReady: (runId: string) => Effect.Effect<boolean>;
     /** Cancelled runs whose `onEnd` has not completed and may still be tried, with its tries. */
     readonly runsToEnd: (
@@ -1187,7 +1197,6 @@ export const make = Effect.gen(function* () {
             () => Effect.undefined,
           ),
           Effect.orDie,
-          // A paused run is not woken, so its answered question is told here.
           Effect.tap((taken) =>
             taken !== undefined
               ? questionClaimed(runId, name, woke, taken.signalled_at, taken.question_at)
@@ -1381,35 +1390,49 @@ export const make = Effect.gen(function* () {
             turn.turnId ?? null,
           ]),
         );
-        // A stop that did not get through is asked again; only a step it ends tells the watchers.
-        yield* sql`
-          UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
-          WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
-            AND (
-              (thread_id IS NULL AND (kind != 'agent' OR ${Number(closeAgentSteps)} = 1))
-              OR (${Number(closeAgentSteps)} = 1 AND EXISTS (
-                SELECT 1 FROM json_each(${targets}) AS target
-                WHERE workflow_steps.name = json_extract(target.value, '$[0]')
-                  AND thread_id = json_extract(target.value, '$[1]')
-                  AND environment_id IS json_extract(target.value, '$[2]')
-                  AND turn_id IS json_extract(target.value, '$[3]')
-              ))
-            )
-          RETURNING name
-        `.pipe(
-          Effect.orDie,
-          Effect.tap((closed) =>
-            closed.length > 0 ? PubSub.publish(changes, runId) : Effect.void,
-          ),
-          Effect.uninterruptible,
-        );
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql`
+              UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
+              WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
+                AND (
+                  (thread_id IS NULL AND (kind != 'agent' OR ${Number(closeAgentSteps)} = 1))
+                  OR (${Number(closeAgentSteps)} = 1 AND EXISTS (
+                    SELECT 1 FROM json_each(${targets}) AS target
+                    WHERE workflow_steps.name = json_extract(target.value, '$[0]')
+                      AND thread_id = json_extract(target.value, '$[1]')
+                      AND environment_id IS json_extract(target.value, '$[2]')
+                      AND turn_id IS json_extract(target.value, '$[3]')
+                  ))
+                )
+              RETURNING name
+            `;
+              if (closeAgentSteps) {
+                yield* sql`
+                INSERT INTO workflow_marks (run_id, name, count)
+                SELECT ${runId}, ${CANCEL_STOP_PASS}, 1 WHERE EXISTS (
+                  SELECT 1 FROM workflow_steps
+                  WHERE run_id = ${runId} AND kind = 'agent' AND status = 'running'
+                )
+                ON CONFLICT (run_id, name) DO NOTHING
+              `;
+              }
+              return rows.length;
+            }),
+          )
+          .pipe(
+            Effect.orDie,
+            Effect.tap((closed) => (closed > 0 ? PubSub.publish(changes, runId) : Effect.void)),
+            Effect.uninterruptible,
+          );
       },
     ),
     cancelStopReady: Effect.fn("WorkflowStore.cancelStopReady")(function* (runId) {
-      // An agent its cancel has not stopped yet would race the cleanup, and after a restart only
-      // the store knows of it.
       const rows = yield* sql`
-        SELECT 1 WHERE NOT EXISTS (
+        SELECT 1 WHERE EXISTS (
+          SELECT 1 FROM workflow_marks WHERE run_id = ${runId} AND name = ${CANCEL_STOP_PASS}
+        ) OR NOT EXISTS (
           SELECT 1 FROM workflow_steps
           WHERE run_id = ${runId} AND kind = 'agent' AND status = 'running'
         )

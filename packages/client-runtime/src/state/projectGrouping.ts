@@ -8,9 +8,6 @@ import {
 } from "@onicode/contracts";
 import type { ClientSettings } from "@onicode/contracts/settings";
 
-import { Atom } from "effect/reactivity";
-
-import { arrayElementsEqual } from "./entities.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
 import { mSource, msg } from "gt-i18n";
@@ -94,34 +91,16 @@ export function selectGroupDefaultProject<
   return projects.find(isRepositoryRootProject) ?? projects[0];
 }
 
-/** `project`'s checkout among another environment's copies of its repository: the same folder, else the root. */
-export function selectRepositoryCounterpart<
-  TProject extends Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
->(
-  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
-  candidates: ReadonlyArray<TProject>,
-): TProject | undefined {
-  const relativePath = deriveRepositoryRelativeProjectPath(project);
-  return (
-    (relativePath === null
-      ? undefined
-      : candidates.find(
-          (candidate) => deriveRepositoryRelativeProjectPath(candidate) === relativePath,
-        )) ?? selectGroupDefaultProject(candidates)
-  );
-}
-
 /**
  * The members a group's icon falls back to, in order, when its representative has no icon.
  * A repository root often has none while a project nested in it does.
  */
 export function groupIconFallbacks<
-  TProject extends Pick<EnvironmentProject, "environmentId" | "id" | "archivedAt">,
+  TProject extends Pick<EnvironmentProject, "environmentId" | "id">,
 >(members: ReadonlyArray<TProject>, representative: Pick<TProject, "environmentId" | "id">) {
   return members.filter(
     (member) =>
-      isPickableProjectMember(member) &&
-      (member.environmentId !== representative.environmentId || member.id !== representative.id),
+      member.environmentId !== representative.environmentId || member.id !== representative.id,
   );
 }
 
@@ -129,8 +108,8 @@ export function groupIconFallbacks<
  * The members whose icons a checkout's rows fall back to, in the order its group's own row tries
  * them: the representative first, then the rest, never the checkout itself.
  */
-function memberIconFallbacks<
-  TProject extends Pick<EnvironmentProject, "environmentId" | "id" | "archivedAt">,
+export function memberIconFallbacks<
+  TProject extends Pick<EnvironmentProject, "environmentId" | "id">,
 >(
   members: ReadonlyArray<TProject>,
   representative: Pick<TProject, "environmentId" | "id">,
@@ -143,64 +122,6 @@ function memberIconFallbacks<
       candidate.id === representative.id,
   );
   return first ? [first, ...others.filter((candidate) => candidate !== first)] : others;
-}
-
-/**
- * Each grouped project's `memberIconFallbacks`, by scoped project key, grouped as the thread lists
- * group. An array whose members are unchanged since `previous` keeps its identity, and so does the
- * map when none changed, so rows and selectors skip re-rendering when another project changes.
- */
-export function projectIconFallbacksByKey<TProject extends EnvironmentProject>(
-  input: {
-    readonly projects: ReadonlyArray<TProject>;
-    readonly settings: ProjectGroupingSettings;
-  },
-  previous: ReadonlyMap<string, ReadonlyArray<TProject>> = new Map(),
-): ReadonlyMap<string, ReadonlyArray<TProject>> {
-  const fallbacks = new Map<string, ReadonlyArray<TProject>>();
-  let reused = true;
-  const groups = buildProjectGroups({
-    projects: input.projects,
-    settings: input.settings,
-    groupScratchProjects: true,
-  });
-  for (const group of groups) {
-    if (group.members.length < 2) continue;
-    const members = group.members.map((member) => member.project);
-    for (const member of members) {
-      const key = scopedProjectKey(scopeProjectRef(member.environmentId, member.id));
-      const next = memberIconFallbacks(members, group.representative, member);
-      const before = previous.get(key);
-      const kept = before !== undefined && arrayElementsEqual(before, next);
-      if (!kept) reused = false;
-      fallbacks.set(key, kept ? before : next);
-    }
-  }
-  return reused && fallbacks.size === previous.size ? previous : fallbacks;
-}
-
-/** `projectIconFallbacksByKey` over a client's projects atom, one atom per grouping setting. */
-export function createProjectIconFallbacksAtom(
-  projectsAtom: Atom.Atom<ReadonlyArray<EnvironmentProject>>,
-) {
-  const family = Atom.family((settingsKey: string) => {
-    const [sidebarProjectGroupingMode, sidebarProjectGroupingOverrides] = JSON.parse(
-      settingsKey,
-    ) as [SidebarProjectGroupingMode, Record<string, SidebarProjectGroupingMode>];
-    const settings = { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides };
-    let previous: ReadonlyMap<string, ReadonlyArray<EnvironmentProject>> = new Map();
-    return Atom.make((get) => {
-      previous = projectIconFallbacksByKey({ projects: get(projectsAtom), settings }, previous);
-      return previous;
-    }).pipe(Atom.withLabel(`project-icon-fallbacks:${settingsKey}`));
-  });
-  return (settings: ProjectGroupingSettings) =>
-    family(
-      JSON.stringify([
-        settings.sidebarProjectGroupingMode,
-        settings.sidebarProjectGroupingOverrides,
-      ]),
-    );
 }
 
 export function derivePhysicalProjectKeyFromPath(environmentId: string, cwd: string): string {
@@ -603,7 +524,6 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
         project: winner,
       }),
     );
-    // New threads and settings start in the representative, so an open copy beats the preferred machine.
     const projects = entries.map((entry) => entry.winner);
     const pickableProjects = projects.filter(isPickableProjectMember);
     const candidates = pickableProjects.length > 0 ? pickableProjects : projects;

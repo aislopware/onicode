@@ -7,7 +7,7 @@ const DEFAULT_HIDDEN_ENTRIES: typeof HiddenNavigationEntries.Type = [];
 
 export function useHiddenNavigationEntries() {
   return useLocalStorage(
-    "onicode:hidden-navigation-entries",
+    "onicode.hiddenNavigationEntries",
     DEFAULT_HIDDEN_ENTRIES,
     HiddenNavigationEntries,
   );

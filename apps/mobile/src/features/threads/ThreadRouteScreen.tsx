@@ -1,4 +1,3 @@
-import { threadTitleText } from "@onicode/client-runtime/operations";
 import * as Dialog from "../../components/ui/Dialog";
 import { type EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
@@ -6,6 +5,7 @@ import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@onicode/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
@@ -61,7 +61,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
 import { LoadingScreen } from "../../components/LoadingScreen";
-import { Keyboard, Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -122,19 +122,8 @@ import {
   type EnvironmentProject,
   SYNCING_SHOW_DELAY_MS,
 } from "@onicode/client-runtime/state/shell";
-import {
-  oldestWaitingSteer,
-  resolveLatestMergeBackRun,
-  resolveQueuedRunSendNow,
-  resolveQueuedRunSteerTarget,
-} from "@onicode/client-runtime/state/thread-workflows";
-import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  environmentThreadDetails,
-  threadEnvironment,
-  unconfirmedEnvironmentAtom,
-} from "../../state/threads";
-import { useSendQueuedRunNow } from "./ThreadQueueControl";
+import { resolveLatestMergeBackRun } from "@onicode/client-runtime/state/thread-workflows";
+import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@onicode/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@onicode/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
@@ -162,7 +151,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
-import { resumeThread } from "./resume-thread";
+import { resumeThread } from "@onicode/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
@@ -170,7 +159,6 @@ import {
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
-import { useWorkspacePageStillShows } from "../layout/workspace/useWorkspacePageStillShows";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -260,7 +248,7 @@ function ThreadRouteMessage(props: {
   readonly title: string;
   readonly detail: string;
   readonly subtitle?: string;
-  readonly children?: ReactNode;
+  readonly children: ReactNode;
 }) {
   // iOS draws the header over this view. Even padding keeps the block centered on the whole screen
   // while text too large to fit still starts below the header and scrolls.
@@ -288,11 +276,7 @@ function ThreadRouteMessage(props: {
           >
             {props.detail}
           </Text>
-          {props.children ? (
-            <View className="mt-6 flex-row justify-center gap-2 self-stretch">
-              {props.children}
-            </View>
-          ) : null}
+          <View className="mt-6 flex-row justify-center gap-2 self-stretch">{props.children}</View>
         </View>
       </ScreenScrollView>
     </ThreadRouteFallbackLayout>
@@ -364,8 +348,8 @@ function ThreadUnavailableScreen(props: {
     // The supervisor pauses an incompatible environment, so Reconnect could not help here.
     return (
       <ThreadRouteMessage
-        title={gt`Version mismatch`}
-        detail={gt`Update the app and server to the same Onicode version to connect.`}
+        title={gt`Client not supported`}
+        detail={gt`Use compatible versions of the app and server to connect.`}
         subtitle={environment}
       >
         <ThreadRouteButton
@@ -499,7 +483,6 @@ export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
 
 function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const gt = useGT();
-  const m = useMessages();
   useAndroidWorkspaceBack();
   const connectionsReady = useConnectionsReady();
   const { selectedThread, selectedThreadListed } = useThreadSelection();
@@ -533,7 +516,6 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (routeConnectionState !== "connected" && errorBeforeConnected !== detailError) {
     setErrorBeforeConnected(detailError);
   }
-  const deleted = detailStatus === "deleted";
   const routeThreadShown = selectedThread !== null && selectedThreadKey === routeThreadKey;
   const focused = useIsFocused();
   const reopening =
@@ -598,8 +580,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     props.inspectorPresentation ? (
       <InspectorHeaderShownContext value>
         <ThreadInspectorHeader
-          title={selectedThread ? threadTitleText(selectedThread.title, m) : gt`Thread`}
-          deleted={deleted}
+          title={selectedThread?.title ?? gt`Thread`}
           {...props.inspectorPresentation}
         />
         {content}
@@ -690,16 +671,6 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     return <UnavailableThreadDraftRedirect environmentId={environmentId} />;
   }
 
-  // Reconnecting cannot bring a deleted thread back.
-  if (deleted) {
-    return withInspectorHeader(
-      <ThreadRouteMessage
-        title={gt`Thread unavailable`}
-        detail={gt`This thread was deleted or is no longer available.`}
-      />,
-    );
-  }
-
   return withInspectorHeader(
     <ThreadUnavailableScreen
       reason={threadUnavailableReason({
@@ -720,11 +691,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 }
 
 function ThreadRouteHeader(
-  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle" | "hasSubagents"> & {
-    readonly detailRef: {
-      readonly environmentId: EnvironmentId;
-      readonly threadId: ThreadId;
-    } | null;
+  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
     readonly statusAccent: boolean;
@@ -734,16 +701,8 @@ function ThreadRouteHeader(
 ) {
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const hasSubagents = useThreadHasSubagents(props.detailRef);
-  const {
-    detailRef: _detailRef,
-    project,
-    statusLabel,
-    statusAccent,
-    environmentLabel,
-    originLabel,
-    ...headerProps
-  } = props;
+  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
+    props;
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
@@ -752,7 +711,6 @@ function ThreadRouteHeader(
   return (
     <ThreadHeader
       {...headerProps}
-      hasSubagents={hasSubagents}
       subtitle={subtitle}
       subtitleAccent={statusLabel !== null && statusAccent}
     />
@@ -886,7 +844,6 @@ function ThreadRouteContent(
     };
   })();
   const navigation = useNavigation();
-  const pageStillShows = useWorkspacePageStillShows();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -914,14 +871,7 @@ function ThreadRouteContent(
       },
     });
     mergeBackBusyRef.current = false;
-    // An archived or deleted source refuses the merge, and only the server's reason says so.
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(
-        gt`Could not merge back`,
-        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
-      );
-    }
-    if (result._tag !== "Success" || !pageStillShows()) return;
+    if (result._tag !== "Success") return;
     selectDetail({
       name: "Thread",
       params: { environmentId: selectedThread.environmentId, threadId: mergeBackTargetThreadId },
@@ -1040,7 +990,6 @@ function ThreadRouteContent(
     if (selectedThread === null) {
       return;
     }
-    Keyboard.dismiss();
     navigation.setParams({ inspector: undefined });
     setChosenInspectorMode("agents");
     showInspector();
@@ -1190,56 +1139,17 @@ function ThreadRouteContent(
       startTurn: continueThreadRun,
       resumeQueue: resumeThreadQueue,
     });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+      }
+      return;
     }
-  };
-
-  const sendQueuedRunNow = useSendQueuedRunNow();
-  const sendSteerNow = useAtomCommand(threadEnvironment.sendSteerNow, "send steer now");
-  const steerNextBusyRef = useRef(false);
-  const handleSteerNextQueued = async () => {
-    if (steerNextBusyRef.current || !canOperateThread || selectedThreadDetailRef === null) return;
-    const workflow = appAtomRegistry.get(
-      environmentThreadDetails.queueWorkflowAtom(selectedThreadDetailRef),
-    );
-    const next = workflow === null ? undefined : resolveQueuedRunSteerTarget(workflow);
-    // Stop settling blocks the row, and the key waits for it rather than taking the steer.
-    if (next?.stopBlocksPromotion) return;
-    const sendNow =
-      workflow === null || next === undefined
-        ? null
-        : resolveQueuedRunSendNow(workflow, next.run.id);
-    const turnItems =
-      sendNow === null
-        ? appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(selectedThreadDetailRef))
-            ?.projection.turnItems
-        : undefined;
-    const waiting = turnItems === undefined ? undefined : oldestWaitingSteer(turnItems);
-    if (sendNow === null && waiting === undefined) return;
-    const target = selectedThreadDetailRef;
-    const steer = async () => {
-      if (next !== undefined && sendNow !== null) {
-        await sendQueuedRunNow(target, next.run.id, sendNow);
-        return;
-      }
-      if (waiting === undefined) return;
-      const result = await sendSteerNow({
-        environmentId: target.environmentId,
-        input: { threadId: target.threadId, messageId: waiting.messageId },
-      });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        Dialog.alert(
-          gt`Could not send steer now`,
-          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
-        );
-      }
-    };
-    steerNextBusyRef.current = true;
-    // A promise's finally, as the React Compiler cannot compile try without catch.
-    await steer().finally(() => {
-      steerNextBusyRef.current = false;
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: selectedThread.environmentId,
+      threadTitle: selectedThread.title,
+      projectTitle: selectedEnvironmentConnection?.environmentLabel ?? "Onicode",
     });
   };
 
@@ -1471,7 +1381,7 @@ function ThreadRouteContent(
     }
     Dialog.confirm({
       title: gt`Stop agent?`,
-      message: gt`Stop ${{ label: threadTitleText(selectedThread.title, m) }}?`,
+      message: gt`Stop ${{ label: selectedThread.title }}?`,
       confirmText: gt({ context: "verb, confirm button" })`Stop`,
       destructive: true,
       onConfirm: () => void stopConfirmedRun(stopTarget),
@@ -1496,25 +1406,33 @@ function ThreadRouteContent(
     const metadata = makeTurnCommandMetadata();
     const launched = await startLocalThread({
       environmentId: selectedThread.environmentId,
-      input: buildProjectThreadStartTurnInput({
-        ...metadata,
-        projectId: selectedThread.projectId,
-        projectCwd: selectedThreadProject.workspaceRoot,
-        text: setupMessage.text,
-        titleText: selectedThread.title,
-        ...(setupMessage.context ? { context: setupMessage.context } : {}),
-        uploadedAttachments: setupMessage.attachments,
-        modelSelection: selectedThread.modelSelection,
-        runtimeMode: selectedThread.runtimeMode,
-        interactionMode: selectedThread.interactionMode,
-        workspaceMode: "local",
-        branch: null,
-        worktreePath: null,
-        startFromOrigin: false,
-      }),
+      input: buildProjectThreadStartTurnInput(
+        {
+          ...metadata,
+          projectId: selectedThread.projectId,
+          projectCwd: selectedThreadProject.workspaceRoot,
+          text: setupMessage.text,
+          titleText: selectedThread.title,
+          ...(setupMessage.context ? { context: setupMessage.context } : {}),
+          uploadedAttachments: setupMessage.attachments,
+          modelSelection: selectedThread.modelSelection,
+          runtimeMode: selectedThread.runtimeMode,
+          interactionMode: selectedThread.interactionMode,
+          workspaceMode: "local",
+          branch: null,
+          worktreePath: null,
+          startFromOrigin: false,
+        },
+        m,
+      ),
     });
     localResendBusy.current = false;
-    if (launched._tag !== "Success" || !pageStillShows()) return;
+    if (launched._tag !== "Success") return;
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: selectedThread.environmentId,
+      threadTitle: selectedThread.title,
+      projectTitle: selectedEnvironmentConnection?.environmentLabel ?? "Onicode",
+    });
     navigation.dispatch(
       StackActions.replace("Thread", {
         environmentId: String(selectedThread.environmentId),
@@ -1522,14 +1440,6 @@ function ThreadRouteContent(
       }),
     );
   };
-  const connectionRetrying =
-    routeConnectionState === "connecting" || routeConnectionState === "reconnecting";
-  // Connection failures survive retries and app suspension.
-  const retryConnectionError = useDelayedStatus(
-    `${environmentId}:${connectionRetrying && routeConnectionError !== null}`,
-    connectionRetrying ? routeConnectionError : null,
-    RECONNECT_ERROR_DELAY_MS,
-  );
   const creationState = ((): ThreadDetailScreenProps["creationState"] => {
     if (selectedThreadCreation === null) {
       return awaitingBootstrapTurn
@@ -1549,18 +1459,13 @@ function ThreadRouteContent(
       serverOwned: false,
     };
   })();
-  const environmentUnconfirmed = useAtomValue(
-    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
-  );
   // Queued creation displays its prompt before server creation; temporary not-found is expected.
-  // A boolean of its own, so a new detail object does not rebuild the presentation.
-  const hasDetail = selectedThreadDetail !== null;
   const contentPresentation =
     creationState !== null
       ? THREAD_CONTENT_READY
       : projectThreadContentPresentation(
           {
-            hasDetail,
+            hasDetail: selectedThreadDetail !== null,
             detailError: props.detailError === null ? null : threadErrorText(props.detailError, m),
             detailDeleted: props.detailStatus === "deleted",
             connectionState: routeConnectionState,
@@ -1568,12 +1473,24 @@ function ThreadRouteContent(
           },
           m,
         );
+  const connectionRetrying =
+    routeConnectionState === "connecting" || routeConnectionState === "reconnecting";
+  // Connection failures survive retries and app suspension.
+  const retryConnectionError = useDelayedStatus(
+    `${environmentId}:${connectionRetrying && routeConnectionError !== null}`,
+    connectionRetrying ? routeConnectionError : null,
+    RECONNECT_ERROR_DELAY_MS,
+  );
   const connectionStatusLabel = connectionRetryLabel(
     {
       connectionError: retryConnectionError,
       connectionState: routeConnectionState,
+      connectionAwaitingApproval: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
     },
     m,
+  );
+  const environmentUnconfirmed = useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
   );
   const syncError = props.detailError !== null;
   // A thread this client is creating has nothing older to sync, and cached messages only sync on
@@ -1662,9 +1579,8 @@ function ThreadRouteContent(
     : null;
   const inspectorHeader = props.inspectorPresentation ? (
     <ThreadInspectorHeader
-      title={selectedThread ? threadTitleText(selectedThread.title, m) : gt`Thread`}
+      title={selectedThread?.title ?? gt`Thread`}
       subtitle={threadStatusLabel ?? undefined}
-      deleted={props.detailStatus === "deleted"}
       activityMenu={activityMenu}
       {...props.inspectorPresentation}
     />
@@ -1707,9 +1623,8 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
-              detailRef={selectedThreadDetailRef}
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
-              title={threadTitleText(selectedThread.title, m)}
+              title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
               statusAccent={syncingMessages}
@@ -1721,7 +1636,6 @@ function ThreadRouteContent(
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
-              onOpenAgentsInspector={handleOpenAgentsInspector}
               onReturnToThread={props.onReturnToThread}
             />
           )
@@ -1735,7 +1649,11 @@ function ThreadRouteContent(
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
         syncing={syncingMessages}
-        screenTone={connectionTone(routeConnectionState, m)}
+        screenTone={connectionTone(
+          routeConnectionState,
+          routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+          m,
+        )}
         connectionError={routeConnectionError}
         environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
         feedbackSubmissions={composer.feedbackSubmissions}
@@ -1808,7 +1726,6 @@ function ThreadRouteContent(
         onStopThread={handleRequestStopThread}
         missingWorkspace={missingWorkspace}
         onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
-        onSteerNextQueued={() => void handleSteerNextQueued()}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}

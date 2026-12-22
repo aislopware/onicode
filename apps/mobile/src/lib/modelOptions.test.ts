@@ -14,7 +14,6 @@ import {
   buildModelOptions,
   describeUnavailableModelSelection,
   groupByProvider,
-  noModelReason,
   isModelSelectionUnavailable,
   resolveDefaultableModelSelection,
   resolveNewTaskModelSelection,
@@ -29,7 +28,6 @@ describe("mobile model options", () => {
       driver: "codex",
       enabled: true,
       installed: true,
-      status: "ready",
       auth: { status: "authenticated" },
       models: [{ slug: "gpt-6", name: "GPT-6", isCustom: false, capabilities: null }],
     };
@@ -64,7 +62,6 @@ describe("mobile model options", () => {
           displayName: "OpenCode Work",
           enabled: true,
           installed: true,
-          status: "ready",
           auth: { status: "authenticated" },
           models: sources.map((source) => ({
             slug: `${source.id}/claude-fable-5`,
@@ -100,60 +97,12 @@ describe("mobile model options", () => {
     ]);
   });
 
-  it("offers only providers the desktop picker offers", () => {
-    const provider = (instanceId: string, update: Record<string, unknown> = {}) => ({
-      instanceId,
-      driver: "codex",
-      enabled: true,
-      installed: true,
-      status: "ready",
-      auth: { status: "authenticated" },
-      models: [{ slug: "test", name: instanceId, isCustom: false, capabilities: null }],
-      ...update,
-    });
-    const config = {
-      providers: [
-        provider("codex"),
-        provider("codex_failed", { status: "error" }),
-        provider("codex_retained", { status: "error", modelsRetained: true }),
-      ],
-    } as unknown as ServerConfig;
-
-    expect(
-      buildModelOptions(config, null, undefined, null).map((option) => option.providerKey),
-    ).toEqual(["codex", "codex_retained"]);
-    expect(noModelReason(config, null)).toBe(null);
-    const checking = {
-      providers: [
-        provider("codex_failed", { status: "error" }),
-        provider("codex_booting", { status: "warning", installed: false, checking: true }),
-      ],
-    } as unknown as ServerConfig;
-    expect(noModelReason(checking, null)).toBe("checking");
-    const disallowedChecking = {
-      ...checking,
-      managedPolicy: {
-        organization: "Example Corp",
-        lockedSettings: [],
-        limits: { providers: { allowedDrivers: [ProviderDriverKind.make("claudeAgent")] } },
-      },
-    } as unknown as ServerConfig;
-    expect(noModelReason(disallowedChecking, null)).toBe(null);
-    // A saved selection on a provider the picker leaves out stays, but cannot be picked.
-    const saved = { instanceId: ProviderInstanceId.make("codex_failed"), model: "test" };
-    expect(buildModelOptions(config, saved, undefined, null).at(-1)).toMatchObject({
-      selection: saved,
-      isUnavailable: true,
-    });
-  });
-
   it("limits existing threads to their provider while new tasks keep every provider", () => {
     const providers = ["codex", "claudeAgent"].map((instanceId) => ({
       instanceId,
       driver: instanceId,
       enabled: true,
       installed: true,
-      status: "ready",
       auth: { status: "authenticated" },
       models: [{ slug: "test", name: instanceId, capabilities: null }],
     }));
@@ -178,7 +127,6 @@ describe("mobile model options", () => {
         displayName: "Antigravity",
         enabled: true,
         installed: true,
-        status: "ready",
         availability: "available",
         auth: { status: "authenticated" },
         models: [{ slug: "gemini", name: "Gemini", capabilities: null }],
@@ -201,7 +149,6 @@ describe("mobile model options", () => {
         ...provider,
         enabled: true,
         installed: true,
-        status: "ready",
         auth: { status: "authenticated" },
         models: [{ slug: "test", name: "Test", capabilities: null }],
       })),
@@ -227,7 +174,6 @@ describe("mobile model options", () => {
         displayName: "Google Work",
         enabled: state !== "disabled",
         installed: true,
-        status: "ready",
         availability: state === "unavailable" ? "unavailable" : "available",
         auth: { status: "authenticated" },
         models: [{ slug: selection.model, name: "Saved model", capabilities: null }],
@@ -251,7 +197,6 @@ describe("mobile model options", () => {
           driver: "codex",
           enabled: true,
           installed: true,
-          status: "ready",
           auth: { status: "authenticated" },
           models: [],
         },
@@ -260,7 +205,6 @@ describe("mobile model options", () => {
           driver: "claudeAgent",
           enabled: false,
           installed: true,
-          status: "ready",
           auth: { status: "authenticated" },
           models: [],
         },
@@ -297,7 +241,6 @@ describe("mobile model options", () => {
           displayName: "Codex",
           enabled: true,
           installed: true,
-          status: "ready",
           auth: { status: "authenticated" },
           models: [
             { slug: "gpt-5.6-sol", name: "GPT-5.6 Sol", isCustom: false, capabilities: null },
@@ -370,7 +313,6 @@ describe("mobile model options", () => {
             displayName: "Codex Work",
             enabled: true,
             installed: true,
-            status: "ready",
             auth: { status: "authenticated" },
             models: [{ slug: "model-a", name: "Model A", isCustom: false, capabilities: null }],
           },
@@ -407,8 +349,6 @@ describe("mobile model options", () => {
       };
 
       expect(buildModelOptions(configWith(settings), null, undefined, projectId)).toEqual([]);
-      expect(noModelReason(configWith(settings), projectId)).toBe("project");
-      expect(noModelReason(configWith(settings), null)).toBe(null);
     });
   });
 });
@@ -442,7 +382,6 @@ describe("synchronized mobile model visibility", () => {
       driver: "codex",
       enabled: true,
       installed: true,
-      status: "ready",
       auth: { status: "authenticated" },
       models,
     })),
@@ -461,8 +400,6 @@ describe("synchronized mobile model visibility", () => {
         .map((option) => option.selection.model),
     ).toEqual(["hidden", "first", "second", "custom"]);
   });
-
-  // regression: #16816 sync model favorites and visibility across clients
 
   it("keeps a saved default alias on its catalog row and hides that row by its slug", () => {
     const saved = {
@@ -513,7 +450,6 @@ describe("synchronized mobile model visibility", () => {
           driver: "codex",
           enabled: true,
           installed: true,
-          status: "ready",
           auth: { status: "authenticated" },
           models: [{ slug: "gpt-5.6-sol", name: "GPT", isCustom: false, capabilities: null }],
         },
@@ -522,7 +458,6 @@ describe("synchronized mobile model visibility", () => {
           driver: "claudeAgent",
           enabled: true,
           installed: true,
-          status: "ready",
           auth: { status: "authenticated" },
           models: [
             { slug: "claude-sonnet-5", name: "Sonnet", isCustom: false, capabilities: null },
@@ -544,7 +479,6 @@ describe("synchronized mobile model visibility", () => {
       expect(
         buildModelOptions(config, null, undefined, null).map((option) => option.providerKey),
       ).toEqual(["codex"]);
-      expect(noModelReason(config, null)).toBe("policy");
     });
 
     it("marks a thread's selection on a disallowed driver unavailable with the policy reason", () => {

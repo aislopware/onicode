@@ -1,16 +1,7 @@
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProviderDriverKind,
-  RuntimeMode,
-  RuntimeRequestId,
-  ServerProvider,
-  ThreadContextRecord,
-} from "@onicode/contracts";
-import { msg, mSource } from "gt-react";
-import { type MessageResolver } from "../../i18n/messages";
+import type { EnvironmentId, ThreadContextRecord } from "@onicode/contracts";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "../../lib/composerContextReferences";
-import { filterTerminalContextsWithText } from "../../lib/terminalContext";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 
 /** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
@@ -128,64 +119,6 @@ export function multipleModelSendBlock(input: {
   return null;
 }
 
-/**
- * Only text goes out with this draft, so a command in it can run locally. A send waits for
- * compressing images and drops expired terminal contexts, so those count and these do not.
- */
-export function composerHoldsNoAttachedContext(draft: {
-  readonly images: ReadonlyArray<unknown>;
-  readonly files: ReadonlyArray<unknown>;
-  readonly preparingImageCount: number;
-  readonly terminalContexts: ReadonlyArray<{ readonly text: string }>;
-  readonly previewAnnotations: ReadonlyArray<unknown>;
-  readonly reviewComments: ReadonlyArray<unknown>;
-  readonly threadContexts: ReadonlyArray<unknown>;
-  readonly environmentContexts: ReadonlyArray<unknown>;
-}): boolean {
-  return (
-    draft.images.length + draft.files.length + draft.preparingImageCount === 0 &&
-    filterTerminalContextsWithText(draft.terminalContexts).length === 0 &&
-    draft.previewAnnotations.length === 0 &&
-    draft.reviewComments.length === 0 &&
-    draft.threadContexts.length === 0 &&
-    draft.environmentContexts.length === 0
-  );
-}
-
-/** A stored draft holds only text when neither a reply nor attached context goes out with it. */
-export function composerDraftHoldsOnlyText(
-  draft:
-    | (Omit<Parameters<typeof composerHoldsNoAttachedContext>[0], "preparingImageCount"> & {
-        readonly replyTo: unknown;
-      })
-    | null,
-  preparingImageCount: number,
-): boolean {
-  if (draft === null) return preparingImageCount === 0;
-  return (
-    draft.replyTo === null && composerHoldsNoAttachedContext({ ...draft, preparingImageCount })
-  );
-}
-
-/**
- * What a prompt that opens a panel does instead of sending, or null when it sends as a message.
- * Panels open on the thread on screen, so a command dictated elsewhere stays in its own draft.
- */
-export function composerPanelCommand<View>(input: {
-  readonly usageLimits: boolean;
-  readonly sessionView: View | null;
-  readonly detached: boolean;
-}):
-  | { readonly type: "keep-draft" }
-  | { readonly type: "usage-limits" }
-  | { readonly type: "session-view"; readonly view: View }
-  | null {
-  if (!input.usageLimits && input.sessionView === null) return null;
-  if (input.detached) return { type: "keep-draft" };
-  if (input.usageLimits) return { type: "usage-limits" };
-  return input.sessionView === null ? null : { type: "session-view", view: input.sessionView };
-}
-
 /** Why a message sent over pending approvals did not go out, or null to stop quietly. */
 export function approvalRedirectNotice(
   input: {
@@ -208,40 +141,4 @@ export function approvalRedirectNotice(
     return resolve(msg("Another approval arrived, so your message wasn't sent."));
   }
   return null;
-}
-
-/**
- * The approvals when Send was pressed. A send declines or answers only the shown ones, and stops
- * if one is pending that was not then. `pending` also holds those the typing guard hid, which a
- * send leaves pending rather than treating as new.
- */
-export interface ApprovalsAtPress {
-  readonly shown: ReadonlyArray<RuntimeRequestId>;
-  readonly pending: ReadonlyArray<RuntimeRequestId>;
-}
-
-/** The model picked in the composer. */
-export interface ComposerModelSettings {
-  readonly selectedProvider: ProviderDriverKind;
-  readonly selectedModel: string;
-  readonly selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
-  readonly selectedPromptEffort: string | null;
-  readonly selectedModelSelection: ModelSelection;
-  readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
-}
-
-/** The mode and model shown when Send was pressed. */
-export interface ComposerSendSettings extends ComposerModelSettings {
-  readonly runtimeMode: RuntimeMode;
-}
-
-/**
- * What a send acts on as of the press. A send held for compressing images or dictation goes
- * with these, not with a mode or model picked while it waited.
- */
-export interface SendAtPress {
-  readonly approvals: ApprovalsAtPress;
-  /** A draft moved to another environment since goes with that composer's mode and model. */
-  readonly environmentId: EnvironmentId;
-  readonly settings: ComposerSendSettings;
 }

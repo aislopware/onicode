@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Measures a checkout's server process (CPU, wakeups, memory, time to the API) against a fake
-// Anthropic API and the real `claude` CLI.
+// Anthropic API and the real `claude` CLI. See docs/internals/16_performance-regressions.md.
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -29,8 +29,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 import {
-  CLIENT_VERSION_HEADER,
-  CLIENT_VERSION_QUERY_PARAM,
   CommandId,
   MessageId,
   type OrchestrationV2ThreadStreamItem,
@@ -40,7 +38,6 @@ import {
   ThreadId,
   WsRpcGroup,
 } from "@onicode/contracts";
-import serverPackageJson from "../../../apps/server/package.json" with { type: "json" };
 import {
   HttpClient,
   HttpClientRequest,
@@ -55,14 +52,9 @@ import * as Socket from "effect/socket/Socket";
 
 import { run } from "../../scenarios/shell.ts";
 import { serveFakeGitHub, type FakeGitHub } from "../core/forge.ts";
+import { describeFailure, loadWarnings, round } from "../core/report.ts";
 import {
-  describeFailure,
-  descendantProcesses,
-  loadWarnings,
-  round,
-  unchangedProcesses,
-} from "../core/report.ts";
-import {
+  descendantsOf,
   freePort,
   httpServerOn,
   machineLoad,
@@ -70,7 +62,6 @@ import {
   nowMs,
   output,
   powershell,
-  processTable,
   runAbRounds,
   watchMachine,
 } from "../core/run.ts";
@@ -94,7 +85,6 @@ import {
   activityRenewalMissed,
   nextActivityReport,
   parsePsCpuTime,
-  inheritedServerEnvironment,
   pathRewrites,
   pathSpellings,
   parseRunSelection,
@@ -797,17 +787,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     // Loose refs on purpose: the soak writes them as files, which a reftable store would ignore.
     ["-c", "init.defaultRefFormat=files", "init", "-q", "-b", "main"],
     ["add", "."],
-    [
-      "-c",
-      "user.email=bench@onicode.dev",
-      "-c",
-      "user.name=bench",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "-qm",
-      "init",
-    ],
+    ["-c", "user.email=bench@onicode.dev", "-c", "user.name=bench", "commit", "-qm", "init"],
   ]) {
     yield* run("git", args, { cwd: project });
   }
@@ -825,8 +805,18 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     path.join(baseDir, "userdata/settings.json"),
     encodeJson({ textGenerationModelSelection: { instanceId: "claudeAgent", model: MODEL } }),
   );
+  const dropped = new Set([
+    "ANTHROPIC_AUTH_TOKEN",
+    "ONICODE_HOME",
+    "CLAUDE_CONFIG_DIR",
+    ...(environment.noAgentScope ? ["XDG_RUNTIME_DIR"] : []),
+  ]);
   const env: Record<string, string> = {
-    ...inheritedServerEnvironment(hostEnvironment, { noAgentScope: environment.noAgentScope }),
+    ...Object.fromEntries(
+      Object.entries(hostEnvironment).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined && !dropped.has(entry[0]),
+      ),
+    ),
     HOME: environment.home,
     USERPROFILE: environment.home,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${environment.apiPort}`,
@@ -876,22 +866,14 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
 
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
-      const spawned = yield* processTable().pipe(
-        Effect.map((table) => descendantProcesses(table, pid)),
-        Effect.orElseSucceed(() => []),
-      );
+      const spawned = yield* descendantsOf(pid).pipe(Effect.orElseSucceed(() => []));
       if (platform === "win32") yield* output("taskkill", ["/PID", `${pid}`, "/T", "/F"]);
       else
         yield* child
           .kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(10) })
           .pipe(Effect.timeout(Duration.seconds(15)), Effect.ignore);
       yield* child.exitCode.pipe(Effect.timeout(Duration.seconds(10)), Effect.ignore);
-      // A PID freed while the server stopped may already belong to another process.
-      const survivors =
-        spawned.length === 0
-          ? []
-          : unchangedProcesses(spawned, yield* processTable().pipe(Effect.orElseSucceed(() => [])));
-      if (survivors.length > 0) yield* output("kill", ["-9", ...survivors.map(String)]);
+      if (spawned.length > 0) yield* output("kill", ["-9", ...spawned.map(String)]);
       // Windows keeps a file locked for a moment after its process exits.
       yield* fs
         .remove(directory, { recursive: true })
@@ -1134,7 +1116,7 @@ const openThreads = Effect.fn("serverMetrics.openThreads")(function* (
   return ids.filter((id) => id !== undefined);
 });
 
-/** The shell snapshot the desktop and mobile clients load first, timed to its last byte. */
+/** The shell snapshot the web and mobile clients load first, timed to its last byte. */
 const loadShell = Effect.fn("serverMetrics.loadShell")(function* (server: Server, times: number) {
   const http = yield* HttpClient.HttpClient;
   const token = yield* server.issueToken;
@@ -1143,7 +1125,6 @@ const loadShell = Effect.fn("serverMetrics.loadShell")(function* (server: Server
   ).pipe(
     HttpClientRequest.bearerToken(token),
     HttpClientRequest.setHeader(ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT),
-    HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, serverPackageJson.version),
   );
   const elapsed: number[] = [];
   let bytes = 0;
@@ -1173,7 +1154,6 @@ const loadThread = Effect.fn("serverMetrics.loadThread")(function* (
   ).pipe(
     HttpClientRequest.bearerToken(token),
     HttpClientRequest.setHeader(ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT),
-    HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, serverPackageJson.version),
   );
   const before = yield* server.heapAfterGc;
   const elapsed: number[] = [];
@@ -1226,7 +1206,7 @@ const gitTraffic = Effect.fn("serverMetrics.gitTraffic")(function* (server: Serv
 
 /**
  * One client over the real WebSocket RPC, signed in like a paired device, holding the
- * subscriptions a desktop client opens: the shell, VCS status of the project, and the given threads.
+ * subscriptions a web client opens: the shell, VCS status of the project, and the given threads.
  * Succeeds once every subscription has delivered its snapshot.
  */
 const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
@@ -1245,9 +1225,8 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
   // Headers alone do not finish a request; the deadline covers the body too.
   const ticketBody = yield* http
     .execute(
-      HttpClientRequest.post(`${server.origin}/api/auth/websocket-ticket/rpc`).pipe(
+      HttpClientRequest.post(`${server.origin}/api/auth/websocket-ticket`).pipe(
         HttpClientRequest.bearerToken(token),
-        HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, serverPackageJson.version),
       ),
     )
     .pipe(
@@ -1262,7 +1241,7 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
     RpcClient.layerProtocolSocket(pingTimeout === undefined ? {} : { pingTimeout }).pipe(
       Layer.provide(
         Socket.layerWebSocket(
-          `${server.origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(serverPackageJson.version)}`,
+          `${server.origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
         ),
       ),
       Layer.provide(RpcSerialization.layerJson),
@@ -1297,12 +1276,12 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
     );
     return Deferred.await(synchronized);
   });
-  // Reports presence the way the desktop client does, so work held for an active client runs.
+  // Reports presence the way the web client does, so work held for an active client runs.
   const clientId = `bench-${yield* Random.nextIntBetween(0, 1_000_000_000)}`;
   const report = Effect.gen(function* () {
     yield* client["server.reportClientActivity"]({
       clientId,
-      clientKind: "desktop-renderer",
+      clientKind: "web",
       visible: true,
       focused: true,
       recentlyInteracted: true,
@@ -2001,8 +1980,8 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
             const processes =
               platform === "win32"
                 ? null
-                : yield* processTable().pipe(
-                    Effect.map((table) => descendantProcesses(table, server.pid).length),
+                : yield* descendantsOf(server.pid).pipe(
+                    Effect.map((found) => found.length),
                     // Unknown, not zero: a failed probe leaves the process slope out.
                     Effect.orElseSucceed(() => null),
                   );

@@ -277,7 +277,6 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly checks: ReadonlyArray<ProviderCheck>;
-  readonly checksTruncated?: boolean;
   readonly mergeCapabilities: PullRequestMergeCapabilities;
   readonly viewerPermissions: PullRequestViewerPermissions;
   readonly baseComparison?: PullRequestBaseComparison;
@@ -295,8 +294,6 @@ export interface ProviderRemarkCursor {
 }
 
 export interface ProviderChangeRequestActivity extends PullRequestActivity {
-  /** False only when `commits` is known to hold every commit; absent when the host cannot tell. */
-  readonly commitsTruncated?: boolean;
   /** Host time in milliseconds at the first page, independent of the watch machine's clock. */
   readonly remarksReadAt?: number;
   /** Watches finish top-level remarks before advancing their watermark. */
@@ -555,14 +552,6 @@ export interface PullRequestProviderApi {
       readonly newPath: string;
     },
   ) => Effect.Effect<ProviderDiffFileContents, PullRequestProviderError>;
-
-  /**
-   * Whether the change request contains a commit, named by its full oid, that its activity's
-   * commit list does not name. A commit the host does not know is not contained.
-   */
-  readonly hasCommit?: (
-    input: ProviderRepositoryRef & { readonly number: number; readonly commit: string },
-  ) => Effect.Effect<boolean, PullRequestProviderError>;
 
   readonly getFilesViewed?: (
     input: ProviderRepositoryRef & { readonly number: number },

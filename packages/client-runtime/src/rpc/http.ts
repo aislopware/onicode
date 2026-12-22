@@ -1,16 +1,15 @@
 import { MarkedText, markedTextEnglish, translatableMessage } from "../errors/translatable.ts";
 import { msg } from "gt-i18n";
 import {
-  CLIENT_VERSION_HEADER,
   EnvironmentHttpApi,
   EnvironmentHttpCommonError,
   type EnvironmentAuthInvalidError,
+  type EnvironmentConnectApprovalPendingError,
   type EnvironmentInternalError,
   type EnvironmentOperationForbiddenError,
   type EnvironmentRequestInvalidError,
   type EnvironmentResourceNotFoundError,
   type EnvironmentScopeRequiredError,
-  type EnvironmentVersionIncompatibleError,
 } from "@onicode/contracts";
 import * as HttpObservability from "@onicode/shared/httpObservability";
 import * as Duration from "effect/Duration";
@@ -19,9 +18,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import { ClientAppVersion } from "../platform/capabilities.ts";
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 
@@ -79,21 +77,7 @@ export class RemoteEnvironmentAuthTimeoutError extends Schema.TaggedError<Remote
   }
 }
 
-export class RemoteEnvironmentAuthVoucherRejectedError extends Schema.TaggedError<RemoteEnvironmentAuthVoucherRejectedError>()(
-  "RemoteEnvironmentAuthVoucherRejectedError",
-  {
-    status: Schema.Number,
-    message: Schema.String,
-  },
-) {}
-
 const isRemoteEnvironmentAuthTimeoutError = Schema.is(RemoteEnvironmentAuthTimeoutError);
-const isRemoteEnvironmentAuthVoucherRejectedError = Schema.is(
-  RemoteEnvironmentAuthVoucherRejectedError,
-);
-const isRemoteEnvironmentAuthUndeclaredStatusError = Schema.is(
-  RemoteEnvironmentAuthUndeclaredStatusError,
-);
 
 export type RemoteEnvironmentRequestError =
   | EnvironmentRequestInvalidError
@@ -101,12 +85,11 @@ export type RemoteEnvironmentRequestError =
   | EnvironmentScopeRequiredError
   | EnvironmentOperationForbiddenError
   | EnvironmentResourceNotFoundError
-  | EnvironmentVersionIncompatibleError
   | EnvironmentInternalError
+  | EnvironmentConnectApprovalPendingError
   | RemoteEnvironmentAuthFetchError
   | RemoteEnvironmentAuthInvalidJsonError
   | RemoteEnvironmentAuthUndeclaredStatusError
-  | RemoteEnvironmentAuthVoucherRejectedError
   | RemoteEnvironmentAuthTimeoutError;
 
 export const layerRemoteHttpClient = (
@@ -126,64 +109,31 @@ const remoteApiBaseUrl = (httpBaseUrl: string): string => {
 };
 
 export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>
-  Effect.flatMap(ClientAppVersion, (clientVersion) =>
-    HttpApiClient.make(EnvironmentHttpApi, {
-      baseUrl: remoteApiBaseUrl(httpBaseUrl),
-      transformClient: HttpClient.mapRequest(
-        HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, clientVersion),
-      ),
-    }),
-  );
+  HttpApiClient.make(EnvironmentHttpApi, {
+    baseUrl: remoteApiBaseUrl(httpBaseUrl),
+  });
 
 type EnvironmentHttpApiGroup = keyof typeof EnvironmentHttpApi.groups;
-
-export interface EnvironmentHttpApiGroupClientOptions {
-  /**
-   * Omits `x-oni-client-version` when talking to pre-version-sync hosts (e.g. `0.40.0`) whose
-   * CORS `Access-Control-Allow-Headers` predate it, so discovery and remote self-update succeed.
-   */
-  readonly omitClientVersionHeader?: boolean;
-}
 
 const buildGroupClient = <Group extends EnvironmentHttpApiGroup>(
   httpClient: HttpClient.HttpClient,
   group: Group,
   baseUrl: string,
-  clientVersion: string | null,
-) =>
-  HttpApiClient.group(EnvironmentHttpApi, {
-    httpClient:
-      clientVersion === null
-        ? httpClient
-        : httpClient.pipe(
-            HttpClient.mapRequest(
-              HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, clientVersion),
-            ),
-          ),
-    group,
-    baseUrl,
-  });
+) => HttpApiClient.group(EnvironmentHttpApi, { httpClient, group, baseUrl });
 
 // Building either compiles a codec per endpoint, which on a phone costs more than the request.
-// Both are reused per (origin, clientVersion): the API registers no client middleware, so the
-// context a group client captures when built is never read.
+// Both are reused per origin: the API registers no client middleware, so the context a group
+// client captures when built is never read.
 const groupClients = new WeakMap<HttpClient.HttpClient, Map<string, unknown>>();
 const urlBuilders = new Map<string, HttpApiClient.UrlBuilder<typeof EnvironmentHttpApi>>();
 
-export const makeEnvironmentHttpApiGroupClient = Effect.fn("makeEnvironmentHttpApiGroupClient")(
-  function* <Group extends EnvironmentHttpApiGroup>(
-    httpBaseUrl: string,
-    group: Group,
-    options?: EnvironmentHttpApiGroupClientOptions,
-  ) {
-    const httpClient = yield* HttpClient.HttpClient;
-    // `metadata` (`/.well-known/onicode/environment`) is unversioned discovery and must only send
-    // headers older hosts allow in CORS `Access-Control-Allow-Headers` (`b3`/`traceparent` are
-    // already allowed; `x-oni-client-version` is not).
-    const includeVersionHeader = group !== "metadata" && options?.omitClientVersionHeader !== true;
-    const clientVersion = includeVersionHeader ? yield* ClientAppVersion : null;
+export const makeEnvironmentHttpApiGroupClient = <Group extends EnvironmentHttpApiGroup>(
+  httpBaseUrl: string,
+  group: Group,
+) =>
+  Effect.flatMap(HttpClient.HttpClient, (httpClient) => {
     const baseUrl = remoteApiBaseUrl(httpBaseUrl);
-    const key = `${group} ${baseUrl} ${clientVersion === null ? "unversioned" : `v:${clientVersion}`}`;
+    const key = `${group} ${baseUrl}`;
     let clients = groupClients.get(httpClient);
     if (clients === undefined) {
       clients = new Map();
@@ -192,12 +142,14 @@ export const makeEnvironmentHttpApiGroupClient = Effect.fn("makeEnvironmentHttpA
     const cached = clients.get(key) as
       | Effect.Success<ReturnType<typeof buildGroupClient<Group>>>
       | undefined;
-    if (cached !== undefined) return cached;
-    const client = yield* buildGroupClient(httpClient, group, baseUrl, clientVersion);
-    clients.set(key, client);
-    return client;
-  },
-);
+    if (cached !== undefined) return Effect.succeed(cached);
+    return buildGroupClient(httpClient, group, baseUrl).pipe(
+      Effect.map((client) => {
+        clients.set(key, client);
+        return client;
+      }),
+    );
+  });
 
 export const makeEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) => {
   const baseUrl = remoteApiBaseUrl(httpBaseUrl);
@@ -214,12 +166,6 @@ const failRemoteRequest = (
   cause: unknown,
 ): Effect.Effect<never, RemoteEnvironmentRequestError> => {
   if (isRemoteEnvironmentAuthTimeoutError(cause)) {
-    return Effect.fail(cause);
-  }
-  if (
-    isRemoteEnvironmentAuthVoucherRejectedError(cause) ||
-    isRemoteEnvironmentAuthUndeclaredStatusError(cause)
-  ) {
     return Effect.fail(cause);
   }
   if (isEnvironmentHttpCommonError(cause)) {

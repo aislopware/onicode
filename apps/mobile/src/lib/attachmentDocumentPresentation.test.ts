@@ -10,10 +10,6 @@ it.each([
   ["chart.mmd", "text/vnd.mermaid", "text"],
   ["chart.mermaid", "text/plain", "text"],
   ["font.ttf", "font/ttf", "unsupported"],
-  // No mobile renderer for RTF: the OS viewer opens it rather than raw markup.
-  ["notes.rtf", "text/rtf", "unsupported"],
-  ["notes.rtf", "text/plain", "unsupported"],
-  ["download", "text/rtf; charset=us-ascii", "unsupported"],
 ] as const)("preserves mobile's existing path for %s (%s)", (name, mimeType, expected) => {
   expect(filePreviewKind({ name, mimeType }, { richDocuments: false })).toBe(expected);
 });

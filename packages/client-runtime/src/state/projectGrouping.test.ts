@@ -6,8 +6,6 @@ import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
-  groupIconFallbacks,
-  projectIconFallbacksByKey,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
@@ -111,7 +109,7 @@ function settings(
 }
 
 describe("buildProjectGroups", () => {
-  it.each(["repository", "repository_path", "separate"] as const)(
+  it.each(["repository"] as const)(
     "coalesces scratch homes in %s mode without merging ordinary same-title projects",
     (mode) => {
       const remoteEnvironmentId = EnvironmentId.make("remote");
@@ -258,10 +256,6 @@ describe("buildProjectGroups", () => {
       "remote-app",
     );
     expect(representativeOf([archivedTool, app])).toBe("old-tool");
-    // An open sub-folder beats an archived root.
-    expect(representativeOf([app, { ...root, archivedAt: "2026-07-02T00:00:00.000Z" }])).toBe(
-      "app-a",
-    );
 
     const archivedRoot = { ...root, archivedAt: "2026-04-01T00:00:00.000Z" };
     expect(representativeOf([archivedRoot, app, remoteRoot])).toBe("remote-root");
@@ -307,8 +301,6 @@ describe("buildProjectGroups", () => {
     expect(groups[1]?.members.map((member) => member.project.id)).toEqual(["fork", "fork-2"]);
     expect(groups[1]?.label).toBe("julius/onicode-fork");
   });
-
-  // regression: #15049 a rename to the repository name snapped back to the display path
 
   it("applies a physical-project override without dropping its siblings", () => {
     const first = makeProject("onicode", "/work/onicode");
@@ -361,58 +353,5 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
-  });
-
-  it("represents a group by an open copy, even over the preferred machine's archived one", () => {
-    const local = makeProject("local", "/work/onicode", { archivedAt: at });
-    const other = makeProject("remote", "/work/onicode", { environmentId: remote });
-    const [preferred] = buildProjectGroups({
-      projects: [local, other],
-      settings: settings("repository"),
-      preferredEnvironmentId: environmentId,
-    });
-    expect(preferred?.representative).toMatchObject({ environmentId: remote, id: "remote" });
-    const archived = group(local, { ...other, archivedAt: at });
-    expect(archived.representative).toMatchObject({ environmentId, id: "local" });
-  });
-});
-
-describe("groupIconFallbacks", () => {
-  it("lists the group's other open members in order, leaving out its representative", () => {
-    const remote = EnvironmentId.make("remote");
-    const root = makeProject("root", "/work/onicode");
-    const web = makeProject("web", "/work/onicode/apps/web");
-    const remoteRoot = makeProject("root", "/work/onicode", { environmentId: remote });
-    const archived = makeProject("docs", "/work/onicode/apps/docs", {
-      archivedAt: "2026-07-02T00:00:00.000Z",
-    });
-    expect(groupIconFallbacks([web, archived, root, remoteRoot], root)).toEqual([web, remoteRoot]);
-  });
-
-  it("keys grouped members' fallbacks by project and keeps arrays whose members are unchanged", () => {
-    const root = makeProject("root", "/work/onicode");
-    const web = makeProject("web", "/work/onicode/apps/web");
-    const alone = makeProject("alone", "/work/alone", { repositoryIdentity: null });
-    const grouping = settings("repository");
-    const first = projectIconFallbacksByKey({ projects: [root, web, alone], settings: grouping });
-    expect(first).toEqual(
-      new Map([
-        [`${environmentId}:root`, [web]],
-        [`${environmentId}:web`, [root]],
-      ]),
-    );
-
-    const renamedAlone = { ...alone, title: "Alone" };
-    expect(
-      projectIconFallbacksByKey({ projects: [root, web, renamedAlone], settings: grouping }, first),
-    ).toBe(first);
-
-    const renamedWeb = { ...web, title: "Web" };
-    const next = projectIconFallbacksByKey(
-      { projects: [root, renamedWeb, renamedAlone], settings: grouping },
-      first,
-    );
-    expect(next.get(`${environmentId}:root`)).toEqual([renamedWeb]);
-    expect(next.get(`${environmentId}:web`)).toBe(first.get(`${environmentId}:web`));
   });
 });

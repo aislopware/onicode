@@ -1,4 +1,4 @@
-import { WorkflowIcon } from "~/icons";
+import { WorkflowIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";

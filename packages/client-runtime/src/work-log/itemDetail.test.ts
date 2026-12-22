@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CheckpointId,
   CheckpointScopeId,
-  EnvironmentId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -15,7 +14,6 @@ import * as DateTime from "effect/DateTime";
 import {
   fileReadExcerpt,
   isJsonToolText,
-  threadReadTarget,
   toolArgumentLanguage,
   toolCallLines,
   turnItemHasDetail,
@@ -27,22 +25,7 @@ import {
 describe("isJsonToolText", () => {
   it.each([
     ['{"screenshot":{"mimeType":"image/png"}}', true],
-    ['[{"threadId":"thread-1"}]', true],
-    ['{\n\n  "status": "completed"\n}', true],
-    ['{\n  "count": 1\n}\n\n{\n  "count": 2\n}', true],
-    ['{"id":1}\n{"id":2}', true],
-    ['{"id":1}\n{"id":-9007199254740993}', true],
-    ["false", true],
-    ["null", true],
-    ["42", true],
-    ['"completed"', true],
-    ['{"partial":', false],
     ['{"count":1}\n\nFinished.', false],
-    ['{"count":1}\nFinished.', false],
-    ['{"id":1}\n{"id":', false],
-    ["1\n2\n3", false],
-    ["No output.", false],
-    ["", false],
     ['\n{"a":1}\n{"b":2}', true],
     ['-1\n\n"done"', true],
     ["src/a.ts(1,2): error TS2304\n\nFound 1 error.", false],
@@ -222,34 +205,6 @@ describe("fileReadExcerpt", () => {
     },
   );
 
-  it("handles repeated unclosed system-reminder continuation patterns in linear time", () => {
-    const repeated =
-      "\n\n(Output capped at (. Showing lines 0-0 of 0. Use offset=0 to continue.)\n\n<system-reminder>".repeat(
-        200,
-      );
-    const item = {
-      ...toolItem("1: ok" + repeated),
-      toolName: "read",
-      input: { filePath: path },
-      nativeItemRef: openCodeRef,
-    };
-    const result = fileReadExcerpt(item);
-    expect(result?.note).toBeUndefined();
-    expect(result?.path).toBe(path);
-  });
-
-  it("parses CRLF continuation notes with trailing newline and nested system-reminder text", () => {
-    const note =
-      "(Showing lines 21-23 of 100. Use offset=24 to continue.)\r\n\r\n<system-reminder>\r\nSee\r\n\r\n<system-reminder>nested</system-reminder>";
-    const item = {
-      ...toolItem("21:   const rows = [\r\n22:\r\n23: \t];\r\n\r\n" + note + "\r\n"),
-      toolName: "read",
-      input: { filePath: path, offset: 21 },
-      nativeItemRef: openCodeRef,
-    };
-    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, startLine: 21, note });
-  });
-
   it("shows the available lines from an fx preview clipped before the closing tag", () => {
     const item = {
       ...toolItem("<path>" + path + "</path>\n<content>\n21\t  const rows = [\n22\t"),
@@ -398,19 +353,12 @@ describe("tool text output formatting", () => {
     expect(turnItemOutputText(toolItem(output))).toBe(JSON.stringify(payload, null, 2));
   });
 
-  it.each([
-    '{"id":1234567890123456789,"name":"x"}',
-    '{"id":1}\n{"id":-9007199254740993}',
-    '{"id":9.007199254740993e15}',
-    '{"id":1e309}',
-    '{"ratio":1e-400}',
-    '{"price":123456789012345.6789}',
-    '{"ratio":0.1234567890123456789}',
-    '{"reading":-0}',
-    '{"reading":-0.0e9}',
-  ])("keeps %j as returned when parsing would change a number", (text) => {
-    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
-  });
+  it.each(['{"id":1234567890123456789,"name":"x"}'])(
+    "keeps %j as returned when parsing would change a number",
+    (text) => {
+      expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
+    },
+  );
 });
 
 describe("ACP tool call content output", () => {
@@ -423,95 +371,6 @@ describe("ACP tool call content output", () => {
     expect(turnItemOutputText(toolItem(output))).toBe(
       "Cloud config is up to date.\n2 profiles loaded.",
     );
-  });
-});
-
-describe("run_code output", () => {
-  const scriptItem = (output: unknown, toolName = "mcp__onicode__run_code") => ({
-    ...(toolItem(output) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>),
-    toolName,
-  });
-  const envelope = (fields: Record<string, unknown>) =>
-    JSON.stringify({ ok: true, execId: "exec-1", ...fields });
-
-  it("shows a script's result text and its images, not the envelope around them", () => {
-    const text = '[ok · 1.25 s]\nfetching\n{\n  "count": 2\n}';
-    expect(
-      turnItemOutputText(
-        scriptItem([
-          { type: "text", text: envelope({ text }) },
-          { type: "image", mimeType: "image/png" },
-        ]),
-      ),
-    ).toBe(text);
-    // agy reports ACP content entries; a background script's item holds the envelope itself.
-    expect(
-      turnItemOutputText(
-        scriptItem([{ type: "content", content: { type: "text", text: envelope({ text }) } }]),
-      ),
-    ).toBe(text);
-    expect(
-      turnItemOutputText(
-        scriptItem({ ok: true, execId: "exec-1", text, callCount: 3 }, "run_code"),
-      ),
-    ).toBe(text);
-    // Since results are plain text: the text a provider kept, and the item with the envelope
-    // under `_meta`, which never shows.
-    const plain = '[ok · 1.25 s · exec-1]\nfetching\n{\n  "count": 2\n}\nImages: chart.png';
-    expect(turnItemOutputText(scriptItem(plain))).toBe(plain);
-    expect(
-      turnItemOutputText(
-        scriptItem({
-          isError: true,
-          content: [
-            { type: "text", text: plain },
-            { type: "image", mimeType: "image/png", attachmentId: "chart" },
-          ],
-          _meta: { "io.onicode/runCode": { ok: false, execId: "exec-1" } },
-        }),
-      ),
-    ).toBe(plain);
-  });
-
-  it("shows a failure's text, or its error when it has none, and an older result's JSON", () => {
-    const failure = "[exit 1 · 0.20 s]\nError: boom\n    at script.ts:3:9";
-    expect(
-      turnItemOutputText(
-        scriptItem({
-          content: [
-            {
-              type: "text",
-              text: envelope({
-                ok: false,
-                text: failure,
-                error: { code: "script_threw", message: "boom" },
-              }),
-            },
-          ],
-        }),
-      ),
-    ).toBe(failure);
-    expect(
-      turnItemOutputText(
-        scriptItem([
-          {
-            type: "text",
-            text: envelope({ ok: false, error: { code: "unavailable", message: "Stopped." } }),
-          },
-        ]),
-      ),
-    ).toBe("unavailable: Stopped.");
-    expect(
-      turnItemOutputText(
-        scriptItem([{ type: "text", text: envelope({ text: JSON.stringify({ count: 2 }) }) }]),
-      ),
-    ).toBe('{\n  "count": 2\n}');
-    // Another tool's envelope-shaped text stays as it was returned.
-    expect(
-      turnItemOutputText(
-        scriptItem([{ type: "text", text: envelope({ text: "[ok · 1.00 s]" }) }], "screenshots"),
-      ),
-    ).toBe(JSON.stringify({ ok: true, execId: "exec-1", text: "[ok · 1.00 s]" }, null, 2));
   });
 });
 
@@ -534,7 +393,6 @@ describe("MCP app tool output", () => {
 describe("file search output text", () => {
   function searchItem(
     results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],
-    title?: string,
     status: OrchestrationV2TurnItem["status"] = "completed",
   ): OrchestrationV2TurnItem {
     const {
@@ -543,23 +401,8 @@ describe("file search output text", () => {
       output: _output,
       ...base
     } = toolItem(null) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
-    return {
-      ...base,
-      type: "file_search",
-      pattern: "needle",
-      status,
-      results,
-      ...(title === undefined ? {} : { title }),
-    };
+    return { ...base, type: "file_search", pattern: "needle", status, results };
   }
-
-  it("has detail only when it holds results or a pattern the row label leaves out", () => {
-    expect(turnItemHasDetail(searchItem([]))).toBe(false);
-    expect(turnItemHasDetail(searchItem([], "Searched needle"))).toBe(false);
-    expect(turnItemHasDetail(searchItem([], "  "))).toBe(false);
-    expect(turnItemHasDetail(searchItem([], "Search the source"))).toBe(true);
-    expect(turnItemHasDetail(searchItem([{ fileName: "a.ts" }], "Searched needle"))).toBe(true);
-  });
 
   it("prints matches under one heading per file", () => {
     expect(
@@ -704,85 +547,5 @@ describe("compacted item detail fetch predicates", () => {
         childThreadId: ThreadId.make("child-thread"),
       }),
     ).toBe(true);
-  });
-});
-
-describe("threadReadTarget", () => {
-  it("resolves a pure run_code threadRead effect without falling back to input.threadId", () => {
-    const sourceEnv = EnvironmentId.make("env-local");
-    const runCodeItem = {
-      ...toolItem({
-        ok: true,
-        execId: "exec-1",
-        status: "completed",
-        text: "done",
-        effects: {
-          threadRead: {
-            threadId: "thread-target",
-            title: "Reviewed thread",
-            link: "[Reviewed thread](oni-thread://v3/env-remote/thread-target)",
-          },
-        },
-      }),
-      toolName: "mcp__onicode__run_code",
-      input: { code: "await oni.threads.read({ threadId: 'thread-target' })", threadId: "ignored" },
-      codeModeSummary: {
-        actions: [{ kind: "oni_op", op: "oni.threads.read", tool: "oni_thread_read" }],
-        totalActions: 1,
-      },
-    };
-    expect(threadReadTarget(runCodeItem, sourceEnv)).toEqual({
-      ref: {
-        environmentId: EnvironmentId.make("env-remote"),
-        threadId: ThreadId.make("thread-target"),
-      },
-      title: "Reviewed thread",
-    });
-
-    const withoutEffect = {
-      ...runCodeItem,
-      output: { ok: true, execId: "exec-2", status: "completed", text: "done" },
-    };
-    expect(threadReadTarget(withoutEffect, sourceEnv)).toBeNull();
-
-    // Explicit titles, mixed ops, incidental returns, and missing summaries must not be relabeled.
-    expect(
-      threadReadTarget(
-        {
-          ...runCodeItem,
-          codeModeSummary: {
-            ...runCodeItem.codeModeSummary,
-            title: "Audit thread",
-            explicitTitle: true,
-          },
-        },
-        sourceEnv,
-      ),
-    ).toBeNull();
-    expect(
-      threadReadTarget(
-        {
-          ...runCodeItem,
-          codeModeSummary: {
-            actions: [
-              { kind: "oni_op", op: "oni.threads.read", tool: "oni_thread_read" },
-              { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
-            ],
-            totalActions: 2,
-          },
-        },
-        sourceEnv,
-      ),
-    ).toBeNull();
-    expect(
-      threadReadTarget(
-        {
-          ...runCodeItem,
-          codeModeSummary: { actions: [{ kind: "shell", op: "Bun.$" }], totalActions: 1 },
-        },
-        sourceEnv,
-      ),
-    ).toBeNull();
-    expect(threadReadTarget({ ...runCodeItem, codeModeSummary: undefined }, sourceEnv)).toBeNull();
   });
 });

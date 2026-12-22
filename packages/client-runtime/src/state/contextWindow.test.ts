@@ -43,13 +43,9 @@ function sendInput(
     readonly promptOutsideWindow?: boolean;
     readonly text?: string;
     readonly threadIdle?: boolean;
-    /** Whether the window holds the session's first run, or only the server's mark or list. */
-    readonly scheduledSession?: boolean | "marked" | "named" | "owned";
     readonly rewound?: boolean;
   } = {},
 ) {
-  const scheduledSession = overrides.scheduledSession ?? false;
-  const scheduledRunLoaded = scheduledSession === true || scheduledSession === "owned";
   const source = overrides.source ?? claude;
   const sourceSelection = {
     instanceId: source,
@@ -72,17 +68,6 @@ function sendInput(
     providerInstanceId: source,
     contextUsage: null,
     updatedAt: DateTime.makeUnsafe(lastTurnAt),
-    ...(scheduledSession !== false
-      ? {
-          appThreadId: v2Projection.thread.id,
-          ownerNodeId: null,
-          firstRunOrdinal: id === "provider-thread-current" ? 2 : 1,
-          lastRunOrdinal: id === "provider-thread-current" ? 2 : 1,
-        }
-      : {}),
-    ...(scheduledSession === "marked" && id === "provider-thread-current"
-      ? { scheduledSession: true }
-      : {}),
   });
   const visibleTurnItems =
     overrides.promptOutsideWindow === true
@@ -94,23 +79,8 @@ function sendInput(
               runId: RunId.make("run-1"),
               text: overrides.onlyCompactMessages === true ? "/compact" : "Fix the build",
               attachments: [],
-              ...(scheduledSession === "owned" ? { scheduledTaskId: "task-hourly" } : {}),
             },
           },
-          ...(scheduledRunLoaded
-            ? [
-                {
-                  item: {
-                    type: "user_message",
-                    runId: RunId.make("run-scheduled"),
-                    ordinal: 2,
-                    text: "Hourly report",
-                    attachments: [],
-                    scheduledTaskId: "task-hourly",
-                  },
-                },
-              ]
-            : []),
         ];
   const projection = {
     ...v2Projection,
@@ -151,20 +121,6 @@ function sendInput(
         startedAt: "2026-10-30T14:20:00.000Z",
         contextHandoffId: null,
       },
-      ...(scheduledRunLoaded
-        ? [
-            {
-              id: RunId.make("run-scheduled"),
-              ordinal: 2,
-              providerInstanceId: source,
-              modelSelection: sourceSelection,
-              status: "completed",
-              startedAt: "2026-10-30T14:21:00.000Z",
-              contextHandoffId: null,
-              freshContext: true,
-            },
-          ]
-        : []),
       ...(overrides.heldQueue === true
         ? [{ id: RunId.make("queued-run"), status: "queued", queueHeld: true, startedAt: null }]
         : []),
@@ -188,9 +144,6 @@ function sendInput(
       ...(overrides.pendingRequest === true ? [{ kind: "approval", status: "pending" }] : []),
     ],
     visibleTurnItems,
-    ...(scheduledSession === "named"
-      ? { scheduledSessionProviderThreadIds: [ProviderThreadId.make("provider-thread-current")] }
-      : {}),
   } as unknown as ThreadStructure;
   if (overrides.unstartedFork === true) {
     Object.assign(projection, {
@@ -234,98 +187,16 @@ function sendInput(
 describe("compactBeforeSendTokens", () => {
   it.each([
     { name: "a stale Claude thread over 200K", expected: true },
-    {
-      name: "when the original prompt is outside the loaded window",
-      promptOutsideWindow: true,
-      expected: true,
-    },
-    {
-      name: "when the environment compacts before the cache expires",
-      settings: { idleCompaction: "beforeCacheExpires" },
-      expected: true,
-    },
-    {
-      name: "past a reported TTL shorter than the fallback",
-      promptCacheTtlMs: 5 * 60_000,
-      now: "2026-10-30T14:30:00.000Z",
-      expected: true,
-    },
     { name: "within the fallback TTL", now: "2026-10-30T15:23:02.000Z", expected: false },
     { name: "under 200K", usedTokens: 150_000, expected: false },
     { name: "with idle compaction off", settings: { idleCompaction: "off" }, expected: false },
-    {
-      name: "with the Claude instance overriding idle compaction to off",
-      settings: {
-        idleCompaction: "onReturn",
-        providerInstances: {
-          [claude]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            config: { idleCompaction: "off" },
-          },
-        },
-      },
-      expected: false,
-    },
     { name: "on a Codex thread", source: codex, selected: codex, expected: false },
-    {
-      name: "after switching a stale Codex thread to Claude",
-      source: codex,
-      selected: claude,
-      expected: false,
-    },
-    {
-      name: "after switching to a Claude instance that continues the conversation",
-      selected: claudeWork,
-      expected: true,
-    },
-    {
-      name: "after switching to a Claude instance with another home",
-      selected: claudeOtherHome,
-      expected: false,
-    },
-    {
-      name: "when only an earlier conversation reported usage",
-      onlyEarlierConversationUsage: true,
-      expected: false,
-    },
-    { name: "an unstarted fork resuming its source instance", unstartedFork: true, expected: true },
-    {
-      name: "an unstarted fork selecting another Claude home",
-      unstartedFork: true,
-      selected: claudeOtherHome,
-      expected: false,
-    },
-    { name: "for a provider without /compact", slashCommands: [], expected: false },
     {
       name: "after Claude's resume dialog was answered Don't ask again",
       dismissed: true,
       expected: false,
     },
-    { name: "while the queue is held", heldQueue: true, expected: false },
-    { name: "while a request waits for an answer", pendingRequest: true, expected: false },
     { name: "while the thread is working", threadIdle: false, expected: false },
-    { name: "with no conversation but /compact", onlyCompactMessages: true, expected: false },
-    { name: "for a typed /compact", text: "/compact keep the plan", expected: false },
-    {
-      name: "when the active session is a fresh-session schedule's",
-      scheduledSession: true,
-      expected: false,
-    },
-    {
-      name: "when the active session is a later fresh run of the schedule that launched the thread",
-      scheduledSession: "owned",
-      expected: false,
-    },
-    {
-      name: "when the window leaves out the schedule's first run of a marked session",
-      scheduledSession: "marked",
-      expected: false,
-    },
-    {
-      name: "when an older server's window names the schedule's session",
-      scheduledSession: "named",
-      expected: false,
-    },
     { name: "after the turn that filled it was rewound", rewound: true, expected: false },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(

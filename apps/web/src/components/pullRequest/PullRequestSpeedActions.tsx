@@ -89,14 +89,28 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
     <SpeedModeGroup
       busy={busy}
       pending={actionPending || closing}
-      label={gt`Quick actions for ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: entry.number }}`}
+      label={gt`Quick actions for ${select(
+        { term: changeRequestTermKind(terminology) },
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} #${{ number: entry.number }}`}
     >
       {actions.map((action) => {
         const label = resolve(ACTIONS[action].label);
         const Icon = ACTIONS[action].Icon;
         const stackTooltip =
           action === "merge" && entry.stack !== undefined
-            ? gt`Open this ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} to merge its stack`
+            ? gt`Open this ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} to merge its stack`
             : undefined;
         return (
           <SharedTooltipTrigger
@@ -108,7 +122,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
                 disabled={!canWrite || busy}
                 aria-disabled={stackTooltip !== undefined || undefined}
                 aria-description={stackTooltip}
-                aria-label={resolve(ACTIONS[action].numbered(entry.number))}
+                aria-label={resolve(ACTIONS[action].numbered({ number: entry.number }))}
                 onClick={stackTooltip === undefined ? () => void perform(action) : undefined}
                 onPointerDown={(event) => {
                   if (action !== "close" || !event.isPrimary || event.button !== 0) return;
@@ -175,25 +189,25 @@ function SpeedModeGroup({
 const ACTIONS = {
   close: {
     label: msg({ context: "verb, close a pull request" })`Close`,
-    numbered: (number: number) => msg`Close #${{ number }}`,
+    numbered: ({ number }: { number: number }) => msg`Close #${{ number }}`,
     immediate: msg("Close immediately"),
     Icon: PullRequestGlyph.closed,
   },
   merge: {
     label: msg({ context: "verb, merge a pull request" })`Merge`,
-    numbered: (number: number) => msg`Merge #${{ number }}`,
+    numbered: ({ number }: { number: number }) => msg`Merge #${{ number }}`,
     immediate: msg("Merge immediately"),
     Icon: PullRequestGlyph.merged,
   },
   ready: {
     label: msg("Ready for review"),
-    numbered: (number: number) => msg`Ready for review #${{ number }}`,
+    numbered: ({ number }: { number: number }) => msg`Ready for review #${{ number }}`,
     immediate: msg("Ready for review immediately"),
     Icon: PullRequestGlyph.pullRequest,
   },
   reopen: {
     label: msg("Reopen"),
-    numbered: (number: number) => msg`Reopen #${{ number }}`,
+    numbered: ({ number }: { number: number }) => msg`Reopen #${{ number }}`,
     immediate: msg("Reopen immediately"),
     Icon: PullRequestGlyph.reopen,
   },

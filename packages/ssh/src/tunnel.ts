@@ -28,7 +28,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -70,16 +69,6 @@ const SSH_READY_PROBE_TIMEOUT_MS = 1_000;
 const SSH_TUNNEL_READY_PROBE_TIMEOUT_MS = 5_000;
 const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
-const SSH_TUNNEL_FORWARDS_HELD_MARKER = "onicode-ssh-forwards-held";
-const SSH_TUNNEL_HOLD_COMMAND = `sh -c 'echo ${SSH_TUNNEL_FORWARDS_HELD_MARKER}; exec cat >/dev/null'`;
-const LOCAL_FORWARD_BIND_FAILURE_PATTERNS = [
-  /could not request local forwarding/i,
-  /channel_setup_fwd_listener/i,
-  /cannot listen to port/i,
-  /mux_client_forward:.*forwarding request failed/i,
-  /\blocal forwarding failed\b/i,
-  /\bbind\b.*(?:address already in use|cannot assign requested address|permission denied)/i,
-] as const;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
 const REMOTE_MIGRATION_GRACE_MS = 120_000;
 const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
@@ -659,20 +648,8 @@ managed_server_running() {
 
 // NFS-shared homes can link ~/.onicode to a directory that does not exist yet, and
 // mkdir -p fails with EEXIST on a dangling symlink, so create its target first.
-// Follows the whole link chain: mkdir on a link that dangles to another link fails with EEXIST.
 const REMOTE_ENSURE_ONI_HOME_SCRIPT = `if [ -L "$HOME/.onicode" ] && [ ! -e "$HOME/.onicode" ]; then
-  (
-    unset CDPATH
-    cd -P "$HOME" || exit 1
-    ONI_LINK=.onicode
-    ONI_HOPS=0
-    while [ -L "$ONI_LINK" ] && [ "$ONI_HOPS" -lt 40 ]; do
-      case "$ONI_LINK" in */*) cd -P "\${ONI_LINK%/*}/" || exit 1; ONI_LINK="\${ONI_LINK##*/}" ;; esac
-      ONI_LINK="$(readlink "$ONI_LINK")" || exit 1
-      ONI_HOPS=$((ONI_HOPS + 1))
-    done
-    mkdir -p "$ONI_LINK"
-  )
+  (cd "$HOME" && mkdir -p "$(readlink .onicode)")
 fi`;
 
 // The desktop app on the host also takes .launch.lock while it takes the home back from a managed server (DesktopHomeOwner.ts).
@@ -787,7 +764,7 @@ while ! claim_launch_lock "$LAUNCH_LOCK"; do
   fi
   if [ "$LAUNCH_BREAK_ABANDONED" = "1" ] || [ "$LAUNCH_LOCK_WAITED" -ge @@ONICODE_LAUNCH_LOCK_WAIT_SECONDS@@ ]; then
     if [ "$LAUNCH_BREAK_ABANDONED" = "1" ] || [ -e "$LAUNCH_BREAK_LOCK" ]; then
-      printf 'An Onicode server launch stopped while recovering %s. If no launch is running, delete %s.\\n' "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK" >&2
+      printf 'A Onicode server launch stopped while recovering %s. If no launch is running, delete %s.\\n' "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK" >&2
     else
       printf 'Another Onicode server launch has held %s for too long.\\n' "$LAUNCH_LOCK" >&2
     fi
@@ -800,6 +777,7 @@ RUNNER_CHANGED=0
 if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
   RUNNER_CHANGED=1
 fi
+mv "$RUNNER_NEXT" "$RUNNER_FILE"
 # Desktops with the same connection details share this record. A server
 # another desktop launched is only borrowed: it is neither replaced nor
 # claimed here, and that desktop's ID stays on record.
@@ -810,22 +788,9 @@ if [ -n "$LAUNCHER_ID" ] && [ -n "$RECORDED_LAUNCHER" ] && [ "$RECORDED_LAUNCHER
 elif [ -n "$LAUNCHER_ID" ]; then
   printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
 fi
-# The recorded runner is the launcher's: replacing it would read as an update on
-# that desktop's next reconnect and restart its server. A borrowing launch runs
-# its own copy until it starts or adopts a server.
-LAUNCH_RUNNER="$RUNNER_NEXT"
-install_runner() {
-  if [ "$LAUNCH_RUNNER" = "$RUNNER_NEXT" ]; then
-    mv "$RUNNER_NEXT" "$RUNNER_FILE"
-    LAUNCH_RUNNER="$RUNNER_FILE"
-  fi
-}
-if [ "$FOREIGN_LAUNCHER" -eq 0 ]; then
-  install_runner
-fi
 pick_port() {
   if [ "$ONICODE_ARCHIVE_MODE" = "1" ]; then
-    "$LAUNCH_RUNNER" __ssh-helper pick-port "$PORT_FILE" "@@ONICODE_DEFAULT_REMOTE_PORT@@" "@@ONICODE_REMOTE_PORT_SCAN_WINDOW@@"
+    "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@ONICODE_DEFAULT_REMOTE_PORT@@" "@@ONICODE_REMOTE_PORT_SCAN_WINDOW@@"
     return
   fi
   node - "$PORT_FILE" "@@ONICODE_DEFAULT_REMOTE_PORT@@" "@@ONICODE_REMOTE_PORT_SCAN_WINDOW@@" <<'NODE'
@@ -834,7 +799,7 @@ NODE
 }
 wait_ready() {
   if [ "$ONICODE_ARCHIVE_MODE" = "1" ]; then
-    "$LAUNCH_RUNNER" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@ONICODE_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
+    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@ONICODE_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
     return
   fi
   node - "$REMOTE_PORT" "$1" "@@ONICODE_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST" <<'NODE'
@@ -870,7 +835,7 @@ wait_for_new_server() {
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {
   [ "$ONICODE_ARCHIVE_MODE" = "1" ] &&
-    "$LAUNCH_RUNNER" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
+    "$RUNNER_FILE" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
 }
 @@ONICODE_MANAGED_SERVER_RUNNING_SCRIPT@@
 # The server publishes its runtime record only after it answers, so one that
@@ -890,7 +855,7 @@ managed_server_stopping() {
 # it stops or idles behind another server.
 home_owned() {
   if [ "$ONICODE_ARCHIVE_MODE" = "1" ]; then
-    "$LAUNCH_RUNNER" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
+    "$RUNNER_FILE" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
     return
   fi
   node - "$DEFAULT_SERVER_HOME" 2>/dev/null <<'NODE'
@@ -919,7 +884,7 @@ NODE
 }
 resolve_default_runtime_port() {
   if [ "$ONICODE_ARCHIVE_MODE" = "1" ]; then
-    "$LAUNCH_RUNNER" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
+    "$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
     return
   fi
   node - "$DEFAULT_RUNTIME_FILE" <<'NODE'
@@ -952,7 +917,7 @@ NODE
 # This script ships with the SSH client; older clients do not honor this marker.
 update_remaining() {
   if [ "$ONICODE_ARCHIVE_MODE" = "1" ]; then
-    "$LAUNCH_RUNNER" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@ONICODE_UPDATE_MARKER_FILE@@"
+    "$RUNNER_FILE" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@ONICODE_UPDATE_MARKER_FILE@@"
     return
   fi
   node - "$DEFAULT_SERVER_HOME/runtime/@@ONICODE_UPDATE_MARKER_FILE@@" <<'NODE'
@@ -1050,7 +1015,6 @@ if adopt_default_server && [ -n "$ADOPTED_PID" ] && [ -n "$LAUNCHER_ID" ]; then
     rm -f "$SIBLING_DIR/pid"
     printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
     FOREIGN_LAUNCHER=0
-    install_runner
     RUNNER_CHANGED=1
     if cmp -s "$RUNNER_FILE" "$SIBLING_DIR/run-onicode.sh"; then
       RUNNER_CHANGED=0
@@ -1161,7 +1125,7 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
   REMOTE_PORT=""
   REMOTE_MANAGED=""
   if [ "$OWNER_WAITED" -ge @@ONICODE_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then
-    printf 'An Onicode server or boot service holds %s but did not become ready, so no second server was started. Retry once it has started.\\n' "$DEFAULT_SERVER_HOME" >&2
+    printf 'A Onicode server or boot service holds %s but did not become ready, so no second server was started. Retry once it has started.\\n' "$DEFAULT_SERVER_HOME" >&2
     exit 1
   fi
   sleep 1
@@ -1182,8 +1146,7 @@ if [ -z "$REMOTE_PORT" ]; then
   # earlier launch can still hold the old log open and keep writing to it.
   rm -f "$LOG_FILE"
   (umask 077 && : >"$LOG_FILE")
-  install_runner
-  nohup "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" >>"$LOG_FILE" 2>&1 < /dev/null &
+  nohup env ONICODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" >>"$LOG_FILE" 2>&1 < /dev/null &
   REMOTE_PID="$!"
   printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
   printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
@@ -1245,13 +1208,9 @@ exit 0
 const REMOTE_PAIRING_SCRIPT = `set -eu
 STATE_DIR="$HOME/.onicode/ssh-launch/@@ONICODE_STATE_KEY@@"
 DEFAULT_SERVER_HOME="$HOME/.onicode"
-# Not the launch's run-onicode.sh: a changed runner there reads as an update and restarts the server.
-RUNNER_FILE="$STATE_DIR/run-onicode.pairing.$$"
+RUNNER_FILE="$STATE_DIR/run-onicode.sh"
 @@ONICODE_ENSURE_ONI_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
-trap 'rm -f "$RUNNER_FILE"' EXIT
-# dash runs no EXIT trap for a signal it does not trap, such as a dropped SSH session's.
-trap 'exit 1' HUP INT PIPE TERM
 cat >"$RUNNER_FILE" <<'SH'
 @@ONICODE_RUNNER_SCRIPT@@
 SH
@@ -1665,88 +1624,30 @@ export const resolveLoopbackSshHttpBaseUrl = Effect.fn("ssh/tunnel.resolveLoopba
   },
 );
 
-function isLocalForwardBindFailure(error: SshEnvironmentEffectError): boolean {
-  if (error._tag !== "SshCommandError") return false;
-  const text = `${error.stderr}\n${error.message}`;
-  return LOCAL_FORWARD_BIND_FAILURE_PATTERNS.some((pattern) => pattern.test(text));
-}
-
-const shouldRetryWithFreshLocalPort = Effect.fn("ssh/tunnel.shouldRetryWithFreshLocalPort")(
-  function* (localPort: number, error: SshEnvironmentEffectError) {
-    if (
-      SshAuth.isSshAuthFailure(error) ||
-      error._tag === "SshPasswordPromptError" ||
-      error._tag === "SshInvalidTargetError"
-    ) {
-      return false;
-    }
-    if (isLocalForwardBindFailure(error)) {
-      return true;
-    }
-    if (
-      error._tag === "SshCommandError" &&
-      /host key verification failed/i.test(`${error.stderr}\n${error.message}`)
-    ) {
-      return false;
-    }
-    const net = yield* NetService.NetService;
-    const available = yield* net
-      .isPortAvailableOnLoopback(localPort)
-      .pipe(Effect.orElseSucceed(() => true));
-    return !available;
-  },
-);
-
 const reserveLocalTunnelPort = Effect.fn("ssh/tunnel.reserveLocalTunnelPort")(function* (
   preferred?: number,
-  avoid?: number,
 ) {
   const net = yield* NetService.NetService;
   if (
     preferred !== undefined &&
-    preferred !== avoid &&
-    (yield* net.isPortAvailableOnLoopback(preferred).pipe(Effect.orElseSucceed(() => false)))
+    (yield* net.canListenOnHost(preferred, "127.0.0.1").pipe(Effect.orElseSucceed(() => false)))
   ) {
     return preferred;
-  }
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const port = yield* net.reserveLoopbackPort();
-    if (port !== avoid) {
-      return port;
-    }
   }
   return yield* net.reserveLoopbackPort();
 });
 
-// OpenSSH binds every -L listener before starting the remote command, and with
-// ExitOnForwardFailure=yes it exits instead when one cannot bind. Waiting for the
-// remote marker before probing the local port prevents mistaking a foreign local
-// listener (e.g. bound during the TOCTOU window) for our SSH forward.
+// ssh only binds the forward after it connects, which can take ConnectTimeout per dead address.
 const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(function* (input: {
   readonly target: DesktopSshEnvironmentTarget;
   readonly localPort: number;
-  readonly stdout: Stream.Stream<Uint8Array, unknown>;
 }) {
   const net = yield* NetService.NetService;
-  yield* Effect.gen(function* () {
-    const confirmed = yield* input.stdout.pipe(
-      Stream.decodeText(),
-      Stream.splitLines,
-      Stream.filter((line) => line.trim() === SSH_TUNNEL_FORWARDS_HELD_MARKER),
-      Stream.runHead,
-      Effect.orElseSucceed(() => Option.none<string>()),
-    );
-    if (Option.isNone(confirmed)) {
-      // stdout closed before confirming the forward; let exitFailure report ssh's exit and stderr.
-      return yield* Effect.never;
-    }
-    yield* net.hasListenerOnHost(input.localPort, "127.0.0.1").pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced(Duration.millis(SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS)),
-        until: (listening) => listening,
-      }),
-    );
-  }).pipe(
+  yield* net.hasListenerOnHost(input.localPort, "127.0.0.1").pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced(Duration.millis(SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS)),
+      until: (listening) => listening,
+    }),
     Effect.timeoutOrElse({
       duration: Duration.millis(SSH_TUNNEL_CONNECT_TIMEOUT_MS),
       orElse: () =>
@@ -1803,41 +1704,35 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ),
   );
   const remoteForwardTarget = `${input.remoteHost === "::1" ? "[::1]" : input.remoteHost}:${input.remotePort}`;
-  // Bind 127.0.0.1 explicitly so GatewayPorts and unrelated IPv6 listeners cannot hijack or fail the forward.
-  const localForward = `127.0.0.1:${input.localPort}:${remoteForwardTarget}`;
   const directArgs = [
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
     }),
     "-o",
     "ExitOnForwardFailure=yes",
-    // A user's config could clear the -L forward, which ssh would then never bind
-    // while still running the remote command that prints the ownership marker.
-    "-o",
-    "ClearAllForwardings=no",
     "-o",
     "ControlMaster=no",
     "-o",
     "ControlPath=none",
     "-o",
     "ControlPersist=no",
-    // sshd answers these however slow the server is, so only a dead connection (after
-    // sleep or a network change) exits, in 15-20 s, and reconnect stops reusing it.
     "-o",
-    "ServerAliveInterval=5",
+    "ServerAliveInterval=15",
     "-o",
     "ServerAliveCountMax=3",
-    "-T",
+    "-n",
+    "-N",
     "-L",
-    localForward,
+    `${input.localPort}:${remoteForwardTarget}`,
     "--",
     hostSpec,
-    SSH_TUNNEL_HOLD_COMMAND,
   ];
   const { controlPath, scope } = input;
+  // The master's own GatewayPorts would otherwise decide the bind address.
+  const controlMasterForward = `127.0.0.1:${input.localPort}:${remoteForwardTarget}`;
   const { args, stdin } =
     controlPath === null
-      ? { args: directArgs, stdin: "pipe" as const }
+      ? { args: directArgs, stdin: { stream: Stream.empty, endOnDone: true } }
       : {
           // A mux client with -N exits once the master takes the forward, so hold a session
           // open on stdin to keep a process whose exit means the tunnel is gone.
@@ -1847,40 +1742,38 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
             "-o",
             "ExitOnForwardFailure=yes",
             "-o",
-            "ClearAllForwardings=no",
-            "-o",
             "ControlMaster=no",
             "-T",
             "-L",
-            localForward,
+            controlMasterForward,
             "--",
             hostSpec,
-            SSH_TUNNEL_HOLD_COMMAND,
+            "sh -c 'exec cat >/dev/null'",
           ],
           stdin: "pipe" as const,
         };
   const sshCommand = yield* resolveSshCommand;
   const tunnelCommand = [sshCommand, ...args];
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  let cancelControlForward = false;
   if (controlPath !== null) {
     const fileSystemService = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
-    // The master keeps a forward after the mux client that asked for it exits,
-    // unless our mux client failed to spawn or never bound the forward.
+    // The master keeps a forward after the mux client that asked for it exits.
     yield* Scope.addFinalizer(
       scope,
-      Effect.suspend(() =>
-        cancelControlForward
-          ? runSshCommand(input.resolvedTarget, {
-              preHostArgs: [...controlMasterArgs(controlPath), "-O", "cancel", "-L", localForward],
-            }).pipe(
-              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-              Effect.provideService(FileSystem.FileSystem, fileSystemService),
-              Effect.provideService(Path.Path, pathService),
-              Effect.ignore,
-            )
-          : Effect.void,
+      runSshCommand(input.resolvedTarget, {
+        preHostArgs: [
+          ...controlMasterArgs(controlPath),
+          "-O",
+          "cancel",
+          "-L",
+          controlMasterForward,
+        ],
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, fileSystemService),
+        Effect.provideService(Path.Path, pathService),
+        Effect.ignore,
       ),
     );
   }
@@ -1916,7 +1809,6 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           }),
       ),
     );
-  cancelControlForward = true;
   yield* Effect.logDebug("ssh.tunnel.spawn.succeeded", {
     ...sshTargetLogFields(input.resolvedTarget),
     command: tunnelCommand,
@@ -1990,34 +1882,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     }),
   );
   yield* Effect.raceFirst(
-    waitForTunnelForward({
-      target: input.resolvedTarget,
-      localPort: input.localPort,
-      stdout: child.stdout,
-    }).pipe(
+    waitForTunnelForward({ target: input.resolvedTarget, localPort: input.localPort }).pipe(
       Effect.andThen(
         waitForHttpReady({
           baseUrl: input.httpBaseUrl,
           timeoutMs: SSH_READY_TIMEOUT_MS,
-        }),
-      ),
-      Effect.andThen(
-        Effect.gen(function* () {
-          // Confirm ssh still owns the forward after HTTP readiness returns.
-          const running = yield* child.isRunning.pipe(Effect.orElseSucceed(() => false));
-          if (!running) {
-            return yield* exitFailure.pipe(
-              Effect.timeoutOrElse({
-                duration: Duration.millis(TUNNEL_SHUTDOWN_TIMEOUT_MS),
-                orElse: () =>
-                  Effect.fail(
-                    new SshReadinessError({
-                      message: `SSH tunnel process exited before readiness completed for ${input.resolvedTarget.alias}.`,
-                    }),
-                  ),
-              }),
-            );
-          }
         }),
       ),
     ),
@@ -2035,13 +1904,10 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ),
     Effect.tapError((cause) =>
       Effect.gen(function* () {
-        if (isLocalForwardBindFailure(cause)) {
-          cancelControlForward = false;
-        }
         const net = yield* NetService.NetService;
         const processRunningExit = yield* Effect.exit(child.isRunning);
         const localPortAvailableExit = yield* Effect.exit(
-          net.isPortAvailableOnLoopback(input.localPort),
+          net.canListenOnHost(input.localPort, "127.0.0.1"),
         );
         const remoteLogTailExit = yield* Effect.exit(
           readRemoteServerLogTail(input.resolvedTarget, input.authOptions),
@@ -2310,81 +2176,47 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       remotePort,
       remoteServerKind: remoteLaunch.remoteServerKind,
     });
-    const preferredPort = preferredPorts.get(input.key);
-    const startTunnelOnPort = Effect.fn("ssh/tunnel.startTunnelOnPort")(function* (
-      localPort: number,
-    ) {
-      const httpBaseUrl = `http://127.0.0.1:${localPort}/`;
-      const wsBaseUrl = `ws://127.0.0.1:${localPort}/`;
-      yield* Effect.logDebug("ssh.environment.localPort.reserved", {
-        ...sshTargetLogFields(input.resolvedTarget),
-        key: input.key,
-        localPort,
-        remotePort,
-      });
-      const entryScope = yield* Scope.make("sequential");
-      return yield* runWithSshAuth({
-        key: input.key,
-        target: input.resolvedTarget,
-        operation: (authOptions) => {
-          const start = (controlPath: string | null) =>
-            startSshTunnel({
-              key: input.key,
-              resolvedTarget: input.resolvedTarget,
-              remotePort,
-              remoteHost: remoteLaunch.remoteHost,
-              localPort,
-              httpBaseUrl,
-              wsBaseUrl,
-              authOptions,
-              controlPath,
-              remoteServerKind: remoteLaunch.remoteServerKind,
-              scope: entryScope,
-            });
-          // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
-          // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
-          return start(null).pipe(
-            Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
-              findLiveControlPath(input.resolvedTarget).pipe(
-                Effect.flatMap((controlPath) =>
-                  controlPath === null ? Effect.fail(error) : start(controlPath),
-                ),
+    const localPort = yield* reserveLocalTunnelPort(preferredPorts.get(input.key));
+    const httpBaseUrl = `http://127.0.0.1:${localPort}/`;
+    const wsBaseUrl = `ws://127.0.0.1:${localPort}/`;
+    yield* Effect.logDebug("ssh.environment.localPort.reserved", {
+      ...sshTargetLogFields(input.resolvedTarget),
+      key: input.key,
+      localPort,
+      remotePort,
+    });
+    const entryScope = yield* Scope.make("sequential");
+    const tunnelEntry = yield* runWithSshAuth({
+      key: input.key,
+      target: input.resolvedTarget,
+      operation: (authOptions) => {
+        const start = (controlPath: string | null) =>
+          startSshTunnel({
+            key: input.key,
+            resolvedTarget: input.resolvedTarget,
+            remotePort,
+            remoteHost: remoteLaunch.remoteHost,
+            localPort,
+            httpBaseUrl,
+            wsBaseUrl,
+            authOptions,
+            controlPath,
+            remoteServerKind: remoteLaunch.remoteServerKind,
+            scope: entryScope,
+          });
+        // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
+        // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
+        return start(null).pipe(
+          Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
+            findLiveControlPath(input.resolvedTarget).pipe(
+              Effect.flatMap((controlPath) =>
+                controlPath === null ? Effect.fail(error) : start(controlPath),
               ),
             ),
-          );
-        },
-      }).pipe(Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)));
-    });
-    const firstPort = yield* reserveLocalTunnelPort(preferredPort);
-    const tunnelEntry = yield* startTunnelOnPort(firstPort).pipe(
-      Effect.catch((error) =>
-        Effect.gen(function* () {
-          if (
-            preferredPort !== undefined &&
-            !SshAuth.isSshAuthFailure(error) &&
-            error._tag !== "SshPasswordPromptError" &&
-            error._tag !== "SshInvalidTargetError"
-          ) {
-            preferredPorts.delete(input.key);
-          }
-          const retryWithFreshPort = yield* shouldRetryWithFreshLocalPort(firstPort, error);
-          if (!retryWithFreshPort) {
-            return yield* error;
-          }
-          const retryPort = yield* reserveLocalTunnelPort(undefined, firstPort);
-          yield* Effect.logWarning("ssh.environment.localPort.retry", {
-            ...sshTargetLogFields(input.resolvedTarget),
-            key: input.key,
-            failedLocalPort: firstPort,
-            retryLocalPort: retryPort,
-            cause: error,
-          });
-          return yield* startTunnelOnPort(retryPort);
-        }),
-      ),
-    );
-    const localPort = tunnelEntry.localPort;
-    const entryScope = tunnelEntry.scope;
+          ),
+        );
+      },
+    }).pipe(Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)));
     tunnels.set(input.key, tunnelEntry);
     preferredPorts.set(input.key, localPort);
     const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;

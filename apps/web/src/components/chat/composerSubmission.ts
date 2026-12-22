@@ -1,8 +1,7 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@onicode/contracts";
 import { expandAssistantCitationsForProvider } from "@onicode/shared/assistantCitations";
-import { mSource, msg, plural, part } from "gt-react";
+import { mSource, getLocale, msg, plural, part } from "gt-react";
 
-import { getFormattingLocale } from "../../i18n/runtime";
 import type { MessageResolver } from "../../i18n/messages";
 
 type ComposerSubmitEvent = { preventDefault: () => void };
@@ -16,7 +15,7 @@ type ComposerSubmissionInput = {
 export function getComposerPromptLengthValidationMessage(
   prompt: string,
   resolve: MessageResolver = mSource,
-  locale: string | undefined = getFormattingLocale(),
+  locale: string = getLocale(),
 ): string | null {
   const normalizedPrompt = prompt.trim();
   const inputLength = Math.max(

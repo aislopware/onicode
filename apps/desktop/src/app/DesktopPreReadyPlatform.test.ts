@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
@@ -11,16 +10,11 @@ const {
   hasSwitchMock,
   registerSchemesMock,
   setDesktopNameMock,
-  getUserDefaultMock,
-  removeUserDefaultMock,
-  setUserDefaultMock,
   mkdirSyncMock,
   writeFileSyncMock,
   copyFileSyncMock,
   execFileSyncMock,
   readFileSyncMock,
-  linkSyncMock,
-  unlinkSyncMock,
   symlinkSyncMock,
 } = vi.hoisted(() => ({
   appendSwitchMock: vi.fn(),
@@ -28,16 +22,11 @@ const {
   hasSwitchMock: vi.fn(),
   registerSchemesMock: vi.fn(),
   setDesktopNameMock: vi.fn(),
-  getUserDefaultMock: vi.fn(),
-  removeUserDefaultMock: vi.fn(),
-  setUserDefaultMock: vi.fn(),
   mkdirSyncMock: vi.fn(),
   writeFileSyncMock: vi.fn(),
   copyFileSyncMock: vi.fn(),
   execFileSyncMock: vi.fn(),
   readFileSyncMock: vi.fn(),
-  linkSyncMock: vi.fn(),
-  unlinkSyncMock: vi.fn(),
   symlinkSyncMock: vi.fn(),
 }));
 
@@ -46,7 +35,7 @@ vi.mock("electron", () => ({
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
     isPackaged: true,
-    getAppPath: () => "/tmp/.mount_Oni/resources/app.asar",
+    getAppPath: () => "/tmp/.mount_T3/resources/app.asar",
     commandLine: {
       appendSwitch: appendSwitchMock,
       getSwitchValue: getSwitchValueMock,
@@ -56,11 +45,6 @@ vi.mock("electron", () => ({
   protocol: {
     registerSchemesAsPrivileged: registerSchemesMock,
   },
-  systemPreferences: {
-    getUserDefault: getUserDefaultMock,
-    removeUserDefault: removeUserDefaultMock,
-    setUserDefault: setUserDefaultMock,
-  },
 }));
 
 vi.mock("node:fs", () => ({
@@ -69,8 +53,6 @@ vi.mock("node:fs", () => ({
   mkdirSync: mkdirSyncMock,
   writeFileSync: writeFileSyncMock,
   copyFileSync: copyFileSyncMock,
-  linkSync: linkSyncMock,
-  unlinkSync: unlinkSyncMock,
   symlinkSync: symlinkSyncMock,
 }));
 
@@ -88,16 +70,11 @@ describe("DesktopPreReadyPlatform", () => {
     hasSwitchMock.mockReset();
     registerSchemesMock.mockReset();
     setDesktopNameMock.mockReset();
-    getUserDefaultMock.mockReset();
-    removeUserDefaultMock.mockReset();
-    setUserDefaultMock.mockReset();
     mkdirSyncMock.mockReset();
     writeFileSyncMock.mockReset();
     copyFileSyncMock.mockReset();
     execFileSyncMock.mockReset();
     readFileSyncMock.mockReset().mockReturnValue("{}");
-    linkSyncMock.mockReset();
-    unlinkSyncMock.mockReset();
     symlinkSyncMock.mockReset();
   });
 
@@ -111,7 +88,7 @@ describe("DesktopPreReadyPlatform", () => {
     let desktopEntry = previousEntry;
     let iconInstalled = false;
     let handler: string | undefined;
-    const iconSource = "/tmp/.mount_Oni/resources/app.asar/apps/desktop/prod-resources/icon.png";
+    const iconSource = "/tmp/.mount_T3/resources/app.asar/apps/desktop/prod-resources/icon.png";
     const iconPath = "/xdg/icons/dev.onicode.Onicode.desktop.png";
     const iconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
     readFileSyncMock.mockImplementation((path: string) => {
@@ -152,7 +129,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/dev.onicode.Onicode/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
         assert.include(identity.handler ?? "", "ONICODE_HOME='/home/alice/.oni-desktop'");
-        assert.include(identity.desktopEntry ?? "", "Name=Onicode");
+        assert.include(identity.desktopEntry ?? "", "Name=Onicode (Beta)");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/onicode;");
         assert.include(
           identity.desktopEntry ?? "",
@@ -168,17 +145,13 @@ describe("DesktopPreReadyPlatform", () => {
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
 
-  it.effect.each([
-    { relaunchedByUpdater: "true", migrated: true },
-    { relaunchedByUpdater: "", migrated: false },
-  ])(
-    "moves an updated AppImage to its version-free name (updater relaunch: $relaunchedByUpdater)",
-    ({ relaunchedByUpdater, migrated }) => {
+  it.effect.each([{ relaunchedByUpdater: "true", restored: true }])(
+    "restores the versioned AppImage path an update removed (updater relaunch: $relaunchedByUpdater)",
+    ({ relaunchedByUpdater, restored }) => {
       vi.stubEnv("VITE_DEV_SERVER_URL", "");
-      vi.stubEnv("APPIMAGE", "/Apps/Onicode-0.16.0.AppImage");
       getSwitchValueMock.mockReturnValue("");
       const entryPath = "/xdg/applications/dev.onicode.Onicode.desktop";
-      const files = new Map([[entryPath, "Exec=/Apps/Onicode-0.15.0-x86_64.AppImage %U\n"]]);
+      const files = new Map([[entryPath, "Exec=/Applications/Onicode-0.1.8-x86_64.AppImage %U\n"]]);
       readFileSyncMock.mockImplementation((path: string) => files.get(path) ?? "{}");
       writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
         files.set(path, String(contents));
@@ -192,115 +165,24 @@ describe("DesktopPreReadyPlatform", () => {
               Layer.provide(
                 DesktopConfig.layerTest({
                   XDG_DATA_HOME: "/xdg",
-                  APPIMAGE: "/Apps/Onicode-0.16.0.AppImage",
+                  APPIMAGE: "/Applications/Onicode-x86_64.AppImage",
                   APPIMAGE_SILENT_INSTALL: relaunchedByUpdater,
                 }),
               ),
             ),
           );
-          const appImage = migrated ? "/Apps/Onicode.AppImage" : "/Apps/Onicode-0.16.0.AppImage";
-          assert.deepEqual(
-            linkSyncMock.mock.calls,
-            migrated ? [["/Apps/Onicode-0.16.0.AppImage", "/Apps/Onicode.AppImage"]] : [],
-          );
-          assert.deepEqual(
-            unlinkSyncMock.mock.calls,
-            migrated ? [["/Apps/Onicode-0.16.0.AppImage"]] : [],
-          );
           assert.deepEqual(
             symlinkSyncMock.mock.calls,
-            migrated ? [["Onicode.AppImage", "/Apps/Onicode-0.15.0-x86_64.AppImage"]] : [],
+            restored
+              ? [["Onicode-x86_64.AppImage", "/Applications/Onicode-0.1.8-x86_64.AppImage"]]
+              : [],
           );
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- asserts the stubbed APPIMAGE process env var
-          assert.equal(process.env.APPIMAGE, appImage);
-          assert.include(files.get(entryPath), "Exec=/xdg/dev.onicode.Onicode/open-url %U");
-          assert.include(files.get("/xdg/dev.onicode.Onicode/open-url"), `app='${appImage}'`);
+          assert.include(
+            files.get("/xdg/dev.onicode.Onicode/open-url"),
+            "app='/Applications/Onicode-x86_64.AppImage'",
+          );
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },
-  );
-
-  it.effect("acquires a synchronous pre-ready layer before a later asynchronous layer", () =>
-    Effect.gen(function* () {
-      class LaterLayer extends Context.Service<LaterLayer, { readonly ready: true }>()(
-        "@onicode/desktop/app/DesktopPreReadyPlatform.test/LaterLayer",
-      ) {}
-
-      const events: Array<string> = [];
-      registerSchemesMock.mockImplementation(() => {
-        events.push("pre-ready");
-      });
-
-      const layerPreReady = DesktopPreReadyPlatform.layer.pipe(
-        Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-      );
-
-      const layerLaterLayer = Layer.effect(
-        LaterLayer,
-        Effect.promise(() => Promise.resolve()).pipe(
-          Effect.map(() => {
-            events.push("later");
-            return { ready: true as const };
-          }),
-        ),
-      );
-
-      const layerRuntime = layerLaterLayer.pipe(
-        Layer.flatMap((laterContext) => Layer.succeedContext(laterContext)),
-        Layer.provideMerge(layerPreReady),
-      );
-
-      const result = yield* Effect.all({
-        later: LaterLayer,
-        preReady: DesktopPreReadyPlatform.DesktopPreReadyElectronOptions,
-      }).pipe(Effect.provide(layerRuntime));
-
-      assert.deepEqual(result, {
-        later: { ready: true },
-        preReady: {
-          linux: null,
-          linuxPasswordStoreCommandLine: null,
-        },
-      });
-      assert.deepEqual(events, ["pre-ready", "later"]);
-      assert.equal(registerSchemesMock.mock.calls.length, 1);
-      assert.deepEqual(appendSwitchMock.mock.calls, [
-        ["disable-features", "VSyncAlignedPresentationForScrolling"],
-        ["force-fieldtrials", "WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/"],
-      ]);
-      assert.equal(setDesktopNameMock.mock.calls.length, 0);
-    }),
-  );
-
-  it.effect.each([
-    { system: "", overlay: true },
-    { system: "Automatic", overlay: true },
-    { system: "WhenScrolling", overlay: true },
-    { system: "Always", overlay: false },
-  ])("overlays macOS scrollbars unless the system setting is Always: $system", (row) =>
-    Effect.gen(function* () {
-      const events: Array<string> = [];
-      removeUserDefaultMock.mockImplementation(() => {
-        events.push("remove");
-      });
-      getUserDefaultMock.mockImplementation(() => {
-        events.push("read");
-        return row.system;
-      });
-
-      yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions.pipe(
-        Effect.provide(
-          DesktopPreReadyPlatform.layer.pipe(
-            Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-          ),
-        ),
-      );
-
-      assert.deepEqual(events, ["remove", "read"]);
-      assert.deepEqual(
-        setUserDefaultMock.mock.calls,
-        row.overlay ? [["AppleShowScrollBars", "string", "WhenScrolling"]] : [],
-      );
-    }),
   );
 });

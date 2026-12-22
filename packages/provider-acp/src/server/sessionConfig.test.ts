@@ -76,7 +76,7 @@ describe("acpProviderOptionDescriptors", () => {
           { id: "bypass", label: "Bypass" },
         ],
         currentValue: "default",
-        agentMode: true,
+        role: "mode",
       },
     ]);
   });
@@ -104,7 +104,7 @@ describe("acpProviderOptionDescriptors", () => {
           { id: "yolo", label: "YOLO", description: "No approvals" },
         ],
         currentValue: "safe",
-        agentMode: true,
+        role: "mode",
       },
     ]);
   });

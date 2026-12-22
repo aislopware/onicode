@@ -17,8 +17,6 @@ import {
   ThreadId,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { symlinksSupported } from "@onicode/shared/testing/symlinks";
-import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -38,28 +36,12 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 
-// Reftable needs Git 2.45+; older Git (Ubuntu 24.04 ships 2.43) rejects --ref-format.
-const reftableSupported = (() => {
-  const probe = NodeFS.mkdtempSync(NodeOS.tmpdir() + "/onicode-reftable-probe-");
-  try {
-    NodeChildProcess.execFileSync("git", ["init", "--ref-format=reftable", probe], {
-      stdio: "ignore",
-    });
-    return true;
-  } catch {
-    return false;
-  } finally {
-    NodeFS.rmSync(probe, { recursive: true, force: true });
-  }
-})();
 interface ScannerTestInput {
   readonly claudeHomePath: string;
   readonly codexHomePath: string;
   readonly piAgentDir?: string;
   readonly importedWorkspaceRoots?: ReadonlyArray<string>;
   readonly configBaseDir?: string;
-  readonly worktreesDirectory?: string;
-  readonly previousWorktreesDirectories?: ReadonlyArray<string>;
   readonly providerInstances?: ContractServerSettings["providerInstances"];
   readonly importedTranscripts?: {
     readonly cwd: string;
@@ -128,8 +110,6 @@ const layerScannerTest = (input: ScannerTestInput) =>
     Layer.provideMerge(
       Layer.mergeAll(
         ServerSettings.layerTest({
-          worktreesDirectory: input.worktreesDirectory ?? "",
-          previousWorktreesDirectories: input.previousWorktreesDirectories ?? [],
           providerInstances: {
             [ProviderInstanceId.make("claudeAgent")]: {
               driver: ProviderDriverKind.make("claudeAgent"),
@@ -229,24 +209,6 @@ const codexRolloutLine = (cwd: string) =>
 const decodeImportSource = Schema.decodeUnknownSync(AgentSessionImportSource);
 
 const encodeTranscriptRecord = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-
-// Pi retains every entry, keeping tool results as links outside the history budget.
-function makePiToolResultTranscript(sessionId: string, cwd: string, recordCount: number): string {
-  const entry = (id: number, message: { readonly role: string; readonly content: string }) =>
-    encodeTranscriptRecord({
-      type: "message",
-      id: `e${id}`,
-      parentId: id === 0 ? null : `e${id - 1}`,
-      message,
-    });
-  return [
-    encodeTranscriptRecord({ type: "session", version: 3, id: sessionId, cwd }),
-    entry(0, { role: "user", content: "Imported prompt" }),
-    ...Array.from({ length: recordCount - 2 }, (_, index) =>
-      entry(index + 1, { role: "toolResult", content: "Tool output" }),
-    ),
-  ].join("\n");
-}
 
 const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIdentityFixture")(
   function* (originalInode = 10_000_000_000_000_001n, replacementInode = 10_000_000_000_000_000n) {
@@ -370,12 +332,6 @@ const awaitGateReader = (gatePath: string) =>
     (handle) => Effect.promise(() => handle.close()),
   );
 
-/**
- * Offers each of `filePaths` to `finished` once its `cat` child has exited. A
- * deadline fires for every read still in flight, so a test must wait for the
- * unblocked reads before it moves the clock.
- */
-
 it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
   describe("scan", () => {
     it.effect("reads Claude project cwds from transcripts, newest first", () =>
@@ -473,187 +429,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("returns the imported project ID through a realpath alias", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const linkParent = yield* makeTempDir("onicode-scanner-links-");
-        const workspaceAlias = path.join(linkParent, "workspace-alias");
-        yield* fileSystem.symlink(workspace, workspaceAlias);
-
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
-          contents: claudeSessionLine(workspaceAlias),
-          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-        });
-
-        const result = yield* runScan({
-          claudeHomePath,
-          codexHomePath,
-          importedWorkspaceRoots: [workspace],
-        });
-
-        expect(result.candidates[0]).toMatchObject({
-          path: workspace,
-          projectId: ProjectId.make("project-1"),
-          alreadyImported: true,
-          git: null,
-        });
-      }),
-    );
-
-    it.effect("merges case aliases and preserves the persisted project path", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const workspaceAlias = path.join(
-          path.dirname(workspace),
-          path.basename(workspace).toUpperCase(),
-        );
-
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
-          contents: claudeSessionLine(workspaceAlias),
-          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-        });
-        yield* writeTranscript({
-          filePath: path.join(codexHomePath, "sessions", "2026", "01", "02", "rollout-b.jsonl"),
-          contents: codexRolloutLine(workspace),
-          mtimeMs: Date.parse("2026-01-02T00:00:00.000Z"),
-        });
-
-        const simulatedFileSystem = FileSystem.FileSystem.of({
-          ...fileSystem,
-          stat: (filePath) => fileSystem.stat(filePath === workspaceAlias ? workspace : filePath),
-        });
-        const result = yield* runScan({
-          claudeHomePath,
-          codexHomePath,
-          importedWorkspaceRoots: [workspace],
-        }).pipe(Effect.provideService(FileSystem.FileSystem, simulatedFileSystem));
-
-        expect(result.candidates).toEqual([
-          {
-            path: workspace,
-            title: path.basename(workspace),
-            projectId: ProjectId.make("project-1"),
-            sources: ["claudeAgent", "codex"],
-            threadCount: 2,
-            lastActiveAt: "2026-01-02T00:00:00.000Z",
-            alreadyImported: true,
-            git: null,
-          },
-        ]);
-      }),
-    );
-
-    it.effect("keeps case variants distinct when the filesystem identities differ", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const backingUpper = yield* makeTempDir("onicode-backing-upper-");
-        const backingLower = yield* makeTempDir("onicode-backing-lower-");
-        const aliasParent = yield* makeTempDir("onicode-case-aliases-");
-        const upperWorkspace = path.join(aliasParent, "Repo");
-        const lowerWorkspace = path.join(aliasParent, "repo");
-
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-upper", "a.jsonl"),
-          contents: claudeSessionLine(upperWorkspace),
-          mtimeMs: Date.parse("2026-01-02T00:00:00.000Z"),
-        });
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-lower", "b.jsonl"),
-          contents: claudeSessionLine(lowerWorkspace),
-          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-        });
-
-        const simulatedFileSystem = FileSystem.FileSystem.of({
-          ...fileSystem,
-          stat: (filePath) =>
-            fileSystem.stat(
-              filePath === upperWorkspace
-                ? backingUpper
-                : filePath === lowerWorkspace
-                  ? backingLower
-                  : filePath,
-            ),
-        });
-        const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
-          Effect.provideService(FileSystem.FileSystem, simulatedFileSystem),
-        );
-
-        expect(result.candidates.map((candidate) => candidate.path)).toEqual([
-          upperWorkspace,
-          lowerWorkspace,
-        ]);
-      }),
-    );
-
-    it.effect("uses explicit default-slot homes instead of the fixture homes", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-legacy-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-legacy-");
-        const claudeInstanceHome = yield* makeTempDir("onicode-claude-instance-");
-        const codexInstanceHome = yield* makeTempDir("onicode-codex-instance-");
-        const legacyWorkspace = yield* makeTempDir("onicode-workspace-legacy-");
-        const claudeWorkspace = yield* makeTempDir("onicode-workspace-claude-");
-        const codexWorkspace = yield* makeTempDir("onicode-workspace-codex-");
-
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-legacy", "session.jsonl"),
-          contents: claudeSessionLine(legacyWorkspace),
-          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-        });
-        yield* writeTranscript({
-          filePath: path.join(claudeInstanceHome, "projects", "-actual", "session.jsonl"),
-          contents: claudeSessionLine(claudeWorkspace),
-          mtimeMs: Date.parse("2026-02-01T00:00:00.000Z"),
-        });
-        yield* writeTranscript({
-          filePath: path.join(
-            codexInstanceHome,
-            "sessions",
-            "2026",
-            "03",
-            "01",
-            "rollout-instance.jsonl",
-          ),
-          contents: codexRolloutLine(codexWorkspace),
-          mtimeMs: Date.parse("2026-03-01T00:00:00.000Z"),
-        });
-
-        const result = yield* runScan({
-          claudeHomePath,
-          codexHomePath,
-          providerInstances: {
-            [ProviderInstanceId.make("claudeAgent")]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              config: { homePath: claudeInstanceHome },
-            },
-            [ProviderInstanceId.make("codex")]: {
-              driver: ProviderDriverKind.make("codex"),
-              config: { homePath: codexInstanceHome },
-            },
-          },
-        });
-
-        expect(result.candidates.map((candidate) => candidate.path)).toEqual([
-          codexWorkspace,
-          claudeWorkspace,
-        ]);
-      }),
-    );
-
     it.effect("scans each distinct home across multiple instances once", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -694,118 +469,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         expect(result.candidates.map((candidate) => candidate.path).sort()).toEqual(
           [workspace, otherWorkspace].sort(),
         );
-      }),
-    );
-
-    it.effect("finds the newest Claude sessions in a large home beside empty ones", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-large-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const recentWorkspace = yield* makeTempDir("onicode-workspace-recent-");
-        const olderWorkspace = yield* makeTempDir("onicode-workspace-older-");
-        // More project folders than the discovery budget reads, in an order unrelated to age.
-        const folderCount = 12_000;
-        const recentCount = 40;
-        const newestMs = Date.parse("2026-03-01T00:00:00.000Z");
-        yield* Effect.sync(() => {
-          for (let index = 0; index < folderCount; index++) {
-            const age = (index * 7_919) % folderCount;
-            const directory = path.join(claudeHomePath, "projects", `-slug-${index}`);
-            const filePath = path.join(directory, `session-${index}.jsonl`);
-            const seconds = (newestMs - age * 60_000) / 1000;
-            NodeFS.mkdirSync(directory, { recursive: true });
-            NodeFS.writeFileSync(
-              filePath,
-              claudeSessionLine(age < recentCount ? recentWorkspace : olderWorkspace),
-            );
-            NodeFS.utimesSync(filePath, seconds, seconds);
-            NodeFS.utimesSync(directory, seconds, seconds);
-          }
-        });
-        const emptyHomes = [];
-        for (let index = 0; index < 40; index++) {
-          emptyHomes.push([
-            ProviderInstanceId.make(`claude-empty-${index}`),
-            {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              config: { homePath: yield* makeTempDir(`onicode-claude-empty-${index}-`) },
-            },
-          ] as const);
-        }
-
-        const result = yield* runScan({
-          claudeHomePath,
-          codexHomePath,
-          providerInstances: Object.fromEntries(emptyHomes),
-        });
-
-        expect(
-          result.candidates.find((candidate) => candidate.path === recentWorkspace)?.threadCount,
-        ).toBe(recentCount);
-      }),
-    );
-
-    it.effect("passes budget a home frees while rescanning to the homes still short", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-empty-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const mediumHomePath = yield* makeTempDir("onicode-claude-medium-home-");
-        const largeHomePath = yield* makeTempDir("onicode-claude-large-home-");
-        const olderWorkspace = yield* makeTempDir("onicode-workspace-older-");
-        const lastWorkspace = yield* makeTempDir("onicode-workspace-last-");
-        const newestMs = Date.parse("2026-03-01T00:00:00.000Z");
-        // Both homes outgrow their first share; together they fit the source's budget, but only
-        // when what the medium home leaves over on its rescan reaches the large one, which is
-        // listed first and so needs a second pass.
-        yield* Effect.sync(() => {
-          const writeSessions = (directory: string, count: number, cwd: string, ageMs: number) => {
-            NodeFS.mkdirSync(directory, { recursive: true });
-            const seconds = (newestMs - ageMs) / 1000;
-            for (let index = 0; index < count; index++) {
-              const filePath = path.join(directory, `session-${index}.jsonl`);
-              NodeFS.writeFileSync(filePath, claudeSessionLine(cwd));
-              NodeFS.utimesSync(filePath, seconds, seconds);
-            }
-          };
-          writeSessions(
-            path.join(mediumHomePath, "projects", "-medium"),
-            8_000,
-            olderWorkspace,
-            60_000,
-          );
-          writeSessions(
-            path.join(largeHomePath, "projects", "-bulk"),
-            11_000,
-            olderWorkspace,
-            60_000,
-          );
-          // Read last because its folder is oldest, yet it holds the newest session.
-          const lastDirectory = path.join(largeHomePath, "projects", "-last");
-          writeSessions(lastDirectory, 1, lastWorkspace, 0);
-          const oldSeconds = (newestMs - 3_600_000) / 1000;
-          NodeFS.utimesSync(lastDirectory, oldSeconds, oldSeconds);
-        });
-
-        const result = yield* runScan({
-          claudeHomePath,
-          codexHomePath,
-          providerInstances: {
-            [ProviderInstanceId.make("claude-large")]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              config: { homePath: largeHomePath },
-            },
-            [ProviderInstanceId.make("claude-medium")]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              config: { homePath: mediumHomePath },
-            },
-          },
-        });
-
-        expect(
-          result.candidates.find((candidate) => candidate.path === lastWorkspace)?.threadCount,
-        ).toBe(1);
       }),
     );
 
@@ -967,47 +630,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("does not scan provider instances disabled by the envelope or config", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const envelopeDisabledHome = yield* makeTempDir("onicode-codex-disabled-envelope-");
-        const configDisabledHome = yield* makeTempDir("onicode-codex-disabled-config-");
-        const envelopeWorkspace = yield* makeTempDir("onicode-workspace-disabled-envelope-");
-        const configWorkspace = yield* makeTempDir("onicode-workspace-disabled-config-");
-
-        for (const [home, workspace, session] of [
-          [envelopeDisabledHome, envelopeWorkspace, "envelope-disabled"],
-          [configDisabledHome, configWorkspace, "config-disabled"],
-        ] as const) {
-          yield* writeTranscript({
-            filePath: path.join(home, "sessions", "2026", "08", "24", `rollout-${session}.jsonl`),
-            contents: codexRolloutLine(workspace),
-            mtimeMs: Date.parse("2026-08-24T12:00:00.000Z"),
-          });
-        }
-
-        const result = yield* runScan({
-          claudeHomePath,
-          codexHomePath,
-          providerInstances: {
-            [ProviderInstanceId.make("codex-envelope-disabled")]: {
-              driver: ProviderDriverKind.make("codex"),
-              enabled: false,
-              config: { homePath: envelopeDisabledHome },
-            },
-            [ProviderInstanceId.make("codex-config-disabled")]: {
-              driver: ProviderDriverKind.make("codex"),
-              config: { enabled: false, homePath: configDisabledHome },
-            },
-          },
-        });
-
-        expect(result.candidates).toEqual([]);
-      }),
-    );
-
     it.effect("drops candidates whose directory no longer exists", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -1127,7 +749,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         // Not offered: the config is unreadable, so the repository could be bare; and
         // the main checkout is reached through a symlink into Onicode's own state.
-        const configBaseDir = yield* makeTempDir("onicode-scanner-base-");
+        const configBaseDir = yield* fileSystem.realPath(
+          yield* makeTempDir("onicode-scanner-base-"),
+        );
         const links = yield* makeTempDir("onicode-workspace-links-");
         const unknown = yield* makeTempDir("onicode-workspace-unknown-");
         yield* fileSystem.makeDirectory(path.join(configBaseDir, "state-repo"));
@@ -1198,78 +822,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect(
-      "offers bare-repository worktrees separately and imports only their own sessions",
-      () =>
-        Effect.gen(function* () {
-          const path = yield* Path.Path;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-          yield* TestClock.setTime(nowMs);
-          const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-          const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-          const configBaseDir = yield* makeTempDir("onicode-scanner-base-");
-          const bare = yield* makeTempDir("onicode-workspace-bare-");
-          const bareGitDir = path.join(bare, ".git");
-          yield* fileSystem.makeDirectory(bareGitDir);
-          yield* fileSystem.writeFileString(
-            path.join(bareGitDir, "config"),
-            '[core] bare = "true" ; bare repository\n[remote "origin"]\nurl = git@github.com:aislopware/onicode.git\n',
-          );
-          const dev = path.join(bare, "dev");
-          const prod = path.join(bare, "prod");
-          const managed = path.join(configBaseDir, "worktrees", "onicode", "sandbox");
-          for (const [index, cwd] of [bare, dev, prod, managed].entries()) {
-            if (cwd !== bare) {
-              const gitDir = path.join(bareGitDir, "worktrees", path.basename(cwd));
-              yield* fileSystem.makeDirectory(gitDir, { recursive: true });
-              yield* fileSystem.writeFileString(path.join(gitDir, "commondir"), "../..\n");
-              yield* fileSystem.makeDirectory(cwd, { recursive: true });
-              yield* fileSystem.writeFileString(path.join(cwd, ".git"), `gitdir: ${gitDir}\n`);
-            }
-            yield* writeTranscript({
-              filePath: path.join(
-                codexHomePath,
-                "sessions",
-                "2026",
-                "08",
-                "24",
-                `rollout-${index}.jsonl`,
-              ),
-              contents: [
-                encodeTranscriptRecord({
-                  type: "session_meta",
-                  payload: { id: `session-${index}`, cwd },
-                }),
-                encodeTranscriptRecord({
-                  type: "event_msg",
-                  payload: { type: "user_message", message: `Work in ${cwd}` },
-                }),
-              ].join("\n"),
-              mtimeMs: nowMs - index * 1_000,
-            });
-          }
-
-          const input = { claudeHomePath, codexHomePath, configBaseDir };
-          const result = yield* runScan(input);
-          const git = {
-            remoteKey: "github.com/aislopware/onicode",
-            repository: "aislopware/onicode",
-          };
-          expect(
-            result.candidates.map((candidate) => ({ path: candidate.path, git: candidate.git })),
-          ).toEqual([
-            { path: bare, git },
-            { path: dev, git },
-            { path: prod, git },
-          ]);
-          const threads = yield* runRecentThreads({ ...input, workspaceRoot: dev });
-          expect(threads.map((thread) => thread.providerSessionId)).toEqual(["session-1"]);
-          const managedThreads = yield* runRecentThreads({ ...input, workspaceRoot: managed });
-          expect(managedThreads).toEqual([]);
-        }),
-    );
-
     it.effect("imports a checkout's sessions from the linked worktrees the scan counts", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -1277,9 +829,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* TestClock.setTime(nowMs);
         const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
         const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const configBaseDir = yield* makeTempDir("onicode-scanner-base-");
         const repo = yield* makeTempDir("onicode-workspace-repo-");
-        const fileSystem = yield* FileSystem.FileSystem;
         const branch = "feat\u00a0";
         const worktree = path.join(repo, ".claude", "worktrees", "feature\u2028tools");
         yield* Effect.sync(() => {
@@ -1300,18 +850,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           );
           git("worktree", "add", "-b", branch, worktree);
         });
-        // An Onicode-managed worktree of the same checkout is never imported with it.
-        const managedGitDir = path.join(repo, ".git", "worktrees", "managed");
-        yield* fileSystem.makeDirectory(managedGitDir, { recursive: true });
-        yield* fileSystem.writeFileString(path.join(managedGitDir, "commondir"), "../..\n");
-        const managed = path.join(configBaseDir, "worktrees", "onicode", "managed");
-        yield* fileSystem.makeDirectory(managed, { recursive: true });
-        yield* fileSystem.writeFileString(path.join(managed, ".git"), `gitdir: ${managedGitDir}\n`);
 
         for (const [index, [cwd, sessionId]] of [
-          [repo, "00000000-0000-4000-8000-000000000a01"],
-          [worktree, "00000000-0000-4000-8000-000000000a02"],
-          [managed, "00000000-0000-4000-8000-000000000a03"],
+          [repo, "at-root"],
+          [worktree, "in-worktree"],
         ].entries()) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", `-slug-${index}`, `${sessionId}.jsonl`),
@@ -1329,7 +871,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           });
         }
 
-        const input = { claudeHomePath, codexHomePath, configBaseDir };
+        const input = { claudeHomePath, codexHomePath };
         const { candidates } = yield* runScan(input);
         expect(candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
           { path: repo, threadCount: 2 },
@@ -1342,17 +884,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               : [],
           ),
         ).toEqual([
-          { sessionId: "00000000-0000-4000-8000-000000000a01", worktree: null },
-          {
-            sessionId: "00000000-0000-4000-8000-000000000a02",
-            worktree: { path: worktree, branch },
-          },
+          { sessionId: "at-root", worktree: null },
+          { sessionId: "in-worktree", worktree: { path: worktree, branch } },
         ]);
       }),
     );
 
-    it.effect.skipIf(!reftableSupported)(
-      "imports a reftable worktree's sessions on its checked-out branch",
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "imports a whitespace-ending worktree apart from its trimmed sibling",
       () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
@@ -1361,69 +900,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
           const codexHomePath = yield* makeTempDir("onicode-codex-home-");
           const repo = yield* makeTempDir("onicode-workspace-repo-");
-          const worktree = path.join(repo, ".claude", "worktrees", "feature");
-          yield* Effect.sync(() => {
-            const git = (...args: string[]) =>
-              NodeChildProcess.execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
-            git("init", "--ref-format=reftable");
-            git(
-              "-c",
-              "user.name=Test",
-              "-c",
-              "user.email=test@example.com",
-              "-c",
-              "commit.gpgsign=false",
-              "commit",
-              "--allow-empty",
-              "-m",
-              "Initial commit",
-            );
-            git("worktree", "add", "-b", "feature", worktree);
-          });
-          yield* writeTranscript({
-            filePath: path.join(
-              claudeHomePath,
-              "projects",
-              "-slug",
-              "00000000-0000-4000-8000-000000000b01.jsonl",
-            ),
-            contents: `${JSON.stringify({
-              type: "user",
-              cwd: worktree,
-              sessionId: "00000000-0000-4000-8000-000000000b01",
-              message: { role: "user", content: "Fix the project" },
-            })}\n${JSON.stringify({
-              type: "assistant",
-              sessionId: "00000000-0000-4000-8000-000000000b01",
-              message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
-            })}\n`,
-            mtimeMs: nowMs - 60 * 60 * 1000,
-          });
-
-          const outcomes = yield* runRecentThreadOutcomes({
-            claudeHomePath,
-            codexHomePath,
-            workspaceRoot: repo,
-          });
-          expect(
-            outcomes.flatMap((outcome) =>
-              outcome._tag === "Importable" ? [outcome.worktree] : [],
-            ),
-          ).toEqual([{ path: worktree, branch: "feature" }]);
-        }),
-    );
-
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-      "imports a whitespace-ending worktree apart from its trimmed sibling",
-      () =>
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-          yield* TestClock.setTime(nowMs);
-          const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-          const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-          const repo = yield* fileSystem.realPath(yield* makeTempDir("onicode-workspace-repo-"));
           const worktree = path.join(repo, ".claude", "worktrees", "feature");
           yield* Effect.sync(() => {
             const git = (...args: string[]) =>
@@ -1446,8 +922,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           });
 
           for (const [index, [cwd, sessionId]] of [
-            [worktree, "00000000-0000-4000-8000-000000000c01"],
-            [`${worktree} `, "00000000-0000-4000-8000-000000000c02"],
+            [worktree, "in-worktree"],
+            [`${worktree} `, "in-spaced-worktree"],
           ].entries()) {
             yield* writeTranscript({
               filePath: path.join(
@@ -1483,246 +959,31 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 : [],
             ),
           ).toEqual([
+            { sessionId: "in-worktree", worktree: { path: worktree, branch: "feature" } },
             {
-              sessionId: "00000000-0000-4000-8000-000000000c01",
-              worktree: { path: worktree, branch: "feature" },
-            },
-            {
-              sessionId: "00000000-0000-4000-8000-000000000c02",
+              sessionId: "in-spaced-worktree",
               worktree: { path: `${worktree} `, branch: "feature-spaced" },
             },
           ]);
         }),
     );
 
-    it.effect(
-      "excludes sandboxes under the configured worktrees dir without .onicode in the path",
-      () =>
-        Effect.gen(function* () {
-          const path = yield* Path.Path;
-          const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-          const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-          const configBaseDir = yield* makeTempDir("onicode-scanner-base-");
-          const fileSystem = yield* FileSystem.FileSystem;
-
-          const worktreeCwd = path.join(configBaseDir, "worktrees", "onicode", "wt-2");
-          yield* fileSystem.makeDirectory(worktreeCwd, { recursive: true });
-          yield* writeTranscript({
-            filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
-            contents: claudeSessionLine(worktreeCwd),
-            mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-          });
-
-          const result = yield* runScan({ claudeHomePath, codexHomePath, configBaseDir });
-
-          expect(result.candidates).toEqual([]);
-        }),
-    );
-
-    it.effect("excludes sandboxes reached through a symlink into the worktrees dir", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const realBaseDir = yield* makeTempDir("onicode-scanner-base-");
-        const linkParent = yield* makeTempDir("onicode-scanner-links-");
-        const fileSystem = yield* FileSystem.FileSystem;
-
-        const worktreeCwd = path.join(realBaseDir, "worktrees", "onicode", "wt-3");
-        yield* fileSystem.makeDirectory(worktreeCwd, { recursive: true });
-        const symlinkCwd = path.join(linkParent, "innocent-project");
-        yield* fileSystem.symlink(worktreeCwd, symlinkCwd);
-        const linkedBaseDir = path.join(linkParent, "linked-base");
-        yield* fileSystem.symlink(realBaseDir, linkedBaseDir);
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
-          contents: claudeSessionLine(symlinkCwd),
-          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-        });
-
-        for (const configBaseDir of [realBaseDir, linkedBaseDir]) {
-          const result = yield* runScan({ claudeHomePath, codexHomePath, configBaseDir });
-          expect(result.candidates).toEqual([]);
-        }
-      }),
-    );
-
-    it.effect("excludes sandboxes in the current and previous worktrees folder settings", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const currentDir = yield* makeTempDir("onicode-worktrees-current-");
-        const previousDir = yield* makeTempDir("onicode-worktrees-previous-");
-        const linkParent = yield* makeTempDir("onicode-scanner-links-");
-
-        const currentCwd = path.join(currentDir, "onicode", "wt-1");
-        const previousCwd = path.join(previousDir, "onicode", "wt-2");
-        yield* fileSystem.makeDirectory(currentCwd, { recursive: true });
-        yield* fileSystem.makeDirectory(previousCwd, { recursive: true });
-        const linkedPreviousCwd = path.join(linkParent, "innocent-project");
-        yield* fileSystem.symlink(previousCwd, linkedPreviousCwd);
-        for (const [index, cwd] of [currentCwd, linkedPreviousCwd].entries()) {
-          yield* writeTranscript({
-            filePath: path.join(claudeHomePath, "projects", `-slug-${index}`, "a.jsonl"),
-            contents: claudeSessionLine(cwd),
-            mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-          });
-        }
-
-        const result = yield* runScan({
-          claudeHomePath,
-          codexHomePath,
-          worktreesDirectory: currentDir,
-          previousWorktreesDirectories: [previousDir],
-        });
-
-        expect(result.candidates).toEqual([]);
-      }),
-    );
-
-    it.effect("excludes sandboxes recorded by their real path when the base dir is a symlink", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const realBaseDir = yield* fileSystem.realPath(yield* makeTempDir("onicode-scanner-base-"));
-        const linkParent = yield* makeTempDir("onicode-scanner-links-");
-        const configBaseDir = path.join(linkParent, "oni-home");
-        yield* fileSystem.symlink(realBaseDir, configBaseDir);
-
-        const worktreeCwd = path.join(realBaseDir, "worktrees", "onicode", "wt-4");
-        yield* fileSystem.makeDirectory(worktreeCwd, { recursive: true });
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
-          contents: claudeSessionLine(worktreeCwd),
-          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-        });
-
-        const result = yield* runScan({ claudeHomePath, codexHomePath, configBaseDir });
-
-        expect(result.candidates).toEqual([]);
-      }),
-    );
-
-    it.effect.each([
-      {
-        name: "on a later line when the first records carry none",
-        contents: (line: string) =>
-          `{"type":"file-history-snapshot","messageId":"m1"}\n{"type":"queue-operation","operation":"enqueue"}\n${line}`,
-      },
-      {
-        name: "past the cwd of a truncated record",
-        contents: (line: string) =>
-          `{"cwd":"/partial","msg":\n{"padding":"${"x".repeat(16 * 1024)}",${line.slice(1)}`,
-      },
-      {
-        name: "in the last of duplicate keys",
-        contents: (line: string) => `{"cwd":"/first",${line.slice(1)}`,
-      },
-      {
-        name: "in the last of duplicate keys without a newline",
-        contents: (line: string) => `{"cwd":"/first",${line.slice(1, line.indexOf("\n"))}`,
-      },
-      {
-        name: "in the last of duplicate keys across a chunk boundary",
-        contents: (line: string) =>
-          `{"type":"summary","pad":"${"x".repeat(8 * 1024 - 60)}"}\n{"cwd":"/first","pad":"${"y".repeat(100)}",${line.slice(1)}`,
-      },
-      {
-        name: "past a record whose keys exceed the scan limit",
-        contents: (line: string) => `{"${"k".repeat(600 * 1024)}":1}\n${line}`,
-      },
-    ])("finds the cwd $name", ({ contents }) =>
+    it.effect("finds the cwd on a later line when the first records carry none", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
         const codexHomePath = yield* makeTempDir("onicode-codex-home-");
         const workspace = yield* makeTempDir("onicode-workspace-");
 
+        const contents = `{"type":"file-history-snapshot","messageId":"m1"}\n{"type":"queue-operation","operation":"enqueue"}\n${claudeSessionLine(workspace)}`;
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
-          contents: contents(claudeSessionLine(workspace)),
-          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-        });
-
-        const result = yield* runScan({ claudeHomePath, codexHomePath });
-
-        expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
-      }),
-    );
-
-    it.effect("attributes a Pi session only to its complete header workspace", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-01-01T00:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const piAgentDir = yield* makeTempDir("onicode-pi-agent-");
-        const projects = yield* makeTempDir("onicode-projects-");
-        const workspace = path.join(projects, "session-workspace");
-        const otherWorkspace = path.join(projects, "other-workspace");
-        yield* fileSystem.makeDirectory(workspace);
-        yield* fileSystem.makeDirectory(otherWorkspace);
-        const header = { type: "session", version: 3, id: "pi-session" };
-
-        yield* writeTranscript({
-          filePath: path.join(piAgentDir, "sessions", "--workspace--", "pi-session.jsonl"),
-          contents: [
-            encodeTranscriptRecord({ ...header, cwd: otherWorkspace }).slice(0, -1),
-            encodeTranscriptRecord({
-              type: "message",
-              id: "prompt",
-              parentId: null,
-              cwd: otherWorkspace,
-              timestamp: "2026-01-01T00:00:00.000Z",
-              message: { role: "user", content: "Review this project" },
-            }),
-            // An invalid timestamp fails record decoding but must not hide the workspace.
-            encodeTranscriptRecord({ ...header, cwd: workspace, timestamp: null }),
-          ].join("\n"),
-          mtimeMs: nowMs,
-        });
-
-        const result = yield* runScan({ claudeHomePath, codexHomePath, piAgentDir });
-        const threads = yield* runRecentThreads({
-          claudeHomePath,
-          codexHomePath,
-          piAgentDir,
-          workspaceRoot: workspace,
-        });
-
-        expect(
-          result.candidates.map((candidate) => path.relative(projects, candidate.path)),
-        ).toEqual(["session-workspace"]);
-        expect(threads).toMatchObject([{ providerSessionId: "pi-session" }]);
-      }),
-    );
-
-    it.effect("reads a complete transcript record at the exact chunk boundary", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const record = claudeSessionLine(workspace).split("\n")[0]!;
-        const prefix = '{"padding":"';
-        const suffix = `",${record.slice(1)}`;
-        const contents = `${prefix}${"x".repeat(32 * 1024 - prefix.length - suffix.length)}${suffix}`;
-
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-exact", "session.jsonl"),
           contents,
           mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
         });
 
         const result = yield* runScan({ claudeHomePath, codexHomePath });
 
-        expect(contents).toHaveLength(32 * 1024);
         expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
       }),
     );
@@ -1742,11 +1003,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-no-cwd", "a.jsonl"),
           contents: `{"type":"summary"}\n`,
-          mtimeMs: Date.parse("2026-05-02T00:00:00.000Z"),
-        });
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-cut-off", "a.jsonl"),
-          contents: `{"cwd":${JSON.stringify(claudeHomePath)},"message":"cut`,
           mtimeMs: Date.parse("2026-05-02T00:00:00.000Z"),
         });
         yield* writeTranscript({
@@ -1794,32 +1050,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           path.join(codexHomePath, "state_5.sqlite"),
           "not a database",
         );
-
-        const result = yield* runScan({ claudeHomePath, codexHomePath });
-
-        expect(result.candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
-          { path: workspace, threadCount: 1 },
-        ]);
-      }),
-    );
-    it.effect("discovers projects whose Codex rollouts are zstd-compressed", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        yield* writeCompressedTranscript({
-          filePath: path.join(
-            codexHomePath,
-            "sessions",
-            "2026",
-            "05",
-            "03",
-            "rollout-2026-05-03T00-00-00-019a5f00-0000-7000-8000-00000000000b.jsonl.zst",
-          ),
-          contents: codexRolloutLine(workspace),
-          mtimeMs: Date.parse("2026-05-03T00:00:00.000Z"),
-        });
 
         const result = yield* runScan({ claudeHomePath, codexHomePath });
 
@@ -1891,71 +1121,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("charges a compressed rollout its decoded bytes against the import budget", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const rollout = (name: string, prompt: string) => ({
-          filePath: path.join(
-            codexHomePath,
-            "sessions",
-            "2026",
-            "08",
-            "24",
-            `rollout-${name}.jsonl.zst`,
-          ),
-          contents: [
-            encodeTranscriptRecord({ type: "session_meta", payload: { id: name, cwd: workspace } }),
-            encodeTranscriptRecord({
-              type: "event_msg",
-              payload: { type: "user_message", message: prompt },
-            }),
-          ].join("\n"),
-        });
-        // About 1 MiB decoded from a few hundred bytes on disk.
-        const newer = rollout("newer", "x".repeat(1024 * 1024));
-        const older = rollout("older", "Older prompt");
-        yield* writeCompressedTranscript({ ...newer, mtimeMs: nowMs });
-        yield* writeCompressedTranscript({ ...older, mtimeMs: nowMs - 60_000 });
-        // The older rollout claims exactly what the 4 GiB budget keeps if the newer one paid its size on disk.
-        const onDisk = Number((yield* fileSystem.stat(newer.filePath)).size);
-        const resized = (target: string, info: FileSystem.File.Info) =>
-          target === older.filePath
-            ? { ...info, size: ByteSize.bytes(4 * 1024 * 1024 * 1024 - onDisk) }
-            : info;
-        const simulatedFileSystem = FileSystem.FileSystem.of({
-          ...fileSystem,
-          stat: (target) =>
-            fileSystem.stat(target).pipe(Effect.map((info) => resized(target, info))),
-          open: (target, options) =>
-            fileSystem.open(target, options).pipe(
-              Effect.map((file) => ({
-                ...file,
-                stat: file.stat.pipe(Effect.map((info) => resized(target, info))),
-                readAlloc: (size: number) => file.readAlloc(size),
-              })),
-            ),
-        });
-
-        const outcomes = yield* runRecentThreadOutcomes({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        }).pipe(Effect.provideService(FileSystem.FileSystem, simulatedFileSystem));
-
-        expect(
-          outcomes.map((outcome) =>
-            outcome._tag === "Importable" ? outcome.thread.providerSessionId : outcome._tag,
-          ),
-        ).toEqual(["newer", "Skipped"]);
-      }),
-    );
-
     it.effect("imports recent Claude, Codex, and Pi sessions for the selected project only", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -1967,7 +1132,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const workspace = yield* makeTempDir("onicode-workspace-");
         const otherWorkspace = yield* makeTempDir("onicode-workspace-other-");
 
-        const claudeRecent = "00000000-0000-4000-8000-00000000c1a0";
         const claudeTranscript = (cwd: string, sessionId: string) =>
           `${JSON.stringify({
             type: "user",
@@ -1984,7 +1148,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-selected", "claude-recent.jsonl"),
-          contents: claudeTranscript(workspace, claudeRecent),
+          contents: claudeTranscript(workspace, "claude-recent"),
           mtimeMs: nowMs - 24 * 60 * 60 * 1000,
         });
         yield* writeTranscript({
@@ -2108,7 +1272,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         expect(threads.map((thread) => thread.providerSessionId)).toEqual([
           "pi-recent",
           "codex-recent",
-          claudeRecent,
+          "claude-recent",
           "pi-v1",
         ]);
         expect(threads.map((thread) => thread.messages.map((message) => message.text))).toEqual([
@@ -2118,63 +1282,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           ["Legacy prompt", "Legacy answer"],
         ]);
         expect(threads[0]).toMatchObject({ source: "pi", title: "Pi refactor" });
-      }),
-    );
-
-    it.effect("imports older history behind 100 unreadable sessions", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const sessions = path.join(claudeHomePath, "pi-agent", "sessions", "--workspace--");
-        // Nesting past the JSON reader's depth limit makes a transcript unreadable.
-        const tooDeep = "[".repeat(130) + "]".repeat(130);
-        for (let index = 0; index < 100; index++) {
-          const header = encodeTranscriptRecord({
-            type: "session",
-            version: 3,
-            id: `unreadable-${index}`,
-            cwd: workspace,
-          });
-          yield* writeTranscript({
-            filePath: path.join(sessions, `unreadable-${index}.jsonl`),
-            contents: `${header}\n${tooDeep}\n`,
-            mtimeMs: nowMs - (index + 1) * 1_000,
-          });
-        }
-        yield* writeTranscript({
-          filePath: path.join(sessions, "older.jsonl"),
-          contents:
-            [
-              { type: "session", version: 3, id: "older", cwd: workspace },
-              {
-                type: "message",
-                id: "a1",
-                parentId: null,
-                message: { role: "user", content: "Review this change" },
-              },
-              {
-                type: "message",
-                id: "a2",
-                parentId: "a1",
-                message: { role: "assistant", content: [{ type: "text", text: "Looks good" }] },
-              },
-            ]
-              .map((record) => encodeTranscriptRecord(record))
-              .join("\n") + "\n",
-          mtimeMs: nowMs - 200_000,
-        });
-
-        const threads = yield* runRecentThreads({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(threads.map((thread) => thread.providerSessionId)).toEqual(["older"]);
       }),
     );
 
@@ -2216,79 +1323,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         });
 
         expect(threads[0]?.providerInstanceId).toBe("codex-work");
-      }),
-    );
-
-    it.effect("titles Codex sessions with their newest saved Codex name", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-
-        yield* writeTranscript({
-          filePath: path.join(codexHomePath, "sessions", "2026", "08", "24", "rollout-named.jsonl"),
-          contents: [
-            encodeTranscriptRecord({
-              type: "session_meta",
-              payload: { id: "named-session", cwd: workspace },
-            }),
-            encodeTranscriptRecord({
-              type: "event_msg",
-              payload: {
-                type: "user_message",
-                message:
-                  '<external_codex_apps_open_page>{"page_id":null}</external_codex_apps_open_page>\nHey, what\'s up?',
-              },
-            }),
-          ].join("\n"),
-          mtimeMs: nowMs,
-        });
-        yield* fileSystem.writeFileString(
-          path.join(codexHomePath, "session_index.jsonl"),
-          [
-            { id: "named-session", thread_name: "First name" },
-            { id: "other-session", thread_name: "Other chat" },
-            { id: "named-session", thread_name: "Renamed chat" },
-            { id: "named-session", thread_name: " " },
-          ]
-            .map((entry) => `${encodeTranscriptRecord({ ...entry, updated_at: "unknown" })}\n`)
-            .join(""),
-        );
-
-        const threads = yield* runRecentThreads({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(threads.map((thread) => thread.title)).toEqual(["Renamed chat"]);
-
-        const tailRename = `${encodeTranscriptRecord({
-          id: "named-session",
-          thread_name: "Tail rename",
-          updated_at: "unknown",
-        })}\n`;
-        const tailPadding = `${"x".repeat(1024 * 1024 - Buffer.byteLength(tailRename) - 1)}\n`;
-        yield* fileSystem.writeFileString(
-          path.join(codexHomePath, "session_index.jsonl"),
-          `${encodeTranscriptRecord({
-            id: "named-session",
-            thread_name: "Older name",
-            updated_at: "unknown",
-          })}\n${tailRename}${tailPadding}`,
-        );
-
-        const tailBoundaryThreads = yield* runRecentThreads({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(tailBoundaryThreads.map((thread) => thread.title)).toEqual(["Tail rename"]);
       }),
     );
 
@@ -2426,308 +1460,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect.each([
-      { layout: "plain" },
-      { layout: "symlinked into Downloads" },
-      { layout: "removed worktree recorded through a Downloads link" },
-    ] as const)(
-      "does not file Onicode sandbox chats under the Codex project they were moved into ($layout base dir)",
-      ({ layout }) =>
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
-          yield* TestClock.setTime(nowMs);
-          const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-          const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-          const homeDir = yield* makeTempDir("onicode-home-");
-          let configBaseDir = yield* makeTempDir("onicode-scanner-base-");
-          let realBaseDir = configBaseDir;
-          if (layout === "symlinked into Downloads") {
-            // A Downloads folder is scratch, so only the base's real spelling tells the sandbox apart.
-            realBaseDir = path.join(homeDir, "Downloads", "oni-data");
-            yield* fileSystem.makeDirectory(realBaseDir, { recursive: true });
-            configBaseDir = path.join(homeDir, "oni-link");
-            yield* fileSystem.symlink(realBaseDir, configBaseDir);
-          }
-          const projectDir = path.join(homeDir, "code", "my-project");
-          const sandboxDir = path.join(realBaseDir, "worktrees", "my-project", "wt-1");
-          yield* fileSystem.makeDirectory(projectDir, { recursive: true });
-          let sandboxCwd = sandboxDir;
-          if (layout === "removed worktree recorded through a Downloads link") {
-            // An archived thread's worktree is gone, so only its nearest existing parent resolves.
-            yield* fileSystem.makeDirectory(path.dirname(sandboxDir), { recursive: true });
-            yield* fileSystem.makeDirectory(path.join(homeDir, "Downloads"), { recursive: true });
-            const link = path.join(homeDir, "Downloads", "wt-link");
-            yield* fileSystem.symlink(path.dirname(sandboxDir), link);
-            sandboxCwd = path.join(link, "wt-1");
-          } else {
-            yield* fileSystem.makeDirectory(sandboxDir, { recursive: true });
-          }
-
-          const projectId = "019a5f00-0000-7000-8000-000000000101";
-          const chats = [
-            {
-              id: "019a5f00-0000-7000-8000-00000000010a",
-              cwd: projectDir,
-              message: "Started in the project",
-            },
-            {
-              id: "019a5f00-0000-7000-8000-00000000010b",
-              cwd: sandboxCwd,
-              message: "Started in an Onicode worktree",
-            },
-          ];
-          const rolloutPaths: Array<string> = [];
-          for (const [index, chat] of chats.entries()) {
-            const filePath = path.join(
-              codexHomePath,
-              "sessions",
-              "2026",
-              "11",
-              "08",
-              `rollout-2026-11-08T08-0${index}-00-${chat.id}.jsonl`,
-            );
-            rolloutPaths.push(filePath);
-            yield* writeTranscript({
-              filePath,
-              contents: [
-                encodeTranscriptRecord({
-                  type: "session_meta",
-                  payload: { id: chat.id, cwd: chat.cwd },
-                }),
-                encodeTranscriptRecord({ type: "turn_context", payload: { cwd: chat.cwd } }),
-                encodeTranscriptRecord({
-                  type: "event_msg",
-                  payload: { type: "user_message", message: chat.message },
-                }),
-              ].join("\n"),
-              mtimeMs: nowMs - 60_000 + index,
-            });
-          }
-          yield* Effect.sync(() => {
-            const db = new NodeSqlite.DatabaseSync(path.join(codexHomePath, "state_5.sqlite"));
-            try {
-              db.exec(`
-              CREATE TABLE projects (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                metadata TEXT NOT NULL DEFAULT '{}',
-                position INTEGER NOT NULL,
-                created_at_ms INTEGER NOT NULL,
-                updated_at_ms INTEGER NOT NULL
-              );
-              CREATE TABLE project_roots (
-                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-                position INTEGER NOT NULL,
-                path TEXT NOT NULL,
-                PRIMARY KEY (project_id, position)
-              );
-              CREATE TABLE threads (
-                id TEXT PRIMARY KEY,
-                rollout_path TEXT NOT NULL,
-                cwd TEXT NOT NULL,
-                project_id TEXT REFERENCES projects(id) ON DELETE SET NULL
-              );
-            `);
-              db.prepare("INSERT INTO projects VALUES (?, ?, '{}', 0, ?, ?)").run(
-                projectId,
-                "my-project",
-                nowMs,
-                nowMs,
-              );
-              db.prepare("INSERT INTO project_roots VALUES (?, 0, ?)").run(projectId, projectDir);
-              const insertThread = db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?)");
-              for (const [index, chat] of chats.entries()) {
-                insertThread.run(chat.id, rolloutPaths[index]!, chat.cwd, projectId);
-              }
-            } finally {
-              db.close();
-            }
-          });
-
-          const threads = yield* runRecentThreads({
-            claudeHomePath,
-            codexHomePath,
-            configBaseDir,
-            workspaceRoot: projectDir,
-          }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
-          expect(threads.map((thread) => thread.title)).toEqual(["Started in the project"]);
-
-          const result = yield* runScan({ claudeHomePath, codexHomePath, configBaseDir }).pipe(
-            Effect.provideService(HostProcess.HomeDirectory, homeDir),
-          );
-          expect(result.candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual(
-            [{ path: projectDir, threadCount: 1 }],
-          );
-        }),
-    );
-
-    it.effect("imports a rewound Codex thread with the history its new rollout inherits", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const threadId = "019a0000-0000-7000-8000-000000000001";
-        const rolloutId = "019a0000-0000-7000-8000-000000000002";
-        const sessionsDir = path.join(codexHomePath, "sessions", "2026", "08", "24");
-        const prompt = (message: string) =>
-          encodeTranscriptRecord({ type: "event_msg", payload: { type: "user_message", message } });
-        const reply = (text: string) =>
-          encodeTranscriptRecord({
-            type: "response_item",
-            payload: {
-              type: "message",
-              role: "assistant",
-              content: [{ type: "output_text", text }],
-            },
-          });
-        const keptHistory = [
-          encodeTranscriptRecord({
-            type: "session_meta",
-            payload: { id: threadId, cwd: workspace, history_mode: "paginated" },
-          }),
-          prompt("Keep the first request"),
-          reply("First reply"),
-        ]
-          .map((record) => `${record}\n`)
-          .join("");
-
-        yield* writeTranscript({
-          filePath: path.join(sessionsDir, `rollout-2026-08-24T10-00-00-${threadId}.jsonl`),
-          contents: `${keptHistory}${prompt("Rewound request")}\n${reply("Rewound reply")}\n`,
-          mtimeMs: nowMs - 60_000,
-        });
-        yield* writeTranscript({
-          filePath: path.join(
-            sessionsDir,
-            `rollout-2026-08-24T11-00-00-${threadId}_${rolloutId}.jsonl`,
-          ),
-          contents: [
-            encodeTranscriptRecord({
-              type: "session_meta",
-              payload: {
-                id: threadId,
-                cwd: workspace,
-                history_mode: "paginated",
-                history_base: {
-                  thread_id: threadId,
-                  end_ordinal_exclusive: 3,
-                  end_byte_offset: Buffer.byteLength(keptHistory),
-                },
-              },
-            }),
-            prompt("Ask again"),
-            reply("Final reply"),
-          ].join("\n"),
-          mtimeMs: nowMs,
-        });
-
-        const threads = yield* runRecentThreads({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(
-          threads.map((thread) => ({
-            id: thread.providerSessionId,
-            title: thread.title,
-            messages: thread.messages.map((message) => message.text),
-          })),
-        ).toEqual([
-          {
-            id: threadId,
-            title: "Keep the first request",
-            messages: ["Keep the first request", "First reply", "Ask again", "Final reply"],
-          },
-        ]);
-      }),
-    );
-
-    it.effect("charges a short compressed history base only the bytes it decoded", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const threadId = "019a0000-0000-7000-8000-000000000001";
-        const rolloutId = "019a0000-0000-7000-8000-000000000002";
-        const sessionsDir = path.join(codexHomePath, "sessions", "2026", "08", "24");
-        const prompt = (message: string) =>
-          encodeTranscriptRecord({ type: "event_msg", payload: { type: "user_message", message } });
-        // The ancestor ends long before the offset the rewound rollout declares for it.
-        yield* writeCompressedTranscript({
-          filePath: path.join(sessionsDir, `rollout-2026-08-24T09-00-00-${threadId}.jsonl.zst`),
-          contents: `${encodeTranscriptRecord({
-            type: "session_meta",
-            payload: { id: threadId, cwd: workspace, history_mode: "paginated" },
-          })}\n${prompt("Short ancestor")}\n`,
-          mtimeMs: nowMs - 120_000,
-        });
-        yield* writeTranscript({
-          filePath: path.join(
-            sessionsDir,
-            `rollout-2026-08-24T11-00-00-${threadId}_${rolloutId}.jsonl`,
-          ),
-          contents: [
-            encodeTranscriptRecord({
-              type: "session_meta",
-              payload: {
-                id: threadId,
-                cwd: workspace,
-                history_mode: "paginated",
-                history_base: {
-                  thread_id: threadId,
-                  end_ordinal_exclusive: 2,
-                  end_byte_offset: 4 * 1024 * 1024 * 1024 - 4096,
-                },
-              },
-            }),
-            prompt("Ask again"),
-          ].join("\n"),
-          mtimeMs: nowMs,
-        });
-        // Larger than what is left of the 4 GiB budget if the declared offset were charged.
-        yield* writeTranscript({
-          filePath: path.join(sessionsDir, "rollout-older.jsonl"),
-          contents: [
-            encodeTranscriptRecord({
-              type: "session_meta",
-              payload: { id: "older-session", cwd: workspace },
-            }),
-            prompt("x".repeat(8192)),
-          ].join("\n"),
-          mtimeMs: nowMs - 60_000,
-        });
-
-        const outcomes = yield* runRecentThreadOutcomes({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(
-          outcomes.flatMap((outcome) =>
-            outcome._tag === "Importable" ? [outcome.thread.providerSessionId] : [],
-          ),
-        ).toContain("older-session");
-      }),
-    );
-
     it.effect("imports Codex history whose base rollout was archived", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
         yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("oni-claude-home-");
-        const codexHomePath = yield* makeTempDir("oni-codex-home-");
-        const workspace = yield* makeTempDir("oni-workspace-");
+        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
+        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
+        const workspace = yield* makeTempDir("onicode-workspace-");
         const threadId = "019a0000-0000-7000-8000-000000000001";
         const rolloutId = "019a0000-0000-7000-8000-000000000002";
         const prompt = (message: string) =>
@@ -2887,287 +1627,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("suppresses duplicate session copies without reporting a skipped import", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const contents = [
-          encodeTranscriptRecord({
-            type: "session_meta",
-            payload: { id: "copied-session", cwd: workspace },
-          }),
-          encodeTranscriptRecord({
-            type: "event_msg",
-            payload: { type: "user_message", message: "Import this session once" },
-          }),
-        ].join("\n");
-
-        for (const [name, mtimeMs] of [
-          ["rollout-copy-a.jsonl", nowMs],
-          ["rollout-copy-b.jsonl", nowMs - 1],
-        ] as const) {
-          yield* writeTranscript({
-            filePath: path.join(codexHomePath, "sessions", "2026", "08", "24", name),
-            contents,
-            mtimeMs,
-          });
-        }
-
-        const outcomes = yield* runRecentThreadOutcomes({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(outcomes.map((outcome) => outcome._tag)).toEqual(["Importable", "Duplicate"]);
-        expect(outcomes[0]).toMatchObject({
-          _tag: "Importable",
-          thread: { providerSessionId: "copied-session" },
-        });
-      }),
-    );
-
-    it.effect("ignores sessions without visible messages without spending the import budget", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const codexRollout = (name: string) =>
-          path.join(codexHomePath, "sessions", "2026", "08", "24", `rollout-${name}.jsonl`);
-        const signInError = (index: number) => [
-          { type: "user", message: { role: "user", content: `plugin ${index}` }, cwd: workspace },
-          {
-            type: "assistant",
-            message: {
-              role: "assistant",
-              model: "<synthetic>",
-              content: [{ type: "text", text: "Invalid API key · Please run /login" }],
-            },
-            cwd: workspace,
-          },
-        ];
-        // Newer empty sessions would exhaust the 100-transcript import budget before any real one.
-        // So would sessions Claude Code answered only with its own errors, however long.
-        const errorSessions = Array.from({ length: 100 }, (_, index) => ({
-          filePath: path.join(claudeHomePath, "projects", "-slug", `claude-error-${index}.jsonl`),
-          records: Array.from({ length: index === 0 ? 101 : 1 }, (_, turn) =>
-            signInError(turn),
-          ).flat(),
-        }));
-        const emptySessions = Array.from({ length: 100 }, (_, index) =>
-          index % 2 === 0
-            ? {
-                filePath: codexRollout(`empty-${index}`),
-                records: [
-                  {
-                    type: "session_meta",
-                    payload: { id: `codex-empty-${index}`, cwd: workspace, source: "vscode" },
-                  },
-                  {
-                    type: "event_msg",
-                    payload: {
-                      type: "thread_settings_applied",
-                      thread_settings: { cwd: workspace },
-                    },
-                  },
-                ],
-              }
-            : {
-                filePath: path.join(
-                  claudeHomePath,
-                  "projects",
-                  "-slug",
-                  `claude-empty-${index}.jsonl`,
-                ),
-                records: [
-                  { type: "system", subtype: "informational", content: "Status", cwd: workspace },
-                  {
-                    type: "user",
-                    isMeta: true,
-                    message: {
-                      role: "user",
-                      content: "<local-command-caveat>Caveat</local-command-caveat>",
-                    },
-                    cwd: workspace,
-                  },
-                ],
-              },
-        );
-        const transcripts = [
-          ...errorSessions,
-          ...emptySessions,
-          // Without session_meta there is no resumable session ID, so no later run imports these
-          // either: they return their transcript slots and are not counted as skipped.
-          ...Array.from({ length: 100 }, (_, index) => ({
-            filePath: codexRollout(`unusable-${index}`),
-            records: [
-              { type: "turn_context", payload: { cwd: workspace } },
-              {
-                type: "event_msg",
-                payload: { type: "user_message", message: "Import this prompt" },
-              },
-            ],
-          })),
-          // Claude Code resumes only a UUID session id, which here comes from the file name.
-          ...Array.from({ length: 100 }, (_, index) => ({
-            filePath: path.join(claudeHomePath, "projects", "-slug", `not-a-uuid-${index}.jsonl`),
-            records: [
-              {
-                type: "user",
-                message: { role: "user", content: `Prompt ${index}` },
-                cwd: workspace,
-              },
-              {
-                type: "assistant",
-                message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
-                cwd: workspace,
-              },
-            ],
-          })),
-          {
-            filePath: codexRollout("real"),
-            records: [
-              { type: "session_meta", payload: { id: "real-session", cwd: workspace } },
-              {
-                type: "event_msg",
-                payload: { type: "user_message", message: "Import this prompt" },
-              },
-            ],
-          },
-        ];
-        for (const [index, { filePath, records }] of transcripts.entries()) {
-          yield* writeTranscript({
-            filePath,
-            contents: records.map((record) => encodeTranscriptRecord(record)).join("\n"),
-            mtimeMs: nowMs - index * 60_000,
-          });
-        }
-
-        const outcomes = yield* runRecentThreadOutcomes({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(
-          outcomes.map((outcome) =>
-            outcome._tag === "Importable" ? outcome.thread.providerSessionId : outcome._tag,
-          ),
-        ).toEqual(["real-session"]);
-      }),
-    );
-
-    it.effect("skips a rewound Codex rollout whose inherited history is unavailable", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const threadId = "019a0000-0000-7000-8000-000000000001";
-        // The ancestor rollout is missing. One rollout added no messages of its own; the other
-        // added only a reply, so its prompt is in the missing history too.
-        for (const [index, own] of [
-          [2, []],
-          [
-            3,
-            [
-              {
-                type: "response_item",
-                payload: {
-                  type: "message",
-                  role: "assistant",
-                  content: [{ type: "output_text", text: "Done" }],
-                },
-              },
-            ],
-          ],
-        ] as const) {
-          const rolloutId = `019a0000-0000-7000-8000-00000000000${index}`;
-          yield* writeTranscript({
-            filePath: path.join(
-              codexHomePath,
-              "sessions",
-              "2026",
-              "08",
-              "24",
-              `rollout-2026-08-24T11-00-0${index}-${threadId}_${rolloutId}.jsonl`,
-            ),
-            contents: [
-              {
-                type: "session_meta",
-                payload: {
-                  id: threadId,
-                  cwd: workspace,
-                  history_mode: "paginated",
-                  history_base: {
-                    thread_id: threadId,
-                    end_ordinal_exclusive: 3,
-                    end_byte_offset: 512,
-                  },
-                },
-              },
-              ...own,
-            ]
-              .map((record) => encodeTranscriptRecord(record))
-              .join("\n"),
-            mtimeMs: nowMs - index,
-          });
-        }
-
-        const outcomes = yield* runRecentThreadOutcomes({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(outcomes).toEqual([{ _tag: "Skipped" }, { _tag: "Skipped" }]);
-      }),
-    );
-
-    it.effect("skips excessive records without blocking an older valid transcript", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-record-budget-claude-");
-        const codexHomePath = yield* makeTempDir("onicode-record-budget-codex-");
-        const workspace = yield* makeTempDir("onicode-record-budget-workspace-");
-        // The newer transcript retains 100,001 records; the older one exactly 100,000.
-        for (const [sessionId, recordCount, mtimeMs] of [
-          ["excessive", 100_001, nowMs],
-          ["older", 100_000, nowMs - 1_000],
-        ] as const) {
-          yield* writeTranscript({
-            filePath: path.join(
-              claudeHomePath,
-              "pi-agent",
-              "sessions",
-              "--workspace--",
-              `${sessionId}.jsonl`,
-            ),
-            contents: makePiToolResultTranscript(sessionId, workspace, recordCount),
-            mtimeMs,
-          });
-        }
-        const outcomes = yield* runRecentThreadOutcomes({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-        expect(outcomes.map((outcome) => outcome._tag)).toEqual(["Skipped", "Importable"]);
-        expect(outcomes[1]).toMatchObject({ thread: { providerSessionId: "older" } });
-      }),
-    );
-
     it.effect("imports a Claude session whose first prompt carries an image over 1 MiB", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -3176,7 +1635,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("onicode-large-image-claude-");
         const codexHomePath = yield* makeTempDir("onicode-large-image-codex-");
         const workspace = yield* makeTempDir("onicode-large-image-workspace-");
-        const sessionId = "6f1d2c3b-4a5e-4f60-8a71-92b3c4d5e6f7";
+        const sessionId = "large-image-session";
         const contents = [
           { type: "queue-operation", operation: "enqueue", sessionId },
           { type: "queue-operation", operation: "dequeue", sessionId },
@@ -3222,42 +1681,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         });
 
         expect(threads.map((thread) => thread.providerSessionId)).toEqual([sessionId]);
-      }),
-    );
-
-    it.effect("imports every transcript that fits the per-file record limit", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-shared-records-claude-");
-        const codexHomePath = yield* makeTempDir("onicode-shared-records-codex-");
-        const workspace = yield* makeTempDir("onicode-shared-records-workspace-");
-        // Together these exceed 100,000 records, but each one is individually valid.
-        const recordCounts = [20_000, 20_000, 20_000, 58_000];
-        for (const [index, recordCount] of recordCounts.entries()) {
-          yield* writeTranscript({
-            filePath: path.join(
-              claudeHomePath,
-              "pi-agent",
-              "sessions",
-              "--workspace--",
-              `${index}.jsonl`,
-            ),
-            contents: makePiToolResultTranscript(`session-${index}`, workspace, recordCount),
-            mtimeMs: nowMs - index * 1_000,
-          });
-        }
-        const outcomes = yield* runRecentThreadOutcomes({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-        expect(
-          outcomes.map((outcome) =>
-            outcome._tag === "Importable" ? outcome.thread.providerSessionId : outcome._tag,
-          ),
-        ).toEqual(["session-0", "session-1", "session-2", "session-3"]);
       }),
     );
 
@@ -3335,181 +1758,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("lists projects whose transcripts sit behind already-imported ones", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-hidden-project-claude-");
-        const codexHomePath = yield* makeTempDir("onicode-hidden-project-codex-");
-        const imported = yield* makeTempDir("onicode-hidden-project-imported-");
-        const hidden = yield* makeTempDir("onicode-hidden-project-hidden-");
-        const hiddenSessionId = "00000000-0000-4000-8000-000000000100";
-        for (const index of Array.from({ length: 101 }, (_, value) => value)) {
-          const sessionId = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
-          yield* writeTranscript({
-            filePath: path.join(claudeHomePath, "projects", "p", `${sessionId}.jsonl`),
-            contents:
-              "{}\n".repeat(999) +
-              `${encodeTranscriptRecord({
-                type: "user",
-                cwd: index === 100 ? hidden : imported,
-                sessionId,
-                message: { role: "user", content: `Prompt ${index}` },
-              })}\n`,
-            mtimeMs: nowMs - (index + 1) * 60_000,
-          });
-        }
-
-        const scans = yield* Effect.gen(function* () {
-          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-          const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
-          const before = yield* scanner.scan;
-          const outcomes = yield* scanner.recentThreads(imported).pipe(Stream.runCollect);
-          const sources = Array.from(outcomes).flatMap((outcome) =>
-            outcome._tag === "Importable" ? [outcome.source] : [],
-          );
-          // A record whose file identity no longer matches must not lend its cwd.
-          const newest = sources[0]!;
-          for (const source of [
-            ...sources,
-            {
-              ...newest,
-              providerSessionId: hiddenSessionId,
-              filePath: path.join(claudeHomePath, "projects", "p", `${hiddenSessionId}.jsonl`),
-            },
-          ]) {
-            const threadId = ThreadId.make(
-              `import:${source.providerInstanceId}:${source.providerSessionId}`,
-            );
-            yield* runtimes.upsert({
-              threadId,
-              providerName: source.provider,
-              providerInstanceId: source.providerInstanceId,
-              adapterKey: source.provider,
-              runtimeMode: "full-access",
-              status: "stopped",
-              lastSeenAt: "2026-01-01T00:00:00.000Z",
-              resumeCursor: null,
-              runtimePayload: { cwd: imported },
-            });
-            yield* runtimes.recordImportedTranscript({ threadId, source });
-          }
-          return { before, after: yield* scanner.scan };
-        }).pipe(
-          Effect.provide(
-            layerScannerTest({
-              claudeHomePath,
-              codexHomePath,
-            }),
-          ),
-        );
-
-        expect(scans.before.candidates.map((candidate) => candidate.path)).toEqual([imported]);
-        expect(scans.after.candidates.map((candidate) => candidate.path)).toEqual([
-          imported,
-          hidden,
-        ]);
-      }),
-    );
-
-    for (const source of ["claudeAgent", "codex"] as const) {
-      for (const replacement of [
-        "same root",
-        "other root",
-        "symlink alias",
-        "other then same",
-      ] as const) {
-        it.effect.skipIf(replacement === "symlink alias" && !symlinksSupported)(
-          `rechecks ${source} snapshot cwd after replacement with ${replacement}`,
-          () =>
-            Effect.gen(function* () {
-              const path = yield* Path.Path;
-              const fileSystem = yield* FileSystem.FileSystem;
-              const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-              yield* TestClock.setTime(nowMs);
-              const fixture = yield* makeTempDir("onicode-replaced-cwd-");
-              const workspace = path.join(fixture, "original");
-              const otherWorkspace = path.join(fixture, "other");
-              const alias = path.join(fixture, "alias");
-              const claudeHomePath = path.join(fixture, "claude");
-              const codexHomePath = path.join(fixture, "codex");
-              yield* fileSystem.makeDirectory(workspace);
-              yield* fileSystem.makeDirectory(otherWorkspace);
-              if (replacement === "symlink alias") yield* fileSystem.symlink(workspace, alias);
-              const replacementSession = "00000000-0000-4000-8000-0000000000e5";
-              const filePath =
-                source === "codex"
-                  ? path.join(
-                      codexHomePath,
-                      "sessions",
-                      "2026",
-                      "08",
-                      "24",
-                      "rollout-replaced.jsonl",
-                    )
-                  : path.join(claudeHomePath, "projects", "p", "replaced.jsonl");
-              const makeContents = (cwd: string, text: string, laterCwd?: string) =>
-                [
-                  ...(source === "codex"
-                    ? [
-                        { type: "session_meta", payload: { id: replacementSession, cwd } },
-                        { type: "event_msg", payload: { type: "user_message", message: text } },
-                      ]
-                    : [
-                        {
-                          type: "user",
-                          cwd,
-                          sessionId: replacementSession,
-                          message: { content: text },
-                        },
-                      ]),
-                  ...(laterCwd === undefined ? [] : [{ cwd: laterCwd }]),
-                ]
-                  .map((record) => encodeTranscriptRecord(record))
-                  .join("\n");
-              yield* writeTranscript({
-                filePath,
-                contents: makeContents(workspace, "Original prompt"),
-                mtimeMs: nowMs,
-              });
-
-              yield* Effect.gen(function* () {
-                const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-                const scan = yield* scanner.scan;
-                expect(scan.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
-                const replacementCwd =
-                  replacement === "symlink alias"
-                    ? alias
-                    : replacement === "same root"
-                      ? workspace
-                      : otherWorkspace;
-                yield* fileSystem.remove(filePath);
-                yield* writeTranscript({
-                  filePath,
-                  contents: makeContents(
-                    replacementCwd,
-                    "Replacement prompt",
-                    replacement === "other then same" ? workspace : undefined,
-                  ),
-                  mtimeMs: nowMs,
-                });
-                const outcomes = yield* scanner.recentThreads(workspace).pipe(Stream.runCollect);
-                if (replacement === "same root" || replacement === "symlink alias") {
-                  expect(outcomes).toHaveLength(1);
-                  expect(outcomes[0]).toMatchObject({
-                    _tag: "Importable",
-                    thread: { messages: [{ text: "Replacement prompt" }] },
-                  });
-                } else {
-                  expect(outcomes).toEqual([]);
-                }
-              }).pipe(Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })));
-            }),
-        );
-      }
-    }
-
     it.effect("ignores scanned sessions after disabling an instance or changing its home", () =>
       Effect.gen(function* () {
         const { scanner, settings, codexHomePath, workspace, opens } =
@@ -3535,6 +1783,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         expect((yield* read)[0]?._tag).toBe("Importable");
       }),
     );
+
     it.effect("checks file identity and provider before skipping completed history", () =>
       Effect.gen(function* () {
         const fixture = yield* makeFileIdentityFixture(42n, 43n);
@@ -3565,58 +1814,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect(
-      "imports same-metadata replacements with exact large file IDs and backfills legacy IDs once",
-      () =>
-        Effect.gen(function* () {
-          const fixture = yield* makeFileIdentityFixture();
-          const { scanner, workspace } = fixture;
-          const initial = yield* scanner.recentThreads(workspace).pipe(Stream.runCollect);
-          const imported = initial[0];
-          expect(imported?._tag).toBe("Importable");
-          if (imported?._tag !== "Importable") return;
-
-          yield* fixture.replace;
-          const replaced = yield* scanner
-            .recentThreads(workspace, [imported.source])
-            .pipe(Stream.runCollect);
-          expect(replaced[0]).toMatchObject({
-            _tag: "Importable",
-            thread: { providerSessionId: "replaced-session" },
-            source: {
-              ...imported.source,
-              providerSessionId: "replaced-session",
-              inode: "10000000000000000",
-            },
-          });
-          expect(imported.source.inode).toBe("10000000000000001");
-          if (replaced[0]?._tag !== "Importable") return;
-
-          const roundedInode = Number(imported.source.inode);
-          expect(Number.isSafeInteger(roundedInode)).toBe(false);
-          expect(String(roundedInode)).toBe(replaced[0].source.inode);
-          for (const inode of [null, roundedInode]) {
-            const legacy = decodeImportSource({ ...imported.source, inode });
-            const opensBeforeBackfill = fixture.opens();
-            const backfilled = yield* scanner
-              .recentThreads(workspace, [legacy])
-              .pipe(Stream.runCollect);
-            expect(backfilled[0]).toMatchObject({
-              _tag: "Importable",
-              thread: { providerSessionId: "replaced-session" },
-              source: replaced[0].source,
-            });
-            expect(fixture.opens()).toBe(opensBeforeBackfill + 1);
-            if (backfilled[0]?._tag !== "Importable") return;
-            const completed = yield* scanner
-              .recentThreads(workspace, [backfilled[0].source])
-              .pipe(Stream.runCollect);
-            expect(completed[0]?._tag).toBe("AlreadyImported");
-            expect(fixture.opens()).toBe(opensBeforeBackfill + 1);
-          }
-        }),
-    );
-
     it.effect("imports long Claude tool history with metadata from discarded records", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -3625,9 +1822,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("onicode-long-claude-");
         const codexHomePath = yield* makeTempDir("onicode-long-codex-");
         const workspace = yield* makeTempDir("onicode-long-workspace-");
-        const latestSession = "00000000-0000-4000-8000-0000000001a7";
         const record = (fields: Record<string, unknown>) =>
-          encodeTranscriptRecord({ sessionId: "00000000-0000-4000-8000-000000000f15", ...fields });
+          encodeTranscriptRecord({ sessionId: "first-session", ...fields });
         const toolResult = record({
           type: "user",
           cwd: path.join(workspace, "later-cwd"),
@@ -3676,7 +1872,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             }),
             record({ type: "custom-title", customTitle: "Renamed conversation" }),
             record({ type: "ai-title", aiTitle: "Newest title" }),
-            record({ type: "attachment", sessionId: latestSession }),
+            record({ type: "attachment", sessionId: "latest-session" }),
           ].join("\n"),
           mtimeMs: nowMs,
         });
@@ -3689,7 +1885,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         expect(threads).toMatchObject([
           {
-            providerSessionId: latestSession,
+            providerSessionId: "latest-session",
             title: "Renamed conversation",
             model: "claude-sonnet-5-5",
             messages: [
@@ -3700,212 +1896,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             ],
           },
         ]);
-      }),
-    );
-
-    it.effect("imports long Claude history beyond the selected-history and record limits", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-long-conversation-claude-");
-        const codexHomePath = yield* makeTempDir("onicode-long-conversation-codex-");
-        const workspace = yield* makeTempDir("onicode-long-conversation-workspace-");
-        const record = (fields: Record<string, unknown>) =>
-          encodeTranscriptRecord({ sessionId: "00000000-0000-4000-8000-00000000010e", ...fields });
-        const longText = "x".repeat(64 * 1024);
-        const middleCount = 600;
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-slug", "claude-long.jsonl"),
-          contents: [
-            record({
-              type: "user",
-              cwd: workspace,
-              message: { role: "user", content: "First prompt" },
-            }),
-            // 600 x 64 KiB exceeds the 32 MiB selected-history budget; the shown window fits.
-            ...Array.from({ length: middleCount }, (_, index) => {
-              const role = index % 2 === 0 ? "assistant" : "user";
-              return record({ type: role, message: { role, content: longText } });
-            }),
-            // Tool and progress records push the file past the 100,000-record limit.
-            ...Array.from({ length: 100_000 }, () => "{}"),
-            record({ type: "user", message: { role: "user", content: "Latest prompt" } }),
-          ].join("\n"),
-          mtimeMs: nowMs - 60_000,
-        });
-
-        const outcomes = yield* runRecentThreadOutcomes({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(outcomes.map((outcome) => outcome._tag)).toEqual(["Importable"]);
-        const thread = outcomes[0]?._tag === "Importable" ? outcomes[0].thread : undefined;
-        expect(thread?.messages[0]).toMatchObject({ role: "user", text: "First prompt" });
-        expect(thread?.messages.at(-1)).toMatchObject({ role: "user", text: "Latest prompt" });
-        expect(thread?.messages).toHaveLength(200);
-        expect(thread?.omittedMessageCount).toBe(middleCount + 2 - 200);
-      }),
-    );
-
-    it.effect("imports a late first Claude prompt once when older replies are dropped", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-late-prompt-claude-");
-        const codexHomePath = yield* makeTempDir("onicode-late-prompt-codex-");
-        const workspace = yield* makeTempDir("onicode-late-prompt-workspace-");
-        const latePrompt = "00000000-0000-4000-8000-000000001a7e";
-        const contents = [
-          encodeTranscriptRecord({ type: "attachment", sessionId: latePrompt, cwd: workspace }),
-          // The first prompt is still among the latest 200 messages after older replies drop out.
-          ...Array.from({ length: 250 }, (_, index) => {
-            const role = index < 60 || index % 2 === 1 ? "assistant" : "user";
-            return encodeTranscriptRecord({
-              type: role,
-              sessionId: latePrompt,
-              message: { role, content: `${role} ${index}` },
-            });
-          }),
-        ].join("\n");
-        const filePath = path.join(claudeHomePath, "projects", "-slug", "late-prompt.jsonl");
-        yield* writeTranscript({ filePath, contents, mtimeMs: nowMs - 60_000 });
-
-        const [thread] = yield* runRecentThreads({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
-
-        expect(thread?.messages[0]).toMatchObject({ role: "assistant", text: "assistant 50" });
-        expect(thread).toEqual(
-          AgentSessionScanner.parseAgentSessionTranscript({
-            source: "claudeAgent",
-            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-            fallbackSessionId: latePrompt,
-            lastActiveAtMs: nowMs - 60_000,
-            contents,
-          }),
-        );
-      }),
-    );
-
-    it.effect("skips growth during reading without exceeding the reserved bytes", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-        const transcriptPath = path.join(
-          codexHomePath,
-          "sessions",
-          "2026",
-          "08",
-          "24",
-          "rollout-growing.jsonl",
-        );
-        const contents = [
-          encodeTranscriptRecord({
-            type: "session_meta",
-            payload: { id: "growing-session", cwd: workspace },
-          }),
-          encodeTranscriptRecord({
-            type: "event_msg",
-            payload: { type: "user_message", message: "Do not import a changing file" },
-          }),
-        ].join("\n");
-        yield* writeTranscript({ filePath: transcriptPath, contents, mtimeMs: nowMs });
-        let transcriptOpenCount = 0;
-        let fullReadBytes = 0;
-        let grew = false;
-        const simulatedFileSystem = FileSystem.FileSystem.of({
-          ...fileSystem,
-          open: (filePath, options) => {
-            if (filePath !== transcriptPath) return fileSystem.open(filePath, options);
-            transcriptOpenCount += 1;
-            if (transcriptOpenCount === 1) return fileSystem.open(filePath, options);
-            return fileSystem.open(filePath, options).pipe(
-              Effect.map((file) => ({
-                ...file,
-                stat: file.stat,
-                readAlloc: (size: number) =>
-                  file.readAlloc(size).pipe(
-                    Effect.tap((chunk) =>
-                      Effect.gen(function* () {
-                        if (chunk._tag === "None") return;
-                        fullReadBytes += chunk.value.byteLength;
-                        if (!grew) {
-                          grew = true;
-                          yield* fileSystem.writeFileString(filePath, `${contents}\nchanged`);
-                        }
-                      }),
-                    ),
-                  ),
-              })),
-            );
-          },
-        });
-
-        const outcomes = yield* runRecentThreadOutcomes({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        }).pipe(Effect.provideService(FileSystem.FileSystem, simulatedFileSystem));
-
-        expect(transcriptOpenCount).toBe(2);
-        expect(fullReadBytes).toBe(new TextEncoder().encode(contents).byteLength);
-        expect(outcomes).toEqual([{ _tag: "Skipped" }]);
-      }),
-    );
-
-    it.effect("uses configured order when custom instances share a session home", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
-        yield* TestClock.setTime(nowMs);
-        const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
-        const codexHomePath = yield* makeTempDir("onicode-codex-home-");
-        const sharedHome = yield* makeTempDir("onicode-codex-shared-");
-        const workspace = yield* makeTempDir("onicode-workspace-");
-
-        yield* writeTranscript({
-          filePath: path.join(sharedHome, "sessions", "2026", "08", "24", "rollout-shared.jsonl"),
-          contents: [
-            encodeTranscriptRecord({
-              type: "session_meta",
-              payload: { id: "shared-session", cwd: workspace },
-            }),
-            encodeTranscriptRecord({
-              type: "event_msg",
-              payload: { type: "user_message", message: "Use the first account" },
-            }),
-          ].join("\n"),
-          mtimeMs: nowMs,
-        });
-
-        const threads = yield* runRecentThreads({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-          providerInstances: {
-            [ProviderInstanceId.make("codex-work")]: {
-              driver: ProviderDriverKind.make("codex"),
-              config: { homePath: sharedHome },
-            },
-            [ProviderInstanceId.make("codex-personal")]: {
-              driver: ProviderDriverKind.make("codex"),
-              config: { homePath: sharedHome },
-            },
-          },
-        });
-
-        expect(threads.map((thread) => thread.providerInstanceId)).toEqual(["codex-work"]);
       }),
     );
   });
@@ -3954,7 +1944,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
 );
 
 describe("parseAgentSessionTranscript", () => {
-  it.each([199, 200, 201, 205])(
+  it.each([200, 201])(
     "counts only omitted conversation messages for a %s-message Claude transcript",
     (count) => {
       const thread = AgentSessionScanner.parseAgentSessionTranscript({
@@ -4425,33 +2415,7 @@ describe("parseAgentSessionTranscript", () => {
     ]);
   });
 
-  it("titles a session after the first message with something visible to show", () => {
-    const thread = AgentSessionScanner.parseAgentSessionTranscript({
-      contents: ["؀ ", "Fix the flaky login test"]
-        .map((content) =>
-          JSON.stringify({
-            type: "user",
-            sessionId: "claude-session",
-            timestamp: "2026-08-25T08:00:00.000Z",
-            message: { role: "user", content },
-          }),
-        )
-        .join("\n"),
-      source: "claudeAgent",
-      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-      fallbackSessionId: "fallback",
-      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
-    });
-
-    expect(thread?.title).toBe("Fix the flaky login test");
-  });
-
   it.each([
-    {
-      name: "only an assistant reply",
-      records: [{ type: "assistant", message: { content: "Done" } }],
-      expected: null,
-    },
     {
       name: "only a bare command",
       records: [{ type: "user", message: { content: "<command-name>/clear</command-name>" } }],
@@ -4464,90 +2428,6 @@ describe("parseAgentSessionTranscript", () => {
         { type: "assistant", message: { content: "Found two issues" } },
       ],
       expected: { title: "/review", texts: ["/review", "Found two issues"] },
-    },
-    {
-      name: "a prompt answered only by Claude's own sign-in error",
-      records: [
-        { type: "user", message: { role: "user", content: "plugin" } },
-        {
-          type: "assistant",
-          message: {
-            role: "assistant",
-            model: "<synthetic>",
-            content: [{ type: "text", text: "Invalid API key · Please run /login" }],
-          },
-        },
-      ],
-      expected: null,
-    },
-    {
-      name: "a conversation that ends in Claude's own sign-in error",
-      records: [
-        { type: "user", message: { role: "user", content: "plugin" } },
-        {
-          type: "assistant",
-          message: { role: "assistant", model: "claude-sonnet-4-5", content: "Which plugin?" },
-        },
-        { type: "user", message: { role: "user", content: "GitHub" } },
-        {
-          type: "assistant",
-          message: {
-            role: "assistant",
-            model: "<synthetic>",
-            content: [{ type: "text", text: "Invalid API key · Please run /login" }],
-          },
-        },
-      ],
-      expected: {
-        title: "plugin",
-        texts: ["plugin", "Which plugin?", "GitHub", "Invalid API key · Please run /login"],
-      },
-    },
-    {
-      name: "a bare command followed by an assistant record without content",
-      records: [
-        { type: "user", message: { content: "<command-name>/clear</command-name>" } },
-        { type: "assistant", message: { role: "assistant", content: [] } },
-      ],
-      expected: null,
-    },
-    {
-      name: "a bare command Claude answered only with tool calls",
-      records: [
-        { type: "user", message: { content: "<command-name>/review</command-name>" } },
-        {
-          type: "assistant",
-          message: {
-            role: "assistant",
-            model: "claude-sonnet-4-5",
-            content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: {} }],
-          },
-        },
-      ],
-      expected: { title: "/review", texts: ["/review"] },
-    },
-    {
-      name: "a prompt Claude answered only with tool calls before its own error",
-      records: [
-        { type: "user", message: { role: "user", content: "fix build" } },
-        {
-          type: "assistant",
-          message: {
-            role: "assistant",
-            model: "claude-sonnet-4-5",
-            content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: {} }],
-          },
-        },
-        {
-          type: "assistant",
-          message: {
-            role: "assistant",
-            model: "<synthetic>",
-            content: [{ type: "text", text: "API Error: 500" }],
-          },
-        },
-      ],
-      expected: { title: "fix build", texts: ["fix build", "API Error: 500"] },
     },
   ])("imports a Claude session only if it got a request: $name", ({ records, expected }) => {
     const thread = AgentSessionScanner.parseAgentSessionTranscript({

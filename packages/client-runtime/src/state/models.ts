@@ -44,22 +44,14 @@ export interface EnvironmentThread {
 type ProjectionTurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
 type StreamedProjectionTurnItem = Extract<
   ProjectionTurnItem,
-  { readonly type: "assistant_message" | "reasoning" | "command_execution" | "dynamic_tool" }
+  { readonly type: "assistant_message" | "reasoning" }
 >;
 
-/** A turn item without the fields that move while it streams. A full item is assignable to it. */
+/** A turn item without the fields that move while it streams. */
 export type ThreadStructureTurnItem =
   | Exclude<ProjectionTurnItem, StreamedProjectionTurnItem>
   | Omit<Extract<ProjectionTurnItem, { readonly type: "assistant_message" }>, "text" | "updatedAt">
-  | Omit<Extract<ProjectionTurnItem, { readonly type: "reasoning" }>, "text" | "updatedAt">
-  | (Omit<
-      Extract<ProjectionTurnItem, { readonly type: "command_execution" }>,
-      "output" | "updatedAt"
-    > & { readonly hasOutput?: boolean | undefined })
-  | (Omit<
-      Extract<ProjectionTurnItem, { readonly type: "dynamic_tool" }>,
-      "output" | "codeModeProgress" | "updatedAt"
-    > & { readonly hasOutput?: boolean | undefined });
+  | Omit<Extract<ProjectionTurnItem, { readonly type: "reasoning" }>, "text" | "updatedAt">;
 
 export type ThreadStructureVisibleTurnItem = Omit<
   OrchestrationV2ThreadProjection["visibleTurnItems"][number],
@@ -117,8 +109,6 @@ export interface ThreadRunSummary {
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
   };
-  /** Live subagents of earlier runs that this run's wait call holds it on. */
-  readonly awaitedEarlierSubagents?: number;
   readonly sourcePlanRef?: {
     readonly threadId: ThreadId;
     readonly planId: PlanId;
@@ -147,8 +137,8 @@ export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | u
   return runtime !== null && runtime !== undefined && threadRunStatusIsActive(runtime.status);
 }
 
-/** Only a thread with work open shows its environment's connection; others look the same offline. */
-export function threadShowsConnection(
+/** Whether the thread is at work, so its row shows its environment's connection. */
+export function threadFollowsConnection(
   thread: Pick<EnvironmentThreadShell, "runtime"> & {
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   },
@@ -165,7 +155,7 @@ export function resolveThreadConnectionStatus(
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   },
 ): "connecting" | "reconnecting" | "offline" | null {
-  if (!threadShowsConnection(thread)) return null;
+  if (!threadFollowsConnection(thread)) return null;
   switch (thread.connectionPhase) {
     case "connecting":
       return "connecting";
@@ -190,34 +180,6 @@ export function threadRuntimeCanArchive(runtime: ThreadRuntimeSummary | null | u
   );
 }
 
-/**
- * The server marks unread against the latest run's completion, but a stopped run and a scheduled
- * check that said nothing never read as unread, so neither can be marked unread.
- */
-export function canMarkLatestRunUnread(
-  run: Pick<ThreadRunSummary, "status" | "completedAt"> | null | undefined,
-  source?: { readonly latestRunQuiet?: boolean | undefined } | undefined,
-): boolean {
-  return (
-    run?.completedAt != null &&
-    run.status !== "interrupted" &&
-    run.status !== "cancelled" &&
-    source?.latestRunQuiet !== true
-  );
-}
-
-/** Mark unread is offered only once the latest run finished on its own and nothing runs now. */
-export function threadCanMarkUnread(thread: {
-  readonly latestRun: Pick<ThreadRunSummary, "status" | "completedAt"> | null | undefined;
-  readonly runtime: ThreadRuntimeSummary | null | undefined;
-  readonly source?: { readonly latestRunQuiet?: boolean | undefined } | undefined;
-}): boolean {
-  return (
-    canMarkLatestRunUnread(thread.latestRun, thread.source) &&
-    threadRuntimeCanArchive(thread.runtime)
-  );
-}
-
 function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolean {
   return (
     status === "preparing" ||
@@ -230,6 +192,7 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
+  /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   /** A task it delegated to a linked environment is at work while it has no state of its own. */
   readonly remoteWorking?: boolean | undefined;
@@ -238,7 +201,6 @@ export interface EnvironmentThreadShell {
   readonly title: string;
   readonly providerInstanceId: ProviderInstanceId;
   readonly modelSelection: OrchestrationV2ThreadShell["modelSelection"];
-  readonly accountRouting?: OrchestrationV2ThreadShell["accountRouting"];
   readonly runtimeMode: OrchestrationV2ThreadShell["runtimeMode"];
   readonly interactionMode: OrchestrationV2ThreadShell["interactionMode"];
   readonly branch: string | null;
@@ -258,12 +220,12 @@ export interface EnvironmentThreadShell {
   readonly blockedOnThreadWait?: boolean;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
-  /** Whether the user's own message waits in the queue; absent from older servers. */
-  readonly queuedUserRun?: boolean;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
   readonly pendingSubagentRequest?: PendingSubagentRequest | null;
+  /** Guest messages waiting for the owner to send or dismiss. */
+  readonly pendingGuestMessageCount?: number;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: ReadonlyArray<
     NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
@@ -417,7 +379,6 @@ export function presentThreadShell(
         : thread.title,
     providerInstanceId: thread.providerInstanceId,
     modelSelection: thread.modelSelection,
-    ...(thread.accountRouting !== undefined ? { accountRouting: thread.accountRouting } : {}),
     runtimeMode: thread.runtimeMode,
     interactionMode: thread.interactionMode,
     branch: thread.branch,
@@ -443,7 +404,6 @@ export function presentThreadShell(
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}
       : { latestUserAuthoredMessageAt: nullableIso(thread.latestUserAuthoredMessageAt) }),
-    ...(thread.queuedUserRun === undefined ? {} : { queuedUserRun: thread.queuedUserRun }),
     hasPendingApprovals:
       thread.pendingRuntimeRequest !== null &&
       thread.pendingRuntimeRequest.kind !== "user_input" &&
@@ -453,6 +413,7 @@ export function presentThreadShell(
     hasPendingUserInput: thread.pendingRuntimeRequest?.kind === "user_input" || waitsOnUserAction,
     pendingUserInputAt,
     pendingSubagentRequest,
+    pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
     runningSubagentCount:

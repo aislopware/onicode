@@ -2,7 +2,9 @@ import { cbc } from "@noble/ciphers/aes.js";
 import { sha1 } from "@noble/hashes/legacy.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
-import { officeXmlDecoder, type OfficeArchive } from "./officeArchive";
+import type JSZip from "jszip";
+
+import { officeXmlDecoder } from "./officeArchive";
 import { find, parseXml } from "./documentPreviewXml";
 import { OFFICE_PREVIEW_MAX_BYTES } from "./officePreviewProtocol";
 import { PreviewError } from "./previewFailure";
@@ -49,10 +51,9 @@ async function inflate(compressed: Uint8Array<ArrayBuffer>, size: number) {
   }
 }
 
-export async function unlockOpenDocument(archive: OfficeArchive, password?: string) {
-  // boundedArchive keeps every OpenDocument part as bytes, since an XML part can hold ciphertext.
-  const source = archive.get("META-INF/manifest.xml");
-  if (typeof source !== "object" || !source.length) return;
+export async function unlockOpenDocument(archive: JSZip, password?: string) {
+  const source = await archive.file("META-INF/manifest.xml")?.async("uint8array");
+  if (!source?.length) return;
   const xml = parseXml(officeXmlDecoder(source).decode(source));
   const parts = find(xml, manifest + "file-entry").flatMap((entry) => {
     const encryption = find(entry, manifest + "encryption-data")[0];
@@ -119,10 +120,9 @@ export async function unlockOpenDocument(archive: OfficeArchive, password?: stri
     throw new PreviewError({ code: "office-too-large-expanded" });
   const utf8 = new TextEncoder().encode(password);
   for (const part of parts) {
-    const encrypted = archive.get(part.path);
+    const encrypted = await archive.file(part.path)?.async("uint8array");
     if (
-      typeof encrypted !== "object" ||
-      !encrypted.length ||
+      !encrypted?.length ||
       encrypted.length % 16 !== 0 ||
       part.iv.length !== 16 ||
       part.salt.length > 64
@@ -144,6 +144,6 @@ export async function unlockOpenDocument(archive: OfficeArchive, password?: stri
       hash.some((value, index) => value !== part.expected[index])
     )
       throw new PreviewError({ code: "password-incorrect" });
-    archive.set(part.path, await inflate(compressed, part.size));
+    archive.file(part.path, await inflate(compressed, part.size), { createFolders: false });
   }
 }

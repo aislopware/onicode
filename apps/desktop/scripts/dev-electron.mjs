@@ -1,5 +1,4 @@
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -62,10 +61,6 @@ const devSupervisedLaunchFlag = "--onicode-dev-supervised";
 const devRelaunchExitCode = 75;
 const childTreeGracePeriodMs = 1_200;
 const remoteDebuggingPort = process.env.ONICODE_DESKTOP_REMOTE_DEBUGGING_PORT?.trim();
-// The main process's Node inspector: the e2e suite reaches native menus and windows through it.
-const inspectPort = process.env.ONICODE_DESKTOP_INSPECT_PORT?.trim();
-// Each checkout's Electron binary is a new Keychain client, so macOS holds safeStorage on a prompt.
-const mockKeychain = process.env.ONICODE_DESKTOP_MOCK_KEYCHAIN === "1";
 // oxlint-disable-next-line onicode/no-global-process-runtime -- Standalone dev script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 const parentPid = process.ppid;
@@ -91,18 +86,6 @@ await waitForResources({
 
 const childEnv = { ...process.env };
 delete childEnv.ELECTRON_RUN_AS_NODE;
-// Keep scenario shim directories ahead of package-manager node_modules/.bin (e.g. gt).
-const prependPath =
-  hostPlatform === "win32" ? childEnv.ONICODE_PREPEND_PATH?.trim() : childEnv.ONICODE_PREPEND_PATH;
-if (prependPath) {
-  const pathKey =
-    hostPlatform === "win32"
-      ? (Object.keys(childEnv).find((key) => key.toLowerCase() === "path") ?? "PATH")
-      : "PATH";
-  childEnv[pathKey] = [prependPath, childEnv[pathKey] ?? ""]
-    .filter(Boolean)
-    .join(hostPlatform === "win32" ? ";" : ":");
-}
 const devProtocolClient = resolveDevProtocolClient();
 if (devProtocolClient) {
   childEnv.ONICODE_DESKTOP_APP_USER_MODEL_ID = devProtocolClient.appBundleId;
@@ -118,36 +101,6 @@ let rebuildGeneration = 0;
 let restartQueue = Promise.resolve();
 const expectedExits = new WeakSet();
 const watchers = [];
-// What the running app loaded from each watched file. A watch event can arrive for a write that
-// left a file as it was, or late, for one made before the app started (FSEvents under load).
-let loadedBuild = new Map();
-
-const watchedFiles = () =>
-  watchedDirectories.flatMap(({ directory, files }) =>
-    [...files].map((file) => NodePath.join(desktopDir, directory, file)),
-  );
-
-function readBuild() {
-  return new Map(
-    watchedFiles().map((file) => {
-      try {
-        return [file, NodeCrypto.hash("sha1", NodeFS.readFileSync(file))];
-      } catch {
-        return [file, null];
-      }
-    }),
-  );
-}
-
-const buildComplete = (build) => [...build.values()].every((digest) => digest !== null);
-
-function restartWanted() {
-  const current = readBuild();
-  if (!buildComplete(current)) return false;
-  return (
-    currentApp === null || [...current].some(([file, digest]) => loadedBuild.get(file) !== digest)
-  );
-}
 
 function killChildTreeByPid(pid, signal) {
   if (hostPlatform === "win32" || typeof pid !== "number") {
@@ -178,23 +131,15 @@ function startApp() {
   if (shuttingDown || currentApp !== null) {
     return;
   }
-  // A build being written can be missing a file; the write that completes it starts the app.
-  const build = readBuild();
-  if (!buildComplete(build)) {
-    return;
-  }
 
   const electronArgs = [
     devSupervisedLaunchFlag,
     ...(remoteDebuggingPort ? [`--remote-debugging-port=${remoteDebuggingPort}`] : []),
-    ...(inspectPort ? [`--inspect=127.0.0.1:${inspectPort}`] : []),
-    ...(mockKeychain ? ["--use-mock-keychain"] : []),
   ];
   const launchArgs = devProtocolClient
     ? electronArgs
     : [...electronArgs, `--onicode-dev-root=${desktopDir}`, "dist-electron/main.cjs"];
   const electronCommand = resolveElectronLaunchCommand(launchArgs);
-  loadedBuild = build;
   const app = NodeChildProcess.spawn(electronCommand.electronPath, electronCommand.args, {
     cwd: desktopDir,
     env: childEnv,
@@ -263,7 +208,7 @@ async function restartAfterUnexpectedExit(reason) {
   }
   const delay = quickExitBackoffMs * 2 ** (quickExits - 1);
   log(`Onicode (Dev) ${reason}${holderNote}; relaunching in ${delay / 1000}s`);
-  scheduleRestart({ delayMs: delay });
+  scheduleRestart(delay);
 }
 
 async function stopApp() {
@@ -294,7 +239,7 @@ async function stopApp() {
   await terminateDevApps();
 }
 
-function scheduleRestart({ delayMs = restartDebounceMs, onlyIfBuildChanged = false } = {}) {
+function scheduleRestart(delayMs = restartDebounceMs) {
   if (shuttingDown) {
     return;
   }
@@ -308,10 +253,6 @@ function scheduleRestart({ delayMs = restartDebounceMs, onlyIfBuildChanged = fal
     restartQueue = restartQueue
       .catch(() => undefined)
       .then(async () => {
-        // Checked in the queue: an event while the app was stopping must not restart its successor.
-        if (onlyIfBuildChanged && !restartWanted()) {
-          return;
-        }
         await stopApp();
         if (!shuttingDown) {
           startApp();
@@ -333,7 +274,7 @@ function startWatchers() {
         // A rebuild may fix whatever made the app exit early, so it gets a fresh set of tries.
         quickExits = 0;
         rebuildGeneration += 1;
-        scheduleRestart({ onlyIfBuildChanged: true });
+        scheduleRestart();
       },
     );
 

@@ -1,4 +1,3 @@
-import type { Marked } from "@onicode/client-runtime/errors";
 import { createCanvasFrameSink } from "@onicode/client-runtime/device/frame";
 import type { DuoControlState } from "@onicode/client-runtime/device/duo-control";
 import {
@@ -9,14 +8,11 @@ import {
 } from "@onicode/client-runtime/device/stream";
 import type { DeviceHubAccess } from "@onicode/client-runtime/state/deviceHubAccess";
 import type { DevicePlatform, EnvironmentId } from "@onicode/contracts";
+import type { M } from "gt-react";
 import { Atom } from "effect/reactivity";
 
-import type { M } from "gt-react";
 import { refreshDeviceHubAccess } from "~/state/device";
 import { deviceStreamScreenAtom } from "./deviceStreamScreen";
-
-// Details stay marked so the view shows them in the current language.
-const keepMarked = ((message: Marked) => message) as unknown as M;
 
 export interface DeviceStreamState {
   readonly status: DeviceStreamStatus;
@@ -26,11 +22,7 @@ export interface DeviceStreamState {
   readonly screen: DeviceScreenSize | null;
   readonly mjpegUrl: string | null;
   readonly mjpegGeneration: number;
-  readonly input: {
-    readonly connected: boolean;
-    readonly detail?: string;
-    readonly unavailable?: boolean;
-  };
+  readonly input: { readonly connected: boolean; readonly detail?: string };
   readonly duoControl: DuoControlState;
   readonly phoneUnavailable: boolean;
 }
@@ -48,6 +40,7 @@ export interface DeviceStreamSession {
 }
 
 export interface DeviceStreamKey {
+  readonly resolve: M;
   readonly environmentId: EnvironmentId;
   readonly hostId: string;
   readonly platform: DevicePlatform;
@@ -55,10 +48,6 @@ export interface DeviceStreamKey {
   readonly access: DeviceHubAccess;
   /** See `DeviceStreamTarget.serveSimOnly`. */
   readonly serveSimOnly: boolean;
-  /** See `DeviceStreamTarget.allowMjpeg`. */
-  readonly allowMjpeg?: boolean;
-  /** See `DeviceStreamTarget.preferMjpeg`. */
-  readonly preferMjpeg?: boolean;
   /** Each mounted view owns its own client: one canvas cannot be in two places. */
   readonly viewId: string;
 }
@@ -98,8 +87,6 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
         deviceId: key.deviceId,
         access: key.access,
         serveSimOnly: key.serveSimOnly,
-        ...(key.allowMjpeg ? { allowMjpeg: true } : {}),
-        ...(key.preferMjpeg ? { preferMjpeg: true } : {}),
       },
       createCanvasFrameSink(canvas, () => frameListener?.()),
       {
@@ -119,17 +106,10 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
         onMjpegFallback: (mjpegUrl) =>
           update({ mjpegUrl, mjpegGeneration: state.mjpegGeneration + 1 }),
         onCanvasVideo: () => update({ mjpegUrl: null }),
-        onInputConnected: (connected, detail, unavailable) =>
-          update({
-            input: {
-              connected,
-              ...(detail ? { detail } : {}),
-              ...(unavailable ? { unavailable: true } : {}),
-            },
-          }),
+        onInputConnected: (connected, detail) =>
+          update({ input: { connected, ...(detail ? { detail } : {}) } }),
       },
-      // Details stay marked so the view shows them in the current language.
-      keepMarked,
+      key.resolve,
     );
     session = {
       stream: client,

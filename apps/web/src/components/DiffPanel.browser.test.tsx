@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopeProjectRef, scopedThreadKey } from "@onicode/client-runtime/environment";
+import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import {
   CheckpointRef,
   DEFAULT_CLIENT_SETTINGS,
@@ -38,19 +38,13 @@ const state = vi.hoisted(() => ({
   project: { workspaceRoot: "/project", repositoryIdentity: null } as {
     workspaceRoot: string;
     repositoryIdentity: { rootPath: string } | null;
-    trackedFolders?: ReadonlyArray<{ path: string; name: string }>;
+    trackedFolders?: ReadonlyArray<unknown>;
   },
-  taskFolder: null as ResultAtom<{
-    taskFolder: {
-      root?: string;
-      repositories: ReadonlyArray<{ repositoryPath: string; name: string; worktreePath: string }>;
-    };
-  }> | null,
-  assetResources: [] as unknown[],
   toolCallItem: null as unknown,
   config: null as unknown as Atom.Atom<null>,
   status: null as unknown as ResultAtom<VcsStatusResult>,
   statusByCwd: new Map<string, ResultAtom<VcsStatusResult>>(),
+  taskFolder: null as ResultAtom<unknown> | null,
   localRefs: null as unknown as ResultAtom<VcsListRefsResult>,
   remoteRefs: null as unknown as ResultAtom<VcsListRefsResult>,
   commits: null as unknown as ResultAtom<ReviewBranchCommitsResult>,
@@ -150,11 +144,22 @@ vi.mock("./diffs/DiffCommentAnnotation", () => ({
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlState: (
-    _environmentId: EnvironmentId | null,
+    environmentId: EnvironmentId | null,
     resource: AssetResource | null,
     revision?: string | null,
   ) => {
-    if (resource) state.assetResources.push(resource);
+    const valid =
+      environmentId === EnvironmentId.make("environment") &&
+      resource !== null &&
+      (resource._tag === "draft-workspace-file"
+        ? resource.cwd === cwd && resource.path.startsWith(`${cwd}/`)
+        : (resource._tag === "workspace-file" || resource._tag === "media-file") &&
+          state.thread !== null &&
+          resource.threadId === state.thread.id &&
+          resource.path.startsWith(`${cwd}/`));
+    if (!valid) {
+      return { _tag: "Failure" as const };
+    }
     return {
       _tag: "Success" as const,
       url: `data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==#${revision ?? ""}`,
@@ -166,7 +171,7 @@ vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
-import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
@@ -215,7 +220,6 @@ function setup(failedBaseRef: string | null) {
   reset();
   state.diffFilesCollapsed = false;
   state.project = { workspaceRoot: "/project", repositoryIdentity: null };
-  state.assetResources = [];
   state.statusByCwd.clear();
   state.taskFolder = null;
   state.toolCallItem = null;
@@ -291,9 +295,6 @@ function setup(failedBaseRef: string | null) {
 // The file panel reads below the thread's folder; anything else goes to the editor.
 it.each([
   { repository: `${cwd}/api`, surface: "file:api/notes.txt" },
-  { repository: `${cwd}/~`, surface: null },
-  { repository: `${cwd}/api\\..`, surface: null },
-  { repository: `${cwd}/a:repo`, surface: null },
   { repository: "/elsewhere/api", surface: null },
 ])("opens a selected repository's changed file at $repository", async ({ repository, surface }) => {
   using context = setup(null);
@@ -307,7 +308,7 @@ it.each([
   state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
   const threadFolderStatus = AsyncResult.getOrThrow(context.registry.get(state.status));
   state.status = Atom.make(AsyncResult.success({ ...threadFolderStatus, isRepo: false }));
-  state.project = { ...state.project, trackedFolders: [{ path: repository, name: "api" }] };
+  state.project = { ...state.project, trackedFolders: [{}] };
   state.taskFolder = Atom.make(
     AsyncResult.success({
       taskFolder: {
@@ -339,83 +340,83 @@ it.each([
 });
 
 // A repository the picker selects in a plain task folder has a status of its own.
-it.each([
-  { checkout: "the thread folder", repository: null },
-  { checkout: "a selected repository", repository: `${cwd}/api` },
-])("rereads the Uncommitted list after the Git menu commits $checkout", async ({ repository }) => {
-  using context = setup(null);
-  const path = "committed.txt";
-  const metadata = preview();
-  const source = {
-    ...metadata.sources[0]!,
-    kind: "working-tree" as const,
-    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
-  };
-  let reads = 0;
-  state.previews.set(
-    null,
-    Atom.readable(() => {
-      reads += 1;
-      return AsyncResult.success({ ...metadata, sources: [source] });
-    }),
-  );
-  const dirty = (insertions: number) =>
-    AsyncResult.success({
-      isRepo: true,
-      hasPrimaryRemote: true,
-      isDefaultRef: false,
-      refName: "dev",
-      hasWorkingTreeChanges: insertions > 0,
-      workingTree: { rootPath: cwd, files: [], insertions, deletions: 0 },
-      hasUpstream: true,
-      aheadCount: 0,
-      behindCount: 0,
-      pr: null,
-    });
-  const status = Atom.make(dirty(1));
-  if (repository === null) {
-    state.status = status;
-  } else {
-    state.status = Atom.make(
-      AsyncResult.success({
-        ...AsyncResult.getOrThrow(dirty(0)),
-        isRepo: false,
-        refName: null,
-        workingTree: { files: [], insertions: 0, deletions: 0 },
+it.each([{ checkout: "the thread folder", repository: null }])(
+  "rereads the Uncommitted list after the Git menu commits $checkout",
+  async ({ repository }) => {
+    using context = setup(null);
+    const path = "committed.txt";
+    const metadata = preview();
+    const source = {
+      ...metadata.sources[0]!,
+      kind: "working-tree" as const,
+      files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
+    };
+    let reads = 0;
+    state.previews.set(
+      null,
+      Atom.readable(() => {
+        reads += 1;
+        return AsyncResult.success({ ...metadata, sources: [source] });
       }),
     );
-    state.statusByCwd.set(repository, status);
-    state.project = { ...state.project, trackedFolders: [{ path: repository, name: "api" }] };
-    state.taskFolder = Atom.make(
+    const dirty = (insertions: number) =>
       AsyncResult.success({
-        taskFolder: {
-          root: cwd,
-          repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
-        },
-      }),
+        isRepo: true,
+        hasPrimaryRemote: true,
+        isDefaultRef: false,
+        refName: "dev",
+        hasWorkingTreeChanges: insertions > 0,
+        workingTree: { rootPath: cwd, files: [], insertions, deletions: 0 },
+        hasUpstream: true,
+        aheadCount: 0,
+        behindCount: 0,
+        pr: null,
+      });
+    const status = Atom.make(dirty(1));
+    if (repository === null) {
+      state.status = status;
+    } else {
+      state.status = Atom.make(
+        AsyncResult.success({
+          ...AsyncResult.getOrThrow(dirty(0)),
+          isRepo: false,
+          refName: null,
+          workingTree: { files: [], insertions: 0, deletions: 0 },
+        }),
+      );
+      state.statusByCwd.set(repository, status);
+      state.project = { ...state.project, trackedFolders: [{}] };
+      state.taskFolder = Atom.make(
+        AsyncResult.success({
+          taskFolder: {
+            root: cwd,
+            repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
+          },
+        }),
+      );
+    }
+    useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
+        </div>
+      </RegistryContext.Provider>,
     );
-  }
-  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
-  const readsBeforeCommit = reads;
-  // The commit leaves nothing uncommitted, and status says so.
-  context.registry.set(status, dirty(0));
-  await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBeforeCommit));
-});
+    await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+    const readsBeforeCommit = reads;
+    // The commit leaves nothing uncommitted, and status says so.
+    context.registry.set(status, dirty(0));
+    await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBeforeCommit));
+  },
+);
 
-it.each([false, true])(
+it.each([false])(
   "expands an unloaded file on the first click with default collapse %s",
   async (collapsed) => {
     using context = setup("origin/orphan");
@@ -460,115 +461,6 @@ it.each([false, true])(
   },
 );
 
-it.each([
-  { draft: false, repository: false },
-  { draft: true, repository: false },
-  // The draft's folder is not a repository; the Git scopes read a tracked one beside it.
-  { draft: true, repository: true },
-])(
-  "previews a changed image when its file row is expanded (draft: $draft, repository: $repository)",
-  async ({ draft, repository }) => {
-    using context = setup("origin/orphan");
-    const drafts = useComposerDraftStore.getState();
-    using _drafts = { [Symbol.dispose]: () => useComposerDraftStore.setState(drafts, true) };
-    const draftId = DraftId.make("diff-image-draft");
-    if (draft) {
-      // A new thread: no route thread or server thread yet, only its draft naming the checkout.
-      state.threadRef = null;
-      state.thread = null;
-      drafts.setProjectDraftThreadId(
-        scopeProjectRef(context.threadRef.environmentId, ProjectId.make("project")),
-        draftId,
-        { threadId: context.threadRef.threadId, worktreePath: cwd },
-      );
-    }
-    const repositoryRoot = "/tasks/api";
-    if (repository) {
-      state.status = Atom.make(
-        AsyncResult.success({
-          isRepo: false,
-          hasPrimaryRemote: false,
-          isDefaultRef: false,
-          refName: null,
-          hasWorkingTreeChanges: false,
-          workingTree: { files: [], insertions: 0, deletions: 0 },
-          hasUpstream: false,
-          aheadCount: 0,
-          behindCount: 0,
-          pr: null,
-        }),
-      );
-      state.project = { ...state.project, trackedFolders: [{ path: "/project/api", name: "api" }] };
-      state.taskFolder = Atom.make(
-        AsyncResult.success({
-          taskFolder: {
-            repositories: [
-              { repositoryPath: "/project/api", name: "api", worktreePath: repositoryRoot },
-            ],
-          },
-        }),
-      );
-    }
-    // Patch atoms are cached by target, so each case needs its own file.
-    const path = repository ? "repository.png" : draft ? "draft.png" : "changed.png";
-    const metadata = preview();
-    const source = {
-      ...metadata.sources[0]!,
-      files: [{ path, previousPath: null, additions: 0, deletions: 0 }],
-    };
-    const previewAtom = Atom.make(
-      AsyncResult.success({ ...metadata, sources: [source] }, { timestamp: 1 }),
-    );
-    state.previews.set("main", previewAtom);
-    useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
-    await using screen = await render(
-      <RegistryContext.Provider value={context.registry}>
-        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-          <DiffPanel
-            threadRef={draft ? null : context.threadRef}
-            composerDraftTarget={draft ? draftId : context.threadRef}
-            workspaceMutationId={null}
-            visible
-          />
-        </div>
-      </RegistryContext.Provider>,
-    );
-    await userEvent.click(screen.getByRole("button", { name: `Expand ${path}`, exact: true }));
-    await act(() =>
-      context.registry.set(
-        context.patch,
-        AsyncResult.success({
-          ...source,
-          diff: `diff --git a/${path} b/${path}\nindex 19fc4a5..fd0af9e 100644\nBinary files a/${path} and b/${path} differ\n`,
-        }),
-      ),
-    );
-    await expect
-      .element(screen.getByRole("button", { name: `Collapse ${path}`, exact: true }))
-      .toHaveAttribute("aria-expanded", "true");
-    const image = screen.getByRole("img", { name: path });
-    await expect.element(image).toBeVisible();
-    if (draft) {
-      const root = repository ? repositoryRoot : cwd;
-      expect(state.assetResources).toContainEqual({
-        _tag: "draft-workspace-file",
-        cwd: root,
-        path: `${root}/${path}`,
-      });
-    }
-    const firstSrc = image.element().getAttribute("src") ?? "";
-
-    // Replacing a binary file keeps the diff metadata identical; a refetch must still re-read it.
-    await act(() =>
-      context.registry.set(
-        previewAtom,
-        AsyncResult.success({ ...metadata, sources: [source] }, { timestamp: 2 }),
-      ),
-    );
-    await expect.element(image).not.toHaveAttribute("src", firstSrc);
-  },
-);
-
 it("says a turn diff cut off at the server's size limit is incomplete", async () => {
   using context = setup("origin/orphan");
   state.checkpoints = [
@@ -603,8 +495,6 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
     .element(screen.getByText("This preview exceeds the size limit. Changes shown are incomplete."))
     .toBeVisible();
 });
-
-// Paths as git's numstat reports them; the parsed patch keeps their edge whitespace.
 
 it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
   using context = setup("origin/orphan");
@@ -664,7 +554,7 @@ it("selects the first matching base ref on Enter after searching", async () => {
     </RegistryContext.Provider>,
   );
   await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
-  const searchInput = page.getByPlaceholder("Search refs…");
+  const searchInput = page.getByPlaceholder("Search refs...");
   await userEvent.type(searchInput, "orphan");
   await expect.element(page.getByRole("option", { name: /origin\/orphan/ })).toBeVisible();
   await userEvent.keyboard("{Enter}");

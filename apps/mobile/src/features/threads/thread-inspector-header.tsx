@@ -12,8 +12,6 @@ export function ThreadInspectorHeader(
   props: ThreadInspectorPresentation & {
     readonly title: string;
     readonly subtitle?: string;
-    /** A deleted thread has nothing to maximize. */
-    readonly deleted?: boolean;
     readonly activityMenu?: AppBarMenu | null;
   },
 ) {
@@ -26,17 +24,13 @@ export function ThreadInspectorHeader(
         subtitle={props.subtitle}
         onBack={props.onBack}
         menus={menus}
-        actions={
-          props.deleted
-            ? undefined
-            : [
-                {
-                  accessibilityLabel: gt`Maximize thread`,
-                  icon: "arrow.up.left.and.arrow.down.right",
-                  onPress: props.onMaximize,
-                },
-              ]
-        }
+        actions={[
+          {
+            accessibilityLabel: gt`Maximize thread`,
+            icon: "arrow.up.left.and.arrow.down.right",
+            onPress: props.onMaximize,
+          },
+        ]}
       />
     );
   }

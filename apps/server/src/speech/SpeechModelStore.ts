@@ -313,14 +313,8 @@ const make = Effect.gen(function* () {
       return yield* Effect.gen(function* () {
         // Transport and disk failures resume from the partial file; a bad response does not.
         // Only attempts that receive nothing count against the budget.
-        let resetRange = false;
         for (let failures = 0; ;) {
-          const partialInfo = yield* statFile(partialPath);
-          let offset = partialInfo?.type === "File" ? Number(partialInfo.size) : 0;
-          if (offset > model.size) {
-            yield* fs.remove(partialPath, { force: true }).pipe(Effect.ignore);
-            offset = 0;
-          }
+          const offset = Number((yield* statFile(partialPath))?.size ?? 0);
           if (offset === model.size) break;
           const downloaded = yield* fetchInto(
             model,
@@ -330,24 +324,11 @@ const make = Effect.gen(function* () {
             progress.onProgress,
           ).pipe(
             Effect.catchIf(
-              (error) =>
-                error._tag !== "SpeechModelDownloadError" ||
-                (offset > 0 && !resetRange && error.reason === "status" && error.status === 416),
+              (error) => error._tag !== "SpeechModelDownloadError",
               (error) => Effect.succeed(error),
             ),
           );
           if (downloaded === model.size) break;
-          if (
-            typeof downloaded !== "number" &&
-            downloaded._tag === "SpeechModelDownloadError" &&
-            downloaded.reason === "status" &&
-            downloaded.status === 416
-          ) {
-            resetRange = true;
-            failures = 0;
-            yield* fs.remove(partialPath, { force: true }).pipe(Effect.ignore);
-            continue;
-          }
           const received = Number((yield* statFile(partialPath))?.size ?? 0);
           failures = received > offset ? 0 : failures + 1;
           if (failures < DOWNLOAD_ATTEMPTS) continue;
@@ -367,11 +348,9 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore);
         return finalPath;
       }).pipe(
-        // Bytes that do not match the catalog or fail a Range request (416) are discarded; other
-        // error statuses keep them for the next resume attempt.
+        // Bytes that do not match the catalog are discarded; an error status keeps them.
         Effect.tapError((error) =>
-          error._tag === "SpeechModelDownloadError" &&
-          (error.reason !== "status" || error.status === 416)
+          error._tag === "SpeechModelDownloadError" && error.reason !== "status"
             ? fs.remove(partialPath, { force: true }).pipe(Effect.ignore)
             : Effect.void,
         ),

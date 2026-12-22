@@ -53,7 +53,7 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
         +{formatCompactDiffCount(additions, decimal)}
       </span>
       <span aria-hidden="true" className="font-mono text-diff-deletion-foreground">
-        −{formatCompactDiffCount(deletions, decimal)}
+        -{formatCompactDiffCount(deletions, decimal)}
       </span>
     </span>
   );

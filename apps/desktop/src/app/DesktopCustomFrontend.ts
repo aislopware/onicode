@@ -92,11 +92,7 @@ const make = Effect.gen(function* () {
           Stream.filterEffect(() =>
             indexVersion.pipe(
               Effect.map((version) => {
-                if (version === undefined) {
-                  loadedVersion = undefined;
-                  return false;
-                }
-                if (version === loadedVersion) return false;
+                if (version === undefined || version === loadedVersion) return false;
                 loadedVersion = version;
                 return true;
               }),
@@ -159,7 +155,6 @@ const make = Effect.gen(function* () {
     )
       return;
     yield* activate(next);
-    yield* notify;
     // The window may already have loaded the bundle while the saved server answered.
     yield* reload;
   }).pipe(switches.withPermits(1));
@@ -198,7 +193,6 @@ const make = Effect.gen(function* () {
     if (current) {
       current = undefined;
       yield* FiberHandle.clear(watcher);
-      yield* notify;
       yield* reload;
     }
     const saved = yield* settings.setCustomFrontend(null).pipe(Effect.isSuccess);

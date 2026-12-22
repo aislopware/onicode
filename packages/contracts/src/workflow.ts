@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { IssueRef } from "./issue.ts";
 import { PullRequestRef } from "./pullRequest.ts";
@@ -80,7 +79,7 @@ export const WorkflowRun = Schema.Struct({
 });
 export type WorkflowRun = typeof WorkflowRun.Type;
 
-const stepFields = {
+export const WorkflowStep = Schema.Struct({
   name: Schema.String,
   // A sleep's `detail` is when it wakes, as an ISO time. A `queue` step waits for a place in a pool.
   kind: Schema.Literals(["step", "wait", "agent", "ask", "sleep", "queue"]),
@@ -91,8 +90,6 @@ const stepFields = {
   threadId: Schema.NullOr(Schema.String),
   /** The linked environment that thread is in; null when it is this one. */
   environmentId: Schema.NullOr(Schema.String),
-  /** The model that thread runs, when it is in this environment. Older servers leave it out. */
-  model: Schema.optional(Schema.Struct({ instanceId: Schema.String, model: Schema.String })),
   /** What it produced: a step's value, an agent's data or reply, the answer to a question. */
   result: Schema.NullOr(Schema.Json),
   /** What an agent said in closing, when its result is data and not that reply. */
@@ -101,27 +98,7 @@ const stepFields = {
   ahead: Schema.optional(Schema.Number),
   startedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
-};
-
-// Builds from before the `queue` kind refuse a run that has one, so it travels as a marked `wait`.
-// A bare `queue` still decodes: servers between the two sent it that way.
-const WorkflowStepWire = Schema.Struct({
-  ...stepFields,
-  queue: Schema.optional(Schema.Boolean),
 });
-
-const DecodedWorkflowStep = Schema.Struct(stepFields);
-
-export const WorkflowStep = WorkflowStepWire.pipe(
-  Schema.decodeTo(
-    Schema.toType(DecodedWorkflowStep),
-    SchemaTransformation.transform<typeof DecodedWorkflowStep.Type, typeof WorkflowStepWire.Type>({
-      decode: ({ queue, ...step }) => (queue === true ? { ...step, kind: "queue" } : step),
-      encode: ({ kind, ...step }) =>
-        kind === "queue" ? { ...step, kind: "wait", queue: true } : { ...step, kind },
-    }),
-  ),
-);
 export type WorkflowStep = typeof WorkflowStep.Type;
 
 /** A question a run asked. Answer it with a signal to its run and name. */
@@ -145,8 +122,6 @@ export const WorkflowHook = Schema.Struct({
   workflow: Schema.String,
   name: Schema.String,
   path: Schema.String,
-  /** The public URL while public webhooks are on, else null: put this server's address before `path`. */
-  url: Schema.NullOr(Schema.String),
 });
 export type WorkflowHook = typeof WorkflowHook.Type;
 
@@ -155,7 +130,7 @@ export type WorkflowHook = typeof WorkflowHook.Type;
 export const WorkflowSummary = Schema.Struct({
   name: Schema.String,
   version: Schema.Number,
-  /** In words: "every 1h", "webhook issues", "new issues in my-app". Empty when only started by hand. */
+  /** In words: "every 1h", "daily at 09:00", "webhook issues". Empty when only started by hand. */
   triggers: Schema.Array(Schema.String),
   /** The kinds of question it declares, in that order, each with its label. Absent when none. */
   asks: Schema.optional(Schema.Array(Schema.Struct({ kind: Schema.String, label: Schema.String }))),
@@ -176,8 +151,6 @@ export const WorkflowDefinitionState = Schema.Struct({
   revision: Schema.Number,
   /** Why the file on disk is not what runs. The last version that loaded keeps running. */
   problem: Schema.NullOr(Schema.String),
-  /** True when workflow-triggers.json was corrupt and quarantined; unrecognized triggers stay off. */
-  triggersQuarantined: Schema.optionalKey(Schema.Boolean),
 });
 
 export const WorkflowDefinitionFile = Schema.Struct({
@@ -265,8 +238,8 @@ export const WorkflowRunsChange = Schema.TaggedStruct("changed", {
 });
 
 /**
- * A frame of `workflows.subscribe`: the whole list, or with `diff` asked for, what changed
- * since the last frame. A server older than `diff` ignores it and sends whole lists.
+ * A frame of `workflows.subscribe`: the whole list, or with `changes` asked for, what changed
+ * since the last frame. A server older than `changes` ignores it and sends whole lists.
  */
 export const WorkflowRunsUpdate = Schema.Union([WorkflowRunsSnapshot, WorkflowRunsChange]);
 export type WorkflowRunsUpdate = typeof WorkflowRunsUpdate.Type;
@@ -328,7 +301,10 @@ function merged<A>(
   return [...fresh.values(), ...kept];
 }
 
-export const WorkflowRunsSubscribeInput = Schema.Struct({});
+export const WorkflowRunsSubscribeInput = Schema.Struct({
+  /** Send what changed after the first list instead of the whole list every time. */
+  changes: Schema.optionalKey(Schema.Boolean),
+});
 
 export const WorkflowRunGetInput = Schema.Struct({ runId: Schema.String });
 

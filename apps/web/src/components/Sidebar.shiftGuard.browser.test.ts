@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
@@ -20,16 +20,10 @@ function mountList(container: HTMLElement, names: readonly string[]) {
   };
   for (const name of names) add(name);
   container.append(list);
-  // The runner moves fake timers on while a click is pending, so a slow click would outlast the
-  // guard's windows. This clock moves only when the test says so.
-  let now = 0;
-  const guard = createSidebarShiftGuard(list, () => now);
+  const guard = createSidebarShiftGuard(list);
   return {
     pressed,
     guard,
-    wait: (ms: number) => {
-      now += ms;
-    },
     button: (name: string) => rows.get(name)!.querySelector("button")!,
     add,
     remove: (name: string) => rows.get(name)!.remove(),
@@ -37,19 +31,29 @@ function mountList(container: HTMLElement, names: readonly string[]) {
   };
 }
 
-// userEvent cannot hold the mouse, so `act` runs inside the real press, after the guard saw it.
+// Fake timers would not do: the browser runner advances them with real time while a userEvent
+// command runs, so a slow click could outlast the guard's window before its press lands.
+function manualClock() {
+  let now = 0;
+  const spy = vi.spyOn(performance, "now").mockImplementation(() => now);
+  return {
+    advance: (ms: number) => void (now += ms),
+    [Symbol.dispose]: () => spy.mockRestore(),
+  };
+}
 
 describe("sidebar shift guard", () => {
   it("drops a press on a row that slid up on its own, then accepts it after the delay", async () => {
     await using screen = await render(null);
     using list = mountList(screen.container, ["A", "B", "C"]);
+    using clock = manualClock();
 
     list.remove("A");
     list.guard.update();
     await userEvent.click(list.button("B"));
     expect(list.pressed).toEqual([]);
 
-    list.wait(500);
+    clock.advance(500);
     await userEvent.click(list.button("B"));
     expect(list.pressed).toEqual(["B"]);
   });
@@ -57,6 +61,7 @@ describe("sidebar shift guard", () => {
   it("keeps rows that did not move, or barely moved, clickable", async () => {
     await using screen = await render(null);
     using list = mountList(screen.container, ["A", "B", "C"]);
+    using _clock = manualClock();
 
     list.remove("C");
     list.button("A").closest("ul")!.style.paddingTop = "2px";
@@ -69,6 +74,7 @@ describe("sidebar shift guard", () => {
   it("lets the user act on the row their own press moved", async () => {
     await using screen = await render(null);
     using list = mountList(screen.container, ["A", "B", "C"]);
+    using _clock = manualClock();
     list.button("A").addEventListener("click", () => {
       list.remove("A");
       list.guard.update();

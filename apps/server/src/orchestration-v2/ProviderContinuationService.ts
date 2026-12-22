@@ -261,18 +261,8 @@ export const layer = Layer.effectDiscard(
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
-            continuationProviderThreadId: request.providerThreadId,
           })
-          .pipe(
-            Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)),
-            // The orchestrator drops a wake whose session the thread has handed off.
-            Effect.map(
-              (dispatched) =>
-                !dispatched.storedEvents.some(
-                  ({ event }) => event.type === "message.updated" && event.payload.id === messageId,
-                ),
-            ),
-          );
+          .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
@@ -286,26 +276,20 @@ export const layer = Layer.effectDiscard(
             Effect.andThen(
               request.clearIfCurrent !== undefined ? request.clearIfCurrent() : Effect.void,
             ),
-            Effect.as(false),
           );
-        const dropped =
-          request.dispatchIfCurrent === undefined
-            ? yield* dispatch.pipe(
-                Effect.catchTags({
-                  ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
-                }),
-              )
-            : yield* request.dispatchIfCurrent(dispatch).pipe(
-                Effect.map(Option.getOrElse(() => false)),
-                Effect.catchTags({
-                  ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
-                }),
-              );
-        // A dropped wake never starts, so it ends as a cancelled one does; outside
-        // dispatchIfCurrent, which can hold the permit that callback takes.
-        if (dropped && request.onRunEndedWithoutStarting !== undefined) {
-          yield* request.onRunEndedWithoutStarting();
+        if (request.dispatchIfCurrent === undefined) {
+          yield* dispatch.pipe(
+            Effect.catchTags({
+              ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
+            }),
+          );
+          return;
         }
+        yield* request.dispatchIfCurrent(dispatch).pipe(
+          Effect.catchTags({
+            ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
+          }),
+        );
       },
     );
 

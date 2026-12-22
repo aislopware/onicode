@@ -34,16 +34,12 @@ export function findAssistantCitationSourceAnchor(
   );
   const viewport = source?.closest<HTMLElement>("[data-assistant-citation-viewport]");
   if (!source || !viewport) return null;
-  const resolved = resolveAssistantCitation(source, citation);
-  return resolved && resolved.folds.length === 0
-    ? { source, range: resolved.range, viewport }
-    : null;
+  const range = resolveAssistantCitationRange(source, citation);
+  return range ? { source, range, viewport } : null;
 }
 
 const CONTROL_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable]";
 const EXCLUDED_SELECTOR = `${CONTROL_SELECTOR}, ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
-// A closed fold kept mounted, for find or a citation, holds its text hidden until revealed.
-const FOLD_PANEL_SELECTOR = "[data-markdown-details-panel]";
 const BLOCK_SELECTOR =
   "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
 
@@ -52,7 +48,7 @@ type TextChunk = { node: Text | Element; start: number; end: number };
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
 
-function readAssistantText(root: HTMLElement, folded = false) {
+function readAssistantText(root: HTMLElement) {
   const parts: string[] = [];
   const chunks: TextChunk[] = [];
   let length = 0;
@@ -77,8 +73,7 @@ function readAssistantText(root: HTMLElement, folded = false) {
     }
     if (node.nodeType !== 1) return;
     const element = node as Element;
-    if (element.matches(EXCLUDED_SELECTOR) && !(folded && element.matches(FOLD_PANEL_SELECTOR)))
-      return;
+    if (element.matches(EXCLUDED_SELECTOR)) return;
     const block = element.matches(BLOCK_SELECTOR);
     if (block || element.tagName === "BR") separator = true;
     if (element.matches("[data-markdown-math]")) {
@@ -94,12 +89,8 @@ function readAssistantText(root: HTMLElement, folded = false) {
 }
 
 function excludedAncestor(node: Node): Element | null {
-  let excluded = (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest(
-    EXCLUDED_SELECTOR,
-  );
-  while (excluded?.matches(FOLD_PANEL_SELECTOR))
-    excluded = excluded.parentElement?.closest(EXCLUDED_SELECTOR);
-  return excluded ?? null;
+  const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  return element?.closest(EXCLUDED_SELECTOR) ?? null;
 }
 
 function isUsableRange(root: HTMLElement, range: Range): boolean {
@@ -214,67 +205,15 @@ function rawTextOffset(text: string, normalizedOffset: number): number {
   return text.length;
 }
 
-/** The cited range, and the closed folds that hold its text. */
-export function resolveAssistantCitation(
+export function resolveAssistantCitationRange(
   root: HTMLElement,
   selector: AssistantTextSelector,
-): { range: Range; folds: Element[] } | null {
-  if (excludedAncestor(root) !== null) return null;
-  const visible = readAssistantText(root);
-  let folded: ReturnType<typeof readAssistantText> | undefined;
-  const readFolded = () =>
-    (folded ??= root.querySelector(`${FOLD_PANEL_SELECTOR}[hidden]`)
-      ? readAssistantText(root, true)
-      : visible).text;
-  const match = findAssistantCitationInFolds(visible.text, readFolded, selector);
-  if (match === null) return null;
-  const range = citationRange(root, match.folded ? folded! : visible, match);
-  if (range === null) return null;
-  // A match from the visible text may span a closed fold without quoting it.
-  return { range, folds: match.folded ? hiddenFoldsIn(root, range) : [] };
-}
-
-/**
- * Desktop quotes skip folds that were closed; mobile quotes read every fold, open or not.
- * Context decides first, so a closed fold's copy beats an identical one outside it; a lone
- * visible copy outranks a lone folded one when context no longer matches.
- */
-export function findAssistantCitationInFolds(
-  visible: string,
-  readFolded: () => string,
-  selector: AssistantTextSelector,
-): { folded: boolean; start: number; end: number } | null {
-  const attempts = [
-    [false, true],
-    [true, true],
-    [false, false],
-    [true, false],
-  ] as const;
-  for (const [folded, requireContext] of attempts) {
-    const text = folded ? readFolded() : visible;
-    const match = findAssistantCitationText(text, selector, { requireContext });
-    if (match !== null) return { folded, ...match };
-  }
-  return null;
-}
-
-function hiddenFoldsIn(root: HTMLElement, range: Range): Element[] {
-  return [...root.querySelectorAll(`${FOLD_PANEL_SELECTOR}[hidden]`)].filter((fold) =>
-    range.intersectsNode(fold),
-  );
-}
-
-/** Opens closed folds, and reports whether there were any. */
-export function revealAssistantCitationFolds(folds: readonly Element[]): boolean {
-  for (const fold of folds) fold.dispatchEvent(new Event("beforematch"));
-  return folds.length > 0;
-}
-
-function citationRange(
-  root: HTMLElement,
-  stream: ReturnType<typeof readAssistantText>,
-  match: { start: number; end: number },
 ): Range | null {
+  if (excludedAncestor(root) !== null) return null;
+  const stream = readAssistantText(root);
+  const match = findAssistantCitationText(stream.text, selector);
+  if (match === null) return null;
+
   const start = rawTextOffset(stream.text, match.start);
   const end = rawTextOffset(stream.text, match.end);
   const first = stream.chunks.find((chunk) => chunk.end > start);

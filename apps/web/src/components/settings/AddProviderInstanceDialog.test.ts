@@ -1,19 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveDraftInstanceId, resolveWizardNavigation } from "./AddProviderInstanceDialog.logic";
-
-describe("deriveDraftInstanceId", () => {
-  it("falls back when a label has no letter or digit an id can use", () => {
-    expect(deriveDraftInstanceId("acpRegistry", "Gemini CLI", "gemini")).toBe(
-      "acpRegistry_gemini_cli",
-    );
-    expect(deriveDraftInstanceId("acpRegistry", "通义灵码", "qwen-code")).toBe(
-      "acpRegistry_qwen_code",
-    );
-    expect(deriveDraftInstanceId("acpRegistry", "智能体", "")).toBe("acpRegistry_custom");
-    expect(deriveDraftInstanceId("codex", "工作")).toBe("codex");
-  });
-});
+import { resolveWizardNavigation } from "./AddProviderInstanceDialog.logic";
 
 describe("resolveWizardNavigation", () => {
   const invalidId = { instanceIdError: "Instance ID is required." };

@@ -1,4 +1,3 @@
-import { translatableDetail, translatableMessage } from "@onicode/client-runtime/errors";
 import {
   ConnectionCatalogDocument,
   type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
@@ -8,8 +7,10 @@ import {
   StoredOrchestrationThreadSnapshot,
   decodeOrDiscardOrchestrationCache,
   lastConnectedRoutesFromCatalog,
+  putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeCatalogValue,
+  forgetRemovedConnectionsInCatalog,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
@@ -22,7 +23,9 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
 } from "@onicode/client-runtime/platform";
-import { msg, getMessages } from "gt-react";
+import { TokenStore } from "@onicode/client-runtime/authorization";
+import { getMessages, msg } from "gt-react";
+import { translatableDetail, translatableMessage } from "@onicode/client-runtime/errors";
 import {
   ConnectionTransientError,
   ConnectionBlockedError,
@@ -72,7 +75,7 @@ const StoredShellSnapshotJson = Schema.fromJsonString(StoredShellSnapshot);
 const StoredThreadSnapshot = StoredOrchestrationThreadSnapshot;
 const StoredThreadSnapshotJson = Schema.fromJsonString(StoredThreadSnapshot);
 const StoredServerConfig = Schema.Struct({
-  schemaVersion: Schema.Literal(2),
+  schemaVersion: Schema.Literal(1),
   environmentId: EnvironmentId,
   config: ServerConfig,
 });
@@ -523,32 +526,14 @@ export interface CatalogBackend {
   readonly quarantine?: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
 }
 
-// A catalog the system can no longer decrypt reads as empty; the desktop tells once where it kept it.
-function announceCatalogReset(bridge: NonNullable<typeof window.desktopBridge>) {
-  const takeReset = bridge.takeConnectionCatalogReset;
-  if (takeReset === undefined) return Effect.void;
-  return Effect.sync(() => {
-    void takeReset()
-      .then(async (backupPath) => {
-        if (backupPath === null) return;
-        const { showConnectionCatalogResetToast } =
-          await import("../components/ConnectionCatalogResetToast");
-        showConnectionCatalogResetToast(backupPath);
-      })
-      .catch((cause: unknown) => {
-        console.warn("Could not announce the reset desktop connection catalog.", cause);
-      });
-  });
-}
-
-export function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
+function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
   const bridge = window.desktopBridge;
   if (bridge !== undefined) {
     return {
       read: Effect.tryPromise({
         try: () => bridge.getConnectionCatalog(),
         catch: (cause) => catalogError("load", cause),
-      }).pipe(Effect.tap((raw) => (raw === null ? announceCatalogReset(bridge) : Effect.void))),
+      }),
       write: (raw, sshTunnelClaim) =>
         Effect.tryPromise({
           try: () => bridge.setConnectionCatalog(raw, sshTunnelClaim),
@@ -579,6 +564,8 @@ export function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
 
 interface CatalogStore {
   readonly read: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
+  /** Reads the stored document again, past this tab's cached copy. */
+  readonly readStored: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
   readonly update: (
     transform: (catalog: ConnectionCatalogDocumentType) => ConnectionCatalogDocumentType,
     sshTunnelClaim?: string,
@@ -592,7 +579,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
   const lock = yield* Semaphore.make(1);
 
   // Other tabs and windows write this document too. `stored` skips the cached copy, so a write
-  // here starts from their changes and does not undo them.
+  // here starts from their changes and does not undo them, such as a removal record.
   const loadUnlocked = Effect.fn("web.connectionStorage.loadCatalog")(function* (stored = false) {
     const cached = yield* Ref.get(state);
     if (!stored && Option.isSome(cached)) {
@@ -634,6 +621,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
   });
 
   const read = lock.withPermits(1)(loadUnlocked());
+  const readStored = lock.withPermits(1)(loadUnlocked(true));
   const update: CatalogStore["update"] = Effect.fn("web.connectionStorage.updateCatalog")(
     function* (transform, sshTunnelClaim) {
       yield* lock.withPermits(1)(
@@ -646,7 +634,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
     },
   );
 
-  return { read, update } satisfies CatalogStore;
+  return { read, readStored, update } satisfies CatalogStore;
 });
 
 // The stored names predate the rename and stay, so a tab still on an older version and an
@@ -797,6 +785,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.disabledEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-disabled-targets", cause)),
       ),
+      listRemoved: catalog.readStored.pipe(
+        Effect.map((document) => document.removedEnvironmentIds ?? []),
+        Effect.mapError((cause) => persistenceError("list-targets", cause)),
+      ),
       listPinned: catalog.read.pipe(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-pinned-targets", cause)),
@@ -838,6 +830,9 @@ export const layer = Layer.effectContext(
             .pipe(Effect.mapError((cause) => persistenceError("set-connection-enabled", cause)));
         },
       ),
+      forgetRemoved: catalog
+        .update(forgetRemovedConnectionsInCatalog)
+        .pipe(Effect.mapError((cause) => persistenceError("remove-connection", cause))),
       setPinned: Effect.fn("Persistence.ConnectionRegistrationStore.setPinned")(
         function (environmentId, pinned) {
           return catalog
@@ -904,6 +899,26 @@ export const layer = Layer.effectContext(
           ),
         })),
     });
+    const remoteTokenStore = TokenStore.make({
+      get: (environmentId) =>
+        catalog.read.pipe(
+          Effect.map((document) =>
+            Option.fromUndefinedOr(
+              document.remoteDpopTokens.find((token) => token.environmentId === environmentId),
+            ),
+          ),
+        ),
+      put: (token) => catalog.update((document) => putRemoteDpopTokenInCatalog(document, token)),
+      remove: (environmentId) =>
+        catalog.update((document) => ({
+          ...document,
+          remoteDpopTokens: removeCatalogValue(
+            document.remoteDpopTokens,
+            (value) => value.environmentId,
+            environmentId,
+          ),
+        })),
+    });
     const cacheStore = Persistence.EnvironmentCacheStore.of({
       loadShell: Effect.fn("Persistence.EnvironmentCacheStore.loadShell")(function (environmentId) {
         return readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
@@ -954,26 +969,27 @@ export const layer = Layer.effectContext(
               if (typeof raw !== "string") {
                 return Effect.succeedNone;
               }
-              return decodeOrDiscardOrchestrationCache(
-                decodeStoredServerConfig(raw).pipe(
-                  Effect.mapError((cause) => persistenceError("load-server-config", cause)),
-                  Effect.map((stored) =>
-                    stored.environmentId === environmentId
-                      ? Option.some(stored.config)
-                      : Option.none(),
-                  ),
+              return decodeStoredServerConfig(raw).pipe(
+                Effect.mapError((cause) => persistenceError("load-server-config", cause)),
+                Effect.map((stored) =>
+                  stored.environmentId === environmentId
+                    ? Option.some(stored.config)
+                    : Option.none(),
                 ),
-                removeDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId),
               );
             }),
-            Effect.mapError((cause) => persistenceError("load-server-config", cause)),
+            Effect.mapError((cause) =>
+              cause._tag === "ConnectionPersistenceError"
+                ? cause
+                : persistenceError("load-server-config", cause),
+            ),
           );
         },
       ),
       saveServerConfig: Effect.fn("storage.saveServerConfig")(
         function* (environmentId, config) {
           const encoded = yield* encodeStoredServerConfig({
-            schemaVersion: 2,
+            schemaVersion: 1,
             environmentId,
             config,
           }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
@@ -1180,6 +1196,7 @@ export const layer = Layer.effectContext(
       Context.add(Persistence.ConnectionRegistrationStore, registrationStore),
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),
+      Context.add(TokenStore.RemoteDpopAccessTokenStore, remoteTokenStore),
       Context.add(Persistence.EnvironmentCacheStore, cacheStore),
       Context.add(ThreadTriageOutboxStore, browserThreadTriageOutboxStore),
       Context.add(EnvironmentQueryStore, queryStore),

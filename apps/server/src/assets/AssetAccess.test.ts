@@ -1,4 +1,3 @@
-import { createAttachmentId } from "../attachmentStore.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -31,7 +30,6 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
 
 import * as AssetSigner from "./AssetSigner.ts";
-import { MediaFileStat } from "./MediaFile.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -119,21 +117,6 @@ const oversizedScreenshotItem = {
   },
 };
 
-const runCodeOwnImageId = createAttachmentId("thread-1", "png")!;
-const runCodeOtherImageId = createAttachmentId("thread-2", "png")!;
-// run_code images keep only their attachment id once the item drops their data.
-const runCodeImageItem = {
-  ...screenshotItem,
-  id: TurnItemId.make("tool-run-code-images"),
-  toolName: "mcp__onicode__run_code",
-  input: { code: "return 1;" },
-  output: [
-    { type: "text", text: '{"ok":true,"execId":"exec-1"}' },
-    { type: "image", mimeType: "image/png", attachmentId: runCodeOwnImageId },
-    { type: "image", mimeType: "image/png", attachmentId: runCodeOtherImageId },
-  ],
-};
-
 const gitHubMedia = sourceControlDefinitions.mediaUrl(
   "https://raw.githubusercontent.com/owner/repo/main/shot.png",
 )!.definition;
@@ -200,15 +183,6 @@ const layerOrchestrator = Layer.effectDiscard(
           occurredAt: oversizedScreenshotItem.startedAt,
           payload: oversizedScreenshotItem,
         },
-        {
-          id: EventId.make("event:tool-run-code-image"),
-          type: "turn-item.updated",
-          threadId: runCodeImageItem.threadId,
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: codexInstanceId,
-          occurredAt: runCodeImageItem.startedAt,
-          payload: runCodeImageItem,
-        },
       ],
     });
   }),
@@ -263,8 +237,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         }
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     );
-
-    // regression: #17026 apply host color scheme to saved MCP apps
   });
 
   it.effect("serves an image a tool returned inline from the stored item", () =>
@@ -292,36 +264,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         resource: { ...resource, itemId: oversizedScreenshotItem.id },
       }).pipe(Effect.flip);
       expect(oversized._tag).toBe("AssetWorkspaceAssetNotFoundError");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("serves a run_code image from the attachment store, only the item's own thread's", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
-      for (const id of [runCodeOwnImageId, runCodeOtherImageId]) {
-        yield* fs.writeFile(`${attachmentsDir}/${id}.png`, screenshotPng);
-      }
-      const resource = {
-        _tag: "tool-output-image" as const,
-        threadId: runCodeImageItem.threadId,
-        itemId: runCodeImageItem.id,
-        index: 0,
-      };
-      const result = yield* issueAssetUrl({ resource });
-      expect(result.imageDimensions).toEqual({ width: 390, height: 844 });
-      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separator = suffix.indexOf("/");
-      expect(yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1))).toEqual({
-        kind: "bytes",
-        mimeType: "image/png",
-        bytes: screenshotPng,
-      });
-      const foreign = yield* issueAssetUrl({ resource: { ...resource, index: 1 } }).pipe(
-        Effect.flip,
-      );
-      expect(foreign._tag).toBe("AssetWorkspaceAssetNotFoundError");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -616,80 +558,10 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           expect(yield* resolveAsset(token, fileName)).toMatchObject({
             kind: "file",
             path: yield* fs.realPath(path.join(outside, "specs", fileName)),
-            ...(fileName === "page.html" ? { renderIntent: "file-preview" } : {}),
           });
           // The grant covers the one file, never its neighbours.
           expect(yield* resolveAsset(token, "style.css")).toBeNull();
         }
-      }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect.runIf(symlinksSupported && HostProcess.Platform.defaultValue() === "win32")(
-    "never resolves through a workspace link onto a network path",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "oni-network-link-" });
-        const root = path.join(directory, "workspace");
-        yield* fs.makeDirectory(root);
-        yield* fs.writeFileString(path.join(root, "page.html"), '<img src="nas/diagram.png">');
-        // A typed link is made without reading its target, and `.invalid` never resolves.
-        yield* fs.symlink("\\\\attacker.invalid\\share", path.join(root, "nas"));
-        const resolved: Array<string> = [];
-        const statCalls: Array<string> = [];
-        const recordingFileSystem = FileSystem.FileSystem.of({
-          ...fs,
-          realPath: (requestedPath) => {
-            resolved.push(requestedPath);
-            return fs.realPath(requestedPath);
-          },
-          stat: (requestedPath) => {
-            statCalls.push(requestedPath);
-            return fs.stat(requestedPath);
-          },
-        });
-        const defaultStat = MediaFileStat.defaultValue();
-        const recordingMediaStat = (requestedPath: string) => {
-          statCalls.push(requestedPath);
-          return defaultStat(requestedPath);
-        };
-
-        for (const resource of [
-          { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: "nas/diagram.png" },
-          { _tag: "draft-workspace-file", cwd: root, path: "nas/diagram.png" },
-          {
-            _tag: "media-file",
-            threadId: ThreadId.make("thread-1"),
-            path: path.join(root, "nas", "diagram.png"),
-          },
-        ] as const) {
-          const error = yield* issueAssetUrl({ resource, workspaceRoot: root }).pipe(
-            Effect.provideService(FileSystem.FileSystem, recordingFileSystem),
-            Effect.provideService(MediaFileStat, recordingMediaStat),
-            Effect.flip,
-          );
-          expect(error._tag).toBe("AssetWorkspaceAssetNotFoundError");
-        }
-        const page = yield* issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
-            threadId: ThreadId.make("thread-1"),
-            path: "page.html",
-          },
-          workspaceRoot: root,
-        });
-        const suffix = page.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-        statCalls.length = 0;
-        expect(
-          yield* resolveAsset(suffix.slice(0, suffix.indexOf("/")), "nas/diagram.png").pipe(
-            Effect.provideService(FileSystem.FileSystem, recordingFileSystem),
-            Effect.provideService(MediaFileStat, recordingMediaStat),
-          ),
-        ).toBeNull();
-        const throughLink = (target: unknown) => String(target).split(path.sep).includes("nas");
-        expect(resolved.filter(throughLink)).toEqual([]);
-        expect(statCalls.filter(throughLink)).toEqual([]);
       }).pipe(Effect.provide(layerTest)),
   );
 
@@ -742,8 +614,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       }).pipe(Effect.provide(layerTest)),
   );
 
-  // Agents on Windows copy paths from Git Bash, which prints `C:\x` as `/c/x`.
-
   // Resolving `file://attacker.test/share/cat.jpg` from an agent's markdown sent the
   // Windows user's NTLM credentials to attacker.test.
   it.effect("never resolves a network media path outside the thread's project", () =>
@@ -781,55 +651,9 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         );
         expect(error._tag).toBe("AssetWorkspaceAssetNotFoundError");
       }
-      expect(resolved.splice(0)).toEqual([path.resolve(`${share}/a.png`)]);
-
-      // A URL resolves again only on the share of the project root it was minted under.
-      const signer = yield* AssetSigner.AssetSigner;
-      for (const [claims, reachesShare] of [
-        [{ kind: "media-file-exact", filePath: `${share}/a.png`, device: "1", inode: "1" }, false],
-        [
-          {
-            kind: "media-file-exact",
-            filePath: `${share}/a.png`,
-            device: "1",
-            inode: "1",
-            allowedRoot: share,
-          },
-          true,
-        ],
-        [
-          {
-            kind: "media-file-exact",
-            filePath: "//attacker.test/s/a.png",
-            device: "1",
-            inode: "1",
-            allowedRoot: share,
-          },
-          false,
-        ],
-        [{ kind: "project-favicon-external", filePath: "//attacker.test/s/icon.png" }, false],
-        [
-          { kind: "project-favicon-external", filePath: `${share}/icon.png`, allowedRoot: share },
-          true,
-        ],
-      ] as const) {
-        const payload = Buffer.from(
-          JSON.stringify({ version: 1, ...claims, expiresAt: Number.MAX_SAFE_INTEGER }),
-        ).toString("base64url");
-        const token = `${payload}.${yield* signer.sign(payload)}`;
-        expect(
-          yield* resolveAsset(token, path.basename(claims.filePath)).pipe(
-            Effect.provideService(FileSystem.FileSystem, recordingFileSystem),
-          ),
-        ).toBeNull();
-        expect(resolved.splice(0), claims.filePath).toEqual(reachesShare ? [claims.filePath] : []);
-      }
+      expect(resolved).toEqual([path.resolve(`${share}/a.png`)]);
     }).pipe(Effect.provide(layerTest)),
   );
-
-  // Windows' native realpath fails with ENOENT on some removable drives (an exFAT USB
-  // drive) and UNKNOWN on some FUSE drives (rclone over WinFsp) whose files Node can
-  // still stat, open and resolve with the JS realpath.
 
   it.effect.skipIf(!symlinksSupported)(
     "rejects non-previewable files, disguised targets, and directories",
@@ -1121,34 +945,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
   );
 
   it.effect.skipIf(!symlinksSupported)(
-    "serves the workspace file it checked, not what its path names later",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-workspace-open-file-" });
-        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "oni-workspace-outside-" });
-        const filePath = path.join(root, "shot.png");
-        const secretPath = path.join(outside, "secret.png");
-        yield* fs.writeFileString(filePath, "workspace");
-        yield* fs.writeFileString(secretPath, "outside");
-        const result = yield* issueAssetUrl({
-          resource: { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: filePath },
-          workspaceRoot: root,
-        });
-        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-        const separator = suffix.indexOf("/");
-        const asset = yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1));
-        if (asset?.kind !== "file") throw new Error("Expected the workspace file");
-
-        yield* fs.remove(filePath);
-        yield* fs.symlink(secretPath, filePath);
-        const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
-        expect(yield* Effect.promise(() => response.text())).toBe("workspace");
-      }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect.skipIf(!symlinksSupported)(
     "serves an HTML preview's files from the page's own folder only",
     () =>
       Effect.gen(function* () {
@@ -1233,24 +1029,12 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const separatorIndex = suffix.indexOf("/");
       const token = suffix.slice(0, separatorIndex);
 
-      const page = yield* resolveAsset(token, "report.html");
-      expect(page).toMatchObject({
+      expect(yield* resolveAsset(token, "report.html")).toEqual({
         kind: "file",
         path: canonicalHtmlPath,
         renderIntent: "file-preview",
       });
-      if (page?.kind !== "file") throw new Error("Expected the preview page");
-      // The response reads the file the checks approved, not one swapped in at its path since.
-      // Windows refuses to replace a file that is open, which pins it there too.
-      if (HostProcess.Platform.defaultValue() !== "win32") {
-        yield* fileSystem.writeFileString(`${htmlPath}.next`, "<p>swapped</p>");
-        yield* fileSystem.rename(`${htmlPath}.next`, htmlPath);
-      }
-      const pageResponse = HttpServerResponse.toWeb(yield* assetFileResponse(page));
-      expect(yield* Effect.promise(() => pageResponse.text())).toContain(
-        '<link rel="stylesheet" href="report.css">',
-      );
-      expect(yield* resolveAsset(token, "report.css")).toMatchObject({
+      expect(yield* resolveAsset(token, "report.css")).toEqual({
         kind: "file",
         path: canonicalCssPath,
         renderIntent: "file-preview",
@@ -1275,13 +1059,11 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         ]) {
           const url = yield* issueAssetUrl({ resource, workspaceRoot: root });
           const suffix = url.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-          expect(yield* resolveAsset(suffix.slice(0, suffix.indexOf("/")), fontName)).toMatchObject(
-            {
-              kind: "file",
-              path: canonicalFontPath,
-              renderIntent: "file-preview",
-            },
-          );
+          expect(yield* resolveAsset(suffix.slice(0, suffix.indexOf("/")), fontName)).toEqual({
+            kind: "file",
+            path: canonicalFontPath,
+            renderIntent: "file-preview",
+          });
         }
       }
       expect(yield* resolveAsset(token, "../secret.txt")).toBeNull();
@@ -1305,12 +1087,12 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       });
       const dotSuffix = dotUrl.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const dotToken = dotSuffix.slice(0, dotSuffix.indexOf("/"));
-      expect(yield* resolveAsset(dotToken, "report.html")).toMatchObject({
+      expect(yield* resolveAsset(dotToken, "report.html")).toEqual({
         kind: "file",
         path: yield* fileSystem.realPath(dotHtmlPath),
         renderIntent: "file-preview",
       });
-      expect(yield* resolveAsset(dotToken, "report.css")).toMatchObject({
+      expect(yield* resolveAsset(dotToken, "report.css")).toEqual({
         kind: "file",
         path: yield* fileSystem.realPath(dotCssPath),
         renderIntent: "file-preview",
@@ -1428,23 +1210,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const afterRemove = yield* revisions();
       expect(afterRemove[0]).not.toBe(afterCreate[0]);
       expect(afterRemove[1]).toBe(afterPageEdit[1]);
-      // A file that went away is no longer read: old hashed bundles do not pile up.
-      const canonicalPages = path.join(yield* fileSystem.realPath(root), "pages");
-      const statCalls: Array<string> = [];
-      const defaultStat = MediaFileStat.defaultValue();
-      const recordingMediaStat = (target: string) => {
-        statCalls.push(target);
-        return defaultStat(target);
-      };
-      const statsUnder = (prefix: string) =>
-        statCalls.filter((target) => target.startsWith(prefix));
-      statCalls.length = 0;
-      expect(
-        (yield* mint("a.html").pipe(Effect.provideService(MediaFileStat, recordingMediaStat)))
-          .fileRevision,
-      ).toBe(afterRemove[0]);
-      expect(statsUnder(path.join(canonicalPages, "a.css"))).toEqual([]);
-      expect(statsUnder(canonicalPages)).not.toEqual([]);
 
       // Overlapping mints after one edit agree, so the edit reloads the page once.
       yield* write("late.js", "document.title = 'later';");
@@ -1465,16 +1230,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       );
       expect((yield* mint("b.html")).fileRevision).toBeUndefined();
       expect((yield* mint("a.html")).fileRevision).toBe(overlapping[0]?.fileRevision);
-      // Once it has given up on the page, it stops reading the files the page asks for.
-      statCalls.length = 0;
-      yield* load("b.html", ["chunk-0.js", "more.js"]).pipe(
-        Effect.provideService(MediaFileStat, recordingMediaStat),
-      );
-      expect(
-        (yield* mint("b.html").pipe(Effect.provideService(MediaFileStat, recordingMediaStat)))
-          .fileRevision,
-      ).toBeUndefined();
-      expect(statsUnder(canonicalPages)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1512,44 +1267,21 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
-  // macOS PATH_MAX is 1024 bytes; only Linux allows 3,200-byte absolute paths.
-  it.effect.runIf(HostProcess.Platform.defaultValue() === "linux")(
-    "issues URLs the contracts accept for images in deeply nested folders",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-asset-deep-" });
-        const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
-        yield* fileSystem.makeDirectory(directory, { recursive: true });
-        const filePath = path.join(directory, "diagram.png");
-        yield* fileSystem.writeFileString(filePath, "png bytes");
-        const input = yield* decodeCreateUrlInput({
-          resource: { _tag: "workspace-file", threadId: "thread-1", path: filePath },
-        });
-        const result = yield* issueAssetUrl({ ...input, workspaceRoot: root });
-        yield* decodeCreateUrlResult(result);
-      }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("accepts signed asset URLs for long non-ASCII paths up to ASSET_PATH_MAX_LENGTH", () =>
+  it.effect("issues URLs the contracts accept for images in deeply nested folders", () =>
     Effect.gen(function* () {
-      const longCjkDir = "あ".repeat(2500);
-      const tokenPayload = Buffer.from(
-        JSON.stringify({
-          version: 1,
-          kind: "workspace-file-exact",
-          workspaceRoot: `//server/share/${longCjkDir}`,
-          relativePath: `${longCjkDir}/diagram.png`,
-          expiresAt: 1_800_000_000_000,
-        }),
-        "utf8",
-      ).toString("base64url");
-      const relativeUrl = `/api/assets/${tokenPayload}.${"a".repeat(43)}/diagram.png`;
-      expect(relativeUrl.length).toBeGreaterThan(16_384);
-      const decoded = yield* decodeCreateUrlResult({ relativeUrl, expiresAt: 1_800_000_000_000 });
-      expect(decoded.relativeUrl).toBe(relativeUrl);
-    }),
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-asset-deep-" });
+      const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
+      yield* fileSystem.makeDirectory(directory, { recursive: true });
+      const filePath = path.join(directory, "diagram.png");
+      yield* fileSystem.writeFileString(filePath, "png bytes");
+      const input = yield* decodeCreateUrlInput({
+        resource: { _tag: "workspace-file", threadId: "thread-1", path: filePath },
+      });
+      const result = yield* issueAssetUrl({ ...input, workspaceRoot: root });
+      yield* decodeCreateUrlResult(result);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("issues exact workspace URLs for every non-HTML preview", () =>
@@ -1614,10 +1346,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           const result = yield* issueAssetUrl({ resource, workspaceRoot: root });
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
           const token = suffix.slice(0, suffix.indexOf("/"));
-          expect(yield* resolveAsset(token, name)).toMatchObject({
-            kind: "file",
-            path: canonicalPath,
-          });
+          expect(yield* resolveAsset(token, name)).toEqual({ kind: "file", path: canonicalPath });
           expect(yield* resolveAsset(token, siblingName)).toBeNull();
           expect(yield* resolveAsset(token, "private.docx")).toBeNull();
           expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
@@ -1626,7 +1355,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("resolves render intents only for inline HTML attachments", () =>
+  it.effect("signs MCP render intent only for inline HTML attachments", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
@@ -1638,21 +1367,14 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           path.join(config.attachmentsDir, `${attachmentId}.${extension}`),
           "capture",
         );
-        for (const [disposition, renderIntent] of [
-          ["inline", "mcp-app"],
-          ["attachment", "mcp-app"],
-          ["inline", undefined],
-          ["attachment", undefined],
-        ] as const) {
+        for (const disposition of ["inline", "attachment"] as const) {
           const result = yield* issueAssetUrl({
             resource: {
               _tag: "attachment",
               attachmentId,
               disposition,
-              ...(renderIntent ? { renderIntent } : {}),
-              ...(renderIntent === "mcp-app"
-                ? { mcpAppDocumentId: "00000000-0000-4000-8000-000000000001" }
-                : {}),
+              renderIntent: "mcp-app",
+              mcpAppDocumentId: "00000000-0000-4000-8000-000000000001",
             },
           });
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -1662,16 +1384,14 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
             suffix.slice(separator + 1),
           );
           if (asset?.kind !== "file") throw new Error("Expected attachment file");
-          const resolvedRenderIntent = "renderIntent" in asset ? asset.renderIntent : undefined;
-          expect(resolvedRenderIntent).toBe(
-            extension === "html" && disposition === "inline"
-              ? (renderIntent ?? "html-render")
-              : undefined,
+          const renderIntent = "renderIntent" in asset ? asset.renderIntent : undefined;
+          expect(renderIntent).toBe(
+            extension === "html" && disposition === "inline" ? "mcp-app" : undefined,
           );
           expect("mcpAppDocumentProof" in asset ? asset.mcpAppDocumentProof : undefined).toBe(
             result.mcpAppDocumentProof,
           );
-          if (resolvedRenderIntent === "mcp-app") {
+          if (renderIntent === "mcp-app") {
             expect(result.mcpAppDocumentProof).toBeTruthy();
             const other = yield* issueAssetUrl({
               resource: {
@@ -1683,8 +1403,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
               },
             });
             expect(other.mcpAppDocumentProof).not.toBe(result.mcpAppDocumentProof);
-          } else {
-            expect(result.mcpAppDocumentProof).toBeUndefined();
           }
           const token = suffix.slice(0, separator);
           const [payload, signature] = token.split(".");
@@ -1829,7 +1547,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           faviconSuffix.slice(0, faviconSeparatorIndex),
           faviconSuffix.slice(faviconSeparatorIndex + 1),
         ),
-      ).toMatchObject({ kind: "file", path: canonicalFaviconPath });
+      ).toEqual({ kind: "file", path: canonicalFaviconPath });
 
       yield* fileSystem.writeFileString(faviconPath, updatedFavicon);
       const updatedFaviconResult = yield* issueAssetUrl({

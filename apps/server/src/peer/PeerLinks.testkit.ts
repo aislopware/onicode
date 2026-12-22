@@ -5,7 +5,6 @@ import {
   EnvironmentId,
   type AuthMcpClientAccess,
   type ExecutionEnvironmentDescriptor,
-  type PushActivityRelayRequest,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -20,7 +19,6 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import packageJson from "../../package.json" with { type: "json" };
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
@@ -30,11 +28,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
-import * as TailnetAccess from "../tailnet/TailnetAccess.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
-import * as PushNotifications from "../push/PushNotifications.ts";
 import * as PeerHttp from "./http.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -55,9 +51,11 @@ export const descriptorOf = (
   environmentId: EnvironmentId.make(environmentId),
   label,
   platform: { os: "linux", arch: "x64" },
-  serverVersion: packageJson.version,
-  minClientVersion: packageJson.version,
+  serverVersion: "0.0.0-test",
   capabilities: {
+    repositoryIdentity: true,
+    mcpModeLimitHeader: true,
+    linkFence: true,
     ...capabilities,
   },
 });
@@ -94,9 +92,6 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const asleep = yield* Ref.make(false);
     const unanswered = yield* Queue.unbounded<void>();
     const wake = yield* Deferred.make<void>();
-    const requested = yield* Ref.make<ReadonlyArray<string>>([]);
-    const served = yield* Queue.unbounded<string>();
-    const relayed = yield* Ref.make<ReadonlyArray<PushActivityRelayRequest>>([]);
     const layerEnvironment = Layer.succeed(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Ref.get(descriptor).pipe(Effect.map((current) => current.environmentId)),
       getDescriptor: Ref.get(descriptor),
@@ -106,58 +101,32 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       (httpEffect) =>
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
-          yield* Ref.update(requested, (seen) => [...seen, request.url]);
           if (request.url.startsWith("/.well-known/onicode/environment")) {
             yield* Ref.update(probes, (count) => count + 1);
             if (yield* Ref.get(asleep)) {
               yield* Queue.offer(unanswered, undefined);
               yield* Deferred.await(wake);
-              if (yield* Ref.get(asleep))
-                return yield* Effect.die("the peer was closed while asleep");
+              return yield* Effect.die("the peer was closed while asleep");
             }
           }
           const authorization = request.headers.authorization;
           if (authorization !== undefined) {
             yield* Ref.update(bearers, (seen) => [...seen, authorization]);
           }
-          const response = yield* httpEffect;
-          yield* Queue.offer(served, request.url);
-          return response;
+          return yield* httpEffect;
         }),
       { global: true },
     );
     const layerRoutes = Layer.mergeAll(
       HttpApiBuilder.layer(PeerTestApi).pipe(
-        Layer.provide(McpOAuthHttp.layer.pipe(Layer.provide(McpOAuth.layer))),
         Layer.provide(
-          PeerHttp.layer.pipe(
-            Layer.provide(PeerClientPairing.layerIssuer),
-            // Every device chose this environment's card.
-            Layer.provide(
-              Layer.succeed(
-                PushNotifications.PushNotifications,
-                PushNotifications.PushNotifications.of({
-                  registrationInfo: { environmentKey: "", gatewayUrls: [] },
-                  alertsOnInput: Effect.succeed(false),
-                  listDevices: () => Effect.succeed([]),
-                  registerDevice: () => Effect.void,
-                  registerLiveActivity: () => Effect.void,
-                  unregisterDevice: () => Effect.void,
-                  sendTest: () => Effect.die("unused sendTest"),
-                  acceptRelay: ({ request }) =>
-                    Ref.update(relayed, (seen) => [...seen, request]).pipe(
-                      Effect.as(request.deviceIds),
-                    ),
-                  start: () => Effect.void,
-                  drain: Effect.void,
-                }),
-              ),
-            ),
+          McpOAuthHttp.layerWithLinkState(() => Effect.succeed({ linked: false })).pipe(
+            Layer.provide(McpOAuth.layer),
           ),
         ),
+        Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
         Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
         Layer.provide(AuthHttp.layerAuthenticatedAuth),
-        Layer.provide(TailnetAccess.layerUnavailable),
       ),
       McpHttpServer.layerMcpTransport(tools).pipe(
         Layer.provide(McpSessionRegistryTestkit.layer),
@@ -194,14 +163,6 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       asleep,
       /** One entry per descriptor request it left unanswered while asleep. */
       unanswered,
-      /** Wakes it once: the descriptor requests it left unanswered are answered after all. */
-      wakeUp: Ref.set(asleep, false).pipe(Effect.andThen(Deferred.succeed(wake, undefined))),
-      /** The path of every request it received, as it arrived. */
-      requested,
-      /** The path of each request once its handler finished. */
-      served,
-      /** What linked environments asked its card to show. */
-      relayed,
       /** The sessions linking created there, which its Connections lists. */
       linkedSessions: auth
         .listSessions()

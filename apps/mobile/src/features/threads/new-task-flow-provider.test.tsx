@@ -68,7 +68,6 @@ vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: mocks.presentation,
 }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
 vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
 vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 }));
@@ -439,7 +438,6 @@ it("owns a status stream only while the draft is active, retaining draft choices
     branch: "feature",
     worktreePath: null,
     startFromOrigin: true,
-    explicit: true,
   });
 
   await screen.render(false);
@@ -469,7 +467,6 @@ it("saves the effort chosen in the picker over the previously remembered effort"
         displayName: "Codex",
         enabled: true,
         installed: true,
-        status: "ready",
         auth: { status: "authenticated" },
         models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
       },

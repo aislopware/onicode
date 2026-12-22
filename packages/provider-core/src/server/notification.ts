@@ -6,7 +6,6 @@ import type {
   OrchestrationV2TurnItem,
   ThreadId,
 } from "@onicode/contracts";
-import { graphemeFloor } from "@onicode/shared/String";
 
 type NotificationOutcome = OrchestrationV2Notification["outcome"];
 
@@ -27,7 +26,13 @@ export function reportLabel(label: string | undefined): string | undefined {
   const firstLine = label?.trim().split("\n")[0]?.trim();
   if (firstLine === undefined || firstLine.length === 0) return undefined;
   if (firstLine.length <= LABEL_MAX_LENGTH) return firstLine;
-  return `${firstLine.slice(0, graphemeFloor(firstLine, LABEL_MAX_LENGTH - 1))}…`;
+  let end = LABEL_MAX_LENGTH - 1;
+  const previous = firstLine.charCodeAt(end - 1);
+  const next = firstLine.charCodeAt(end);
+  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+    end -= 1;
+  }
+  return `${firstLine.slice(0, end)}…`;
 }
 
 const KIND_NOUN: Record<BackgroundWork["kind"], readonly [string, string]> = {

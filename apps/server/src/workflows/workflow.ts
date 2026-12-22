@@ -14,7 +14,6 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 
-import { detailCut, engineTag, text } from "./labels.ts";
 import { checkOptions, durationOf } from "./options.ts";
 import {
   EngineLink,
@@ -122,6 +121,27 @@ export const claim = (name: string, internal = false) =>
     run.names.add(name);
     return Effect.succeed(run);
   });
+
+/** An error as one line for a person, with what caused it when the error only wraps something. */
+export const text = (error: unknown): string => {
+  if (typeof error === "string") return WorkflowStore.detailCut(error);
+  if (typeof error !== "object" || error === null) return String(error);
+  // Also an error that came back from the journal, which is its fields and no longer an Error.
+  const fields = error as {
+    readonly message?: unknown;
+    readonly reason?: unknown;
+    cause?: unknown;
+  };
+  const message =
+    typeof fields.message === "string" && fields.message !== ""
+      ? fields.message
+      : typeof fields.reason === "string"
+        ? fields.reason
+        : "Unknown error";
+  return WorkflowStore.detailCut(
+    fields.cause === undefined ? message : `${message}: ${text(fields.cause)}`,
+  );
+};
 
 // What a workflow without `returns` returns: any JSON value, or nothing.
 const ANY_JSON = Schema.UndefinedOr(Schema.Json);
@@ -631,7 +651,7 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         name: `wait/${name}/again/${again}`,
         execute: Effect.gen(function* () {
           yield* run.store.waitReopened(run.runId, name, token);
-          yield* run.store.stepDetail(run.runId, name, detailCut(problem));
+          yield* run.store.stepDetail(run.runId, name, WorkflowStore.detailCut(problem));
           yield* deliverEarly(next, token);
         }),
       });
@@ -853,9 +873,6 @@ const checkAskKinds = (workflow: string, asks: unknown): AskKinds => {
     throw new Error(`workflow("${workflow}")'s asks is each kind with its label, ${example}.`);
   }
   for (const [kind, label] of Object.entries(asks)) {
-    if (kind === "*") {
-      throw new Error(`workflow("${workflow}")'s asks cannot use the reserved kind "*".`);
-    }
     if (kind.trim() === "" || typeof label !== "string" || label.trim() === "") {
       throw new Error(
         `workflow("${workflow}")'s asks gives the kind "${kind}" no label. Each kind takes one, ${example}.`,
@@ -1065,6 +1082,9 @@ const definitionOf = <P, PI, A, AI, EndError>(
       : (payload, end) => options.onEnd!(payload, end).pipe(Effect.asVoid, Effect.mapError(text)),
   body,
 });
+
+export const engineTag = (definition: Pick<WorkflowDefinition, "name" | "version">) =>
+  `${definition.name}@${definition.version}`;
 
 const Outcome = Schema.Struct({
   outcome: Schema.Literals(["completed", "stopped", "skipped"]),

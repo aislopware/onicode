@@ -1,12 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import {
-  threadIssueKeyOf,
-  type EnvironmentId,
-  type PullRequestRef,
-  type PullRequestSummary,
-  type ScopedThreadRef,
-  type ThreadIssueLink,
-  type ThreadPullRequestLink,
+import type {
+  PullRequestRef,
+  EnvironmentId,
+  PullRequestSummary,
+  ScopedThreadRef,
+  ThreadPullRequestLink,
 } from "@onicode/contracts";
 import {
   sourceControlClients,
@@ -31,19 +30,12 @@ import {
   EyeOffIcon,
   HashIcon,
   LinkIcon,
-  EllipsisIcon as MoreHorizontalIcon,
+  MoreHorizontalIcon,
   PlusIcon,
-} from "~/icons";
+} from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
-import { msg, T, useGT, useMessages, Var, plural, select, part, type Msg } from "gt-react";
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  pullRequestWatchStarting,
-  pullRequestWatchStartsFor,
-  trackPullRequestWatchStart,
-} from "@onicode/client-runtime/state/pull-requests";
-import type { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import { memo, useContext, useRef, useState } from "react";
+import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
+import { memo, useState } from "react";
 
 import {
   COMPOSER_PULL_REQUEST_DRAG_TYPE,
@@ -64,13 +56,13 @@ import {
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
-import { useProjects, useQuietThreadShell, useServerConfig } from "~/state/entities";
+import { useProjects, useServerConfigs, useQuietThreadShell } from "~/state/entities";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { RelativeTime } from "~/components/RelativeTime";
-import { LinkedIssueRow } from "../chat/ThreadDetailsIssueRows";
+import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -150,7 +142,6 @@ function LinkRowImpl({
   onSetWatching,
   onIntent,
   canStartWatch,
-  watchStarting,
   showRepository,
   focusDefault,
 }: {
@@ -162,8 +153,6 @@ function LinkRowImpl({
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
   onIntent: (link: ThreadPullRequestLink | null) => void;
   canStartWatch: boolean;
-  /** The server reads CI before it starts the watch; show it watching meanwhile. */
-  watchStarting: boolean;
   /** Only when the links span several repositories; the number's tooltip names it either way. */
   showRepository: boolean;
   focusDefault: boolean;
@@ -173,7 +162,6 @@ function LinkRowImpl({
   const openPrLink = useOpenPrLink(threadRef);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
-  const menuActionsRef = useRef<MenuPrimitive.Root.Actions | null>(null);
   const menuAnchor = menuPosition
     ? { getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0) }
     : undefined;
@@ -187,7 +175,7 @@ function LinkRowImpl({
   const open = status === null || status.state === "open";
   const { checksState, reviewDecision, additions, deletions, author, updatedAt } =
     linkedPullRequestRowDetails(summary, snapshot);
-  const watching = link.watch !== undefined || watchStarting;
+  const watching = link.watch !== undefined;
   const linkHost =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? UNKNOWN_SOURCE_CONTROL_CLIENT;
   const linkHostActions = linkHost.changeRequestActions;
@@ -229,7 +217,7 @@ function LinkRowImpl({
       }}
       style={{ paddingLeft: `${0.5 + Math.min(depth, 3) * 1.25}rem` }}
     >
-      {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border" /> : null}
+      {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border/70" /> : null}
       {status === null ? (
         <PullRequestGlyph.pullRequest
           aria-label={gt`Waiting for host state`}
@@ -274,7 +262,6 @@ function LinkRowImpl({
               render={
                 <span
                   className={cn(
-                    // oxlint-disable-next-line shadcn/require-static-classes -- shared with PullRequestListRow's number cell
                     PULL_REQUEST_ROW_NUMBER_CLASS,
                     "self-baseline [&+span]:self-baseline",
                   )}
@@ -347,12 +334,19 @@ function LinkRowImpl({
               {stack ? (
                 <SharedTooltipTrigger
                   render={
-                    <span className="inline-flex shrink-0 items-center gap-0.5 text-foreground/80" />
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-foreground/70" />
                   }
                   label={
                     stack.kind === "native"
                       ? gt`${{ host: sourceControlClients.hostLabelForChangeRequestUrl(link.url) }} stack of ${{ size: stack.size }}: merging a layer lands the ones below it.`
-                      : gt`${{ size: stack.size }} ${select({ terms: changeRequestTermKind(linkHost.changeRequest) }, { mr: "merge requests", cr: "change requests", other: "pull requests" })} chained by base branch.`
+                      : gt`${{ size: stack.size }} ${select(
+                          { terms: changeRequestTermKind(linkHost.changeRequest) },
+                          {
+                            mr: "merge requests",
+                            cr: "change requests",
+                            other: "pull requests",
+                          },
+                        )} chained by base branch.`
                   }
                 >
                   <PullRequestGlyph.stack aria-hidden className="size-3" />
@@ -413,7 +407,6 @@ function LinkRowImpl({
       >
         <span aria-hidden className="absolute inset-0 bg-accent/60" />
         <Menu
-          actionsRef={menuActionsRef}
           open={menuOpen}
           onOpenChange={(open) => {
             setMenuOpen(open);
@@ -454,20 +447,13 @@ function LinkRowImpl({
               <ArrowUpRightIcon className="size-3.5" />
               <T context="verb, open a link">Open</T>
             </MenuItem>
-            {onSetWatching !== null && open && !watchStarting && (watching || canStartWatch) ? (
+            {onSetWatching !== null && open && (watching || canStartWatch) ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
                 {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
                 {watching ? gt`Stop watching` : gt`Watch for changes`}
               </MenuItem>
             ) : null}
-            <MenuItem
-              onClick={() => {
-                // Unmount the portalled menu in the same commit as its close so focus returns to
-                // this row before an unlink response removes the row and its trigger together.
-                menuActionsRef.current?.unmount();
-                onUnlink(link);
-              }}
-            >
+            <MenuItem onClick={() => onUnlink(link)}>
               <PullRequestGlyph.unlink className="size-3.5" />
               {link.source === "stack" ? gt`Dismiss from thread` : gt`Unlink from thread`}
             </MenuItem>
@@ -491,39 +477,12 @@ function latestSyncedAt(links: ReadonlyArray<ThreadPullRequestLink>): string | n
 
 const linkKey = ({ host, repository, number }: PullRequestRef | ThreadPullRequestLink) =>
   `${host}/${repository}#${number}`;
-
-type LinkedItem =
-  | { readonly kind: "issues-heading" }
-  | { readonly kind: "pull-requests-heading" }
-  | { readonly kind: "issue"; readonly link: ThreadIssueLink }
-  | { readonly kind: "pull-request"; readonly line: PullRequestListLine };
-
-const itemKey = (item: LinkedItem) =>
-  item.kind === "issue"
-    ? `issue:${threadIssueKeyOf(item.link)} ${item.link.key}`
-    : item.kind === "pull-request"
-      ? linkKey(item.line.link)
-      : item.kind;
-
-function linkedItems(
-  issues: ReadonlyArray<ThreadIssueLink>,
-  lines: ReadonlyArray<PullRequestListLine>,
-): ReadonlyArray<LinkedItem> {
-  const pullRequests = lines.map((line) => ({ kind: "pull-request" as const, line }));
-  if (issues.length === 0) return pullRequests;
-  return [
-    { kind: "issues-heading" },
-    ...issues.map((link) => ({ kind: "issue" as const, link })),
-    ...(pullRequests.length > 0
-      ? [{ kind: "pull-requests-heading" as const }, ...pullRequests]
-      : []),
-  ];
-}
+const lineKey = (line: PullRequestListLine) => linkKey(line.link);
 
 export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const available = useServerConfig(threadRef.environmentId, (config) => config !== undefined);
-  if (!available) {
+  const configs = useServerConfigs();
+  if (configs.get(threadRef.environmentId) === undefined) {
     return (
       <PullRequestsUnavailableState
         title={gt`Linked items unavailable`}
@@ -605,11 +564,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
-  const hasConfig = useServerConfig(threadRef.environmentId, (config) => config !== undefined);
+  const capabilities = useServerConfigs().get(threadRef.environmentId)?.environment.capabilities;
   const references = new Map(
     links.map((link) => [
       link,
-      !hasConfig
+      capabilities === undefined
         ? null
         : linkedThreadPullRequestReference(
             projects,
@@ -639,7 +598,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     const live = liveStatuses[linkKey(link)];
     return live ? { ...link.snapshot, ...live } : link.snapshot;
   });
-  const items = linkedItems(issues, lines);
   const openCount = useAtomValue(
     linkedOpenCountAtom(
       JSON.stringify([
@@ -680,7 +638,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           },
     );
   };
-  const supportsWatch = hasConfig;
+  const supportsWatch = capabilities?.threadPullRequestWatch === true;
   const canStartWatch = thread !== null && canStartThreadPullRequestWatch(thread);
   const handleUnlink = (link: ThreadPullRequestLink) => {
     void unlink({
@@ -693,12 +651,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       },
     });
   };
-  const registry = useContext(RegistryContext);
-  const startingWatches = useAtomValue(
-    pullRequestWatchStartsFor(threadRef.environmentId, threadRef.threadId),
-  );
   const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean) => {
-    const pending = watch({
+    void watch({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
@@ -708,16 +662,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         watching,
       },
     });
-    void trackPullRequestWatchStart(
-      registry,
-      {
-        environmentId: threadRef.environmentId,
-        threadId: threadRef.threadId,
-        url: link.url,
-        watching,
-      },
-      pending,
-    );
   };
 
   // Legend rows update only for data/extraData changes; include all external inputs.
@@ -728,11 +672,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     thread,
     opensInApp,
     primaryEnvironmentId,
-    startingWatches,
-    showRepository,
-    sharedRepositoryLabel,
-    sort,
-    canSort: chains.length > 1,
   };
 
   const sortMenu =
@@ -753,11 +692,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   if (linkCount === 0 && issues.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-        <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground" />
+        <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />
         <p className="text-sm font-medium">
           <T>No linked pull requests</T>
         </p>
-        <p className="max-w-60 text-ui text-muted-foreground">
+        <p className="max-w-60 text-xs text-muted-foreground">
           <T>
             Pull requests the agent opens from this thread land here. Link one yourself from a URL
             or a number.
@@ -773,16 +712,45 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
 
   return (
     <PullRequestSpeedModeContext value={speedMode}>
-      <section aria-label={gt`Linked items`} className="flex h-full min-h-0 flex-col">
-        {/* Threads that run a stack or a sweep link hundreds of pull requests, and agents link
-          issues in bulk; only the rows in view are mounted, and only they read their issue. */}
-        <LegendList<LinkedItem>
-          data={items}
-          keyExtractor={itemKey}
-          getItemType={(item) => item.kind}
+      <div className="flex h-full min-h-0 flex-col">
+        {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
+          view are mounted. */}
+        <LegendList<PullRequestListLine>
+          data={lines}
+          keyExtractor={lineKey}
           extraData={rowInputs}
           ListHeaderComponent={
-            issues.length === 0 && (sharedRepositoryLabel !== null || sortMenu !== null) ? (
+            issues.length > 0 ? (
+              <>
+                <section aria-label={gt`Linked issues`} className="flex flex-col">
+                  <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                    <T>Issues</T>
+                  </h2>
+                  <ThreadDetailsIssueRows
+                    links={issues}
+                    threadRef={threadRef}
+                    compact={false}
+                    mountScope="linked-items"
+                  />
+                </section>
+                {linkCount > 0 ? (
+                  <div
+                    className={cn(
+                      "mt-2 flex min-w-0 items-center gap-2 border-t border-border/60 pr-1 pb-1 pl-3",
+                      sortMenu === null ? "pt-2" : "pt-1",
+                    )}
+                  >
+                    <h2 className="flex min-w-0 flex-1 items-baseline justify-between gap-3 text-xs font-medium text-muted-foreground">
+                      <span className="shrink-0">
+                        <T>Pull requests</T>
+                      </span>
+                      {sharedRepositoryLabel}
+                    </h2>
+                    {sortMenu}
+                  </div>
+                ) : null}
+              </>
+            ) : sharedRepositoryLabel !== null || sortMenu !== null ? (
               <div
                 className={cn(
                   "flex min-w-0 items-center justify-end gap-2 pr-1 pl-2",
@@ -798,55 +766,25 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               </div>
             ) : null
           }
-          renderItem={({ item }) =>
-            item.kind === "issues-heading" ? (
-              <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                <T>Issues</T>
-              </h2>
-            ) : item.kind === "pull-requests-heading" ? (
-              <div
-                className={cn(
-                  "mt-2 flex min-w-0 items-center gap-2 border-t border-border/60 pr-1 pb-1 pl-3",
-                  sortMenu === null ? "pt-2" : "pt-1",
-                )}
-              >
-                <h2 className="flex min-w-0 flex-1 items-baseline justify-between gap-3 text-xs font-medium text-muted-foreground">
-                  <span className="shrink-0">
-                    <T>Pull requests</T>
-                  </span>
-                  {sharedRepositoryLabel}
-                </h2>
-                {sortMenu}
-              </div>
-            ) : item.kind === "issue" ? (
-              <LinkedIssueRow
-                link={item.link}
-                threadRef={threadRef}
-                compact={false}
-                mountScope="linked-items"
-                onOpen={undefined}
-              />
-            ) : (
-              <LinkRow
-                line={item.line}
-                threadRef={threadRef}
-                reference={references.get(item.line.link) ?? null}
-                speedMode={speedMode}
-                onUnlink={handleUnlink}
-                onSetWatching={supportsWatch ? handleSetWatching : null}
-                onIntent={intendLink}
-                canStartWatch={canStartWatch}
-                watchStarting={pullRequestWatchStarting(startingWatches, item.line.link)}
-                showRepository={showRepository}
-                focusDefault={issues.length === 0}
-              />
-            )
-          }
+          renderItem={({ item: line }) => (
+            <LinkRow
+              line={line}
+              threadRef={threadRef}
+              reference={references.get(line.link) ?? null}
+              speedMode={speedMode}
+              onUnlink={handleUnlink}
+              onSetWatching={supportsWatch ? handleSetWatching : null}
+              onIntent={intendLink}
+              canStartWatch={canStartWatch}
+              showRepository={showRepository}
+              focusDefault={issues.length === 0}
+            />
+          )}
           estimatedItemSize={44}
           drawDistance={440}
           className="min-h-0 flex-1 overscroll-contain p-1.5"
         />
-        <footer className="flex items-center justify-between border-t border-border px-2 py-1.5 text-2xs text-muted-foreground">
+        <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
           <span className="flex min-w-0 flex-wrap gap-x-2">
             {linkCount > 0 ? (
               <>
@@ -886,7 +824,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
             <T context="verb, button">Link pull request</T>
           </Button>
         </footer>
-      </section>
+      </div>
     </PullRequestSpeedModeContext>
   );
 }

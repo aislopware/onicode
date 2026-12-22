@@ -12,6 +12,8 @@ import {
   CloudSpeechModel,
   CloudSpeechModelId,
   SettingsSecretValue,
+  isSecretReference,
+  type SecretReference,
   type ServerSettingsError,
   type CloudSpeechKeys,
   type CloudSpeechProvider,
@@ -19,6 +21,7 @@ import {
   type SpeechAudioEncoding,
   type SpeechTranscriptionOptions,
 } from "@onicode/contracts";
+import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import { splitReadAloudSpans } from "@onicode/shared/read-aloud";
 import {
   cloudSpeechLanguages,
@@ -27,7 +30,6 @@ import {
 } from "@onicode/shared/speech";
 import * as Context from "effect/Context";
 import * as ByteSize from "effect/ByteSize";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
@@ -38,6 +40,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { isEncodableFormat, MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "./synthesisAudio.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
@@ -213,18 +216,6 @@ export type SpeechSynthesisPart =
 const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
-const CLOUD_TRANSCRIBE_SAMPLE_RATE = 16_000;
-// Transcription runs faster than real time, so long recordings scale timeout with audio length
-// above the 2-minute floor (matching AppleSpeech).
-const MIN_CLOUD_TRANSCRIBE_TIMEOUT_SECONDS = 2 * 60;
-
-function cloudTranscribeTimeout(pcmByteLength: number): Duration.Duration {
-  const seconds =
-    Number.isFinite(pcmByteLength) && pcmByteLength > 0
-      ? pcmByteLength / Float32Array.BYTES_PER_ELEMENT / CLOUD_TRANSCRIBE_SAMPLE_RATE
-      : 0;
-  return Duration.seconds(Math.max(MIN_CLOUD_TRANSCRIBE_TIMEOUT_SECONDS, seconds));
-}
 
 function elevenLabsAudioBody(
   audio: ArrayBuffer,
@@ -302,7 +293,7 @@ export class CloudSpeech extends Context.Service<
     readonly models: Effect.Effect<ReadonlyArray<CloudSpeechModel>, CloudSpeechError>;
     readonly setKey: (
       provider: CloudSpeechProvider,
-      key: Redacted.Redacted<string> | null,
+      key: Redacted.Redacted<string> | SecretReference | null,
     ) => Effect.Effect<void, ServerSettingsError>;
     readonly transcribe: (
       provider: CloudSpeechProvider,
@@ -318,6 +309,7 @@ export const layer = Layer.effect(
   CloudSpeech,
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
+    const resolver = yield* SecretResolver.SecretResolver;
     const http = yield* HttpClient.HttpClient;
     const scope = yield* Effect.scope;
     const credentials = settings.getSettings.pipe(
@@ -328,8 +320,12 @@ export const layer = Layer.effect(
       failure: (reason: "missing-key" | "unreadable-key", cause?: unknown) => E,
     ) {
       if (!source) return yield* Effect.fail(failure("missing-key"));
-      if (!isApiKey(source)) return yield* Effect.fail(failure("unreadable-key"));
-      return source;
+      if (isSecretReference(source)) yield* resolver.invalidate([source]);
+      const key = yield* requireSettingsSecret(resolver, source).pipe(
+        Effect.mapError((cause) => failure("unreadable-key", cause)),
+      );
+      if (!isApiKey(key)) return yield* Effect.fail(failure("unreadable-key"));
+      return key;
     });
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       http
@@ -785,11 +781,11 @@ export const layer = Layer.effect(
       });
     const setKey = Effect.fn("CloudSpeech.setKey")(function* (
       provider: CloudSpeechProvider,
-      key: Redacted.Redacted<string> | null,
+      key: Redacted.Redacted<string> | SecretReference | null,
     ) {
       yield* settings.updateSettings({
         cloudSpeechCredentials: {
-          [provider]: key === null ? "" : Redacted.value(key),
+          [provider]: Redacted.isRedacted(key) ? Redacted.value(key) : (key ?? ""),
         },
       });
     });
@@ -870,10 +866,10 @@ export const layer = Layer.effect(
             : corrected
         ).trim();
       },
-      (effect, provider, pcm) =>
+      (effect, provider) =>
         effect.pipe(
           Effect.timeoutOrElse({
-            duration: cloudTranscribeTimeout(pcm.byteLength),
+            duration: "2 minutes",
             orElse: () => Effect.fail(new CloudSpeechError({ provider, reason: "unavailable" })),
           }),
           Effect.filterOrElse(

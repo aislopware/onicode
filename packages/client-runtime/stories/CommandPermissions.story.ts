@@ -90,16 +90,16 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
 
         // Multi-scope command requires every listed grant.
         Commands.grant(target, [AuthOrchestrationOperateScope]),
-        Commands.expectDenied(target, WS_METHODS.profileSyncTrustSkillOrigin),
+        Commands.expectDenied(target, WS_METHODS.serverCheckSecretSource),
         ...secretScopes.flatMap((missing) => [
           Commands.grant(
             target,
             secretScopes.filter((scope) => scope !== missing),
           ),
-          Commands.expectDenied(target, WS_METHODS.profileSyncTrustSkillOrigin),
+          Commands.expectDenied(target, WS_METHODS.serverCheckSecretSource),
         ]),
         Commands.grant(target, secretScopes),
-        Commands.expectAllowed(target, WS_METHODS.profileSyncTrustSkillOrigin),
+        Commands.expectAllowed(target, WS_METHODS.serverCheckSecretSource),
       );
     },
   );
@@ -164,16 +164,24 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
           }),
         ),
 
-        // Missing required scope denies regardless of unrelated grants.
+        // Exact empty permissions deny; legacy omitted permissions and default host scopes fall back.
+        Commands.setSession(target, {
+          authenticated: true,
+          scopes: [AuthOrchestrationOperateScope],
+          permissions: [],
+        }),
+        Commands.expectDenied(target, WS_METHODS.vcsInit, {
+          requiredPermission: AuthSourceControlWriteScope,
+          requiredScope: AuthOrchestrationOperateScope,
+        }),
+
         Commands.setSession(target, {
           authenticated: true,
           scopes: [AuthOrchestrationOperateScope],
         }),
-        Commands.expectDenied(target, WS_METHODS.vcsInit, {
-          requiredScope: AuthSourceControlWriteScope,
-        }),
+        Commands.expectAllowed(target, WS_METHODS.vcsInit),
 
-        Commands.setSession(target, null, { defaultScopes: [AuthSourceControlWriteScope] }),
+        Commands.setSession(target, null, { defaultScopes: [AuthOrchestrationOperateScope] }),
         Commands.expectAllowed(target, WS_METHODS.vcsInit),
       );
     },

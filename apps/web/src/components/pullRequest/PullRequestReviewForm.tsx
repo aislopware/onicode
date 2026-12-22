@@ -1,7 +1,7 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@onicode/contracts";
-import { CheckIcon, MessageSquareIcon, CircleXIcon as XCircleIcon } from "~/icons";
-import { msg, useGT, useMessages, type Msg, getMessages } from "gt-react";
+import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
+import { getMessages, msg, useGT, useMessages, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
 import {
@@ -27,7 +27,6 @@ import {
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { ApprovalNote } from "./pullRequestPresentation";
 
 const VERDICTS: ReadonlyArray<{
@@ -182,7 +181,7 @@ export function PullRequestReviewForm({
           aria-label={gt`Review summary`}
           onValueChange={(next) => setSummary(reviewKey, next)}
           onKeyDown={(event) => {
-            if (isImeKeyDown(event.nativeEvent) || event.repeat) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
             if (
               selectedVerdict !== undefined &&
               isCommentSubmitShortcut(event, body, pending || speech.preparing, true)
@@ -240,7 +239,7 @@ export function PullRequestReviewForm({
               speech.submitAfterDictation((text) => void submit(selectedVerdict, text));
           }}
         >
-          {pending ? gt`Submitting…` : gt`Submit review`}
+          {pending ? gt`Submitting...` : gt`Submit review`}
         </Button>
       </div>
     </>

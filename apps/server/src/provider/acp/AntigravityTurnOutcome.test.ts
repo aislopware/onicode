@@ -30,19 +30,6 @@ const QUOTA_ERROR = errorPayload(
 const RATE_LIMIT_ERROR = errorPayload(
   "Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:RATE_LIMIT_EXCEEDED] map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:42s]]",
 );
-const CAPACITY_EXHAUSTED_ERROR = errorPayload(
-  "Error 429, Message: No capacity available for model gemini-test., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:MODEL_CAPACITY_EXHAUSTED]]",
-);
-const PREFILL_OVERLOADED_ERROR = errorPayload(
-  "Error 429, Message: Prefill queue overloaded., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:PREFILL_QUEUE_OVERLOADED]]",
-);
-const UNAVAILABLE_ERROR = errorPayload(
-  "Error 503, Message: The model is overloaded., Status: UNAVAILABLE, Details: []",
-);
-const STATUS_UNAVAILABLE_ERROR = Buffer.concat([
-  Buffer.from([0x12, 0x37]),
-  Buffer.from("UNAVAILABLE (code 503): No capacity available for model gemini-test."),
-]);
 const RETIRED_QUOTA_ERROR = errorPayload(
   "Error 429, Message: Quota exhausted for test model., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:googleapis.com metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:2026-11-09T01:05:00Z] reason:QUOTA_EXHAUSTED]]",
 );
@@ -88,22 +75,6 @@ const MISSING_SIGNATURE_ERROR = errorPayload(
 );
 const INVALID_SIGNATURE_ERROR = errorPayload(
   'Error 400, Message: {"type":"error","error":{"type":"invalid_request_error","message":"messages.3.content.0: Invalid `signature` in `thinking` block"}}, Status: INVALID_ARGUMENT, Details: []',
-);
-const STATUS_CORRUPTED_MEDIA_ERROR = Buffer.concat([
-  Buffer.from([0x12, 0x6f]),
-  Buffer.from(
-    "INVALID_ARGUMENT (code 400): Unable to process input: the file or media data is empty, corrupted, or malformed.",
-  ),
-]);
-const API_CORRUPTED_MEDIA_ERROR = errorPayload(
-  "Error 400, Message: Unable to process input: the file or media data is empty, corrupted, or malformed., Status: INVALID_ARGUMENT, Details: []",
-);
-const VERTEX_CLAUDE_CORRUPTED_IMAGE_ERROR = errorPayload(
-  'Error 400, Message: {"type":"error","error":{"type":"invalid_request_error","message":"Could not process image"}}, Status: INVALID_ARGUMENT, Details: []',
-);
-// Gemini refuses the whole tool list for one MCP tool whose array schema lacks `items`.
-const TOOL_SCHEMA_ERROR = errorPayload(
-  "Error 400, Message: * GenerateContentRequest.tools[0].function_declarations[16].parameters.properties[steps].items: missing field., Status: INVALID_ARGUMENT, Details: []",
 );
 const NOT_FOUND_ERROR = errorPayload(
   "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
@@ -222,7 +193,6 @@ describe("watchAntigravityPromptOutcome", () => {
           code: "RESOURCE_EXHAUSTED",
           retryable: true,
           resetAt: "1970-01-01T01:00:00.000Z",
-          limitKind: "quota",
         }),
       );
       assert.deepInclude(
@@ -230,7 +200,7 @@ describe("watchAntigravityPromptOutcome", () => {
           [USER_INPUT, input],
           [ERROR_MESSAGE, STATUS_QUOTA_ERROR],
         ]))?.failure,
-        { class: "usage_limit", limitKind: "quota", resetAt: "1970-01-01T00:04:42.000Z" },
+        { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
       );
       for (const compact of [false, true]) {
         assert.deepEqual(
@@ -250,7 +220,6 @@ describe("watchAntigravityPromptOutcome", () => {
             code: "RESOURCE_EXHAUSTED",
             retryable: true,
             resetAt: "2026-11-09T01:05:00.000Z",
-            limitKind: "quota",
           }),
         );
         // The quota reset delay outranks the retry delay here too.
@@ -293,37 +262,8 @@ describe("watchAntigravityPromptOutcome", () => {
           code: "RESOURCE_EXHAUSTED",
           retryable: true,
           resetAt: "1970-01-01T00:00:42.000Z",
-          limitKind: "throttle",
         }),
       );
-      // Capacity and overload errors retry as provider errors rather than usage limits.
-      for (const [error, message, code] of [
-        [
-          CAPACITY_EXHAUSTED_ERROR,
-          "No capacity available for model gemini-test.",
-          "MODEL_CAPACITY_EXHAUSTED",
-        ],
-        [PREFILL_OVERLOADED_ERROR, "Prefill queue overloaded.", "PREFILL_QUEUE_OVERLOADED"],
-        [UNAVAILABLE_ERROR, "The model is overloaded.", "UNAVAILABLE"],
-        [STATUS_UNAVAILABLE_ERROR, "No capacity available for model gemini-test.", "UNAVAILABLE"],
-      ] as const) {
-        assert.deepEqual(
-          yield* turn([
-            [USER_INPUT, input],
-            [ERROR_MESSAGE, error],
-          ]),
-          {
-            ...reusable({
-              class: "provider_error",
-              message,
-              code,
-              retryable: true,
-            }),
-            resumeWith: "continue",
-            maxResumes: 5,
-          },
-        );
-      }
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],
@@ -399,7 +339,7 @@ describe("watchAntigravityPromptOutcome", () => {
         false,
       );
       // Mid-turn Go transport drops (EOF, network switches, stream idle timeouts) are retryable
-      // transport errors with 5 in-turn resumes once agy persisted the prompt (even before the model answered).
+      // transport errors and auto-resume once the turn has already reached the model.
       for (const error of [
         NETWORK_BANNER_EOF_ERROR,
         REQUEST_EOF_ERROR,
@@ -420,54 +360,21 @@ describe("watchAntigravityPromptOutcome", () => {
               retryable: true,
             }),
             resumeWith: "continue",
-            maxResumes: 5,
-            sawModelProgress: true,
           },
         );
       }
-      // Once agy persisted USER_INPUT, a network drop before the model answered still resumes with "continue".
+      // Before the model answered, the turn is not auto-resumed.
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],
           [ERROR_MESSAGE, REQUEST_EOF_ERROR],
         ]),
-        {
-          ...reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-          resumeWith: "continue",
-          maxResumes: 5,
-        },
-      );
-      // When the readable DB proves zero user/turn steps were persisted after startIndex, resend the prompt.
-      assert.deepEqual(yield* turn([[ERROR_MESSAGE, REQUEST_EOF_ERROR]]), {
-        ...reusable({
+        reusable({
           class: "transport_error",
           message: "There was a network issue connecting to Antigravity. Retry this turn.",
           code: "NETWORK_ERROR",
           retryable: true,
         }),
-        resumeWith: "resend",
-        maxResumes: 5,
-      });
-      // An unrecognized non-error step without USER_INPUT or PLANNER_RESPONSE leaves prompt delivery unknown: fail visibly.
-      assert.deepEqual(
-        yield* turn([
-          [TOOL, reply],
-          [ERROR_MESSAGE, REQUEST_EOF_ERROR],
-        ]),
-        {
-          ...reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-          unknownPromptDelivery: true,
-        },
       );
       assert.deepEqual(
         yield* turn([
@@ -484,20 +391,8 @@ describe("watchAntigravityPromptOutcome", () => {
             retryable: true,
           }),
           resumeWith: "continue",
-          maxResumes: 5,
-          sawModelProgress: true,
         },
       );
-      assert.deepEqual(yield* turn([[ERROR_MESSAGE, STREAM_IDLE_TIMEOUT_ERROR]]), {
-        ...reusable({
-          class: "transport_error",
-          message: "Antigravity timed out waiting for a response from the server. Retry this turn.",
-          code: "STREAM_IDLE_TIMEOUT",
-          retryable: true,
-        }),
-        resumeWith: "resend",
-        maxResumes: 5,
-      });
       // Unrecognized non-HTTP errors still fall back to a generic non-auto-resuming provider error.
       assert.deepEqual(
         yield* turn([
@@ -571,126 +466,6 @@ describe("watchAntigravityPromptOutcome", () => {
         ]),
       );
       assert.isUndefined(yield* steered(errorBeforeSteer, []));
-      // Repeated pre-prompt network drops keep requesting "resend" until USER_INPUT is recorded.
-      assert.deepEqual(
-        yield* steered([[ERROR_MESSAGE, REQUEST_EOF_ERROR]], [[ERROR_MESSAGE, REQUEST_EOF_ERROR]]),
-        {
-          ...reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-          resumeWith: "resend",
-          maxResumes: 5,
-        },
-      );
-      assert.deepEqual(
-        yield* steered(
-          [[ERROR_MESSAGE, REQUEST_EOF_ERROR]],
-          [
-            [USER_INPUT, input],
-            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
-          ],
-        ),
-        {
-          ...reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-          resumeWith: "continue",
-          maxResumes: 5,
-        },
-      );
-      // Prompt receipt and model progress are scoped to the failed steer, not prompt A's baseline.
-      assert.deepEqual(
-        yield* steered(
-          [
-            [USER_INPUT, input],
-            [PLANNER_RESPONSE, reply],
-          ],
-          [[ERROR_MESSAGE, REQUEST_EOF_ERROR]],
-        ),
-        {
-          ...reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-          resumeWith: "resend",
-          maxResumes: 5,
-        },
-      );
-      assert.deepEqual(
-        yield* steered(
-          [
-            [USER_INPUT, input],
-            [PLANNER_RESPONSE, reply],
-          ],
-          [
-            [TOOL, reply],
-            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
-          ],
-        ),
-        {
-          ...reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-          unknownPromptDelivery: true,
-        },
-      );
-      assert.deepEqual(
-        yield* steered(
-          [
-            [USER_INPUT, input],
-            [PLANNER_RESPONSE, reply],
-          ],
-          [
-            [USER_INPUT, input],
-            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
-          ],
-        ),
-        {
-          ...reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-          resumeWith: "continue",
-          maxResumes: 5,
-        },
-      );
-      assert.deepEqual(
-        yield* steered(
-          [
-            [USER_INPUT, input],
-            [PLANNER_RESPONSE, reply],
-          ],
-          [
-            [USER_INPUT, input],
-            [PLANNER_RESPONSE, reply],
-            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
-          ],
-        ),
-        {
-          ...reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-          resumeWith: "continue",
-          maxResumes: 5,
-          sawModelProgress: true,
-        },
-      );
       // Google account verification errors surface the verified continuation link on both
       // pretty-printed and compact HTTP bodies, while rejecting untrusted or malformed URLs.
       for (const [url, compact, accepted] of [
@@ -728,33 +503,6 @@ describe("watchAntigravityPromptOutcome", () => {
         assert.equal(outcome?.failure.code, "INVALID_THINKING_SIGNATURE");
         assert.equal(outcome?.threadDisposition, "broken");
       }
-      // Corrupted media stays in native history and fails every later prompt unless rotated.
-      for (const error of [
-        STATUS_CORRUPTED_MEDIA_ERROR,
-        API_CORRUPTED_MEDIA_ERROR,
-        VERTEX_CLAUDE_CORRUPTED_IMAGE_ERROR,
-      ]) {
-        const outcome = yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, error],
-        ]);
-        assert.equal(outcome?.failure.code, "CORRUPTED_MEDIA");
-        assert.equal(outcome?.failure.retryable, true);
-        assert.equal(outcome?.threadDisposition, "broken");
-      }
-      assert.deepEqual(
-        yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, TOOL_SCHEMA_ERROR],
-        ]),
-        reusable({
-          class: "provider_error",
-          message:
-            "Gemini rejected an MCP tool's input schema: * GenerateContentRequest.tools[0].function_declarations[16].parameters.properties[steps].items: missing field.",
-          code: "INVALID_TOOL_SCHEMA",
-          retryable: false,
-        }),
-      );
       // A completed tool keeps its usage, and the turn still fails.
       assert.equal(
         (yield* turn(
@@ -785,121 +533,9 @@ describe("watchAntigravityPromptOutcome", () => {
           message: "You have reached your Antigravity quota for this period.",
           code: "QUOTA_EXHAUSTED",
           retryable: true,
-          limitKind: "quota",
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "detects permission-denied turn aborts with cancelled siblings and large payloads",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const profileDirectory = yield* fs.makeTempDirectoryScoped();
-        const sessionId = "6e4a92f0-4a7d-4e58-9214-2fa84cc32b91";
-        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
-        yield* fs.makeDirectory(conversations, { recursive: true });
-        const TOOL_CALL = 132;
-        const STATUS_DONE = 3;
-        const STATUS_CANCELLED = 6;
-        const STATUS_ERROR = 7;
-        let nextIndex = 0;
-        const appendSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
-          const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
-          try {
-            database.exec(
-              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
-            );
-            const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
-            for (const [type, status, payload] of steps)
-              insert.run(nextIndex++, type, status, payload);
-          } finally {
-            database.close();
-          }
-        };
-        const turn = (
-          steps: ReadonlyArray<readonly [number, number, Uint8Array]>,
-          result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
-        ) =>
-          Effect.gen(function* () {
-            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-            appendSteps(steps);
-            return failureOf(yield* check(result));
-          });
-        const input = Buffer.from("Inspect the spill file.");
-        const reply = Buffer.from("Calling tools.");
-        const deniedTail = Buffer.from(
-          'permission check failed for read_file "/state/code-mode-spills/other/0001.txt": user denied permission for read_file(/state/code-mode-spills/other/0001.txt)\nDo not attempt to circumvent this denial. Proceed without performing this action.',
-        );
-        // Error text sits past the 16 KiB head slice when tool input arguments are large.
-        const largeDeniedPayload = Buffer.concat([Buffer.alloc(24_000, 0x41), deniedTail]);
-        const cancelledSibling = Buffer.from("cancelled parallel run_code");
-
-        // Single denied tool with no following planner response.
-        const single = yield* turn([
-          [USER_INPUT, STATUS_DONE, input],
-          [PLANNER_RESPONSE, STATUS_DONE, reply],
-          [TOOL_CALL, STATUS_ERROR, deniedTail],
-        ]);
-        assert.equal(single?.failure.class, "permission_error");
-        assert.equal(single?.failure.code, "PERMISSION_DENIED_TURN_ABORT");
-        assert.equal(single?.failure.retryable, false);
-        assert.equal(single?.threadDisposition, "reusable");
-        assert.isString(single?.resumeWith);
-        assert.equal(single?.maxResumes, 2);
-        assert.isNull(single?.retryDelayMs);
-
-        // Denied tool with large payload followed by cancelled parallel sibling tool calls.
-        const withSiblings = yield* turn([
-          [USER_INPUT, STATUS_DONE, input],
-          [PLANNER_RESPONSE, STATUS_DONE, reply],
-          [TOOL_CALL, STATUS_ERROR, largeDeniedPayload],
-          [TOOL_CALL, STATUS_CANCELLED, cancelledSibling],
-          [TOOL_CALL, STATUS_CANCELLED, cancelledSibling],
-        ]);
-        assert.equal(withSiblings?.failure.code, "PERMISSION_DENIED_TURN_ABORT");
-        assert.equal(withSiblings?.threadDisposition, "reusable");
-        assert.isString(withSiblings?.resumeWith);
-
-        // When the model actually answered after the denial, the turn completed normally.
-        assert.isUndefined(
-          yield* turn([
-            [USER_INPUT, STATUS_DONE, input],
-            [PLANNER_RESPONSE, STATUS_DONE, reply],
-            [TOOL_CALL, STATUS_ERROR, deniedTail],
-            [PLANNER_RESPONSE, STATUS_DONE, Buffer.from("Proceeding without that file.")],
-          ]),
-        );
-
-        // A regular failed tool call (e.g. ENOENT or grep output) is not a permission-denied abort.
-        assert.isUndefined(
-          yield* turn([
-            [USER_INPUT, STATUS_DONE, input],
-            [PLANNER_RESPONSE, STATUS_DONE, reply],
-            [TOOL_CALL, STATUS_ERROR, Buffer.from("ENOENT: no such file or directory")],
-          ]),
-        );
-        assert.isUndefined(
-          yield* turn([
-            [USER_INPUT, STATUS_DONE, input],
-            [PLANNER_RESPONSE, STATUS_DONE, reply],
-            [TOOL_CALL, STATUS_ERROR, Buffer.from("grep: user denied permission: No such file")],
-          ]),
-        );
-        assert.isUndefined(
-          yield* turn([
-            [USER_INPUT, STATUS_DONE, input],
-            [PLANNER_RESPONSE, STATUS_DONE, reply],
-            [
-              TOOL_CALL,
-              STATUS_ERROR,
-              Buffer.from(": user denied permission before permission check failed for read_file"),
-            ],
-          ]),
-        );
-      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
@@ -998,297 +634,6 @@ describe("watchAntigravityPromptOutcome", () => {
           ),
           "completed",
         );
-
-        // Back-to-back steers dispatched before agy reads either share startIndex; replying to steer #1
-        // must not retire the turn early before steer #2's USER_INPUT is also recorded.
-        const appendSteps = (
-          steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>,
-        ) => {
-          const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
-          try {
-            const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)");
-            for (const [type, status, format, payload] of steps) {
-              insert.run(nextIndex++, type, status, format, payload);
-            }
-          } finally {
-            database.close();
-          }
-        };
-        const turnStart = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-        appendSteps([
-          [USER_INPUT, 3, 0, Buffer.from("Initial prompt")],
-          [PLANNER_RESPONSE, 3, 0, toolCallPlannerPayload],
-        ]);
-        const steer1Check = yield* watchAntigravityPromptOutcome(
-          profileDirectory,
-          sessionId,
-          turnStart,
-        );
-        const steer2Check = yield* watchAntigravityPromptOutcome(
-          profileDirectory,
-          sessionId,
-          turnStart,
-        );
-        appendSteps([
-          [USER_INPUT, 3, 0, Buffer.from("Steer 1")],
-          [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
-        ]);
-        assert.isUndefined(
-          yield* steer2Check({ stopReason: "end_turn" }, { retired: true, expectedUserInputs: 2 }),
-          "steer #1 reply alone must not satisfy expectedUserInputs: 2",
-        );
-        assert.isUndefined(
-          yield* steer2Check(
-            { stopReason: "end_turn" },
-            { retired: true, expectedTurnUserInputs: 3 },
-          ),
-          "steer #1 reply alone must not satisfy expectedTurnUserInputs: 3",
-        );
-        assert.equal(
-          yield* steer1Check(
-            { stopReason: "end_turn" },
-            { retired: true, expectedTurnUserInputs: 2 },
-          ),
-          "completed",
-        );
-        appendSteps([
-          [USER_INPUT, 3, 0, Buffer.from("Steer 2")],
-          [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
-        ]);
-        assert.equal(
-          yield* steer2Check(
-            { stopReason: "end_turn" },
-            { retired: true, expectedUserInputs: 2, expectedTurnUserInputs: 3 },
-          ),
-          "completed",
-        );
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "classifies Gemini corrupted thought signature as broken, unknown model key as non-retryable, and wrapped 500 stream idle timeouts as resumable transport errors",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const profileDirectory = yield* fs.makeTempDirectoryScoped();
-        const sessionId = "d2e4f6a8-1b3c-4d5e-9f0a-123456789abc";
-        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
-        yield* fs.makeDirectory(conversations, { recursive: true });
-        let nextIndex = 0;
-        const checkSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) =>
-          Effect.gen(function* () {
-            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-            const database = new NodeSqlite.DatabaseSync(
-              path.join(conversations, `${sessionId}.db`),
-            );
-            try {
-              database.exec(
-                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
-              );
-              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, 0, ?)");
-              for (const [type, status, payload] of steps) {
-                insert.run(nextIndex++, type, status, payload);
-              }
-            } finally {
-              database.close();
-            }
-            return yield* check({ stopReason: "end_turn" });
-          });
-
-        const expectOutcome = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) =>
-          Effect.gen(function* () {
-            const outcome = yield* checkSteps(steps);
-            if (!outcome || outcome === "completed") {
-              assert.fail(`expected structured failure outcome, got ${String(outcome)}`);
-            }
-            return outcome;
-          });
-
-        const corrupted = yield* expectOutcome([
-          [USER_INPUT, 3, Buffer.from("hello")],
-          [
-            ERROR_MESSAGE,
-            4,
-            errorPayload(
-              "Error 400, Message: Corrupted thought signature in conversation history., Status: INVALID_ARGUMENT, Details: []",
-            ),
-          ],
-        ]);
-        assert.equal(corrupted.threadDisposition, "broken");
-        assert.equal(corrupted.failure.code, "INVALID_THINKING_SIGNATURE");
-        assert.equal(corrupted.failure.retryable, true);
-        assert.isUndefined(corrupted.resumeWith);
-
-        const missingThoughtSig = yield* expectOutcome([
-          [USER_INPUT, 3, Buffer.from("hello")],
-          [
-            ERROR_MESSAGE,
-            4,
-            errorPayload(
-              "Error 400, Message: Function call is missing a thought_signature in functionCall parts., Status: INVALID_ARGUMENT, Details: []",
-            ),
-          ],
-        ]);
-        assert.equal(missingThoughtSig.threadDisposition, "broken");
-        assert.equal(missingThoughtSig.failure.code, "INVALID_THINKING_SIGNATURE");
-
-        const unknownModel = yield* expectOutcome([
-          [USER_INPUT, 3, Buffer.from("hello")],
-          [
-            ERROR_MESSAGE,
-            4,
-            errorPayload(
-              "Error 400, Message: unknown model key MODEL_PLACEHOLDER_M99, Status: INVALID_ARGUMENT, Details: []",
-            ),
-          ],
-        ]);
-        assert.equal(unknownModel.threadDisposition, "reusable");
-        assert.equal(unknownModel.failure.code, "UNKNOWN_MODEL");
-        assert.equal(unknownModel.failure.retryable, false);
-        assert.equal(unknownModel.failure.message, "unknown model key MODEL_PLACEHOLDER_M99");
-        assert.isUndefined(unknownModel.resumeWith);
-
-        // UNKNOWN_MODEL never auto-resumes even when the turn has reached the model.
-        const unknownModelAfterPlanner = yield* expectOutcome([
-          [USER_INPUT, 3, Buffer.from("hello")],
-          [PLANNER_RESPONSE, 3, Buffer.from("thinking")],
-          [
-            ERROR_MESSAGE,
-            4,
-            errorPayload(
-              "Error 400, Message: unknown model key MODEL_PLACEHOLDER_M99, Status: INVALID_ARGUMENT, Details: []",
-            ),
-          ],
-        ]);
-        assert.equal(unknownModelAfterPlanner.failure.code, "UNKNOWN_MODEL");
-        assert.equal(unknownModelAfterPlanner.failure.retryable, false);
-        assert.isUndefined(unknownModelAfterPlanner.resumeWith);
-
-        // 404 remains strictly gated on reachedModel (promptReceived alone is NOT enough).
-        const notFoundBeforeModel = yield* expectOutcome([
-          [USER_INPUT, 3, Buffer.from("hello")],
-          [ERROR_MESSAGE, 4, STATUS_NOT_FOUND_ERROR],
-        ]);
-        assert.equal(notFoundBeforeModel.failure.code, "NOT_FOUND");
-        assert.equal(notFoundBeforeModel.failure.retryable, false);
-        assert.isUndefined(notFoundBeforeModel.resumeWith);
-
-        // A transient capacity error naming an internal MODEL_PLACEHOLDER_* must stay retryable capacity, not UNKNOWN_MODEL.
-        const capacityWithPlaceholder = yield* expectOutcome([
-          [USER_INPUT, 3, Buffer.from("hello")],
-          [
-            ERROR_MESSAGE,
-            4,
-            errorPayload(
-              "Error 429, Message: No capacity available for model MODEL_PLACEHOLDER_M99., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:MODEL_CAPACITY_EXHAUSTED]]",
-            ),
-          ],
-        ]);
-        assert.equal(capacityWithPlaceholder.failure.code, "MODEL_CAPACITY_EXHAUSTED");
-        assert.equal(capacityWithPlaceholder.failure.retryable, true);
-
-        // Exercises the real API_ERROR 500/INTERNAL branch (would fail if isTransportWrappedApiError reverted to apiError === null).
-        const wrappedTimeout = yield* expectOutcome([
-          [USER_INPUT, 3, Buffer.from("hello")],
-          [PLANNER_RESPONSE, 3, Buffer.from("thinking")],
-          [
-            ERROR_MESSAGE,
-            4,
-            errorPayload(
-              "Error 500, Message: request failed: stream idle timeout, Status: INTERNAL, Details: []",
-            ),
-          ],
-        ]);
-        assert.equal(wrappedTimeout.failure.class, "transport_error");
-        assert.equal(wrappedTimeout.failure.code, "STREAM_IDLE_TIMEOUT");
-        assert.equal(wrappedTimeout.resumeWith, "continue");
-        assert.equal(wrappedTimeout.maxResumes, 5);
-
-        const wrappedStatusError = yield* expectOutcome([
-          [USER_INPUT, 3, Buffer.from("hello")],
-          [PLANNER_RESPONSE, 3, Buffer.from("thinking")],
-          [
-            ERROR_MESSAGE,
-            4,
-            Buffer.from("INTERNAL (code 500): request failed: stream idle timeout"),
-          ],
-        ]);
-        assert.equal(wrappedStatusError.failure.class, "transport_error");
-        assert.equal(wrappedStatusError.failure.code, "STREAM_IDLE_TIMEOUT");
-        assert.equal(wrappedStatusError.resumeWith, "continue");
-        assert.equal(wrappedStatusError.maxResumes, 5);
-
-        // A 400 INVALID_ARGUMENT mentioning stream idle timeout must NOT be reclassified as a transport error.
-        const clientErrorNotTransport = yield* expectOutcome([
-          [USER_INPUT, 3, Buffer.from("hello")],
-          [PLANNER_RESPONSE, 3, Buffer.from("thinking")],
-          [
-            ERROR_MESSAGE,
-            4,
-            errorPayload(
-              "Error 400, Message: request failed: stream idle timeout, Status: INVALID_ARGUMENT, Details: []",
-            ),
-          ],
-        ]);
-        assert.notEqual(clientErrorNotTransport.failure.class, "transport_error");
-        assert.isUndefined(clientErrorNotTransport.resumeWith);
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "resends when a fresh DB proves prompt absence and never blindly resumes when the session log is unreadable",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const profileDirectory = yield* fs.makeTempDirectoryScoped();
-        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
-        yield* fs.makeDirectory(conversations, { recursive: true });
-
-        // First prompt creates a brand-new DB containing only a pre-prompt network error -> resend.
-        const freshSessionId = "11111111-2222-4333-8444-555555555555";
-        const freshDbPath = path.join(conversations, `${freshSessionId}.db`);
-        const freshCheck = yield* watchAntigravityPromptOutcome(profileDirectory, freshSessionId);
-        {
-          const db = new NodeSqlite.DatabaseSync(freshDbPath);
-          try {
-            db.exec(
-              "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
-            );
-            db.prepare("INSERT INTO steps VALUES (?, ?, ?)").run(
-              0,
-              ERROR_MESSAGE,
-              NETWORK_BANNER_EOF_ERROR,
-            );
-          } finally {
-            db.close();
-          }
-        }
-        const freshOutcome = failureOf(yield* freshCheck({ stopReason: "end_turn" }));
-        assert.equal(freshOutcome?.failure.class, "transport_error");
-        assert.equal(freshOutcome?.failure.code, "NETWORK_ERROR");
-        assert.equal(freshOutcome?.resumeWith, "resend");
-        assert.equal(freshOutcome?.maxResumes, 5);
-
-        // If the DB file is replaced (inode mismatch -> sameFile === false) or corrupted, never auto-resume.
-        const corruptCheck = yield* watchAntigravityPromptOutcome(profileDirectory, freshSessionId);
-        yield* fs.remove(freshDbPath);
-        yield* fs.writeFile(freshDbPath, Buffer.from("not a sqlite database"));
-        assert.isUndefined(failureOf(yield* corruptCheck({ stopReason: "end_turn" })));
-        const corruptRefusal = failureOf(yield* corruptCheck({ stopReason: "refusal" }));
-        assert.equal(corruptRefusal?.failure.class, "usage_limit");
-        assert.isUndefined(corruptRefusal?.resumeWith);
-
-        // When the DB is unreadable before the prompt (falls back to typedOnly), never auto-resume.
-        const unreadableBefore = yield* watchAntigravityPromptOutcome(
-          profileDirectory,
-          freshSessionId,
-        );
-        assert.isUndefined(failureOf(yield* unreadableBefore({ stopReason: "end_turn" })));
-        const typedRefusal = failureOf(yield* unreadableBefore({ stopReason: "refusal" }));
-        assert.equal(typedRefusal?.failure.class, "usage_limit");
-        assert.isUndefined(typedRefusal?.resumeWith);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

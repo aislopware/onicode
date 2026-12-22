@@ -1,5 +1,5 @@
 import { T, useGT, Var } from "gt-react";
-import { ExternalLinkIcon, PaperclipIcon } from "~/icons";
+import { ExternalLinkIcon, PaperclipIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { markdownImageSourceFragment } from "@onicode/client-runtime/markdown-images";
 import { makePullRequestMediaKindAtom } from "@onicode/client-runtime/pull-request-markdown";
@@ -33,8 +33,6 @@ export const PullRequestMarkdownContext = createContext<{
   threadRef: ScopedThreadRef | null;
   /** The change request's `owner/name`, which can differ from the checkout the body renders in. */
   repository: string | null;
-  /** The checkout holds another repository's files, so paths in the body name none of them. */
-  borrowedCheckout?: boolean;
 } | null>(null);
 
 /** The list page panel that links in thread-less markdown open in; the Issues page provides its own. */
@@ -91,7 +89,7 @@ function PullRequestHostMedia({
       originalUrl={url}
       label={label ?? gt`Pull request video`}
       className="w-full"
-      videoClassName="rounded-lg border border-border"
+      videoClassName="rounded-lg border border-border/60"
       onRetry={refreshAssetUrl}
     />
   );
@@ -160,7 +158,7 @@ function PullRequestBodySegmentView({
             ? segment.text
             : markdownImageSource(segment.label ?? "", segment.url)
         }
-        cwd={context?.borrowedCheckout === true ? undefined : cwd}
+        cwd={cwd}
         threadRef={threadRef}
         pullRequestPanelRef={threadRef ?? listPanelRef}
         environmentId={environmentId}
@@ -170,7 +168,7 @@ function PullRequestBodySegmentView({
             ? { extensions: context.extensions }
             : {})}
         lineBreaks={lineBreaks}
-        sourceControlMedia={cwd}
+        sourceControlMedia
         sourceControlMediaRepository={repository}
         onTaskListChange={
           onTaskListChange && segment.kind === "markdown"
@@ -227,7 +225,7 @@ function PullRequestBodySegmentView({
       originalUrl={segment.url}
       label={segment.label ?? gt`Pull request video`}
       className="w-full"
-      videoClassName="rounded-lg border border-border"
+      videoClassName="rounded-lg border border-border/60"
     />
   );
 }
@@ -247,7 +245,7 @@ function PullRequestAttachmentLink({
       href={attachmentUrl}
       rel="noreferrer noopener"
       target="_blank"
-      className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-accent/60"
+      className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm hover:bg-muted/60"
     >
       <PaperclipIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate">
@@ -287,7 +285,7 @@ export function PullRequestMarkdown({
   return (
     <div
       className={cn(
-        "space-y-3 [&_[data-markdown-details]]:border-0 [&_[data-markdown-details-summary]]:text-foreground/80 [&_[data-markdown-details-summary]>svg]:text-muted-foreground",
+        "space-y-3 [&_[data-markdown-details]]:border-0 [&_[data-markdown-details-summary]]:text-foreground/80 [&_[data-markdown-details-summary]>svg]:text-muted-foreground/60",
         className,
       )}
       data-image-gallery

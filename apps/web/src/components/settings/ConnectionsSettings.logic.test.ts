@@ -1,12 +1,7 @@
-import { EnvironmentId } from "@onicode/contracts";
-import { createAdvertisedEndpoint } from "@onicode/shared/advertisedEndpoint";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  canRevokeOtherClients,
-  formatAccessTimestamp,
-  endpointDefaultPreferenceKey,
   isServerNetworkAccessible,
-  resolveAccessEnvironmentId,
+  resolveCurrentOriginPairingUrl,
   selectQrEndpointOption,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
@@ -22,17 +17,10 @@ describe("togglePairingScopeSelection", () => {
     },
     {
       label: "drops terminal:operate when terminal:read is cleared",
-      current: ["terminal:read", "terminal:operate", "filesystem:read"],
+      current: ["terminal:read", "terminal:operate", "relay:read"],
       scope: "terminal:read",
       checked: false,
-      expected: ["filesystem:read"],
-    },
-    {
-      label: "keeps terminal:read when terminal:operate is cleared",
-      current: ["terminal:read", "terminal:operate"],
-      scope: "terminal:operate",
-      checked: false,
-      expected: ["terminal:read"],
+      expected: ["relay:read"],
     },
     {
       label: "toggles unrelated scopes on their own",
@@ -46,46 +34,15 @@ describe("togglePairingScopeSelection", () => {
   });
 });
 
-describe("canRevokeOtherClients", () => {
+describe("resolveCurrentOriginPairingUrl", () => {
   it.each([
-    { name: "only this client", sessions: [{ current: true }], pairingLinks: 0, expected: false },
-    {
-      name: "another client",
-      sessions: [{ current: true }, { current: false }],
-      pairingLinks: 0,
-      expected: true,
-    },
-    {
-      name: "an unused pairing link",
-      sessions: [{ current: true }],
-      pairingLinks: 1,
-      expected: true,
-    },
-    { name: "sessions still loading", sessions: null, pairingLinks: 0, expected: true },
-  ])("with $name: $expected", ({ sessions, pairingLinks, expected }) => {
-    expect(canRevokeOtherClients(sessions, pairingLinks)).toBe(expected);
-  });
-});
-
-describe("formatAccessTimestamp", () => {
-  it("shows the time in the zone the app is in now, not the one it started in", () => {
-    // Node re-resolves the default zone when TZ is assigned, like a renderer after the OS zone changes.
-    const previous = process.env.TZ;
-    process.env.TZ = "Asia/Tokyo";
-    using _restore = {
-      [Symbol.dispose]: () => {
-        if (previous === undefined) delete process.env.TZ;
-        else process.env.TZ = previous;
-      },
-    };
-    const value = "2026-01-15T23:30:00.000Z";
-    expect(formatAccessTimestamp(value, "locale", "en-US")).toBe(
-      new Intl.DateTimeFormat("en-US", {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone: "Asia/Tokyo",
-      }).format(new Date(value)),
-    );
+    ["onicode://app/settings/connections", null],
+    ["http://127.0.0.1:3774/settings", null],
+    ["http://onicode.localhost:3773/settings/connections", null],
+    ["http://onicode.localhost.:3773/settings", null],
+    ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
+  ])("from %s", (href, expected) => {
+    expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
   });
 });
 
@@ -120,91 +77,12 @@ describe("selectQrEndpointOption", () => {
   });
 });
 
-describe("endpointDefaultPreferenceKey", () => {
-  it("keys a VPN address by itself, so its default survives a new backend port", () => {
-    const vpnEndpoint = (address: string, port = 3773) =>
-      createAdvertisedEndpoint({
-        id: `vpn-ip:http://${address}:${port}`,
-        label: "VPN IP",
-        provider: { id: "vpn", label: "VPN", kind: "private-network", isAddon: true },
-        httpBaseUrl: `http://${address}:${port}`,
-        reachability: "private-network",
-        source: "desktop-addon",
-      });
-
-    expect(endpointDefaultPreferenceKey(vpnEndpoint("100.81.22.33"))).not.toBe(
-      endpointDefaultPreferenceKey(vpnEndpoint("100.82.22.33")),
-    );
-    expect(endpointDefaultPreferenceKey(vpnEndpoint("100.81.22.33", 3774))).toBe(
-      endpointDefaultPreferenceKey(vpnEndpoint("100.81.22.33")),
-    );
-  });
-});
-
-describe("resolveAccessEnvironmentId", () => {
-  const primary = EnvironmentId.make("primary");
-  const service = EnvironmentId.make("service");
-  const laptop = EnvironmentId.make("laptop");
-  it.each([
-    {
-      label: "defaults to the primary environment",
-      primaryEnvironmentId: primary,
-      environments: [
-        { environmentId: primary, connected: true },
-        { environmentId: service, connected: true },
-      ],
-      selected: null,
-      expected: primary,
-    },
-    {
-      label: "falls back to a connected saved environment without a primary",
-      primaryEnvironmentId: null,
-      environments: [
-        { environmentId: laptop, connected: false },
-        { environmentId: service, connected: true },
-      ],
-      selected: null,
-      expected: service,
-    },
-    {
-      label: "keeps an explicit choice",
-      primaryEnvironmentId: primary,
-      environments: [
-        { environmentId: primary, connected: true },
-        { environmentId: laptop, connected: false },
-      ],
-      selected: laptop,
-      expected: laptop,
-    },
-    {
-      label: "drops a choice that is no longer listed",
-      primaryEnvironmentId: null,
-      environments: [{ environmentId: service, connected: true }],
-      selected: laptop,
-      expected: service,
-    },
-    {
-      label: "has nothing to show without environments",
-      primaryEnvironmentId: null,
-      environments: [],
-      selected: null,
-      expected: null,
-    },
-  ])("$label", ({ primaryEnvironmentId, environments, selected, expected }) => {
-    expect(resolveAccessEnvironmentId({ primaryEnvironmentId, environments, selected })).toBe(
-      expected,
-    );
-  });
-});
-
 describe("isServerNetworkAccessible", () => {
   const served = [{ kind: "tailnet", httpBaseUrl: "https://host.example.ts.net:8443/" }] as const;
   it.each([
     { authPolicy: "remote-reachable", directEndpoints: undefined, expected: true },
-    { authPolicy: "loopback", directEndpoints: undefined, expected: false },
-    { authPolicy: "loopback", directEndpoints: [], expected: false },
-    { authPolicy: "loopback", directEndpoints: served, expected: true },
-    { authPolicy: null, directEndpoints: served, expected: false },
+    { authPolicy: "loopback-browser", directEndpoints: undefined, expected: false },
+    { authPolicy: "loopback-browser", directEndpoints: served, expected: true },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
   });

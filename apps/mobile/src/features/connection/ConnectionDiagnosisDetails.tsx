@@ -4,6 +4,8 @@ import {
   AVAILABLE_CONNECTION_STATE,
   type ConnectionDiagnosis,
   connectionDiagnosisText,
+  connectionRoutes,
+  hasRelayRoute,
   presentConnectionDiagnosis,
   type EnvironmentPresentation,
 } from "@onicode/client-runtime/connection";
@@ -11,6 +13,7 @@ import type { EnvironmentId } from "@onicode/contracts";
 import Constants from "expo-constants";
 import { AsyncResult } from "effect/reactivity";
 import { View } from "react-native";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -30,26 +33,18 @@ export function useConnectionDiagnosis(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
   );
-  if (presentation === null) return { diagnosis: null, state };
+  if (presentation === null || !presentation.entry.enabled) return { diagnosis: null, state };
   const phase = presentation.connection.phase;
-  const isBlockedVersionMismatch =
-    phase === "unsupported" && presentation.connection.versionMismatch !== undefined;
-  if (
-    !isBlockedVersionMismatch &&
-    (!presentation.entry.enabled || phase === "connected" || phase === "unsupported")
-  ) {
-    return { diagnosis: null, state };
-  }
+  if (phase === "connected" || phase === "unsupported") return { diagnosis: null, state };
+  const relayOnly =
+    connectionRoutes(presentation.entry).length === 1 && hasRelayRoute(presentation.entry);
   const diagnosis = presentConnectionDiagnosis(
     {
       hostLabel: presentation.entry.target.label,
       state,
+      via: relayOnly ? "relay" : "direct",
       clientVersion: Constants.expoConfig?.version,
-      serverVersion:
-        presentation.connection.versionMismatch?.serverVersion ??
-        presentation.serverConfig?.environment.serverVersion,
-      versionMismatch: presentation.connection.versionMismatch,
-      primary: presentation.entry.target._tag === "PrimaryConnectionTarget",
+      serverVersion: presentation.serverConfig?.environment.serverVersion,
     },
     messages,
   );
@@ -62,6 +57,7 @@ export function ConnectionDiagnosisDetails(props: {
 }) {
   const gt = useGT();
   const { diagnosis } = props;
+  const { moreInfoUrl } = diagnosis;
   return (
     <View className="gap-3">
       <View className="gap-0.5">
@@ -103,6 +99,14 @@ export function ConnectionDiagnosisDetails(props: {
           });
         }}
       />
+      {moreInfoUrl ? (
+        <Button
+          label={gt`More info`}
+          icon="safari"
+          tone="secondary"
+          onPress={() => void tryOpenExternalUrl(moreInfoUrl)}
+        />
+      ) : null}
     </View>
   );
 }

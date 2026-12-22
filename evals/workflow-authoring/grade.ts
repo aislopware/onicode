@@ -11,18 +11,17 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
-import WorkflowsMigration from "../../apps/server/src/persistence/Migrations/114_Workflows.ts";
-import { workflowHooks } from "../../apps/server/src/persistence/Migrations/119_RestoreWebhooks.ts";
-import WorkflowSkippedRunsMigration from "../../apps/server/src/persistence/Migrations/122_WorkflowSkippedRuns.ts";
-import WorkflowRunIndexesMigration from "../../apps/server/src/persistence/Migrations/123_WorkflowRunIndexes.ts";
-import WorkflowRunTagsMigration from "../../apps/server/src/persistence/Migrations/124_WorkflowRunTags.ts";
-import WorkflowMailSenderMigration from "../../apps/server/src/persistence/Migrations/126_WorkflowMailSender.ts";
-import WorkflowPoolsMigration from "../../apps/server/src/persistence/Migrations/127_WorkflowPools.ts";
-import WorkflowRunSubjectMigration from "../../apps/server/src/persistence/Migrations/128_WorkflowRunSubject.ts";
-import WorkflowOpenedRunReceiptsMigration from "../../apps/server/src/persistence/Migrations/134_WorkflowOpenedRunReceipts.ts";
-import WorkflowRunTagIndexMigration from "../../apps/server/src/persistence/Migrations/135_WorkflowRunTagIndex.ts";
-import WorkflowRunReferenceLookupMigration from "../../apps/server/src/persistence/Migrations/137_WorkflowRunReferenceLookup.ts";
-import WorkflowRunResultPreviewsMigration from "../../apps/server/src/persistence/Migrations/149_WorkflowRunResultPreviews.ts";
+import WorkflowsMigration from "../../apps/server/src/persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../../apps/server/src/persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunIndexesMigration from "../../apps/server/src/persistence/Migrations/114_WorkflowRunIndexes.ts";
+import WorkflowRunTagsMigration from "../../apps/server/src/persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../../apps/server/src/persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../../apps/server/src/persistence/Migrations/118_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "../../apps/server/src/persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../../apps/server/src/persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../../apps/server/src/persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunReferenceLookupMigration from "../../apps/server/src/persistence/Migrations/125_WorkflowRunReferenceLookup.ts";
+import WorkflowRunResultPreviewsMigration from "../../apps/server/src/persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import type { WorkflowDefinition } from "../../apps/server/src/workflows/workflow.ts";
 import {
   type AgentResult,
@@ -87,7 +86,6 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
   const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
   yield* Effect.provide(
     WorkflowsMigration.pipe(
-      Effect.andThen(workflowHooks),
       Effect.andThen(WorkflowSkippedRunsMigration),
       Effect.andThen(WorkflowRunIndexesMigration),
       Effect.andThen(WorkflowRunTagsMigration),
@@ -125,9 +123,6 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
     // Every turn here has already completed, so there is nothing to stop.
     interrupt: Effect.fn("gradeWorkflow.agents.interrupt")(function* () {
       return yield* Effect.succeed("ended" as const);
-    }),
-    model: Effect.fn("gradeWorkflow.agents.model")(function* () {
-      return yield* Effect.undefined;
     }),
   });
   const engine = (loaded: ReadonlyArray<WorkflowDefinition>) =>

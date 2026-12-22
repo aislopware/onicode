@@ -1,8 +1,8 @@
+import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import type { ScopedThreadRef } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
-
 import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
@@ -10,24 +10,6 @@ import {
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
-
-// Mirrors boundedArchive outside OpenDocument: `.xml` and `.rels` arrive decoded, the rest as bytes.
-class TestArchive extends Map<string, string | Uint8Array> {
-  file(path: string, content: string | Uint8Array) {
-    const xml = /\.(?:xml|rels)$/i.test(path);
-    this.set(
-      path,
-      typeof content === "string"
-        ? xml
-          ? content
-          : new TextEncoder().encode(content)
-        : xml
-          ? new TextDecoder().decode(content)
-          : content,
-    );
-    return this;
-  }
-}
 
 describe("file comment annotations", () => {
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
@@ -70,13 +52,7 @@ describe("file comment annotations", () => {
 describe("resolveFilePreviewPath", () => {
   it.each([
     ["/repo/project", null],
-    ["/repo/project/", null],
-    [".", null],
-    [null, null],
-    ["/repo/project/src", "/repo/project/src"],
     ["/repo/project/src/main.ts", "/repo/project/src/main.ts"],
-    ["src/main.ts", "src/main.ts"],
-    ["/repo/project-other", "/repo/project-other"],
   ])("opens %s in the appropriate workspace surface", (path, expected) => {
     const relativePath = resolveFilePreviewPath(path, "/repo/project");
     expect(relativePath).toBe(expected);
@@ -185,37 +161,6 @@ describe("document preview contents", () => {
     expect(scripts.pages[0]!.html).toBe(
       "<p data-rtf-whitespace><s>old</s> <s>on</s> off <s>dbl</s> plain x<sup>2</sup>+H<sub>2</sub><sup>+</sup>O <sub>scoped</sub> <sup><s>both</s></sup> reset</p>",
     );
-  });
-
-  it.each([
-    ["inside a paragraph", "", "", "Before<br>Box<br>After<br>"],
-    [
-      "after line breaks in its shape instructions",
-      "\r\n".repeat(40),
-      "",
-      "Before<br>Box<br>After<br>",
-    ],
-    [
-      "before the paragraph mark that anchors it",
-      "",
-      String.raw`\par `,
-      "Before<br>Box<br>After<br>",
-    ],
-    // TextEdit ends a paragraph with a backslash before the line break.
-    ["before a TextEdit paragraph mark", "", "\\\n", "Before<br>Box<br>After<br>"],
-    ["before a blank line", "", String.raw`\par\par `, "Before<br>Box<br><br>After<br>"],
-  ])("puts a rich text box %s on a line of its own", (_kind, breaks, after, expected) => {
-    const result = openRtf(
-      bytes(
-        String.raw`{\rtf1\ansi Before{\shp{\*` +
-          breaks +
-          String.raw`\shpinst{\shptxt\pard Box}}}` +
-          after +
-          String.raw`After\par}`,
-      ),
-    );
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe(`<p data-rtf-whitespace>${expected}</p>`);
   });
 
   it("shows LibreOffice's Symbol and Wingdings list bullets, however the marker names its font", () => {
@@ -419,10 +364,6 @@ describe("document preview contents", () => {
       [{ kernelspec }, "python"],
       [{ language_info: { name: "" }, kernelspec }, "python"],
       [{ language_info: { name: "python" }, kernelspec: { language: "r" } }, "python"],
-      // A name that sanitizes to nothing, or is not a string, falls back to the kernel's language.
-      [{ language_info: { name: "Питон" }, kernelspec }, "python"],
-      [{ language_info: { name: { id: "py" } }, kernelspec }, "python"],
-      [{ language_info: { name: { id: "py" } } }, "text"],
       [{ kernelspec: { name: "Python3" } }, "python"],
       [{ kernelspec: { name: "julia-1.11", display_name: "Julia 1.11" } }, "julia"],
       [{ kernelspec: { name: "Julia" } }, "julia"],
@@ -516,17 +457,6 @@ describe("document preview contents", () => {
     expect(() => openNotebook(bytes('{"nbformat":3,"cells":[]}'))).toThrow(
       expect.objectContaining({ code: "notebook-unsupported" }),
     );
-    const record = { output_type: "stream", name: "stdout", text: "x".repeat(200_000) };
-    expect(() =>
-      openNotebook(
-        bytes(
-          JSON.stringify({
-            nbformat: 4,
-            cells: [{ cell_type: "code", source: "", outputs: [record, record] }],
-          }),
-        ),
-      ),
-    ).toThrow(expect.objectContaining({ code: "notebook-cell-too-large" }));
     expect(() =>
       openNotebook(
         bytes(JSON.stringify({ nbformat: 4, cells: Array.from({ length: 501 }, () => ({})) })),
@@ -535,7 +465,7 @@ describe("document preview contents", () => {
   });
 
   it("bounds repeated OpenDocument spreadsheet cells and keeps sheet names and values", async () => {
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Budget"><table:table-row table:number-rows-repeated="999999999"><table:table-cell table:number-columns-repeated="999999999"><text:p>Research<text:s text:c="0"/> &amp; design</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
     );
@@ -561,107 +491,12 @@ describe("document preview contents", () => {
     }
   });
 
-  it("keeps shapes, comments and hidden text of an ODS cell out of its value", async () => {
-    const inlineShape =
-      '<draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Recount on Monday</text:p></draw:text-box></draw:frame>';
-    const archive = new Map(
-      Object.entries({
-        "content.xml":
-          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:body><office:spreadsheet><table:table table:name="Stock">' +
-          '<table:table-row><table:table-cell><text:p>Apples</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="42"><text:p>42</text:p><draw:custom-shape table:end-cell-address="Stock.D4"><text:p>Recount on Monday</text:p></draw:custom-shape></table:table-cell></table:table-row>' +
-          '<table:table-row><table:table-cell><text:p>Pears</text:p></table:table-cell><table:table-cell><draw:frame table:end-cell-address="Stock.D6"><draw:text-box><text:p>Supplier late</text:p></draw:text-box></draw:frame></table:table-cell></table:table-row>' +
-          `<table:table-row><table:table-cell><text:p>Plums</text:p></table:table-cell><table:table-cell><text:list><text:list-item><text:p>Low<text:s/><text:span>${inlineShape}stock</text:span></text:p><office:annotation><text:p>Check later</text:p></office:annotation></text:list-item></text:list></table:table-cell></table:table-row>` +
-          `<table:table-row><table:table-cell><text:p>Figs</text:p></table:table-cell><table:table-cell office:value-type="string" office:string-value="Available"><text:p>${inlineShape}</text:p><text:p>${inlineShape}</text:p></table:table-cell></table:table-row>` +
-          '<table:table-row><table:table-cell><text:p>Gate</text:p></table:table-cell><table:table-cell><text:p>Use the <text:hidden-text text:condition="true" text:string-value="x">west </text:hidden-text><text:hidden-text text:condition="false" text:string-value="north"/> entrance</text:p><text:p>Retired<text:hidden-paragraph text:condition="true"/></text:p><text:section text:display="none"><text:p>Old timetable</text:p></text:section></table:table-cell></table:table-row>' +
-          "</table:table></office:spreadsheet></office:body></office:document-content>",
-      }),
-    );
-    const result = await openDocument(archive, "ods");
-    if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]!.rows).toEqual([
-      ["Apples", "42"],
-      ["Pears"],
-      ["Plums", "Low stock"],
-      ["Figs", "Available"],
-      ["Gate", "Use the north entrance"],
-    ]);
-  });
-
-  const inCell = (markup: string) =>
-    `<table:table><table:table-row><table:table-cell>${markup}</table:table-cell></table:table-row></table:table>`;
-  it.each([
-    {
-      name: "a text box list inside the continued list",
-      between: "",
-      inside:
-        '<draw:frame><draw:text-box><text:list text:style-name="Steps"><text:list-item><text:p>Note</text:p></text:list-item></text:list></draw:text-box></draw:frame>',
-      continued: (list: string) => list,
-    },
-    {
-      name: "a table cell list between the two parts",
-      between: inCell(
-        '<text:list text:style-name="Steps"><text:list-item><text:p>Cell</text:p></text:list-item></text:list>',
-      ),
-      inside: "",
-      continued: (list: string) => list,
-    },
-    {
-      name: "a shape list between the two parts",
-      between:
-        '<text:p><draw:custom-shape><text:list text:style-name="Steps"><text:list-item><text:p>Shape</text:p></text:list-item></text:list></draw:custom-shape></text:p>',
-      inside: "",
-      continued: (list: string) => list,
-    },
-    {
-      name: "a table cell that names the list it continues",
-      between: "",
-      inside: "",
-      continued: (list: string) =>
-        inCell(list.replace('text:continue-numbering="true"', 'text:continue-list="list1"')),
-    },
-    {
-      name: "a table cell that continues the list in its style",
-      between: "",
-      inside: "",
-      continued: inCell,
-    },
-    {
-      name: "a text box that continues the list in its style",
-      between: "",
-      inside: "",
-      continued: (list: string) =>
-        `<text:p><draw:frame><draw:text-box>${list}</draw:text-box></draw:frame></text:p>`,
-    },
-    {
-      // Writer numbers table rows this way: each cell's list continues the one in the cell before.
-      name: "a list in an earlier cell of the same table",
-      between: "",
-      inside: "",
-      continued: (list: string) =>
-        `<table:table><table:table-row><table:table-cell><text:list text:continue-numbering="true" text:style-name="Steps"><text:list-item><text:p>Count</text:p></text:list-item></text:list></table:table-cell></table:table-row><table:table-row><table:table-cell>${list}</table:table-cell></table:table-row></table:table>`,
-      start: 4,
-    },
-  ])("continues ODT list numbering past $name", async (row) => {
-    const { between, inside, continued, start = 3 } = row;
-    const list = (items: string[], attrs = "") =>
-      `<text:list ${attrs} text:style-name="Steps">${items.map((item, index) => `<text:list-item><text:p>${item}${index === 0 ? inside : ""}</text:p></text:list-item>`).join("")}</text:list>`;
-    const content =
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xml="http://www.w3.org/XML/1998/namespace">' +
-      '<office:automatic-styles><text:list-style style:name="Steps"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style></office:automatic-styles>' +
-      `<office:body><office:text>${list(["Review", "Send"], 'xml:id="list1"')}<text:p>Wait for a reply.</text:p>${between}${continued(list(["Merge", "Deploy"], 'text:continue-numbering="true"'))}</office:text></office:body></office:document-content>`;
-    const result = await openDocument(new TestArchive().file("content.xml", content), "odt");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html.match(/<ol[^>]*>(?=<li><p>Merge)/)?.[0]).toBe(
-      `<ol start="${start}">`,
-    );
-  });
-
   it("keeps ODS ruby readings apart from their cell text", async () => {
     const cells = [
       "<text:p><text:ruby><text:ruby-base>漢字</text:ruby-base><text:ruby-text>かんじ</text:ruby-text></text:ruby>の話</text:p>",
       "<text:p><text:ruby><text:ruby-base>東京</text:ruby-base><text:ruby-text> </text:ruby-text></text:ruby></text:p>",
     ].map((paragraph) => `<table:table-cell>${paragraph}</table:table-cell>`);
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Words"><table:table-row>${cells.join("")}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
     );
@@ -683,12 +518,13 @@ describe("document preview contents", () => {
     (name) =>
       `<text:${name}><text:${name}-source><text:index-title-template>Index</text:index-title-template><text:${name}-entry-template><text:index-entry-text/><text:index-entry-span>: </text:index-entry-span><text:index-entry-page-number/></text:${name}-entry-template></text:${name}-source><text:index-body><text:index-title><text:p>Index</text:p></text:index-title><text:p>Field notes: 1</text:p></text:index-body></text:${name}>`,
   );
+
   it("leaves out ODP objects on a layer hidden on screen", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
     const frame = (layer: string, words: string) =>
       `<draw:frame draw:layer="${layer}"><draw:text-box><text:p>${words}</text:p></draw:text-box></draw:frame>`;
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "styles.xml",
         `<office:document-styles ${ns}><office:styles/><office:master-styles><draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="Draft" draw:display="none"/><draw:layer draw:name="HandoutLayer" draw:display="printer"/></draw:layer-set></office:master-styles></office:document-styles>`,
@@ -702,6 +538,23 @@ describe("document preview contents", () => {
     expect(result.pages.map((page) => page.html)).toEqual(["<p>Visible slide text</p>"]);
   });
 
+  it("shows each ODP slide's name for a slide name field", async () => {
+    // Impress saves the field as the placeholder "<slide-name>" and an unnamed slide as "page2".
+    const field = "<loext:page-name>&lt;slide-name&gt;</loext:page-name>";
+    const page = (name: string) =>
+      `<draw:page draw:name="${name}"><draw:frame><draw:text-box><text:p>Name ${field}</text:p></draw:text-box></draw:frame></draw:page>`;
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"><office:body><office:presentation>${page("Intro")}${page("page2")}</office:presentation></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p>Name Intro</p>",
+      "<p>Name Slide 2</p>",
+    ]);
+  });
+
   it("keeps counting ODP list numbers across adjacent lists until the shape or cell ends", async () => {
     // LibreOffice saves a numbered list from a PowerPoint deck as two lists; Impress shows 1, 2, 3.
     const numbered = (name: string) =>
@@ -709,7 +562,7 @@ describe("document preview contents", () => {
     const list = (style: string, ...words: string[]) =>
       `<text:list text:style-name="${style}">${words.map((word) => `<text:list-item><text:p>${word}</text:p></text:list-item>`).join("")}</text:list>`;
     const cell = (content: string) => `<table:table-cell>${content}</table:table-cell>`;
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:automatic-styles>${numbered("L2")}${numbered("L3")}${numbered("L7").replace('text:level="1"', 'text:level="1" text:start-value="7"')}</office:automatic-styles><office:body><office:presentation><draw:page draw:name="Plan"><draw:frame><draw:text-box>${list("L2", "First")}${list("L3", "Second", "Third")}<text:p>Note</text:p>${list("L3", "Fresh")}${list("L3", "Fresh too").replace("<text:list ", '<text:list text:continue-numbering="false" ')}${list("L7", "Seven")}</draw:text-box></draw:frame><draw:custom-shape>${list("L3", "Shape")}</draw:custom-shape><draw:frame><table:table><table:table-row>${cell(list("L2", "A"))}${cell(list("L3", "B"))}</table:table-row></table:table></draw:frame></draw:page></office:presentation></office:body></office:document-content>`,
     );
@@ -726,7 +579,7 @@ describe("document preview contents", () => {
       `<text:list-style style:name="${name}"><text:list-level-style-number text:level="1" style:num-suffix="${suffix}" style:num-format="${format}"/></text:list-style>`;
     const list = (style: string, ...words: string[]) =>
       `<text:list text:style-name="${style}">${words.map((word) => `<text:list-item><text:p>${word}</text:p></text:list-item>`).join("")}</text:list>`;
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles>${numbered("L2", "1", ".")}${numbered("L3", "a", ")")}${numbered("L4", "1", ".")}</office:automatic-styles><office:body><office:presentation><draw:page draw:name="Plan"><draw:frame><draw:text-box>${list("L2", "One", "Two")}${list("L3", "Alpha", "Beta")}${list("L4", "Three")}</draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>`,
     );
@@ -737,25 +590,8 @@ describe("document preview contents", () => {
     );
   });
 
-  it("shows each ODP slide's name for a slide name field", async () => {
-    // Impress saves the field as the placeholder "<slide-name>" and an unnamed slide as "page2".
-    const field = "<loext:page-name>&lt;slide-name&gt;</loext:page-name>";
-    const page = (name: string) =>
-      `<draw:page draw:name="${name}"><draw:frame><draw:text-box><text:p>Name ${field}</text:p></draw:text-box></draw:frame></draw:page>`;
-    const archive = new TestArchive().file(
-      "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"><office:body><office:presentation>${page("Intro")}${page("page2")}</office:presentation></office:body></office:document-content>`,
-    );
-    const result = await openDocument(archive, "odp");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages.map((page) => page.html)).toEqual([
-      "<p>Name Intro</p>",
-      "<p>Name Slide 2</p>",
-    ]);
-  });
-
-  it.each(["odt", "odp"] as const)("reads %s text and rejects unsupported XML", async (kind) => {
-    const archive = new TestArchive().file(
+  it.each(["odt"] as const)("reads %s text and rejects unsupported XML", async (kind) => {
+    const archive = new JSZip().file(
       "content.xml",
       `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body>${kind === "odt" ? `<office:text><text:p>Field<text:s text:c="0"/> notes<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body>\n  <text:p>Sourced on site</text:p></text:note-body></text:note> today<text:note text:id="edn1" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:h>Appendix</text:h></text:note-body></text:note></text:p>${indexes.join("")}</office:text>` : '<draw:page draw:name="Overview"><text:h>Launch plan</text:h><presentation:notes><draw:frame><draw:text-box><text:p>Speaker only</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>'}</office:body></office:document-content>`,
     );
@@ -779,7 +615,7 @@ describe("document preview contents", () => {
       "<html><body>" + "<![CDATA[".repeat(80_000) + "</body></html>",
       '<html><body><p prototype="x">x</p></body></html>',
     ]) {
-      archive.set("content.xml", source);
+      archive.file("content.xml", source);
       await expect(openDocument(archive, kind)).rejects.toMatchObject({ code: "xml-invalid" });
     }
   });
@@ -788,7 +624,7 @@ describe("document preview contents", () => {
     // Impress's Filled and Outlined drawing styles inherit bold text from its Shapes style.
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"';
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "styles.xml",
         `<office:document-styles ${ns}><office:styles><style:style style:name="Graphic" style:family="graphic"/><style:style style:name="Shapes" style:family="graphic" style:parent-style-name="Graphic"><style:text-properties fo:font-size="18pt" fo:font-weight="bold"/></style:style><style:style style:name="Filled" style:family="graphic" style:parent-style-name="Shapes"><style:graphic-properties draw:fill="gradient"/></style:style><style:style style:name="Filled_20_Blue" style:display-name="Filled Blue" style:family="graphic" style:parent-style-name="Filled"><style:text-properties fo:color="#ffffff"/></style:style></office:styles></office:document-styles>`,
@@ -808,7 +644,7 @@ describe("document preview contents", () => {
     // Impress's Sunset template makes titles bold in its title style, after the style's bullet list.
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"';
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "styles.xml",
         `<office:document-styles ${ns}><office:styles><style:style style:name="Sunset-title" style:family="presentation"><style:graphic-properties draw:fill="none"><text:list-style style:name="Sunset-title"><text:list-level-style-bullet text:level="1" text:bullet-char="●"><style:text-properties fo:font-size="45%"/></text:list-level-style-bullet></text:list-style></style:graphic-properties><style:text-properties fo:font-size="33pt" fo:font-style="normal" fo:font-weight="bold"/></style:style></office:styles></office:document-styles>`,
@@ -824,7 +660,7 @@ describe("document preview contents", () => {
 
   it("keeps the prefix and suffix of ODT list numbers, as in 1) and (i)", async () => {
     // LibreOffice saves a Word list numbered "1)" or "(i)" with the brackets as the level's prefix and suffix.
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
     );
@@ -837,7 +673,7 @@ describe("document preview contents", () => {
   });
 
   it("keeps the blank lines of empty ODT paragraphs", async () => {
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles><office:body><office:text><text:p>Dear team,</text:p><text:p/><text:p><text:soft-page-break/></text:p><text:p><text:bookmark text:name="_GoBack"/></text:p><text:p><text:span text:style-name="T2"/></text:p><text:p><text:span text:style-name="T1">Draft</text:span></text:p><text:p>Thanks</text:p><text:h text:outline-level="1"/></office:text></office:body></office:document-content>',
     );
@@ -849,7 +685,7 @@ describe("document preview contents", () => {
   });
 
   it("leaves ODT words without underline or strikethrough when their span turns them off", async () => {
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties style:text-line-through-style="solid" style:text-line-through-type="single" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties style:text-line-through-style="none" style:text-line-through-type="none" style:text-underline-style="none"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P1">Underlined <text:span text:style-name="T1">plain</text:span> end</text:p><text:p text:style-name="P1">Outer <text:span><text:span text:style-name="T1">nested</text:span></text:span></text:p><text:p text:style-name="P1">word<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>note</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
     );
@@ -862,7 +698,7 @@ describe("document preview contents", () => {
   });
 
   it("keeps ODT frame text out of the formatting of its paragraph, also through a link or its own span", async () => {
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:automatic-styles><style:style style:name="P2" style:family="paragraph"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties fo:font-style="italic"/></style:style><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color" fo:font-weight="bold"/></style:style><style:style style:name="fr1" style:family="graphic" style:parent-style-name="Frame"><style:graphic-properties style:vertical-pos="top" style:vertical-rel="paragraph-content" style:horizontal-pos="center" style:horizontal-rel="paragraph-content"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P1"><draw:frame draw:style-name="fr1" draw:name="Frame1" text:anchor-type="paragraph" svg:width="1.9689in" draw:z-index="0"><draw:text-box fo:min-height="0in"><text:p text:style-name="Frame_20_contents">Inside frame</text:p></draw:text-box></draw:frame>Bold intro tail</text:p><text:p text:style-name="P2">Bold <text:a xlink:type="simple" xlink:href="https://example.com/">link <draw:frame draw:name="F1" text:anchor-type="as-char" svg:width="1in"><draw:text-box><text:p text:style-name="Frame_20_contents">In link</text:p></draw:text-box></draw:frame> more</text:a></text:p><text:p text:style-name="P2">Bold <text:span text:style-name="T1"><draw:frame draw:name="F2" text:anchor-type="as-char" svg:width="1in"><draw:text-box><text:p text:style-name="Frame_20_contents">In span</text:p></draw:text-box></draw:frame></text:span> end</text:p></office:text></office:body></office:document-content>',
     );
@@ -876,7 +712,7 @@ describe("document preview contents", () => {
 
   it("keeps ODT frame text out of the formatting of the span it sits in", async () => {
     // Writer saves a text box anchored as a character inside the span of the text around it.
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-style="italic" fo:font-weight="bold"/></style:style><style:style style:name="fr1" style:family="graphic" style:parent-style-name="Frame"><style:graphic-properties style:vertical-pos="top" style:vertical-rel="baseline"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="Standard">Start <text:span text:style-name="T1">bold </text:span><text:span text:style-name="T1"><draw:frame draw:style-name="fr1" draw:name="Frame1" text:anchor-type="as-char" svg:width="2in" draw:z-index="0"><draw:text-box fo:min-height="0.3in"><text:p text:style-name="Standard">Inside frame</text:p></draw:text-box></draw:frame></text:span><text:span text:style-name="T1"><text:s/>after</text:span> end</text:p></office:text></office:body></office:document-content>',
     );
@@ -895,7 +731,7 @@ describe("document preview contents", () => {
       '<text:list-style style:name="Numbered"><text:list-level-style-number text:level="1" text:start-value="2" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="a"/></text:list-style>';
     const nested =
       "<text:list><text:list-item><text:p>Subitem</text:p></text:list-item></text:list>";
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       `<office:document-content ${ns}><office:automatic-styles>${style}</office:automatic-styles><office:body><office:text>
         <text:list text:style-name="Numbered">
@@ -927,7 +763,7 @@ describe("document preview contents", () => {
   it("hides markers on an ODT list level whose number format is empty, but not on its sub-levels", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       `<office:document-content ${ns}><office:automatic-styles>
         <text:list-style style:name="Steps">
@@ -950,7 +786,7 @@ describe("document preview contents", () => {
   it("keeps an ODP slide's indented bullets at their own levels", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
-    const archive = new TestArchive().file(
+    const archive = new JSZip().file(
       "content.xml",
       `<office:document-content ${ns}><office:body><office:presentation><draw:page draw:name="Slide"><draw:frame><draw:text-box>
         <text:list>
@@ -973,12 +809,10 @@ describe("document preview contents", () => {
   });
 
   it("keeps ODT footnote citations inline on styled paragraphs", async () => {
-    const archive = new Map([
-      [
-        "content.xml",
-        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph"><style:text-properties fo:font-weight="normal" fo:font-style="normal"/></style:style></office:automatic-styles><office:body><office:text><text:p>Body<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p text:style-name="P1">Note</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
-      ],
-    ]);
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph"><style:text-properties fo:font-weight="normal" fo:font-style="normal"/></style:style></office:automatic-styles><office:body><office:text><text:p>Body<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p text:style-name="P1">Note</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
+    );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
@@ -987,7 +821,7 @@ describe("document preview contents", () => {
   });
 
   it("keeps an EPUB stylesheet imported with a media type under a linked stylesheet's media", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1010,7 +844,7 @@ describe("document preview contents", () => {
   });
 
   it("reads EPUB chapters whose manifest media type is not lowercase", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1028,7 +862,7 @@ describe("document preview contents", () => {
   });
 
   it("preserves EPUB table column and column group spans", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1048,7 +882,7 @@ describe("document preview contents", () => {
   });
 
   it("keeps EPUB table frame and rules", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1070,7 +904,7 @@ describe("document preview contents", () => {
     const svg = "http://www.w3.org/2000/svg";
     const ops = "http://www.idpf.org/2007/ops";
     const cml = "http://www.xml-cml.org/schema";
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1107,7 +941,7 @@ describe("document preview contents", () => {
   });
 
   it("keeps EPUB ruby readings apart from their base text in titles", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1118,8 +952,7 @@ describe("document preview contents", () => {
           <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
           <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
           <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
-          <item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>
-        </manifest><spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>`,
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
       )
       .file(
         "nav.xhtml",
@@ -1134,29 +967,20 @@ describe("document preview contents", () => {
       )
       .file(
         "b.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章 <ruby>東京<rt>とうきょう</rt></ruby>と<ruby>京都<rp>(</rp><rt>きょうと</rt><rp>)</rp><rtc>Kyoto</rtc></ruby>と<ruby>大阪<rt>(おおさか)</rt></ruby>と<ruby>神戸<rt>（こうべ）</rt></ruby>と<ruby>東<rp>(</rp><rt>とう</rt><rp>)</rp><rt>ひがし</rt></ruby>と<ruby>東<rt>ひがし</rt><rp>(</rp><rt>とう</rt><rp>)</rp></ruby>と<ruby>漢字<rp/><rt>かんじ</rt><rp/></ruby>と<ruby><rb>東京</rb><rtc><rt>とう</rt><rt>きょう</rt></rtc></ruby>と<ruby><rb>東京</rb><rp>(</rp><rtc>Tokyo</rtc><rp>)</rp></ruby></h1></body></html>`,
-      )
-      .file(
-        "c.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第三章 <ruby>東京<rp>(</rp><rtc><rt>Tokyo</rt></rtc><rp>)</rp></ruby>と<ruby><rb>東京</rb><rp>(</rp><rtc><rt>とう</rt><rt>きょう</rt></rtc><rp>)</rp></ruby>と<ruby><rb>東京</rb><rtc><rt>とう</rt></rtc><rp>(</rp><rtc><rt>Tokyo</rt></rtc><rp>)</rp></ruby></h1></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章 <ruby><rb>東京</rb><rtc><rt>とうきょう</rt></rtc></ruby>と<ruby>京都<rp>(</rp><rt>きょうと</rt><rp>)</rp><rtc>Kyoto</rtc></ruby></h1></body></html>`,
       );
     const book = await openEpub(archive);
     expect(book.contents).toEqual([
       { index: 0, title: "第一章 漢字(かんじ)の話" },
       { index: 1, title: "旧金山(San Francisco)" },
     ]);
-    expect((await book.page(1)).title).toBe(
-      "第二章 東京(とうきょう)と京都(きょうと)(Kyoto)と大阪(おおさか)と神戸（こうべ）と東(とう)(ひがし)と東(ひがし)(とう)と漢字(かんじ)と東京(とう)(きょう)と東京(Tokyo)",
-    );
-    expect((await book.page(2)).title).toBe(
-      "第三章 東京(Tokyo)と東京(とうきょう)と東京(とう)(Tokyo)",
-    );
+    expect((await book.page(1)).title).toBe("第二章 東京(とうきょう)と京都(きょうと)(Kyoto)");
   });
 
   it("names EPUB chapters from only the matching branch of an epub:switch", async () => {
     const math = "http://www.w3.org/1998/Math/MathML";
     const pi = `<epub:switch><epub:case required-namespace="${math}"><math xmlns="${math}"><mi>π</mi></math></epub:case><epub:default>pi</epub:default></epub:switch>`;
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1196,7 +1020,7 @@ describe("document preview contents", () => {
       "<mrow><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></mrow>",
     );
     const pi = math("\\pi", "<mi>π</mi>");
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1233,7 +1057,7 @@ describe("document preview contents", () => {
     // the page shows none of them.
     const icon = (name: string) =>
       `<svg xmlns="http://www.w3.org/2000/svg" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" viewBox="0 0 10 10"><title>${name}</title><desc>Created with Sketch.</desc><metadata><rdf:RDF><cc:Work rdf:about=""><dc:format>image/svg+xml</dc:format></cc:Work></rdf:RDF></metadata><defs><style>.cls-1{fill:none}</style></defs><circle class="cls-1" cx="5" cy="5" r="4"/></svg>`;
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1268,7 +1092,7 @@ describe("document preview contents", () => {
 
   it("keeps the spaces Inkscape preserves on SVG text in EPUB pages", async () => {
     // Inkscape marks each text element, not the drawing, with xml:space="preserve".
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1288,7 +1112,7 @@ describe("document preview contents", () => {
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1324,7 +1148,7 @@ describe("document preview contents", () => {
   });
 
   it("keeps a line break in an EPUB contents label as a space", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1354,7 +1178,7 @@ describe("document preview contents", () => {
   it("cuts long EPUB titles before a flag or joined emoji that crosses the limit", async () => {
     const flagged = `${"a".repeat(118)}🇯🇵 tail`;
     const family = `${"b".repeat(117)}👨‍👩‍👧 tail`;
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1381,7 +1205,7 @@ describe("document preview contents", () => {
   });
 
   it("applies an EPUB stylesheet imported with a supports() condition", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1408,7 +1232,7 @@ describe("document preview contents", () => {
   });
 
   it("applies an EPUB stylesheet imported into a cascade layer", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1452,7 +1276,7 @@ describe("document preview contents", () => {
 
   it("reads EPUB stylesheets with many comments before a malformed @namespace without backtracking", async () => {
     const css = `@namespace x "urn:x";${"/* a */ ".repeat(3000)}@namespace`;
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1473,7 +1297,7 @@ describe("document preview contents", () => {
   it("keeps EPUB data URL images and fonts that declare MIME parameters", async () => {
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1505,7 +1329,7 @@ describe("document preview contents", () => {
       "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
       "hex",
     ).toString("base64");
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1531,7 +1355,7 @@ describe("document preview contents", () => {
       "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
       "hex",
     ).toString("base64");
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1561,7 +1385,7 @@ describe("document preview contents", () => {
     const mp3 = Buffer.from("49443303000000000000", "hex").toString("base64");
     const mp3Frame = Buffer.from("fffb9000", "hex").toString("base64");
     const webp = Buffer.from("524946462400000057454250", "hex").toString("base64");
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1608,7 +1432,7 @@ describe("document preview contents", () => {
       "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
       "hex",
     ).toString("base64");
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1632,7 +1456,7 @@ describe("document preview contents", () => {
       "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
       "hex",
     );
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1654,7 +1478,7 @@ describe("document preview contents", () => {
       "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
       "hex",
     );
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1678,7 +1502,7 @@ describe("document preview contents", () => {
   });
 
   it("keeps EPUB data URL fonts declared with legacy font types", async () => {
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1708,7 +1532,7 @@ describe("document preview contents", () => {
     // Fontello's embedded CSS labels its icon font this way; browsers sniff generic data URLs.
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
@@ -1746,7 +1570,7 @@ describe("document preview contents", () => {
       ...Array.from({ length: 5 }, () => metadata),
       Buffer.from([0xff, 0xc0, 0, 11, 8, 0, 35, 0, 33]),
     ]);
-    const archive = new TestArchive()
+    const archive = new JSZip()
       .file("Book/logo.jpg", jpeg)
       .file(
         "META-INF/container.xml",
@@ -1792,31 +1616,6 @@ describe("document preview contents", () => {
     expect(image.headers.get("Content-Type")).toBe("image/png");
     for (const url of [...first.assets, ...second.assets]) URL.revokeObjectURL(url);
     expect(second.html).not.toMatch(/https:|script|alert/);
-  });
-
-  it("omits the RDF metadata of EPUB SVG artwork", async () => {
-    // Inkscape saves its RDF work record, with a Dublin Core title, inside SVG metadata.
-    const archive = new TestArchive()
-      .file(
-        "META-INF/container.xml",
-        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-      )
-      .file(
-        "book.opf",
-        '<package><manifest><item id="chart" href="chart.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="chart"/></spine></package>',
-      )
-      .file(
-        "chart.svg",
-        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" viewBox="0 0 100 100">
-          <metadata><rdf:RDF><cc:Work rdf:about=""><dc:title>Draft 3</dc:title><dc:creator>Layout team</dc:creator></cc:Work></rdf:RDF></metadata>
-          <title>Quarterly sales</title>
-          <rect width="80" height="80" fill="orange"/>
-        </svg>`,
-      );
-    const page = await (await openEpub(archive)).page(0);
-    expect(page.title).toBe("Quarterly sales");
-    expect(page.html.match(/<title>[^<]*<\/title>/g)).toEqual(["<title>Quarterly sales</title>"]);
-    expect(page.html).not.toContain("Layout team");
   });
 });
 

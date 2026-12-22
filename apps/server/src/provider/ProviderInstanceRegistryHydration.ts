@@ -8,7 +8,10 @@ import {
   type ProviderInstanceConfigMap,
   ServerSettings,
 } from "@onicode/contracts";
+import * as NodeUtil from "node:util";
+
 import * as HostProcess from "@onicode/shared/HostProcess";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -18,6 +21,7 @@ import * as Stream from "effect/Stream";
 
 import * as ManagedProviders from "../policy/managedProviders.ts";
 import * as Settings from "../serverSettings.ts";
+import * as SecretResolver from "../secrets/SecretResolver.ts";
 import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
@@ -41,6 +45,8 @@ type ProviderInstanceRegistryHydrationEnv =
   | ServerConfig.ServerConfig
   | Path.Path
   | FileSystem.FileSystem
+  // Secret provider reads.
+  | SecureRandom.SecureRandom
   // The Claude runner counts its CLIs as running agents for port discovery.
   | PortScanner.PortDiscovery
   // Adapter ids read which subagent threads predate short ids.
@@ -83,37 +89,23 @@ export const deriveProviderInstanceConfigMap = (
 const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
 /**
- * Dev servers keep a free ACP agent that replays recorded turns, so UI checks need no paid
- * model. Packaged servers ship no agent script and skip it.
+ * Dev servers run from source keep a free ACP agent that replays recorded turns, so UI checks
+ * need no paid model. Bundled servers, such as desktop dev, have no agent script and skip it.
  */
 const seedDevReplayInstance = Effect.fn("ProviderInstanceRegistryHydration.seedDevReplayInstance")(
   function* () {
     const config = yield* ServerConfig.ServerConfig;
-    if (!config.dev) return;
+    if (config.devUrl === undefined) return;
     const path = yield* Path.Path;
-    const fs = yield* FileSystem.FileSystem;
-    // Relative to src/provider when run from source, and to dist/ when desktop dev runs the bundle.
-    let agentPath: string | undefined;
-    for (const relative of [
-      "../../scripts/dev-replay-agent.ts",
-      "../scripts/dev-replay-agent.ts",
-    ]) {
-      const candidate = yield* path.fromFileUrl(new URL(relative, import.meta.url));
-      if (yield* fs.exists(candidate)) {
-        agentPath = candidate;
-        break;
-      }
-    }
-    if (agentPath === undefined) return;
-    // Under desktop dev this server is Electron, which hangs on ACP `initialize` without the desktop's
-    // ELECTRON_RUN_AS_NODE. The dev runner's own node also works where PATH has only a `.cmd` shim.
-    const commandPath =
-      (yield* HostProcess.Environment).ONICODE_DEV_NODE_PATH ||
-      (process.versions.electron === undefined ? yield* HostProcess.ExecutablePath : "node");
+    const agentPath = yield* path.fromFileUrl(
+      new URL("../../scripts/dev-replay-agent.ts", import.meta.url),
+    );
+    if (!(yield* (yield* FileSystem.FileSystem).exists(agentPath))) return;
+    const commandPath = yield* HostProcess.ExecutablePath;
     const serverSettings = yield* Settings.ServerSettingsService;
     const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
     const existingConfig = existing?.config as Record<string, unknown> | undefined;
-    // Rewritten only when stale: the checkout path can move.
+    // Rewritten only when stale: the node and checkout paths can move.
     if (
       existingConfig?.commandPath === commandPath &&
       (existingConfig.commandArgs as ReadonlyArray<unknown> | undefined)?.[0] === agentPath
@@ -127,33 +119,47 @@ const seedDevReplayInstance = Effect.fn("ProviderInstanceRegistryHydration.seedD
       driver: ProviderDriverKind.make("acpRegistry"),
       config: { ...existingConfig, source: "local", commandPath, commandArgs: [agentPath] },
     };
-    yield* serverSettings.updateProviderInstance(
-      {
-        operation: "upsert",
-        instanceId: DEV_REPLAY_INSTANCE_ID,
-        instance,
-      },
-      undefined,
-      { origin: "internal" },
-    );
+    yield* serverSettings.updateProviderInstance({
+      operation: "upsert",
+      instanceId: DEV_REPLAY_INSTANCE_ID,
+      instance,
+    });
   },
 );
+
+// A label is display-only, so only kind and config can change what a vault returns.
+const vaultConfigs = (settings: ServerSettings) =>
+  Object.entries(settings.secretProviders).map(([id, { kind, config }]) => [id, kind, config]);
 
 // A host built earlier (for the ACP registry) lacks PortDiscovery; build this one fresh.
 const providerHostLayer = Layer.fresh(ProviderHostLive.layer);
 
-export const layerSettingsWatcher = (settingsChanges: Stream.Stream<ServerSettings>) =>
+export const layerSettingsWatcher = (
+  settingsChanges: Stream.Stream<ServerSettings>,
+  // The settings the registry was built from: a change queued during startup differs from these.
+  initialSettings: ServerSettings | undefined,
+) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const mutator = yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
       const serverSettings = yield* Settings.ServerSettingsService;
+      let secretProviders = initialSettings && vaultConfigs(initialSettings);
       yield* settingsChanges.pipe(
         Stream.runForEach(() =>
           // The subscription predates the seed read, so a queued change can be
           // older than the seed. A failed current read must leave the registry intact.
           serverSettings.getSettings.pipe(
             Effect.flatMap((current) =>
-              mutator.reconcile(deriveProviderInstanceConfigMap(current)),
+              Effect.gen(function* () {
+                yield* mutator.reconcile(deriveProviderInstanceConfigMap(current));
+                // Reconcile leaves instances parked on an unreadable secret alone,
+                // and a corrected secret provider is what can make them readable.
+                const next = vaultConfigs(current);
+                if (!NodeUtil.isDeepStrictEqual(secretProviders, next)) {
+                  secretProviders = next;
+                  yield* mutator.reloadSecrets();
+                }
+              }),
             ),
             Effect.catchCause((cause) =>
               Effect.logError("ProviderInstanceRegistry reconcile failed", cause),
@@ -190,7 +196,6 @@ export const layer: Layer.Layer<
     const hostEnvironment = ManagedProviders.providerHostEnvironment(
       serverSettings.managedPolicy,
       yield* HostProcess.Environment,
-      yield* HostProcess.Platform,
     );
     // Instances of drivers the policy leaves out stay listed, as unavailable, so their threads
     // explain why instead of losing their provider.
@@ -204,9 +209,12 @@ export const layer: Layer.Layer<
       Layer.provide(AcpRegistrySupport.layerFromHost),
       Layer.provide(providerHostLayer),
       Layer.provide(Layer.succeed(HostProcess.Environment, hostEnvironment)),
+      Layer.provide(SecretResolver.layer),
     );
 
-    return layerSettingsWatcher(settingsChanges).pipe(Layer.provideMerge(layerMutable));
+    return layerSettingsWatcher(settingsChanges, initialSettings).pipe(
+      Layer.provideMerge(layerMutable),
+    );
   }),
 ) as Layer.Layer<
   | ProviderInstanceRegistry.ProviderInstanceRegistry

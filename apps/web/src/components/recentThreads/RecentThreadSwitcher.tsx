@@ -387,7 +387,7 @@ function RecentThreadRow(props: {
       role="option"
       aria-selected={selected}
       aria-label={spoken}
-      className="flex cursor-default select-none items-center gap-2.5 rounded-md px-2 py-1.5 text-sm aria-selected:bg-row-highlight aria-selected:text-foreground"
+      className="flex cursor-default select-none items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm aria-selected:bg-accent aria-selected:text-accent-foreground"
       onClick={() => dispatch({ type: "choose", index })}
       // On macOS a primary click with Ctrl held, as the list is, is a context menu.
       onContextMenu={(event) => {

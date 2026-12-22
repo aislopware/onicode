@@ -4,7 +4,6 @@ import * as NodeFSP from "node:fs/promises";
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@onicode/shared/nodeRuntime";
-import { routineSpan } from "@onicode/shared/routineSpan";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -25,23 +24,11 @@ import {
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
 
-export const ANTIGRAVITY_ACP_DIRECTORY_NAME = "antigravity-acp";
-/** OAuth token files `agy` writes in `antigravity-acp/` across 1.x releases (`acp_token.json` and 1.5's `antigravity-oauth-token`). */
-export const ANTIGRAVITY_TOKEN_FILE_NAMES: ReadonlySet<string> = new Set([
-  "acp_token.json",
-  "antigravity-oauth-token",
-]);
 export const ANTIGRAVITY_AUTH_STDOUT_PREFIX =
   "Open the following link to authenticate the ACP server: ";
 export const ANTIGRAVITY_AUTH_BROWSER_MARKER = "__ONI_ANTIGRAVITY_AUTH_URL__";
 export const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in to Antigravity in Settings before you continue.";
-
-// Keyed by spawner so each server verifies once per helper command while mock spawners in tests stay isolated.
-const verifiedBrowserPreflights = new WeakMap<
-  ChildProcessSpawner.ChildProcessSpawner["Service"],
-  Set<string>
->();
 
 const maxAuthorizationUrlLength = 16_384;
 const maxBrowserHelperLineLength =
@@ -85,25 +72,13 @@ const removedEnvironmentKeys = new Set([
   "AGY_ACP_CCPA_PROJECT",
   "AGY_ACP_ENABLE_OAUTH",
   "GEMINI_HOME",
-  // Would move agy off the OS keyring sign-in that every profile shares.
-  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+  "AGY_ACP_FORCE_FILE_STORAGE",
   "AGY_CLI_DISABLE_AUTO_UPDATE",
   "BROWSER",
   "PYTHONUNBUFFERED",
   "ELECTRON_RUN_AS_NODE",
   // An inherited pipe whose owner exited makes Electron-as-Node print Crashpad errors to stderr.
   "CHROME_CRASHPAD_PIPE_NAME",
-  // agy exports its session to the shells it runs; an Onicode started from one must not join it.
-  "ANTIGRAVITY_AGENT",
-  "ANTIGRAVITY_AGENTAPI_EXE",
-  "ANTIGRAVITY_APP_DATA_DIR",
-  "ANTIGRAVITY_CONVERSATION_ID",
-  "ANTIGRAVITY_CSRF_TOKEN",
-  "ANTIGRAVITY_LS_ADDRESS",
-  "ANTIGRAVITY_LS_VERSION",
-  "ANTIGRAVITY_PROJECT_ID",
-  "ANTIGRAVITY_SOURCE_METADATA",
-  "ANTIGRAVITY_TRAJECTORY_ID",
 ]);
 
 export interface AntigravityProfile {
@@ -167,12 +142,6 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-const defaultAntigravityProject = `${JSON.stringify({
-  id: "default-cli-project",
-  name: "CLI Project",
-  projectResources: {},
-})}\n`;
-
 function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
@@ -229,23 +198,10 @@ function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-export const hasAntigravityProfileToken = Effect.fn("hasAntigravityProfileToken")(function* (
-  acpDirectory: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  for (const name of ANTIGRAVITY_TOKEN_FILE_NAMES) {
-    const info = yield* fs.stat(path.join(acpDirectory, name)).pipe(Effect.option);
-    if (Option.isSome(info) && info.value.type === "File") return true;
-  }
-  return false;
-});
-
 function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
-  options?: { readonly forceFileTokenStorage?: boolean },
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
@@ -267,24 +223,18 @@ function antigravityEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: profile.caBundlePath }
       : {}),
-    // agy keeps Google sign-ins in one OS keyring entry for every profile; believing it runs over
-    // SSH makes sign-in use `--login`, the code flow that also works for a remote client.
+    // The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE and keeps Google sign-ins in one OS keyring
+    // entry for every profile, unless it believes it runs over SSH. Sign-in then uses `--login`.
     ...(auth.authMethod === "oauth-personal"
       ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
       : {}),
-    // Keeps agy off the OS keyring (avoiding macOS SecurityAgent prompts and profile cross-talk)
-    // when the profile holds its own token file or during interactive sign-in / validation.
-    ...(options?.forceFileTokenStorage === true && antigravityAuthUsesBrowser(auth.authMethod)
-      ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }
-      : {}),
     GEMINI_HOME: profile.geminiHome,
+    AGY_ACP_FORCE_FILE_STORAGE: "1",
     // agy's troubleshooting docs specify "true"; the interactive CLI keeps self-updating with "1".
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     BROWSER: profile.browserCommand,
     PYTHONUNBUFFERED: "1",
-    // Commands the agent runs inherit this environment, and Electron apps they open would run as
-    // Node. POSIX helpers set it through `env`; Windows has no launcher that passes the URL safely.
-    ...(profile.platform === "win32" ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+    ELECTRON_RUN_AS_NODE: "1",
   };
 }
 
@@ -316,8 +266,9 @@ export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle"
 });
 
 /**
- * `agy usage` ignores GEMINI_HOME: file-backed profiles run with a private home, while OS
- * keyring sign-ins keep the real home so macOS Keychain and Windows Credential Manager resolve.
+ * `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so `home` points it
+ * at a private copy of the instance's token. Without `home` the CLI reads the sign-in it stores
+ * itself: macOS finds the Keychain through the real HOME.
  */
 export function antigravityUsageEnvironment(
   baseEnv: NodeJS.ProcessEnv,
@@ -326,12 +277,7 @@ export function antigravityUsageEnvironment(
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
-    const upper = key.toUpperCase();
-    if (removedEnvironmentKeys.has(upper)) continue;
-    if (home !== undefined && (upper === "HOME" || upper === "USERPROFILE")) continue;
-    // Inherited SSH_CONNECTION makes agy skip the OS keyring in favor of ~/.gemini/antigravity-cli.
-    if (home === undefined && upper === "SSH_CONNECTION") continue;
-    environment[key] = value;
+    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
   }
   return {
     ...environment,
@@ -340,17 +286,12 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    ...(home !== undefined
-      ? {
-          HOME: home,
-          USERPROFILE: home,
-          // Keeps the CLI on the copied token file instead of the keyring entry every profile shares.
-          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
-          // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
-          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
-          AGY_ACP_FORCE_FILE_STORAGE: "1",
-        }
-      : {}),
+    ...(home === undefined
+      ? {}
+      : { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }),
+    // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
+    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+    AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
 }
@@ -370,52 +311,6 @@ const antigravityUserConfigFiles = [
   ["config", "skills.json"],
   ["config", "mcp_config.json"],
 ] as const;
-
-/** agy's own MCP servers: Onicode is the only MCP path, so the user's file stays out of the profile. */
-const isMcpConfigFile = (segments: ReadonlyArray<string>) =>
-  segments.join("/") === "config/mcp_config.json";
-
-const ISOLATED_PROFILE_FILES = [
-  [ANTIGRAVITY_ACP_DIRECTORY_NAME, "settings.json"],
-  [ANTIGRAVITY_ACP_DIRECTORY_NAME, "antigravity-oauth-token"],
-  [ANTIGRAVITY_ACP_DIRECTORY_NAME, "acp_token.json"],
-  [ANTIGRAVITY_ACP_DIRECTORY_NAME, "installation_id"],
-  [ANTIGRAVITY_ACP_DIRECTORY_NAME, "cache", "acp-auth-state.json"],
-  [ANTIGRAVITY_ACP_DIRECTORY_NAME, "cache", "onboarding.json"],
-  ["config", "projects", "default-cli-project.json"],
-] as const;
-
-/** Stages a scoped 0700 profile with only auth/settings files, omitting hooks, MCP, plugins, rules, and sessions. */
-export const stageAntigravityIsolatedProfileDirectory = Effect.fn(
-  "stageAntigravityIsolatedProfileDirectory",
-)(function* (input: { readonly profileDirectory: string; readonly prefix: string }) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const isolatedDirectory = yield* fs.makeTempDirectoryScoped({ prefix: input.prefix });
-  yield* fs.chmod(isolatedDirectory, 0o700).pipe(Effect.ignore);
-  const conversationsDirectory = path.join(
-    isolatedDirectory,
-    ANTIGRAVITY_ACP_DIRECTORY_NAME,
-    "conversations",
-  );
-  yield* fs.makeDirectory(conversationsDirectory, { recursive: true, mode: 0o700 });
-  yield* fs.chmod(path.dirname(conversationsDirectory), 0o700).pipe(Effect.ignore);
-  for (const segments of ISOLATED_PROFILE_FILES) {
-    const source = path.join(input.profileDirectory, ...segments);
-    const isLink = yield* fs.readLink(source).pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
-    if (isLink) continue;
-    const info = yield* fs.stat(source).pipe(Effect.option);
-    if (Option.isNone(info) || info.value.type !== "File") continue;
-    const destination = path.join(isolatedDirectory, ...segments);
-    yield* fs.makeDirectory(path.dirname(destination), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(source, destination);
-    yield* fs.chmod(destination, 0o600).pipe(Effect.ignore);
-  }
-  return isolatedDirectory;
-});
 
 /** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
@@ -444,14 +339,14 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
           (segments) =>
             [
               path.join(input.profileDirectory, ...segments),
-              isMcpConfigFile(segments) ? undefined : path.join(userGemini, ...segments),
+              path.join(userGemini, ...segments),
               "file",
             ] as const,
         )),
   ] as const) {
     yield* Effect.gen(function* () {
       // The harness creates these folders itself, and mkdir fails on a dangling link.
-      if (target === undefined || !(yield* fs.exists(target))) {
+      if (!(yield* fs.exists(target))) {
         const linked = yield* fs.readLink(link).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
@@ -528,7 +423,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        const source = isMcpConfigFile(segments) ? undefined : yield* readOptional(target);
+        const source = yield* readOptional(target);
         if (source === undefined) {
           if (current !== undefined) yield* fs.remove(link);
           delete copies[key];
@@ -564,20 +459,22 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
-  readonly isolated?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = input.platform ?? (yield* HostProcess.Platform);
-  const baseEnv = input.baseEnv ?? (yield* HostProcess.Environment);
   const userHome =
     input.userHome ??
-    resolveAntigravityUserHome(platform, baseEnv, yield* HostProcess.HomeDirectory);
+    resolveAntigravityUserHome(
+      platform,
+      input.baseEnv ?? process.env,
+      yield* HostProcess.HomeDirectory,
+    );
   const runtimeExecutablePath =
     input.runtimeExecutablePath ??
-    (yield* resolveNodeExecutable("Antigravity sign-in", baseEnv).pipe(
+    (yield* resolveNodeExecutable("Antigravity sign-in", input.baseEnv).pipe(
       Effect.mapError(
         (cause) =>
           new AcpErrors.AcpTransportError({
@@ -588,14 +485,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     ));
   const helperExecutable =
     platform === "win32" ? runtimeExecutablePath.replaceAll("\\", "/") : runtimeExecutablePath;
-  const helperLauncher = platform === "win32" ? helperExecutable : "/usr/bin/env";
-  const helperArguments = [
-    ...(platform === "win32" ? [] : ["ELECTRON_RUN_AS_NODE=1", helperExecutable]),
-    "-e",
-    browserHelperSource,
-    "--",
-  ];
-  const browserArguments = [helperLauncher, ...helperArguments, "%s"];
+  const browserArguments = [helperExecutable, "-e", browserHelperSource, "--", "%s"];
   const browserCommand = browserArguments.map(quoteBrowserArgument).join(" ");
   if (
     browserCommand.includes(platform === "win32" ? ";" : ":") ||
@@ -610,8 +500,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   }
 
   const geminiHome = path.resolve(input.profileDirectory);
-  const acpDirectory = path.join(geminiHome, ANTIGRAVITY_ACP_DIRECTORY_NAME);
-  const caBundlePath = yield* resolveAntigravityCaBundle(platform, baseEnv);
+  const acpDirectory = path.join(geminiHome, "antigravity-acp");
+  const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.baseEnv ?? process.env);
   const profile: AntigravityProfile = {
     platform,
     geminiHome,
@@ -620,54 +510,45 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     browserCommand,
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
   };
-  const environment: NodeJS.ProcessEnv = antigravityEnvironment(profile, baseEnv, auth);
-  const preflightKey = `${platform}\0${browserCommand}\0${environment.NODE_OPTIONS ?? ""}`;
-  if (!verifiedBrowserPreflights.get(spawner)?.has(preflightKey)) {
-    yield* Effect.gen(function* () {
-      const child = yield* spawner.spawn(
-        ChildProcess.make(helperLauncher, [...helperArguments, browserPreflightUrl], {
-          env: environment,
-          extendEnv: false,
-          shell: false,
-        }),
-      );
-      const [stdout, stderr, exitCode] = yield* Effect.all(
-        [
-          collectUint8StreamText({ stream: child.stdout, maxBytes: 4_096 }),
-          collectUint8StreamText({ stream: child.stderr, maxBytes: 4_096 }),
-          child.exitCode,
-        ],
-        { concurrency: "unbounded" },
-      );
-      if (
-        Number(exitCode) !== 0 ||
-        stdout.bytes !== 0 ||
-        stdout.truncated ||
-        stderr.truncated ||
-        stderr.text !== `${ANTIGRAVITY_AUTH_BROWSER_MARKER}"${browserPreflightUrl}"\n`
-      ) {
-        return yield* authSupportError("Antigravity browser suppression could not be verified.");
-      }
-    }).pipe(
-      Effect.scoped,
-      Effect.timeoutOrElse({
-        duration: "30 seconds",
-        orElse: () =>
-          Effect.fail(authSupportError("Antigravity browser suppression verification timed out.")),
+  const environment = antigravityEnvironment(profile, input.baseEnv ?? process.env, auth);
+  yield* Effect.gen(function* () {
+    const child = yield* spawner.spawn(
+      ChildProcess.make(helperExecutable, ["-e", browserHelperSource, "--", browserPreflightUrl], {
+        env: environment,
+        extendEnv: false,
+        shell: false,
       }),
-      Effect.mapError((error) =>
-        error._tag === "AcpTransportError"
-          ? error
-          : authSupportError("Antigravity browser suppression could not be verified."),
-      ),
     );
-    let verified = verifiedBrowserPreflights.get(spawner);
-    if (verified === undefined) {
-      verified = new Set();
-      verifiedBrowserPreflights.set(spawner, verified);
+    const [stdout, stderr, exitCode] = yield* Effect.all(
+      [
+        collectUint8StreamText({ stream: child.stdout, maxBytes: 4_096 }),
+        collectUint8StreamText({ stream: child.stderr, maxBytes: 4_096 }),
+        child.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    );
+    if (
+      Number(exitCode) !== 0 ||
+      stdout.bytes !== 0 ||
+      stdout.truncated ||
+      stderr.truncated ||
+      stderr.text !== `${ANTIGRAVITY_AUTH_BROWSER_MARKER}"${browserPreflightUrl}"\n`
+    ) {
+      return yield* authSupportError("Antigravity browser suppression could not be verified.");
     }
-    verified.add(preflightKey);
-  }
+  }).pipe(
+    Effect.scoped,
+    Effect.timeoutOrElse({
+      duration: "30 seconds",
+      orElse: () =>
+        Effect.fail(authSupportError("Antigravity browser suppression verification timed out.")),
+    }),
+    Effect.mapError((error) =>
+      error._tag === "AcpTransportError"
+        ? error
+        : authSupportError("Antigravity browser suppression could not be verified."),
+    ),
+  );
 
   for (const directory of [geminiHome, acpDirectory]) {
     yield* fs
@@ -694,23 +575,9 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  // agy writes this file only from its interactive CLI; without it ACP logs an error on every
-  // lookup, about once per tool call. The runtime may add resources later, so never overwrite it.
-  const projectsDirectory = path.join(geminiHome, "config", "projects");
-  const defaultProjectPath = path.join(projectsDirectory, "default-cli-project.json");
-  if (!(yield* fs.exists(defaultProjectPath).pipe(Effect.orElseSucceed(() => true)))) {
-    yield* fs.makeDirectory(projectsDirectory, { recursive: true }).pipe(
-      Effect.andThen(fs.writeFileString(defaultProjectPath, defaultAntigravityProject)),
-      Effect.catch((error) =>
-        Effect.logWarning("Antigravity default project file could not be written.", { error }),
-      ),
-    );
-  }
-  if (!input.isolated) {
-    yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
-    if (platform === "win32") {
-      yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
-    }
+  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+  if (platform === "win32") {
+    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
   }
   return profile;
 });
@@ -719,13 +586,9 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly installation: { readonly executablePath: string };
   readonly profile: AntigravityProfile;
   readonly cwd: string;
-  readonly baseEnv: NodeJS.ProcessEnv;
+  readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
-  readonly includeDefaultCustomizations?: boolean;
-  /** Folders agy adds to the workspace, such as Onicode's skill view for the thread. */
-  readonly addDirs?: ReadonlyArray<string>;
   readonly logFile?: string | undefined;
-  readonly forceFileTokenStorage?: boolean;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -736,20 +599,13 @@ export function buildAntigravityAcpSpawnInput(input: {
       "--app-data-dir",
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
       "antigravity-acp",
-      ...(input.includeDefaultCustomizations === false
-        ? ["--include-default-customizations=false"]
-        : []),
-      ...(input.addDirs ?? []).flatMap((directory) => ["--add-dir", directory]),
       ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
     ],
     cwd: input.cwd,
     env: antigravityEnvironment(
       input.profile,
-      input.baseEnv,
+      input.baseEnv ?? process.env,
       input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
-      input.forceFileTokenStorage === undefined
-        ? undefined
-        : { forceFileTokenStorage: input.forceFileTokenStorage },
     ),
     extendEnv: false,
   };
@@ -833,9 +689,9 @@ export function makeAntigravityStdoutTransform(
     ) => Effect.Effect<void, AcpErrors.AcpError>;
   } = {},
 ) {
-  const handleLine = Effect.fn("antigravityAuthSupport.handleStdoutLine", {
-    attributes: routineSpan,
-  })(function* (line: Uint8Array) {
+  const handleLine = Effect.fn("antigravityAuthSupport.handleStdoutLine")(function* (
+    line: Uint8Array,
+  ) {
     if (!authPrefixBytes.every((byte, index) => line[index] === byte)) return [line];
     const message = new TextDecoder().decode(line).replace(/\r?\n$/, "");
     const request = yield* parseAntigravityAuthorizationUrl(
@@ -862,9 +718,7 @@ export function makeAntigravityStdoutTransform(
       };
       return stdout.pipe(
         Stream.mapEffect(
-          Effect.fn("antigravityAuthSupport.splitStdoutLines", {
-            attributes: routineSpan,
-          })(function* (chunk: Uint8Array) {
+          Effect.fn("antigravityAuthSupport.splitStdoutLines")(function* (chunk: Uint8Array) {
             const lines: Uint8Array[] = [];
             let offset = 0;
             while (offset < chunk.byteLength) {

@@ -3,7 +3,7 @@ import { groupFileSearchResults } from "@onicode/client-runtime/work-log/item-de
 import { splitSearchText, type SearchRange } from "@onicode/shared/paletteSearch";
 import { useGT, plural, part as gtPart } from "gt-react";
 
-import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
+import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { cn } from "../../lib/utils";
 import {
   FileToolResultPath,

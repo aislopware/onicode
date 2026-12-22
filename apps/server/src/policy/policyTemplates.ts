@@ -76,7 +76,7 @@ const policies = (): ReadonlyArray<Policy> => [
   {
     id: "Clients",
     title: "Allowed clients",
-    help: "What may connect to Onicode on this machine.\n\nWithout Remote, Onicode only listens on this machine, does not create pairing links, signs out devices that paired earlier, and turns public access off. Check at least one client.\n\nDisabled or Not Configured: no restriction.",
+    help: "What may connect to Onicode on this machine.\n\nWithout Remote, Onicode only listens on this machine, does not create pairing links, signs out devices that paired earlier, and turns T3 Connect off. Check at least one client.\n\nDisabled or Not Configured: no restriction.",
     elements: [
       {
         kind: "checkbox",
@@ -88,18 +88,24 @@ const policies = (): ReadonlyArray<Policy> => [
       {
         kind: "checkbox",
         list: "Clients",
-        name: "local",
-        label: "A server started from the CLI on this machine",
+        name: "local-browser",
+        label: "A browser on this machine",
         defaultChecked: true,
       },
       {
         kind: "checkbox",
         list: "Clients",
         name: "remote",
-        label: "Remote: phones and other computers",
+        label: "Remote: phones, other computers, app.t3.codes",
         defaultChecked: false,
       },
     ],
+  },
+  {
+    id: "Connect",
+    title: "Allow T3 Connect",
+    help: "Disabled turns T3 Connect off and unlinks this machine. Other remote access still follows Allowed clients.\n\nEnabled or Not Configured leaves T3 Connect available.",
+    toggle: "Connect",
   },
   {
     id: "WebhookTasks",
@@ -132,6 +138,12 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "LinkedEnvironments",
   },
   {
+    id: "Telemetry",
+    title: "Allow usage data",
+    help: "Disabled stops Onicode from sending product usage data and relay connection traces. Enabled cannot turn them on for a user who turned them off.",
+    toggle: "Telemetry",
+  },
+  {
     id: "AllowedDrivers",
     title: "Allowed providers",
     help: "Only the checked providers may run. Threads on other providers stay, marked unavailable.\n\nDisabled or Not Configured: no restriction.",
@@ -146,7 +158,7 @@ const policies = (): ReadonlyArray<Policy> => [
   {
     id: "Updates",
     title: "Updates",
-    help: "Off stops Onicode from checking for updates, for machines that receive Onicode through device management.\n\nA feed URL makes the desktop app update from your own mirror of the release feed; it must be https. A minimum client version blocks older Onicode clients from connecting until they update.\n\nDisabled or Not Configured: no restriction.",
+    help: "Off stops Onicode from checking for updates, for machines that receive Onicode through device management.\n\nA feed URL makes the desktop app update from your own mirror of the release feed instead of GitHub; it must be https. Unchecking nightly makes the nightly channel unavailable.\n\nDisabled or Not Configured: no restriction.",
     elements: [
       {
         kind: "enum",
@@ -160,22 +172,23 @@ const policies = (): ReadonlyArray<Policy> => [
       },
       { kind: "text", name: "UpdatesFeedUrl", label: "Feed URL (optional)" },
       {
-        kind: "text",
-        name: "UpdatesMinClientVersion",
-        label: "Minimum client version (optional)",
+        kind: "checkbox",
+        name: "AllowNightly",
+        label: "Allow the nightly channel",
+        defaultChecked: true,
       },
     ],
   },
   {
     id: "Settings",
     title: "Managed settings (JSON)",
-    help: 'Defaults and locks for server settings, as the "settings" object of an Onicode policy. Each key is a setting path; each value is {"value": ..., "locked": true|false}.\n\nExample: {"enableAgentBrowserAccess": {"value": false, "locked": true}}\n\nRun "onicode policy check" on a policy file with the same object to validate it first.',
+    help: 'Defaults and locks for server settings, as the "settings" object of a Onicode policy. Each key is a setting path; each value is {"value": ..., "locked": true|false}.\n\nExample: {"enableAgentBrowserAccess": {"value": false, "locked": true}}\n\nRun "onicode policy check" on a policy file with the same object to validate it first.',
     elements: [{ kind: "text", name: "Settings", label: "Settings JSON", json: true }],
   },
   {
     id: "ProviderInstances",
     title: "Provider settings (JSON)",
-    help: 'Fields set on every instance of a provider, as the "limits.providers.instances" object of an Onicode policy: environment variables, binaryPath, launchArgs.\n\nExample: {"claudeAgent": {"locked": true, "environment": [{"name": "CLAUDE_CODE_USE_BEDROCK", "value": "1"}]}}\n\nEvery user on the machine can read this value, so do not put credentials in it.',
+    help: 'Fields set on every instance of a provider, as the "limits.providers.instances" object of a Onicode policy: environment variables, binaryPath, launchArgs.\n\nExample: {"claudeAgent": {"locked": true, "environment": [{"name": "CLAUDE_CODE_USE_BEDROCK", "value": "1"}]}}\n\nEvery user on the machine can read this value, so do not put credentials in it.',
     elements: [
       { kind: "text", name: "ProviderInstances", label: "Provider settings JSON", json: true },
     ],

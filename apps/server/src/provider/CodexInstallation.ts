@@ -28,11 +28,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeCrypto from "node:crypto";
-import * as NodeOS from "node:os";
 import * as ServerConfig from "../config.ts";
-import { isProcessAlive } from "../serverRuntimeState.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import { configuredBinaryPaths } from "./configuredBinaryPaths.ts";
 import {
   isLauncherExecutable,
   localBinaryFingerprint,
@@ -43,7 +39,6 @@ import * as ModelManifest from "./ModelManifest.ts";
 
 const DRIVER = ProviderDriverKind.make("codex");
 const STAGING_STALE_AFTER_MS = 24 * 60 * 60_000;
-const LEASE_PREFIX = ".lease-";
 const UPDATE_CHECK_INTERVAL_MS = 60 * 60_000;
 const UPDATE_CHECK_TIMEOUT = "20 seconds";
 const UPSTREAM_LATEST_URL = "https://registry.npmjs.org/@openai/codex/latest";
@@ -179,28 +174,13 @@ export class CodexInstallation extends Context.Service<
     CodexInstallation,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const settings = yield* ServerSettings.ServerSettingsService;
-      return yield* makeCodexInstallation({
-        baseDir: config.baseDir,
-        protectedBinaryPaths: settings.getSettings.pipe(
-          Effect.flatMap((current) =>
-            configuredBinaryPaths(Object.values(current.providerInstances)),
-          ),
-          Effect.mapError(wrapFailure("prune", "Could not read provider settings.")),
-        ),
-      });
+      return yield* makeCodexInstallation({ baseDir: config.baseDir });
     }),
   );
 }
 export interface CodexInstallationOptions {
   readonly baseDir: string;
   readonly releaseAsset?: CodexReleaseAsset | null;
-  /** Executables provider instances are configured to run; pruning keeps the releases holding them. */
-  readonly protectedBinaryPaths?: Effect.Effect<
-    ReadonlyArray<string>,
-    CodexInstallationError,
-    FileSystem.FileSystem | Path.Path
-  >;
   readonly validate?: (
     executable: CodexExecutable,
     expectedVersion: string,
@@ -220,6 +200,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const serviceScope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
   const environment = yield* HostProcess.Environment;
+  // Spawns extend process.env, so only an env with the AppImage keys set to undefined removes them.
+  const appImageFreeEnv = stripAppImageRuntimeEnv(environment);
+  const spawnEnv = appImageFreeEnv === environment ? {} : { env: appImageFreeEnv, extendEnv: true };
   const arch = yield* HostProcess.Architecture;
   const asset =
     options.releaseAsset === undefined
@@ -232,11 +215,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const gate = yield* Semaphore.make(1);
   const updateCheckGate = yield* Semaphore.make(1);
   const leases = new Map<string, number>();
-  const leaseGate = yield* Semaphore.make(1);
-  // Servers sharing this home (a dev server beside the desktop app) see each other's leases
-  // only through these files, one per server per release.
-  const leaseName = `${LEASE_PREFIX}${process.pid}-${yield* random.uuidV4()}`;
-  const installLeaseName = `${leaseName}-install`;
   let running: { readonly operationId: string; readonly fiber: Fiber.Fiber<void> } | undefined;
   let upstream: CodexReleaseAsset | null = null;
   let upstreamCheckedAt: number | null = null;
@@ -333,67 +311,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       );
     return yield* fromDirectory(directory, version, record.target);
   });
-  // Another server can activate a newer release and prune this one between the two reads.
-  const activeRelease = Effect.fn("CodexInstallation.activeRelease")(function* () {
-    const active = yield* readRecord(activePath, ActiveRelease);
-    return yield* completedRelease(active.version).pipe(
-      Effect.catch((error) =>
-        readRecord(activePath, ActiveRelease).pipe(
-          Effect.flatMap((current) =>
-            current.version === active.version
-              ? Effect.fail(error)
-              : completedRelease(current.version),
-          ),
-        ),
-      ),
-    );
-  });
-  const retainLease = (key: string, managedVersionDirectory: string | null) =>
-    leaseGate.withPermit(
-      Effect.suspend(() => {
-        const count = leases.get(key) ?? 0;
-        leases.set(key, count + 1);
-        return count === 0 && managedVersionDirectory !== null
-          ? fs
-              .writeFileString(path.join(managedVersionDirectory, leaseName), "", { mode: 0o600 })
-              .pipe(Effect.ignore)
-          : Effect.void;
-      }),
-    );
-  const releaseLease = (key: string, managedVersionDirectory: string | null) =>
-    leaseGate.withPermit(
-      Effect.suspend(() => {
-        const remaining = (leases.get(key) ?? 1) - 1;
-        if (remaining > 0) {
-          leases.set(key, remaining);
-          return Effect.void;
-        }
-        leases.delete(key);
-        return managedVersionDirectory === null
-          ? Effect.void
-          : fs
-              .remove(path.join(managedVersionDirectory, leaseName), { force: true })
-              .pipe(Effect.ignore);
-      }),
-    );
-  // This server's own files are covered by `leases`. A lease is stale once its server has
-  // exited, or when it predates the last boot and its pid may belong to another process; the
-  // hour absorbs the clock being stepped after boot.
-  const isLeased = (directory: string, ifUnreadable = false) =>
-    leases.has(directory)
-      ? Effect.succeed(true)
-      : Effect.gen(function* () {
-          const bootedAt = (yield* Clock.currentTimeMillis) - NodeOS.uptime() * 1000 - 3_600_000;
-          for (const entry of yield* fs.readDirectory(directory)) {
-            if (!entry.startsWith(LEASE_PREFIX) || entry.startsWith(leaseName)) continue;
-            if (!isProcessAlive(Number.parseInt(entry.slice(LEASE_PREFIX.length), 10))) continue;
-            const info = yield* fs.stat(path.join(directory, entry)).pipe(Effect.option);
-            if (Option.isNone(info)) continue;
-            const writtenAt = Option.getOrUndefined(info.value.mtime)?.getTime();
-            if (writtenAt === undefined || writtenAt > bootedAt) return true;
-          }
-          return false;
-        }).pipe(Effect.orElseSucceed(() => ifUnreadable));
   const compatibility = Effect.fn("CodexInstallation.compatibility")(function* (version: string) {
     return ModelManifest.providerCompatibility(yield* manifestService.current, DRIVER, version);
   });
@@ -463,7 +380,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     .pipe(Effect.ignore);
   const resolveManaged = Effect.fn("CodexInstallation.resolveManaged")(
     function* () {
-      const executable = yield* activeRelease();
+      const active = yield* readRecord(activePath, ActiveRelease);
+      const executable = yield* completedRelease(active.version);
       const advisory = yield* compatibility(executable.version);
       if (advisory?.status !== "supported")
         return yield* installationError(
@@ -476,37 +394,25 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       wrapFailure("resolve", "Codex is not installed in Onicode. Install it to continue."),
     ),
   );
-  const leaseResolved = gate.withPermit(
-    Effect.suspend(() => resolve()).pipe(
-      Effect.tap((executable) =>
-        retainLease(
-          executable.managedVersionDirectory ?? executable.executablePath,
-          executable.managedVersionDirectory,
-        ),
-      ),
-    ),
-  );
   const acquire = Effect.fn("CodexInstallation.acquire")(function* () {
     return yield* Effect.acquireRelease(
-      leaseResolved.pipe(
-        // Another server may have pruned the release between resolving and leasing it.
-        Effect.flatMap((executable) => {
-          const directory = executable.managedVersionDirectory;
-          return directory === null
-            ? Effect.succeed(executable)
-            : completedRelease(executable.version).pipe(
-                Effect.as(executable),
-                Effect.catch(() =>
-                  releaseLease(directory, directory).pipe(Effect.andThen(leaseResolved)),
-                ),
-              );
-        }),
+      gate.withPermit(
+        resolve().pipe(
+          Effect.tap((executable) =>
+            Effect.sync(() => {
+              const key = executable.managedVersionDirectory ?? executable.executablePath;
+              leases.set(key, (leases.get(key) ?? 0) + 1);
+            }),
+          ),
+        ),
       ),
       (executable) =>
-        releaseLease(
-          executable.managedVersionDirectory ?? executable.executablePath,
-          executable.managedVersionDirectory,
-        ),
+        Effect.sync(() => {
+          const key = executable.managedVersionDirectory ?? executable.executablePath;
+          const remaining = (leases.get(key) ?? 1) - 1;
+          if (remaining > 0) leases.set(key, remaining);
+          else leases.delete(key);
+        }),
     );
   });
   const runCommand = Effect.fn("CodexInstallation.runCommand")(function* (
@@ -516,11 +422,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     const resolved = yield* resolveSpawnCommand(command, args).pipe(
       Effect.provideService(HostProcess.Platform, platform),
     );
-    // Read live environment at spawn time so later shell snapshots are not overwritten;
-    // spawns extend process.env, so scrubbed AppImage keys stay explicit undefined.
-    const appImageFreeEnv = stripAppImageRuntimeEnv(environment);
-    const spawnEnv =
-      appImageFreeEnv === environment ? {} : { env: appImageFreeEnv, extendEnv: true };
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, { ...spawnEnv, shell: resolved.shell }),
     );
@@ -564,31 +465,16 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     executablePath: string,
     realExecutablePath: string,
   ) {
-    const readVersion = (manifest: string) =>
-      fs.readFileString(manifest).pipe(
-        Effect.flatMap(decodeNpmCodexPackage),
-        Effect.map((pkg) => pkg.version),
-        Effect.orElseSucceed(() => null),
-      );
-    const binVersion = yield* readVersion(
-      path.join(path.dirname(realExecutablePath), "..", "package.json"),
-    );
-    if (binVersion !== null) return binVersion;
-    // A version-manager wrapper can sit beside an npm install it never runs.
-    const runsAdjacentPackage = yield* fs.open(executablePath, { flag: "r" }).pipe(
-      Effect.flatMap((file) => file.readAlloc(4_096)),
-      Effect.map(
-        (head) =>
-          Option.isSome(head) &&
-          /node_modules[\\/]@openai[\\/]codex[\\/]/u.test(new TextDecoder().decode(head.value)),
-      ),
-      Effect.scoped,
-      Effect.orElseSucceed(() => false),
-    );
-    if (!runsAdjacentPackage) return null;
-    return yield* readVersion(
+    for (const manifest of [
       path.join(path.dirname(executablePath), "node_modules", "@openai", "codex", "package.json"),
-    );
+      path.join(path.dirname(realExecutablePath), "..", "package.json"),
+    ]) {
+      const pkg = yield* fs
+        .readFileString(manifest)
+        .pipe(Effect.flatMap(decodeNpmCodexPackage), Effect.option);
+      if (Option.isSome(pkg)) return pkg.value.version;
+    }
+    return null;
   });
   // A failed or timed-out check can be temporary, so it is retried instead of cached until restart.
   const localProbeCache = makeLocalBinaryProbeCache({
@@ -698,54 +584,18 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       Effect.mapError(wrapFailure("verify", "The downloaded Codex runtime could not start.")),
     );
   // Each update lands in its own directory. Best effort: a busy gate means a session is
-  // resolving, so the next start or update finishes the cleanup. Only a complete active
-  // release makes the others redundant, and only the installer's own releases are removed.
+  // resolving, so the next start or update finishes the cleanup.
   const pruneInactiveReleases = Effect.gen(function* () {
-    const active = yield* activeRelease();
-    const realManaged = yield* fs.realPath(managedDirectory);
-    const pinned = new Set<string>();
-    for (const binary of yield* (options.protectedBinaryPaths ?? Effect.succeed([])).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-    )) {
-      const resolved = yield* fs.realPath(binary).pipe(Effect.option);
-      const relative = path.relative(
-        realManaged,
-        Option.getOrElse(resolved, () => path.resolve(binary)),
-      );
-      const [entry] = relative.split(path.sep);
-      if (entry && entry !== ".." && !path.isAbsolute(relative)) pinned.add(entry);
-    }
+    const active = yield* readRecord(activePath, ActiveRelease);
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
-      if (entry === active.version || pinned.has(entry)) continue;
+      if (
+        entry === active.version ||
+        Option.isNone(yield* decodeVersion(entry).pipe(Effect.option))
+      )
+        continue;
       const directory = path.join(managedDirectory, entry);
-      const record = yield* readRecord(
-        path.join(directory, ".install-complete.json"),
-        InstalledRelease,
-      ).pipe(Effect.option);
-      if (Option.isNone(record) || record.value.version !== entry) continue;
-      // An installing server switches the pointer before dropping its lease, so check in this order.
-      if (yield* isLeased(directory)) continue;
-      if ((yield* readRecord(activePath, ActiveRelease)).version === entry) continue;
-      // Moved aside first: a lease or activation since the checks is seen afterwards, and an
-      // interrupted delete leaves a staging directory that startup cleans up.
-      const doomed = path.join(managedDirectory, `.install-pruned-${yield* random.uuidV4()}`);
-      const inUse = Effect.gen(function* () {
-        if (yield* isLeased(doomed, true)) return true;
-        return (yield* readRecord(activePath, ActiveRelease)).version === entry;
-      }).pipe(Effect.orElseSucceed(() => true));
-      yield* fs
-        .rename(directory, doomed)
-        .pipe(
-          Effect.andThen(
-            Effect.flatMap(inUse, (used) =>
-              used
-                ? fs.rename(doomed, directory)
-                : fs.remove(doomed, { recursive: true, force: true }),
-            ),
-          ),
-          Effect.ignore,
-        );
+      if (leases.has(directory)) continue;
+      yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
     }
   }).pipe(
     gate.withPermitsIfAvailable(1),
@@ -767,12 +617,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       yield* fs.makeDirectory(managedDirectory, { recursive: true });
       yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove: true }));
       const destination = path.join(managedDirectory, release.version);
-      // Keeps other servers' pruning off the release until it is active.
-      const installLease = path.join(destination, installLeaseName);
-      yield* Effect.addFinalizer(() =>
-        fs.remove(installLease, { force: true }).pipe(Effect.ignore),
-      );
-      yield* fs.writeFileString(installLease, "", { mode: 0o600 }).pipe(Effect.ignore);
       const activate = Effect.fn("CodexInstallation.activate")(
         function* () {
           const executable = yield* completedRelease(release.version);
@@ -825,7 +669,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         directory: managedDirectory,
         prefix: ".install-",
       });
-      yield* fs.writeFileString(path.join(staging, installLeaseName), "", { mode: 0o600 });
       const archivePath = path.join(staging, "download.tar.gz");
       const runtime = path.join(staging, "runtime");
       yield* fs.makeDirectory(runtime);
@@ -922,10 +765,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         }),
         { flag: "wx", mode: 0o600 },
       );
-      yield* fs.writeFileString(path.join(runtime, installLeaseName), "", {
-        flag: "wx",
-        mode: 0o600,
-      });
       // Windows Defender or process rundown may retain codex.exe handles briefly after --version exits.
       const renameRuntime = fs.rename(runtime, destination);
       yield* platform === "win32"
@@ -959,7 +798,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // than replacing it with an older pinned release.
   const reverify = Effect.fn("CodexInstallation.reverify")(
     function* () {
-      const executable = yield* activeRelease();
+      const active = yield* readRecord(activePath, ActiveRelease);
+      const executable = yield* completedRelease(active.version);
       yield* validate(executable, executable.version).pipe(Effect.scoped, withValidationTimeout);
       const kept = yield* keptInstall(executable.version);
       if (kept === null) {
@@ -1073,15 +913,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
               "Stop Codex sessions and sign-in flows before removing its managed runtime.",
             );
           }
-          for (const entry of yield* fs
-            .readDirectory(managedDirectory)
-            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))) {
-            if (yield* isLeased(path.join(managedDirectory, entry)))
-              return yield* installationError(
-                "remove",
-                "Stop Codex sessions in other Onicode servers using this runtime before removing it.",
-              );
-          }
           const realManaged = yield* fs.realPath(managedDirectory).pipe(Effect.option);
           if (Option.isSome(realManaged)) {
             for (const binary of protectedBinaryPaths) {
@@ -1140,7 +971,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           onNone: () => now,
           onSome: (date) => date.getTime(),
         });
-        if (now - modifiedAt < STAGING_STALE_AFTER_MS || (yield* isLeased(target))) continue;
+        if (now - modifiedAt < STAGING_STALE_AFTER_MS) continue;
         yield* fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore);
       }
       // Keep the empty root to avoid racing new staging directories; unreadable roots remain removable.
@@ -1150,7 +981,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
     if (yield* reuseLocal()) return;
     if (!(yield* fs.exists(activePath))) return;
-    const installed = yield* activeRelease();
+    const active = yield* readRecord(activePath, ActiveRelease);
+    const installed = yield* completedRelease(active.version);
     const kept = yield* keptInstall(installed.version);
     yield* SubscriptionRef.update(
       state,

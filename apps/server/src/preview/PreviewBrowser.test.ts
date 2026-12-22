@@ -5,7 +5,6 @@ import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -78,11 +77,6 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
     readonly version?: string;
     readonly archive?: Buffer;
     readonly sha256?: string;
-    readonly body?: Stream.Stream<Uint8Array>;
-    readonly wait?: Duration.Input;
-    readonly unsupported?: boolean;
-    readonly platform?: NodeJS.Platform;
-    readonly probe?: (executable: string) => Effect.Effect<boolean>;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -93,24 +87,17 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
   const sha256 =
     options.sha256 ?? Hex.encode(yield* digest.digest(Digest.sha256, archive).pipe(Effect.orDie));
   const requests: Array<string> = [];
-  const applications = path.join(baseDir, "Applications");
   const browser = yield* PreviewBrowser.makePreviewBrowser({
     baseDir,
-    applicationDirectories: [applications],
-    libraryDirectory: path.join(baseDir, "Library"),
-    probe: options.probe ?? (() => Effect.succeed(true)),
-    release: options.unsupported
-      ? null
-      : {
-          version: options.version ?? "1.2.3",
-          platform: "fixture",
-          url: "https://storage.googleapis.com/chrome-headless-shell-fixture.zip",
-          bytes: archive.byteLength,
-          sha256,
-        },
-    ...(options.wait === undefined ? {} : { wait: options.wait }),
+    release: {
+      version: options.version ?? "1.2.3",
+      platform: "fixture",
+      url: "https://storage.googleapis.com/chrome-headless-shell-fixture.zip",
+      bytes: archive.byteLength,
+      sha256,
+    },
   }).pipe(
-    Effect.provideService(HostProcess.Platform, options.platform ?? hostPlatform),
+    Effect.provideService(HostProcess.Platform, hostPlatform),
     Effect.provideService(HostProcess.Architecture, "x64"),
     Effect.provideService(
       HttpClient.HttpClient,
@@ -119,19 +106,20 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
           requests.push(request.url);
           const response = HttpClientResponse.fromWeb(request, new Response(null));
           return Object.defineProperty(response, "stream", {
-            value: options.body ?? Stream.make(archive.subarray(0, 40), archive.subarray(40)),
+            value: Stream.make(archive.subarray(0, 40), archive.subarray(40)),
           });
         }),
       ),
     ),
   );
   const installRoot = path.join(baseDir, "tools", "chrome-headless-shell", "fixture");
-  return { browser, fs, path, baseDir, installRoot, applications, requests };
+  return { browser, fs, path, baseDir, installRoot, requests };
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser", (it) => {
-  it.effect.each(["0.8.0", "1.2.3"])("retains another version when installing %s", (current) =>
+  it.effect("retains another version when installing 1.2.3", () =>
     Effect.gen(function* () {
+      const current = "1.2.3";
       const { browser, fs, path, installRoot, requests } = yield* makeHarness({ version: current });
       yield* fs.makeDirectory(path.join(installRoot, "0.9.0"), { recursive: true });
       yield* fs.makeDirectory(path.join(installRoot, "0.10.0"));
@@ -146,7 +134,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
       const executable = yield* browser.executable;
 
       const version = path.join(installRoot, current);
-      expect(executable).toEqual({ path: path.join(version, executableName), version: current });
+      expect(executable).toBe(path.join(version, executableName));
       expect(yield* fs.readFileString(path.join(version, "locales", "en-US.pak"))).toBe("strings");
       if (hostPlatform !== "win32") {
         const mode = (file: string) =>
@@ -158,120 +146,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
       expect((yield* fs.readDirectory(installRoot)).toSorted()).toEqual(
         [".install-other", "0.10.0", current].toSorted(),
       );
-      expect(yield* browser.executable).toEqual(executable);
+      expect(yield* browser.executable).toBe(executable);
       expect(yield* browser.installed).toEqual(Option.some(executable));
       expect(requests).toHaveLength(1);
     }),
   );
 
-  // POSIX modes decide which app is executable.
-  it.effect.skipIf(hostPlatform === "win32")(
-    "prefers a current, unmanaged browser on macOS that starts, else the headless shell",
-    () =>
-      Effect.gen(function* () {
-        const probed: Array<string> = [];
-        let starts = false;
-        const { browser, fs, path, baseDir, applications, installRoot, requests } =
-          yield* makeHarness({
-            platform: "darwin",
-            probe: (executable) =>
-              Effect.sync(() => {
-                probed.push(executable);
-                return starts;
-              }),
-          });
-        const major = Number(PreviewBrowser.VERSION.split(".")[0]);
-        const install = Effect.fnUntraced(function* (app: string, id: string, version: string) {
-          const contents = path.join(applications, `${app}.app`, "Contents");
-          yield* fs.makeDirectory(path.join(contents, "MacOS"), { recursive: true });
-          yield* fs.writeFileString(
-            path.join(contents, "Info.plist"),
-            `<plist><dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>${id}</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>${version}</string>\n</dict></plist>`,
-          );
-          const executable = path.join(contents, "MacOS", app);
-          yield* fs.writeFileString(executable, "#!/bin/sh\n", { mode: 0o755 });
-          return executable;
-        });
-
-        // One that stopped updating is never tried; one that fails to start is tried once a version.
-        yield* install("Google Chrome", "com.google.Chrome", `${major - 2}.0.7000.1`);
-        const brave = yield* install("Brave Browser", "com.brave.Browser", `${major}.1.99.57`);
-        expect(yield* browser.system).toEqual(Option.none());
-        expect((yield* browser.executable).path).toBe(
-          path.join(installRoot, "1.2.3", executableName),
-        );
-        expect(probed).toEqual([brave]);
-        expect(requests).toHaveLength(1);
-
-        // An update is a new version to try.
-        starts = true;
-        yield* install("Brave Browser", "com.brave.Browser", `${major}.1.99.60`);
-        const found = { path: brave, version: `${major}.1.99.60`, app: "Brave Browser" };
-        expect(yield* browser.executable).toEqual(found);
-        expect(yield* browser.installed).toEqual(Option.some(found));
-        expect(probed).toEqual([brave, brave]);
-
-        // Managed policies outrank the flags that keep pages off the local network.
-        const chrome = yield* install("Google Chrome", "com.google.Chrome", `${major}.0.8103.79`);
-        expect((yield* browser.system).pipe(Option.map((found) => found.path))).toEqual(
-          Option.some(chrome),
-        );
-        const library = path.join(baseDir, "Library");
-        yield* fs.makeDirectory(path.join(library, "Google", "Chrome"), { recursive: true });
-        yield* fs.writeFileString(
-          path.join(library, "Google", "Chrome", "CloudManagementEnrollmentToken"),
-          "",
-        );
-        expect(yield* browser.system).toEqual(Option.some(found));
-        yield* fs.makeDirectory(path.join(library, "Managed Preferences"));
-        yield* fs.writeFileString(
-          path.join(library, "Managed Preferences", "com.brave.Browser.plist"),
-          "",
-        );
-        expect(yield* browser.system).toEqual(Option.none());
-        expect(requests).toHaveLength(1);
-      }),
-  );
-
-  it.effect.skipIf(hostPlatform === "win32")(
-    "treats a probe that dies as a browser that does not start",
-    () =>
-      Effect.gen(function* () {
-        const { browser, fs, path, applications } = yield* makeHarness({
-          platform: "darwin",
-          probe: () => Effect.die("probe crashed"),
-        });
-        const contents = path.join(applications, "Brave Browser.app", "Contents");
-        yield* fs.makeDirectory(path.join(contents, "MacOS"), { recursive: true });
-        yield* fs.writeFileString(
-          path.join(contents, "Info.plist"),
-          `<key>CFBundleIdentifier</key><string>com.brave.Browser</string><key>CFBundleShortVersionString</key><string>${PreviewBrowser.VERSION}</string>`,
-        );
-        yield* fs.writeFileString(path.join(contents, "MacOS", "Brave Browser"), "", {
-          mode: 0o755,
-        });
-        expect(yield* browser.system).toEqual(Option.none());
-        expect(yield* browser.system).toEqual(Option.none());
-      }),
-  );
-
-  it.effect.each([
-    { name: "a hash mismatch", sha256: "0".repeat(64) },
-    { name: "a short download", body: Stream.make(browserArchive.subarray(0, -1)) },
-    {
-      name: "an oversized download",
-      body: Stream.make(browserArchive, Buffer.from("extra")),
-    },
-  ])("rejects $name, installs nothing, and retries on the next call", (testCase) =>
+  it.effect("rejects a hash mismatch, installs nothing, and retries on the next call", () =>
     Effect.gen(function* () {
-      const { browser, fs, installRoot, requests } = yield* makeHarness(testCase);
+      const { browser, fs, installRoot, requests } = yield* makeHarness({
+        sha256: "0".repeat(64),
+      });
 
       const error = yield* browser.executable.pipe(Effect.flip);
 
       expect(error._tag).toBe("PreviewBrowserInstallError");
-      expect(error.message).toMatch(
-        /^Onicode could not install its headless browser: .+ Try again\.$/,
-      );
+      expect(error.message).toMatch(/^Onicode could not install its headless browser: .+ Try again\.$/);
       expect(yield* fs.readDirectory(installRoot)).toEqual([]);
       yield* browser.executable.pipe(Effect.flip);
       expect(requests).toHaveLength(2);
@@ -280,7 +170,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
 
   it.effect.each([
     { name: "a parent-directory entry", entry: `${ROOT}../escape` },
-    { name: "an absolute entry", entry: "/escape" },
     { name: "an entry outside the top directory", entry: "escape" },
   ])("rejects an archive with $name", (testCase) =>
     Effect.gen(function* () {

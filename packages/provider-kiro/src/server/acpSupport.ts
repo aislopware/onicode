@@ -17,7 +17,6 @@ import {
 import type { AcpApprovalPresentation } from "@onicode/provider-acp/server/adapter";
 import {
   extractPermissionFilePaths,
-  joinPermissionPaths,
   type AcpPermissionRequest,
 } from "@onicode/provider-acp/server/runtimeModel";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
@@ -144,7 +143,7 @@ export function kiroApprovalPresentation(
     }
     return {
       requestKind: "file-change",
-      ...(files.length > 0 ? { prompt: joinPermissionPaths(files) } : {}),
+      ...(files.length > 0 ? { prompt: files.join("\n") } : {}),
     };
   }
 

@@ -21,7 +21,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   PullRequestRef,
-  PullRequestRefreshEvent,
+  PullRequestRefreshSignal,
   PullRequestSubscribeRefreshesInput,
   PullRequestSummary,
   ReviewDiffPreviewInput,
@@ -65,6 +65,7 @@ import { v2Now, v2Projection, v2ThreadId } from "../src/state/orchestrationV2Tes
 import { createIssueEnvironmentAtoms } from "../src/state/issues.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "../src/state/pullRequests.ts";
 import { createReviewEnvironmentAtoms } from "../src/state/review.ts";
+import { environmentSessionGenerationAtom } from "../src/state/runtime.ts";
 import { createServerEnvironmentAtoms } from "../src/state/server.ts";
 import { makeThreadOpenLedger } from "../src/state/threadSearch.ts";
 import { createThreadVisitTracker } from "../src/state/threadVisits.ts";
@@ -115,16 +116,24 @@ const encodePullRequestSummary = Schema.encodeSync(PullRequestSummary);
 const decodePullRequestSubscribeRefreshesInput = Schema.decodeUnknownSync(
   PullRequestSubscribeRefreshesInput,
 );
-const encodePullRequestRefreshSignal = Schema.encodeSync(PullRequestRefreshEvent);
+const encodePullRequestRefreshSignal = Schema.encodeSync(PullRequestRefreshSignal);
 const decodeIssueSummariesInput = Schema.decodeUnknownSync(IssueSummariesInput);
 const encodeIssueSummaries = Schema.encodeSync(Schema.Array(IssueSummary));
 
-const makeWireHost = () =>
+const makeWireHost = (
+  capabilities: {
+    readonly issues?: boolean;
+    readonly gitLabIssueSummaries?: boolean;
+  } = {},
+) =>
   Story.Host.define(ENV_ID, {
     label: "Wire efficiency environment",
     httpBaseUrl: "https://environment.example.test",
     capabilities: {
+      repositoryIdentity: true,
+      connectionProbe: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
+      ...capabilities,
     },
     serverConfig: {
       cwd: "/workspace/wire-efficiency",
@@ -677,7 +686,7 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
           }),
         );
 
-        const received = yield* Queue.unbounded<PullRequestRefreshEvent>();
+        const received = yield* Queue.unbounded<PullRequestRefreshSignal>();
         const streamFiber = yield* session.client[WS_METHODS.pullRequestsSubscribeRefreshes](
           {},
         ).pipe(
@@ -691,9 +700,9 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
         const sentIndexBeforeChunks = socket.sent.length;
 
         for (let index = 1; index <= 50; index += 1) {
-          socket.sendChunk(streamRequest.id, [{ revision: index }]);
+          socket.sendChunk(streamRequest.id, [index]);
           const value = yield* Queue.take(received);
-          expect(value).toEqual({ revision: index });
+          expect(value).toBe(index);
         }
         // End the stream from the server so RpcClient's sequential inbound loop flushes the final Ack before Exit ends the queue.
         socket.sendExitSuccess(streamRequest.id, null);
@@ -812,7 +821,8 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const readsByNumber = new Map<number, number>(prNumbers.map((n) => [n, 0]));
   const pr101Refreshed = yield* Deferred.make<void>();
   const refreshSubscribed = yield* Deferred.make<void>();
-  const refreshQueue = yield* Queue.unbounded<PullRequestRefreshEvent>();
+  const refreshQueue = yield* Queue.unbounded<PullRequestRefreshSignal>();
+  let subscribedWithScoped = false;
 
   const makeSummary = (number: number): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
@@ -843,7 +853,8 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
       );
       h.setRpcHandler(WS_METHODS.pullRequestsSubscribeRefreshes, ({ socket, request }) =>
         Effect.gen(function* () {
-          decodePullRequestSubscribeRefreshesInput(request.payload);
+          const input = decodePullRequestSubscribeRefreshesInput(request.payload);
+          subscribedWithScoped = input.scoped === true;
           yield* Deferred.succeed(refreshSubscribed, undefined);
           for (;;) {
             const signal = yield* Queue.take(refreshQueue);
@@ -876,18 +887,23 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
           }
 
           yield* Deferred.await(refreshSubscribed);
-          // Emit one single-PR mutation refresh signal.
-          yield* Queue.offer(refreshQueue, {
-            revision: 1,
-            streamId: "wire-efficiency-stream",
-            scope: {
-              projectId: PROJECT_ID,
-              projectIds: [PROJECT_ID],
-              repositories: [{ host: "github.com", repository: "onicode/onicode" }],
-              reference: refs[0],
-            },
-            reason: "mutation",
-          });
+          // Emit one single-PR mutation refresh signal, scoped when the client opted in and legacy integer otherwise.
+          yield* Queue.offer(
+            refreshQueue,
+            subscribedWithScoped
+              ? {
+                  revision: 1,
+                  streamId: "wire-efficiency-stream",
+                  scope: {
+                    projectId: PROJECT_ID,
+                    projectIds: [PROJECT_ID],
+                    repositories: [{ host: "github.com", repository: "onicode/onicode" }],
+                    reference: refs[0],
+                  },
+                  reason: "mutation",
+                }
+              : 1,
+          );
 
           yield* Deferred.await(pr101Refreshed);
           yield* Effect.yieldNow;
@@ -907,9 +923,14 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
   function* () {
     const GITLAB = IssueTrackerKind.make("gitlab");
     const otherProject = ProjectId.make("project-wire-efficiency-other");
-    const host = makeWireHost();
+    const host = makeWireHost({ issues: true, gitLabIssueSummaries: true });
     const reads: IssueSummariesInput[] = [];
     let detailReads = 0;
+
+    let firstAtom:
+      | ReturnType<ReturnType<typeof createIssueEnvironmentAtoms<never, never>>["summary"]>
+      | undefined;
+    let reconnectedAtom: Deferred.Deferred<void> | undefined;
 
     yield* Story.make({ name: "wire-gitlab-linked-issue-reads", hosts: [host] })(
       Story.Host.configure(host, "serve batched GitLab issue summaries", (h) => {
@@ -964,7 +985,12 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
             key,
           }));
           const atoms = refs.map((input) => issues.summary({ environmentId: ENV_ID, input }));
-          const unmounts = atoms.map((atom) => state.atomRegistry.mount(atom));
+          firstAtom = atoms[0];
+          const generationAtom = environmentSessionGenerationAtom(runtime, ENV_ID);
+          const unmounts = [
+            state.atomRegistry.mount(generationAtom),
+            ...atoms.map((atom) => state.atomRegistry.mount(atom)),
+          ];
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => unmounts.forEach((unmount) => unmount())),
           );
@@ -986,6 +1012,41 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
               [otherProject, ["1", "2"]],
             ]),
           );
+
+          const ready = yield* Deferred.make<void>();
+          reconnectedAtom = ready;
+          const unsubscribeGen = state.atomRegistry.subscribe(
+            generationAtom,
+            (generation) => {
+              if (generation >= 2) {
+                Deferred.doneUnsafe(ready, Effect.void);
+              }
+            },
+            { immediate: true },
+          );
+          yield* Effect.addFinalizer(() => Effect.sync(unsubscribeGen));
+        }),
+      ),
+      // The sidebar can still be mounted when a reconnect brings back an older server.
+      Story.Host.configure(
+        host,
+        "downgrade server capabilities without gitLabIssueSummaries",
+        (h) => {
+          const { gitLabIssueSummaries: _removed, ...olderCapabilities } =
+            h.descriptor.capabilities;
+          h.descriptor = { ...h.descriptor, capabilities: olderCapabilities };
+        },
+      ),
+      Story.Host.dropSockets(host, { code: 1012 }),
+      Story.Client.awaitPhase(host, "backoff"),
+      Story.Client.retryNow(host),
+      Story.Client.awaitConnected(host, { minGeneration: 2 }),
+      Story.do("refresh first badge after reconnecting to older server", (state) =>
+        Effect.gen(function* () {
+          yield* Deferred.await(reconnectedAtom!);
+          const first = firstAtom!;
+          state.atomRegistry.refresh(first);
+          expect(yield* readAtomValue(state.atomRegistry, first)).toBeNull();
         }),
       ),
     );

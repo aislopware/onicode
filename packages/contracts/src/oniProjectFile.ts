@@ -7,6 +7,8 @@ import type { ProjectScopedServerSettingKey, ServerSettings } from "./settings.t
 
 export const ONICODE_PROJECT_FILE_NAME = "onicode.json";
 
+export const ONICODE_PROJECT_FILE_SCHEMA_URL = "https://t3.codes/schema/onicode.json";
+
 const ONICODE_PROJECT_FILE_PATH_MAX_LENGTH = 512;
 const ONICODE_PROJECT_FILE_COMMAND_MAX_LENGTH = 4096;
 const ONICODE_PROJECT_FILE_MAX_SCRIPTS = 50;
@@ -26,7 +28,7 @@ export const OniProjectFileScript = Schema.Struct({
     description: "Display name for the script, shown in the Onicode scripts menu.",
   }),
   command: trimmedNonEmpty({
-    description: "Shell command executed in an Onicode terminal at the project root.",
+    description: "Shell command executed in a Onicode terminal at the project root.",
   }),
   icon: Schema.optionalKey(
     ProjectScriptIcon.annotate({
@@ -76,7 +78,9 @@ export type OniProjectFileScript = typeof OniProjectFileScript.Type;
 
 export const OniProjectFile = Schema.Struct({
   $schema: Schema.optionalKey(
-    Schema.String.annotate({ description: "URL of a JSON Schema for this file." }),
+    Schema.String.annotate({
+      description: `URL of the JSON Schema for this file, typically "${ONICODE_PROJECT_FILE_SCHEMA_URL}".`,
+    }),
   ),
   iconPath: Schema.optionalKey(
     trimmedNonEmpty(
@@ -147,7 +151,7 @@ export const OniProjectFile = Schema.Struct({
 }).annotate({
   title: "Onicode project file",
   description:
-    "Checked-in project configuration for Onicode (onicode.json at the repository root).",
+    "Checked-in project configuration for Onicode (onicode.json at the repository root). See https://github.com/aislopware/onicode for documentation.",
 });
 export type OniProjectFile = typeof OniProjectFile.Type;
 

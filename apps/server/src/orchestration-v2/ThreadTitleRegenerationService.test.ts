@@ -158,8 +158,7 @@ function recordRun(input: {
   readonly ordinal: number;
   readonly user: string;
   readonly assistant: string;
-  readonly status?: "completed" | "rolled_back" | "cancelled" | "queued";
-  readonly freshContext?: boolean;
+  readonly status?: "completed" | "rolled_back";
 }) {
   return Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
@@ -206,11 +205,10 @@ function recordRun(input: {
             activeAttemptId: null,
             status: input.status ?? "completed",
             requestedAt: now,
-            startedAt: input.status === "cancelled" || input.status === "queued" ? null : now,
-            completedAt: input.status === "queued" ? null : now,
+            startedAt: now,
+            completedAt: now,
             checkpointId: null,
             contextHandoffId: null,
-            ...(input.freshContext ? { freshContext: true } : {}),
           },
         },
         {
@@ -258,12 +256,7 @@ function armRegeneration(input: { readonly command: string; readonly threadId: T
 }
 
 /** Forks a source thread at its middle run, between a rolled-back run and later work. */
-function forkSeededSource(
-  prefix: string,
-  sideChat = false,
-  rollbackPriorRun = true,
-  unstartedStatus: "cancelled" | "queued" = "cancelled",
-) {
+function forkSeededSource(prefix: string, sideChat = false, rollbackPriorRun = true) {
   return Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const sourceThreadId = yield* createThread({
@@ -279,26 +272,18 @@ function forkSeededSource(
       status: rollbackPriorRun ? "rolled_back" : "completed",
     });
     yield* TestClock.adjust(1);
-    yield* recordRun({
-      threadId: sourceThreadId,
-      runId: RunId.make(`${prefix}:run:cancelled`),
-      ordinal: 2,
-      user: "Queued message the fork point never reached",
-      assistant: "",
-      status: unstartedStatus,
-    });
     const forkRunId = RunId.make(`${prefix}:run:1`);
     yield* recordRun({
       threadId: sourceThreadId,
       runId: forkRunId,
-      ordinal: 3,
+      ordinal: 2,
       user: "Move session storage from Redis to Postgres",
       assistant: "Sessions now persist in the Postgres sessions table.",
     });
     yield* recordRun({
       threadId: sourceThreadId,
       runId: RunId.make(`${prefix}:run:2`),
-      ordinal: 4,
+      ordinal: 3,
       user: "Later work the fork never saw",
       assistant: "Done.",
     });
@@ -326,15 +311,20 @@ describe("ThreadTitleRegenerationService", () => {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         // An MCP launch names the thread, or leaves a placeholder, and sends no message.
-        for (const [key, title, expectedTitle, generates, compactsFirst, titleRenamed] of [
-          ["preset", "[API] #4821 — retry webhook deliveries after a timeout", undefined, false],
-          ["placeholder", placeholderThreadTitle("Parent", 0), seed, true],
-          ["named like a placeholder", "Release thread 2", undefined, false, false, true],
-          ["preset, then compacted", "Release checklist", undefined, false, true],
-          ["named, then compacted", "Release notes", undefined, false, true, true],
-          // An agent that gives only a prompt gets the prompt as the title.
-          ["prompt-titled, then compacted", "/compact", seed, true, true],
-          ["launch named /compact", "/compact", undefined, false, true, true],
+        for (const [key, title, titleRenamed, compactFirst, expectedTitle, generates] of [
+          [
+            "preset",
+            "[API] #4821 - retry webhook deliveries after a timeout",
+            false,
+            false,
+            undefined,
+            false,
+          ],
+          ["placeholder", placeholderThreadTitle("Parent", 0), false, false, seed, true],
+          ["named like a placeholder", "Release thread 2", true, false, undefined, false],
+          ["named, then compacted", "Release notes", true, true, undefined, false],
+          ["draft titled by its /compact", "/compact", false, true, seed, true],
+          ["launch named /compact", "/compact", true, true, undefined, false],
         ] as const) {
           const threadId = ThreadId.make(`thread:title:${key}`);
           yield* threads.dispatch({
@@ -352,11 +342,19 @@ describe("ThreadTitleRegenerationService", () => {
             createdBy: "agent",
             creationSource: "mcp",
           });
-          if (compactsFirst) {
-            yield* dispatchUserMessage({
-              command: `command:title:${key}:compact`,
+          if (compactFirst) {
+            yield* threads.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`command:title:${key}:compact`),
               threadId,
+              messageId: MessageId.make(`command:title:${key}:compact:message`),
               text: "/compact",
+              titleSeed: "/compact",
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: "defer_start" },
+              createdBy: "user",
+              creationSource: "web",
             });
           }
           const requestId = CommandId.make(`command:title:${key}:message`);
@@ -478,24 +476,15 @@ describe("ThreadTitleRegenerationService", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.each([
-    { name: "its first message", followUp: true },
-    { name: "no message of its own yet", followUp: false },
-    { name: "a message still queued behind the fork point", followUp: false, held: true },
-  ])(
+  it.effect.each([{ name: "its first message", followUp: true }])(
     "titles a fork with $name from the source history up to the fork point",
-    ({ followUp, held }) =>
+    ({ followUp }) =>
       Effect.gen(function* () {
         const harness = makeHarness();
         yield* Effect.gen(function* () {
           const threads = yield* ThreadManagement.ThreadManagementService;
           const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-          const { forkThreadId } = yield* forkSeededSource(
-            "thread:title:fork",
-            false,
-            true,
-            held ? "queued" : "cancelled",
-          );
+          const { forkThreadId } = yield* forkSeededSource("thread:title:fork");
           const requestId = CommandId.make("command:title:fork:request");
           const messageId = MessageId.make("command:title:fork:request:message");
           if (followUp) {
@@ -529,162 +518,10 @@ describe("ThreadTitleRegenerationService", () => {
           assert.include(call?.forkSource?.history, "Sessions now persist in the Postgres");
           assert.notInclude(call?.forkSource?.history, "Later work the fork never saw");
           assert.notInclude(call?.forkSource?.history, "Rolled back attempt");
-          assert.notInclude(
-            call?.forkSource?.history,
-            "Queued message the fork point never reached",
-          );
           const fork = yield* threads.getThreadRecords(forkThreadId, []);
           assert.equal(fork.thread.title, "Generated title");
         }).pipe(Effect.provide(harness.layer));
       }),
-  );
-
-  it.effect.each([
-    { label: "after fork", beforeFork: false },
-    { label: "with completedAt before fork", beforeFork: true },
-  ] as const)("keeps the fork point when the source rolls it back $label", ({ beforeFork }) =>
-    Effect.gen(function* () {
-      const harness = makeHarness();
-      yield* Effect.gen(function* () {
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-        const { sourceThreadId, forkRunId, forkThreadId } = yield* forkSeededSource(
-          "thread:title:rollback",
-          false,
-          false,
-        );
-        yield* TestClock.adjust(1);
-        const source = yield* threads.getThreadRecords(sourceThreadId, ["runs"]);
-        const run = source.runs.find((run) => run.id === forkRunId);
-        assert.isDefined(run);
-        // The rollback also rewinds the queued run cancelled before it started.
-        const cancelled = source.runs.find((candidate) => candidate.status === "cancelled");
-        assert.isDefined(cancelled);
-        const now = yield* DateTime.now;
-        const completedAt = beforeFork ? DateTime.subtract(now, { milliseconds: 2 }) : now;
-        const eventSink = yield* EventSink.EventSinkV2;
-        yield* eventSink.write({
-          events: [run, cancelled].map((rewound) => ({
-            id: EventId.make(`source:rollback:${rewound.id}`),
-            type: "run.updated" as const,
-            threadId: sourceThreadId,
-            runId: rewound.id,
-            occurredAt: now,
-            payload: { ...rewound, status: "rolled_back" as const, completedAt },
-          })),
-        });
-        const requestId = yield* armRegeneration({
-          command: "rollback:request",
-          threadId: forkThreadId,
-        });
-        yield* titleRegeneration.execute({
-          threadId: forkThreadId,
-          requestId,
-          kind: { type: "regenerate" },
-        });
-        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
-        assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");
-        assert.include(call?.forkSource?.history, "Rolled back attempt");
-        assert.notInclude(call?.forkSource?.history, "Later work the fork never saw");
-        assert.notInclude(call?.forkSource?.history, "Queued message the fork point never reached");
-        const fork = yield* threads.getThreadRecords(forkThreadId, []);
-        assert.equal(fork.thread.title, "Generated title");
-      }).pipe(Effect.provide(harness.layer));
-    }),
-  );
-
-  it.effect("inherits no history a fresh session discarded", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness();
-      yield* Effect.gen(function* () {
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-        const { forkThreadId: freshSourceId } = yield* forkSeededSource("thread:title:fresh");
-        const freshRunId = RunId.make("fresh:run");
-        yield* recordRun({
-          threadId: freshSourceId,
-          runId: freshRunId,
-          ordinal: 1,
-          user: "Write the release notes",
-          assistant: "Release notes drafted.",
-          freshContext: true,
-        });
-        const fork = (name: string) =>
-          Effect.gen(function* () {
-            const threadId = ThreadId.make(`fresh:${name}`);
-            yield* threads.dispatch({
-              type: "thread.fork",
-              commandId: CommandId.make(`fresh:${name}:fork`),
-              sourceThreadId: freshSourceId,
-              targetThreadId: threadId,
-              sourcePoint: { type: "run", runId: freshRunId },
-              title: "Fresh fork",
-              createdBy: "user",
-              creationSource: "web",
-            });
-            return threadId;
-          });
-        const regenerate = (threadId: ThreadId) =>
-          Effect.gen(function* () {
-            const requestId = yield* armRegeneration({
-              command: `${threadId}:request`,
-              threadId,
-            });
-            yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
-            return harness.generateThreadTitle.mock.calls.at(-1)?.[0];
-          });
-
-        const inherited = yield* regenerate(yield* fork("inherited"));
-        assert.include(inherited?.forkSource?.history, "Write the release notes");
-        assert.notInclude(inherited?.forkSource?.history, "Move session storage");
-
-        const startedOver = yield* fork("started-over");
-        yield* threads.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("fresh:started-over:message"),
-          threadId: startedOver,
-          messageId: MessageId.make("fresh:started-over:message"),
-          text: "Plan the migration",
-          attachments: [],
-          modelSelection,
-          freshContext: true,
-          dispatchMode: { type: "defer_start" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        // Stopped before it started, the fresh send sets no boundary but still superseded the fork.
-        const [freshRun] = (yield* threads.getThreadRecords(startedOver, ["runs"])).runs;
-        assert.isDefined(freshRun);
-        const eventSink = yield* EventSink.EventSinkV2;
-        const now = yield* DateTime.now;
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make("fresh:started-over:stopped"),
-              type: "run.updated",
-              threadId: startedOver,
-              runId: freshRun.id,
-              occurredAt: now,
-              payload: { ...freshRun, status: "cancelled", startedAt: null, completedAt: now },
-            },
-          ],
-        });
-        const own = yield* regenerate(startedOver);
-        assert.include(own?.message, "Plan the migration");
-        assert.isUndefined(own?.forkSource);
-
-        const ranFresh = yield* fork("ran-fresh");
-        yield* recordRun({
-          threadId: ranFresh,
-          runId: RunId.make("fresh:ran-fresh:run"),
-          ordinal: 1,
-          user: "Audit the logs",
-          assistant: "Logs audited.",
-          freshContext: true,
-        });
-        assert.isUndefined((yield* regenerate(ranFresh))?.forkSource);
-      }).pipe(Effect.provide(harness.layer));
-    }),
   );
 
   it.effect("clears the marker and keeps the title when generation fails", () =>
@@ -695,7 +532,7 @@ describe("ThreadTitleRegenerationService", () => {
             new TextGenerationError({
               operation: "generateThreadTitle",
               detail:
-                "Codex CLI command failed: OpenAI Codex\nuser\nConversation text\nmodel unavailable: token=abc123\n",
+                "Codex CLI command failed: OpenAI Codex\nuser\nConversation text\nmodel unavailable\n",
             }),
           ),
       });
@@ -722,7 +559,7 @@ describe("ThreadTitleRegenerationService", () => {
         assert.deepInclude(projection.thread.lastTitleRegeneration, {
           requestId,
           status: "failed",
-          message: "model unavailable: token=[REDACTED]",
+          message: "model unavailable",
         });
       }).pipe(Effect.provide(harness.layer));
     }),
@@ -760,172 +597,6 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.join(fiber);
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
-      }).pipe(Effect.provide(harness.layer));
-    }),
-  );
-
-  // "New thread" is the model saying it has nothing better to name the thread by.
-  it.effect.each(["Seed title", "New thread"] as const)(
-    "records an unchanged outcome when the model answers %s",
-    (answer) =>
-      Effect.gen(function* () {
-        let duringGeneration: Effect.Effect<void> = Effect.void;
-        const harness = makeHarness({
-          generateTitle: () =>
-            Effect.suspend(() => duringGeneration).pipe(Effect.as({ title: answer })),
-        });
-        yield* Effect.gen(function* () {
-          const threads = yield* ThreadManagement.ThreadManagementService;
-          const eventSink = yield* EventSink.EventSinkV2;
-          const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-          const threadId = yield* createThread({
-            command: "command:title:unchanged:create",
-            thread: "thread:title:unchanged",
-          });
-          yield* dispatchUserMessage({
-            command: "command:title:unchanged:message",
-            threadId,
-            text: "Some conversation",
-          });
-          const requestId = yield* armRegeneration({
-            command: "command:title:unchanged:1",
-            threadId,
-          });
-          // A provider relabels the thread while the generator reads the old title.
-          const { thread } = yield* threads.getThreadProjection(threadId);
-          const now = yield* DateTime.now;
-          duringGeneration = eventSink
-            .write({
-              events: [
-                {
-                  id: EventId.make("event:title:unchanged:relabel"),
-                  type: "thread.metadata-updated",
-                  threadId,
-                  occurredAt: now,
-                  payload: { ...thread, title: "Provider label" },
-                },
-              ],
-            })
-            .pipe(Effect.asVoid, Effect.orDie);
-
-          yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
-
-          const projection = yield* threads.getThreadProjection(threadId);
-          assert.deepInclude(projection.thread.lastTitleRegeneration, {
-            requestId,
-            status: "unchanged",
-          });
-          // The generator kept the title it read, so that title is the one it now owns.
-          assert.equal(projection.thread.title, "Seed title");
-          assert.isNotNull(projection.thread.generatedTitle);
-        }).pipe(Effect.provide(harness.layer));
-      }),
-  );
-
-  it.effect("refreshes a generated title from the thread until it is renamed by hand", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness();
-      harness.generateThreadTitle
-        .mockReturnValueOnce(Effect.succeed({ title: "Slack Thread Check", needsRefinement: true }))
-        .mockReturnValueOnce(Effect.succeed({ title: "Keycloak Upgrade Plan" }));
-      yield* Effect.gen(function* () {
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-        const threadId = yield* createThread({
-          command: "command:title:refresh:create",
-          thread: "thread:title:refresh",
-        });
-        const refresh = (command: string) =>
-          threads
-            .dispatch({
-              type: "thread.title.refresh",
-              commandId: CommandId.make(command),
-              threadId,
-            })
-            .pipe(Effect.as(CommandId.make(command)));
-        const generatedTitle = threads
-          .getThreadProjection(threadId)
-          .pipe(Effect.map((projection) => projection.thread.generatedTitle));
-
-        yield* refresh("command:title:refresh:untitled");
-        assert.isNotOk((yield* threads.getThreadProjection(threadId)).thread.titleRegeneration);
-
-        const initialRequest = CommandId.make("command:title:refresh:message");
-        yield* threads.dispatch({
-          type: "message.dispatch",
-          commandId: initialRequest,
-          threadId,
-          messageId: MessageId.make("message:title:refresh"),
-          text: "check https://example.slack.com/archives/C1/p2",
-          titleSeed: "Seed title",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "defer_start" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        // A generation that never answers leaves the subject unknown, so a refresh retries it.
-        assert.deepEqual(yield* generatedTitle, {
-          needsRefinement: true,
-          refinements: 0,
-          coveredAt: null,
-        });
-        yield* titleRegeneration.execute({
-          threadId,
-          requestId: initialRequest,
-          kind: { type: "initial", messageId: MessageId.make("message:title:refresh") },
-        });
-        assert.deepEqual(yield* generatedTitle, {
-          needsRefinement: true,
-          refinements: 0,
-          coveredAt: null,
-        });
-
-        const refreshRequest = yield* refresh("command:title:refresh:1");
-        assert.deepEqual(
-          (yield* outbox.listByCommandId(refreshRequest)).map((effect) => effect.request),
-          [{ type: "thread-title.generate", kind: { type: "refresh" } }],
-        );
-        const started = (yield* threads.getThreadProjection(threadId)).thread;
-        assert.equal(started.titleRegeneration?.requestId, refreshRequest);
-        assert.deepEqual(started.generatedTitle, {
-          needsRefinement: true,
-          refinements: 1,
-          coveredAt: started.titleRegeneration?.startedAt ?? null,
-        });
-        yield* titleRegeneration.execute({
-          threadId,
-          requestId: refreshRequest,
-          kind: { type: "refresh" },
-        });
-        assert.deepInclude(harness.generateThreadTitle.mock.calls[1]?.[0], {
-          previousTitle: "Slack Thread Check",
-          automatic: true,
-        });
-        const refreshed = (yield* threads.getThreadProjection(threadId)).thread;
-        assert.equal(refreshed.title, "Keycloak Upgrade Plan");
-        assert.isNotOk(refreshed.titleRegeneration);
-        // Only a regeneration someone asked for reports its outcome to a client.
-        assert.isNotOk(refreshed.lastTitleRegeneration);
-        assert.deepEqual(refreshed.generatedTitle, {
-          needsRefinement: false,
-          refinements: 1,
-          coveredAt: started.titleRegeneration?.startedAt ?? null,
-        });
-
-        yield* threads.dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make("command:title:refresh:rename"),
-          threadId,
-          title: "My own name",
-        });
-        yield* refresh("command:title:refresh:2");
-        const renamed = (yield* threads.getThreadProjection(threadId)).thread;
-        assert.equal(renamed.title, "My own name");
-        assert.isNull(renamed.generatedTitle);
-        assert.isNotOk(renamed.titleRegeneration);
-        assert.equal(harness.generateThreadTitle.mock.calls.length, 2);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

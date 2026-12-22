@@ -1,10 +1,9 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectComposerInlineTokens as collectWithoutMath,
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
-  composerFoldSummary,
   composerMathRanges,
   restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
@@ -51,24 +50,14 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Budget is $20k tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Cost is $100M total")).toEqual([]);
     expect(collectComposerInlineTokens("Limit is $1e6 here")).toEqual([]);
-    expect(collectComposerInlineTokens("Raised $40mn yesterday")).toEqual([]);
     expect(collectComposerInlineTokens("Raised $40mn and €40mn, then £1bn and $3tn now")).toEqual(
       [],
     );
-    expect(collectComposerInlineTokens("Valued at £1.2bn today")).toEqual([]);
-    expect(collectComposerInlineTokens("Target is $12bn.")).toEqual([]);
-    expect(collectComposerInlineTokens("Worth $3tn, roughly")).toEqual([]);
-    expect(collectComposerInlineTokens("Raised $40MN and $3TN total")).toEqual([]);
     expect(collectComposerInlineTokens("Budget is $50-100k, or $5k-10k now")).toEqual([]);
     // A stashed or recalled prompt ending in a price range comes back without a stray space.
     expect(restoreTrailingTokenSpace("Budget is $50-100k", collectComposerInlineTokens)).toBe(
       "Budget is $50-100k",
     );
-    // Non-currency skill names that start with digits + bn/mn still tokenize as skills.
-    expect(collectComposerInlineTokens("Use $12bna and $100mn-foo now")).toEqual([
-      { type: "skill", value: "12bna", source: "$12bna", start: 4, end: 10 },
-      { type: "skill", value: "100mn-foo", source: "$100mn-foo", start: 15, end: 25 },
-    ]);
   });
 
   it("reads skills after full-width punctuation or spaces as skills, not as a formula", () => {
@@ -124,42 +113,28 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
-  it.each(["@expo/ui", "@jane/foo.js", "@scope/pkg/sub/path"])(
-    "keeps scoped package reference %s as plain text",
-    (reference) => {
-      expect(collectComposerInlineTokens(`Install ${reference} next`)).toEqual([]);
-    },
-  );
-
-  it.each(["@namespace.foo(bar)", "@écrire(option)", "@e\u0301crire(option)"])(
-    "keeps decorator call %s as plain text",
-    (reference) => {
-      expect(collectComposerInlineTokens(`${reference}\nclass Example {}`)).toEqual([]);
-    },
-  );
-
-  it.each([
-    [String.raw`@"C:\My Files\notes.md"`, String.raw`C:\My Files\notes.md`],
-    [String.raw`@"C:\\My Files\\notes.md"`, String.raw`C:\My Files\notes.md`],
-    [String.raw`@"docs/My \"draft\".md"`, 'docs/My "draft".md'],
-  ])("decodes quoted file mention %s without losing path characters", (source, value) => {
-    expect(collectComposerInlineTokens(`${source} `)).toEqual([
-      {
-        type: "mention",
-        value,
-        source,
-        start: 0,
-        end: source.length,
-      },
-    ]);
+  it.each(["@expo/ui"])("keeps scoped package reference %s as plain text", (reference) => {
+    expect(collectComposerInlineTokens(`Install ${reference} next`)).toEqual([]);
   });
 
-  it("reads a file link after an unclosed bracket", () => {
-    const link = "[a\\[1\\].ts](a%5B1%5D.ts)";
-    expect(collectComposerInlineTokens(`Compare [ this with ${link} `)).toMatchObject([
-      { type: "mention", value: "a[1].ts", source: link },
-    ]);
+  it.each(["@namespace.foo(bar)"])("keeps decorator call %s as plain text", (reference) => {
+    expect(collectComposerInlineTokens(`${reference}\nclass Example {}`)).toEqual([]);
   });
+
+  it.each([[String.raw`@"C:\My Files\notes.md"`, String.raw`C:\My Files\notes.md`]])(
+    "decodes quoted file mention %s without losing path characters",
+    (source, value) => {
+      expect(collectComposerInlineTokens(`${source} `)).toEqual([
+        {
+          type: "mention",
+          value,
+          source,
+          start: 0,
+          end: source.length,
+        },
+      ]);
+    },
+  );
 
   it("drops trailing sentence punctuation from unquoted file mentions", () => {
     expect(collectComposerInlineTokens("Read @AGENTS.md. Thanks")).toEqual([
@@ -393,44 +368,31 @@ describe("collectComposerInlineTokens", () => {
     expect(
       collectComposerInlineTokens("see [checkout.png](oni-context://v1/image/ctx_abc) ok"),
     ).toEqual([]);
-    expect(
-      collectComposerInlineTokens("see ![ctx_abc](oni-context://v1/image/ctx_abc) ok"),
-    ).toEqual([]);
+    expect(collectComposerInlineTokens("see ![ctx_abc](oni-context://v1/image/ctx_abc) ok")).toEqual(
+      [],
+    );
   });
 
-  it.each([
-    "app/routes/posts.$postId.tsx",
-    "src/routes/_chat.$environmentId.$threadId.tsx",
-    "pages/posts/[id].tsx",
-    "app/blog/[...slug].tsx",
-    "notes/[TODO].md",
-    "notes/~~draft~~.md",
-    "notes/&#91;TODO&#93;.md",
-    `notes/${"[".repeat(120)}].md`,
-  ])("keeps a file link whose name looks like TeX as one mention: %s", (path) => {
-    const link = serializeComposerFileLink(path);
-    expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
-      { type: "mention", value: path, source: link },
-    ]);
-  });
+  it.each(["app/routes/posts.$postId.tsx", "pages/posts/[id].tsx"])(
+    "keeps a file link whose name looks like TeX as one mention: %s",
+    (path) => {
+      const link = serializeComposerFileLink(path);
+      expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
+        { type: "mention", value: path, source: link },
+      ]);
+    },
+  );
 
   // regression: #41223 the composer's `./` is not part of the mention's path
-  it.each([
-    "C#/Program.cs",
-    "docs/R&D/notes.md",
-    "docs/Bob's notes.md",
-    "docs/a,b.ts",
-    "docs/100%.md",
-    "docs/why?.md",
-    "icon@2x.png",
-    "reports:final.md",
-    "file:notes.md",
-  ])("reads a link to the punctuated file %s as that file's path", (path) => {
-    const link = serializeComposerFileLink(path);
-    expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
-      { type: "mention", value: path, source: link },
-    ]);
-  });
+  it.each(["C#/Program.cs", "icon@2x.png"])(
+    "reads a link to the punctuated file %s as that file's path",
+    (path) => {
+      const link = serializeComposerFileLink(path);
+      expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
+        { type: "mention", value: path, source: link },
+      ]);
+    },
+  );
 
   it("keeps external links out of file chips even with matching labels", () => {
     for (const link of [
@@ -442,8 +404,6 @@ describe("collectComposerInlineTokens", () => {
       expect(composerFileLinksToPlainText(`${link} `)).toBe(`${link} `);
     }
   });
-
-  // regression: #41223 a `./` the author wrote keeps its meaning, even where the parser rejects the rest
 });
 
 describe("composerFileLinksToPlainText", () => {
@@ -464,32 +424,9 @@ describe("composerFileLinksToPlainText", () => {
     );
     const links = "See [docs](https://example.com) and [the config](src/config.ts)";
     expect(composerFileLinksToPlainText(links)).toBe(links);
-  });
-
-  it("composes a macOS NFD file name as its chip shows it", () => {
-    const decomposed = "notes/한글.md".normalize("NFD");
-    expect(composerFileLinksToPlainText(`Read ${serializeComposerFileLink(decomposed)}`)).toBe(
-      "Read 한글.md",
+    expect(composerFileLinksToPlainText("See [WIP and [app.ts](src/app.ts) please")).toBe(
+      "See [WIP and app.ts please",
     );
-  });
-
-  it("summarizes a folded message by its first line, with file links by name", () => {
-    const link = serializeComposerFileLink("app/routes/[id].tsx");
-    expect(composerFoldSummary(`\n\n  Fix ${link} first\nthen the rest`)).toBe(
-      "Fix [id].tsx first",
-    );
-  });
-
-  it("leaves a file link written inside a formula as formula source", () => {
-    const formula = `$$\n\\text{see ${serializeComposerFileLink("src/foo.ts")} first}\n$$`;
-    const text = `${formula}\nthen ${serializeComposerFileLink("src/bar.ts")}`;
-    expect(composerFileLinksToPlainText(text, markdownMathRanges)).toBe(`${formula}\nthen bar.ts`);
-    // A label's escaped `_` is no formula delimiter, so plain previews skip the parse.
-    const findMath = vi.fn(markdownMathRanges);
-    expect(
-      composerFileLinksToPlainText(`Fix ${serializeComposerFileLink("src/__init__.py")}`, findMath),
-    ).toBe("Fix __init__.py");
-    expect(findMath).not.toHaveBeenCalled();
   });
 });
 

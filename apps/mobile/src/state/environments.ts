@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
+  hasRelayRoute,
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@onicode/client-runtime/connection";
 import type { ComposerEnvironmentCandidate } from "@onicode/client-runtime/composerThreadItems";
@@ -13,6 +14,7 @@ export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly displayUrl: string | null;
+  readonly relayManaged: boolean;
   readonly pinned: boolean;
 }
 
@@ -25,6 +27,7 @@ export function projectEnvironmentPresentation(
     environmentId,
     label: presentation.entry.target.label,
     displayUrl: connectionCatalogDisplayUrl(presentation.entry),
+    relayManaged: hasRelayRoute(presentation.entry),
     pinned: presentation.entry.pinned === true,
   };
 }

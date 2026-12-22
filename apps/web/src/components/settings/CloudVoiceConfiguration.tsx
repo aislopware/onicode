@@ -1,6 +1,11 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { cloudSpeechDisclosure } from "@onicode/shared/speechCopy";
 import type { PreparedConnection } from "@onicode/client-runtime/connection";
+import { hasFeatureFlag } from "@onicode/client-runtime/state/server";
+import {
+  configuredSecretSources,
+  secretRequestReference,
+} from "@onicode/client-runtime/secret-request";
 import {
   getCloudSpeechKeys,
   getCloudSpeechModels,
@@ -8,13 +13,16 @@ import {
 } from "@onicode/client-runtime/voice-input";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CloudSpeechApiKey,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
+  isSecretReference,
   type CloudSpeechModel,
   type CloudSpeechProvider,
+  type SecretProviderId,
   type SettingsSecretValue,
   type VoiceTranscriptionDestination,
 } from "@onicode/contracts";
@@ -47,9 +55,11 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { SecretInput } from "./SecretInput";
+import { SecretSourceSelect } from "./SecretSourceInput";
 
 // Per dialog instance, not an Atom.family: key presence must be read fresh each time it opens.
 export function useCloudRead<A, E>(
@@ -175,6 +185,7 @@ export function CloudVoiceConfiguration({
   const prepared = Option.getOrNull(usePreparedConnection(id));
   const canUse = useEnvironmentScope(id, AuthOrchestrationOperateScope);
   const canManage = useEnvironmentScope(id, AuthSettingsWriteScope);
+  const canUseReferences = useEnvironmentScope(id, AuthProvidersManageScope);
   const [presence, refresh] = useCloudRead(canUse ? prepared : null, getCloudSpeechKeys);
   const choice = useAudioChoice();
   const grant = choice === "off" ? null : choice;
@@ -186,9 +197,33 @@ export function CloudVoiceConfiguration({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const saved = AsyncResult.isSuccess(presence) ? presence.value?.[provider] : undefined;
-  const [draft, setDraft] = useState("");
-  const credential = isApiKey(draft.trim()) ? draft.trim() : undefined;
-  const keyChanged = credential !== undefined;
+  const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[provider];
+  const sources =
+    canUseReferences &&
+    hasFeatureFlag(environment.serverConfig, "secretProviders") &&
+    environment.serverConfig?.secretReferences
+      ? configuredSecretSources(environment.serverConfig.settings?.secretProviders ?? {}, messages)
+      : [];
+  const reference =
+    isSecretReference(existing) && sources.some((s) => s.id === existing.provider)
+      ? existing
+      : null;
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>(reference?.provider ?? null);
+  const [draft, setDraft] = useState(reference?.reference ?? "");
+  const source = sources.find((s) => s.id === sourceId);
+  const credential =
+    sourceId !== null
+      ? source && secretRequestReference(source, draft)
+      : isApiKey(draft.trim())
+        ? draft.trim()
+        : undefined;
+  const keyChanged =
+    credential !== undefined &&
+    !(
+      isSecretReference(credential) &&
+      reference?.provider === credential.provider &&
+      reference.reference === credential.reference
+    );
   const connected = canUse && prepared !== null;
   // Fixed providers edit the key only when nothing is saved or the device already uses them.
   const editingKey = canManage && saved !== undefined && (routed || active || !saved);
@@ -233,21 +268,54 @@ export function CloudVoiceConfiguration({
     <>
       {/* OpenRouter's sign-in divider names the key field instead. */}
       {!routed && <Label htmlFor="voice-cloud-key">{gt`API key`}</Label>}
-      <SecretInput
-        id="voice-cloud-key"
-        name="key"
-        aria-label={gt`${{ company }} API key`}
-        autoFocus={!routed}
-        placeholder={gt`Enter API key`}
-        value={draft}
-        configured={saved === true}
-        disabled={busy}
-        maxLength={4096}
-        onChange={(event) => setDraft(event.target.value)}
-      />
+      <div className="flex min-w-0 items-start gap-2">
+        {sources.length > 0 && (
+          <SecretSourceSelect
+            value={sourceId}
+            sources={sources}
+            label={gt`${{ company }} API key`}
+            disabled={busy}
+            onValueChange={(next) => {
+              setSourceId(next);
+              setDraft("");
+              setError("");
+            }}
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          {sourceId !== null ? (
+            <Input
+              key={sourceId}
+              id="voice-cloud-key"
+              name="reference"
+              aria-label={gt`${{ company }} API key reference`}
+              autoFocus={!routed}
+              placeholder={source?.referencePlaceholder}
+              value={draft}
+              disabled={busy}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          ) : (
+            <SecretInput
+              id="voice-cloud-key"
+              name="key"
+              aria-label={gt`${{ company }} API key`}
+              autoFocus={!routed}
+              placeholder={gt`Enter API key`}
+              value={draft}
+              configured={saved === true}
+              disabled={busy}
+              maxLength={4096}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          )}
+        </div>
+      </div>
       {draft.trim() && !credential ? (
         <p className="text-sm text-muted-foreground">
-          {gt`Enter an API key, not a URL or secret reference.`}
+          {source?.invalidReferenceMessage ?? gt`Enter an API key, not a URL or secret reference.`}
         </p>
       ) : active && !routed ? (
         <p className="text-sm text-muted-foreground">

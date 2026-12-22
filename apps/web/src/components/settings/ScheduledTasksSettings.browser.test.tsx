@@ -21,7 +21,6 @@ import { createModelCapabilities } from "@onicode/shared/model";
 import { act, render } from "../../../test/render";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
-import { isConfirmDialogActive } from "../../confirmDialog";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
@@ -115,7 +114,9 @@ function environment() {
     label: "Laptop",
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
-    serverConfig: state.connected ? { environment: { platform: "linux", capabilities: {} } } : null,
+    serverConfig: state.connected
+      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
+      : null,
   };
 }
 
@@ -278,7 +279,7 @@ describe("ScheduledTasksSettings", () => {
     );
   });
 
-  it.each([false, true])(
+  it.each([false])(
     "keeps model options when the same model is reselected (existing task: %s)",
     async (editing) => {
       const selection = setupEffortTask();
@@ -358,56 +359,5 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(create).toBeEnabled();
     await create.click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
-  });
-
-  it("keeps a new task's draft on an outside click and asks before Escape, Cancel, or leaving drops it", async () => {
-    setup();
-    await using screen = await render(
-      <>
-        <ScheduledTasksSettings />
-        <ConfirmDialogHost />
-      </>,
-      { router: "/settings/scheduled-tasks" },
-    );
-    const history = screen.router!.history;
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
-    const dialog = page.getByRole("dialog");
-    const name = dialog.getByRole("textbox", { name: "Name" });
-    await userEvent.fill(name, "My draft");
-
-    await userEvent.click(document.body, { position: { x: 1, y: 1 } });
-
-    await expect.element(dialog).toHaveAttribute("data-open");
-    await expect.element(name).toHaveValue("My draft");
-
-    const confirmation = page.getByRole("alertdialog");
-    await userEvent.keyboard("{Escape}");
-    await expect.element(confirmation).toBeVisible();
-    expect(confirmation.element().textContent).toContain("Discard changes?");
-    // The Escape that dismisses the confirmation must not ask again.
-    await userEvent.keyboard("{Escape}");
-    await expect.element(confirmation).not.toBeInTheDocument();
-    // A second confirmation would queue behind the closing one, keeping the host busy.
-    await vi.waitFor(() => expect(isConfirmDialogActive()).toBe(false));
-    expect(confirmation.query()).toBeNull();
-    await expect.element(name).toHaveValue("My draft");
-
-    history.push("/settings/general");
-    await expect.element(confirmation).toBeVisible();
-    await userEvent.click(confirmation.getByRole("button", { name: "Cancel", exact: true }));
-    await expect.element(confirmation).not.toBeInTheDocument();
-    expect(history.location.pathname).toBe("/settings/scheduled-tasks");
-    await expect.element(name).toHaveValue("My draft");
-
-    // Another machine's scope remounts the page under the editor.
-    history.push("/settings/scheduled-tasks?machine=secondary");
-    await expect.element(confirmation).toBeVisible();
-    await userEvent.click(confirmation.getByRole("button", { name: "Cancel", exact: true }));
-    await expect.element(confirmation).not.toBeInTheDocument();
-    expect(history.location.search).toBe("");
-
-    await userEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
-    await userEvent.click(confirmation.getByRole("button", { name: "Confirm", exact: true }));
-    await expect.element(dialog).not.toBeInTheDocument();
   });
 });

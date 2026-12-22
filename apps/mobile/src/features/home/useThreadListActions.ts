@@ -16,7 +16,6 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@onicode/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { asksBeforeThreadDeleteAtom } from "../../state/preferences";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
@@ -26,7 +25,6 @@ import {
   showLatestThreadRows,
   steadyNavigationThreadShellsAtom,
   steadyShellsHoldingAtom,
-  steadyShellsHoldingEnvironmentIdsAtom,
   threadEnvironment,
 } from "../../state/threads";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
@@ -48,6 +46,15 @@ import { useStableCallback } from "../../lib/useStableCallback";
 
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
+}
+
+function environmentSupportsAutoSettleOptOut(
+  environmentId: EnvironmentThreadShell["environmentId"],
+) {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadAutoSettleOptOut === true
+  );
 }
 
 type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
@@ -138,62 +145,6 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   );
 }
 
-function invalidateThreadUndo(key: string) {
-  for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
-}
-
-function forgetDeletedThread(key: string) {
-  invalidateThreadUndo(key);
-  clearComposerDraft(key);
-}
-
-/** Side chats never reach the archive, so deleting one leaves archived threads alone. */
-export function useConfirmDeleteSideChat(onDeleted: (sideChat: EnvironmentThreadShell) => void) {
-  const m = useMessages();
-  const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
-  const deletingKeys = useRef(new Set<string>());
-  const failureTitle = () => m(msg("Could not delete the side chat"));
-  const deleteSideChat = async (sideChat: EnvironmentThreadShell) => {
-    const key = scopedThreadKey(sideChat.environmentId, sideChat.id);
-    if (!checkThreadOperationPermission(m, sideChat, failureTitle())) return;
-    if (deletingKeys.current.has(key)) return;
-    deletingKeys.current.add(key);
-    selectionHaptic();
-    const result = await withThreadDismissal(
-      key,
-      () =>
-        deleteMutation({
-          environmentId: sideChat.environmentId,
-          input: { threadId: sideChat.id },
-        }),
-      (outcome) => outcome._tag === "Success",
-    );
-    deletingKeys.current.delete(key);
-    if (result._tag === "Failure") {
-      Dialog.alert(failureTitle(), actionFailureMessage("delete", result.cause, m));
-      return;
-    }
-    forgetDeletedThread(key);
-    onDeleted(sideChat);
-  };
-  return (sideChat: EnvironmentThreadShell) => {
-    if (!checkThreadOperationPermission(m, sideChat, failureTitle())) return;
-    if (!appAtomRegistry.get(asksBeforeThreadDeleteAtom)) {
-      void deleteSideChat(sideChat);
-      return;
-    }
-    Dialog.confirm({
-      title: m(msg`Delete side chat "${{ title: sideChat.title }}"?`),
-      message: m(msg("This permanently clears its conversation history.")),
-      confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
-      destructive: true,
-      onConfirm: () => {
-        void deleteSideChat(sideChat);
-      },
-    });
-  };
-}
-
 function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
@@ -281,11 +232,13 @@ function useThreadActionExecutor(
         return false;
       }
       onSucceeded?.(result.value);
-      if (action === "archive") invalidateThreadUndo(key);
+      if (action === "archive" || action === "delete") {
+        for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+      }
       if (action === "archive" || action === "unarchive" || action === "delete") {
         refreshArchivedThreadsForEnvironment(thread.environmentId);
       }
-      if (action === "delete") forgetDeletedThread(key);
+      if (action === "delete") clearComposerDraft(key);
       onCompleted?.(action, thread);
       return true;
     })();
@@ -303,10 +256,6 @@ function confirmThreadDeletion(
   thread: EnvironmentThreadShell,
 ) {
   if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))) return;
-  if (!appAtomRegistry.get(asksBeforeThreadDeleteAtom)) {
-    void executeAction("delete", thread);
-    return;
-  }
   const title = m(msg("Delete thread?"));
   const message = m(
     msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
@@ -761,7 +710,7 @@ export function useThreadListActions(): {
     return true;
   };
   const setThreadAutoSettle = async (thread: EnvironmentThreadShell, enabled: boolean) => {
-    if (!environmentConfigLoaded(thread.environmentId)) {
+    if (!environmentSupportsAutoSettleOptOut(thread.environmentId)) {
       Dialog.alert(
         m(msg("Could not update auto-settle")),
         m(
@@ -884,11 +833,9 @@ export function useThreadListActions(): {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not move thread")))) return false;
     if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
     // Held rows could carry a pin or an order key that the server has replaced, so a move
-    // first shows the latest rows. A replay still holds rows until it is live: a move waits
-    // for its own environment's, and leaves another replaying environment's rows as they are.
+    // first shows the latest rows. A replay still holds rows until it is live; then it waits.
     if (appAtomRegistry.get(steadyShellsHoldingAtom)) showLatestThreadRows();
-    const holding = appAtomRegistry.get(steadyShellsHoldingEnvironmentIdsAtom);
-    if (holding.has(thread.environmentId)) return false;
+    if (appAtomRegistry.get(steadyShellsHoldingAtom)) return false;
     const shells = appAtomRegistry.get(steadyNavigationThreadShellsAtom);
     const current = shells.find(
       (row) => row.id === thread.id && row.environmentId === thread.environmentId,
@@ -947,10 +894,7 @@ export function useThreadListActions(): {
       ordered,
       section,
       reorderableEnvironmentIds: new Set(
-        [...configs.keys()].filter(
-          (environmentId) =>
-            connectedEnvironmentIds.has(environmentId) && !holding.has(environmentId),
-        ),
+        [...configs.keys()].filter((environmentId) => connectedEnvironmentIds.has(environmentId)),
       ),
     })(scopedThreadKey(thread.environmentId, thread.id), direction);
     if (assignments === null) return false;

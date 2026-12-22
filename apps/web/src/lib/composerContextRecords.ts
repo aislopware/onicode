@@ -34,7 +34,7 @@ import type {
 } from "@onicode/contracts";
 import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
-import { graphemeFloor } from "@onicode/shared/String";
+import { graphemeCutIndex, trimCutPrefix } from "@onicode/shared/String";
 import { encodeComposerContextFragment } from "@onicode/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
@@ -127,9 +127,7 @@ export function reviewCommentContextLabel(
   const diffRange = /^([+-]?)(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
   const rangeLabel = diffRange
     ? diffRangeLabel(diffRange[2]!, diffRange[3], diffRange[1] === "-", resolve)
-    : resolve === undefined
-      ? comment.rangeLabel
-      : reviewCommentRangeText(comment.rangeLabel, resolve);
+    : comment.rangeLabel;
   const sectionPullRequest = /^pull-request:(\d+)$/u.exec(comment.sectionId)?.[1];
   const prefix = sectionPullRequest === undefined ? "" : `#${sectionPullRequest} `;
   return `${prefix}${basename(comment.filePath)} ${rangeLabel}`;
@@ -149,22 +147,8 @@ export function reviewCommentSectionText(sectionTitle: string, resolve: MessageR
   return number === undefined ? sectionTitle : resolve(msg`PR #${{ number }} review`);
 }
 
-/** A stored `rangeLabel` such as "+12 to +15", "L3 to L9", "line" or "3 lines" for display. */
+/** A stored `rangeLabel` such as "+12 to +15" or "L3 to L9" for display. */
 export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
-  if (rangeLabel === "line") return resolve(msg({ context: "review comment range" })`line`);
-  const count = /^(\d+) lines$/u.exec(rangeLabel)?.[1];
-  if (count !== undefined) {
-    const n = Number(count);
-    return resolve(
-      msg({ context: "review comment range" })`${gtPlural(
-        { count: n },
-        {
-          one: part`${{ count: n }} line`,
-          other: part`${{ count: n }} lines`,
-        },
-      )}`,
-    );
-  }
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
   return range === null
     ? rangeLabel
@@ -348,8 +332,13 @@ export function previewAnnotationContextLabel(
   const comment = annotation.comment.trim().replace(/\s+/g, " ");
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
-    const end = graphemeFloor(comment, PREVIEW_LABEL_MAX_CHARS - 1);
-    return `${comment.slice(0, end).trimEnd()}…`;
+    const characters = Array.from(comment);
+    let end = 0;
+    for (let units = 0; units + characters[end]!.length < PREVIEW_LABEL_MAX_CHARS; end++) {
+      units += characters[end]!.length;
+    }
+    end = graphemeCutIndex(characters, end);
+    return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
   }
   const fallback = msg("Preview annotation");
   return annotation.pageTitle?.trim() || (resolve ?? mSource)(fallback);
@@ -650,15 +639,6 @@ export function attachmentContextRecord(
     : { ...base, kind: "file" };
 }
 
-/** Sent attachments carry their SnapShot source (up to 100 KB with the app icon); records skip it. */
-function withoutSnapShotSource(
-  record: ImageContextRecord | FileContextRecord,
-): ImageContextRecord | FileContextRecord {
-  if (record.kind !== "image" || record.source === undefined) return record;
-  const { source: _source, ...rest } = record;
-  return rest;
-}
-
 export function buildMessageContext(input: {
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   reviewComments: ReadonlyArray<ReviewCommentContext>;
@@ -684,9 +664,7 @@ export function buildMessageContext(input: {
         screenshotContextId: screenshotAttachmentIds.has(annotation.id) ? annotation.id : undefined,
       }),
     ),
-    ...(input.attachments ?? []).map((bound) =>
-      withoutSnapShotSource(attachmentContextRecord(bound)),
-    ),
+    ...(input.attachments ?? []).map(attachmentContextRecord),
   ];
   return records.length === 0 ? undefined : { version: 1, records };
 }
@@ -850,13 +828,7 @@ export function isSameComposerContextPayload(
 ): boolean {
   if (left.kind !== right.kind) return false;
   const stableKey = (record: ComposerContextRecord) => {
-    // Sent records omit an image's SnapShot source, so it never tells two copies apart.
-    const known = asKnownContextRecord(record);
-    const {
-      label: _label,
-      contextId: _contextId,
-      ...rest
-    } = known?.kind === "image" ? withoutSnapShotSource(known) : record;
+    const { label: _label, contextId: _contextId, ...rest } = record;
     const sortDeep = (value: unknown): unknown => {
       if (Array.isArray(value)) return value.map(sortDeep);
       if (value === null || typeof value !== "object") return value;

@@ -4,7 +4,7 @@ import { readAloudText } from "@onicode/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
-import { commands, page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import "../index.css";
@@ -12,6 +12,7 @@ import "../index.css";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@onicode/shared/markdownTaskEdits";
+import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
@@ -155,29 +156,6 @@ const appearance = vi.hoisted(() => ({
   value: "light" as "light" | "dark",
   listeners: new Set<() => void>(),
 }));
-const mediaAssetUrl = vi.hoisted(() => ({
-  resolve: undefined as ((path: string) => string) | undefined,
-}));
-vi.mock(import("../assets/assetUrls"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    useAssetUrlState: (
-      environmentId: EnvironmentId | null,
-      resource: Parameters<typeof actual.useAssetUrlState>[1],
-      revision?: string | null,
-    ) => {
-      if (mediaAssetUrl.resolve && resource?._tag === "media-file") {
-        return {
-          _tag: "Success" as const,
-          url: mediaAssetUrl.resolve(resource.path),
-          expiresAt: Number.POSITIVE_INFINITY,
-        };
-      }
-      return actual.useAssetUrlState(environmentId, resource, revision);
-    },
-  };
-});
 vi.mock(import("../hooks/useTheme"), async (original) => {
   const { useSyncExternalStore } = await import("react");
   const subscribe = (listener: () => void) => {
@@ -241,41 +219,12 @@ import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
 } from "../markdown-clipboard";
-import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { readAloudController } from "../speech/readAloud";
 import {
   jumpReadAloudOnClick,
   readAloudHighlightRoot,
   readAloudSourceAt,
 } from "../speech/readAloudHighlight";
-
-it("renders unplayable inline and Markdown audio as a file chip instead of a broken player", async () => {
-  setup();
-  const onOpen = vi.fn();
-  await using directChip = await render(
-    <InlineAudioPreview name="speech.aiff" src="https://example.com/speech.aiff" onOpen={onOpen} />,
-  );
-  expect(directChip.container.querySelector("audio")).toBeNull();
-  const openButton = directChip.getByRole("button", { name: "Preview speech.aiff" });
-  await expect.element(openButton).toBeVisible();
-  await userEvent.click(openButton);
-  expect(onOpen).toHaveBeenCalledOnce();
-
-  await using markdownDirect = await renderText("![speech](https://example.com/speech.aiff)");
-  expect(markdownDirect.container.querySelector("audio")).toBeNull();
-  await expect
-    .element(markdownDirect.getByRole("link", { name: "Open speech.aiff" }))
-    .toHaveAttribute("href", "https://example.com/speech.aiff");
-
-  await using markdownWorkspace = await renderText("![speech](speech.aiff)", {
-    threadRef: {
-      environmentId: EnvironmentId.make("env-1"),
-      threadId: ThreadId.make("thread-1"),
-    },
-  });
-  expect(markdownWorkspace.container.querySelector("audio")).toBeNull();
-  await expect.element(markdownWorkspace.getByText("speech.aiff")).toBeVisible();
-});
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
@@ -309,17 +258,16 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   await act(() => readAloudWords.emit({ start: second, end: second + 3 }));
   expect(painted("oni-read-aloud-word")).toEqual(["cat"]);
   expect(
-    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.parentElement
-      ?.tagName,
+    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.parentElement?.tagName,
   ).toBe("STRONG");
   expect(painted("oni-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
   // Only the list item has a range; its second paragraph must not light the first.
   const stops = spoken.indexOf("The server stops");
   await act(() => readAloudWords.emit({ start: stops, end: stops + 3 }));
   expect(painted("oni-read-aloud-block")).toEqual(["The server stops."]);
-  expect(
-    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.textContent,
-  ).toBe("The server stops.");
+  expect([...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.textContent).toBe(
+    "The server stops.",
+  );
   // A tight item shows its words bare, so a quote under it must not take them.
   const logs = spoken.indexOf("Check the logs");
   await act(() => readAloudWords.emit({ start: logs, end: logs + 5 }));
@@ -328,9 +276,9 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   const docs = spoken.indexOf("Check the docs");
   await act(() => readAloudWords.emit({ start: docs, end: docs + 5 }));
   expect(painted("oni-read-aloud-block")).toEqual(["Check the docs."]);
-  expect(
-    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.textContent,
-  ).toBe("Check the docs.");
+  expect([...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.textContent).toBe(
+    "Check the docs.",
+  );
   // A link spoken by name shows no "on" or "GitHub"; the sublist under it must not take them.
   const on = spoken.indexOf("on GitHub");
   await act(() => readAloudWords.emit({ start: on, end: on + 2 }));
@@ -543,7 +491,6 @@ it("tints a block formula while its words are spoken", async () => {
 
 function setup() {
   appearance.value = "light";
-  mediaAssetUrl.resolve = undefined;
   parsedSources.length = 0;
   settingsOverrides.mathRenderingEnabled = false;
   nativeFileDrag.enabled = false;
@@ -566,99 +513,24 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 
 const USER_MESSAGE = { userMessage: true };
 
-it("makes a display equation a named keyboard scroll stop only while it overflows", async () => {
+it("loads a host image through the page's own route when there is no environment", async () => {
   setup();
-  settingsOverrides.mathRenderingEnabled = true;
-  const equation = (tex: string, width = 180, isStreaming = false) => (
-    <div style={{ width }}>
-      <button>Before equation</button>
-      <ChatMarkdown cwd={undefined} text={`Sum:\n\n$$\n${tex}\n$$`} isStreaming={isStreaming} />
-      <button>After equation</button>
-    </div>
-  );
-  const before = () => page.getByRole("button", { name: "Before equation" });
-  await using screen = await render(equation("x"));
-  await before().click();
-  await userEvent.keyboard("{Tab}");
-  await expect.element(page.getByRole("button", { name: "After equation" })).toHaveFocus();
-
-  const wide = "x_1 + x_2 + x_3 + x_4 + x_5 + x_6 + x_7 + x_8 + x_9 + x_{10}";
-  await screen.rerender(equation(wide, 180, true));
-  const scroller = page.getByRole("group", { name: "Scroll display equation" });
-  await expect.element(scroller).toBeVisible();
-  // Finishing the stream draws the formula again as part of one block; it keeps its stop.
-  await screen.rerender(equation(wide));
-  await expect.element(scroller).toBeVisible();
-  await before().click();
-  await userEvent.keyboard("{Tab}");
-  await expect.element(scroller).toHaveFocus();
-  await userEvent.keyboard("{ArrowRight}");
-  await expect.element(scroller).not.toHaveProperty("scrollLeft", 0);
-
-  await screen.rerender(equation(wide, 1000));
-  await expect.element(scroller).not.toBeInTheDocument();
-  await before().click();
-  await userEvent.keyboard("{Tab}");
-  await expect.element(page.getByRole("button", { name: "After equation" })).toHaveFocus();
-
-  // A formula in a streamed paragraph keeps its stop once the stream finishes.
-  const paragraph = (isStreaming: boolean) => (
-    <div style={{ width: 180 }}>
-      <div data-testid="message">
-        <ChatMarkdown cwd={undefined} text={`Intro\n\nSee $${wide}$`} isStreaming={isStreaming} />
-      </div>
-      <span data-testid="inline-row">
-        <ChatMarkdown cwd={undefined} inline text={`See $${wide}$`} />
-      </span>
-    </div>
-  );
-  await screen.rerender(paragraph(true));
-  const inlineScroller = page
-    .getByTestId("message")
-    .getByRole("group", { name: "Scroll inline equation" });
-  await expect.element(inlineScroller).toBeVisible();
-  await screen.rerender(paragraph(false));
-  await expect.element(inlineScroller).toBeVisible();
-  // Inline Markdown, such as a reasoning row that is itself a button, adds no stops of its own.
-  expect(
-    page.getByTestId("inline-row").element().querySelector("[data-markdown-math][tabindex]"),
-  ).toBeNull();
-
-  // Opening a collapsed section mounts its formulas without rendering the message again.
-  await screen.rerender(
-    <div style={{ width: 180 }}>
-      <ChatMarkdown
-        cwd={undefined}
-        text={`<details>\n<summary>Proof</summary>\n\n$$\n${wide}\n$$\n\n</details>`}
-      />
-    </div>,
-  );
-  page.getByRole("button", { name: "Proof" }).element().focus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("group", { name: "Scroll display equation" })).toBeVisible();
-});
-
-it("loads the <picture> source for the current theme", async () => {
-  setup();
+  const pixel =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  const hostImageUrl = vi.fn((_path: string) => pixel);
   await using screen = await render(
-    <ChatMarkdown
-      cwd={undefined}
-      text={
-        '<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.png"><img src="https://example.com/light.png" alt="Shot"></picture>'
-      }
-    />,
+    <HostImageUrlContext value={hostImageUrl}>
+      <ChatMarkdown cwd={undefined} text="![Shot](</work/my shot.png>)" />
+    </HostImageUrlContext>,
   );
+  await expect.element(screen.getByAltText("Shot")).toHaveAttribute("src", pixel);
+  // Loaded images can be dragged out of the thread into other apps.
   await expect
-    .element(screen.getByAltText("Shot"))
-    .toHaveAttribute("src", "https://example.com/light.png");
-
-  await act(() => {
-    appearance.value = "dark";
-    for (const listener of appearance.listeners) listener();
-  });
-  await expect
-    .element(screen.getByAltText("Shot"))
-    .toHaveAttribute("src", "https://example.com/dark.png");
+    .poll(() => (screen.getByAltText("Shot").element() as HTMLImageElement).draggable)
+    .toBe(true);
+  expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
+    new Set(["/work/my shot.png"]),
+  );
 });
 
 it("treats a thread link on the app's own origin as a thread, not a web page", async () => {
@@ -670,6 +542,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
     <ChatMarkdown
       cwd={undefined}
       text={[
+        "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
         `- [Short](${origin}/env-1/thread-1)`,
         `- [Canonical](${origin}/threads/env-1/thread-1)`,
         `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
@@ -718,7 +591,7 @@ it("reuses the parse of a remounted message that has stable extensions", async (
 });
 
 describe("Markdown fence previews", () => {
-  it.each(["markdown", "md"])(
+  it.each(["markdown"])(
     "switches a %s fence between source and rendered Markdown",
     async (language) => {
       setup();
@@ -753,30 +626,6 @@ describe("Markdown fence previews", () => {
       await expect.element(showPreview).toBeVisible();
     },
   );
-
-  it("keeps the message's actions inside the rendered preview", async () => {
-    setup();
-    const onRunShellCommand = vi.fn();
-    const onUseArtifactTemplate = vi.fn();
-    const template =
-      '::artifact-template{artifact_kind="document" display_name="Doc" skill_directory="/s" skill_name="artifact-template-doc"}';
-    await using screen = await render(
-      <ChatMarkdown
-        cwd="/tmp/project"
-        text={["````md", "```bash", "echo preview", "```", "", template, "````"].join("\n")}
-        onRunShellCommand={onRunShellCommand}
-        onUseArtifactTemplate={onUseArtifactTemplate}
-        previewMarkdownFences
-      />,
-    );
-    await screen.getByRole("button", { name: "Show rendered markdown" }).click();
-    await screen.getByRole("button", { name: "Run in terminal" }).click();
-    expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith("echo preview");
-    await screen.getByRole("button", { name: "Use template" }).click();
-    expect(onUseArtifactTemplate).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ displayName: "Doc", skillName: "artifact-template-doc" }),
-    );
-  });
 });
 
 describe("ChatMarkdown code block language", () => {
@@ -830,20 +679,14 @@ describe("ChatMarkdown favicon privacy", () => {
 describe("ChatMarkdown details", () => {
   it("opens collapsed details by click, and by keyboard without losing focus", async () => {
     setup();
-    await using screen = await render(<div style={{ height: 160 }} />);
-    // The pointer rests where the first summary will appear, so it never moves onto it.
-    await userEvent.hover(screen.container.firstElementChild!, { position: { x: 24, y: 24 } });
-    await screen.rerender(
+    await using screen = await render(
       <ChatMarkdown
         cwd="/tmp/project"
         text={
-          "<details><summary>Still</summary>\n\nHidden still\n\n</details>\n\n<details><summary>First</summary>\n\nHidden one\n\n</details>\n\n<details><summary>Second</summary>\n\nHidden two\n\n</details>"
+          "<details><summary>First</summary>\n\nHidden one\n\n</details>\n\n<details><summary>Second</summary>\n\nHidden two\n\n</details>"
         }
       />,
     );
-    await expect.element(screen.getByRole("button", { name: "Still" })).toBeInTheDocument();
-    await commands.pressPointer();
-    await expect.element(screen.getByText("Hidden still")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "First" }));
     await expect.element(screen.getByText("Hidden one")).toBeVisible();
     await userEvent.tab();
@@ -1476,13 +1319,12 @@ describe("ChatMarkdown copy", () => {
       setup();
       if (theme !== undefined) appearance.value = theme;
       const hostImageUrl = vi.fn((_path: string) => PIXEL);
-      mediaAssetUrl.resolve = hostImageUrl;
-      const threadRef = {
-        environmentId: EnvironmentId.make("workspace"),
-        threadId: ThreadId.make("thread"),
-      };
       const renderImageMessage = (text: string) =>
-        render(<ChatMarkdown cwd="/tmp/project" threadRef={threadRef} text={text} />);
+        render(
+          <HostImageUrlContext value={hostImageUrl}>
+            <ChatMarkdown cwd="/tmp/project" text={text} />
+          </HostImageUrlContext>,
+        );
       const copyAttribute = (container: HTMLElement) =>
         container.querySelector("[data-markdown-copy]")?.getAttribute("data-markdown-copy");
 
@@ -1692,23 +1534,6 @@ describe("ChatMarkdown copy", () => {
       expect(pasted.querySelectorAll("table th, table td")).toHaveLength(cells);
     },
   );
-  it("copies a checkbox cell selected by itself as its marker", async () => {
-    setup();
-    await using screen = await renderText(
-      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
-    );
-    const cells = screen.container.querySelectorAll("td");
-    const copied = (cell: Element) => {
-      const range = document.createRange();
-      range.selectNodeContents(cell);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      return chatMarkdownClipboardPayload(selection)?.text;
-    };
-
-    expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
-  });
 
   it("keeps a checkbox cell the selection ends at", async () => {
     setup();
@@ -1727,6 +1552,24 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
       "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
     );
+  });
+
+  it("copies a checkbox cell selected by itself as its marker", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("td");
+    const copied = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return chatMarkdownClipboardPayload(selection)?.text;
+    };
+
+    expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
   });
 });
 
@@ -1909,31 +1752,30 @@ describe("ChatMarkdown copy of file link labels", () => {
 });
 
 describe("ChatMarkdown copy of line breaks", () => {
-  it.each([
-    { text: "first line\nsecond line", user: true },
-    { text: "first line  \nsecond line", user: false },
-    { text: "first line\\\nsecond line", user: false },
-  ])("copies each line break once: $text", async ({ text, user }) => {
-    setup();
-    await using screen = await renderText(
-      text,
-      user
-        ? {
-            className: "user-message-markdown",
-            lineBreaks: true,
-            parseRawHtml: false,
-            extensions: { userMessage: true, leadingWhitespace: true },
-          }
-        : undefined,
-    );
-    const range = document.createRange();
-    range.selectNodeContents(screen.container);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
+  it.each([{ text: "first line\nsecond line", user: true }])(
+    "copies each line break once: $text",
+    async ({ text, user }) => {
+      setup();
+      await using screen = await renderText(
+        text,
+        user
+          ? {
+              className: "user-message-markdown",
+              lineBreaks: true,
+              parseRawHtml: false,
+              extensions: { userMessage: true, leadingWhitespace: true },
+            }
+          : undefined,
+      );
+      const range = document.createRange();
+      range.selectNodeContents(screen.container);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
 
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
-  });
+      expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
+    },
+  );
 });
 
 it("reads a list item's word from its text, not from a formula's TeX beside it", async () => {

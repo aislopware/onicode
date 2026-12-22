@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
-import { act, render } from "../../test/render";
+import { render } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 
@@ -13,7 +13,6 @@ vi.mock(import("../state/server"), async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@onicode/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+b", command: "sidebar.toggle", when: "!terminalFocus" },
-    { key: "f6", command: "workspace.focusNext" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -100,60 +99,3 @@ describe("sidebar toggle shortcut", () => {
     }
   });
 });
-
-describe("pull requests Escape", () => {
-  it("leaves the page only for an Escape no IME composition owns", async () => {
-    await using screen = await render(
-      <AppSidebarLayout>
-        <textarea aria-label="Review comment" />
-      </AppSidebarLayout>,
-      { router: "/pull-requests" },
-    );
-    const comment = screen.getByRole("textbox", { name: "Review comment" });
-    await userEvent.click(comment);
-    // Safari ends the composition just before the confirming keydown, reporting only keyCode 229.
-    for (const [init, leaves] of [
-      [{ isComposing: true }, false],
-      [{ keyCode: 229 }, false],
-      [{}, true],
-    ] as const) {
-      const event = new KeyboardEvent("keydown", {
-        key: "Escape",
-        ...init,
-        bubbles: true,
-        cancelable: true,
-      });
-      await act(() => comment.element().dispatchEvent(event));
-      expect(event.defaultPrevented, JSON.stringify(init)).toBe(leaves);
-    }
-    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/"));
-  });
-});
-
-describe("workspace focus F6", () => {
-  it("leaves a keydown an IME composition owns to the input", async () => {
-    await using screen = await render(
-      <AppSidebarLayout>
-        <textarea aria-label="Message" />
-      </AppSidebarLayout>,
-    );
-    const input = screen.getByRole("textbox", { name: "Message" });
-    await userEvent.click(input);
-    for (const [init, moves] of [
-      [{ isComposing: true }, false],
-      [{ keyCode: 229 }, false],
-      [{}, true],
-    ] as const) {
-      const event = new KeyboardEvent("keydown", {
-        key: "F6",
-        ...init,
-        bubbles: true,
-        cancelable: true,
-      });
-      await act(() => input.element().dispatchEvent(event));
-      expect(event.defaultPrevented, JSON.stringify(init)).toBe(moves);
-    }
-  });
-});
-
-/** Every value `read` took on after this call, in order; frames may pass between assertions. */

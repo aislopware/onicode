@@ -1,9 +1,6 @@
+import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
-import { getFileMetadataQueryAtom } from "../../hooks/useFileMetadata";
-import { FileMetadataThreadContext } from "../../hooks/FileMetadataThreadProvider";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readEnvironmentScope } from "../../state/session";
-import { executeAtomQuery } from "@onicode/client-runtime/state/runtime";
+import { useFileMetadata } from "../../hooks/useFileMetadata";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { formatFilePathForClipboard } from "@onicode/client-runtime/media-actions";
 import {
@@ -11,23 +8,12 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
-import {
-  AuthFilesystemReadScope,
-  type ContextMenuSource,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@onicode/contracts";
-import {
-  memo,
-  useContext,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-  type ReactNode,
-} from "react";
+import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
+import { memo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useGT, useMessages } from "gt-react";
-import { FolderIcon } from "~/icons";
+import { FolderIcon } from "lucide-react";
 
-import { contextMenuSourceOf, requestContextMenuOnMenuKey } from "../../contextMenuSource";
+import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import { shouldOpenMarkdownFileLinkInEditor } from "../../markdown-links";
@@ -81,8 +67,6 @@ interface MarkdownFileLinkProps {
 
 const MARKDOWN_FILE_LINK_CLASS_NAME = "chat-markdown-file-link";
 
-const DIRECTORY_CHECK_LIMIT_MS = 400;
-
 export const MarkdownFileLink = memo(function MarkdownFileLink({
   environmentId,
   href,
@@ -110,33 +94,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   resolveDragPath,
   children,
 }: MarkdownFileLinkProps) {
-  const gt = useGT();
   const m = useMessages();
+  const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
-  const metadataThreadRef = useContext(FileMetadataThreadContext);
-  // Asked when the menu opens, not on render: a chat can hold many file links.
-  const isKnownDirectory = async () => {
-    if (!environmentId || !readEnvironmentScope(environmentId, AuthFilesystemReadScope)) {
-      return false;
-    }
-    // iconPath has its position stripped already; a name ending in `:<digits>` stays whole.
-    const query = getFileMetadataQueryAtom(
-      environmentId,
-      iconPath,
-      undefined,
-      metadataThreadRef,
-      true,
-    );
-    if (!query) return false;
-    const isDirectory = executeAtomQuery(appAtomRegistry, query, { reportFailure: false }).then(
-      (result) => result._tag === "Success" && result.value?.kind === "directory",
-    );
-    // A slow or stalled remote must not hold the menu; an unknown kind still offers Download.
-    return Promise.race([
-      isDirectory,
-      new Promise<boolean>((resolve) => setTimeout(resolve, DIRECTORY_CHECK_LIMIT_MS, false)),
-    ]);
-  };
+  const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -287,7 +248,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         stackedThreadToast({
           type: "error",
           title: failureTitle,
-          description: error instanceof Error ? error.message : gt`An error occurred.`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, m) ?? error.message)
+              : gt`An error occurred.`,
         }),
       );
     });
@@ -302,7 +266,6 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
     try {
       const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath }, m);
-      const isDirectory = onDownload ? await isKnownDirectory() : false;
       const openInDiff = resolveOpenInDiff?.() ?? null;
       const clicked = await api.contextMenu.show(
         [
@@ -429,9 +392,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       data-markdown-copy={copyMarkdown}
       data-spoken-file={spoken ? "" : undefined}
       onClick={handlePrimaryClick}
-      onKeyDown={requestContextMenuOnMenuKey}
       onAuxClick={preventMiddleClick}
       onContextMenu={handleContextMenu}
+      onKeyDown={openContextMenuFromKeyboard}
     >
       <FileTagChipContent
         icon={
@@ -455,8 +418,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       data-markdown-copy={copyMarkdown}
       data-spoken-file={spoken ? "" : undefined}
       onClick={handleContextMenu}
-      onKeyDown={requestContextMenuOnMenuKey}
       onContextMenu={handleContextMenu}
+      onKeyDown={openContextMenuFromKeyboard}
     >
       <FileTagChipContent
         icon={
@@ -483,7 +446,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         onClick={hasPrimaryAction ? handlePrimaryClick : handleContextMenu}
         onAuxClick={preventMiddleClick}
         onContextMenu={handleContextMenu}
-        onKeyDown={requestContextMenuOnMenuKey}
+        onKeyDown={openContextMenuFromKeyboard}
       >
         <MarkdownLinkContext value>{children}</MarkdownLinkContext>
       </a>

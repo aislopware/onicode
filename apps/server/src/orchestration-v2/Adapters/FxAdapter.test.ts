@@ -225,7 +225,7 @@ describe("FxAdapter", () => {
             AcpScript.outbound("session/new", {
               cwd: "<workspace>",
               mcpServers: "<any>",
-              _meta: { fx: { profileMcpServers: false } },
+              _meta: { fx: { profileMcpServers: true } },
             }),
             AcpScript.answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes })),
             ...setConfig(
@@ -238,9 +238,6 @@ describe("FxAdapter", () => {
       { discard: true },
     ).pipe(Effect.provide(testLayer)),
   );
-
-  // fx 0.0.18 advertises native steering: a `session/prompt` with `_meta.fx.steer` joins the
-  // running turn at its next model boundary instead of cancelling it (fx.sh/docs/using-fx/acp).
 
   it.effect("keeps supervised sessions in the mode set by their runtime policy", () =>
     openFxSession({
@@ -255,7 +252,7 @@ describe("FxAdapter", () => {
         AcpScript.outbound("session/new", {
           cwd: "<workspace>",
           mcpServers: "<any>",
-          _meta: { fx: { profileMcpServers: false } },
+          _meta: { fx: { profileMcpServers: true } },
         }),
         AcpScript.answer(
           "session/new",
@@ -265,9 +262,6 @@ describe("FxAdapter", () => {
       ],
     }).pipe(Effect.provide(testLayer)),
   );
-
-  // `fx status` names a gateway model, but this loaded session runs on Codex,
-  // whose catalog lacks it: the backend goes back first.
 
   it.effect("switches the session's backend, then its model, for a backend's model", () =>
     openFxSession({

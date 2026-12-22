@@ -1,8 +1,8 @@
 import type { ScopedThreadRef } from "@onicode/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
-import { T, useGT, select } from "gt-react";
-import { ArrowLeftIcon, ExternalLinkIcon } from "~/icons";
+import { type M, useMessages, T, useGT, select } from "gt-react";
+import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -22,19 +22,14 @@ interface CrumbsPullRequest {
   readonly title: string;
 }
 
-const openNumberContextMenu = (
-  event: ReactMouseEvent,
-  detail: CrumbsPullRequest,
-  open: (url: string) => Promise<void>,
-): void => {
+const openNumberContextMenu = (event: ReactMouseEvent, detail: CrumbsPullRequest, m: M): void => {
   event.preventDefault();
   event.stopPropagation();
   void showPullRequestLinkContextMenu({
     url: detail.url,
-    openLabel: openOnHostLabel(sourceControlClients.get(detail.provider)),
+    openLabel: openOnHostLabel(sourceControlClients.get(detail.provider), m),
     position: { x: event.clientX, y: event.clientY },
     source: contextMenuSourceOf(event),
-    open,
   });
 };
 
@@ -79,6 +74,7 @@ function NumberLink({
   openOnHostText: string;
   focusable: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
   return (
@@ -91,7 +87,7 @@ function NumberLink({
           onAuxClick={(event) => {
             if (event.button === 1) void openLink(detail.url, { event }).catch(console.error);
           }}
-          onContextMenu={(event) => openNumberContextMenu(event, detail, openLink)}
+          onContextMenu={(event) => openNumberContextMenu(event, detail, m)}
           className={cn(
             "inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium underline-offset-2 hover:underline",
             toneClassName,

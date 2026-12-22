@@ -1,11 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import type { StaticScreenProps } from "@react-navigation/native";
 import {
   hasIssueTrackerTeams,
   issueTrackerBindings,
   issueTrackerSummary,
 } from "@onicode/client-runtime/state/issue-trackers";
-import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  sourceControlProviderSummary,
+} from "@onicode/client-runtime/source-control-clients";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
@@ -33,12 +36,9 @@ import { SettingsSection } from "./components/SettingsSection";
 import {
   SourceControlHostFieldsForm,
   SourceControlTokenForm,
-  sourceControlProviderSummary,
 } from "./components/SourceControlProvidersSection";
 import { AppSignInRow } from "./components/SourceControlSignInSection";
 import type { SettingsTarget } from "./settings-environment-filter";
-import { leaveSettingsPage } from "./settings-navigation";
-import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 
 /** The environment a detail page edits, once it is connected, and whether this session may. */
 function useDetailEnvironment(environmentId: EnvironmentId) {
@@ -174,7 +174,6 @@ export function SettingsIssueTrackerRouteScreen({
 }>) {
   const gt = useGT();
   const messages = useMessages();
-  const navigation = useNavigation();
   const { environmentId } = route.params;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const query = useEnvironmentQuery(
@@ -191,7 +190,7 @@ export function SettingsIssueTrackerRouteScreen({
     route.params.accountId === undefined &&
     (tracker.connected ||
       (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
-    environment != null;
+    environment?.serverConfig.environment.capabilities.issueTrackerAccounts === true;
   return (
     <DetailPage title={tracker?.displayName ?? gt`Issue tracker`}>
       {!environment || !tracker ? (
@@ -206,19 +205,6 @@ export function SettingsIssueTrackerRouteScreen({
               environmentId={environmentId}
               tracker={tracker}
               disabled={disabled}
-              // Disconnecting an added account removes it, as its row goes on desktop.
-              onDisconnected={
-                route.params.accountId === undefined
-                  ? undefined
-                  : () => {
-                      if (navigation.isFocused())
-                        leaveSettingsPage(
-                          navigation,
-                          workspaceHasColumns(),
-                          "SettingsEnvironmentSourceControl",
-                        );
-                    }
-              }
             />
           </SettingsSection>
           {usable && hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data)) ? (

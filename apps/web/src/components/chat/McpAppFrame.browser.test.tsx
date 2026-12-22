@@ -190,7 +190,7 @@ describe("McpAppFrame", () => {
   });
 
   it("opens a same-environment thread link in Onicode instead of a browser tab", async () => {
-    const target = "oni-thread://v2/environment/other-thread";
+    const target = "https://app.t3.codes/threads/environment/other-thread";
     setup(
       injectMcpAppDocumentBootstrap(
         `<script>

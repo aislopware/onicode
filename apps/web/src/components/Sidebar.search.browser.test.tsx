@@ -8,6 +8,7 @@ import "~/index.css";
 
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import * as primaryAuth from "~/environments/primary/auth";
 import { getRouter } from "~/router";
 import { useSearchQueryHistoryStore } from "~/searchQueryHistoryStore";
 import {
@@ -18,18 +19,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
-vi.mock(import("~/environments/primary/target"), async (original) => {
-  const [actual, { fakePrimaryEnvironmentTarget }] = await Promise.all([
-    original(),
-    import("../../test/fakeEnvironment"),
-  ]);
-  return {
-    ...actual,
-    readPrimaryEnvironmentTarget: fakePrimaryEnvironmentTarget,
-    resolvePrimaryEnvironmentHttpUrl: (pathname: string) =>
-      new URL(pathname, fakePrimaryEnvironmentTarget().httpBaseUrl).toString(),
-  };
-});
+vi.mock("~/environments/primary/auth", { spy: true });
 vi.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }));
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -57,6 +47,11 @@ async function openSearchApp(history: ReadonlyArray<string> = []) {
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  stack.use(
+    vi
+      .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
+      .mockResolvedValue({ status: "authenticated" }),
+  );
   await page.viewport(1400, 900);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${second.id}`] }),

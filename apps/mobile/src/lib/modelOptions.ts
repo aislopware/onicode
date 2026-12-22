@@ -16,11 +16,10 @@ import type {
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
 } from "@onicode/contracts";
 import { normalizeSelectionOptions } from "@onicode/shared/model";
 import { resolveModelShortName } from "@onicode/client-runtime/provider-clients";
-import { isProviderPickerReady } from "@onicode/client-runtime/providerPickerReadiness";
 import { resolveProvidersForCwd } from "@onicode/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@onicode/client-runtime/state/unstarted-thread-model";
 
@@ -86,16 +85,14 @@ function providerDisplayLabel(provider: {
 
 function isProviderEnabledForProject(
   config: OniServerConfig | null | undefined,
-  provider:
-    | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
-    | undefined,
+  provider: OniServerConfig["providers"][number] | undefined,
   projectId: ProjectId | null,
 ): boolean {
   if (!provider) {
     return false;
   }
   return config?.settings
-    ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
+    ? resolveReportedProviderEnabled(config.settings, projectId, provider)
     : provider.enabled;
 }
 
@@ -115,9 +112,7 @@ function isProjectDisabledOverride(
 
 function isDisabledForProject(
   config: OniServerConfig | null | undefined,
-  provider:
-    | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
-    | undefined,
+  provider: OniServerConfig["providers"][number] | undefined,
   instanceId: ModelSelection["instanceId"],
   projectId: ProjectId | null,
 ): boolean {
@@ -138,10 +133,7 @@ function selectionDriver(
 }
 
 /** Whether the environment's managed policy leaves this driver out; the server refuses its turns. */
-function isDriverDisallowed(
-  config: OniServerConfig | null | undefined,
-  driver: string | undefined,
-) {
+function isDriverDisallowed(config: OniServerConfig | null | undefined, driver: string | undefined) {
   // Most environments have no policy, and the driver kind check runs a schema per provider.
   const policy = config?.managedPolicy;
   return (
@@ -346,38 +338,6 @@ export function withStoredThreadModelOptions(
   return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
 }
 
-export type NoModelReason = "checking" | "policy" | "project" | "environment";
-
-/** Why the picker offers no model when the cause is not a missing provider, or null. */
-export function noModelReason(
-  config: OniServerConfig | null | undefined,
-  projectId: ProjectId | null,
-): NoModelReason | null {
-  const providers = config?.providers ?? [];
-  if (
-    providers.some(
-      (provider) =>
-        provider.checking === true &&
-        !isDriverDisallowed(config, provider.driver) &&
-        isProviderEnabledForProject(config, provider, projectId),
-    )
-  ) {
-    return "checking";
-  }
-  const reasons = new Set<NoModelReason>();
-  for (const provider of providers) {
-    if (!isProviderPickerReady({ ...provider, enabled: true })) continue;
-    if (isDriverDisallowed(config, provider.driver)) reasons.add("policy");
-    else if (isProjectDisabledOverride(config, provider.instanceId, projectId))
-      reasons.add("project");
-    else if (!isProviderEnabledForProject(config, provider, projectId)) reasons.add("environment");
-  }
-  // A setting the user can change is the more useful pointer.
-  return (
-    (["project", "environment", "policy"] as const).find((reason) => reasons.has(reason)) ?? null
-  );
-}
-
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
 // settings each rebuild options for every model it offers, hundreds with some providers.
 const modelOptionsCache = new WeakMap<OniServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
@@ -489,11 +449,10 @@ function computeModelOptions(
     if (
       !matchesLockedProvider(provider) ||
       isDriverDisallowed(config, provider.driver) ||
-      // As on desktop, the project's settings decide whether the instance is on.
-      !isProviderPickerReady({
-        ...provider,
-        enabled: isProviderEnabledForProject(config, provider, projectId),
-      })
+      !isProviderEnabledForProject(config, provider, projectId) ||
+      !provider.installed ||
+      provider.auth.status === "unauthenticated" ||
+      (provider.driver === "antigravity" && provider.availability === "unavailable")
     ) {
       continue;
     }
@@ -598,11 +557,7 @@ function computeModelOptions(
         isLegacy: model?.isLegacy === true,
         isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
-        (provider !== undefined &&
-          !isProviderPickerReady({
-            ...provider,
-            enabled: isProviderEnabledForProject(config, provider, projectId),
-          })) ||
+        (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
         provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }
           : {}),

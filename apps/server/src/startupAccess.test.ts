@@ -28,7 +28,6 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import {
   acceptsPrivateNetworkConnection,
-  acceptsTailnetConnection,
   closeNonPrivateNetworkConnections,
   headlessServeOutput,
   loopbackUrlHostForAddress,
@@ -101,39 +100,6 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
       interfaces: { "br-lan": [ipv4("192.168.10.20")], docker0: [ipv4("172.17.0.1")] },
     }),
   ).toBe("http://192.168.10.20:3773");
-  expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
-      platform: "linux",
-      interfaces: { "br-test": [ipv4("10.99.0.1")], eth0: [ipv4("192.168.1.42")] },
-    }),
-  ).toBe("http://192.168.1.42:3773");
-  expect(
-    resolveHeadlessConnectionString("::", 3773, {
-      platform: "linux",
-      interfaces: {
-        "br-test": [ipv4("10.99.0.1")],
-        eth0: [
-          {
-            ...ipv4("2001:db8::5"),
-            family: "IPv6",
-            netmask: "ffff:ffff:ffff:ffff::",
-            scopeid: 0,
-            cidr: "2001:db8::5/64",
-          },
-        ],
-      },
-    }),
-  ).toBe("http://[2001:db8::5]:3773");
-  expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
-      platform: "linux",
-      tailnetOnly: true,
-      interfaces: {
-        cni0: [ipv4("100.64.0.1")],
-        "br-3f2a1b4c5d6e": [ipv4("100.64.1.1")],
-      },
-    }),
-  ).toBe("http://127.0.0.1:3773");
 });
 
 it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exists", () => {
@@ -177,65 +143,6 @@ it("names the bound loopback address instead of localhost", () => {
   expect(resolveLocalOrigin("192.168.1.42", 3773)).toBe("http://192.168.1.42:3773");
 });
 
-it("advertises IPv6 only on an IPv6 wildcard bind, after real IPv4 and before container IPv4", () => {
-  const ipv6 = (address: string): NodeOS.NetworkInterfaceInfo => ({
-    ...ipv4(address),
-    family: "IPv6",
-    netmask: "ffff:ffff:ffff:ffff::",
-    scopeid: 0,
-    cidr: `${address}/64`,
-  });
-  const pair = (host: string, interfaces: Record<string, NodeOS.NetworkInterfaceInfo[]>) =>
-    resolveHeadlessConnectionString(host, 3773, { interfaces, platform: "linux" });
-  const interfaces = {
-    docker0: [ipv4("172.17.0.1")],
-    eth0: [ipv6("fe80::1"), ipv6("febf::2"), ipv6("2001:db8::5")],
-  };
-  expect(pair("::", interfaces)).toBe("http://[2001:db8::5]:3773");
-  expect(pair("::", { ...interfaces, wlan0: [ipv4("192.168.1.20")] })).toBe(
-    "http://192.168.1.20:3773",
-  );
-  expect(pair("0.0.0.0", interfaces)).toBe("http://172.17.0.1:3773");
-  expect(pair("0.0.0.0", { eth0: [ipv6("2001:db8::5")] })).toBe("http://127.0.0.1:3773");
-  expect(pair("::", { eth0: [ipv6("fe80::1")] })).toBe("http://[::1]:3773");
-});
-
-it.each([true, false])(
-  "skips Windows VirtualBox and VMware host-only adapters (private-network listener: %s)",
-  (privateNetworkOnly) => {
-    const hostOnly = {
-      "VirtualBox Host-Only Network": [{ ...ipv4("192.168.56.1"), mac: "0a:00:27:00:00:0a" }],
-      "VMware Network Adapter VMnet8": [{ ...ipv4("192.168.159.1"), mac: "00:50:56:c0:00:08" }],
-    };
-    const pair = (interfaces: Record<string, NodeOS.NetworkInterfaceInfo[]>) =>
-      resolveHeadlessConnectionString("0.0.0.0", 3773, {
-        interfaces,
-        privateNetworkOnly,
-        platform: "win32",
-      });
-    expect(
-      pair({ ...hostOnly, "Wi-Fi": [{ ...ipv4("192.168.1.20"), mac: "3c:22:fb:12:34:56" }] }),
-    ).toBe("http://192.168.1.20:3773");
-    // Only a wildcard listener open to every network falls back to a host-only adapter.
-    expect(pair(hostOnly)).toBe(
-      privateNetworkOnly ? "http://127.0.0.1:3773" : "http://192.168.56.1:3773",
-    );
-  },
-);
-
-it.each([true, false])(
-  "skips NixOS container and systemd-nspawn veths for a pairing URL (private-network listener: %s)",
-  (privateNetworkOnly) => {
-    expect(
-      resolveHeadlessConnectionString("0.0.0.0", 3773, {
-        interfaces: { "ve-jellyfin": [ipv4("192.168.53.193")], eth0: [ipv4("192.168.0.18")] },
-        privateNetworkOnly,
-        platform: "linux",
-      }),
-    ).toBe("http://192.168.0.18:3773");
-  },
-);
-
 it("targets the bound interface when the listener binds a specific address", () => {
   const hostFor = (ip: string) =>
     loopbackUrlHostForAddress(NetAddress.inetAddressFromIpStringUnsafe(ip, 3773));
@@ -267,22 +174,6 @@ describe("acceptsPrivateNetworkConnection", () => {
   });
 });
 
-describe("acceptsTailnetConnection", () => {
-  const accepts = (localAddress: string | undefined, remoteAddress: string | undefined) =>
-    acceptsTailnetConnection({ localAddress, remoteAddress });
-
-  it("serves loopback, which Tailscale Serve uses, and tailnet peers only", () => {
-    expect(accepts("127.0.0.1", "127.0.0.1")).toBe(true);
-    expect(accepts("::1", "::1")).toBe(true);
-    expect(accepts("::ffff:100.101.102.103", "::ffff:100.90.1.2")).toBe(true);
-    expect(accepts("192.168.1.20", "192.168.1.31")).toBe(false);
-    // A LAN client that reaches the tailnet address through this machine's routes.
-    expect(accepts("100.101.102.103", "192.168.1.31")).toBe(false);
-    expect(accepts("127.0.0.1", "100.90.1.2")).toBe(false);
-    expect(accepts(undefined, "100.90.1.2")).toBe(false);
-  });
-});
-
 describe("closeNonPrivateNetworkConnections", () => {
   it.effect("logs the local and remote address of a connection it closes", () =>
     Effect.gen(function* () {
@@ -305,25 +196,6 @@ describe("closeNonPrivateNetworkConnections", () => {
       const line = Logger.formatLogFmt.log(warnings[0]!);
       expect(line).toMatch(/localAddress\W+undefined/);
       expect(line).toMatch(/remoteAddress\W+undefined/);
-    }),
-  );
-
-  it.effect("names the tailnet when a tailnet-only gate closes a connection", () =>
-    Effect.gen(function* () {
-      const warnings: Array<Logger.Options<unknown>> = [];
-      const server = NodeHttp.createServer();
-      yield* closeNonPrivateNetworkConnections(server, "tailnet").pipe(
-        Effect.provide(
-          Logger.layer([Logger.make((entry) => warnings.push(entry))], {
-            mergeWithExisting: false,
-          }),
-        ),
-      );
-      const socket = new NodeNet.Socket();
-      server.emit("connection", socket);
-
-      expect(socket.destroyed).toBe(true);
-      expect(Logger.formatLogFmt.log(warnings[0]!)).toMatch(/outside the tailnet/);
     }),
   );
 });

@@ -25,13 +25,11 @@ import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@onicode/client-runtime/state/project-grouping";
-import { isMacPlatform, resolveEventKeys } from "@onicode/shared/keybindings";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   buildSidebarProjectSnapshots,
   resolveSidebarProjectScopeKeys,
-  type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
@@ -45,19 +43,6 @@ import { useUiStateStore } from "../uiStateStore";
 import { type CommandHandler, registerCommands } from "./dispatcher";
 
 const CHAT_ROUTE_ID = "/_chat";
-const APP_ZOOM_KEYS = ["=", "+", "-", "0"];
-
-// Electron's zoom accelerators: Mod with = - 0, plus Shift only for + (Shift+=).
-function isAppZoomChord(event: KeyboardEvent): boolean {
-  const mac = isMacPlatform(navigator.platform);
-  const mod = mac ? event.metaKey : event.ctrlKey;
-  const otherMod = mac ? event.ctrlKey : event.metaKey;
-  if (!mod || otherMod || event.altKey) return false;
-  const keys = resolveEventKeys(event);
-  return event.shiftKey
-    ? keys.has("+") || keys.has("=")
-    : APP_ZOOM_KEYS.some((key) => keys.has(key));
-}
 
 /**
  * New-thread and preview commands, live while a chat route is showing and no
@@ -131,17 +116,6 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       },
       m,
     );
-  // The folder sidebar's New always opens the picker, so its scope is ignored there too.
-  const readScopedProjectGroups = (groups: readonly SidebarProjectSnapshot[]) => {
-    const settings = getClientSettings();
-    if (settings.boringSidebarEnabled) return [];
-    const scopeKeys = resolveSidebarProjectScopeKeys({
-      groups,
-      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
-      settings: selectProjectGroupingSettings(settings),
-    });
-    return pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey));
-  };
   const canOperatePreview = (environmentId: EnvironmentId) =>
     readEnvironmentScope(environmentId, AuthPreviewOperateScope);
 
@@ -158,24 +132,13 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     });
   };
 
-  const runPreviewAction = (action: PreviewAction, event: KeyboardEvent) => {
-    claim(event);
-    const environmentId = readRouteEnvironmentId();
-    if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
-  };
-
   const previewCommand =
     (action: PreviewAction): CommandHandler =>
     (event) => {
       if (!isBrowserSurfaceFocused()) return false;
-      runPreviewAction(action, event);
-    };
-  // Unclaimed, app zoom chords reach the desktop menu accelerators or the browser's own zoom.
-  const zoomCommand =
-    (action: PreviewAction): CommandHandler =>
-    (event) => {
-      if (isAppZoomChord(event) && !isBrowserSurfaceFocused()) return false;
-      runPreviewAction(action, event);
+      claim(event);
+      const environmentId = readRouteEnvironmentId();
+      if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
     };
 
   return registerCommands(
@@ -192,10 +155,19 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       },
       "chat.new": (event) => {
         const groups = readProjectGroups();
+        const settings = getClientSettings();
+        const scopeKeys = resolveSidebarProjectScopeKeys({
+          groups,
+          keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+          settings: selectProjectGroupingSettings(settings),
+        });
         const { activeThread, activeDraftThread } = readThreadContext();
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
-          scopedProjectGroups: readScopedProjectGroups(groups),
+          // The folder sidebar's header button always opens the picker.
+          scopedProjectGroups: settings.boringSidebarEnabled
+            ? []
+            : pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
           viewed: activeThread ?? activeDraftThread,
         });
         if (scopedProjectRef) {
@@ -236,9 +208,9 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       },
       "preview.refresh": previewCommand("refresh"),
       "preview.focusUrl": previewCommand("focus-url"),
-      "preview.zoomIn": zoomCommand("zoom-in"),
-      "preview.zoomOut": zoomCommand("zoom-out"),
-      "preview.resetZoom": zoomCommand("reset-zoom"),
+      "preview.zoomIn": previewCommand("zoom-in"),
+      "preview.zoomOut": previewCommand("zoom-out"),
+      "preview.resetZoom": previewCommand("reset-zoom"),
       "preview.find": (event) => {
         if (!isPanelFindAvailable()) return false;
         const environmentId = readRouteEnvironmentId();

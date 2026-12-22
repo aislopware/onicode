@@ -9,6 +9,8 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Version output must flush before Electron exits, without acquiring the runtime.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -17,7 +19,6 @@ import * as Layer from "effect/Layer";
 
 import * as Electron from "electron";
 
-import { ClientCapabilities } from "@onicode/client-runtime/platform";
 import * as NetService from "@onicode/shared/Net";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { WindowsPathRegistry, makeWindowsPathReader } from "@onicode/shared/shell";
@@ -37,10 +38,9 @@ import * as DesktopApp from "./app/DesktopApp.ts";
 import * as DesktopAppActivation from "./app/DesktopAppActivation.ts";
 import * as DesktopWebLinks from "./app/DesktopWebLinks.ts";
 import * as DesktopAppIdentity from "./app/DesktopAppIdentity.ts";
-import * as DesktopCrashReporting from "./app/DesktopCrashReporting.ts";
 import * as DesktopConnectionCatalogStore from "./app/DesktopConnectionCatalogStore.ts";
+import * as DesktopClerk from "./app/DesktopClerk.ts";
 import * as DesktopCustomFrontend from "./app/DesktopCustomFrontend.ts";
-import * as DesktopDeepLinks from "./app/DesktopDeepLinks.ts";
 import * as DesktopCliCommand from "./app/DesktopCliCommand.ts";
 import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopAssets from "./app/DesktopAssets.ts";
@@ -48,7 +48,6 @@ import * as DesktopClockFormat from "./app/DesktopClockFormat.ts";
 import * as DesktopPrimaryPaste from "./app/DesktopPrimaryPaste.ts";
 import * as DesktopBackendConfiguration from "./backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./backend/DesktopBackendPool.ts";
-import * as DesktopLocalBootstraps from "./backend/DesktopLocalBootstraps.ts";
 import * as DesktopLocalEnvironmentAuth from "./backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopNetworkInterfaces from "./backend/DesktopNetworkInterfaces.ts";
 import * as DesktopEnvironment from "./app/DesktopEnvironment.ts";
@@ -61,7 +60,6 @@ import * as DesktopServerExposure from "./backend/DesktopServerExposure.ts";
 import * as DesktopClientSettings from "./settings/DesktopClientSettings.ts";
 import * as DesktopSavedEnvironments from "./settings/DesktopSavedEnvironments.ts";
 import * as DesktopSnapShot from "./snapShot/DesktopSnapShot.ts";
-import * as DesktopProfilePipe from "./profileSync/DesktopProfilePipe.ts";
 import * as DesktopAppSettings from "./settings/DesktopAppSettings.ts";
 import * as DesktopPreReadyFileSystem from "./app/DesktopPreReadyFileSystem.ts";
 import * as DesktopPreReadyPlatform from "./app/DesktopPreReadyPlatform.ts";
@@ -87,6 +85,15 @@ import * as DesktopWslBackend from "./wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "./wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslServerTree from "./wsl/DesktopWslServerTree.ts";
 
+if (process.argv.includes("--version")) {
+  try {
+    NodeFS.writeSync(process.stdout.fd, `${Electron.app.getVersion()}\n`);
+  } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "EPIPE") throw error;
+  }
+  Electron.app.exit(0);
+}
+
 const layerDesktopEnvironment = Layer.unwrap(
   Effect.gen(function* () {
     const metadata = yield* Effect.service(ElectronApp.ElectronApp).pipe(
@@ -94,16 +101,13 @@ const layerDesktopEnvironment = Layer.unwrap(
     );
     const platform = yield* HostProcess.Platform;
     const processArch = yield* HostProcess.Architecture;
-    return Layer.merge(
-      DesktopEnvironment.layer({
-        dirname: __dirname,
-        homeDirectory: NodeOS.homedir(),
-        platform,
-        processArch,
-        ...metadata,
-      }),
-      Layer.succeed(ClientCapabilities.ClientAppVersion, metadata.appVersion),
-    );
+    return DesktopEnvironment.layer({
+      dirname: __dirname,
+      homeDirectory: NodeOS.homedir(),
+      platform,
+      processArch,
+      ...metadata,
+    });
   }),
 );
 
@@ -158,7 +162,6 @@ const layerDesktopFoundation = Layer.mergeAll(
   DesktopObservability.layer,
   DesktopRendererHistory.layer,
   AppleSpeech.layer,
-  DesktopProfilePipe.layer.pipe(Layer.provide(DesktopManagedPolicy.layer)),
 ).pipe(Layer.provideMerge(layerDesktopEnvironment));
 
 const layerDesktopSsh = layerDesktopSshEnvironment.pipe(
@@ -197,7 +200,6 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
   Layer.provide(
     Layer.succeed(
       WindowsPathRegistry,
-      // oxlint-disable-next-line no-restricted-imports -- lazy Windows-only FFI lookup for DesktopShellEnvironment, never loaded at startup
       makeWindowsPathReader(() => import("koffi")),
     ),
   ),
@@ -221,10 +223,6 @@ const layerDesktopLocalEnvironmentAuth = DesktopLocalEnvironmentAuth.layer.pipe(
   Layer.provideMerge(layerDesktopBackend),
 );
 
-const layerDesktopLocalBootstraps = DesktopLocalBootstraps.layer.pipe(
-  Layer.provideMerge(layerDesktopBackend),
-);
-
 const layerDesktopApplication = Layer.mergeAll(
   DesktopLifecycle.layer,
   layerDesktopAppActivation,
@@ -245,16 +243,11 @@ const layerDesktopApplication = Layer.mergeAll(
   // Updates closes the same tunnels the SSH IPC opens before quitAndInstall.
   Layer.provideMerge(layerDesktopSsh),
   Layer.provideMerge(layerDesktopWslBackend),
-  Layer.provideMerge(layerDesktopLocalBootstraps),
   Layer.provideMerge(layerDesktopLocalEnvironmentAuth),
 );
 
-// Deep links resolve userData and listen for launch links before Electron is ready, so they and
-// crash reporting get the synchronous FileSystem.
-const layerDesktopDeepLinks = DesktopCrashReporting.layer.pipe(
-  // Sentry registers its renderer protocol, which Electron accepts only before ready, and keeps
-  // its queue under the userData path that deep links resolve first.
-  Layer.provideMerge(DesktopDeepLinks.layer),
+// Clerk resolves userData before Electron is ready, so it gets the synchronous FileSystem.
+const layerDesktopClerk = DesktopClerk.layer.pipe(
   Layer.provide(DesktopPreReadyFileSystem.layer),
   Layer.provideMerge(ElectronShell.layer),
   Layer.provideMerge(layerDesktopEnvironment),
@@ -269,10 +262,10 @@ const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
   Layer.provideMerge(layerElectron),
 );
 
-// Pre-ready setup must not yield before userData is set and launch-link listeners register.
-const layerDesktopRuntime = layerDesktopDeepLinks.pipe(
-  Layer.flatMap((deepLinksContext) =>
-    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(deepLinksContext))),
+// Pre-ready setup and Clerk must not yield before Clerk registers its scheme.
+const layerDesktopRuntime = layerDesktopClerk.pipe(
+  Layer.flatMap((clerkContext) =>
+    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(clerkContext))),
   ),
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );

@@ -1,10 +1,8 @@
 import { build } from "esbuild"
-import { execFileSync, execSync } from "node:child_process"
+import { execSync } from "node:child_process"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import * as path from "node:path"
 import { parseArgs } from "node:util"
-import { gzipSync } from "node:zlib"
 import { chromium } from "playwright"
 
 const { values: args } = parseArgs({
@@ -16,63 +14,28 @@ const { values: args } = parseArgs({
     "time-only": { type: "boolean", default: false },
     "ssr-only": { type: "boolean", default: false },
     profile: { type: "string" },
-    base: { type: "string" },
     chromium: { type: "string" }
   }
 })
 
-if (args.base !== undefined && args.profile !== undefined) {
-  throw new Error("--base and --profile can't be combined")
-}
-const isReact = (variant) => variant.startsWith("react-")
 const variants = (args.profile?.split(":")[0] ?? args.variants).split(",")
-  .flatMap((v) =>
-    args.base === undefined || isReact(v) ? [v] : [v, v + "@" + args.base]
-  )
-const nameOf = (variant) => variant.split("@")[0]
-// React is a dev dependency of effect, for this baseline only.
-const reactModules = path.join(process.cwd(), "packages/effect/node_modules")
+const isReact = (variant) => variant.startsWith("react-")
+// React is a dev dependency of effect/ui, for this baseline only.
+const reactModules = path.join(process.cwd(), "packages/ui/node_modules")
 const bundles = {
-  effect: { name: "rows", entry: path.join(import.meta.dirname, "entry.ts") },
-  base: { name: "rows@" + args.base },
-  react: { name: "rows-react", entry: path.join(import.meta.dirname, "react.mjs") }
-}
-const bundleOf = (variant) =>
-  isReact(variant)
-    ? bundles.react
-    : variant.includes("@")
-    ? bundles.base
-    : bundles.effect
-if (args.base !== undefined) {
-  // Both revisions use this checkout's workload; missing base exports fail the build.
-  // Effect has no runtime dependencies, so the base needs no install.
-  const dir = fs.mkdtempSync(path.join(tmpdir(), "effect-rows-base-"))
-  process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }))
-  execFileSync("tar", ["-x", "-C", dir], {
-    input: execFileSync("git", [
-      "archive",
-      args.base,
-      "tsconfig.base.json",
-      "packages/effect/package.json",
-      "packages/effect/tsconfig.json",
-      "packages/effect/src"
-    ], { maxBuffer: 1 << 30 })
-  })
-  const rows = path.join(dir, "packages/effect/benchmark/ui/rows")
-  fs.mkdirSync(rows, { recursive: true })
-  for (const file of ["entry.ts", "harness.ts"]) {
-    fs.copyFileSync(path.join(import.meta.dirname, file), path.join(rows, file))
+  effect: {
+    entry: "entry.ts",
+    out: path.join(process.cwd(), "scratchpad/rows.bundle.js")
+  },
+  react: {
+    entry: "react.mjs",
+    out: path.join(process.cwd(), "scratchpad/rows-react.bundle.js")
   }
-  bundles.base.entry = path.join(rows, "entry.ts")
-  console.log(
-    "base " + args.base + " = " +
-      execFileSync("git", ["rev-parse", "--short", args.base]).toString().trim()
-  )
 }
-// Bundles stay in memory, so a page never loads one that another run rewrote.
+const bundleOf = (variant) => isReact(variant) ? bundles.react : bundles.effect
 for (const bundle of new Set(variants.map(bundleOf))) {
-  const result = await build({
-    entryPoints: [bundle.entry],
+  await build({
+    entryPoints: [path.join(import.meta.dirname, bundle.entry)],
     bundle: true,
     minify: args.profile === undefined,
     format: "iife",
@@ -81,20 +44,9 @@ for (const bundle of new Set(variants.map(bundleOf))) {
     define: { "process.env.NODE_ENV": "\"production\"" },
     conditions: ["production"],
     nodePaths: bundle === bundles.react ? [reactModules] : [],
-    write: false,
+    outfile: bundle.out,
     logLevel: "error"
   })
-  bundle.code = result.outputFiles[0].text
-}
-if (args.profile === undefined) {
-  // Sizes include all variants, the harness and SSR. Compare the same bundle across revisions.
-  for (const bundle of new Set(variants.map(bundleOf))) {
-    const code = Buffer.from(bundle.code)
-    console.log(
-      bundle.name + " bundle: " + (code.length / 1000).toFixed(1) +
-        " kB, gzip " + (gzipSync(code).length / 1000).toFixed(1) + " kB"
-    )
-  }
 }
 
 const which = () => {
@@ -129,18 +81,8 @@ if (variants.some(isReact)) {
 const open = async (variant) => {
   const page = await browser.newPage()
   page.on("pageerror", (error) => console.error("page error:", error.message))
-  // Cross-origin isolation gives performance.now() 5 µs steps instead of 100 µs.
-  await page.route("http://localhost/", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      headers: {
-        "cross-origin-opener-policy": "same-origin",
-        "cross-origin-embedder-policy": "require-corp"
-      },
-      body: "<!doctype html><html><body></body></html>"
-    }))
-  await page.goto("http://localhost/")
-  await page.addScriptTag({ content: bundleOf(variant).code })
+  await page.setContent("<!doctype html><html><body></body></html>")
+  await page.addScriptTag({ path: bundleOf(variant).out })
   return page
 }
 
@@ -153,17 +95,6 @@ const stat = (values) => {
     sorted[0].toFixed(2) + "-" +
     sorted[sorted.length - 1].toFixed(2) + ")"
 }
-// Percentages compare each variant's median with its base median.
-const cells = (list, valuesOf) =>
-  list.map((v) => {
-    const cell = v + " " + stat(valuesOf(v))
-    if (args.base === undefined || !list.includes(v + "@" + args.base)) {
-      return cell
-    }
-    const change = 100 *
-      (median(valuesOf(v)) / median(valuesOf(v + "@" + args.base)) - 1)
-    return cell + " " + (change < 0 ? "" : "+") + change.toFixed(1) + "%"
-  }).join(" | ")
 
 if (args.profile !== undefined) {
   const [variant, op] = args.profile.split(":")
@@ -198,8 +129,6 @@ if (args.profile !== undefined) {
     "scratchpad/rows-" + variant + "-" + op + ".cpuprofile"
   )
   fs.writeFileSync(file, JSON.stringify(profiles.at(-1)))
-  // Keep the bundle for resolving profile line numbers.
-  fs.writeFileSync(file.replace(/cpuprofile$/, "bundle.js"), bundleOf(variant).code)
   const self = new Map()
   let total = 0
   for (const profile of profiles) {
@@ -261,7 +190,7 @@ if (only === undefined || only === "time") {
         const big = op === "create10k"
         results[variant][op].push(
           await page.evaluate(([v, o, w, r]) => window.bench(v, o, w, r), [
-            nameOf(variant),
+            variant,
             op,
             big ? 1 : 2,
             big ? 3 : 9
@@ -275,7 +204,7 @@ if (only === undefined || only === "time") {
   for (const op of ops) {
     console.log(
       op.padEnd(11),
-      cells(variants, (v) => results[v][op])
+      variants.map((v) => v + " " + stat(results[v][op])).join(" | ")
     )
   }
 }
@@ -297,7 +226,7 @@ if (only === undefined || only === "memory") {
         const { usedSize } = await cdp.send("Runtime.getHeapUsage")
         results[variant][key].push(usedSize / 1024 / 1024)
       }
-      await page.evaluate((v) => window.memory.mount(v), nameOf(variant))
+      await page.evaluate((v) => window.memory.mount(v), variant)
       await heap("ready")
       await page.evaluate(() => window.memory.run(1000))
       await heap("1k")
@@ -315,7 +244,7 @@ if (only === undefined || only === "memory") {
   for (const key of keys) {
     console.log(
       key.padEnd(11),
-      cells(variants, (v) => results[v][key])
+      variants.map((v) => v + " " + stat(results[v][key])).join(" | ")
     )
   }
   if (results.plain !== undefined && results.component !== undefined) {
@@ -341,21 +270,18 @@ if ((only === undefined || only === "ssr") && ssrVariants.length > 0) {
     for (let i = 0; i < ssrVariants.length; i++) {
       const variant = ssrVariants[(i + round) % ssrVariants.length]
       const page = await open(variant)
-      const fixture = await page.evaluate(
-        (v) => window.renderTable(v),
-        nameOf(variant)
-      )
+      const fixture = await page.evaluate((v) => window.renderTable(v), variant)
       const client = await open(variant)
       first[variant].push(
         await client.evaluate(([v, f]) => window.hydrateTable(v, f), [
-          nameOf(variant),
+          variant,
           fixture
         ])
       )
       await client.close()
       const runs = []
       for (let j = 0; j < 11; j++) {
-        runs.push(await page.evaluate((v) => window.ssr(v), nameOf(variant)))
+        runs.push(await page.evaluate((v) => window.ssr(v), variant))
       }
       for (const key of keys) {
         results[variant][key].push(median(runs.slice(2).map((run) => run[key])))
@@ -365,7 +291,7 @@ if ((only === undefined || only === "ssr") && ssrVariants.length > 0) {
   }
   console.log(
     "first-hydrate, 1k rows (fresh client page):",
-    cells(ssrVariants, (v) => first[v]),
+    ssrVariants.map((v) => v + " " + stat(first[v])).join(" | "),
     "ms"
   )
   console.log(
@@ -374,7 +300,7 @@ if ((only === undefined || only === "ssr") && ssrVariants.length > 0) {
   for (const key of keys) {
     console.log(
       key.padEnd(11),
-      cells(ssrVariants, (v) => results[v][key])
+      ssrVariants.map((v) => v + " " + stat(results[v][key])).join(" | ")
     )
   }
 }

@@ -29,7 +29,7 @@ import {
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { CheckIcon, LinkIcon, MinusIcon, XIcon } from "~/icons";
+import { CheckIcon, LinkIcon, MinusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import {
@@ -40,7 +40,7 @@ import {
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { accessConfig } from "../settings/linkAccess";
+import { accessConfig } from "../auth/ConnectAgentSurface";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
 import {
@@ -137,7 +137,7 @@ function PendingLinkRequest(props: {
   return (
     <div
       data-v2-item-type={item.type}
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
     >
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-sm font-medium text-foreground">
@@ -204,8 +204,8 @@ function LinkRequestDialog(props: {
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
   // Kept with the target it was pasted for, so it never goes to another machine or address.
   const [pasted, setPasted] = useState({ key: "", code: "" });
-  // The saved machine the user chose to paste a code for while this app could not create one.
-  const [manualFor, setManualFor] = useState<EnvironmentId | null>(null);
+  // The target the user chose to paste a code for while this app could not create one.
+  const [manualFor, setManualFor] = useState<string | null>(null);
   const [step, setStep] = useState<LinkStep>("machine");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -247,7 +247,7 @@ function LinkRequestDialog(props: {
     access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
     mintFailed: failedHere,
     pasted: pairingCode.trim().length > 0,
-    pasteChosen: targetId !== null && manualFor === targetId,
+    pasteChosen: manualFor === targetKey,
   } satisfies LinkPairingInput;
   const pairing = linkPairing(pairingInput);
   // Dropped during render, keyed off the machine's own state rather than the form shown.
@@ -444,7 +444,7 @@ function LinkRequestDialog(props: {
                         machine={machine}
                         pairing={waiting}
                         disabled={busy}
-                        onUseCode={() => setManualFor(machine.environmentId)}
+                        onUseCode={() => setManualFor(targetKey)}
                       />
                     ) : (
                       <label className="block space-y-1.5">

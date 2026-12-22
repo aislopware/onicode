@@ -20,9 +20,11 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -31,10 +33,10 @@ import * as Context from "effect/Context";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
-import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
+import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
+import { resolveSymlinkTarget } from "@onicode/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@onicode/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
@@ -82,15 +84,11 @@ export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
   ),
 );
 
-function normalizedRuleShortcut(rule: KeybindingRule): string {
-  const shortcut = parseKeybindingShortcut(rule.key);
-  return (shortcut && encodeShortcut(shortcut)) ?? rule.key;
-}
-
 // Settings sends replace/remove targets in its own normalized spelling, which can differ from a
 // hand-edited file ("cmd+k" vs "meta+k", "a&&b" vs "a && b"), so compare parsed forms.
 function keybindingRuleIdentity(rule: KeybindingRule): string {
-  const key = normalizedRuleShortcut(rule);
+  const shortcut = parseKeybindingShortcut(rule.key);
+  const key = (shortcut && encodeShortcut(shortcut)) ?? rule.key;
   if (rule.when === undefined) return JSON.stringify([rule.command, key, null]);
   const whenAst = parseKeybindingWhenExpression(rule.when);
   return JSON.stringify([rule.command, key, whenAst ? encodeWhenAst(whenAst) : rule.when]);
@@ -137,62 +135,6 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     replaceAlongsideWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
 ];
-
-const DEFAULT_KEYBINDING_IDENTITIES: ReadonlySet<string> = new Set([
-  ...DEFAULT_KEYBINDINGS.map(keybindingRuleIdentity),
-  ...LATE_DEFAULT_KEYBINDINGS.map((entry) => keybindingRuleIdentity(entry.rule)),
-]);
-
-export type KeybindingSyncPlatform = "mac" | "other";
-
-export interface SyncedKeybindingDelta {
-  readonly platform: KeybindingSyncPlatform;
-  readonly ruleKey: string;
-  readonly rule: KeybindingRule;
-}
-
-export interface SyncedKeybindingDeltaPatch {
-  readonly ruleKey: string;
-  readonly rule: KeybindingRule | null;
-}
-
-function keybindingPlatformBucket(platform: NodeJS.Platform): KeybindingSyncPlatform {
-  return platform === "darwin" ? "mac" : "other";
-}
-
-function isDefaultKeybindingRule(rule: KeybindingRule): boolean {
-  return DEFAULT_KEYBINDING_IDENTITIES.has(keybindingRuleIdentity(rule));
-}
-
-function fnv1a64Hex(input: string): string {
-  let h1 = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
-  const mask = 0xffffffffffffffffn;
-  for (let i = 0; i < input.length; i += 1) {
-    h1 ^= BigInt(input.charCodeAt(i));
-    h1 = (h1 * prime) & mask;
-  }
-  return h1.toString(16).padStart(16, "0");
-}
-
-export function keybindingSyncRuleKey(rule: KeybindingRule): string {
-  return `${rule.command}:${fnv1a64Hex(keybindingRuleIdentity(rule))}`;
-}
-
-/** Extracts only user delta rules, excluding unmodified defaults and late defaults. */
-function extractUserKeybindingDeltas(
-  customRules: ReadonlyArray<KeybindingRule>,
-  platform: NodeJS.Platform,
-): ReadonlyArray<SyncedKeybindingDelta> {
-  const bucket = keybindingPlatformBucket(platform);
-  const byKey = new Map<string, SyncedKeybindingDelta>();
-  for (const rule of customRules) {
-    if (isDefaultKeybindingRule(rule)) continue;
-    const ruleKey = keybindingSyncRuleKey(rule);
-    byKey.set(ruleKey, { platform: bucket, ruleKey, rule });
-  }
-  return [...byKey.values()];
-}
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
   const parsed = parseKeybindingShortcut(rule.key);
@@ -330,18 +272,6 @@ export class Keybindings extends Context.Service<
     readonly removeKeybindingRule: (
       input: ServerRemoveKeybindingInput,
     ) => Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
-
-    /** Exports only user delta rules (`keybinding/<mac|other>/<ruleKey>`), never merged defaults. */
-    readonly exportUserKeybindingDeltas: (
-      platform?: NodeJS.Platform,
-    ) => Effect.Effect<ReadonlyArray<SyncedKeybindingDelta>, KeybindingsConfigError>;
-
-    /** Applies synced user delta rules for the matching platform bucket. */
-    readonly applySyncedKeybindingDeltas: (input: {
-      readonly platform: KeybindingSyncPlatform;
-      readonly entries: ReadonlyArray<SyncedKeybindingDeltaPatch>;
-      readonly localPlatform?: NodeJS.Platform;
-    }) => Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
   }
 >()("onicode/keybindings") {}
 
@@ -713,19 +643,77 @@ const make = Effect.gen(function* () {
 
     const revalidateAndEmitSafely = revalidateAndEmit.pipe(Effect.ignoreCause({ log: true }));
 
-    // A symlinked file (dotfiles) changes through any link in its chain or in its target's
-    // directory, which the config-dir watch below never sees. Startup reloads once ready; every
-    // later restart follows a change along the link chain or target.
-    const linkTargetReady = yield* Deferred.make<void>();
-    const watchResolvedTarget = Stream.fromEffect(
-      Deferred.succeed(linkTargetReady, undefined),
-    ).pipe(
-      Stream.filter((completedStartup) => !completedStartup),
-      Stream.as(undefined),
+    // `ready` completes once the watch is registered, or once it fails to be.
+    const watchFileChanges = (filePath: string, ready: Deferred.Deferred<void>) => {
+      const directory = path.dirname(filePath);
+      const resolvedFilePath = path.resolve(filePath);
+      const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
+      return fs.watch(directory, { onReady: markReady }).pipe(
+        Stream.filter((event) => path.resolve(directory, event.path) === resolvedFilePath),
+        Stream.as(undefined),
+        Stream.ensuring(Effect.sync(markReady)),
+      );
+    };
+
+    // A symlinked file (dotfiles) changes in its target's directory, which the watch below never sees.
+    // Re-resolve whenever the link itself is replaced so a retargeted link is followed.
+    const resolveLinkTarget = resolveSymlinkTarget(keybindingsConfigPath).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.option,
+      Effect.map(Option.getOrUndefined),
     );
-    const linkTargetEvents = watchDirectoryPath(keybindingsConfigPath, watchResolvedTarget).pipe(
-      Stream.provideService(FileSystem.FileSystem, fs),
-      Stream.provideService(Path.Path, path),
+    const linkTargetReady = yield* Deferred.make<void>();
+    // `undefined` is an unresolvable chain (a cycle mid-retarget): nothing to watch yet, but keep polling.
+    const watchLinkTarget = (linkTargetPath: string | undefined) => {
+      if (linkTargetPath === undefined || linkTargetPath === keybindingsConfigPathResolved) {
+        return Stream.fromEffect(Deferred.succeed(linkTargetReady, undefined)).pipe(Stream.drain);
+      }
+      return watchDirectoryReplacements(
+        (parentReady) => watchFileChanges(path.dirname(linkTargetPath), parentReady),
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const registered = yield* Deferred.make<void>();
+            return Stream.merge(
+              watchFileChanges(linkTargetPath, registered).pipe(Stream.ignoreCause({ log: true })),
+              // Startup reloads once ready. Later watches trigger their own reload.
+              Stream.fromEffect(
+                Deferred.await(registered).pipe(
+                  Effect.andThen(Deferred.succeed(linkTargetReady, undefined)),
+                ),
+              ).pipe(
+                Stream.filter((completedStartup) => !completedStartup),
+                Stream.as(undefined),
+              ),
+            );
+          }),
+        ),
+      );
+    };
+    // A link further along the chain is replaced where no watch here sees it, so poll for it.
+    const linkTargetWatch = Stream.unwrap(
+      Effect.gen(function* () {
+        const linkTargetPath = yield* resolveLinkTarget;
+        const retargeted =
+          linkTargetPath === keybindingsConfigPathResolved
+            ? Stream.never
+            : Stream.tick("1 second").pipe(
+                Stream.mapEffect(() => resolveLinkTarget),
+                Stream.filter((next) => next !== linkTargetPath),
+                Stream.as(true),
+              );
+        return Stream.merge(
+          watchLinkTarget(linkTargetPath).pipe(Stream.as(false)),
+          retargeted,
+        ).pipe(
+          Stream.takeUntil((moved) => moved),
+          Stream.as(undefined),
+        );
+      }),
+    ).pipe(Stream.repeat(Schedule.forever));
+    const linkTargetEvents = watchDirectoryReplacements(
+      (ready) => watchFileChanges(keybindingsConfigPath, ready),
+      linkTargetWatch,
     );
 
     // Saves emit multiple events; fs.watch may fire before content is flushed.
@@ -793,18 +781,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const customConfig = yield* loadWritableCustomKeybindingsConfig();
           const rule = keybindingRuleFromInput(input);
-          const requestedReplaceTarget = replaceTargetFromUpsertInput(input);
-          // Settings sends an edit to every environment; where its target never existed, it is an add.
-          const replaceTarget =
-            requestedReplaceTarget &&
-            (customConfig.some(
-              ({ rule: entry }) => entry && isSameKeybindingRule(entry, requestedReplaceTarget),
-            ) ||
-              DEFAULT_KEYBINDINGS.some((entry) =>
-                isSameKeybindingRule(entry, requestedReplaceTarget),
-              ))
-              ? requestedReplaceTarget
-              : null;
+          const replaceTarget = replaceTargetFromUpsertInput(input);
           // A saved rule overrides every inherited default for its command.
           let siblingDefaults: ReadonlyArray<KeybindingRule> = [];
           if (
@@ -874,104 +851,6 @@ const make = Effect.gen(function* () {
           return yield* reloadAndEmit;
         }),
       ),
-    exportUserKeybindingDeltas: Effect.fn("Keybindings.exportUserKeybindingDeltas")(function* (
-      platform?: NodeJS.Platform,
-    ) {
-      const runtime = yield* loadRuntimeCustomKeybindingsConfig();
-      const effectivePlatform = platform ?? (yield* HostProcess.Platform);
-      return extractUserKeybindingDeltas(runtime.keybindings, effectivePlatform);
-    }),
-    applySyncedKeybindingDeltas: Effect.fn("Keybindings.applySyncedKeybindingDeltas")(
-      function* (input) {
-        const localPlatform = input.localPlatform ?? (yield* HostProcess.Platform);
-        const localBucket = keybindingPlatformBucket(localPlatform);
-        if (input.platform !== localBucket || input.entries.length === 0) {
-          return yield* loadConfigStateFromCacheOrDisk;
-        }
-        return yield* upsertSemaphore.withPermits(1)(
-          Effect.gen(function* () {
-            const customConfig = yield* loadWritableCustomKeybindingsConfig();
-            let localSurviving = [...customConfig];
-            let incomingAdditions: Array<{
-              readonly value: unknown;
-              readonly rule: KeybindingRule;
-            }> = [];
-
-            for (const { ruleKey, rule } of input.entries) {
-              if (rule === null) {
-                const keep = ({ rule: entry }: { readonly rule: KeybindingRule | null }) =>
-                  entry === null ||
-                  isDefaultKeybindingRule(entry) ||
-                  keybindingSyncRuleKey(entry) !== ruleKey;
-                localSurviving = localSurviving.filter(keep);
-                incomingAdditions = incomingAdditions.filter(keep);
-                continue;
-              }
-              const decodedRule = decodeKeybindingRuleExit(rule);
-              if (
-                decodedRule._tag === "Failure" ||
-                decodeResolvedKeybindingFromConfigExit(decodedRule.value)._tag === "Failure"
-              ) {
-                yield* Effect.logWarning("ignoring invalid synced keybinding delta", {
-                  path: keybindingsConfigPath,
-                  ruleKey,
-                });
-                continue;
-              }
-              const validRule = decodedRule.value;
-              if (isDefaultKeybindingRule(validRule)) {
-                continue;
-              }
-              const normalizedKey = normalizedRuleShortcut(validRule);
-              const isUnbindRule = validRule.when?.trim() === "false";
-              const keep = ({ rule: entry }: { readonly rule: KeybindingRule | null }) => {
-                if (entry === null) return true;
-                if (
-                  keybindingSyncRuleKey(entry) === ruleKey ||
-                  isSameKeybindingRule(entry, validRule)
-                ) {
-                  return false;
-                }
-                if (
-                  isUnbindRule &&
-                  isDefaultKeybindingRule(entry) &&
-                  entry.command === validRule.command &&
-                  normalizedRuleShortcut(entry) === normalizedKey
-                ) {
-                  return false;
-                }
-                return true;
-              };
-              localSurviving = localSurviving.filter(keep);
-              incomingAdditions = incomingAdditions.filter(keep);
-              incomingAdditions.push({ value: validRule, rule: validRule });
-            }
-
-            // Preserve surviving local user rules first so incoming remote deltas never evict them.
-            const keptLocal =
-              localSurviving.length > MAX_KEYBINDINGS_COUNT
-                ? localSurviving.slice(-MAX_KEYBINDINGS_COUNT)
-                : localSurviving;
-            const remainingSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - keptLocal.length);
-            const keptIncoming =
-              remainingSlots === 0
-                ? []
-                : incomingAdditions.length > remainingSlots
-                  ? incomingAdditions.slice(-remainingSlots)
-                  : incomingAdditions;
-            const truncated = [...keptLocal, ...keptIncoming];
-            if (localSurviving.length + incomingAdditions.length > MAX_KEYBINDINGS_COUNT) {
-              yield* Effect.logWarning("truncating keybindings config to max entries", {
-                path: keybindingsConfigPath,
-                maxEntries: MAX_KEYBINDINGS_COUNT,
-              });
-            }
-            yield* writeConfigAtomically(truncated.map(({ value }) => value));
-            return yield* reloadAndEmit;
-          }),
-        );
-      },
-    ),
   } satisfies Keybindings["Service"];
 });
 

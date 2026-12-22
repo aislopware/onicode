@@ -153,14 +153,6 @@ class OniReviewDiffView(context: Context, appContext: AppContext) : ExpoView(con
     canvasView.style = DiffStyle.fromJson(value, canvasView.style, resources.displayMetrics.density)
   }
 
-  fun setLabels(value: Map<String, String>) {
-    canvasView.labels = DiffLabels(value)
-  }
-
-  fun setFormattingLocale(value: String) {
-    canvasView.setFormattingLocale(value)
-  }
-
   fun setRowHeight(value: Float) {
     canvasView.style = canvasView.style.copy(rowHeightPx = dp(value))
   }
@@ -563,9 +555,6 @@ internal data class DiffRow(
 ) {
   val resolvedFileId: String get() = fileId.ifEmpty { id }
   val isPlainAscii: Boolean = content.all { it in ' '..'~' }
-  val needsBidi: Boolean by lazy(LazyThreadSafetyMode.NONE) {
-    !isPlainAscii && java.text.Bidi.requiresBidi(content.toCharArray(), 0, content.length)
-  }
 }
 
 internal data class DiffWordDiffRange(
@@ -873,16 +862,6 @@ private class DiffCanvasView(context: Context) : View(context) {
       field = value
       invalidate()
     }
-  var labels = DiffLabels(emptyMap())
-    set(value) {
-      field = value
-      invalidate()
-    }
-
-  fun setFormattingLocale(tag: String) {
-    if (headerCounts.setLocaleTag(tag)) rebuildOffsets()
-  }
-
   var theme: DiffTheme = DiffTheme.fallback("light")
     set(value) {
       field = value
@@ -1121,7 +1100,7 @@ private class DiffCanvasView(context: Context) : View(context) {
     )
 
     val counts = fileHeaderCounts(row)
-    val countsX = drawing.fileHeaderCountsRight(top, bottom, width, style) - counts.width
+    val countsX = checkboxRect.left - 10f * density - counts.width
     val baseline = centeredBaseline(top, bottom, boldTextPaint)
     var countX = countsX
     counts.additions?.let { text ->
@@ -1135,7 +1114,7 @@ private class DiffCanvasView(context: Context) : View(context) {
     }
 
     val pathLayout = fileHeaderPathLayout(row, top, bottom, iconRect, countsX)
-    val maxPathOffset = maxHeaderPathOffset(pathLayout, boldTextPaint)
+    val maxPathOffset = maxHeaderPathOffset(pathLayout)
     val pathOffset = (headerPathOffsetsByFileId[row.resolvedFileId] ?: 0)
       .coerceIn(0, maxPathOffset)
     canvas.save()
@@ -1191,10 +1170,9 @@ private class DiffCanvasView(context: Context) : View(context) {
     val top = 0
     val bottom = rowHeight(row)
     val iconRect = drawing.fileHeaderIconRect(top, bottom, style)
-    val countsX =
-      drawing.fileHeaderCountsRight(top, bottom, width, style) - fileHeaderCounts(row).width
-    val layout = fileHeaderPathLayout(row, top, bottom, iconRect, countsX)
-    return maxHeaderPathOffset(layout, boldTextPaint)
+    val checkboxRect = drawing.fileHeaderCheckboxRect(top, bottom, width, style)
+    val countsX = checkboxRect.left - 10f * density - fileHeaderCounts(row).width
+    return maxHeaderPathOffset(fileHeaderPathLayout(row, top, bottom, iconRect, countsX))
   }
 
   /** Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start. */
@@ -1207,6 +1185,11 @@ private class DiffCanvasView(context: Context) : View(context) {
     )
     return headerCounts.get(row, boldTextPaint)
   }
+
+  private fun maxHeaderPathOffset(layout: FileHeaderPathLayout): Int = max(
+    0,
+    ceil(boldTextPaint.measureText(layout.displayPath) - layout.rect.width()).toInt(),
+  )
 
   private fun setHeaderPathOffset(fileId: String, value: Int) {
     val nextOffset = value.coerceIn(0, maxHeaderPathOffset(fileId))
@@ -1300,9 +1283,9 @@ private class DiffCanvasView(context: Context) : View(context) {
       size = style.fileHeaderSubtextFontSizePx,
       weight = style.fileHeaderSubtextFontWeight,
     )
-    val titleWidth = cardRect.right - chevronRect.right - 20f * density
+    val title = "Comment on ${row.commentRangeLabel.ifEmpty { "line" }}"
     canvas.drawText(
-      ellipsize(labels.commentTitle(row), textPaint, titleWidth),
+      ellipsize(title, textPaint, cardRect.right - chevronRect.right - 20f * density),
       chevronRect.right + 10f * density,
       cardRect.top + 22f * density,
       textPaint,
@@ -1311,7 +1294,11 @@ private class DiffCanvasView(context: Context) : View(context) {
       textPaint.color = theme.text
       val bodyX = cardRect.left + 18f * density
       canvas.drawText(
-        ellipsize(labels.commentBody(row), textPaint, cardRect.right - bodyX - 18f * density),
+        ellipsize(
+          row.commentText.ifEmpty { "Comment" },
+          textPaint,
+          cardRect.right - bodyX - 18f * density
+        ),
         bodyX,
         cardRect.top + 58f * density,
         textPaint,
@@ -1473,26 +1460,12 @@ private class DiffCanvasView(context: Context) : View(context) {
     val top: Int,
     val bottom: Int
   )
-}
 
-/** Translated from JS; English where JS sends none. */
-private class DiffLabels(private val values: Map<String, String>) {
-  fun commentTitle(row: DiffRow): String = (values["commentTitle"] ?: "Comment on {line}").replace(
-    "{line}",
-    row.commentRangeLabel.ifEmpty { values["commentLine"] ?: "line" }
+  private data class FileHeaderPathLayout(
+    val displayPath: String,
+    val rect: RectF
   )
-
-  fun commentBody(row: DiffRow): String =
-    row.commentText.ifEmpty { values["commentBody"] ?: "Comment" }
 }
-
-private data class FileHeaderPathLayout(
-  val displayPath: String,
-  val rect: RectF
-)
-
-private fun maxHeaderPathOffset(layout: FileHeaderPathLayout, paint: Paint): Int =
-  max(0, ceil(paint.measureText(layout.displayPath) - layout.rect.width()).toInt())
 
 private fun centeredBaseline(top: Int, bottom: Int, paint: Paint): Float {
   val metrics = paint.fontMetrics

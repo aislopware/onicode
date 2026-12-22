@@ -1,7 +1,6 @@
-import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@onicode/contracts";
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import { Animated, Platform, Pressable, View } from "react-native";
+import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -10,11 +9,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { useDeadlinePassed } from "../../lib/clock";
-import { hostPressureAlertAtom } from "../../state/host-pressure";
-import type { HostPressureAlert } from "../../state/host-pressure-alert";
 import { syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
-import { hostPressureAlertKind, hostPressureAlertTitle } from "./hostPressureTitles";
 import {
   workspaceConnectionStatusPresentation,
   type WorkspaceConnectionStatusPresentation,
@@ -28,11 +24,7 @@ type ConnectionStatus = WorkspaceConnectionStatusPresentation & {
   readonly fadeIn: boolean;
 };
 
-const ALERT_SYMBOLS = { cpu: "cpu", memory: "memorychip", disk: "internaldrive" } as const;
-
 const ConnectionStatusContext = createContext<ConnectionStatus | null>(null);
-/** Set while a connected machine is short of memory or disk, or overloaded. */
-const HostPressureAlertContext = createContext<HostPressureAlert | null>(null);
 
 /**
  * The delay hides brief reconnects, so it is the workspace's, not each header's: every header
@@ -59,7 +51,6 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
     since === null ? null : since + STATUS_SHOW_DELAY_MS + FADE_IN_MS,
   );
 
-  const hostPressureAlert = useAtomValue(hostPressureAlertAtom);
   const status =
     presentation === null
       ? null
@@ -68,13 +59,7 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
         : since === null || !fadeStarted
           ? null
           : { ...presentation, fadeIn: !fadeEnded };
-  return (
-    <ConnectionStatusContext value={status}>
-      <HostPressureAlertContext value={hostPressureAlert}>
-        {props.children}
-      </HostPressureAlertContext>
-    </ConnectionStatusContext>
-  );
+  return <ConnectionStatusContext value={status}>{props.children}</ConnectionStatusContext>;
 }
 
 /** Native-driver animation blanks views re-hosted in RNSScreenStackHeaderSubview; use the JS style path. */
@@ -118,56 +103,18 @@ function StatusFadeIn(props: {
 
 export function WorkspaceConnectionTitle(props: {
   readonly brand: ReactNode;
-  /** Called with the machine a host warning is about when only one is, else with nothing. */
-  readonly onPress?: (environmentId?: EnvironmentId) => void;
+  readonly onPress?: () => void;
   readonly grow?: boolean;
   readonly size?: "navbar" | "pageTitle";
   readonly statusOffset?: number;
   readonly maxWidth?: number;
 }) {
   const status = use(ConnectionStatusContext);
-  const hostPressureAlert = use(HostPressureAlertContext);
   const gt = useGT();
   const size = props.size ?? "navbar";
   const { scale } = useAndroidControlSizing();
 
   if (status === null) {
-    if (hostPressureAlert !== null) {
-      return (
-        <View
-          style={[
-            { alignItems: "center", flexDirection: "row", gap: 8 * scale, minWidth: 0 },
-            props.grow ? { flex: 1 } : null,
-          ]}
-        >
-          {/* The brand may fill the row; the warning keeps its place beside it. */}
-          <View style={{ flexShrink: 1, minWidth: 0 }}>{props.brand}</View>
-          <Pressable
-            accessibilityHint={gt`Opens environment settings`}
-            accessibilityLabel={hostPressureAlertTitle(gt, hostPressureAlert)}
-            accessibilityRole="button"
-            disabled={props.onPress === undefined}
-            hitSlop={10}
-            onPress={() =>
-              props.onPress?.(
-                hostPressureAlert.strained.length === 1
-                  ? hostPressureAlert.strained[0]!.environmentId
-                  : undefined,
-              )
-            }
-            className="items-center justify-center rounded-full bg-warning"
-            style={{ height: 26 * scale, width: 26 * scale }}
-          >
-            <SymbolView
-              name={ALERT_SYMBOLS[hostPressureAlertKind(hostPressureAlert)]}
-              size={Math.round(15 * scale)}
-              tintColorClassName="accent-warning-foreground"
-              type="monochrome"
-            />
-          </Pressable>
-        </View>
-      );
-    }
     return props.grow ? (
       <View style={{ alignItems: "center", flex: 1, flexDirection: "row", minWidth: 0 }}>
         {props.brand}
@@ -185,9 +132,9 @@ export function WorkspaceConnectionTitle(props: {
         accessibilityLabel={status.label}
         accessibilityLiveRegion={status.syncing ? "polite" : undefined}
         accessibilityRole={status.syncing ? "text" : "button"}
-        disabled={status.syncing || props.onPress === undefined}
+        disabled={props.onPress === undefined}
         hitSlop={8}
-        onPress={status.syncing ? undefined : () => props.onPress?.()}
+        onPress={status.syncing ? undefined : props.onPress}
         className="flex-row items-center gap-2"
         style={[
           { flexShrink: 1, marginLeft: props.statusOffset ?? 0 },

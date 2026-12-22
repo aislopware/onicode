@@ -1,13 +1,6 @@
-import * as Schema from "effect/Schema";
-import { strToU8, zipSync } from "fflate";
 import { boundedZip } from "@onicode/client-runtime/zip/bounded-zip";
-import {
-  checkZipDirectory,
-  readZipDirectory,
-  UnreadableZipEntryError,
-  type ZipEntry,
-} from "@onicode/client-runtime/zip/directory";
-import { graphemeFloor } from "@onicode/shared/String";
+import JSZip from "jszip";
+import { checkZipDirectory } from "@onicode/client-runtime/zip/directory";
 import { SaxesParser } from "saxes";
 import { externalUrl } from "./office/links";
 import { columnDigitWidth } from "./office/sheet-sizing";
@@ -18,7 +11,7 @@ import {
   OFFICE_PREVIEW_MAX_ROWS,
   type OfficeWorkerRequest,
 } from "./officePreviewProtocol";
-import { isPreviewError, PreviewError } from "./previewFailure";
+import { PreviewError } from "./previewFailure";
 
 // Word limits, measured against the @betteroffice/docx engine, which lays out in its own worker.
 export const WORD_LIMITS = {
@@ -69,18 +62,6 @@ function officeXml(bytes: Uint8Array) {
     .replace(/^(<\?xml\s[^?]*\bencoding\s*=\s*)["'][^"']+["']/i, '$1"UTF-8"');
 }
 
-export type OfficeArchive = Map<string, string | Uint8Array>;
-
-const isUnreadableZipEntry = Schema.is(UnreadableZipEntryError);
-
-export function archiveText(archive: OfficeArchive, path: string) {
-  const content = archive.get(path);
-  return typeof content === "object" ? new TextDecoder().decode(content) : content;
-}
-
-const escapeAttribute = (value: string) =>
-  value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-
 // Section properties terminate the section they describe, so the kept prefix
 // may depend on a paragraph or body section beyond the retained input window.
 function wordSections() {
@@ -101,6 +82,8 @@ function wordSections() {
   let tags = 0;
   let nextParagraph = false;
   let paragraphSection = false;
+  const escape = (value: string) =>
+    value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
   parser.on("opentag", (tag) => {
     names.push(tag.local);
     namespaceScopes.push(tag.ns);
@@ -116,7 +99,7 @@ function wordSections() {
       for (const prefix in scope) {
         const name = prefix ? `xmlns:${prefix}` : "xmlns";
         if (prefix !== "xml" && !tag.attributes[name])
-          namespaces += ` ${name}="${escapeAttribute(scope[prefix]!)}"`;
+          namespaces += ` ${name}="${escape(scope[prefix]!)}"`;
       }
       const start = window.lastIndexOf("<", parser.position - offset - 1);
       if (start < 0) throw new PreviewError({ code: "word-section-markup" });
@@ -288,6 +271,8 @@ function omitPhoneticRuns(xml: string, maxDepth = Infinity) {
   return kept + xml.slice(offset);
 }
 
+const cellGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function boundedWorksheet(
   xml: string,
   strings: readonly string[],
@@ -432,7 +417,7 @@ function boundedWorksheet(
       const raw = cell.opening + xml.slice(cell.start, end) + `</${cell.name}>`;
       const shown = cell.shared ? (strings[Number(cell.value)] ?? "") : cell.text || cell.value;
       let limit = Math.min(4096, budget.remaining);
-      if (shown.length > limit) limit = graphemeFloor(shown, limit);
+      if (shown.length > limit) limit = cellGraphemes.segment(shown).containing(limit)!.index;
       const kept = shown.slice(0, limit);
       budget.remaining -= kept.length;
       if (kept.length < shown.length) {
@@ -568,72 +553,7 @@ function workbookColumnDigitWidth(xml: string) {
   return columnDigitWidth(font?.family, font?.points);
 }
 
-// Resolve as the engine does: literal ZIP names split on `/`, never URL syntax or escapes.
-function workbookTarget(folder: string, target: string) {
-  const segments = target.startsWith("/") ? [] : folder.split("/").filter(Boolean);
-  for (const segment of target.split("/")) {
-    if (segment === "..") segments.pop();
-    else if (segment && segment !== ".") segments.push(segment);
-  }
-  return segments.join("/");
-}
-
-function workbookMainPart(archive: OfficeArchive) {
-  let main = "";
-  const relationships = xmlParser();
-  relationships.on("opentag", (tag) => {
-    if (
-      !main &&
-      tag.local === "Relationship" &&
-      tag.attributes.Type?.value.endsWith("/officeDocument") &&
-      tag.attributes.TargetMode?.value.toLowerCase() !== "external"
-    )
-      main = workbookTarget("", tag.attributes.Target?.value ?? "");
-  });
-  try {
-    relationships.write(archiveText(archive, "_rels/.rels") ?? "").close();
-  } catch (cause) {
-    if (isPreviewError(cause)) throw cause;
-    return "";
-  }
-  return main;
-}
-
-// The engine reads the workbook only from xl/workbook.xml.
-function relocateWorkbook(archive: OfficeArchive) {
-  const main = workbookMainPart(archive);
-  const content = archive.get(main);
-  if (main === "xl/workbook.xml" || content === undefined) return;
-  const slash = main.lastIndexOf("/") + 1;
-  const folder = main.slice(0, slash);
-  const rels = archiveText(archive, `${folder}_rels/${main.slice(slash)}.rels`);
-  archive.set("xl/workbook.xml", typeof content === "string" ? content : officeXml(content));
-  if (rels === undefined) {
-    archive.delete("xl/_rels/workbook.xml.rels");
-    return;
-  }
-  let relocated = "";
-  const parser = xmlParser();
-  parser.on("opentag", (tag) => {
-    if (tag.local !== "Relationship") return;
-    const external = tag.attributes.TargetMode?.value.toLowerCase() === "external";
-    relocated += "<Relationship";
-    for (const { name, value } of Object.values(tag.attributes)) {
-      if (name.includes(":") || name === "xmlns") continue;
-      const target = name === "Target" && !external ? `/${workbookTarget(folder, value)}` : value;
-      relocated += ` ${name}="${escapeAttribute(target)}"`;
-    }
-    relocated += "/>";
-  });
-  parser.write(rels).close();
-  archive.set(
-    "xl/_rels/workbook.xml.rels",
-    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relocated}</Relationships>`,
-  );
-}
-
-function boundWorkbook(archive: OfficeArchive) {
-  relocateWorkbook(archive);
+async function boundWorkbook(archive: JSZip) {
   const paths = new Map<string, string>();
   // Chart sheets and other non-grid sheets hold no cells to bound.
   const otherSheets = new Set<string>();
@@ -645,9 +565,15 @@ function boundWorkbook(archive: OfficeArchive) {
     if (tag.local !== "Relationship") return;
     const type = tag.attributes.Type?.value;
     const target = tag.attributes.Target?.value ?? "";
+    // Resolve as the engine does: literal ZIP names split on `/`, never URL syntax or escapes.
+    const segments = target.startsWith("/") ? [] : ["xl"];
+    for (const segment of target.split("/")) {
+      if (segment === "..") segments.pop();
+      else if (segment && segment !== ".") segments.push(segment);
+    }
     const external = tag.attributes.TargetMode?.value.toLowerCase() === "external";
     // The engine reads an external worksheet from its default part, so leave it unresolved to refuse it.
-    const path = external && type?.endsWith("/worksheet") ? "" : workbookTarget("xl", target);
+    const path = external && type?.endsWith("/worksheet") ? "" : segments.join("/");
     if (type?.endsWith("/worksheet")) paths.set(tag.attributes.Id?.value ?? "", path);
     else if (/\/(?:chartsheet|dialogsheet|xlMacrosheet|xlIntlMacrosheet)$/.test(type ?? ""))
       otherSheets.add(tag.attributes.Id?.value ?? "");
@@ -655,7 +581,9 @@ function boundWorkbook(archive: OfficeArchive) {
     if (type?.endsWith("/styles")) stylesPath = path;
     if (type?.endsWith("/theme")) themePath = path;
   });
-  relationships.write(archiveText(archive, "xl/_rels/workbook.xml.rels") ?? "").close();
+  relationships
+    .write((await archive.file("xl/_rels/workbook.xml.rels")?.async("string")) ?? "")
+    .close();
   const sheetPaths: string[] = [];
   const workbook = xmlParser();
   workbook.on("opentag", (tag) => {
@@ -667,8 +595,8 @@ function boundWorkbook(archive: OfficeArchive) {
       throw new PreviewError({ code: "workbook-sheet-count" });
     sheetPaths.push(path);
   });
-  workbook.write(archiveText(archive, "xl/workbook.xml") ?? "").close();
-  const theme = archiveText(archive, themePath) ?? "";
+  workbook.write((await archive.file("xl/workbook.xml")?.async("string")) ?? "").close();
+  const theme = (await archive.file(themePath)?.async("string")) ?? "";
   const typeface = (font: string, fallback: string) =>
     new RegExp(
       `<(?:[\\w.-]+:)?${font}\\b[^>]*>\\s*<(?:[\\w.-]+:)?latin\\b[^>]*\\btypeface\\s*=\\s*["']([^"']+)["']`,
@@ -677,12 +605,12 @@ function boundWorkbook(archive: OfficeArchive) {
     major: typeface("majorFont", "Calibri Light"),
     minor: typeface("minorFont", "Calibri"),
   };
-  const styles = archiveText(archive, stylesPath);
+  const styles = await archive.file(stylesPath)?.async("string");
   const digitWidth = styles ? workbookColumnDigitWidth(styles) : columnDigitWidth();
   const strings: string[] = [];
-  const shared = omitPhoneticRuns(archiveText(archive, sharedPath) ?? "");
+  const shared = omitPhoneticRuns((await archive.file(sharedPath)?.async("string")) ?? "");
   if (shared) {
-    archive.set(sharedPath, shared);
+    archive.file(sharedPath, shared);
     const parser = xmlParser();
     let text = "";
     let reading = false;
@@ -704,10 +632,10 @@ function boundWorkbook(archive: OfficeArchive) {
   const budget = { remaining: 1024 * 1024, cells: 0 };
   let truncated = false;
   for (const path of new Set(sheetPaths)) {
-    const file = archiveText(archive, path);
-    if (file === undefined) throw new PreviewError({ code: "workbook-missing-sheet" });
-    const sheet = boundedWorksheet(file, strings, budget);
-    archive.set(path, sheet.xml);
+    const file = archive.file(path);
+    if (!file) throw new PreviewError({ code: "workbook-missing-sheet" });
+    const sheet = boundedWorksheet(await file.async("string"), strings, budget);
+    archive.file(path, sheet.xml);
     truncated ||= sheet.truncated;
   }
   return {
@@ -739,10 +667,10 @@ const WORD_BINARY_PARTS = new Set([
 ]);
 
 function isExternalWordTarget(targetMode: string, target: string) {
-  if (targetMode.toLowerCase() === "external") return true;
-  // URL parsers ignore tabs and line ends anywhere, and C0 controls and ASCII spaces around the target.
-  const address = target.replace(/[\t\n\r]/g, "").replace(/^[^!-\uffff]+|[^!-\uffff]+$/g, "");
-  return /^(?:[a-z][a-z\d+.-]*:|[/\\]{2})/i.test(address);
+  return (
+    targetMode.toLowerCase() === "external" ||
+    /^(?:[a-z][a-z\d+.-]*:|\/\/|\\\\)/i.test(target.trim())
+  );
 }
 
 // Match @betteroffice/docx's OPC resolver: literal paths on `/` or `\`, plus `%2e`-encoded `..`.
@@ -1036,8 +964,8 @@ function wordXmlCost(xml: string, roles: Set<string> | undefined) {
 
 // Layout can repeat notes at references and headers/footers across pages.
 // Charge those copies, not just the XML that defines them.
-function wordExpansion(
-  archive: OfficeArchive,
+async function wordExpansion(
+  archive: JSZip,
   parts: ReturnType<typeof wordPartTypes>,
   mediaSizes: Map<string, number>,
   auxiliaryCosts: Map<string, { bytes: number; markup: number }>,
@@ -1050,7 +978,7 @@ function wordExpansion(
   const noteParts = new Map<string, string>();
   for (const [path, roles] of parts.roles) {
     if (![...roles].some((role) => WORD_EXPANDED_PARTS.has(role))) continue;
-    const xml = archiveText(archive, path);
+    const xml = await archive.file(path)?.async("string");
     if (!xml) continue;
     optional.add(path);
     if (roles.has("header") || roles.has("footer")) nodes.set(path, { xml, path });
@@ -1154,7 +1082,10 @@ function wordExpansion(
   // bound also includes explicit breaks and section transitions in each batch.
   let stylePageBreaks = false;
   for (const [path, roles] of parts.roles)
-    if (roles.has("styles") && /<(?:\w+:)?pageBreakBefore\b/.test(archiveText(archive, path) ?? ""))
+    if (
+      roles.has("styles") &&
+      /<(?:\w+:)?pageBreakBefore\b/.test((await archive.file(path)?.async("string")) ?? "")
+    )
       stylePageBreaks = true;
   for (const document of documents) {
     const pages = Math.max(
@@ -1181,7 +1112,7 @@ function wordExpansion(
     media > OFFICE_PREVIEW_MAX_BYTES;
   const truncated = (used.size > 0 && overBudget) || bytes === Infinity;
   const omitted = new Set([...optional].filter((path) => truncated || !used.has(path)));
-  for (const path of omitted) archive.delete(path);
+  for (const path of omitted) archive.remove(path);
   if (truncated)
     for (const document of documents)
       costs.set(document, scan(document, "word/document.xml", new Set(), 1, false));
@@ -1190,7 +1121,7 @@ function wordExpansion(
     const ids = new Set([...refs].filter(([, path]) => omitted.has(path)).map(([id]) => id));
     if (ids.size === 0) continue;
     const relPath = owner ? owner.replace(/([^/]+)$/, "_rels/$1.rels") : "_rels/.rels";
-    let xml = archiveText(archive, relPath);
+    let xml = await archive.file(relPath)?.async("string");
     if (!xml) continue;
     const removed: { start: number; end: number }[] = [];
     const parser = xmlParser();
@@ -1207,7 +1138,7 @@ function wordExpansion(
     });
     parser.write(xml).close();
     xml = omitXmlRanges(xml, removed);
-    archive.set(relPath, xml);
+    archive.file(relPath, xml);
   }
   return { costs, truncated, omitted };
 }
@@ -1217,30 +1148,26 @@ function wordExpansion(
 export async function boundedArchive(
   input: Extract<OfficeWorkerRequest, { type: "open" }>,
   password?: string,
-  signal?: AbortSignal,
 ) {
-  signal?.throwIfAborted();
   const { bytes } = input;
   const spreadsheet = input.kind === "xlsx";
   const openDocument = input.kind === "odt" || input.kind === "ods" || input.kind === "odp";
   const entryLimit = input.kind === "epub" ? 8192 : 2048;
-  let directory: ZipEntry[];
-  try {
-    directory = checkZipDirectory(bytes, entryLimit).encrypted
-      ? await readEncryptedOfficeArchive(bytes, entryLimit, password, signal)
-      : [...readZipDirectory(bytes, entryLimit).values()];
-  } catch (cause) {
-    if (!isUnreadableZipEntry(cause)) throw cause;
-    throw new PreviewError({ code: "office-invalid" });
-  }
-  signal?.throwIfAborted();
-  const entries = directory.filter((entry) => !entry.directory);
+  const { encrypted } = checkZipDirectory(bytes, entryLimit);
+  const source = encrypted
+    ? await readEncryptedOfficeArchive(bytes, entryLimit, password)
+    : await JSZip.loadAsync(bytes).catch(() => {
+        throw new PreviewError({ code: "office-invalid" });
+      });
+  const allEntries = Object.values(source.files);
+  if (allEntries.length > entryLimit) throw new PreviewError({ code: "office-too-many-entries" });
+  const entries = allEntries.filter((entry) => !entry.dir);
   if (
     input.kind === "docx" &&
     entries.some((entry) => entry.name.includes("\\") || entry.name.startsWith("/"))
   )
     throw new PreviewError({ code: "word-limited-archive-paths" });
-  const archive: OfficeArchive = new Map();
+  const archive = new JSZip();
   const partTypes = wordPartTypes();
   // Metadata must be bounded and classified before any payload gets a media exemption.
   if (input.kind === "docx")
@@ -1256,7 +1183,6 @@ export async function boundedArchive(
   let wordInputTruncated = false;
   let word: ReturnType<typeof wordDocuments> | null = null;
   for (const entry of entries) {
-    signal?.throwIfAborted();
     const document = input.kind === "docx" && entry.name === "word/document.xml";
     const media = input.kind === "docx" && partTypes.binary(entry.name);
     const isXmlEntry = entry.name.toLowerCase().endsWith(".xml");
@@ -1264,44 +1190,70 @@ export async function boundedArchive(
     const sections = document ? wordSections() : null;
     let decoder: TextDecoder | undefined;
     let length = 0;
-    await entry.read(
-      (chunk) => {
-        signal?.throwIfAborted();
-        total += chunk.length;
-        length += chunk.length;
-        if (total > (spreadsheet ? 128 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES))
-          throw new PreviewError({ code: "office-too-large-expanded" });
-        if (sections) {
-          decoder ??= officeXmlDecoder(chunk);
-          sections.write(decoder.decode(chunk, { stream: true }));
+    await new Promise<void>((resolve, reject) => {
+      // JSZip exposes this streaming API at runtime but omits it from its types.
+      const stream = (
+        entry as JSZip.JSZipObject & {
+          internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array>;
         }
-        if (document && length > 4 * 1024 * 1024) {
-          const kept = Math.max(0, chunk.length - (length - 4 * 1024 * 1024));
-          if (kept) chunks.push(chunk.subarray(0, kept));
-          wordInputTruncated = true;
-          return;
-        }
-        // Media is bounded independently. Even renamed auxiliary XML must
-        // stay small before the engine parses it.
-        if (input.kind === "docx" && !document && !media) {
-          for (const byte of chunk) if (byte === 0x3c) wordAuxiliaryMarkup++;
+      ).internalStream("uint8array");
+      let stopped = false;
+      const stop = (cause: unknown) => {
+        stopped = true;
+        stream.pause();
+        reject(cause);
+      };
+      stream
+        .on("data", (chunk: Uint8Array) => {
+          // JSZip's inflater still emits the rest of the current block after pause().
+          if (stopped) return;
+          total += chunk.length;
+          length += chunk.length;
+          if (total > (spreadsheet ? 128 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES)) {
+            stop(new PreviewError({ code: "office-too-large-expanded" }));
+            return;
+          }
+          try {
+            if (sections) {
+              decoder ??= officeXmlDecoder(chunk);
+              sections.write(decoder.decode(chunk, { stream: true }));
+            }
+          } catch (cause) {
+            stop(cause);
+            return;
+          }
+          if (document && length > 4 * 1024 * 1024) {
+            const kept = Math.max(0, chunk.length - (length - 4 * 1024 * 1024));
+            if (kept) chunks.push(chunk.subarray(0, kept));
+            wordInputTruncated = true;
+            return;
+          }
+          // Media is bounded independently. Even renamed auxiliary XML must
+          // stay small before the engine parses it.
+          if (input.kind === "docx" && !document && !media) {
+            for (const byte of chunk) if (byte === 0x3c) wordAuxiliaryMarkup++;
+            if (
+              length > WORD_LIMITS.auxiliaryPartBytes ||
+              wordAuxiliaryMarkup > WORD_LIMITS.auxiliaryMarkup
+            ) {
+              stop(new PreviewError({ code: "word-limited-auxiliary-markup" }));
+              return;
+            }
+          }
           if (
-            length > WORD_LIMITS.auxiliaryPartBytes ||
-            wordAuxiliaryMarkup > WORD_LIMITS.auxiliaryMarkup
-          )
-            throw new PreviewError({ code: "word-limited-auxiliary-markup" });
-        }
-        if (
-          (spreadsheet && total > Math.max(bytes.byteLength * 200, 8 * 1024 * 1024)) ||
-          (!document &&
-            (spreadsheet || media || isXmlEntry) &&
-            length > (spreadsheet ? 64 * 1024 * 1024 : 8 * 1024 * 1024))
-        )
-          throw new PreviewError({ code: "office-too-large-expanded" });
-        chunks.push(chunk);
-      },
-      signal ? { signal } : undefined,
-    );
+            total > (spreadsheet ? 128 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES) ||
+            (spreadsheet && total > Math.max(bytes.byteLength * 200, 8 * 1024 * 1024)) ||
+            (!document &&
+              (spreadsheet || media || isXmlEntry) &&
+              length > (spreadsheet ? 64 * 1024 * 1024 : 8 * 1024 * 1024))
+          ) {
+            stop(new PreviewError({ code: "office-too-large-expanded" }));
+          } else chunks.push(chunk);
+        })
+        .on("error", reject)
+        .on("end", resolve)
+        .resume();
+    });
     const content = new Uint8Array(document ? Math.min(length, 4 * 1024 * 1024) : length);
     let offset = 0;
     for (const chunk of chunks) {
@@ -1311,7 +1263,7 @@ export async function boundedArchive(
     if (document) {
       sections!.write(decoder?.decode() ?? "");
       word = wordDocuments(officeXml(content), wordInputTruncated, sections!.finish());
-      archive.set(entry.name, word.documents[0]!);
+      archive.file(entry.name, word.documents[0]!);
     } else if (input.kind === "docx" && !media) {
       let xml = officeXml(content);
       if (entry.name === "[Content_Types].xml" || entry.name.endsWith(".rels"))
@@ -1338,24 +1290,24 @@ export async function boundedArchive(
       costs.set(entry.name, cost);
       if (roles?.size === 1 && roles.has("image") && partTypes.svg(entry.name))
         mediaSizes.set(entry.name, Math.ceil((content.length * 4) / 3));
-      archive.set(entry.name, xml);
+      archive.file(entry.name, xml);
     } else {
       if (input.kind === "docx" && partTypes.roles.get(entry.name)?.has("font")) {
         continue;
       }
       if (media) mediaSizes.set(entry.name, Math.ceil((content.length * 4) / 3));
       // OpenDocument can store ciphertext in an XML part, including content.xml.
-      archive.set(
+      archive.file(
         entry.name,
         !openDocument && /\.(?:xml|rels)$/i.test(entry.name) ? officeXml(content) : content,
       );
     }
   }
   if (word) {
-    const expansion = wordExpansion(archive, partTypes, mediaSizes, costs, word.documents);
+    const expansion = await wordExpansion(archive, partTypes, mediaSizes, costs, word.documents);
     wordInputTruncated ||= expansion.truncated;
     for (const path of expansion.omitted) {
-      archive.delete(path);
+      archive.remove(path);
       costs.delete(path);
     }
     let mediaBytes = 0;
@@ -1389,10 +1341,10 @@ export async function boundedArchive(
     if (documents.length === 0) throw new PreviewError({ code: "word-limited-expanded-markup" });
     word.truncated ||= wordInputTruncated || documents.length < word.documents.length;
     word.documents = documents;
-    for (const path of mediaSizes.keys()) if (!usedImages.has(path)) archive.delete(path);
-    archive.set("word/document.xml", documents[0]!);
+    for (const path of mediaSizes.keys()) if (!usedImages.has(path)) archive.remove(path);
+    archive.file("word/document.xml", documents[0]!);
   }
-  const workbook = input.kind === "xlsx" ? boundWorkbook(archive) : undefined;
+  const workbook = input.kind === "xlsx" ? await boundWorkbook(archive) : undefined;
   return { archive, word, workbook };
 }
 
@@ -1400,46 +1352,32 @@ async function readEncryptedOfficeArchive(
   bytes: ArrayBuffer,
   maxEntries: number,
   password?: string,
-  signal?: AbortSignal,
 ) {
+  const archive = new JSZip();
   const files = await boundedZip(bytes, OFFICE_PREVIEW_MAX_BYTES, {
     password,
     maxEntries,
     maxFileBytes: Infinity,
-    ...(signal ? { signal } : {}),
   });
-  return [...files].map(([name, file]): ZipEntry => ({
-    name,
-    originalName: name,
-    directory: file.directory,
-    date: file.date,
-    size: file.bytes.length,
-    // Word section parsing needs the same 64 KiB chunks the ZIP reader emits.
-    async read(onChunk, options) {
-      for (let at = 0; at < file.bytes.length; at += 64 * 1024) {
-        options?.signal?.throwIfAborted();
-        onChunk(file.bytes.subarray(at, at + 64 * 1024));
-      }
-      options?.signal?.throwIfAborted();
-    },
-  }));
+  for (const [path, file] of files) {
+    if (!file.directory) archive.file(path, file.bytes, { createFolders: false });
+  }
+  return archive;
 }
 
 export async function prepareOffice(
   bytes: ArrayBuffer,
   kind: Extract<OfficeWorkerRequest, { type: "open" }>["kind"],
   password?: string,
-  signal?: AbortSignal,
 ) {
-  const result = await boundedArchive({ type: "open", kind, bytes }, password, signal);
-  signal?.throwIfAborted();
+  const result = await boundedArchive({ type: "open", kind, bytes }, password);
   const root =
     kind === "docx"
       ? "word/document.xml"
       : kind === "xlsx"
         ? "xl/workbook.xml"
         : "ppt/presentation.xml";
-  if (!result.archive.has(root)) throw new PreviewError({ code: "office-not-open-xml" });
+  if (!result.archive.file(root)) throw new PreviewError({ code: "office-not-open-xml" });
   if (result.word) {
     const references = new Map<string, string>();
     const relationships = xmlParser();
@@ -1449,10 +1387,12 @@ export async function prepareOffice(
       if (isExternalWordTarget(tag.attributes.TargetMode?.value ?? "", target)) return;
       const type = tag.attributes.Type?.value ?? "";
       const path = resolveWordTarget("word/", target);
-      if (path && result.archive.has(path))
+      if (path && result.archive.file(path))
         references.set(tag.attributes.Id?.value ?? "", type.slice(type.lastIndexOf("/") + 1));
     });
-    const relationshipXml = archiveText(result.archive, "word/_rels/document.xml.rels");
+    const relationshipXml = await result.archive
+      .file("word/_rels/document.xml.rels")
+      ?.async("string");
     if (relationshipXml) relationships.write(relationshipXml).close();
     let xml = joinWordBatches(result.word.documents);
     const removed: { start: number; end: number }[] = [];
@@ -1473,18 +1413,10 @@ export async function prepareOffice(
     });
     parser.write(xml).close();
     xml = omitXmlRanges(xml, removed);
-    result.archive.set(root, xml);
+    result.archive.file(root, xml);
   }
   return {
-    bytes: zipSync(
-      Object.fromEntries(
-        [...result.archive].map(([path, content]) => [
-          path,
-          typeof content === "string" ? strToU8(content) : content,
-        ]),
-      ),
-      { level: 0 },
-    ).buffer,
+    bytes: await result.archive.generateAsync({ type: "arraybuffer", compression: "STORE" }),
     truncated: result.word?.truncated || result.workbook?.truncated || false,
     view: result.workbook?.view,
   };

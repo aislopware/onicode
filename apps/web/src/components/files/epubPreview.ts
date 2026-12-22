@@ -1,7 +1,8 @@
-import { sha1 } from "@noble/hashes/legacy.js";
+import { sha1 } from "@noble/hashes/legacy";
 import { GENERIC_MIME_TYPES } from "@onicode/shared/image";
-import { graphemeFloor } from "@onicode/shared/String";
+import { graphemeCutIndex } from "@onicode/shared/String";
 import { parseUrl } from "@onicode/shared/url";
+import type JSZip from "jszip";
 import { base64Bytes } from "../../lib/base64";
 import {
   archivePath,
@@ -13,7 +14,7 @@ import {
   text,
   type XmlNode,
 } from "./documentPreviewXml";
-import { archiveText, officeXmlDecoder, type OfficeArchive } from "./officeArchive";
+import { officeXmlDecoder } from "./officeArchive";
 import { externalUrl } from "./office/links";
 import { mediaFragment, mediaTime, ttmlCaptions } from "./epubMedia";
 import type { EpubLocation, EpubNarrationCue, EpubPage } from "./officePreviewProtocol";
@@ -257,8 +258,13 @@ const attr = (name: string, value: string | undefined) =>
 const urlFragment = (href: string) => /#.*/s.exec(href.trim())?.[0] ?? "";
 const extension = (path: string) => path.split(".").at(-1)?.toLowerCase() ?? "";
 const shortTitle = (value: string) => {
-  const normalized = value.replace(/\s+/g, " ").trim();
-  return normalized.slice(0, graphemeFloor(normalized, 120)) || undefined;
+  const characters = Array.from(value.replace(/\s+/g, " ").trim().slice(0, 122));
+  let end = 0;
+  for (let length = 0; end < characters.length; end++) {
+    length += characters[end]!.length;
+    if (length > 120) break;
+  }
+  return characters.slice(0, graphemeCutIndex(characters, end)).join("") || undefined;
 };
 
 // An epub:switch shows its first supported case, or else its default.
@@ -285,12 +291,9 @@ function navLabelText(node: XmlNode): string {
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
 }
 
-// The bounded archive stores `.xml` entries decoded and every other entry as bytes.
-function readXmlText(archive: OfficeArchive, path: string) {
-  const bytes = archive.get(path);
-  if (bytes === undefined || bytes.length > 8 * 1024 * 1024)
-    throw new PreviewError({ code: "xml-invalid" });
-  if (typeof bytes === "string") return bytes;
+async function readXmlText(archive: JSZip, path: string) {
+  const bytes = await archive.file(path)?.async("uint8array");
+  if (!bytes || bytes.length > 8 * 1024 * 1024) throw new PreviewError({ code: "xml-invalid" });
   try {
     return officeXmlDecoder(bytes).decode(bytes);
   } catch (cause) {
@@ -299,8 +302,8 @@ function readXmlText(archive: OfficeArchive, path: string) {
   }
 }
 
-async function readChapter(archive: OfficeArchive, path: string, mime: string): Promise<XmlNode> {
-  const source = readXmlText(archive, path);
+async function readChapter(archive: JSZip, path: string, mime: string): Promise<XmlNode> {
+  const source = await readXmlText(archive, path);
   if (mime !== "text/html") {
     try {
       return parseXml(source);
@@ -378,11 +381,11 @@ function supportsCondition(condition: string): { supports?: string; media: strin
   return { media: condition };
 }
 
-function localPath(archive: OfficeArchive, base: string, href: string) {
+function localPath(archive: JSZip, base: string, href: string) {
   const path = archivePath(base, href.trim());
-  if (path && archive.has(path)) return path;
+  if (path && archive.file(path)) return path;
   const literal = archivePath(base, href.trim().replaceAll("%", "%25"));
-  return literal && archive.has(literal) ? literal : null;
+  return literal && archive.file(literal) ? literal : null;
 }
 
 function dimensions(width: number, height: number) {
@@ -424,8 +427,8 @@ function toBase64(bytes: Uint8Array & { toBase64?: () => string }) {
 const idpfObfuscation = "http://www.idpf.org/2008/embedding";
 const adobeObfuscation = "http://ns.adobe.com/pdf/enc#RC";
 
-export async function openEpub(archive: OfficeArchive) {
-  if (archive.has("META-INF/license.lcpl")) throw new PreviewError({ code: "epub-drm" });
+export async function openEpub(archive: JSZip) {
+  if (archive.file("META-INF/license.lcpl")) throw new PreviewError({ code: "epub-drm" });
   const algorithms = new Map<string, string>();
   const encryption = await optionalXml("META-INF/encryption.xml");
   if (encryption) {
@@ -440,13 +443,12 @@ export async function openEpub(archive: OfficeArchive) {
       if (path) algorithms.set(path, algorithm);
     }
   }
-  if (!archive.has("META-INF/container.xml")) throw new PreviewError({ code: "epub-no-package" });
-  const container = parseXml(readXmlText(archive, "META-INF/container.xml"));
+  if (!archive.file("META-INF/container.xml")) throw new PreviewError({ code: "epub-no-package" });
+  const container = parseXml(await readXmlText(archive, "META-INF/container.xml"));
   const fullPath = find(container, "rootfile")[0]?.attrs["full-path"] ?? "";
-  // OCF names the package by its raw path; some writers percent-encode it anyway.
-  const rootfile = archive.has(fullPath) ? fullPath : localPath(archive, "", fullPath);
+  const rootfile = localPath(archive, "", fullPath);
   if (!rootfile) throw new PreviewError({ code: "epub-no-package" });
-  const packageRoot = parseXml(readXmlText(archive, rootfile));
+  const packageRoot = parseXml(await readXmlText(archive, rootfile));
   const pkg = find(packageRoot, "package")[0];
   const spine = find(packageRoot, "spine")[0];
   const refs = spine ? find(spine, "itemref") : [];
@@ -588,9 +590,9 @@ export async function openEpub(archive: OfficeArchive) {
   }
 
   async function optionalXml(path: string) {
-    if (!archive.has(path)) return;
+    if (!archive.file(path)) return;
     try {
-      return parseXml(readXmlText(archive, path));
+      return parseXml(await readXmlText(archive, path));
     } catch (cause) {
       if (!isPreviewError(cause)) throw cause;
     }
@@ -729,11 +731,9 @@ export async function openEpub(archive: OfficeArchive) {
             ? audiovisual[ext]
             : undefined;
       const mimeType = raster ?? font ?? playback;
-      const entry = archive.get(target);
-      if (!mimeType || entry === undefined) return "";
-      // A copy: font de-obfuscation rewrites the bytes, which the archive keeps for other reads.
-      const bytes =
-        typeof entry === "string" ? new TextEncoder().encode(entry) : new Uint8Array(entry);
+      const entry = mimeType && archive.file(target);
+      if (!entry) return "";
+      const bytes = new Uint8Array(await entry.async("arraybuffer"));
       if (bytes.length > (raster ? 8 : 24) * 1024 * 1024) return "";
       if (raster) {
         const size = previewImageSize(bytes);
@@ -763,10 +763,9 @@ export async function openEpub(archive: OfficeArchive) {
       const cached = resources.get(key);
       if (cached !== undefined) return cached;
       resources.set(key, "");
-      const entry = archive.get(target);
-      if (entry === undefined || ++resourceCount > 2048) return "";
-      // Archive entries named .xml are already decoded text.
-      const bytes = typeof entry === "string" ? new TextEncoder().encode(entry) : entry;
+      const entry = archive.file(target);
+      if (!entry || ++resourceCount > 2048) return "";
+      const bytes = await entry.async("uint8array");
       if (bytes.length > 1024 * 1024) return "";
       const type = media.get(target);
       const ext = extension(target);
@@ -778,9 +777,7 @@ export async function openEpub(archive: OfficeArchive) {
         ext === "dfxp"
       ) {
         try {
-          content = ttmlCaptions(
-            parseXml(typeof entry === "string" ? entry : officeXmlDecoder(bytes).decode(bytes)),
-          );
+          content = ttmlCaptions(parseXml(officeXmlDecoder(bytes).decode(bytes)));
         } catch (cause) {
           if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
           return "";
@@ -804,10 +801,9 @@ export async function openEpub(archive: OfficeArchive) {
         const target = par.children.find((child) => child.name === "smil:text")?.attrs.src;
         const textPath = target?.split("#", 1)[0];
         if (!textPath || localPath(archive, narrationPath, textPath) !== path || !audio) continue;
-        const begin = audio.attrs.clipBegin === undefined ? 0 : mediaTime(audio.attrs.clipBegin);
+        const begin = mediaTime(audio.attrs.clipBegin) ?? 0;
         const end = mediaTime(audio.attrs.clipEnd);
-        if (begin === undefined) continue;
-        if (audio.attrs.clipEnd !== undefined && (end === undefined || end <= begin)) continue;
+        if (end !== undefined && end <= begin) continue;
         const src = await resource(localPath(archive, narrationPath, audio.attrs.src ?? ""));
         if (!src) continue;
         const anchor = target && resolve(narrationPath, target)?.anchor;
@@ -888,7 +884,7 @@ export async function openEpub(archive: OfficeArchive) {
             layers = "";
           }
           stylePaths.add(target);
-          const imported = archiveText(archive, target)!;
+          const imported = await archive.file(target)!.async("string");
           await addStyle(imported, target, query || media, depth + 1, [
             ...nested,
             ...(supports === undefined ? [] : [`@supports (${supports})`]),
@@ -949,8 +945,7 @@ export async function openEpub(archive: OfficeArchive) {
     ): Promise<string> {
       if (node.name === "#text") return bounded(escape(node.text));
       const tag = tagName(node);
-      // SVG metadata holds RDF, whose dc:title would read as a second <title>.
-      if (omitted.has(tag) || (mode === "svg" && tag === "metadata")) return "";
+      if (omitted.has(tag)) return "";
       const namespace = tag === "svg" ? "svg" : tag === "math" ? "math" : mode;
       if (namespace === undefined && node.name === "epub:switch") {
         let children = "";
@@ -1109,11 +1104,15 @@ export async function openEpub(archive: OfficeArchive) {
           if (instruction.name !== "?xml-stylesheet") continue;
           const target = localPath(archive, path, instruction.attrs.href ?? "");
           if (target)
-            await addStyle(archiveText(archive, target)!, target, instruction.attrs.media);
+            await addStyle(
+              await archive.file(target)!.async("string"),
+              target,
+              instruction.attrs.media,
+            );
         }
         for (const node of find(svg, "svg:style"))
           await addStyle(text(node), path, node.attrs.media);
-        const label = find(svg, "svg:title", "svg:metadata")[0];
+        const label = find(svg, "svg:title")[0];
         const size = svgViewport(svg);
         return {
           html: await render(svg, path),
@@ -1136,7 +1135,8 @@ export async function openEpub(archive: OfficeArchive) {
           const rel = node.attrs.rel?.toLowerCase().split(/\s+/) ?? [];
           if (node.name === "link" && rel.includes("stylesheet") && !rel.includes("alternate")) {
             const target = localPath(archive, path, node.attrs.href ?? "");
-            if (target) await addStyle(archiveText(archive, target)!, target, node.attrs.media);
+            if (target)
+              await addStyle(await archive.file(target)!.async("string"), target, node.attrs.media);
           } else if (node.name === "style") await addStyle(text(node), path, node.attrs.media);
         }
       }

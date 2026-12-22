@@ -94,7 +94,7 @@ describe("createThreadFamilyAtoms", () => {
       } as unknown as WsRpcProtocolClient;
       const session = {
         client,
-        initialConfig: Effect.succeed({} as never),
+        initialConfig: Effect.succeed({ shellThreadFamilies: true } as never),
         ready: Effect.void,
         probe: Effect.void,
         closed: Effect.never,
@@ -114,7 +114,6 @@ describe("createThreadFamilyAtoms", () => {
         connect: Effect.void,
         disconnect: Effect.void,
         retryNow: Effect.void,
-        closed: Effect.never,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
       const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
         _environmentId,
@@ -195,9 +194,6 @@ describe("createThreadFamilyAtoms", () => {
       yield* settle;
       expect(threadFamilyRead(registry.get(family))).toBe("settled");
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
-      const merged = registry.get(families.snapshotAtom(TARGET.environmentId))!;
-      expect(families.rowSequence(merged, child.id)).toBe(5);
-      expect(families.rowSequence(merged, parent.id)).toBeUndefined();
     }),
   );
 });

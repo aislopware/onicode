@@ -1,8 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
-import { toServerClock } from "@onicode/client-runtime/clock";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import { summarizeSubagentStatuses } from "@onicode/client-runtime/state/subagent-display";
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
@@ -12,10 +10,8 @@ import {
   type ThreadTurnSubagents,
 } from "@onicode/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@onicode/client-runtime/state/subagentRuntime";
-import { threadFamilyRead } from "@onicode/client-runtime/state/threads";
 import {
   isOrchestrationV2WorkActive,
-  isProviderNativeSubagentThread,
   type EnvironmentId,
   type OrchestrationProjectShell,
   type OrchestrationV2Subagent,
@@ -30,23 +26,20 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
-import { Button } from "../../components/ui/Button";
-import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
+import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
 import {
   environmentThreadDetails,
@@ -60,7 +53,7 @@ import {
   type SubagentProviderLookup,
 } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
-import { agentBranchConnectors, resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
@@ -175,14 +168,21 @@ function flattenOverviewToListItems(
       trunkLines,
       topDivider: isRootSiblingAfterFirst,
     });
-    const descendantTrunks =
-      branch != null && !branch.last
-        ? [...trunkLines, { level, active: Boolean(branch.trunkActive) }]
-        : trunkLines;
-    const connectors = agentBranchConnectors(node.children.map((child) => child.row));
     for (let i = 0; i < node.children.length; i += 1) {
       const child = node.children[i]!;
-      pushSubtree(child, level + 1, connectors[i]!, descendantTrunks, false);
+      const next = node.children[i + 1];
+      const childLevel = level + 1;
+      const childTrunks =
+        next !== undefined
+          ? [...trunkLines, { level: childLevel, active: next.row.subtreeActive }]
+          : trunkLines;
+      pushSubtree(
+        child,
+        childLevel,
+        { last: next === undefined, active: child.row.subtreeActive },
+        childTrunks,
+        false,
+      );
     }
   };
 
@@ -265,9 +265,7 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
     target === null
       ? EMPTY_THREAD_SHELL_ATOM
       : environmentThreadShells.quietThreadShellAtom(target),
-    (shell) =>
-      (shell?.runningSubagentCount ?? 0) > 0 ||
-      (shell?.pendingBackgroundTasks.some((task) => task.kind === "subagent") ?? false),
+    (shell) => (shell?.runningSubagentCount ?? 0) > 0,
   );
   if (target === null) return false;
   if (hasRunningSubagent) return true;
@@ -291,9 +289,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   useMountThreadFamily(target, "sheet");
 
-  const familyReadState = threadFamilyRead(
-    useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
-  );
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
   const parentShell = useQuietThreadShell(target)?.source ?? null;
@@ -402,32 +397,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       nestedScrollEnabled
       data={listItems}
       ListEmptyComponent={
-        familyReadState === "failed" ? (
-          <View className="items-center gap-3 pt-8">
-            <Text className="text-center text-sm text-foreground-muted">
-              <T>Could not load agents</T>
-            </Text>
-            <Button
-              label={gt`Retry`}
-              tone="secondary"
-              onPress={() =>
-                threadFamilies.refresh(appAtomRegistry, target.environmentId, target.threadId)
-              }
-            />
-          </View>
-        ) : familyReadState === "pending" || subagentsSource === null ? (
-          <View className="items-center justify-center pt-10">
-            <AppActivityIndicator />
-          </View>
-        ) : (
-          <Text className="pt-6 text-center text-sm text-foreground-muted">
-            <T>No agents yet</T>
-          </Text>
-        )
+        <Text className="pt-6 text-center text-sm text-foreground-muted">
+          <T>No agents yet</T>
+        </Text>
       }
       extraData={{ tree, selectedPhaseByWorkflow }}
       keyExtractor={(item) => item.key}
-      getItemType={(item) => item.kind}
       estimatedItemSize={76}
       recycleItems
       // UIKit must inset content beneath the floating translucent iOS header.
@@ -487,7 +462,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     />
   );
 
-  const subtitle = summarizeSubagentStatuses(overview.statuses, messages) || undefined;
+  const count = overview.liveCount;
+  const subtitle = hasLiveAgent
+    ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
+    : undefined;
 
   if (isInspector) {
     return (
@@ -524,7 +502,6 @@ function AgentSubtree(props: {
   readonly tree: AgentTreeContext;
 }) {
   const { node, tree } = props;
-  const continues = props.branch != null && !props.branch.last;
   return (
     <>
       <AgentRow
@@ -538,15 +515,7 @@ function AgentSubtree(props: {
         }
         tree={tree}
       />
-      {node.children.length > 0 ? (
-        <TreeBranch
-          level={props.level}
-          continues={continues}
-          active={props.branch?.trunkActive ?? false}
-        >
-          <AgentBranches nodes={node.children} level={props.level + 1} tree={tree} />
-        </TreeBranch>
-      ) : null}
+      <AgentBranches nodes={node.children} level={props.level + 1} tree={tree} />
     </>
   );
 }
@@ -556,16 +525,24 @@ function AgentBranches(props: {
   readonly level: number;
   readonly tree: AgentTreeContext;
 }) {
-  const connectors = agentBranchConnectors(props.nodes.map((node) => node.row));
-  return props.nodes.map((child, index) => (
-    <AgentSubtree
-      key={child.row.key}
-      node={child}
-      level={props.level}
-      branch={connectors[index]!}
-      tree={props.tree}
-    />
-  ));
+  return props.nodes.map((child, index) => {
+    const next = props.nodes[index + 1];
+    return (
+      <TreeBranch
+        key={child.row.key}
+        level={props.level}
+        continues={next !== undefined}
+        active={next?.row.subtreeActive ?? false}
+      >
+        <AgentSubtree
+          node={child}
+          level={props.level}
+          branch={{ last: next === undefined, active: child.row.subtreeActive }}
+          tree={props.tree}
+        />
+      </TreeBranch>
+    );
+  });
 }
 
 function AgentRow(props: {
@@ -620,9 +597,6 @@ function AgentRowBody(props: {
       ? {
           threadId: row.parentThreadId,
           childThreadId: row.childThreadId,
-          origin: isProviderNativeSubagentThread(row.childShell)
-            ? ("provider_native" as const)
-            : ("app_owned" as const),
           model: row.childShell.modelSelection.model,
           modelSelection: row.childShell.modelSelection,
           providerInstanceId: row.childShell.providerInstanceId,
@@ -663,11 +637,7 @@ function AgentRowBody(props: {
           >
             {presentation.statusLabel}
           </Text>
-          <AgentElapsed
-            environmentId={tree.environmentId}
-            row={row}
-            tickSeconds={tree.tickSeconds}
-          />
+          <AgentElapsed row={row} tickSeconds={tree.tickSeconds} />
           {presentation.runsOn !== null ? (
             <>
               <MetaSeparator />
@@ -719,30 +689,17 @@ function AgentRowBody(props: {
 }
 
 function AgentElapsed(props: {
-  readonly environmentId: EnvironmentId;
-  readonly row: Pick<
-    ThreadSubagentOverviewRow,
-    "status" | "startedAt" | "completedAt" | "updatedAt"
-  >;
+  readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
   readonly tickSeconds: boolean;
 }) {
   if (isOrchestrationV2WorkActive(props.row.status)) {
-    return (
-      <LiveAgentElapsed
-        environmentId={props.environmentId}
-        row={props.row}
-        tickSeconds={props.tickSeconds}
-      />
-    );
+    return <LiveAgentElapsed row={props.row} tickSeconds={props.tickSeconds} />;
   }
   return <SettledAgentElapsed row={props.row} />;
 }
 
 function SettledAgentElapsed(props: {
-  readonly row: Pick<
-    ThreadSubagentOverviewRow,
-    "status" | "startedAt" | "completedAt" | "updatedAt"
-  >;
+  readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
 }) {
   const messages = useMessages();
   const elapsedMs = deriveSubagentElapsedMs(
@@ -751,7 +708,6 @@ function SettledAgentElapsed(props: {
       startedAt: props.row.startedAt === null ? null : DateTime.formatIso(props.row.startedAt),
       completedAt:
         props.row.completedAt === null ? null : DateTime.formatIso(props.row.completedAt),
-      updatedAt: props.row.updatedAt === null ? null : DateTime.formatIso(props.row.updatedAt),
     },
     0,
   );
@@ -767,14 +723,10 @@ function SettledAgentElapsed(props: {
 }
 
 function LiveAgentElapsed(props: {
-  readonly environmentId: EnvironmentId;
-  readonly row: Pick<
-    ThreadSubagentOverviewRow,
-    "status" | "startedAt" | "completedAt" | "updatedAt"
-  >;
+  readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
   readonly tickSeconds: boolean;
 }) {
-  const elapsed = useSubagentElapsed(props.environmentId, props.row, props.tickSeconds);
+  const elapsed = useSubagentElapsed(props.row, props.tickSeconds);
   return elapsed === null ? null : (
     <>
       <MetaSeparator />
@@ -786,16 +738,12 @@ function LiveAgentElapsed(props: {
 }
 
 export function useSubagentElapsed(
-  environmentId: EnvironmentId,
-  timing: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt"> & {
-    readonly updatedAt?: DateTime.Utc | null | undefined;
-  },
+  timing: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">,
   tickSeconds: boolean,
 ): string | null {
   const running = isOrchestrationV2WorkActive(timing.status);
   const nowMs = useVisibleElapsedClock(
     tickSeconds && running && timing.startedAt ? DateTime.toEpochMillis(timing.startedAt) : null,
-    environmentId,
   );
   const messages = useMessages();
   const elapsedMs = deriveSubagentElapsedMs(
@@ -803,12 +751,8 @@ export function useSubagentElapsed(
       status: timing.status,
       startedAt: timing.startedAt === null ? null : DateTime.formatIso(timing.startedAt),
       completedAt: timing.completedAt === null ? null : DateTime.formatIso(timing.completedAt),
-      updatedAt:
-        timing.updatedAt === undefined || timing.updatedAt === null
-          ? null
-          : DateTime.formatIso(timing.updatedAt),
     },
-    toServerClock(environmentId, nowMs),
+    nowMs,
   );
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
   return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);

@@ -9,11 +9,9 @@ import {
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
-import { closeDraftThreadTerminals } from "./closeDraftThreadTerminals";
 import { discardComposerDraft, discardComposerDraftContent } from "./discardComposerDraft";
 
 vi.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
-vi.mock("./closeDraftThreadTerminals", () => ({ closeDraftThreadTerminals: vi.fn() }));
 vi.mock("../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -81,35 +79,6 @@ describe("discardComposerDraft", () => {
     } finally {
       URL.revokeObjectURL(restoredUrl);
     }
-  });
-
-  it("closes a discarded draft thread's terminals once Undo is committed", () => {
-    useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, draftId);
-    const session = useComposerDraftStore.getState().getDraftSession(draftId)!;
-
-    discardComposerDraft(draftId);
-    expect(closeDraftThreadTerminals).not.toHaveBeenCalled();
-    undoNotice().commit?.();
-    expect(closeDraftThreadTerminals).toHaveBeenCalledExactlyOnceWith(
-      session.environmentId,
-      session.threadId,
-    );
-  });
-
-  it("leaves terminals another draft of the same thread still reaches", () => {
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId);
-    const session = store.getDraftSession(draftId)!;
-    const otherDraftId = DraftId.make("draft-2");
-    store.setProjectDraftThreadId(
-      scopeProjectRef(environmentId, ProjectId.make("project-2")),
-      otherDraftId,
-      { threadId: session.threadId },
-    );
-
-    discardComposerDraft(draftId);
-    undoNotice().commit?.();
-    expect(closeDraftThreadTerminals).not.toHaveBeenCalled();
   });
 
   it("keeps newer draft content and releases the discarded preview when Undo is refused", async () => {

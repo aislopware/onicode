@@ -1,5 +1,3 @@
-import type { Atom } from "effect/reactivity";
-
 export interface NativeMarkdownTextStyle {
   readonly selectionColor?: string;
   readonly selectionHandleColor?: string;
@@ -47,9 +45,6 @@ export interface MarkdownImageRequest {
 /** Host apps resolve workspace-relative images. Return null to retain Enriched's native media rendering. */
 export type MarkdownImageRenderer = (image: MarkdownImageRequest) => import("react").ReactNode;
 
-/** For an image whose host file can change, a key that changes when it does; null while unknown. */
-export type MarkdownImageRevision = (get: Atom.AtomContext, href: string) => string | null;
-
 export type MarkdownImageSourceResolver = (
   image: MarkdownImageRequest,
 ) =>
@@ -83,10 +78,6 @@ export interface SelectableMarkdownTextProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;
   readonly preserveSoftBreaks?: boolean;
-  /** True while this text is still arriving: syntax that is not closed yet is held back or repaired. */
-  readonly streaming?: boolean;
-  /** Offers a rendered view of ```markdown fences, as agent replies do. */
-  readonly previewMarkdownFences?: boolean;
   readonly onLinkPress?: (href: string) => void;
   readonly onCiteText?: (text: string) => void;
   readonly onCopyThought?: () => void;
@@ -104,8 +95,6 @@ export interface SelectableMarkdownTextProps {
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
   readonly windowsDrivePaths?: boolean;
   readonly resolveImageSource?: MarkdownImageSourceResolver;
-  /** Inline images whose key changes load again; native otherwise loads each href once. */
-  readonly imageRevision?: MarkdownImageRevision;
   readonly onImagePress?: (href: string) => void;
   /**
    * Makes task checkboxes tappable. The renderer ticks the box itself; `index` counts checkboxes

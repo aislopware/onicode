@@ -2,6 +2,7 @@ import * as Predicate from "effect/Predicate";
 
 export const MCP_APP_PROTOCOL_VERSION = "2026-01-26";
 export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
+export const MCP_APP_EXTENSION_ID = "io.modelcontextprotocol/ui";
 export const MCP_APP_RESOURCE_SCHEME = "ui://";
 export const MCP_APP_OUTPUT_KEY = "oniMcpApp";
 /** Frame URL query parameter carrying the host's color scheme before `ui/initialize`. */
@@ -144,7 +145,7 @@ export function mcpAppToolResourceUri(meta: unknown): string | undefined {
     : undefined;
 }
 
-const claudeMcpToolNamePart = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
+export const claudeMcpToolNamePart = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
 
 /** Claude Code's `mcp__<server>__` prefix; it also collapses and trims `_` in `claude.ai ` connector names. */
 export function claudeMcpToolPrefix(server: string): string {
@@ -199,38 +200,6 @@ export function injectMcpAppCsp(html: string, csp: McpAppCsp | undefined): strin
   return doctype
     ? `${doctype[0]}${meta}${html.slice(doctype[0].length)}`
     : `<!doctype html>${meta}${html}`;
-}
-
-const STORED_CSP =
-  /^(\uFEFF?\s*<!doctype[^>]*>)<meta http-equiv="Content-Security-Policy" content="([^"]*)">/i;
-
-/**
- * Rebuilds a snapshot's stored policy from the domains it declared, so policy changes reach old
- * snapshots. A policy Onicode did not write stays, under the strictest host policy.
- */
-export function refreshMcpAppCsp(html: string): string {
-  const stored = STORED_CSP.exec(html);
-  if (!stored) return injectMcpAppCsp(html, undefined);
-  const directives = new Map(
-    stored[2]!.split(";").map((directive) => {
-      const [name, ...values] = directive.trim().split(/\s+/);
-      return [name, values] as const;
-    }),
-  );
-  const csp = readMcpAppCsp({
-    resourceDomains: directives.get("script-src"),
-    connectDomains: directives.get("connect-src"),
-    frameDomains: directives.get("frame-src"),
-    baseUriDomains: directives.get("base-uri"),
-  });
-  const current = mcpAppContentSecurityPolicy(csp);
-  // Snapshots captured before blob: frames were allowed.
-  const legacy = current.replace(
-    /frame-src blob:( [^;]+)?/,
-    (_, domains: string | undefined) => `frame-src ${domains?.trim() ?? "'none'"}`,
-  );
-  if (stored[2] !== current && stored[2] !== legacy) return injectMcpAppCsp(html, undefined);
-  return injectMcpAppCsp(`${stored[1]}${html.slice(stored[0].length)}`, csp);
 }
 
 /** Opaque origins require authenticating bridge messages by parent window. */

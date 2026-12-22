@@ -11,9 +11,12 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
-  // Raw contents are one file's; a multi-file change is a complete patch or provider text.
+  // Multi-file `Index:` (OpenCode) and `diff --git` (Codex) patches are never raw file contents.
+  const multiFilePatch =
+    (item.changes?.length ?? 0) > 1 &&
+    (patch.startsWith("Index: ") || patch.startsWith("diff --git "));
   const rawFileOperation =
-    item.changes?.length === 1 && (change?.operation === "add" || change?.operation === "delete");
+    !multiFilePatch && (change?.operation === "add" || change?.operation === "delete");
   if (patch.startsWith("diff --git ") || patch.startsWith("--- ")) {
     if (!rawFileOperation) return patch;
     const parsed = getRenderablePatch(patch, "tool-call-format", undefined, m);
@@ -21,8 +24,9 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
       parsed?.kind === "files" &&
       parsed.files.every((file) => {
         const path = resolveFileDiffPath(file).replaceAll("\\", "/");
+        // A multi-file patch gives an empty added or deleted file a header and no hunk.
         return (
-          file.hunks.length > 0 &&
+          (file.hunks.length > 0 || (item.changes?.length ?? 0) > 1) &&
           item.changes?.some((recorded) => {
             const recordedPath = recorded.path.replaceAll("\\", "/");
             return (
@@ -62,104 +66,8 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
   return `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${newPath}`)}\n${mode}--- ${before}\n+++ ${after}\n${patch.trimStart()}`;
 }
 
-const HUNK_HEADER_PATTERN = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
-
-function stripCarriageReturn(line: string): string {
-  return line.endsWith("\r") ? line.slice(0, -1) : line;
-}
-
-interface PatchScanState {
-  inHeader: boolean;
-  seenPlusHeader: boolean;
-  oldRemaining: number;
-  newRemaining: number;
-  hunkCountsKnown: boolean;
-  prevBody: string | undefined;
-}
-
-function createPatchScanState(): PatchScanState {
-  return {
-    inHeader: true,
-    seenPlusHeader: false,
-    oldRemaining: 0,
-    newRemaining: 0,
-    hunkCountsKnown: false,
-    prevBody: undefined,
-  };
-}
-
-type PatchLineKind = "git-header" | "index-header" | "bare-file-header" | "hunk-header" | "other";
-
-function stepPatchScan(
-  state: PatchScanState,
-  body: string,
-  nextBody: string | undefined,
-  nextIsEof = false,
-  allowTruncatedHeaderAtEof = false,
-): PatchLineKind {
-  let kind: PatchLineKind = "other";
-  if (
-    body.startsWith("diff --git ") ||
-    (allowTruncatedHeaderAtEof && nextBody === undefined && body === "diff --git")
-  ) {
-    state.inHeader = true;
-    state.seenPlusHeader = false;
-    state.oldRemaining = 0;
-    state.newRemaining = 0;
-    state.hunkCountsKnown = false;
-    kind = "git-header";
-  } else if (
-    body.startsWith("Index: ") ||
-    (allowTruncatedHeaderAtEof && nextBody === undefined && body === "Index:")
-  ) {
-    state.inHeader = true;
-    state.seenPlusHeader = false;
-    state.oldRemaining = 0;
-    state.newRemaining = 0;
-    state.hunkCountsKnown = false;
-    kind = "index-header";
-  } else if (body.startsWith("@@")) {
-    state.inHeader = false;
-    state.seenPlusHeader = false;
-    const counts = HUNK_HEADER_PATTERN.exec(body);
-    if (counts) {
-      state.oldRemaining = counts[1] === undefined ? 1 : Number(counts[1]);
-      state.newRemaining = counts[2] === undefined ? 1 : Number(counts[2]);
-      state.hunkCountsKnown = true;
-      kind = "hunk-header";
-    } else {
-      state.oldRemaining = 0;
-      state.newRemaining = 0;
-      state.hunkCountsKnown = false;
-    }
-  } else if (state.hunkCountsKnown && (state.oldRemaining > 0 || state.newRemaining > 0)) {
-    if (body.startsWith("+")) state.newRemaining = Math.max(0, state.newRemaining - 1);
-    else if (body.startsWith("-")) state.oldRemaining = Math.max(0, state.oldRemaining - 1);
-    else if (body.startsWith(" ") || body === "") {
-      state.oldRemaining = Math.max(0, state.oldRemaining - 1);
-      state.newRemaining = Math.max(0, state.newRemaining - 1);
-    }
-  } else if (
-    (!state.inHeader || state.seenPlusHeader) &&
-    (body.startsWith("--- ") ||
-      (allowTruncatedHeaderAtEof && nextBody === undefined && body === "---")) &&
-    (state.hunkCountsKnown || state.prevBody === "") &&
-    (nextBody?.startsWith("+++ ") ||
-      (allowTruncatedHeaderAtEof &&
-        (nextBody === undefined || (nextIsEof && "+++ ".startsWith(nextBody)))))
-  ) {
-    state.inHeader = true;
-    state.seenPlusHeader = false;
-    kind = "bare-file-header";
-  } else if (state.inHeader && body.startsWith("+++ ")) {
-    state.seenPlusHeader = true;
-  }
-  state.prevBody = body;
-  return kind;
-}
-
 // Claude records absolute paths; name files under the workspace relative to it, as other diffs do.
-// Only headers change: from the start, `diff --git`, `Index:`, or `---`/`+++` outside active hunks.
+// Only headers change: from the start, `diff --git`, `Index:`, or `---`/`+++` after an empty line.
 function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | undefined) {
   const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(workspaceRoot ?? "");
   const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
@@ -181,53 +89,34 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
   const quotedPrefix = headerPrefix(true);
   const relative = (name: string) =>
     name.replace(name.startsWith('"') ? quotedPrefix : rawPrefix, "$1");
-  const state = createPatchScanState();
+  let inHeader = true;
   return patch
     .split("\n")
     .map((line, index, lines) => {
-      const eol = line.endsWith("\r") ? "\r" : "";
-      const body = eol ? line.slice(0, -1) : line;
-      const nextBody =
-        lines[index + 1] === undefined ? undefined : stripCarriageReturn(lines[index + 1]!);
-      const kind = stepPatchScan(state, body, nextBody);
-      if (kind === "git-header") {
+      if (line.startsWith("diff --git ")) {
+        inHeader = true;
         // Split the names as Pierre's parser does, so a name containing a space stays whole.
         const names =
-          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)$/.exec(body);
-        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}${eol}` : line;
+          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)(\r?)$/.exec(
+            line,
+          );
+        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}${names[3]}` : line;
       }
-      if (kind === "index-header") {
-        return "Index: " + relative(body.slice("Index: ".length)) + eol;
+      if (line.startsWith("Index: ")) {
+        inHeader = true;
+        return "Index: " + relative(line.slice("Index: ".length));
       }
-      const name = state.inHeader ? /^(---|\+\+\+)(\s+)(.*)$/.exec(body) : null;
-      return name ? `${name[1]}${name[2]}${relative(name[3]!)}${eol}` : line;
+      if (line.startsWith("@@")) inHeader = false;
+      else if (
+        (lines[index - 1] === "" || lines[index - 1] === "\r") &&
+        line.startsWith("--- ") &&
+        lines[index + 1]?.startsWith("+++ ")
+      )
+        inHeader = true;
+      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/s.exec(line) : null;
+      return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
     })
     .join("\n");
-}
-
-function trimTruncatedMultiFileHeader(text: string): string {
-  const lines = text.split("\n");
-  const state = createPatchScanState();
-  let offset = 0;
-  let lastHeaderOffset = -1;
-  let lastHeaderHasHunk = false;
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
-    const body = stripCarriageReturn(line);
-    const nextBody =
-      lines[index + 1] === undefined ? undefined : stripCarriageReturn(lines[index + 1]!);
-    const kind = stepPatchScan(state, body, nextBody, index + 1 === lines.length - 1, true);
-    if (kind === "git-header" || kind === "index-header" || kind === "bare-file-header") {
-      lastHeaderOffset = offset;
-      lastHeaderHasHunk = false;
-    } else if (kind === "hunk-header") {
-      lastHeaderHasHunk = true;
-    }
-    offset += line.length + 1;
-  }
-
-  return lastHeaderOffset > 0 && !lastHeaderHasHunk ? text.slice(0, lastHeaderOffset) : text;
 }
 
 function recordedText(value: string | undefined) {
@@ -268,10 +157,15 @@ export function toolCallDiff(
         )
       : undefined;
   // A cut inside a later file's header leaves a section without a hunk, which parses as a nameless file.
-  const diffText =
-    diff.truncated && diff.text !== undefined && (item.changes?.length ?? 0) > 1
-      ? trimTruncatedMultiFileHeader(diff.text)
-      : diff.text;
+  let diffText = diff.text;
+  if (diff.truncated && diffText && (item.changes?.length ?? 0) > 1) {
+    const lastHeader = Math.max(
+      diffText.lastIndexOf("\ndiff --git "),
+      diffText.lastIndexOf("\nIndex: "),
+    );
+    if (lastHeader >= 0 && !diffText.includes("\n@@", lastHeader))
+      diffText = diffText.slice(0, lastHeader + 1);
+  }
   const patch =
     recordedPatch && recordedPatch.hunks.length > 0
       ? formatPatch(recordedPatch, FILE_HEADERS_ONLY)

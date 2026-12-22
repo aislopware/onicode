@@ -22,7 +22,8 @@ import { serverEnvironment } from "./server";
 export const canMoveThreadWorkspaceAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
     (get) =>
-      get(serverEnvironment.configValueAtom(environmentId)) !== null &&
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .threadWorkspaceMoves === true &&
       get(projectEnvironment.moveThreadWorkspace.permissionAtom(environmentId)),
   ),
 );

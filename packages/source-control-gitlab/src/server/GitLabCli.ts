@@ -19,7 +19,6 @@ import {
 } from "@onicode/contracts";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
-import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { parseGitRemoteHost } from "@onicode/source-control-core/shared/definition";
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import {
@@ -29,10 +28,8 @@ import {
   withSourceProjectPath,
 } from "./gitLabMergeRequests.ts";
 import * as SourceControlProvider from "@onicode/source-control-core/server/SourceControlProvider";
-import { parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const AUTH_STATUS_TIMEOUT_MS = 10_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -177,20 +174,6 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
   }
 }
 
-/** GitLab or the network did not answer, a failure a later retry can outlast. */
-export class GitLabCliUnreachableError extends Schema.TaggedError<GitLabCliUnreachableError>()(
-  "GitLabCliUnreachableError",
-  { ...gitLabCliExecutionErrorContext, detailOverride: Schema.optional(Schema.String) },
-) {
-  get detail(): string {
-    return this.detailOverride ?? "GitLab did not answer.";
-  }
-
-  override get message(): string {
-    return `GitLab CLI failed in ${this.operation}: ${this.detail}`;
-  }
-}
-
 export class GitLabMergeRequestListDecodeError extends Schema.TaggedError<GitLabMergeRequestListDecodeError>()(
   "GitLabMergeRequestListDecodeError",
   {
@@ -287,7 +270,6 @@ export const GitLabCliError = Schema.Union([
   GitLabCliRateLimitError,
   GitLabMergeRequestNotFoundError,
   GitLabCliCommandError,
-  GitLabCliUnreachableError,
   GitLabMergeRequestListDecodeError,
   GitLabMergeRequestDecodeError,
   GitLabRepositoryDecodeError,
@@ -481,11 +463,6 @@ function parseRepositoryPath(repository: string): {
   return { namespacePath, projectPath };
 }
 
-function signedOutRepositoryDetail(repository: string, host: string): string {
-  const name = SourceControlProvider.transportSafeSourceControlErrorValue(repository);
-  return `Repository ${name} was not found, or ${host} hides it because glab is not signed in there. Run \`glab auth login --hostname ${host}\` and try again.`;
-}
-
 function parseRepositoryLookup(repository: string): {
   readonly host: string | null;
   readonly projectPath: string;
@@ -521,251 +498,36 @@ const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null =
   return null;
 };
 
-// A server error from GitLab or a proxy in front of it, or no connection at all.
-const UNREACHABLE =
-  /(?:^|glab: |HTTP\/?[\d.]* |status:? )5\d\d\b(?!\/)|dial tcp|connection (?:refused|reset)|i\/o timeout|no such host|TLS handshake timeout|network is unreachable|unexpected EOF/im;
-
 /**
- * These are the login for glab's default host (GITLAB_HOST, GITLAB_URI or GL_HOST, else
- * gitlab.com). glab before 1.126 sends them to any host a command names, so a command for any
- * other host runs without them and falls back to that host's own `glab auth login`. With no host
- * named, glab picks one from the checkout's remotes.
+ * These are the login for glab's default host (GITLAB_HOST, else gitlab.com). glab would use
+ * them for whichever host a command resolves to, so a command for any other host runs without
+ * them and uses that host's own `glab auth login`.
  */
 const ENVIRONMENT_TOKEN_VARIABLES = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"] as const;
 export const WITHOUT_ENVIRONMENT_TOKEN = Object.fromEntries(
   ENVIRONMENT_TOKEN_VARIABLES.map((name) => [name, ""]),
 );
 
-const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
-// glab also reads a host from a reference without a scheme, such as `//host/group/project/...`.
-const URL_REFERENCE = /^(?:[a-z][a-z0-9+.-]*:)?\/\//i;
-
-// The authority glab's API calls reach over `apiScheme`, whatever the scheme the host is spelled
-// with; an unparseable host matches nothing.
-const hostOf = (value: string, apiScheme: "http" | "https") => {
-  try {
-    return new URL(`${apiScheme}://${value.trim().replace(URL_SCHEME, "")}`).host;
-  } catch {
-    return undefined;
-  }
-};
-
-// A per-host api_protocol in glab's config is not read; there, explicit ports still differ.
-const apiSchemeOf = (environment: NodeJS.ProcessEnv) =>
-  environment.GLAB_API_PROTOCOL?.trim().toLowerCase() === "http" ? "http" : "https";
-
-const httpRemoteHost = (url: string) => {
-  try {
-    return new URL(url).host;
-  } catch {
-    return undefined;
-  }
-};
-
-/** glab's default host as `hostOf` spells it, or undefined when it does not parse. */
-export const defaultHost = (environment: NodeJS.ProcessEnv) =>
-  // Like glab, the first set variable wins, even a blank one.
-  hostOf(
-    [environment.GITLAB_HOST, environment.GITLAB_URI, environment.GL_HOST].find(Boolean) ??
-      "gitlab.com",
-    apiSchemeOf(environment),
-  );
-
-/** Whether the environment token is the login for `host`. */
-export const isDefaultHost = (host: string, environment: NodeJS.ProcessEnv) => {
-  const fallback = defaultHost(environment);
-  return fallback !== undefined && hostOf(host, apiSchemeOf(environment)) === fallback;
-};
-
 export const hasEnvironmentToken = (environment: NodeJS.ProcessEnv) =>
   ENVIRONMENT_TOKEN_VARIABLES.some((name) => environment[name]?.trim());
 
-const GLAB_USE_KEYRING_TRUE = /^(?:"true"|'true'|true)(?:\s+#.*)?$/i;
-const GLAB_USE_KEYRING_FALSE = /^(?:"false"|'false'|false)(?:\s+#.*)?$/i;
-const GLAB_KEY_VALUE_LINE = /^(\s*)("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^#\s].*?):(?:\s+(.*))?$/;
+export const defaultHost = (environment: NodeJS.ProcessEnv) =>
+  hostOf(environment.GITLAB_HOST?.trim() || "gitlab.com");
 
-function stripTrailingSlashes(value: string): string {
-  return value.replace(/[\\/]+$/, "");
-}
-
-function unquoteYamlKey(key: string): string {
-  const trimmed = key.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
-function normalizeGlabHost(value: string, apiScheme: "http" | "https"): string {
-  return hostOf(value, apiScheme) ?? value.trim().toLowerCase();
-}
-
-function glabConfigUsesKeyring(
-  content: string,
-  targetHost: string | undefined,
-  apiScheme: "http" | "https",
-): boolean {
-  const normalizedTarget =
-    targetHost !== undefined && targetHost.trim() !== ""
-      ? normalizeGlabHost(targetHost, apiScheme)
-      : undefined;
-  let inHosts = false;
-  let hostsIndent = -1;
-  let currentHost: string | undefined;
-  let hostIndent = -1;
-  let globalUseKeyring = false;
-  let anyHostUseKeyring = false;
-  let targetHostMatched = false;
-  let targetHostUseKeyring: boolean | undefined;
-
-  for (const rawLine of content.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (trimmed === "" || trimmed.startsWith("#")) continue;
-    const match = GLAB_KEY_VALUE_LINE.exec(rawLine);
-    if (!match) continue;
-    const indent = (match[1] ?? "").length;
-    const key = unquoteYamlKey(match[2] ?? "");
-    const value = (match[3] ?? "").trim();
-
-    if (inHosts && indent <= hostsIndent) {
-      inHosts = false;
-      currentHost = undefined;
-      hostIndent = -1;
-    }
-    if (!inHosts) {
-      if (key === "hosts" && (value === "" || value.startsWith("#"))) {
-        inHosts = true;
-        hostsIndent = indent;
-      } else if (key === "use_keyring") {
-        if (GLAB_USE_KEYRING_TRUE.test(value)) {
-          globalUseKeyring = true;
-        } else if (GLAB_USE_KEYRING_FALSE.test(value)) {
-          globalUseKeyring = false;
-        }
-      }
-      continue;
-    }
-    if (hostIndent === -1 || indent <= hostIndent) {
-      currentHost = normalizeGlabHost(key, apiScheme);
-      hostIndent = indent;
-      if (normalizedTarget !== undefined && currentHost === normalizedTarget) {
-        targetHostMatched = true;
-      }
-      continue;
-    }
-    if (key === "use_keyring") {
-      if (GLAB_USE_KEYRING_TRUE.test(value)) {
-        anyHostUseKeyring = true;
-        if (normalizedTarget !== undefined && currentHost === normalizedTarget) {
-          targetHostUseKeyring = true;
-        }
-      } else if (
-        GLAB_USE_KEYRING_FALSE.test(value) &&
-        normalizedTarget !== undefined &&
-        currentHost === normalizedTarget
-      ) {
-        targetHostUseKeyring = false;
-      }
-    }
-  }
-  if (normalizedTarget !== undefined) {
-    return targetHostMatched ? (targetHostUseKeyring ?? globalUseKeyring) : globalUseKeyring;
-  }
-  return anyHostUseKeyring || globalUseKeyring;
-}
-
-function hasEffectiveEnvironmentToken(
-  baseEnv: NodeJS.ProcessEnv,
-  overrides: NodeJS.ProcessEnv | undefined,
-): boolean {
-  return ENVIRONMENT_TOKEN_VARIABLES.some((name) => {
-    const value =
-      overrides !== undefined && Object.hasOwn(overrides, name) ? overrides[name] : baseEnv[name];
-    return Boolean(value?.trim());
-  });
-}
-
-function glabConfigPaths(
-  baseEnv: NodeJS.ProcessEnv,
-  overrides: NodeJS.ProcessEnv | undefined,
-  homeDirectory: string,
-): ReadonlyArray<string> {
-  const read = (name: string) =>
-    (overrides !== undefined && Object.hasOwn(overrides, name)
-      ? overrides[name]
-      : baseEnv[name]
-    )?.trim();
-  const glabConfigDir = read("GLAB_CONFIG_DIR");
-  if (glabConfigDir) return [`${stripTrailingSlashes(glabConfigDir)}/config.yml`];
-  const xdgConfigHome = read("XDG_CONFIG_HOME");
-  const home = stripTrailingSlashes(homeDirectory);
-  return [
-    ...(xdgConfigHome ? [`${stripTrailingSlashes(xdgConfigHome)}/glab-cli/config.yml`] : []),
-    `${home}/.config/glab-cli/config.yml`,
-    `${home}/Library/Application Support/glab-cli/config.yml`,
-  ];
-}
-
-/**
- * On macOS, `glab` with `use_keyring: true` spawns `/usr/bin/security` with a 3s timeout on every
- * command; while the login keychain is locked each call leaks a SecurityAgent prompt into securityd.
- */
-export const readGlabMacOsKeychainBlockStatus = Effect.fn("GitLabCli.readMacOsKeychainBlockStatus")(
-  function* (
-    overrides: NodeJS.ProcessEnv | undefined,
-    targetHost: string | undefined,
-    readKeychainStatus: Effect.Effect<MacOsKeychain.MacOsKeychainStatus>,
-  ) {
-    const platform = yield* HostProcess.Platform;
-    if (platform !== "darwin") return null;
-    const environment = yield* HostProcess.Environment;
-    if (hasEffectiveEnvironmentToken(environment, overrides)) return null;
-    const status = yield* readKeychainStatus;
-    if (status === "unlocked") return null;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const homeDirectory = yield* HostProcess.HomeDirectory;
-    const apiScheme = apiSchemeOf(environment);
-    // Check every candidate config file so a leftover non-keyring file cannot mask an active keyring one.
-    for (const configPath of glabConfigPaths(environment, overrides, homeDirectory)) {
-      const content = yield* fileSystem
-        .readFileString(configPath)
-        .pipe(Effect.orElseSucceed(() => undefined));
-      if (content !== undefined && glabConfigUsesKeyring(content, targetHost, apiScheme)) {
-        return status;
-      }
-    }
-    return null;
-  },
-);
+export const hostOf = (value: string) =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .replace(/\/.*$/, "");
 
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
-  const platform = yield* HostProcess.Platform;
-  const homeDirectory = yield* HostProcess.HomeDirectory;
-  const readKeychainStatus = yield* MacOsKeychain.captureDefaultKeychainStatus;
-  const apiScheme = apiSchemeOf(environment);
   const defaultGitLabHost = defaultHost(environment);
-  const defaultHostname = defaultGitLabHost?.replace(/:\d+$/, "");
-
-  const keychainBlockStatus = (
-    overrides: NodeJS.ProcessEnv | undefined,
-    targetHost: string | undefined,
-  ) =>
-    readGlabMacOsKeychainBlockStatus(overrides, targetHost, readKeychainStatus).pipe(
-      Effect.provideService(HostProcess.Platform, platform),
-      Effect.provideService(HostProcess.Environment, environment),
-      Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-    );
-
-  const environmentTokenFor = (namedHost: string) =>
-    isDefaultHost(namedHost, environment) ? {} : WITHOUT_ENVIRONMENT_TOKEN;
+  const defaultHostname = defaultGitLabHost.replace(/:\d+$/, "");
 
   // With no host named, glab picks one from the checkout's remotes.
   const checkoutHasOtherHost = (cwd: string) =>
@@ -780,128 +542,42 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.map((result) =>
           result.stdout.split("\n").some((line) => {
-            const url = line.trim().split(/\s+/)[1] ?? "";
-            // An HTTP(S) remote's port is the web server's, so it must match like a named host.
-            if (/^https?:\/\//i.test(url)) return httpRemoteHost(url) !== defaultGitLabHost;
-            const remote = parseGitRemoteHost(url);
+            const remote = parseGitRemoteHost(line.trim().split(/\s+/)[1] ?? "");
             return remote !== null && remote.hostname !== defaultHostname;
           }),
         ),
         Effect.orElseSucceed(() => true),
       );
 
-  const environmentTokenForRun = (input: Parameters<GitLabCli["Service"]["execute"]>[0]) => {
-    const named = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
-    if (named.length > 0) {
-      return Effect.succeed(
-        named.every((host) => isDefaultHost(host, environment)) ? {} : WITHOUT_ENVIRONMENT_TOKEN,
-      );
-    }
-    if (!hasEnvironmentToken(environment)) return Effect.succeed({});
-    // With no default host, no checkout host can be the token's.
-    if (defaultGitLabHost === undefined) return Effect.succeed(WITHOUT_ENVIRONMENT_TOKEN);
-    return checkoutHasOtherHost(input.cwd).pipe(
-      Effect.map((other) => (other ? WITHOUT_ENVIRONMENT_TOKEN : {})),
-    );
-  };
-
-  // GitLab answers a signed-out read of a private project with the 404 of a missing one.
-  const signedIn = (cwd: string, host: string) => {
-    const env = environmentTokenFor(host);
-    return keychainBlockStatus(env, host).pipe(
-      Effect.flatMap((blockedStatus) =>
-        blockedStatus !== null
-          ? Effect.succeed(true)
-          : process
-              .run({
-                operation: "GitLabCli.authStatus",
-                command: "glab",
-                args: ["auth", "status", "--hostname", host],
-                cwd,
-                env,
-                allowNonZeroExit: true,
-                timeoutMs: AUTH_STATUS_TIMEOUT_MS,
-              })
-              .pipe(
-                Effect.map((result) =>
-                  parseGitLabAuthStatusHosts(`${result.stdout}\n${result.stderr}`).some(
-                    (entry) =>
-                      entry.account !== null &&
-                      hostOf(entry.host, apiScheme) === hostOf(host, apiScheme),
-                  ),
-                ),
-                Effect.orElseSucceed(() => true),
-              ),
-      ),
-    );
-  };
-
-  const run = (
+  // Untraced: every caller is a named `GitLabCli.*` span already.
+  const run = Effect.fnUntraced(function* (
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
-  ) =>
-    Effect.flatMap(environmentTokenForRun(input), (token) => {
-      const env = {
-        // glab may otherwise prefer a different checkout remote.
-        ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
-        ...token,
-      };
-      const targetHost = input.host ?? input.callerNamedHost;
-      return keychainBlockStatus(env, targetHost).pipe(
-        Effect.flatMap((blockedStatus) => {
-          if (blockedStatus !== null) {
-            const error = new MacOsKeychain.MacOsKeychainBlockedError({
-              status: blockedStatus,
-              subject: "GitLab CLI credentials",
-            });
-            return Effect.fail(
-              new GitLabCliUnreachableError({
-                operation: "execute",
-                command: "glab",
-                cwd: input.cwd,
-                cause: error,
-                detailOverride: error.message,
-              }),
-            );
-          }
-          // The error keeps no stderr, so an unreachable GitLab is recognised while stderr is at hand.
-          let unreachable = false;
-          return process
-            .run({
-              operation: "GitLabCli.execute",
-              command: "glab",
-              args: input.args,
-              cwd: input.cwd,
-              env,
-              classifyFailure: (stderr) => {
-                const failureKind = classifyGlabFailure(stderr);
-                // Not found, sign-in and rate limits keep their meaning.
-                unreachable = failureKind === null && UNREACHABLE.test(stderr);
-                return failureKind;
-              },
-              notFoundDetail: "Merge request not found.",
-              timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-              ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
-              ...(input.maxOutputBytes === undefined
-                ? {}
-                : { maxOutputBytes: input.maxOutputBytes }),
-            })
-            .pipe(
-              Effect.mapError((error) =>
-                error._tag === "VcsProcessTimeoutError" ||
-                (unreachable && error._tag === "VcsProcessExitError")
-                  ? new GitLabCliUnreachableError({
-                      operation: "execute",
-                      command: "glab",
-                      cwd: input.cwd,
-                      cause: error,
-                    })
-                  : mapError(error),
-              ),
-            );
-        }),
-      );
-    });
+  ) {
+    const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
+    const withholdToken =
+      namedHosts.length > 0
+        ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
+        : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
+    return yield* process
+      .run({
+        operation: "GitLabCli.execute",
+        command: "glab",
+        args: input.args,
+        cwd: input.cwd,
+        env: {
+          // glab may otherwise prefer a different checkout remote.
+          ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
+          ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
+        },
+        classifyFailure: classifyGlabFailure,
+        notFoundDetail: "Merge request not found.",
+        timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
+        ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
+      })
+      .pipe(Effect.mapError(mapError));
+  });
 
   const execute: GitLabCli["Service"]["execute"] = (input) =>
     run(input, (error) =>
@@ -915,23 +591,23 @@ export const make = Effect.gen(function* () {
     readonly cwd: string;
     readonly reference: string;
     readonly args: ReadonlyArray<string>;
-  }) =>
-    run(
-      // glab reads the host from a merge request URL, so a URL names its host.
-      URL_REFERENCE.test(input.reference.trim())
-        ? { ...input, callerNamedHost: input.reference }
-        : input,
-      (error) =>
-        GitLabMergeRequestNotFoundError.fromVcsError(
-          {
-            operation: "execute",
-            command: "glab",
-            cwd: input.cwd,
-            reference: input.reference,
-          },
-          error,
-        ),
+  }) => {
+    // glab takes the host from a merge request URL, not from the checkout.
+    const callerNamedHost = /^https?:\/\//i.test(input.reference)
+      ? hostOf(input.reference)
+      : undefined;
+    return run({ ...input, callerNamedHost }, (error) =>
+      GitLabMergeRequestNotFoundError.fromVcsError(
+        {
+          operation: "execute",
+          command: "glab",
+          cwd: input.cwd,
+          reference: input.reference,
+        },
+        error,
+      ),
     );
+  };
 
   // glab's MR JSON names a fork's source project only by `source_project_id`.
   const resolveSourceProjectPaths = Effect.fn("GitLabCli.resolveSourceProjectPaths")(function* (
@@ -1078,31 +754,18 @@ export const make = Effect.gen(function* () {
           `projects/${encodeURIComponent(projectPath)}`,
         ],
       }).pipe(
-        Effect.catch((error) => {
+        Effect.mapError((error) => {
           if (
             error._tag !== "GitLabCliCommandError" ||
             !isVcsProcessExitError(error.cause) ||
             error.cause.failureKind !== "not-found"
           )
-            return Effect.fail(error);
-          const cause = error.cause;
-          const checkedHost = host ?? defaultGitLabHost;
-          return (
-            checkedHost === undefined ? Effect.succeed(true) : signedIn(input.cwd, checkedHost)
-          ).pipe(
-            Effect.flatMap((isSignedIn) =>
-              Effect.fail(
-                new GitLabCliCommandError({
-                  ...error,
-                  cause,
-                  userFacingDetail:
-                    isSignedIn || checkedHost === undefined
-                      ? SourceControlProvider.repositoryNotFoundDetail(input.repository)
-                      : signedOutRepositoryDetail(input.repository, checkedHost),
-                }),
-              ),
-            ),
-          );
+            return error;
+          return new GitLabCliCommandError({
+            ...error,
+            cause: error.cause,
+            userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(input.repository),
+          });
         }),
         Effect.map((result) => result.stdout.trim()),
         Effect.flatMap((raw) =>

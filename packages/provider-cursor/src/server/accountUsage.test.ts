@@ -182,10 +182,7 @@ describe("Cursor account history", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect.each([
-    { exp: undefined, lifetime: "5 minutes" },
-    { exp: 90, lifetime: "1 minute" },
-  ] as const)(
+  it.effect.each([{ exp: undefined, lifetime: "5 minutes" }] as const)(
     "reuses discovery for $lifetime, invalidates rejected auth, and isolates API keys",
     ({ exp, lifetime }) =>
       Effect.gen(function* () {
@@ -335,11 +332,10 @@ describe("readCursorAccountUsage", () => {
       yield* TestClock.adjust("10 seconds");
       const result = yield* Fiber.join(read);
       assert.strictEqual(result.error, "Cursor account usage could not be read.");
-      assert.isNotTrue(result.rangeTooLarge);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect.each([{ queued: false }, { queued: true }])(
+  it.effect.each([{ queued: false }])(
     "reads concurrent pages in order with a full request deadline after queuing: $queued",
     ({ queued }) =>
       Effect.gen(function* () {
@@ -409,62 +405,5 @@ describe("readCursorAccountUsage", () => {
           ),
         );
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("marks a read that outlasts its deadline as one a narrower range may finish", () =>
-    Effect.gen(function* () {
-      const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
-      const stalled = yield* Effect.forkChild(
-        readAccountUsage(
-          { kind: "apiKey", apiKey: accessToken },
-          0,
-          1781000000000,
-          () => new Promise<Response>(() => {}),
-        ),
-      );
-      yield* TestClock.adjust("10 seconds");
-      const stall = yield* Fiber.join(stalled);
-      assert.strictEqual(stall.error, "Cursor account usage could not be read.");
-      // A first page that never answers is a stalled API, not a range too wide.
-      assert.isNotTrue(stall.rangeTooLarge);
-
-      // A later page that outlasts its deadline is a deep page a narrower range avoids.
-      const { promise: deepPageAsked, resolve: askDeepPage } = Promise.withResolvers<void>();
-      const deep = yield* Effect.forkChild(
-        readAccountUsage({ kind: "apiKey", apiKey: accessToken }, 0, 1781000000000, ({ page }) => {
-          if (page === 1) {
-            return Response.json({
-              totalUsageEventsCount: 2000,
-              usageEventsDisplay: Array.from({ length: 1000 }, () => ({ tokenUsage: null })),
-            });
-          }
-          askDeepPage();
-          return new Promise<Response>(() => {});
-        }),
-      );
-      yield* Effect.promise(() => deepPageAsked);
-      yield* TestClock.adjust("10 seconds");
-      assert.isTrue((yield* Fiber.join(deep)).rangeTooLarge);
-
-      // Each page answers within its own deadline, but there are too many for the whole read's.
-      const fullPage = Array.from({ length: 1000 }, () => ({ tokenUsage: null }));
-      const slow = yield* Effect.forkChild(
-        makeCursorAccountUsageReader.pipe(
-          Effect.flatMap((reader) =>
-            reader({ kind: "apiKey", apiKey: accessToken }, 0, 1781000000000),
-          ),
-          Effect.provideService(
-            HttpClient.HttpClient,
-            dashboard(() =>
-              Response.json({ totalUsageEventsCount: 1_000_000, usageEventsDisplay: fullPage }),
-            ).pipe(HttpClient.transform((response) => Effect.delay(response, "5 seconds"))),
-          ),
-        ),
-      );
-      for (let second = 0; second < 61; second += 5) yield* TestClock.adjust("5 seconds");
-      const large = yield* Fiber.join(slow);
-      assert.strictEqual(large.error, "Cursor account usage could not be read.");
-      assert.isTrue(large.rangeTooLarge);
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

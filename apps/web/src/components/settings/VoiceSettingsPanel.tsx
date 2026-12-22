@@ -58,7 +58,7 @@ import {
   Trash2Icon,
   UnplugIcon,
   XIcon,
-} from "~/icons";
+} from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 
@@ -125,7 +125,7 @@ import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceC
 import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
 import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
-import { AdvancedSettings } from "./AdvancedSettings";
+import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -138,7 +138,6 @@ import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const OFF = "off";
@@ -276,7 +275,13 @@ function ModelCard(props: ModelCardProps) {
             facts={[
               ...(model.languages.length > 1
                 ? [
-                    gt`${plural({ count: model.languages.length }, { one: part`${{ count: model.languages.length }} language`, other: part`${{ count: model.languages.length }} languages` })}`,
+                    gt`${plural(
+                      { count: model.languages.length },
+                      {
+                        one: part`${{ count: model.languages.length }} language`,
+                        other: part`${{ count: model.languages.length }} languages`,
+                      },
+                    )}`,
                   ]
                 : model.benchmark
                   ? []
@@ -419,7 +424,7 @@ function DictionaryEditor(props: {
             aria-label={gt`Add a word or phrase to the ${{ label }}`}
             onChange={(event) => setTermDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (isImeKeyDown(event.nativeEvent)) return;
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key !== "Enter" || event.shiftKey) return;
               event.preventDefault();
               addTerm();
@@ -439,7 +444,7 @@ function DictionaryEditor(props: {
           {words.map(({ term, aliases }) => (
             <li
               key={term}
-              className="flex items-center gap-1 rounded-md border border-border py-0.5 pl-2 pr-0.5 text-xs"
+              className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
             >
               <bdi dir={textDirection(term)} className="font-medium">
                 {term}
@@ -467,7 +472,7 @@ function DictionaryEditor(props: {
                   onChange={(event) => setAliasDraft({ term, value: event.target.value })}
                   onBlur={() => setAliasDraft(null)}
                   onKeyDown={(event) => {
-                    if (isImeKeyDown(event.nativeEvent)) return;
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                     if (event.key === "Escape") {
                       event.stopPropagation();
                       // Unmounting the focused input lets the dialog move focus to a control whose
@@ -790,21 +795,19 @@ type VoiceModels = ReturnType<typeof useVoiceModels>;
 
 function SpeechModelMemoryRow({
   prepared,
-  catalog: { controlsDisabled, run, status },
+  catalog: { controlsDisabled, run },
 }: {
   prepared: PreparedConnection;
   catalog: VoiceModels;
 }) {
   const gt = useGT();
-  const [polledState, setPolledState] = useState<{
-    readonly prepared: PreparedConnection;
-    readonly loadState:
-      | Extract<EnvironmentSpeechStatus, { supported: true }>["modelLoadState"]
-      | null;
-  } | null>(null);
+  const [loadState, setLoadState] = useState<
+    Extract<EnvironmentSpeechStatus, { supported: true }>["modelLoadState"] | null
+  >();
+  const advancedOpen = useAdvancedSettingsOpen();
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- model memory changes on the environment while Advanced is open
   useEffect(() => {
-    if (controlsDisabled) return;
+    if (controlsDisabled || !advancedOpen) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
@@ -813,10 +816,7 @@ function SpeechModelMemoryRow({
         signal,
       }).catch(() => null);
       if (signal.aborted) return;
-      setPolledState({
-        prepared,
-        loadState: next?.supported ? (next.modelLoadState ?? null) : null,
-      });
+      setLoadState(next?.supported ? (next.modelLoadState ?? null) : null);
       timer = window.setTimeout(() => void poll(), 1_000);
     };
     void poll();
@@ -824,13 +824,7 @@ function SpeechModelMemoryRow({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [controlsDisabled, prepared]);
-
-  const reportedLoadState = status?.supported ? (status.modelLoadState ?? null) : null;
-  const loadState =
-    !controlsDisabled && polledState?.prepared === prepared
-      ? polledState.loadState
-      : reportedLoadState;
+  }, [advancedOpen, controlsDisabled, prepared]);
 
   const description =
     loadState === "busy"
@@ -850,7 +844,7 @@ function SpeechModelMemoryRow({
           size="sm"
           disabled={controlsDisabled || loadState !== "loaded"}
           onClick={() => {
-            setPolledState(null);
+            setLoadState(undefined);
             void run(gt`Could not unload the model`, () =>
               runEnvironmentSpeech(unloadEnvironmentSpeechModel(prepared)),
             );
@@ -1095,7 +1089,7 @@ function AdvancedGroup(props: { title: string; id?: string; children: ReactNode 
       <h3 className="px-3 pt-4 pb-1 text-xs font-semibold text-muted-foreground sm:px-4">
         {props.title}
       </h3>
-      <div className="*:not-first:border-t *:not-first:border-border">{props.children}</div>
+      <div className="*:not-first:border-t *:not-first:border-border/50">{props.children}</div>
     </SettingsSearchTarget>
   );
 }
@@ -1187,7 +1181,7 @@ function SpeechModelBrowser(props: {
         onDownloadedOnly={setDownloadedOnly}
       />
       <div
-        className="mt-2 mb-2 max-h-96 divide-y divide-border overflow-y-auto rounded-lg border border-border"
+        className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60"
         role="region"
         aria-label={gt`Transcription models`}
         tabIndex={0}
@@ -1347,7 +1341,7 @@ function TranscriptionTest(props: {
         }
       >
         {showTranscript ? (
-          <div className="mt-3 flex items-start gap-3 rounded-lg border border-border py-1 ps-3 pe-1">
+          <div className="mt-3 flex items-start gap-3 rounded-lg border border-border/60 bg-muted/30 py-1 ps-3 pe-1">
             <div className="min-w-0 flex-1 py-1.5">
               {speech.preview || transcript !== null ? null : (
                 <p className="text-xs text-muted-foreground">
@@ -1446,7 +1440,6 @@ export function VoiceSettingsPanel() {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     const requestId = ++microphoneRefreshId.current;
     const devices = await listAudioInputs().catch(() => null);
-    // A device change can start a newer listing that settles first.
     if (requestId !== microphoneRefreshId.current) return;
     if (devices === null) {
       setMicrophones([]);
@@ -1457,19 +1450,12 @@ export function VoiceSettingsPanel() {
   });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- subscribes to microphone device changes while settings are open
   useEffect(() => {
-    let closed = false;
-    queueMicrotask(() => {
-      if (!closed) void refreshMicrophones();
-    });
+    queueMicrotask(() => void refreshMicrophones());
     const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.addEventListener) return;
     const onChange = () => void refreshMicrophones();
-    mediaDevices?.addEventListener?.("devicechange", onChange);
-    return () => {
-      closed = true;
-      // A listing still in flight must not write the saved order after Settings closes.
-      microphoneRefreshId.current += 1;
-      mediaDevices?.removeEventListener?.("devicechange", onChange);
-    };
+    mediaDevices.addEventListener("devicechange", onChange);
+    return () => mediaDevices.removeEventListener("devicechange", onChange);
   }, [refreshMicrophones]);
   const modelStatus = catalog.status;
   const target = settingsScope?.target;
@@ -1486,7 +1472,9 @@ export function VoiceSettingsPanel() {
     value: JSON.stringify(["environment", environment.environmentId]),
   }));
   const cloudGroups = environments
-    .filter((environment) => environment.serverConfig !== null)
+    .filter(
+      (environment) => environment.serverConfig?.environment.capabilities.cloudVoiceTranscription,
+    )
     .map((environment) => ({
       environment,
       choices: CloudSpeechProvider.literals.map((provider) => ({
@@ -1837,7 +1825,7 @@ export function VoiceSettingsPanel() {
             />
           }
         />
-        <AdvancedSettings targetIds={advancedTargetIds}>
+        <AdvancedSettings targetIds={advancedTargetIds} keepsState>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow
               {...setting("voice-microphone")}
@@ -2053,7 +2041,6 @@ export function VoiceSettingsPanel() {
                 description={gt`The phrase you say to fix a mistake, like “scratch that”.`}
                 control={
                   <Input
-                    size="sm"
                     key={settings.speechCorrectionWord}
                     defaultValue={settings.speechCorrectionWord}
                     maxLength={50}

@@ -101,7 +101,7 @@
  * if (apple === undefined || !controls.includes(apple)) throw new Error("the mixed parent doesn't control the apple")
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -129,7 +129,7 @@ import { toggled } from "./internal/formInputs.ts"
  *   `data-disabled` on the root.
  * - `name`: the form name of each member that has no `name` of its own.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -143,7 +143,7 @@ export const CheckboxGroupProps = Schema.Struct({
 /**
  * The props of a `CheckboxGroup`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -153,7 +153,7 @@ export type CheckboxGroupProps = typeof CheckboxGroupProps.Type
  * `Updated` asks for the ticked values in `value`, after a member or the
  * parent was clicked. Store them and pass them back as `value`.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -164,7 +164,7 @@ export const CheckboxGroupEvents = UiSchema.TaggedEnum({
 /**
  * What a `CheckboxGroup` emits.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -250,7 +250,7 @@ const cycle = (
  *
  * A click on a disabled group's checkboxes emits nothing.
  *
- * @stability experimental
+ * @stability unstable
  * @category components
  * @since 4.2.0
  */

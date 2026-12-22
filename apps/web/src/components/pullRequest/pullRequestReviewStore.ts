@@ -1,10 +1,10 @@
 import { type PullRequestRef, PullRequestReviewCommentDraft } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { persist, type StorageValue } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 
 import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
-import { createDeferredStorage } from "../../lib/storage";
+import { resolveStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 
 export type PendingReviewComment = PullRequestReviewCommentDraft & { readonly id: string };
@@ -48,34 +48,22 @@ type PersistedReviewDrafts = Pick<
   "drafts" | "summaries" | "commentBodies"
 >;
 
-const recordEntries = (value: unknown): Array<[string, unknown]> =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? Object.entries(value) : [];
-
 function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
   const candidate = persisted as Partial<Record<keyof PersistedReviewDrafts, unknown>> | null;
   const drafts: Record<string, ReadonlyArray<PendingReviewComment>> = {};
-  for (const [key, comments] of recordEntries(candidate?.drafts)) {
+  for (const [key, comments] of Object.entries(candidate?.drafts ?? {})) {
     const valid = Array.isArray(comments) ? comments.filter(isPendingComment) : [];
     if (valid.length > 0) drafts[key] = valid;
   }
   const summaries: Record<string, string> = {};
-  for (const [key, body] of recordEntries(candidate?.summaries)) {
-    if (typeof body === "string" && body !== "") summaries[key] = body;
+  for (const [key, body] of Object.entries(candidate?.summaries ?? {})) {
+    if (typeof body === "string") summaries[key] = body;
   }
   const commentBodies: Record<string, string> = {};
-  for (const [key, body] of recordEntries(candidate?.commentBodies)) {
-    if (typeof body === "string" && body !== "") commentBodies[key] = body;
+  for (const [key, body] of Object.entries(candidate?.commentBodies ?? {})) {
+    if (typeof body === "string") commentBodies[key] = body;
   }
   return { drafts, summaries, commentBodies };
-}
-
-// The summary is written on every keystroke, so writes are batched as composer drafts are.
-const reviewDraftStorage = createDeferredStorage<StorageValue<PersistedReviewDrafts>>(
-  typeof localStorage !== "undefined" ? localStorage : undefined,
-  (value) => JSON.stringify(value),
-);
-if (typeof window !== "undefined") {
-  window.addEventListener("beforeunload", () => reviewDraftStorage.flush());
 }
 
 export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
@@ -123,15 +111,7 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
           return { commentBodies: rest };
         }),
       setSummary: (key, body) =>
-        set((state) => {
-          if (body !== "") {
-            if (state.summaries[key] === body) return state;
-            return { summaries: { ...state.summaries, [key]: body } };
-          }
-          if (!Object.hasOwn(state.summaries, key)) return state;
-          const { [key]: _removed, ...rest } = state.summaries;
-          return { summaries: rest };
-        }),
+        set((state) => ({ summaries: { ...state.summaries, [key]: body } })),
       clearSummary: (key, submittedBody) =>
         set((state) => {
           // Keep summary edits made during submission; the textarea stays editable.
@@ -142,16 +122,9 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
     }),
     {
       name: "onicode:pull-request-review-drafts:v1",
-      storage: {
-        getItem: (name) => {
-          const raw = reviewDraftStorage.getItem(name);
-          return typeof raw === "string"
-            ? (JSON.parse(raw) as StorageValue<PersistedReviewDrafts>)
-            : null;
-        },
-        setItem: (name, value) => reviewDraftStorage.setItem(name, value),
-        removeItem: (name) => reviewDraftStorage.removeItem(name),
-      },
+      storage: createJSONStorage(() =>
+        resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined),
+      ),
       partialize: ({ drafts, summaries, commentBodies }) => ({ drafts, summaries, commentBodies }),
       merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted) }),
     },
@@ -161,7 +134,6 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
 const storageKey = usePullRequestReviewStore.persist?.getOptions().name;
 if (typeof window !== "undefined" && storageKey) {
   const unsubscribe = subscribeLocalStorageKey(storageKey, () => {
-    reviewDraftStorage.cancel();
     void usePullRequestReviewStore.persist?.rehydrate();
   });
   import.meta.hot?.dispose(unsubscribe);

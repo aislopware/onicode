@@ -19,15 +19,12 @@ public final class OniNativeControlsModule: Module {
   public func definition() -> ModuleDefinition {
     Events("videoPlaybackChange")
     Constants {
-      var supportsWorkspaceColumns = false
       if #available(iOS 26.0, *) {
-        supportsWorkspaceColumns = NSClassFromString("RNSSplitHostComponentView") != nil
+        return [
+          "supportsWorkspaceColumns": NSClassFromString("RNSSplitHostComponentView") != nil,
+        ]
       }
-      return [
-        "supportsWorkspaceColumns": supportsWorkspaceColumns,
-        "presentFilesTakesLabels": true,
-        "presentFilesTakesDrawable": true,
-      ]
+      return ["supportsWorkspaceColumns": false]
     }
     View(OniSegmentedControlView.self) {
       ViewName("SegmentedControl")
@@ -46,13 +43,11 @@ public final class OniNativeControlsModule: Module {
       Events("onSelectionChange", "onCompose")
       Prop("tabs") { (view: OniSidebarTabBarView, value: [String]) in view.tabs = value }
       Prop("selectedTab") { (view: OniSidebarTabBarView, value: String) in view.selectedTab = value }
-      Prop("labels") { (view: OniSidebarTabBarView, value: [String: String]) in view.labels = value }
-      Prop("composeLabel") { (view: OniSidebarTabBarView, value: String) in view.composeLabel = value }
       Prop("selectedColor") { (view: OniSidebarTabBarView, value: UIColor) in view.selectedColor = value }
       Prop("showsCompose") { (view: OniSidebarTabBarView, value: Bool) in view.showsCompose = value }
+      Prop("composeLabel") { (view: OniSidebarTabBarView, value: String) in view.composeLabel = value }
       Prop("compact") { (view: OniSidebarTabBarView, value: Bool) in view.compact = value }
       Prop("appearance") { (view: OniSidebarTabBarView, value: String) in view.appearance = value }
-      OnViewDidUpdateProps { (view: OniSidebarTabBarView) in view.applyItemsIfNeeded() }
     }
 
     View(OniLayoutMetricsView.self) {
@@ -62,6 +57,16 @@ public final class OniNativeControlsModule: Module {
 
     View(OniScrollEdgeBleedView.self) {
       ViewName("ScrollEdgeBleed")
+    }
+
+    AsyncFunction("generateDpopKey") { OniDpopKeys.generate() }
+
+    AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in
+      try OniDpopKeys.matches(privateKey: privateKey, publicKey: publicKey)
+    }
+
+    AsyncFunction("signDpop") { (privateKey: Data, signingInput: Data) in
+      try OniDpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
     }
 
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
@@ -79,9 +84,8 @@ public final class OniNativeControlsModule: Module {
                            identifier: identifier, promise: promise)
     }.runOnQueue(.main)
 
-    // A nil URL is still resolving in JS and arrives later through updateFile. Resolves with the
-    // index of the image to draw on when the user closed the viewer with Draw.
-    AsyncFunction("presentFiles") { (urls: [URL?], titles: [String], selectedIndex: Int, sourceIdentifiers: [String], identifier: String, labels: [String: String]?, drawableIndexes: [Int]?, promise: Promise) in
+    // A nil URL is still resolving in JS and arrives later through updateFile.
+    AsyncFunction("presentFiles") { (urls: [URL?], titles: [String], selectedIndex: Int, sourceIdentifiers: [String], identifier: String, promise: Promise) in
       guard !urls.isEmpty, urls.count == titles.count, urls.count == sourceIdentifiers.count,
         urls.indices.contains(selectedIndex)
       else {
@@ -94,25 +98,15 @@ public final class OniNativeControlsModule: Module {
       else { throw URLError(.cannotLoadFromNetwork) }
       let viewer = OniNativeImageViewer(
         identifier: identifier, sources: self.presentationSources, sourceIdentifiers: sourceIdentifiers,
-        labels: OniImageViewerLabels(labels ?? [:]),
-        drawableIndexes: Set(drawableIndexes ?? []),
         onFinish: { [weak self] in self?.setFinishedFilePreview(identifier) },
-        completion: { [weak self] error, drawIndex in
+        completion: { [weak self] error in
           if self?.imageViewer?.identifier == identifier { self?.imageViewer = nil }
-          if let error { promise.reject(error) } else { promise.resolve(drawIndex) }
+          if let error { promise.reject(error) } else { promise.resolve(nil) }
         }
       )
       self.imageViewer = viewer
       viewer.present(urls: urls, titles: titles, selectedIndex: selectedIndex, from: presenter)
     }.runOnQueue(.main)
-
-    Function("timerClockFrames") { OniTimerClockSleep.frames }
-
-    // Hermes builds each Intl locale from an identifier, which drops the 24-Hour Time setting.
-    Function("is24HourFormat") { () -> Bool in
-      let cycle = Locale.autoupdatingCurrent.hourCycle
-      return cycle == .zeroToTwentyThree || cycle == .oneToTwentyFour
-    }
 
     // A tap can reach JS before the old viewer's close does; this tells it whether that viewer is gone.
     // A presentation main has not started yet reads as still open.
@@ -133,8 +127,6 @@ public final class OniNativeControlsModule: Module {
         presentation?.dismiss()
         file?.dismiss()
         images?.dismiss()
-        // A reload drops the screen that asked for rotation without telling it to let go.
-        OniWorkspaceOrientationSubscriber.freeRotation = false
       }
     }
 
@@ -164,10 +156,6 @@ public final class OniNativeControlsModule: Module {
 
     AsyncFunction("shareFileFromSource") { (url: URL, title: String, identifier: String, promise: Promise) in
       try self.shareFile(url: url, title: title, sourceIdentifier: identifier, promise: promise)
-    }.runOnQueue(.main)
-
-    AsyncFunction("shareContent") { (message: String?, url: String?, title: String?, promise: Promise) in
-      try self.shareContent(message: message, url: url, title: title, promise: promise)
     }.runOnQueue(.main)
 
     // Photos names the asset itself, so iOS ignores the Android display name.
@@ -211,13 +199,6 @@ public final class OniNativeControlsModule: Module {
   @MainActor
   func dismissFile(identifier: String) async {
     dismissFilePresentation(identifier: identifier)
-  }
-
-  // Lets an iPhone turn sideways while a screen that needs the width is open. iPads always turn.
-  @JS
-  @MainActor
-  func setFreeRotation(enabled: Bool) async {
-    OniWorkspaceOrientationSubscriber.freeRotation = enabled
   }
 
   // Rotates the interface without Simulator menu UI scripting, which CI
@@ -378,8 +359,11 @@ public final class OniNativeControlsModule: Module {
     let isVideo = mimeType.hasPrefix("video/")
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
       guard status == .authorized || status == .limited else {
-        // JS translates by code; the English text is for JS that shows the message as is.
-        promise.reject("ERR_PHOTOS_NOT_ALLOWED", "Allow Onicode to add photos in Settings.")
+        promise.reject(NSError(
+          domain: "OniNativePhotos",
+          code: 1,
+          userInfo: [NSLocalizedDescriptionKey: "Allow Onicode to add photos in Settings."]
+        ))
         return
       }
       PHPhotoLibrary.shared().performChanges({
@@ -391,13 +375,12 @@ public final class OniNativeControlsModule: Module {
       }, completionHandler: { saved, error in
         if saved {
           promise.resolve(nil)
-        } else if let error {
-          promise.reject(error)
         } else {
-          promise.reject(
-            isVideo ? "ERR_PHOTOS_VIDEO_SAVE_FAILED" : "ERR_PHOTOS_SAVE_FAILED",
-            isVideo ? "Photos could not save this video." : "Photos could not save this image."
-          )
+          promise.reject(error ?? NSError(
+            domain: "OniNativePhotos",
+            code: 2,
+            userInfo: [NSLocalizedDescriptionKey: isVideo ? "Photos could not save this video." : "Photos could not save this image."]
+          ))
         }
       })
     }
@@ -415,23 +398,6 @@ public final class OniNativeControlsModule: Module {
       url: url,
       title: title,
       source: presentationSources.view(for: sourceIdentifier),
-      presenter: presenter,
-      promise: promise
-    )
-  }
-
-  private func shareContent(message: String?, url: String?, title: String?, promise: Promise) throws {
-    guard let presenter = appContext?.utilities?.currentViewController() else {
-      throw NSError(
-        domain: "OniNativePresentation",
-        code: 2,
-        userInfo: [NSLocalizedDescriptionKey: "The presenting screen is no longer open."]
-      )
-    }
-    try presentContentShare(
-      message: message,
-      url: url,
-      title: title,
       presenter: presenter,
       promise: promise
     )

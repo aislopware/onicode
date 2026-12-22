@@ -22,7 +22,6 @@ import type {
   TrackerIssueSummary,
 } from "@onicode/source-control-core/server/IssueTracker";
 
-import { JIRA_HOST, parseJiraIssueUrl } from "../shared/issueUrl.ts";
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
 
@@ -30,7 +29,7 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: JiraApi.KIND,
   displayName: "Jira",
   // Every Jira Cloud site; the one this server reads is part of the saved credential.
-  host: JIRA_HOST,
+  host: "atlassian.net",
   scopeNoun: "project",
   credential: {
     label: "API token",
@@ -41,6 +40,16 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
     ],
   },
 };
+
+/** `https://<site>.atlassian.net/browse/<PROJECT>-<n>`, keeping the site as the workspace. */
+export function parseJiraIssueUrl(url: URL) {
+  const site = url.hostname.toLowerCase();
+  if (url.protocol !== "https:" || !site.endsWith(`.${DESCRIPTOR.host}`)) return null;
+  const [, resource, key] = url.pathname.split("/");
+  if (resource !== "browse" || key === undefined) return null;
+  const scope = /^([A-Z][A-Z0-9_]*)-[1-9][0-9]*$/.exec(key)?.[1];
+  return scope === undefined ? null : { host: DESCRIPTOR.host, workspace: site, scope, key };
+}
 
 /** No reactions or development panel: Jira Cloud's public API serves neither. */
 const CAPABILITIES: IssueCapabilities = {
@@ -249,31 +258,11 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         : Effect.fail(notFound(operation));
     };
 
-    /** A link's site, refused unless it is the credential's: keys repeat across Jira sites. */
-    const requireSite = Effect.fn("JiraIssueTracker.requireSite")(function* (
-      operation: string,
-      workspace: string | undefined,
-    ) {
-      if (workspace === undefined) return;
-      const origin = yield* jira.origin;
-      if (URL.parse(origin)?.hostname.toLowerCase() === workspace.toLowerCase()) return;
-      return yield* JiraApi.fail(
-        operation,
-        "not-found",
-        "This issue link names another Jira site than the connected one.",
-      );
-    });
-
     /** The key a write names, refused unless it is one of the bound project's. */
     const requireProjectKey = Effect.fn("JiraIssueTracker.requireProjectKey")(function* (
       operation: string,
-      input: {
-        readonly scope: string;
-        readonly key: string;
-        readonly workspace?: string | undefined;
-      },
+      input: { readonly scope: string; readonly key: string },
     ) {
-      yield* requireSite(operation, input.workspace);
       const key = yield* requireKey(operation, input.key);
       const project = projectKey(input.scope);
       if (!key.startsWith(`${project}-`)) {
@@ -405,7 +394,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       }),
 
       getIssue: Effect.fn("JiraIssueTracker.getIssue")(function* (input) {
-        yield* requireSite("getIssue", input.workspace);
         const key = yield* requireKey("getIssue", input.key);
         const [origin, issue, page, allowed, me] = yield* Effect.all(
           [
@@ -451,7 +439,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       }),
 
       getComments: Effect.fn("JiraIssueTracker.getComments")(function* (input) {
-        yield* requireSite("getComments", input.workspace);
         const key = yield* requireKey("getComments", input.key);
         const startAt = /^\d+$/u.test(input.cursor) ? Number(input.cursor) : 0;
         const [origin, page] = yield* Effect.all([
@@ -557,22 +544,19 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       }),
 
       listCandidates: (input) =>
-        requireSite("listCandidates", input.workspace).pipe(
-          Effect.andThen(
-            Effect.all(
-              [
-                // A person search does not need the label catalogue.
-                input.query === undefined
-                  ? jira.labels
-                  : Effect.succeed({ names: [], truncated: false }),
-                jira.assignable(
-                  projectKey(input.scope),
-                  input.query === undefined ? undefined : { query: input.query },
-                ),
-              ],
-              { concurrency: 2 },
+        Effect.all(
+          [
+            // A person search does not need the label catalogue.
+            input.query === undefined
+              ? jira.labels
+              : Effect.succeed({ names: [], truncated: false }),
+            jira.assignable(
+              projectKey(input.scope),
+              input.query === undefined ? undefined : { query: input.query },
             ),
-          ),
+          ],
+          { concurrency: 2 },
+        ).pipe(
           Effect.map(([labels, people]) => ({
             labels: labels.names.flatMap((name) =>
               name.trim() ? [{ name, color: null, description: null }] : [],

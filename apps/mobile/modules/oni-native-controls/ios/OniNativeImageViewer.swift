@@ -2,44 +2,14 @@ import ImageIO
 import Photos
 import UIKit
 
-/// The viewer's copy in the app's language. A JS bundle that sends none gets English.
-struct OniImageViewerLabels {
-  private let values: [String: String]
-
-  init(_ values: [String: String]) { self.values = values }
-
-  var loadFailed: String { values["loadFailed"] ?? "This image could not be loaded." }
-  var retry: String { values["retry"] ?? "Try Again" }
-  var save: String { values["save"] ?? "Save to Photos" }
-  var saved: String { values["saved"] ?? "Saved to Photos" }
-  var saveFailedTitle: String { values["saveFailedTitle"] ?? "Could not save image" }
-  var saveFailed: String { values["saveFailed"] ?? "Photos could not save this image." }
-  var saveNotAllowed: String { values["saveNotAllowed"] ?? "Allow Onicode to add photos in Settings." }
-  var ok: String { values["ok"] ?? "OK" }
-  /// Nil keeps the system item's own label.
-  var close: String? { values["close"] }
-  var share: String? { values["share"] }
-  var draw: String { values["draw"] ?? "Draw on image" }
-
-  func position(_ position: Int, of total: Int) -> String {
-    (values["position"] ?? "{position} of {total}")
-      .replacingOccurrences(of: "{position}", with: String(position))
-      .replacingOccurrences(of: "{total}", with: String(total))
-  }
-}
-
 /// Full-screen image gallery modelled on Messages. It opens at once from the tapped thumbnail's
 /// own pixels and sharpens when the original arrives, so a slow or failed load never holds it back.
 final class OniNativeImageViewer: NSObject {
   let identifier: String
-  /// Receives the page the user chose to draw on, if they closed the viewer with Draw.
-  private let completion: (Error?, Int?) -> Void
+  private let completion: (Error?) -> Void
   private let onFinish: () -> Void
   private weak var sources: OniPresentationSources?
   private let sourceIdentifiers: [String]
-  private let labels: OniImageViewerLabels
-  private let drawableIndexes: Set<Int>
-  private var drawIndex: Int?
   private var titles: [String] = []
   private var urls: [URL?] = []
   /// The original bytes on disk, kept for sharing.
@@ -56,13 +26,10 @@ final class OniNativeImageViewer: NSObject {
   private var finished = false
 
   init(identifier: String, sources: OniPresentationSources, sourceIdentifiers: [String],
-       labels: OniImageViewerLabels, drawableIndexes: Set<Int>, onFinish: @escaping () -> Void,
-       completion: @escaping (Error?, Int?) -> Void) {
+       onFinish: @escaping () -> Void, completion: @escaping (Error?) -> Void) {
     self.identifier = identifier
     self.sources = sources
     self.sourceIdentifiers = sourceIdentifiers
-    self.labels = labels
-    self.drawableIndexes = drawableIndexes
     self.onFinish = onFinish
     self.completion = completion
     super.init()
@@ -73,17 +40,12 @@ final class OniNativeImageViewer: NSObject {
     self.titles = titles
     files = Array(repeating: nil, count: urls.count)
     currentIndex = selectedIndex
-    let viewer = OniImageViewerController(
-      titles: titles, selectedIndex: selectedIndex, labels: labels, drawableIndexes: drawableIndexes)
+    let viewer = OniImageViewerController(titles: titles, selectedIndex: selectedIndex)
     viewer.sourceView = { [weak self] index in self?.sourceView(index) }
     viewer.fileForPage = { [weak self] index in self?.file(at: index) }
     viewer.onRetry = { [weak self] index in self?.load(index, retry: true) }
     viewer.onDismissed = { [weak self] in self?.finish() }
     viewer.onPageChange = { [weak self] index in self?.show(page: index) }
-    viewer.onDraw = { [weak self] index in
-      self?.drawIndex = index
-      self?.dismiss()
-    }
     controller = viewer
     viewer.loadViewIfNeeded()
     placeholders = urls.indices.map { sourceView($0).flatMap(Self.thumbnail(of:)) }
@@ -91,9 +53,7 @@ final class OniNativeImageViewer: NSObject {
       if let placeholder { viewer.setImage(placeholder, at: index, full: false) }
     }
     presenter.present(OniImageViewerNavigation(viewer: viewer), animated: false) { viewer.animateIn() }
-    // URLSession allows a few connections per host, so the tapped image starts before its siblings.
-    load(selectedIndex, retry: false)
-    for index in urls.indices where index != selectedIndex { load(index, retry: false) }
+    for index in urls.indices { load(index, retry: false) }
   }
 
   /// Delivers a URL that was still resolving when the gallery opened, or nil when it never will.
@@ -215,7 +175,7 @@ final class OniNativeImageViewer: NSObject {
     for file in files.compactMap({ $0 }) { Self.remove(file) }
     files.removeAll()
     controller = nil
-    DispatchQueue.main.async { [completion, drawIndex] in completion(nil, drawIndex) }
+    DispatchQueue.main.async { [completion] in completion(nil) }
     // After queueing the completion, so a new presentation JS starts on seeing this lands behind it.
     onFinish()
   }
@@ -322,8 +282,8 @@ private final class OniImageViewerPage: UIView, UIScrollViewDelegate {
   private(set) var isFull = false
   var onRetry: (() -> Void)?
 
-  init(labels: OniImageViewerLabels) {
-    super.init(frame: .zero)
+  override init(frame: CGRect) {
+    super.init(frame: frame)
     scroll.delegate = self
     scroll.showsVerticalScrollIndicator = false
     scroll.showsHorizontalScrollIndicator = false
@@ -341,25 +301,25 @@ private final class OniImageViewerPage: UIView, UIScrollViewDelegate {
     spinner.color = .white
     spinner.hidesWhenStopped = true
     addSubview(spinner)
-    configureFailure(labels)
+    configureFailure()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { nil }
 
-  private func configureFailure(_ labels: OniImageViewerLabels) {
+  private func configureFailure() {
     let icon = UIImageView(image: UIImage(systemName: "exclamationmark.triangle"))
     icon.tintColor = UIColor(white: 1, alpha: 0.8)
     icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)
     let label = UILabel()
-    label.text = labels.loadFailed
+    label.text = "This image could not be loaded."
     label.textColor = UIColor(white: 1, alpha: 0.8)
     label.font = .preferredFont(forTextStyle: .subheadline)
     label.adjustsFontForContentSizeCategory = true
     label.textAlignment = .center
     label.numberOfLines = 0
     var configuration = UIButton.Configuration.gray()
-    configuration.title = labels.retry
+    configuration.title = "Try Again"
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .white
     configuration.baseBackgroundColor = UIColor(white: 1, alpha: 0.18)
@@ -517,11 +477,8 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
   var onRetry: (Int) -> Void = { _ in }
   var onPageChange: (Int) -> Void = { _ in }
   var onDismissed: () -> Void = {}
-  var onDraw: (Int) -> Void = { _ in }
 
   private let titles: [String]
-  private let labels: OniImageViewerLabels
-  private let drawableIndexes: Set<Int>
   private var currentIndex: Int
   private let backdrop = UIView()
   private let pager = UIScrollView()
@@ -540,30 +497,14 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
   private var laidOutSize = CGSize.zero
   private var isLayingOut = false
   private lazy var saveItem = UIBarButtonItem(
-    title: labels.save, image: UIImage(systemName: "square.and.arrow.down"),
+    title: "Save to Photos", image: UIImage(systemName: "square.and.arrow.down"),
     primaryAction: UIAction { [weak self] _ in self?.save() })
-  private lazy var shareItem: UIBarButtonItem = {
-    let item = UIBarButtonItem(
-      systemItem: .action, primaryAction: UIAction { [weak self] _ in self?.share() })
-    item.accessibilityLabel = labels.share
-    return item
-  }()
-  private lazy var drawItem: UIBarButtonItem = {
-    let item = UIBarButtonItem(
-      image: UIImage(systemName: "pencil.tip.crop.circle"),
-      primaryAction: UIAction { [weak self] _ in
-        guard let self else { return }
-        self.onDraw(self.currentIndex)
-      })
-    item.accessibilityLabel = labels.draw
-    return item
-  }()
+  private lazy var shareItem = UIBarButtonItem(
+    systemItem: .action, primaryAction: UIAction { [weak self] _ in self?.share() })
   private static let pageGap: CGFloat = 20
 
-  init(titles: [String], selectedIndex: Int, labels: OniImageViewerLabels, drawableIndexes: Set<Int>) {
+  init(titles: [String], selectedIndex: Int) {
     self.titles = titles
-    self.labels = labels
-    self.drawableIndexes = drawableIndexes
     currentIndex = selectedIndex
     super.init(nibName: nil, bundle: nil)
   }
@@ -591,7 +532,7 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
     pager.isHidden = true
     view.addSubview(pager)
     for index in titles.indices {
-      let page = OniImageViewerPage(labels: labels)
+      let page = OniImageViewerPage()
       page.imageView.accessibilityLabel = titles[index]
       page.onRetry = { [weak self] in self?.onRetry(index) }
       page.scroll.panGestureRecognizer.require(toFail: dismissPan)
@@ -614,10 +555,8 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
   }
 
   private func configureChrome() {
-    let closeItem = UIBarButtonItem(
+    navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.close() })
-    closeItem.accessibilityLabel = labels.close
-    navigationItem.leftBarButtonItem = closeItem
     if #unavailable(iOS 26.0) {
       // Before iOS 26 a navigation item has no subtitle, so the count sits under the title by hand.
       titleLabel.font = .preferredFont(forTextStyle: .headline)
@@ -633,9 +572,7 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
       titles.alignment = .center
       navigationItem.titleView = titles
     }
-    toolbarItems = drawableIndexes.isEmpty
-      ? [.flexibleSpace(), saveItem, shareItem]
-      : [drawItem, .flexibleSpace(), saveItem, shareItem]
+    toolbarItems = [.flexibleSpace(), saveItem, shareItem]
     setContentScrollView(pager, for: .top)
     setContentScrollView(pager, for: .bottom)
   }
@@ -649,7 +586,7 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
   private func updateTitle() {
     updateActions()
     let title = titles[safe: currentIndex]
-    let counter = titles.count > 1 ? labels.position(currentIndex + 1, of: titles.count) : nil
+    let counter = titles.count > 1 ? "\(currentIndex + 1) of \(titles.count)" : nil
     navigationItem.title = title
     if #available(iOS 26.0, *) { navigationItem.subtitle = counter }
     titleLabel.text = title
@@ -695,12 +632,11 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
     updateActions()
   }
 
-  /// Save, Share and Draw act on the original, so they wait until the current page shows it.
+  /// Save and Share act on the original, so they wait until the current page shows it.
   private func updateActions() {
     let ready = pages[safe: currentIndex]?.isFull == true
     saveItem.isEnabled = ready
     shareItem.isEnabled = ready
-    if !drawableIndexes.isEmpty { drawItem.isEnabled = ready && drawableIndexes.contains(currentIndex) }
   }
 
   // MARK: Transitions
@@ -930,12 +866,11 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
       }
     }
     guard original != nil || image != nil else { return }
-    let labels = self.labels
     let cleanUp = { if let original { try? FileManager.default.removeItem(at: original.deletingLastPathComponent()) } }
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
       guard status == .authorized || status == .limited else {
         cleanUp()
-        DispatchQueue.main.async { self?.showSaveError(labels.saveNotAllowed) }
+        DispatchQueue.main.async { self?.showSaveError("Allow Onicode to add photos in Settings.") }
         return
       }
       PHPhotoLibrary.shared().performChanges({
@@ -950,7 +885,7 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
           if saved {
             self?.confirmSaved()
           } else {
-            self?.showSaveError(error?.localizedDescription ?? labels.saveFailed)
+            self?.showSaveError(error?.localizedDescription ?? "Photos could not save this image.")
           }
         }
       })
@@ -959,7 +894,7 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
 
   private func confirmSaved() {
     UINotificationFeedbackGenerator().notificationOccurred(.success)
-    UIAccessibility.post(notification: .announcement, argument: labels.saved)
+    UIAccessibility.post(notification: .announcement, argument: "Saved to Photos")
     saveItem.image = UIImage(systemName: "checkmark")
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
       self?.saveItem.image = UIImage(systemName: "square.and.arrow.down")
@@ -967,8 +902,8 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
   }
 
   private func showSaveError(_ message: String) {
-    let alert = UIAlertController(title: labels.saveFailedTitle, message: message, preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: labels.ok, style: .default))
+    let alert = UIAlertController(title: "Could not save image", message: message, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "OK", style: .default))
     present(alert, animated: true)
   }
 

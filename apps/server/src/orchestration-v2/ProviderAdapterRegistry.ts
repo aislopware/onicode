@@ -52,7 +52,7 @@ export interface ProviderAdapterRegistryV2Shape {
   readonly getMetadata?: (instanceId: ProviderInstanceId) => Effect.Effect<
     {
       readonly driver: ProviderAdapter.ProviderAdapter["Service"]["driver"];
-      readonly continuationKey: string | undefined;
+      readonly continuationKey: string;
       readonly enabled: boolean;
       readonly capabilities: OrchestrationV2ProviderCapabilities;
     },
@@ -172,9 +172,7 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
           );
         return {
           driver: instance.driverKind,
-          continuationKey: instance.continuationIdentity.continuationKeyUnknown
-            ? undefined
-            : instance.continuationIdentity.continuationKey,
+          continuationKey: instance.continuationIdentity.continuationKey,
           enabled: instance.enabled,
           capabilities,
         };
@@ -183,11 +181,9 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
   }),
 );
 
-type ContinuationKeySource = string | (() => string);
-
 function makeRegistry(
   adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>,
-  continuationKeys?: Readonly<Record<string, ContinuationKeySource>>,
+  continuationKeys?: Readonly<Record<string, string>>,
 ): ProviderAdapterRegistryV2Shape {
   const get = Effect.fn("ProviderAdapterRegistry.get")(function* (instanceId: ProviderInstanceId) {
     const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
@@ -211,15 +207,9 @@ function makeRegistry(
                   (cause) => new ProviderAdapterRegistryMetadataError({ instanceId, cause }),
                 ),
               );
-            const configuredKey = continuationKeys[instanceId];
             return {
               driver: adapter.driver,
-              continuationKey:
-                configuredKey === undefined
-                  ? `${adapter.driver}:${instanceId}`
-                  : typeof configuredKey === "function"
-                    ? configuredKey()
-                    : configuredKey,
+              continuationKey: continuationKeys[instanceId] ?? `${adapter.driver}:${instanceId}`,
               enabled: true,
               capabilities,
             };
@@ -230,7 +220,7 @@ function makeRegistry(
 
 export function layerFromAdapters(
   adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>,
-  options?: { readonly continuationKeys?: Readonly<Record<string, ContinuationKeySource>> },
+  options?: { readonly continuationKeys?: Readonly<Record<string, string>> },
 ): Layer.Layer<ProviderAdapterRegistryV2> {
   return Layer.succeed(
     ProviderAdapterRegistryV2,

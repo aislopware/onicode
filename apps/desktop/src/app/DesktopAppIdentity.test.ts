@@ -44,7 +44,7 @@ const layerElectronApp = (calls: ElectronAppCalls) =>
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
-    requestSingleInstanceLock: Effect.succeed(true),
+    requestSingleInstanceLock: () => Effect.succeed(true),
     quit: Effect.void,
     exit: () => Effect.void,
     relaunch: () => Effect.void,
@@ -160,16 +160,9 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect.each([
-    { runtimeName: "Onicode", displayName: "Onicode", environment: {} },
-    {
-      runtimeName: "Onicode Dev",
-      displayName: "Onicode (Dev)",
-      environment: { env: { VITE_DEV_SERVER_URL: "http://localhost:5173" } },
-    },
-  ])(
-    "uses a valid native User-Agent product name for $displayName",
-    ({ runtimeName: expectedRuntimeName, displayName, environment }) => {
+  it.effect.each([{ stage: "Beta", environment: {} }])(
+    "uses a valid native User-Agent product name for $stage",
+    ({ stage, environment }) => {
       const calls: ElectronAppCalls = {
         setAboutPanelOptions: [],
         setDockIcon: [],
@@ -183,9 +176,9 @@ describe("DesktopAppIdentity", () => {
 
           const runtimeName = calls.setName[0];
           assert.isDefined(runtimeName);
-          assert.equal(runtimeName, expectedRuntimeName);
+          assert.equal(runtimeName, `Onicode ${stage}`);
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, displayName);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `Onicode (${stage})`);
         }),
         { calls, environment },
       );

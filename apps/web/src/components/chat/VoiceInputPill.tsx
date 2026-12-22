@@ -82,7 +82,7 @@ export function VoiceInputPill({
           : "h-9 max-w-fit grow-[1.5] basis-0 sm:h-8",
         tone === "error"
           ? "bg-destructive/6 text-destructive ring-destructive/24"
-          : "bg-muted ring-border",
+          : "bg-muted/48 ring-border",
       )}
     >
       {children}

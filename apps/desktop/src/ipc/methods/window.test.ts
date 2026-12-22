@@ -1,14 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { ManagedPolicyLimits } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { ManagedPolicyFileError } from "@onicode/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
@@ -25,15 +25,17 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
-import * as DesktopLocalBootstraps from "../../backend/DesktopLocalBootstraps.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
+import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
+import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
-import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import * as IpcChannels from "../channels.ts";
+import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
-  installLocalEnvironmentBootstrapsForwarding,
+  installRelayTelemetryEnabled,
   pickFolder,
   probeRemoteEditors,
   readMedia,
@@ -50,6 +52,7 @@ const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   extendEnv: false,
   bootstrap: {
     mode: "desktop",
+    noBrowser: true,
     port: 3774,
     host: "0.0.0.0",
     desktopBootstrapToken: "bootstrap-token",
@@ -76,7 +79,6 @@ const defaultWslInstance: DesktopBackendManager.DesktopBackendInstance = {
     restartAttempt: 0,
     restartScheduled: false,
   }),
-  changes: Stream.empty,
   waitForReady: () => Effect.succeed(true),
 };
 
@@ -91,15 +93,7 @@ const backendConfigurationLayer = Layer.succeed(
 );
 
 const bootstrapsLayer = (instances: ReadonlyArray<DesktopBackendManager.DesktopBackendInstance>) =>
-  DesktopLocalBootstraps.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        DesktopBackendPool.layerTest([...instances]),
-        backendConfigurationLayer,
-        DesktopAppSettings.layerTest(),
-      ),
-    ),
-  );
+  Layer.merge(DesktopBackendPool.layerTest([...instances]), backendConfigurationLayer);
 
 describe("getLocalEnvironmentBootstraps", () => {
   it.effect("hands out the current window's token to a backend launched with the secret", () =>
@@ -163,67 +157,6 @@ describe("getLocalEnvironmentBootstraps", () => {
         ]),
       ),
     ),
-  );
-
-  it.effect("forwards structural bootstrap changes as bare signals without token payloads", () =>
-    Effect.gen(function* () {
-      const readyRef = yield* SubscriptionRef.make(false);
-      const dispatched = yield* Queue.unbounded<void>();
-      const instance: DesktopBackendManager.DesktopBackendInstance = {
-        ...defaultWslInstance,
-        currentConfig: Effect.succeedSome({
-          ...readyWslConfig,
-          bootstrap: {
-            ...readyWslConfig.bootstrap,
-            desktopBootstrapSecret: "desktop-secret",
-          },
-        }),
-        snapshot: SubscriptionRef.get(readyRef).pipe(
-          Effect.map((ready) => ({
-            desiredRunning: true,
-            ready,
-            activePid: Option.some(123),
-            restartAttempt: 0,
-            restartScheduled: false,
-          })),
-        ),
-        changes: SubscriptionRef.changes(readyRef).pipe(Stream.as<void>(undefined)),
-      };
-      const layer = Layer.merge(
-        bootstrapsLayer([instance]),
-        Layer.mock(DesktopWindow.DesktopWindow)({
-          dispatchLocalEnvironmentBootstrapsChanged: Queue.offer(dispatched, undefined).pipe(
-            Effect.asVoid,
-          ),
-        }),
-      );
-
-      yield* Effect.gen(function* () {
-        yield* installLocalEnvironmentBootstrapsForwarding();
-        yield* Effect.yieldNow;
-        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
-
-        // Repeating the same state is deduped.
-        yield* SubscriptionRef.set(readyRef, false);
-        yield* Effect.yieldNow;
-        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
-
-        // Flipping ready emits exactly one bare signal; the handler still supplies the token on pull.
-        yield* SubscriptionRef.set(readyRef, true);
-        assert.isUndefined(yield* Queue.take(dispatched));
-        const pulled = yield* getLocalEnvironmentBootstraps.handler();
-        assert.deepEqual(pulled, [
-          {
-            id: "wsl:default",
-            label: "WSL (Ubuntu)",
-            runningDistro: "Ubuntu",
-            httpBaseUrl: "http://127.0.0.1:3774/",
-            wsBaseUrl: "ws://127.0.0.1:3774/",
-            bootstrapToken: "current-window-token",
-          },
-        ]);
-      }).pipe(Effect.scoped, Effect.provide(layer));
-    }),
   );
 });
 
@@ -328,6 +261,85 @@ describe("toLocalBackendPath", () => {
         ),
       ),
     ),
+  );
+});
+
+describe("installRelayTelemetryEnabled", () => {
+  // The renderer reads this over sync IPC, so the answer must not wait on the filesystem.
+  const relayTelemetryEnabled = (
+    env: NodeJS.ProcessEnv,
+    policy?: Parameters<typeof DesktopManagedPolicy.layerTest>[0],
+    loginShellEnv: NodeJS.ProcessEnv = {},
+  ) =>
+    Effect.gen(function* () {
+      const listeners = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
+      const ipcMain: DesktopIpc.DesktopIpcMain = {
+        removeHandler: () => undefined,
+        handle: () => undefined,
+        removeAllListeners: (channel) => void listeners.delete(channel),
+        on: (channel, listener) => void listeners.set(channel, listener),
+      };
+      let discoveryFinished = false;
+      const ask = () => {
+        const event = { returnValue: undefined as unknown };
+        listeners.get(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL)?.(event as never);
+        return event.returnValue;
+      };
+      yield* installRelayTelemetryEnabled().pipe(
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provideService(DesktopShellEnvironment.DesktopShellEnvironment, {
+          installIntoProcess: Effect.succeed(true),
+          awaitDiscovery: Effect.succeed(true),
+          awaitUserShellDiscovery: Effect.succeed(true),
+          discoveryFinished: Effect.sync(() => discoveryFinished),
+          updates: Stream.empty,
+        }),
+        Effect.provide(
+          Layer.mergeAll(DesktopIpc.layerTest(ipcMain), DesktopManagedPolicy.layerTest(policy)),
+        ),
+      );
+      const beforeDiscovery = ask();
+      // The login shell's values land in the process env after startup has installed handlers.
+      Object.assign(env, loginShellEnv);
+      discoveryFinished = true;
+      return { beforeDiscovery, afterDiscovery: ask() };
+    }).pipe(Effect.scoped);
+
+  it.effect("reads the desktop host opt-out before returning the renderer policy", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* relayTelemetryEnabled({ ONICODE_TELEMETRY_ENABLED: "false" }), {
+        beforeDiscovery: false,
+        afterDiscovery: false,
+      });
+      // Undecided until the login shell is read, so the renderer asks again instead of opting out.
+      assert.deepEqual(yield* relayTelemetryEnabled({}), {
+        beforeDiscovery: null,
+        afterDiscovery: true,
+      });
+      assert.deepEqual(
+        yield* relayTelemetryEnabled({}, undefined, { ONICODE_TELEMETRY_ENABLED: "false" }),
+        { beforeDiscovery: null, afterDiscovery: false },
+      );
+    }),
+  );
+
+  it.effect("turns relay tracing off when the managed policy turns telemetry off", () =>
+    Effect.gen(function* () {
+      const policy = (limits: ManagedPolicyLimits) => ({
+        schemaVersion: 1 as const,
+        organization: "Example Corp",
+        limits,
+      });
+      const after = function* (...args: Parameters<typeof relayTelemetryEnabled>) {
+        return (yield* relayTelemetryEnabled(...args)).afterDiscovery;
+      };
+      assert.isFalse(yield* after({}, policy({ telemetry: false })));
+      assert.isTrue(yield* after({}, policy({ webhookTasks: false })));
+      // A policy that cannot be read fails closed.
+      assert.isFalse(
+        yield* after({}, new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
+      );
+    }),
   );
 });
 

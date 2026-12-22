@@ -1,8 +1,5 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import {
-  EnvironmentAuthorizationError,
-  requiredScopesForServerSettingsPatch,
-} from "@onicode/contracts";
+import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@onicode/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import {
   isAtomCommandInterrupted,
@@ -18,10 +15,7 @@ import {
   type ServerSettings,
 } from "@onicode/contracts";
 import { resolveProjectScripts } from "@onicode/shared/projectScripts";
-import {
-  clearProjectSettingsOverrides,
-  projectOverridesPatch,
-} from "@onicode/shared/projectSettings";
+import { clearProjectSettingsOverrides } from "@onicode/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { type M, useMessages, msg } from "gt-react";
@@ -58,41 +52,14 @@ function reportScriptFailure(result: AtomCommandResult<unknown, unknown>, m: M) 
   return mapAtomCommandResult(result, () => undefined);
 }
 
-interface ProjectScriptTarget {
-  environmentId: EnvironmentId;
-  settings: ServerSettings;
-  keybindings: ResolvedKeybindingsConfig;
-  project?: { id: ProjectId; scripts: readonly ProjectScript[] };
-}
-
-function planWrite(
-  target: ProjectScriptTarget,
-  transform: (current: readonly ProjectScript[]) => readonly ProjectScript[] | null,
+export function useProjectScriptSettings(
+  targets: readonly {
+    environmentId: EnvironmentId;
+    settings: ServerSettings;
+    keybindings: ResolvedKeybindingsConfig;
+    project?: { id: ProjectId; scripts: readonly ProjectScript[] };
+  }[],
 ) {
-  const { settings, project } = target;
-  const current = project
-    ? resolveProjectScripts(settings, project)
-    : settings.defaultProjectScripts;
-  const nextScripts = transform(current);
-  const patch = project
-    ? projectOverridesPatch([
-        {
-          projectId: project.id,
-          keys: ["defaultProjectScripts"],
-          next:
-            nextScripts === null
-              ? clearProjectSettingsOverrides(settings, project.id, ["defaultProjectScripts"])
-              : {
-                  ...settings.projectSettingsOverrides[project.id],
-                  defaultProjectScripts: nextScripts,
-                },
-        },
-      ])
-    : { defaultProjectScripts: nextScripts ?? [] };
-  return { target, current, nextScripts, patch };
-}
-
-export function useProjectScriptSettings(targets: readonly ProjectScriptTarget[]) {
   const m = useMessages();
   const projects = useProjects();
   const [saving, setSaving] = useState(false);
@@ -122,20 +89,17 @@ export function useProjectScriptSettings(targets: readonly ProjectScriptTarget[]
       });
       return AsyncResult.failure(Cause.fail(new Error(message)));
     }
-    const writes = targets.map((target) => planWrite(target, transform));
-    // Every target is checked before the first write, so a denial leaves none half saved.
-    const missing = writes.flatMap(({ target, patch }) =>
-      requiredScopesForServerSettingsPatch(patch).filter(
-        (scope) => !readEnvironmentScope(target.environmentId, scope),
-      ),
-    )[0];
-    if (missing !== undefined) {
+    if (
+      targets.some(
+        ({ environmentId }) => !readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+      )
+    ) {
       return reportScriptFailure(
         AsyncResult.failure(
           Cause.fail(
             new EnvironmentAuthorizationError({
-              requiredScope: missing,
-              message: m(msg("This connection cannot change project actions.")),
+              requiredScope: AuthSettingsWriteScope,
+              message: m(msg("This connection cannot change environment settings.")),
             }),
           ),
         ),
@@ -144,25 +108,46 @@ export function useProjectScriptSettings(targets: readonly ProjectScriptTarget[]
     }
     savingRef.current = true;
     setSaving(true);
-    return runWrites(transform, scriptId, keybinding, onSettingsSaved).finally(() => {
+    return writeTargets(transform, scriptId, keybinding, onSettingsSaved).finally(() => {
       savingRef.current = false;
       setSaving(false);
     });
   }
 
-  async function runWrites(
+  async function writeTargets(
     transform: (current: readonly ProjectScript[]) => readonly ProjectScript[] | null,
     scriptId: string | undefined,
     keybinding: string | null | undefined,
     onSettingsSaved: (() => void) | undefined,
   ): Promise<AtomCommandResult<void, unknown>> {
     const savedSettings = new Map<EnvironmentId, ServerSettings>();
-    for (const target of targets) {
-      const { environmentId, keybindings, project, settings: snapshot } = target;
+    for (const { environmentId, keybindings, project, settings: snapshot } of targets) {
       let settings = savedSettings.get(environmentId) ?? snapshot;
-      const { current, nextScripts, patch } = planWrite({ ...target, settings }, transform);
+      const current = project
+        ? resolveProjectScripts(settings, project)
+        : settings.defaultProjectScripts;
+      const nextScripts = transform(current);
       const effectiveScripts = nextScripts ?? settings.defaultProjectScripts;
-      const result = await updateSettings({ environmentId, input: { patch } });
+      const result = await updateSettings({
+        environmentId,
+        input: {
+          patch: project
+            ? {
+                projectSettingsOverrides: {
+                  [project.id]:
+                    nextScripts === null
+                      ? clearProjectSettingsOverrides(settings, project.id, [
+                          "defaultProjectScripts",
+                        ])
+                      : {
+                          ...settings.projectSettingsOverrides[project.id],
+                          defaultProjectScripts: nextScripts,
+                        },
+                },
+              }
+            : { defaultProjectScripts: nextScripts ?? [] },
+        },
+      });
       if (result._tag === "Failure") return reportScriptFailure(result, m);
       settings = result.value;
       savedSettings.set(environmentId, settings);

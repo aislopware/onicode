@@ -4,7 +4,7 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
 } from "@onicode/contracts";
-import { graphemeCeil } from "@onicode/shared/String";
+import { graphemeCutIndex } from "@onicode/shared/String";
 
 function humanizeSlug(slug: string): string {
   return slug
@@ -29,15 +29,14 @@ export function resolveProviderInstanceDisplayName(
 
 /** Whole user-perceived characters: a flag, a joined or skin-toned emoji, or a letter with its marks. */
 export function providerInstanceGlyphs(text: string): string[] {
-  const glyphs: string[] = [];
-  for (let start = 0; start < text.length;) {
-    const end = graphemeCeil(text, start + 1);
-    const glyph = text.slice(start, end);
-    // Marks left behind by stripped punctuation, as in "#️⃣ Work", have no letter to show.
-    if (!/^[\p{M}\u200d]+$/u.test(glyph)) glyphs.push(glyph);
-    start = end;
-  }
-  return glyphs;
+  const characters = Array.from(text);
+  const ends = [...characters.keys(), characters.length].filter(
+    (end) => end > 0 && (end === characters.length || graphemeCutIndex(characters, end) === end),
+  );
+  // Marks left behind by stripped punctuation, as in "#️⃣ Work", have no letter to show.
+  return ends
+    .map((end, index) => characters.slice(ends[index - 1] ?? 0, end).join(""))
+    .filter((glyph) => !/^[\p{M}\u200d]+$/u.test(glyph));
 }
 
 function providerInstanceWords(label: string): string[] {

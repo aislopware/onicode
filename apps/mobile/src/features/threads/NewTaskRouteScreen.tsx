@@ -14,21 +14,16 @@ import {
 } from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
-  isPickableProjectMember,
+  groupIconFallbacks,
   pickableProjectGroups,
 } from "@onicode/client-runtime/state/project-grouping";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "../../state/project-icon-fallbacks";
 import { isScratchProject } from "@onicode/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -101,7 +96,7 @@ function deriveProjectEmptyState(
     return {
       title:
         catalogState.connectionState === "unsupported"
-          ? resolve(msg("Version mismatch"))
+          ? resolve(msg("Client not supported"))
           : resolve(msg("Environment unavailable")),
       detail:
         runtimeConnectionErrorText(catalogState, resolve) ??
@@ -180,11 +175,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
   const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
-  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
-  const projectIconFallbacksByKey = useProjectIconFallbacksByKey(sidebarProjectGroupingMode);
-  const iconFallbacksOf = (project: Pick<EnvironmentProject, "environmentId" | "id">) =>
-    projectIconFallbacksByKey.get(`${project.environmentId}:${project.id}`) ??
-    NO_PROJECT_ICON_FALLBACKS;
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -206,8 +196,18 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           ? gt`Choose a project for the image you shared`
           : gt`Choose a project for the file you shared`
         : incomingShare.attachments.every((attachment) => attachment.type === "image")
-          ? gt`${plural({ count: incomingShare.attachments.length }, { other: part`Choose a project for the ${{ count: incomingShare.attachments.length }} images you shared` })}`
-          : gt`${plural({ count: incomingShare.attachments.length }, { other: part`Choose a project for the ${{ count: incomingShare.attachments.length }} files you shared` })}`
+          ? gt`${plural(
+              { count: incomingShare.attachments.length },
+              {
+                other: part`Choose a project for the ${{ count: incomingShare.attachments.length }} images you shared`,
+              },
+            )}`
+          : gt`${plural(
+              { count: incomingShare.attachments.length },
+              {
+                other: part`Choose a project for the ${{ count: incomingShare.attachments.length }} files you shared`,
+              },
+            )}`
     : null;
   const screenTitle = incomingShare ? gt`Start a task` : gt`Choose project`;
   const projectEmptyState = deriveProjectEmptyState(catalogState, m);
@@ -252,42 +252,28 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   }, []);
   useFocusEffect(useCallback(() => cancelPendingScratch, [cancelPendingScratch]));
 
-  // A new draft under the picker keeps its flow when the picker closes; reopening it as a
-  // Thread route would restart that flow and import the share again.
-  function stackedNewDraftRoot() {
-    const root = navigation.getState()?.routeNames.includes("NewTaskProject")
-      ? navigation
-      : navigation.getParent();
-    const rootState = root?.getState();
-    const threadRoute = rootState?.routes[rootState.index - 1];
-    return routeDraftId === undefined && isDraftThreadRoute(threadRoute) ? root : null;
-  }
-  const closeOntoStackedDraft = useEffectEvent(() => {
-    const stacked = stackedNewDraftRoot();
-    stacked?.goBack();
-    return stacked !== null;
-  });
-
   async function selectProject(project: EnvironmentProject, signal?: AbortSignal): Promise<void> {
-    // Dismissed while saving, navigating would act on the screen underneath.
-    const left = () => signal?.aborted === true || !navigation.isFocused();
     if (incomingShare?.destination && !reservedDestinationProject) {
       try {
         await releaseShareReservation(incomingShare.id, incomingShare.destination);
       } catch (error) {
-        if (left()) return;
+        if (signal?.aborted) return;
         Dialog.alert(
           gt`Could not change project`,
           errorDisplayMessage(error, m) ?? gt`The shared content reservation could not be updated.`,
         );
         return;
       }
-      if (left()) return;
+      if (signal?.aborted) return;
     }
-    const stacked = stackedNewDraftRoot();
-    if (stacked) {
+    const root = navigation.getState()?.routeNames.includes("NewTaskProject")
+      ? navigation
+      : navigation.getParent();
+    const rootState = root?.getState();
+    const threadRoute = rootState?.routes[rootState.index - 1];
+    if (routeDraftId === undefined && isDraftThreadRoute(threadRoute)) {
       setProject(project);
-      stacked.goBack();
+      root?.goBack();
       return;
     }
     // Restamp only on choice, so backing out leaves the draft as it was.
@@ -302,7 +288,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
             (found) => found,
             () => null,
           );
-    if (left()) return;
+    if (signal?.aborted) return;
     if (retargeted === null) {
       Dialog.alert(gt`Could not change project`, gt`Saved drafts could not be loaded. Try again.`);
       return;
@@ -369,8 +355,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       return;
     }
     resumedDestinationKeyRef.current = destinationKey;
-    // The draft underneath starts in the reserved project itself.
-    if (closeOntoStackedDraft()) return;
     selectDetail({
       name: "Thread",
       params: {
@@ -558,8 +542,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               }
             >
               {visibleScopes.map((scope, scopeIndex) => {
-                const openProjectCount = scope.projects.filter(isPickableProjectMember).length;
-                const hasMultipleProjects = openProjectCount > 1;
+                const hasMultipleProjects = scope.projects.length > 1;
                 const selectionTarget = getProjectScopeSelectionTarget(
                   scope,
                   selectedEnvironmentId,
@@ -573,7 +556,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       title={scope.title}
                       subtitle={
                         hasMultipleProjects
-                          ? gt`${plural({ count: openProjectCount }, { other: part`${{ count: openProjectCount }} workspaces` })}`
+                          ? gt`${plural(
+                              { count: scope.projects.length },
+                              {
+                                other: part`${{ count: scope.projects.length }} workspaces`,
+                              },
+                            )}`
                           : selectionTarget.workspaceRoot
                       }
                       subtitleNumberOfLines={1}
@@ -588,7 +576,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           size={24}
                           projectTitle={scope.representative.title}
                           workspaceRoot={scope.representative.workspaceRoot}
-                          fallbackProjects={iconFallbacksOf(scope.representative)}
+                          fallbackProjects={groupIconFallbacks(
+                            scope.projects,
+                            scope.representative,
+                          )}
                         />
                       }
                     />
@@ -614,7 +605,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           size={20}
                           projectTitle={scope.representative.title}
                           workspaceRoot={scope.representative.workspaceRoot}
-                          fallbackProjects={iconFallbacksOf(scope.representative)}
+                          fallbackProjects={groupIconFallbacks(
+                            scope.projects,
+                            scope.representative,
+                          )}
                         />
                       </View>
                       <View className="min-w-0 flex-1">
@@ -627,7 +621,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           numberOfLines={1}
                         >
                           {hasMultipleProjects
-                            ? gt`${plural({ count: openProjectCount }, { other: part`${{ count: openProjectCount }} workspaces` })}`
+                            ? gt`${plural(
+                                { count: scope.projects.length },
+                                {
+                                  other: part`${{ count: scope.projects.length }} workspaces`,
+                                },
+                              )}`
                             : selectionTarget.workspaceRoot}
                         </Text>
                       </View>

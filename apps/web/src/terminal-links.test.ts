@@ -123,7 +123,6 @@ describe("extractTerminalLinks", () => {
     ["see ‘/tmp/dir/notes.md’ now", "/tmp/dir/notes.md"],
     ["voir «https://example.com/docs» ici", "https://example.com/docs"],
     ["More at https://example.com/docs… soon", "https://example.com/docs"],
-    ["see https://example.com/foo/\u0301’bar", "https://example.com/foo/\u0301"],
   ])("ends a link at a typographic quote or ellipsis in %j", (line, text) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
@@ -152,15 +151,11 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["see ~/Docs/Theo’s/plan.md:3", "~/Docs/Theo’s/plan.md:3"],
-    ["see ~/Docs/cafe\u0301’s/plan.md:3", "~/Docs/cafe\u0301’s/plan.md:3"],
     ["See “https://example.com/Theo’s-page” here", "https://example.com/Theo’s-page"],
-    ["See “https://example.com/cafe\u0301’s-page” here", "https://example.com/cafe\u0301’s-page"],
     ["see docs/team’s-notes.md:3", "docs/team’s-notes.md:3"],
-    ["see docs/cafe\u0301’s-notes.md:3", "docs/cafe\u0301’s-notes.md:3"],
     ["team’s.sh: line 3: foo: command not found", "team’s.sh:3"],
     ["'team’s plan.md'  readme.md", "team’s plan.md"],
     ["'team’s notes/plan.md'", "team’s notes/plan.md"],
-    ["'cafe\u0301’s plan.md'", "cafe\u0301’s plan.md"],
   ])("keeps a word-internal apostrophe in %j", (line, text) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
@@ -556,7 +551,6 @@ describe("extractTerminalLinks", () => {
 
   it("finds no path in the tail of a scheme URL with an apostrophe", () => {
     expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
-    expect(extractTerminalLinks("at s3://bucket/cafe\u0301’s/key")).toEqual([]);
   });
 
   it.each([
@@ -691,6 +685,27 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["./src/a.js:function inner() {", "./src/a.js:function", "./src/a.js"],
+    ["/repo/src/a.js:function inner() {", "/repo/src/a.js:function", "/repo/src/a.js"],
+    ["C:\\repo\\a.js:const x = 1", "C:\\repo\\a.js:const", "C:\\repo\\a.js"],
+    ["./src/a.js:// TODO: fix", "./src/a.js://", "./src/a.js"],
+    ["/repo/src/a.css:/* TODO */", "/repo/src/a.css:/*", "/repo/src/a.css"],
+  ])(
+    "offers the file name of the grep match %s without a line as the fallback",
+    (line, text, fallback) => {
+      expect(extractTerminalLinks(line)).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: fallback, end: fallback.length },
+        },
+      ]);
+    },
+  );
+
+  it.each([
     ["src/a.ts-12-  const x = 1;", "src/a.ts-12-", "src/a.ts:12"],
     ["./src/a.ts-12-const x = 1;", "./src/a.ts-12-const", "./src/a.ts:12"],
     ["/repo/src/a.ts-3-}", "/repo/src/a.ts-3-", "/repo/src/a.ts:3"],
@@ -721,27 +736,6 @@ describe("extractTerminalLinks", () => {
       end: 11,
     });
   });
-
-  it.each([
-    ["./src/a.js:function inner() {", "./src/a.js:function", "./src/a.js"],
-    ["/repo/src/a.js:function inner() {", "/repo/src/a.js:function", "/repo/src/a.js"],
-    ["C:\\repo\\a.js:const x = 1", "C:\\repo\\a.js:const", "C:\\repo\\a.js"],
-    ["./src/a.js:// TODO: fix", "./src/a.js://", "./src/a.js"],
-    ["/repo/src/a.css:/* TODO */", "/repo/src/a.css:/*", "/repo/src/a.css"],
-  ])(
-    "offers the file name of the grep match %s without a line as the fallback",
-    (line, text, fallback) => {
-      expect(extractTerminalLinks(line)).toEqual([
-        {
-          kind: "path",
-          text,
-          start: 0,
-          end: text.length,
-          fallback: { text: fallback, end: fallback.length },
-        },
-      ]);
-    },
-  );
 
   it.each([
     "PATH=/usr/local/bin:/usr/bin",
@@ -838,10 +832,12 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text, start: 0, end: line.indexOf(":") },
     ]);
   });
+
   it("leaves a bare name unlinked when the text after it is not a whole dash error", () => {
     expect(extractTerminalLinks("app.log: 3: not found in cache")).toEqual([]);
     expect(extractTerminalLinks("deploy.sh: 3: nosuchcmd: not found", undefined, true)).toEqual([]);
   });
+
   it.each([
     ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
     ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2:6"],

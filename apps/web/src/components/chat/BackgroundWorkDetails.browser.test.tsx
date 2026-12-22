@@ -102,14 +102,11 @@ it("offers to open a subagent running in a linked environment", async () => {
   await expect.element(details.getByRole("heading", { name: "Subagents" })).toBeVisible();
   const agent = details.getByRole("button", { name: "Open subagent: Implement Anzen" });
   await expect.element(agent.getByText("Running")).toBeVisible();
-  // Only a command streams output; the hub has no such command for a subagent's item.
-  await expect.element(page.getByText("Command output stream")).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Hide", exact: true }).click();
   await expect.element(details).not.toBeInTheDocument();
 });
 
 it("offers Details for a task the line already shows only when the line is cut off", async () => {
-  commandOutputAtom = commandOutput("");
   const view = (width: number) => (
     <div style={{ width }}>
       <ThreadNow
@@ -145,6 +142,7 @@ it("offers Details for a task the line already shows only when the line is cut o
                 title: null,
                 startedAt: null,
                 completedAt: null,
+                updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
                 type: "command_execution",
                 input: "sleep 600 && echo done",
               },

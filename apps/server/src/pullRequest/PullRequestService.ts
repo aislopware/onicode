@@ -1,4 +1,3 @@
-import { isHeadSha } from "@onicode/shared/git";
 import { isSshRemoteUrl } from "@onicode/shared/sourceControl";
 import { parseDiffFilePaths } from "@onicode/source-control-core/server/diffFileRevisions";
 import * as Cache from "effect/Cache";
@@ -25,6 +24,7 @@ import {
   type ProjectId,
   type PullRequestAction,
   type PullRequestActionInput,
+  type PullRequestActivity,
   type PullRequestCommentInput,
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,
@@ -282,15 +282,10 @@ export class PullRequestService extends Context.Service<
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
     /** Whether the project's checkout is on a forge Onicode reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
-    /** The project as `servesProject` sees it: identity resolved, its forge and host refined. */
+    /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
-    /** Every project as `addressedProject` sees it, from one read. */
-    readonly addressedProjects: Effect.Effect<
-      ReadonlyArray<OrchestrationProjectShell>,
-      PullRequestError
-    >;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
       mode?: "conversation",
@@ -398,8 +393,6 @@ export interface SupportedProject {
   /** Unlike Azure repository names, remotes are unique across an organization. */
   readonly remote: string;
   readonly repositoryKey: string | null;
-  /** The checkout reads another repository's change request; its files are not that one's. */
-  readonly borrowedCheckout?: true;
 }
 
 interface IndexedProjectRepo {
@@ -419,12 +412,6 @@ interface WorkspaceProjects {
   >;
   readonly viewerRoots: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly refinedProjectIdsByHost: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
-  /** The forge and host each served project's change requests are read from. A tracked
-   * repository of a multi-repository project is its own entry, under the root's id. */
-  readonly addressed: ReadonlyMap<
-    OrchestrationProjectShell,
-    { readonly kind: SourceControlProviderKind; readonly host: string }
-  >;
   readonly projectIdsByRepoKey: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
   readonly reposByProjectId: ReadonlyMap<ProjectId, ReadonlyArray<IndexedProjectRepo>>;
 }
@@ -741,7 +728,6 @@ function withRateLimitBackoff(
     ...(api.getDiffFileContents === undefined
       ? {}
       : { getDiffFileContents: wrap("getDiffFileContents", api.getDiffFileContents) }),
-    ...(api.hasCommit === undefined ? {} : { hasCommit: wrap("hasCommit", api.hasCommit) }),
     ...(api.getFilesViewed === undefined
       ? {}
       : { getFilesViewed: wrap("getFilesViewed", api.getFilesViewed) }),
@@ -875,6 +861,12 @@ function httpRemoteHost(remoteUrl: string): string | null {
     return null;
   }
 }
+
+/** Whether `expected` names `head`: the full SHA, or a hex prefix of at least 7 characters. */
+export const isHeadSha = (head: string, expected: string) => {
+  const wanted = expected.toLowerCase();
+  return /^[0-9a-f]{7,}$/.test(wanted) ? head.toLowerCase().startsWith(wanted) : head === expected;
+};
 
 // Capture before the provider read so a slow response keeps its original freshness through caches.
 const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A, E, R>) {
@@ -1222,10 +1214,6 @@ const make = Effect.gen(function* () {
     >();
     const viewerRoots = new Map<string, string[]>();
     const refinedProjectIdsByHost = new Map<string, ProjectId[]>();
-    const addressed = new Map<
-      OrchestrationProjectShell,
-      { kind: SourceControlProviderKind; host: string }
-    >();
     const projectIdsByRepoKey = new Map<string, ProjectId[]>();
     const reposByProjectId = new Map<ProjectId, Array<IndexedProjectRepo>>();
     const seen = new Set<string>();
@@ -1249,12 +1237,11 @@ const make = Effect.gen(function* () {
       if (host !== sourceControlDefinitions.changeRequestHost(identity, identity.provider)) {
         const projectIds = refinedProjectIdsByHost.get(host);
         if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
-        else if (!projectIds.includes(project.id)) projectIds.push(project.id);
+        else projectIds.push(project.id);
       }
       const registered = yield* registry.get(kind);
       const api = registered?.servesHost?.(host) === false ? null : registered;
       if (api !== null) {
-        addressed.set(project, { kind, host });
         const roots = viewerRoots.get(host);
         if (roots === undefined) viewerRoots.set(host, [project.workspaceRoot]);
         else if (!roots.includes(project.workspaceRoot)) roots.push(project.workspaceRoot);
@@ -1359,7 +1346,6 @@ const make = Effect.gen(function* () {
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
-      addressed,
       projectIdsByRepoKey,
       reposByProjectId,
     };
@@ -1372,16 +1358,11 @@ const make = Effect.gen(function* () {
         const own = supported[0];
         const repository = ref.repository.trim();
         const host = ref.host?.trim().toLowerCase();
-        // Issues name the host of the checkout's identity, which discovery can refine.
-        const match = supported.find((candidate) => {
-          if (candidate.repository.toLowerCase() !== repository.toLowerCase()) return false;
-          if (host === undefined || host === candidate.host) return true;
-          const identity = candidate.project.repositoryIdentity;
-          return (
-            identity != null &&
-            host === sourceControlDefinitions.changeRequestHost(identity, identity.provider)
-          );
-        });
+        const match = supported.find(
+          (candidate) =>
+            candidate.repository.toLowerCase() === repository.toLowerCase() &&
+            (host === undefined || host === candidate.host),
+        );
         if (match !== undefined) return Effect.succeed(match);
         if (host === undefined) {
           if (own === undefined) {
@@ -1442,7 +1423,6 @@ const make = Effect.gen(function* () {
                         `https://${host}/${repository}`,
                       ),
                       repositoryKey: null,
-                      borrowedCheckout: true,
                     };
                   }
                 }
@@ -1454,13 +1434,12 @@ const make = Effect.gen(function* () {
                   !readable.readsPublicHostWithoutCheckout &&
                   readable.servesHost?.(host) !== false
                 ) {
-                  // Without repository keys, any checkout on the host routes the read. The
-                  // repository stays for older clients, which ignore `host`.
-                  return yield* new PullRequestUnavailableError({
-                    reason: "provider-unsupported",
-                    repository,
-                    ...(readable.repositoryKey === undefined ? { host } : {}),
-                  });
+                  // Without repository keys, any checkout on the host routes the read.
+                  return yield* new PullRequestUnavailableError(
+                    readable.repositoryKey === undefined
+                      ? { reason: "repository-without-project", host }
+                      : { reason: "repository-without-project", repository },
+                  );
                 }
                 return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
               });
@@ -1475,7 +1454,6 @@ const make = Effect.gen(function* () {
                     remote: sourceControlDefinitions.repositoryKeyFromRemote(
                       `https://${host}/${repository}`,
                     ),
-                    borrowedCheckout: true,
                   },
             );
           }),
@@ -1508,58 +1486,17 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
-  const addressProject = (
-    project: OrchestrationProjectShell,
-    own: { readonly kind: SourceControlProviderKind; readonly host: string } | undefined,
-  ): OrchestrationProjectShell => {
-    const identity = project.repositoryIdentity;
-    if (own === undefined || identity == null) return project;
-    // A project stored before repository keys existed has none.
-    const legacyKey: string | undefined = identity.canonicalKey;
-    const [keyHost, ...keyPath] = legacyKey?.split("/") ?? [];
-    const rehost =
-      keyPath.length > 0 &&
-      sourceControlDefinitions.changeRequestHost(identity, own.kind) !== own.host;
-    if (identity.provider === own.kind && !rehost) return project;
-    if (!rehost) {
-      return { ...project, repositoryIdentity: { ...identity, provider: own.kind } };
-    }
-    // Change request URLs are built on the key's host, so it takes the one discovery named, as
-    // for an SSH alias like `github.com-work`. A fork on the same host follows it.
-    const [originHost, ...originPath] = identity.origin?.canonicalKey.split("/") ?? [];
-    const origin =
-      identity.origin !== undefined && originHost === keyHost && originPath.length > 0
-        ? { ...identity.origin, canonicalKey: [own.host, ...originPath].join("/") }
-        : identity.origin;
-    return {
-      ...project,
-      repositoryIdentity: {
-        ...identity,
-        provider: own.kind,
-        canonicalKey: [own.host, ...keyPath].join("/"),
-        ...(origin === undefined ? {} : { origin }),
-      },
-    };
-  };
-
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
     listWorkspaceProjects({ projectId }).pipe(
-      Effect.map(({ projects, addressed }) => {
-        const project = projects.find((candidate) => candidate.id === projectId);
-        return project && addressProject(project, addressed.get(project));
-      }),
-    );
-
-  const addressedProjects: PullRequestService["Service"]["addressedProjects"] =
-    listWorkspaceProjects({}).pipe(
-      Effect.map(({ projects, addressed }) => {
-        // Each root precedes the tracked repositories that stand in for it while listing.
-        const seen = new Set<ProjectId>();
-        return projects.flatMap((project) => {
-          if (seen.has(project.id)) return [];
-          seen.add(project.id);
-          return [addressProject(project, addressed.get(project))];
-        });
+      Effect.map(({ projects, supported }) => {
+        const root = projects.find((project) => project.id === projectId);
+        // One of several tracked repositories is no default for a pull request named by number.
+        const own = supported.find((candidate) => candidate.project === root);
+        if (own === undefined) return root;
+        const identity = own.project.repositoryIdentity;
+        return identity == null || identity.provider === own.kind
+          ? own.project
+          : { ...own.project, repositoryIdentity: { ...identity, provider: own.kind } };
       }),
     );
 
@@ -1948,6 +1885,7 @@ const make = Effect.gen(function* () {
                     projectId: project.project.id,
                     projectTitle: project.project.title,
                     message: repositoryReadError(project.repository, error),
+                    ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
                 // A continuation keeps its cursor so the next load retries the slice that failed.
@@ -2360,7 +2298,6 @@ const make = Effect.gen(function* () {
             projectId: project.project.id,
             projectTitle: project.project.title,
             workspaceRoot: project.project.workspaceRoot,
-            ...(project.borrowedCheckout ? { borrowedCheckout: true as const } : {}),
             repository: project.repository,
             number: changeRequest.number,
             title: changeRequest.title,
@@ -2416,7 +2353,6 @@ const make = Effect.gen(function* () {
             ...(changeRequest.workflowApprovalsRequired === undefined
               ? {}
               : { workflowApprovalsRequired: changeRequest.workflowApprovalsRequired }),
-            ...(changeRequest.checksTruncated === true && { checksTruncated: true }),
             ...(changeRequest.mergeQueueRemoval === undefined
               ? {}
               : { mergeQueueRemoval: changeRequest.mergeQueueRemoval }),
@@ -4277,87 +4213,35 @@ const make = Effect.gen(function* () {
     );
     return { key, read };
   };
-  // Hosts read a commit's diff from the repository, so only an oid the change request lists (or,
-  // when the list may be partial, one the host confirms) is forwarded. A found commit is trusted
-  // while its diff is cached, so serving that diff rereads no activity and survives an outage.
-  const listedCommitCache = yield* Cache.makeWith(
-    (key: string) => {
-      const [reference, wanted] = JSON.parse(key) as [string, string];
-      const ref = refOfCacheKey(reference);
-      return Cache.get(activityCache, refCacheKey(ref)).pipe(
-        Effect.flatMap(
-          ({
-            commits,
-            commitsTruncated,
-          }): Effect.Effect<Option.Option<string>, PullRequestError | PullRequestProviderError> => {
-            const listed = commits.filter((commit) => commit.oid.toLowerCase().startsWith(wanted));
-            const [commit] = listed;
-            if (commit !== undefined) {
-              return Effect.succeed(listed.length === 1 ? Option.some(commit.oid) : Option.none());
-            }
-            if (commitsTruncated === false || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(wanted)) {
-              return Effect.succeedNone;
-            }
-            return requireProject(ref).pipe(
-              Effect.flatMap((project) => {
-                const hasCommit = project.api.hasCommit;
-                if (hasCommit === undefined) return Effect.succeedNone;
-                return hasCommit({
-                  cwd: project.project.workspaceRoot,
-                  repository: project.repository,
-                  host: project.host,
-                  number: ref.number,
-                  commit: wanted,
-                }).pipe(
-                  Effect.map((contained) => (contained ? Option.some(wanted) : Option.none())),
-                );
-              }),
-            );
-          },
-        ),
-      );
-    },
-    {
-      capacity: DIFF_CACHE_CAPACITY,
-      timeToLive: (exit) =>
-        Exit.isSuccess(exit) && Option.isSome(exit.value) ? COMMIT_DIFF_CACHE_TTL : Duration.zero,
-    },
-  );
-  const listedCommit = (input: PullRequestRef, wanted: string) =>
-    Cache.get(listedCommitCache, JSON.stringify([refCacheKey(input), wanted]));
+  // A host reads a commit's diff from the repository, not from the change request, so a named
+  // commit is forwarded only as the one oid the change request's own commit list gives for it.
   const withListedCommit = <I extends PullRequestRef & { readonly commit?: string | undefined }>(
     operation: string,
     input: I,
-    listed: (
-      input: I,
-      wanted: string,
-    ) => Effect.Effect<Option.Option<string>, PullRequestError | PullRequestProviderError>,
+    read: (input: I) => Effect.Effect<PullRequestActivity, PullRequestError>,
   ): Effect.Effect<I, PullRequestError> => {
     const wanted = input.commit?.toLowerCase();
     if (wanted === undefined) return Effect.succeed(input);
-    const notListed = () =>
-      Effect.fail(
-        new PullRequestOperationError({
-          operation,
-          detail: "This commit is not part of the change request.",
-          reason: "not-found",
-        }),
-      );
-    if (!/^[0-9a-f]{7,64}$/.test(wanted)) return notListed();
-    return listed(input, wanted).pipe(
-      Effect.catchTags({
-        PullRequestProviderError: (error) => Effect.fail(toPullRequestError(operation)(error)),
+    return read(input).pipe(
+      Effect.flatMap(({ commits }) => {
+        const listed = /^[0-9a-f]{7,64}$/.test(wanted)
+          ? commits.filter((commit) => commit.oid.toLowerCase().startsWith(wanted))
+          : [];
+        const [commit] = listed;
+        return commit !== undefined && listed.length === 1
+          ? Effect.succeed({ ...input, commit: commit.oid })
+          : Effect.fail(
+              new PullRequestOperationError({
+                operation,
+                detail: "This commit is not part of the change request.",
+                reason: "not-found",
+              }),
+            );
       }),
-      Effect.flatMap(
-        Option.match({
-          onNone: notListed,
-          onSome: (commit) => Effect.succeed({ ...input, commit }),
-        }),
-      ),
     );
   };
   const diff: PullRequestService["Service"]["diff"] = (input) =>
-    withListedCommit("diff", input, listedCommit).pipe(
+    withListedCommit("diff", input, activity).pipe(
       Effect.flatMap((input) => {
         const { key, read } = readDiff(input);
         return staleDiff.serve(key, read.pipe(Effect.map((read) => read.value)));
@@ -5007,7 +4891,7 @@ const make = Effect.gen(function* () {
         });
       }
     }
-    return summary;
+    return input.replyWithSummary === true ? summary : undefined;
   });
 
   const credentialCached =
@@ -5111,9 +4995,9 @@ const make = Effect.gen(function* () {
     return walk(undefined);
   };
   // PR read access does not grant arbitrary repository reads with the project credential; restrict to changed files.
-  const credentialListedCommit = credentialCached(listedCommit);
+  const listedActivity = credentialCached(activity);
   const diffFileContents: PullRequestService["Service"]["diffFileContents"] = (input) =>
-    withListedCommit("diffFileContents", input, credentialListedCommit).pipe(
+    withListedCommit("diffFileContents", input, listedActivity).pipe(
       Effect.flatMap((input) =>
         changesFile(input).pipe(
           Effect.flatMap((changed) =>
@@ -5173,7 +5057,6 @@ const make = Effect.gen(function* () {
     changes,
     servesProject,
     addressedProject,
-    addressedProjects,
     preview: credentialCached(preview),
     threadComments,
     diff: credentialCached(diff),

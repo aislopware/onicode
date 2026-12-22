@@ -1,12 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The compression test needs a server with the production WebSocket options.
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
-import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -75,82 +72,7 @@ const layerAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-it.effect("preserves binary frames and the hub's close code through the real socket proxy", () =>
-  Effect.gen(function* () {
-    const hub = yield* Effect.acquireRelease(
-      Effect.sync(() => new NodeWS.WebSocketServer({ port: 0 })),
-      (server) =>
-        Effect.promise(
-          () =>
-            new Promise<void>((resolve) => {
-              for (const client of server.clients) client.terminate();
-              server.close(() => resolve());
-            }),
-        ),
-    );
-    if (!hub.address())
-      yield* Effect.promise(() => new Promise<void>((resolve) => hub.once("listening", resolve)));
-    const address = hub.address();
-    if (typeof address !== "object" || !address) throw new Error("Missing hub port");
-    hub.on("connection", (socket) => {
-      socket.send(Uint8Array.of(0x83));
-      socket.on("message", (data, binary) => {
-        socket.send(data, { binary });
-        // Device Farm ends a lease this way; the client stops retrying on 4001.
-        if (Array.from(data as Buffer).join() === "3,2") socket.close(4001, "lease expired");
-      });
-    });
-    const host = makeTestDeviceHost(`http://127.0.0.1:${address.port}`);
-    const layerDevices = Layer.effect(
-      DeviceService.DeviceService,
-      DeviceService.makeWithHosts(new Map([[host.id, host]])),
-    ).pipe(
-      Layer.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
-      Layer.provide(NodeCrypto.layer),
-    );
-    const services = yield* Layer.build(
-      HttpRouter.serve(DeviceHubProxy.layer, { disableListenLog: true }).pipe(
-        Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provideMerge(layerAuth),
-        Layer.provide(layerDevices),
-      ),
-    );
-    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
-    const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
-    const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
-    const origin = HttpServer.formatAddress(
-      Context.get(services, HttpServer.HttpServer).address,
-    ).replace(/^http/, "ws");
-    const client = yield* Effect.acquireRelease(
-      Effect.sync(
-        () =>
-          new WebSocket(
-            `${origin}/api/device-hub/vendor/serve-sim/helper/ws?device=test&wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
-          ),
-      ),
-      (socket) => Effect.sync(() => socket.close()),
-    );
-    client.binaryType = "arraybuffer";
-    const frames: number[][] = [];
-    const closed = Promise.withResolvers<{ code: number; reason: string }>();
-    client.addEventListener("error", () => closed.reject(new Error("Proxy failed")));
-    client.addEventListener("close", ({ code, reason }) => closed.resolve({ code, reason }));
-    client.addEventListener("message", ({ data }) => {
-      frames.push(Array.from(new Uint8Array(data as ArrayBuffer)));
-      if (frames.length === 1) {
-        client.send(Uint8Array.of(0x03, 1));
-        client.send(Uint8Array.of(0x03, 2));
-      }
-    });
-    expect(yield* Effect.promise(() => closed.promise)).toEqual({
-      code: 4001,
-      reason: "lease expired",
-    });
-    expect(frames).toEqual([[0x83], [0x03, 1], [0x03, 2]]);
-  }),
-);
-
-it.effect("closes both sockets when the session is invalidated", () =>
+it.effect("preserves binary input and admission frames through the real socket proxy", () =>
   Effect.gen(function* () {
     const hub = yield* Effect.acquireRelease(
       Effect.sync(() => new NodeWS.WebSocketServer({ port: 0 })),
@@ -229,69 +151,6 @@ it.effect("closes both sockets when the session is invalidated", () =>
   }),
 );
 
-it.effect("does not negotiate compression for proxied device frames", () =>
-  Effect.gen(function* () {
-    const hub = yield* Effect.acquireRelease(
-      Effect.sync(() => new NodeWS.WebSocketServer({ port: 0 })),
-      (server) =>
-        Effect.promise(
-          () =>
-            new Promise<void>((resolve) => {
-              for (const client of server.clients) client.terminate();
-              server.close(() => resolve());
-            }),
-        ),
-    );
-    if (!hub.address())
-      yield* Effect.promise(() => new Promise<void>((resolve) => hub.once("listening", resolve)));
-    const address = hub.address();
-    if (typeof address !== "object" || !address) throw new Error("Missing hub port");
-    const host = makeTestDeviceHost(`http://127.0.0.1:${address.port}`);
-    const layerDevices = Layer.effect(
-      DeviceService.DeviceService,
-      DeviceService.makeWithHosts(new Map([[host.id, host]])),
-    ).pipe(
-      Layer.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
-      Layer.provide(NodeCrypto.layer),
-    );
-    const services = yield* Layer.build(
-      HttpRouter.serve(DeviceHubProxy.layer, { disableListenLog: true }).pipe(
-        // The production server offers deflate on every socket it upgrades.
-        Layer.provideMerge(
-          NodeHttpServer.layer(() => NodeHttp.createServer(), {
-            port: 0,
-            host: "127.0.0.1",
-            websocket: { perMessageDeflate: true },
-          }),
-        ),
-        Layer.provideMerge(layerAuth),
-        Layer.provide(layerDevices),
-        Layer.provide(NodeHttpClient.layerUndici),
-      ),
-    );
-    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
-    const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
-    const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
-    const origin = HttpServer.formatAddress(
-      Context.get(services, HttpServer.HttpServer).address,
-    ).replace(/^http/, "ws");
-    const client = yield* Effect.acquireRelease(
-      Effect.sync(
-        () =>
-          new NodeWS.WebSocket(
-            `${origin}/api/device-hub/vendor/serve-emu/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
-          ),
-      ),
-      (socket) => Effect.sync(() => socket.close()),
-    );
-    const opened = Promise.withResolvers<void>();
-    client.once("open", () => opened.resolve());
-    client.once("error", (error) => opened.reject(error));
-    yield* Effect.promise(() => opened.promise);
-    expect(client.extensions).toBe("");
-  }),
-);
-
 it.live("closes an upstream socket that is still connecting without an unhandled error", () =>
   Effect.gen(function* () {
     const dialed = Promise.withResolvers<NodeNet.Socket>();
@@ -309,7 +168,7 @@ it.live("closes an upstream socket that is still connecting without an unhandled
     );
     const address = hub.address();
     if (typeof address !== "object" || !address) throw new Error("Missing hub port");
-    // Handshake headers, as Device Farm's routes send, select the `ws` package over the global WebSocket.
+    // Handshake headers, as Simlock's routes send, select the `ws` package over the global WebSocket.
     const upstream = yield* Socket.makeWebSocket(`ws://127.0.0.1:${address.port}`, {
       headers: { authorization: "Bearer test" },
     }).pipe(Effect.provide(DeviceHubProxy.upstreamWebSocketConstructor));

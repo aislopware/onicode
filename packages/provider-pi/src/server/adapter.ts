@@ -1,4 +1,4 @@
-import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
+import { imageMimeTypeFromBytes } from "@onicode/shared/image";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { trackAgentProcess, AgentScope } from "@onicode/shared/AgentScope";
@@ -56,12 +56,10 @@ import {
 import { providerMessageTextWithAttachmentPaths } from "@onicode/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@onicode/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
-import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
-import { makeAppContextPrefix } from "@onicode/provider-core/server/appContextPrefix";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import {
   ProviderAdapterDriverCreateError,
@@ -395,12 +393,6 @@ interface PiPromptSend {
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
   readonly messageId?: MessageId;
-  /** Taken when the prompt goes out, so one held through a compaction carries them again. */
-  readonly notes?: {
-    readonly key: string;
-    readonly appContext: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
-    readonly delivered: ProviderAdapter.ProviderAdapterTurnInput["appContextDelivered"];
-  };
 }
 
 interface PiThreadState {
@@ -635,10 +627,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // Pi can settle immediately after dialog response; serialize so terminal cannot overtake request resolution.
       const sessionEventPermit = yield* Semaphore.make(1);
       let threadState: PiThreadState | null = null;
-      // Keyed by the session file: a switched, forked or compacted session has not seen the notes.
-      const appNotes = makeAppContextPrefix();
-      const appNotesKey = (state: PiThreadState) =>
-        state.providerThread.nativeThreadRef?.nativeId ?? state.providerThread.id;
       let registrationAttempted = initialSessionPath !== undefined;
       let registrationInProgress = false;
       let lastNativeThreadId: string | null = initialSessionPath ?? null;
@@ -734,20 +722,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         const id = `oni-prompt-${nextPromptId++}`;
-        const notes =
-          prompt.notes === undefined
-            ? undefined
-            : appNotes.take(prompt.notes.key, prompt.notes.appContext, prompt.notes.delivered);
-        const message = prompt.record["message"];
-        yield* connection.send({
-          ...prompt.record,
-          ...(notes === undefined || typeof message !== "string"
-            ? {}
-            : { message: `${notes.prefix}${message}` }),
-          id,
-        });
-        notes?.commit();
-        if (notes !== undefined) yield* notes.delivered;
+        yield* connection.send({ ...prompt.record, id });
         pendingPromptResponsesDrained ??= yield* Deferred.make<
           void,
           ProviderAdapter.ProviderAdapterProtocolError
@@ -1053,10 +1028,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return yield* Effect.gen(function* () {
             // RPC responses bypass the pump. Reset after all earlier native notifications.
             if (
-              !(yield* Queue.offer(connection.events, {
-                type: "onicode.extension_status_reset",
-                reset,
-              }))
+              !(yield* Queue.offer(connection.events, { type: "onicode.extension_status_reset", reset }))
             )
               return yield* protocolError("Pi transport closed during status reset");
             yield* Deferred.await(reset.ready);
@@ -1601,12 +1573,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ...shared,
             title: toolName,
             type: "dynamic_tool",
-            ...mcpToolPresentation({
-              toolName,
-              ownServers: McpProviderSession.ownMcpServerNames(
-                yield* mcpSessions.read(shared.threadId),
-              ),
-            }),
+            ...mcpToolPresentation({ toolName }),
             toolName,
             input: args ?? {},
             ...(output === undefined ? {} : { output }),
@@ -1714,7 +1681,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           readonly status: OrchestrationV2Subagent["status"];
           readonly progress?: string | undefined;
           readonly result: string | null;
-          readonly background?: true;
         },
       ) {
         const emittedAt = yield* DateTime.now;
@@ -1775,7 +1741,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             prompt: task.task,
             ...progress,
             result: task.result,
-            ...(task.background ? { background: true } : {}),
           },
         });
       });
@@ -1808,7 +1773,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             model,
             status,
             result: null,
-            background: true,
           });
         }
         const runStatus = piAsyncSubagentStatus(recordString(run, "state"));
@@ -2550,8 +2514,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       ),
                     ),
                   clearIfCurrent: () => sessionEventPermit.withPermits(1)(stopPendingWake(wake)),
-                  onRunEndedWithoutStarting: () =>
-                    sessionEventPermit.withPermits(1)(stopPendingWake(wake)),
                 })
                 .pipe(Effect.tapError(() => stopPendingWake(wake)));
               return;
@@ -3106,23 +3068,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               }
               if (event["type"] === "compaction_end") {
                 nativeCompacting = false;
-                // Also out of turn; held prompts below then carry the notes again.
-                if (
-                  event["result"] !== null &&
-                  event["result"] !== undefined &&
-                  threadState !== null
-                ) {
-                  appNotes.forget(appNotesKey(threadState));
-                  // No turn records this one; the server resends instructions after it.
-                  if (threadState.activeTurn === null) {
-                    yield* updateProviderThread(threadState, {
-                      nativeMetadata: {
-                        ...threadState.providerThread.nativeMetadata,
-                        compactedAt: DateTime.formatIso(yield* DateTime.now),
-                      },
-                    });
-                  }
-                }
                 if (preparedMayBeInstalled) {
                   yield* handPreparedCompaction(undefined).pipe(
                     Effect.ignore,
@@ -4131,8 +4076,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         attachments: ReadonlyArray<ChatAttachment>,
       ) {
         const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
-        const corruptedNotes: Array<string> = [];
-        const rawMessage = yield* providerMessageTextWithAttachmentPaths({
+        const message = yield* providerMessageTextWithAttachmentPaths({
           text,
           attachments,
           resolveAttachmentPath: host.resolveAttachmentPath,
@@ -4143,30 +4087,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           if (path === null) continue;
           if (attachment.mimeType.startsWith("image/")) {
             const bytes = yield* fileSystem.readFile(path);
-            const validated = validateImageBytes(bytes, {
-              declaredMimeType: attachment.mimeType,
-            });
-            if (!validated.ok) {
-              if (validated.mimeType !== null || bytes.length === 0) {
-                corruptedNotes.push(
-                  formatCorruptedImageNote(attachment.name, bytes.length, validated.detail),
-                );
-              }
-              continue;
-            }
             images.push({
               type: "image",
               data: Buffer.from(bytes).toString("base64"),
-              mimeType: validated.mimeType,
+              mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
             });
           }
         }
-        const message =
-          corruptedNotes.length === 0
-            ? rawMessage
-            : rawMessage.length > 0
-              ? `${rawMessage}\n\n${corruptedNotes.join("\n")}`
-              : corruptedNotes.join("\n");
         return { message, images };
       });
 
@@ -4221,41 +4148,24 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 }),
             ),
           ),
-        resumeThread: Effect.fn("PiAdapter.resumeThread")(
-          function* (threadInput) {
-            const sessionFile = threadInput.providerThread.nativeThreadRef?.nativeId;
-            // Pi opens an empty session at a missing or empty path, hiding that the import is gone.
-            if (
-              sessionFile != null &&
-              threadInput.importedNativeSession === true &&
-              !(yield* fileSystem.stat(path.resolve(cwd, sessionFile)).pipe(
-                Effect.map((info) => info.size > 0n),
-                Effect.orElseSucceed(() => false),
-              ))
-            ) {
-              return yield* protocolError(`Pi session file ${sessionFile} is gone`);
-            }
-            return yield* registerThread({
-              threadId:
-                threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
-              modelSelection: threadInput.modelSelection ?? input.modelSelection,
-              runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
-              existingProviderThread: threadInput.providerThread,
-            });
-          },
-          (effect, threadInput) =>
-            effect.pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterResumeThreadError({
-                    driver: PI_PROVIDER,
-                    providerSessionId: input.providerSessionId,
-                    providerThreadId: threadInput.providerThread.id,
-                    cause,
-                  }),
-              ),
+        resumeThread: (threadInput) =>
+          registerThread({
+            threadId:
+              threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
+            modelSelection: threadInput.modelSelection ?? input.modelSelection,
+            runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
+            existingProviderThread: threadInput.providerThread,
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterResumeThreadError({
+                  driver: PI_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  providerThreadId: threadInput.providerThread.id,
+                  cause,
+                }),
             ),
-        ),
+          ),
         compactThread: (turnInput) =>
           runtime.startTurn({
             ...turnInput,
@@ -4424,16 +4334,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
-                    // Notes ahead of a leading slash command would stop Pi expanding it.
-                    ...(activeTurn.promptMayBeCommandOnly
-                      ? {}
-                      : {
-                          notes: {
-                            key: appNotesKey(state),
-                            appContext: turnInput.appContext,
-                            delivered: turnInput.appContextDelivered,
-                          },
-                        }),
                   });
                 }
                 yield* emit({

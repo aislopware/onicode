@@ -10,10 +10,10 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { mSource, msg, plural, part, type M } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
-import { formatDecimal } from "../byteSize.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
@@ -220,18 +220,28 @@ export function directFileAttachmentUploadBytes(
     : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
 }
 
+const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
+
 /** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
 export function formatAttachmentSize(
   sizeBytes: number,
-  locale: string | undefined,
   resolve: M = mSource,
+  locale: string | undefined,
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
-  return kilobytes >= 1024
-    ? resolve(msg`${{ size: formatDecimal(sizeBytes / (1024 * 1024), locale, 1) }} MB`)
-    : resolve(msg`${{ size: formatDecimal(kilobytes, locale, 0) }} KB`);
+  if (kilobytes < 1024) return resolve(msg`${{ size: kilobytes }} KB`);
+  let format = megabyteFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+      useGrouping: false,
+    });
+    megabyteFormats.set(locale, format);
+  }
+  return resolve(msg`${{ size: format.format(sizeBytes / (1024 * 1024)) }} MB`);
 }
 
 export function fileAttachmentTooLargeMessage(
@@ -245,7 +255,13 @@ export function fileAttachmentTooLargeMessage(
       : maxUploadBytes >= 1024 && maxUploadBytes % 1024 === 0
         ? resolve(msg`${{ count: maxUploadBytes / 1024 }} KB`)
         : resolve(
-            msg`${plural({ count: maxUploadBytes }, { one: part`${{ count: maxUploadBytes }} byte`, other: part`${{ count: maxUploadBytes }} bytes` })}`,
+            msg`${plural(
+              { count: maxUploadBytes },
+              {
+                one: part`${{ count: maxUploadBytes }} byte`,
+                other: part`${{ count: maxUploadBytes }} bytes`,
+              },
+            )}`,
           );
   return resolve(msg`'${{ name }}' exceeds the ${{ size }} attachment limit.`);
 }

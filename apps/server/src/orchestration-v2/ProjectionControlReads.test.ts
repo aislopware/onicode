@@ -364,11 +364,8 @@ it.effect("controls and replies read only their exact durable targets", () =>
         release: () => Effect.void,
         detach: () => Effect.void,
         otherWorkingThreads: () => Effect.succeed([]),
+        releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
-        acquireTurnStartHold: () => Effect.void,
-        retireThread: () =>
-          Effect.succeed({ shared: false, sharedWithThreadIds: [], teardown: Effect.void }),
-        refreshThreadMcpServers: () => Effect.succeed(false),
         holdForTurnStart: (_input, effect) => effect,
         subscribePromptSuggestion: () => Stream.empty,
       }),

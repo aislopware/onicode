@@ -1,5 +1,4 @@
 import {
-  AgentToolsMcpServer,
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
   ScheduledTask,
@@ -18,24 +17,20 @@ import {
   OrchestratorMcpModelSelection,
   OrchestrationV2DispatchCommandResult,
   ThreadGroup,
-  ThreadAccountRouting,
   ThreadId,
   RunId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
   clampedPositiveInt,
-  ThreadToolOverrides,
 } from "@onicode/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
-import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
-import * as Settings from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -110,7 +105,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("oni_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now; a slash command moves to the front of the queue instead. Writes fail after it leaves the queue.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. Writes fail after it leaves the queue.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -167,61 +162,29 @@ const PendingRequestTool = Tool.make("oni_pending_request", {
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
     Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
-    Schema.Struct({
-      sequence: NonNegativeInt,
-      runId: Schema.optionalKey(RunId),
-    }),
+    OrchestrationV2DispatchCommandResult,
   ]),
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
-const toolSwitch = {
-  name: Schema.String,
-  settingsEnabled: Schema.Boolean,
-  enabled: Schema.Boolean,
-};
 const threadConfiguration = Schema.Struct({
   threadId: ThreadId,
   modelSelection: ModelSelection,
-  accountRouting: Schema.optionalKey(Schema.NullOr(ThreadAccountRouting)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
-  tools: Schema.Struct({
-    mcpServers: Schema.Array(
-      Schema.Struct({
-        ...toolSwitch,
-        missingVariables: AgentToolsMcpServer.fields.missingVariables,
-        fullAccessOnly: AgentToolsMcpServer.fields.fullAccessOnly,
-      }),
-    ),
-    skills: Schema.Array(Schema.Struct(toolSwitch)),
-  }),
 });
 const ThreadConfigureTool = Tool.make("oni_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, modes, and MCP server and skill switches. Set its provider, model, and options with `modelSelection`. `toolOverrides` switches servers by name at once; skills from its next session, and not while it works. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
-    accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
-    toolOverrides: Schema.optional(ThreadToolOverrides),
-    revokeServerAllows: Schema.optional(
-      Schema.Array(Schema.String).annotate({ description: "Ignored; kept for older callers." }),
-    ),
-    clearScriptState: Schema.optional(
-      Schema.Boolean.annotate({ description: "Ignored; kept for older callers." }),
-    ),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
-  dependencies: [
-    ...commandTool.dependencies,
-    ProviderRegistry.ProviderRegistry,
-    ProjectService.ProjectService,
-    Settings.ServerSettingsService,
-  ],
+  dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 
 const ThreadTransferTool = Tool.make("oni_thread_transfer", {
@@ -282,7 +245,7 @@ const ThreadSearchTool = Tool.make("oni_thread_search", {
 const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
   ...commandTool,
   description:
-    "Run one scheduled task now. Needs a full-access caller outside plan mode. Returns its thread, or null if not started. Success means started, not finished.",
+    "Run one scheduled task now. Needs a full-access or default caller. Returns its thread, or null if not started. Success means started, not finished.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     taskId: ScheduledTaskId,

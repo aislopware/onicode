@@ -1,4 +1,4 @@
-import type { EnvironmentId, UnifiedSettings } from "@onicode/contracts";
+import type { EnvironmentId, SecretReference, UnifiedSettings } from "@onicode/contracts";
 import { parseUrl } from "@onicode/shared/url";
 import { T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
@@ -16,7 +16,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { sourceIdFromUrl } from "./AddUsageLimitSourceDialog.logic";
-import { SecretInput } from "./SecretInput";
+import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Label } from "../ui/label";
 
 /** Send the management key once to server secret storage; settings retain only a redaction marker. */
@@ -40,22 +40,27 @@ export function AddUsageLimitSourceDialog({
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
-  const [keyDraft, setKeyDraft] = useState("");
-  const managementKey = keyDraft.trim();
+  const secretSources = useSecretSources(environmentId);
+  const [keyDraft, setKeyDraft] = useState<string | SecretReference>("");
+  const [keyValid, setKeyValid] = useState(true);
+  const managementKey = typeof keyDraft === "string" ? keyDraft.trim() : keyDraft;
   const trimmedUrl = url.trim();
   const http = kind === "http";
   const endpoint = parseUrl(trimmedUrl);
-  const canSave = http
-    ? endpoint !== null &&
-      /^https?:$/.test(endpoint.protocol) &&
-      !endpoint.username &&
-      !endpoint.password
-    : trimmedUrl.length > 0 && managementKey !== "";
+  const canSave =
+    keyValid &&
+    (http
+      ? endpoint !== null &&
+        /^https?:$/.test(endpoint.protocol) &&
+        !endpoint.username &&
+        !endpoint.password
+      : trimmedUrl.length > 0 && managementKey !== "");
 
   const reset = () => {
     setLabel("");
     setUrl("");
     setKeyDraft("");
+    setKeyValid(true);
   };
 
   const save = () => {
@@ -127,11 +132,15 @@ export function AddUsageLimitSourceDialog({
               <Label htmlFor="usage-source-key">
                 {http ? <T>Bearer token (optional)</T> : <T>Management key</T>}
               </Label>
-              <SecretInput
+              <SecretSourceInput
                 id="usage-source-key"
                 aria-label={http ? gt`Bearer token (optional)` : gt`Management key`}
                 value={keyDraft}
+                sources={secretSources}
+                environmentId={environmentId}
                 onChange={(event) => setKeyDraft(event.target.value)}
+                onSecretChange={(secret) => setKeyDraft(secret ?? "")}
+                onValidityChange={setKeyValid}
               />
             </div>
             <div className="grid gap-1.5">

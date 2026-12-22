@@ -1,9 +1,7 @@
 /** Settings pages a Settings row opens. */
 export const SETTINGS_PAGE_TARGETS = [
   "SettingsEnvironments",
-  "SettingsSyncedMachines",
-  "SettingsSyncAttention",
-  "SettingsSecretProviders",
+  "SettingsNotifications",
   "SettingsThreads",
   "SettingsAbout",
   "SettingsArchive",
@@ -18,13 +16,10 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsLabs",
   "SettingsEnvironmentMaintenance",
   "SettingsProviderAccounts",
-  "SettingsInstructions",
-  "SettingsNotifications",
   "SettingsKeyboard",
   "SettingsVoice",
   "SettingsFollowUp",
   "SettingsScheduledTasks",
-  "SettingsMemory",
   "SettingsProjectGrouping",
   "SettingsClientStorage",
   "SettingsDiagnostics",
@@ -33,3 +28,5 @@ export const SETTINGS_PAGE_TARGETS = [
 ] as const;
 
 export type SettingsPageTarget = (typeof SETTINGS_PAGE_TARGETS)[number];
+
+export type SettingsLegalDocumentTarget = "SettingsLegal";

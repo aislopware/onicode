@@ -3,7 +3,6 @@ import { orderPinnedEnvironmentsFirst } from "@onicode/client-runtime/state/pres
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
-import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { normalizeSelectionOptions, trimMessageText } from "@onicode/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -14,11 +13,9 @@ import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
   EnvironmentId,
   ModelSelection,
-  ProviderInstanceId,
   ProviderOptionSelection,
   RuntimeMode,
   ServerProvider,
-  ThreadAccountRouting,
 } from "@onicode/contracts";
 import {
   CommandId,
@@ -68,7 +65,6 @@ import {
   updateComposerDraftSettings,
   useComposerDraft,
   useStickyComposerModelSelection,
-  type ComposerDraftSendSettings,
 } from "../../state/use-composer-drafts";
 import {
   rememberModelOptions,
@@ -95,7 +91,6 @@ import {
   type HomeProjectScope,
 } from "../home/homeThreadList";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import { isPickableProjectMember } from "@onicode/client-runtime/state/project-grouping";
 import {
   resolveNewTaskDraftWorkspace,
   resolveNewTaskBranchWorktreePath,
@@ -199,7 +194,6 @@ type NewTaskFlowContextValue = {
   readonly isScratchDraft: boolean;
   readonly modelOptions: ReadonlyArray<ModelOption>;
   readonly selectedModel: ModelSelection | null;
-  readonly accountRouting: ThreadAccountRouting | null;
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -221,11 +215,6 @@ type NewTaskFlowContextValue = {
   readonly setSelectedModelKey: (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
-    accountRouting?: ThreadAccountRouting | null,
-  ) => void;
-  readonly setSelectedPoolAccount: (
-    instanceId: ProviderInstanceId,
-    accountRouting: ThreadAccountRouting | null,
   ) => void;
   readonly setWorkspaceMode: (mode: WorkspaceMode) => void;
   readonly selectBranch: (branch: VcsRef) => void;
@@ -234,7 +223,6 @@ type NewTaskFlowContextValue = {
     metadata: TurnCommandMetadata,
     options?: {
       readonly currentCheckoutBranch?: string | null;
-      readonly settingsAtPress?: ComposerDraftSendSettings;
     },
   ) => QueuedThreadMessage | null;
   readonly setPrompt: (value: string) => void;
@@ -512,7 +500,7 @@ export function NewTaskFlowProvider(
     stickySelection: stickyModelSelection,
     modelOptions,
   });
-  const resolvedNewThreadModel = resolveNewThreadModelSelection({
+  const selectedModel = resolveNewThreadModelSelection({
     defaultSelection: selectedDefaultModel,
     explicitSelection:
       draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
@@ -523,12 +511,7 @@ export function NewTaskFlowProvider(
       : {}),
     projectId: selectedProject?.id ?? null,
     now: modelSelectionNow,
-  });
-  const selectedModel = resolvedNewThreadModel.selection;
-  const effectiveAccountRouting =
-    selectedProjectDraft.accountRouting !== undefined
-      ? selectedProjectDraft.accountRouting
-      : resolvedNewThreadModel.accountRouting;
+  }).selection;
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;
@@ -547,7 +530,6 @@ export function NewTaskFlowProvider(
   const setSelectedModelKey = (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
-    accountRouting?: ThreadAccountRouting | null,
   ) => {
     if (!key || !selectedProjectDraftKey) {
       return;
@@ -556,71 +538,14 @@ export function NewTaskFlowProvider(
     if (!option) {
       return;
     }
-    const nextPool = selectedEnvironmentServerConfig
-      ? findPoolForInstance(
-          resolveEffectiveProviderPools({
-            settings: selectedEnvironmentServerConfig.settings,
-            providers: selectedEnvironmentServerConfig.providers,
-            projectId: selectedProject?.id ?? null,
-          }),
-          option.selection.instanceId,
-        )
-      : undefined;
-    const siblingIds = nextPool?.members.map((member) => member.instanceId);
     const selection = normalizeSelectionOptions(
-      options && options.length > 0
-        ? { ...option.selection, options }
-        : withRememberedModelOptions(option.selection, siblingIds),
+      options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
       option.providerDriver,
       option.capabilities,
     );
     rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
-    const resolvedRouting =
-      accountRouting !== undefined
-        ? accountRouting
-        : nextPool && nextPool.members.length >= 2
-          ? effectiveAccountRouting?.poolId === nextPool.poolId
-            ? effectiveAccountRouting
-            : nextPool.mode !== "manual"
-              ? ({ mode: "auto", poolId: nextPool.poolId } as const)
-              : null
-          : null;
-    updateComposerDraftSettings(selectedProjectDraftKey, {
-      modelSelection: selection,
-      accountRouting: resolvedRouting,
-    });
+    updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
-  };
-  const setSelectedPoolAccount = (
-    instanceId: ProviderInstanceId,
-    accountRouting: ThreadAccountRouting | null,
-  ) => {
-    if (!selectedModel || !selectedProjectDraftKey) {
-      return;
-    }
-    const supportsCurrent = modelOptions.some(
-      (option) =>
-        option.selection.instanceId === instanceId &&
-        option.selection.model === selectedModel.model,
-    );
-    const nextModel = supportsCurrent
-      ? selectedModel.model
-      : (modelOptions.find(
-          (option) => option.selection.instanceId === instanceId && !option.isLegacy,
-        )?.selection.model ??
-        modelOptions.find((option) => option.selection.instanceId === instanceId)?.selection
-          .model ??
-        selectedModel.model);
-    const nextSelection: ModelSelection = {
-      ...selectedModel,
-      instanceId,
-      model: nextModel,
-    };
-    updateComposerDraftSettings(selectedProjectDraftKey, {
-      modelSelection: nextSelection,
-      accountRouting,
-    });
-    setStickyComposerModelSelection(nextSelection);
   };
   const setSelectedModelOptions = (options: ReadonlyArray<ProviderOptionSelection> | undefined) => {
     if (!selectedModel || !selectedProjectDraftKey) {
@@ -820,7 +745,6 @@ export function NewTaskFlowProvider(
         ...(mode === "local" && localSelection.awaitsCurrentBranch
           ? { followsCurrentCheckout: true }
           : {}),
-        explicit: true,
       },
     });
   };
@@ -840,7 +764,6 @@ export function NewTaskFlowProvider(
         }),
         ...(draftStartFromOrigin !== undefined ? { startFromOrigin: draftStartFromOrigin } : {}),
         ...(draftRepositories !== undefined ? { repositories: draftRepositories } : {}),
-        ...(selectedProjectDraft.workspaceSelection?.explicit ? { explicit: true } : {}),
       },
     });
   };
@@ -859,7 +782,6 @@ export function NewTaskFlowProvider(
         ...(selectedBranchName === null && workspaceSelection.followsCurrentCheckout
           ? { followsCurrentCheckout: true }
           : {}),
-        explicit: true,
       },
     });
   };
@@ -908,21 +830,17 @@ export function NewTaskFlowProvider(
 
   const buildPendingTaskMessage = (
     metadata: TurnCommandMetadata,
-    options?: {
-      readonly currentCheckoutBranch?: string | null;
-      readonly settingsAtPress?: ComposerDraftSendSettings;
-    },
+    options?: { readonly currentCheckoutBranch?: string | null },
   ): QueuedThreadMessage | null => {
     if (!selectedProject || !selectedProjectDraftKey) {
       return null;
     }
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
-    const settings = options?.settingsAtPress ?? draft;
     const text = trimMessageText(draft.text);
     const draftModelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,
-        settings.modelSelection ?? null,
+        draft.modelSelection ?? null,
         selectedProject.id,
       ) ?? selectedModel;
     if ((text.length === 0 && draft.attachments.length === 0) || !draftModelSelection) {
@@ -949,9 +867,8 @@ export function NewTaskFlowProvider(
       attachments: draft.attachments,
       context: draft.context,
       modelSelection: draftModelSelection,
-      ...(settings.accountRouting !== undefined ? { accountRouting: settings.accountRouting } : {}),
       runtimeMode: resolveNewThreadRuntimeMode(
-        settings.runtimeMode,
+        draft.runtimeMode,
         defaultRuntimeMode,
         managedPolicy,
       ),
@@ -1029,13 +946,7 @@ export function NewTaskFlowProvider(
       );
     };
     for (const project of projects) {
-      // The draft's own archived copy stays listed so its machine still shows as selected.
-      if (
-        (!isPickableProjectMember(project) &&
-          (project.environmentId !== selectedProject?.environmentId ||
-            project.id !== selectedProject.id)) ||
-        !hostsSelectedRepository(project)
-      ) {
+      if (!hostsSelectedRepository(project)) {
         continue;
       }
       if (seen.has(project.environmentId)) {
@@ -1109,7 +1020,6 @@ export function NewTaskFlowProvider(
     isScratchDraft,
     modelOptions,
     selectedModel,
-    accountRouting: effectiveAccountRouting,
     selectedModelOption,
     selectedProviderStatus,
     providerGroups,
@@ -1124,7 +1034,6 @@ export function NewTaskFlowProvider(
     switchEnvironment,
     switchingToEnvironmentId,
     setSelectedModelKey,
-    setSelectedPoolAccount,
     setWorkspaceMode,
     selectBranch,
     setStartFromOrigin,

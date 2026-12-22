@@ -70,8 +70,12 @@ export function ComposerContextPermissions(props: {
             }
           />
         }
-        label={<T>Permissions</T>}
-        shortcut={shortcutLabel}
+        label={
+          <>
+            <T>Permissions</T>
+            {shortcutLabel ? ` · ${shortcutLabel}` : null}
+          </>
+        }
       >
         <Icon aria-hidden="true" className="size-3" />
         <ComposerContextLabel>{label}</ComposerContextLabel>

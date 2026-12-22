@@ -12,7 +12,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@onicode/contracts";
-import { type M, mSource } from "gt-react-native";
+import { mSource } from "gt-react-native";
 import { AtomRegistry } from "effect/reactivity";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
@@ -133,17 +133,8 @@ describe("thread outbox", () => {
 
       await expect(expoThreadOutboxStorage.load()).resolves.toMatchObject({
         messages: [first],
-        errors: [
-          {
-            operation: failure === "read" ? "read-message" : "decode-message",
-            fileName: "message-2.json",
-          },
-        ],
+        errors: [{ operation: "read-message", fileName: "message-2.json" }],
       });
-      const incomplete =
-        failure === "read"
-          ? { status: "unreadable" }
-          : { status: "damaged", fileNames: ["message-2.json"] };
 
       const registry = AtomRegistry.make();
       onTestFinished(() => registry.dispose());
@@ -152,7 +143,7 @@ describe("thread outbox", () => {
         storage: expoThreadOutboxStorage,
         warn: () => {},
       });
-      await expect(manager.load()).resolves.toEqual(incomplete);
+      await expect(manager.load()).resolves.toBe(false);
       const recovered = registry.get(manager.queuedMessagesByThreadKeyAtom)[
         "environment-1:thread-1"
       ]![0]!;
@@ -161,7 +152,7 @@ describe("thread outbox", () => {
       const edited = { ...recovered, text: "Edited after recovery" };
       await expect(manager.update(edited)).resolves.toBe(true);
       const beforeRetry = registry.get(manager.queuedMessagesByThreadKeyAtom);
-      await expect(manager.load()).resolves.toEqual(incomplete);
+      await expect(manager.load()).resolves.toBe(false);
       expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toBe(beforeRetry);
       await expect(manager.clearEnvironment(first.environmentId)).rejects.toMatchObject({
         operation: "clear-environment-load",
@@ -173,7 +164,7 @@ describe("thread outbox", () => {
       expect(outboxFiles.has("message-1.json")).toBe(false);
 
       outboxFiles.set("message-2.json", JSON.stringify(encodeQueuedThreadMessage(second)));
-      await expect(manager.load()).resolves.toEqual({ status: "complete" });
+      await expect(manager.load()).resolves.toBe(true);
       expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toEqual({
         "environment-2:thread-1": [second],
       });
@@ -183,35 +174,6 @@ describe("thread outbox", () => {
       });
     },
   );
-
-  it("discards damaged records only while they still fail to decode", async () => {
-    onTestFinished(() => outboxFiles.clear());
-    const repaired = queuedMessage({
-      messageId: "repaired",
-      createdAt: "2026-06-08T10:00:02.000Z",
-    });
-    outboxFiles.set("damaged.json", "{");
-    outboxFiles.set("repaired.json", JSON.stringify({ schemaVersion: 999 }));
-    outboxFiles.set("unreadable.json", new Error("storage unavailable"));
-    const registry = AtomRegistry.make();
-    onTestFinished(() => registry.dispose());
-    const manager = createThreadOutboxManager({
-      registry,
-      storage: expoThreadOutboxStorage,
-      warn: () => {},
-    });
-
-    const loaded = await manager.load();
-    expect(loaded).toEqual({ status: "damaged", fileNames: ["damaged.json", "repaired.json"] });
-    outboxFiles.set("repaired.json", JSON.stringify(encodeQueuedThreadMessage(repaired)));
-    await expect(
-      manager.discardDamaged(loaded.status === "damaged" ? loaded.fileNames : []),
-    ).resolves.toEqual({ status: "unreadable" });
-    expect([...outboxFiles.keys()]).toEqual(["repaired.json", "unreadable.json"]);
-    expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toEqual({
-      "environment-1:thread-1": [repaired],
-    });
-  });
 
   // regression: #29729 Cursor runs its own Fast default when the turn carries no fastMode
   it("sends the Fast off the picker shows for a model without a Fast selection", () => {
@@ -259,7 +221,6 @@ describe("thread outbox", () => {
       write: async (message) => {
         stored.set(message.messageId, message);
       },
-      discardDamaged: async () => undefined,
       remove: async (message) => {
         if (failRemoval) {
           throw removalCause;
@@ -307,7 +268,6 @@ describe("thread outbox", () => {
         write: async () => {
           throw writeCause;
         },
-        discardDamaged: async () => undefined,
         remove: async () => undefined,
       },
     });
@@ -337,7 +297,6 @@ describe("thread outbox", () => {
       write: async (message) => {
         stored.set(message.messageId, message);
       },
-      discardDamaged: async () => undefined,
       remove: async (message) => {
         stored.delete(message.messageId);
       },
@@ -373,7 +332,6 @@ describe("thread outbox", () => {
         write: async (message) => {
           stored.set(message.messageId, message);
         },
-        discardDamaged: async () => undefined,
         remove: async () => undefined,
       },
     });
@@ -410,7 +368,6 @@ describe("thread outbox", () => {
         write: async (message) => {
           writes.push(message.text);
         },
-        discardDamaged: async () => undefined,
         remove: async () => undefined,
       },
     });
@@ -444,7 +401,6 @@ describe("thread outbox", () => {
         write: async (message) => {
           stored.set(message.messageId, message);
         },
-        discardDamaged: async () => undefined,
         remove: async (message) => {
           stored.delete(message.messageId);
         },
@@ -500,11 +456,6 @@ describe("thread outbox", () => {
     expect(oversized.step === "restore" && oversized.reason(mSource)).toBe(
       "'big.zip' exceeds the 1 MB attachment limit.",
     );
-    // The reason and the size inside it are both in the app language.
-    expect(
-      oversized.step === "restore" &&
-        oversized.reason(((message, options) => `[${mSource(message, options)}]`) as M),
-    ).toBe("['big.zip' exceeds the [1 MB] attachment limit.]");
     expect(
       resolveThreadOutboxDispatchStep({
         deliveryAction: "send",

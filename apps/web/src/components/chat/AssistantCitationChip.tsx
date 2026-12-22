@@ -6,7 +6,7 @@ import {
 } from "@onicode/shared/assistantCitations";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { PencilIcon, QuoteIcon } from "~/icons";
+import { PencilIcon, QuoteIcon } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -58,8 +58,8 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
-const citationCardClassName =
-  "block min-w-0 rounded-lg bg-secondary px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word outline-none hover:bg-secondary-hover focus-visible:outline-ring-inset";
+export const citationCardClassName =
+  "block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50";
 
 export function CitationCardTitle({ children }: { children: ReactNode }) {
   return (
@@ -247,14 +247,6 @@ export function AssistantCitationChip({
     });
     return !finishing && settleDraft(reason);
   };
-  // Unmounting the focused popup drops focus to body until Base UI's deferred return; keys typed then are lost.
-  const returnFocusBeforeClose = () => {
-    draftCommentRef.current = null;
-    const activeElement = document.activeElement;
-    if (activeElement !== null && commentPopupRef.current?.contains(activeElement)) {
-      commentEditor?.onRestoreFocus?.();
-    }
-  };
   // The timeline virtualizes rows, so a vanished source is routine; the user may still be typing.
   const onSourceUnavailable = useEffectEvent(() => {
     if (sourceAnchor) setUnavailableSourceAnchor(sourceAnchor);
@@ -331,7 +323,6 @@ export function AssistantCitationChip({
               eventDetails.cancel();
               return;
             }
-            if (!open && eventDetails.reason === "escape-key") returnFocusBeforeClose();
             commentEditor.onOpenChange(open);
           }}
         >
@@ -393,7 +384,6 @@ export function AssistantCitationChip({
                 }}
                 onSubmit={(comment) => {
                   if (!commentEditor.onSave(comment)) return false;
-                  returnFocusBeforeClose();
                   commentEditor.onOpenChange(false);
                   return true;
                 }}
@@ -401,7 +391,6 @@ export function AssistantCitationChip({
                   ? {
                       onSubmitAndSend: (comment: string) => {
                         if (!commentEditor.onSaveAndSend?.(comment)) return false;
-                        returnFocusBeforeClose();
                         commentEditor.onOpenChange(false);
                         return true;
                       },

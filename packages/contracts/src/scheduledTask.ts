@@ -12,7 +12,6 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { ThreadAccountRouting } from "./providerPool.ts";
 import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -22,7 +21,7 @@ import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
-).pipe(Schema.annotateEncoded({ description: "Local time as HH:MM, such as 09:30." }));
+).annotate({ description: "Local time as HH:MM, such as 09:30." });
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
 
@@ -76,11 +75,9 @@ const ScheduledTaskOnceSchedule = Schema.Struct({
 });
 
 const ScheduledTaskWebhookSignatureFields = {
-  header: TrimmedNonEmptyString.pipe(
-    Schema.annotateEncoded({
-      description: "Header with the signature, such as x-hub-signature-256.",
-    }),
-  ),
+  header: TrimmedNonEmptyString.annotate({
+    description: "Header with the signature, such as x-hub-signature-256.",
+  }),
   encoding: Schema.Literals(["hex", "base64"]),
   prefix: Schema.String.annotate({
     description: "Text before the digest, e.g. 'sha256='. Empty for none.",
@@ -91,6 +88,15 @@ export const ScheduledTaskWebhookSignature = Schema.Struct(
   ScheduledTaskWebhookSignatureFields,
 ).annotate({ description: "HMAC-SHA256 check on the raw body." });
 export type ScheduledTaskWebhookSignature = typeof ScheduledTaskWebhookSignature.Type;
+
+/** Matches how long the relay holds a request for an offline environment. */
+export const MAX_WEBHOOK_DELIVERY_AGE_MINUTES = 24 * 60;
+
+const WebhookMaxDeliveryAgeMinutes = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }),
+).annotate({
+  description: "Skip requests held offline longer than this. Omit to run all.",
+});
 
 export function isWebhookDedupeTemplate(template: string): boolean {
   const placeholders = /\{\{([^{}]*)\}\}/g;
@@ -166,6 +172,7 @@ const ScheduledTaskWebhookFilters = Schema.Array(ScheduledTaskWebhookFilter)
 const ScheduledTaskWebhookSchedule = Schema.Struct({
   type: Schema.Literal("webhook"),
   signature: Schema.NullOr(ScheduledTaskWebhookSignature),
+  maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
   dedupe: Schema.optional(ScheduledTaskWebhookDedupe),
   filters: Schema.optional(ScheduledTaskWebhookFilters),
 }).annotate({
@@ -189,8 +196,12 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
   ).annotate({
     description: "Omit for URL token only.",
   }),
+  maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
   dedupe: Schema.optional(ScheduledTaskWebhookDedupe),
   filters: Schema.optional(ScheduledTaskWebhookFilters),
+}).annotate({
+  description:
+    "Run per webhook request. Prompt can use {{body.path}}, {{headers.name}}, {{query.name}}, {{body}}, {{request}}.",
 });
 
 /** Accept legacy sub-minute schedules so users can still manage them. */
@@ -266,7 +277,6 @@ export const ScheduledTask = Schema.Struct({
   ),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
-  accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   createdBy: OrchestrationV2Actor,
@@ -312,25 +322,6 @@ export const ScheduledTaskListResult = Schema.Struct({
 });
 export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 
-const ScheduledTaskExpected = Schema.Struct({
-  title: Schema.String,
-  prompt: Schema.String,
-  enabled: Schema.Boolean,
-  schedule: ScheduledTaskSchedule,
-  // Older clients send only the fields above; an omitted field is not checked.
-  projectId: Schema.optional(ProjectId),
-  /** Null is checked only when the save changes the stored thread, so a first run's binding refuses nothing. */
-  threadId: Schema.optional(Schema.NullOr(ThreadId)),
-  threadMode: Schema.optional(ScheduledTaskThreadMode),
-  workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
-  modelSelection: Schema.optional(ModelSelection),
-  accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
-  runtimeMode: Schema.optional(RuntimeMode),
-  interactionMode: Schema.optional(ProviderInteractionMode),
-  gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
-});
-export type ScheduledTaskExpected = typeof ScheduledTaskExpected.Type;
-
 export const ScheduledTaskUpsertInput = Schema.Struct({
   id: Schema.optional(ScheduledTaskId),
   requireExisting: Schema.optional(Schema.Boolean).annotate({
@@ -352,22 +343,12 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   sendMode: Schema.optional(ScheduledTaskSendMode),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
-  accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   /** Omitted: keep the stored command, or none for a new task. Null clears it. */
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
-  /** What an editor loaded. The save is refused when another client changed any of it since. */
-  expected: Schema.optional(ScheduledTaskExpected),
-  /** Links a moved task to its superseded replica on another synced member so the old owner auto-disables on reconcile. */
-  movedFrom: Schema.optionalKey(
-    Schema.Struct({
-      memberId: TrimmedNonEmptyString,
-      taskId: TrimmedNonEmptyString,
-    }),
-  ),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 
@@ -479,8 +460,6 @@ export type ScheduledTaskDeleteResult = typeof ScheduledTaskDeleteResult.Type;
 
 export const ScheduledTaskRunNowResult = Schema.Struct({
   task: ScheduledTask,
-  /** Thread launched or targeted by this run, when available. Absent from older servers. */
-  threadId: Schema.optional(Schema.NullOr(ThreadId)),
 });
 export type ScheduledTaskRunNowResult = typeof ScheduledTaskRunNowResult.Type;
 
@@ -489,8 +468,6 @@ export class ScheduledTaskError extends Schema.TaggedError<ScheduledTaskError>()
   {
     message: Schema.String,
     taskId: Schema.optional(ScheduledTaskId),
-    /** The stored task, on a save refused because it changed. Absent from older servers. */
-    current: Schema.optional(ScheduledTask),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

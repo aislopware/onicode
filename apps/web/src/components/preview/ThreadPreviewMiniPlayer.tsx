@@ -4,7 +4,7 @@ import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import type { ScopedThreadRef } from "@onicode/contracts";
 import { previewPdfAssetUrl } from "@onicode/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
-import { PanelRightIcon, PictureInPicture2Icon as PictureInPicture2, XIcon } from "~/icons";
+import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -34,7 +34,6 @@ import {
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   type PreviewMiniPlayerSize,
@@ -69,7 +68,6 @@ import {
 import {
   miniPlayerDeviceViewId,
   streamedSourceKey,
-  useActivePreviewGesture,
   useBrowserMiniPlayerSource,
   useHeldSourceSize,
   useStreamedSourceSize,
@@ -226,6 +224,7 @@ function BrowserMiniPlayer({
               pdfUrl={pdfUrl}
               visible
               followSize={false}
+              controlPosition="bottom"
               onViewport={(viewport) =>
                 useStreamedSourceSize.setState(
                   (state) =>
@@ -332,13 +331,7 @@ function DeviceMiniPlayer({
             deviceDescription={`${hostLabel} · ${device?.version ?? source.platform}`}
             visible
             viewId={viewId}
-            serveSimOnly={host?.kind === "farm"}
-            allowMjpeg={host?.kind === "farm" && device?.farm?.mjpeg !== false}
-            preferMjpeg={
-              host?.kind === "farm" &&
-              device?.farm?.stream === false &&
-              device?.farm?.mjpeg === true
-            }
+            serveSimOnly={host?.kind === "simlock"}
           />
         </div>
       )}
@@ -412,28 +405,23 @@ function MiniPlayerShell({
     if (handle?.hasPointerCapture(gesture.pointerId)) {
       handle.releasePointerCapture(gesture.pointerId);
     }
-    if (gesture.direction !== null) {
-      useHeldSourceSize.setState((state) => (state?.key === heldSourceKey ? null : state), true);
-      const settled =
-        frame && container
-          ? settlePreviewMiniPlayerResize({
-              frame,
-              direction: gesture.direction,
-              held: gesture.source,
-              source: sourceSize,
-              container,
-            })
-          : null;
-      if (settled) {
-        usePreviewMiniPlayerStore
-          .getState()
-          .resize(threadRef, sourceKey, settled.width, { x: settled.x, y: settled.y });
-      }
+    if (gesture.direction === null) return gesture;
+    useHeldSourceSize.setState((state) => (state?.key === heldSourceKey ? null : state), true);
+    const settled =
+      frame && container
+        ? settlePreviewMiniPlayerResize({
+            frame,
+            direction: gesture.direction,
+            held: gesture.source,
+            source: sourceSize,
+            container,
+          })
+        : null;
+    if (settled) {
+      usePreviewMiniPlayerStore
+        .getState()
+        .resize(threadRef, sourceKey, settled.width, { x: settled.x, y: settled.y });
     }
-    useActivePreviewGesture.setState(
-      (state) => (state?.key === heldSourceKey ? null : state),
-      true,
-    );
     return gesture;
   };
   const endInterruptedGesture = useEffectEvent(() => {
@@ -445,10 +433,6 @@ function MiniPlayerShell({
     return () => {
       view.removeEventListener("blur", endInterruptedGesture);
       useHeldSourceSize.setState((state) => (state?.key === heldSourceKey ? null : state), true);
-      useActivePreviewGesture.setState(
-        (state) => (state?.key === heldSourceKey ? null : state),
-        true,
-      );
     };
   }, [heldSourceKey, view]);
 
@@ -469,7 +453,6 @@ function MiniPlayerShell({
       moved: false,
     };
     captureRef.current = event.currentTarget;
-    useActivePreviewGesture.setState({ key: heldSourceKey, sourceKey }, true);
     if (direction !== null) {
       useHeldSourceSize.setState({ key: heldSourceKey, source: sourceSize }, true);
     }
@@ -554,22 +537,18 @@ function MiniPlayerShell({
               className="absolute right-0 top-0 size-2 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-pill-open:opacity-0 pointer-coarse:right-2.5 pointer-coarse:top-2.5"
             >
               <span
-                ref={observeVisibleAnimation}
                 className={cn(
                   "block size-2 rounded-full shadow-sm ring-1 ring-background/70",
                   recording
-                    ? "bg-destructive motion-safe:visible-animate-status-pulse"
+                    ? "bg-destructive motion-safe:animate-status-pulse"
                     : "bg-foreground/25",
                 )}
               />
             </div>
-            <div className="pointer-events-none absolute right-0 top-0 flex h-8 cursor-grab items-center gap-0.5 rounded-lg bg-popover p-0.5 opacity-0 shadow-raised transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-pill-open:pointer-events-auto group-data-pill-open:opacity-100 active:cursor-grabbing pointer-coarse:right-2.5 pointer-coarse:top-2.5">
+            <div className="pointer-events-none absolute right-0 top-0 flex h-8 cursor-grab items-center gap-0.5 rounded-lg border border-border/80 bg-popover/92 p-0.5 opacity-0 shadow-lg/20 backdrop-blur-xl transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-pill-open:pointer-events-auto group-data-pill-open:opacity-100 active:cursor-grabbing pointer-coarse:right-2.5 pointer-coarse:top-2.5">
               {recording ? (
                 <span aria-hidden className="flex size-6 shrink-0 items-center justify-center">
-                  <span
-                    ref={observeVisibleAnimation}
-                    className="size-2 rounded-full bg-destructive motion-safe:visible-animate-status-pulse"
-                  />
+                  <span className="size-2 rounded-full bg-destructive motion-safe:animate-status-pulse" />
                 </span>
               ) : null}
               {onOpenInPanel ? (
@@ -616,7 +595,7 @@ function MiniPlayerShell({
 
           <div className="absolute inset-0 z-[47] rounded-[inherit] bg-muted shadow-2xl/35" />
           {children(frame)}
-          <div className="pointer-events-none absolute inset-0 z-[49] rounded-[inherit] ring-1 ring-inset ring-border" />
+          <div className="pointer-events-none absolute inset-0 z-[49] rounded-[inherit] ring-1 ring-inset ring-border/80" />
           {RESIZE_HANDLES.map(({ direction, className }) => (
             <div
               key={direction}

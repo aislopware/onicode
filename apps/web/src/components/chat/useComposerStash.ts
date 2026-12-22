@@ -42,9 +42,9 @@ import {
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
-import { countMovedQuestionImports } from "../../questionAttachments";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
+  asKnownContextRecord,
   isResponseContextRecord,
   previewAnnotationContextRecord,
   reviewCommentContextRecord,
@@ -57,11 +57,10 @@ import {
   releasePersistedAttachmentUpload,
   verifyStashedAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import { countHeldComposerSlots } from "./composerThreadImport";
+import { remainingComposerAttachmentSlots } from "./composerThreadImport";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import {
   replaceComposerContextReferences,
-  threadContextsOutsideEnvironment,
   toKindScopedComposerContextId,
 } from "@onicode/shared/composerContextReferences";
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
@@ -119,6 +118,7 @@ export function useComposerStash(input: {
   readonly isComposerDraftTargetOpen: (targetKey: string) => boolean;
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly isRevertingCheckpoint: () => boolean;
+  readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
   readonly setComposerCursor: Dispatch<SetStateAction<number>>;
   readonly setComposerTrigger: ReturnType<typeof useComposerTriggerState>["setTrigger"];
   readonly importContextRecords: (
@@ -129,7 +129,7 @@ export function useComposerStash(input: {
   readonly expandMobileComposer: () => void;
   /** Set while the composer edits a queued message: stashing moves that message to the stash. */
   readonly editingQueuedMessage?: {
-    /** False during a save, or with attachments or context records the stash cannot hold. */
+    /** False when the queued message has attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
     /**
      * Called once the entry is written: removes the queued message, then calls `clearComposer`,
@@ -160,6 +160,7 @@ export function useComposerStash(input: {
     isComposerDraftTargetOpen,
     composerEditorRef,
     isRevertingCheckpoint,
+    pendingThreadImportsRef,
     setComposerCursor,
     setComposerTrigger,
     importContextRecords,
@@ -247,13 +248,14 @@ export function useComposerStash(input: {
     }
     // Restoring drops a thread this machine cannot read, so keep the entry for one that can.
     if (
-      menuEntry.records &&
-      threadContextsOutsideEnvironment({
-        text: menuEntry.prompt,
-        records: menuEntry.records,
-        environmentId,
-        linkedEnvironments,
-      }).length > 0
+      menuEntry.records?.some((candidate) => {
+        const record = asKnownContextRecord(candidate);
+        return (
+          record?.kind === "thread" &&
+          record.environmentId !== environmentId &&
+          !linkedEnvironments.has(record.environmentId)
+        );
+      })
     ) {
       toastManager.add({
         type: "error",
@@ -356,18 +358,14 @@ export function useComposerStash(input: {
       setComposerTrigger(null);
     }
 
-    // The store, not the refs: those follow an open question's draft, and lag restored files.
-    const remainingRestoreSlots = () => {
-      return Math.max(
-        0,
-        PROVIDER_SEND_TURN_MAX_ATTACHMENTS - countHeldComposerSlots(composerDraftTarget),
-      );
-    };
     let unrestoredFileNames: string[] = [];
     const expiredFileNames: string[] = [];
     const stashedFiles = entry.files ?? [];
     if (stashedFiles.length > 0) {
-      const composerFilesNow = getComposerDraft(composerDraftTarget)?.files ?? [];
+      // The composer's attachment refs lag a render behind the store, so an
+      // overlapping restore would plan against files the store already holds.
+      const draftNow = getComposerDraft(composerDraftTarget);
+      const composerFilesNow = draftNow?.files ?? [];
       const existingFileIds = new Set(composerFilesNow.map((file) => file.id));
       const retainedUploadIds = new Set(
         composerFilesNow.flatMap((file) =>
@@ -435,7 +433,12 @@ export function useComposerStash(input: {
         }
         appendedFiles.push(restored);
       }
-      const capacity = remainingRestoreSlots();
+      const capacity = remainingComposerAttachmentSlots(
+        (draftNow?.images.length ?? 0) +
+          composerFilesNow.length +
+          countPreparingComposerImages(attachmentTargetKey),
+        pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
+      );
       const filesToAppend = appendedFiles.slice(0, capacity);
       const skippedFiles = appendedFiles.slice(capacity);
       unrestoredFileNames = skippedFiles.map((file) => file.name);
@@ -490,13 +493,20 @@ export function useComposerStash(input: {
 
     let unrestoredImageNames: string[] = [];
     if (entry.attachments.length > 0) {
-      const threadImages = getComposerDraft(composerDraftTarget)?.images ?? [];
-      const existingIds = new Set(threadImages.map((image) => image.id));
+      // The store, not the composer's refs: a paste that just finished is already in the store
+      // and no longer counted as preparing, and files restored above are already in it too.
+      const attachmentDraft = getComposerDraft(composerDraftTarget) ?? { images: [], files: [] };
+      const existingIds = new Set(attachmentDraft.images.map((image) => image.id));
       // Filter on the draft store's dedupe key, against the draft and earlier stashed images
       // alike. Counting a duplicate against capacity would burn a slot the store then refuses
       // to fill, pushing a genuinely unique image into the overflow list for nothing.
-      const existingDedupKeys = new Set(threadImages.map(composerImageDedupKey));
-      const capacity = remainingRestoreSlots();
+      const existingDedupKeys = new Set(attachmentDraft.images.map(composerImageDedupKey));
+      const capacity = remainingComposerAttachmentSlots(
+        attachmentDraft.images.length +
+          attachmentDraft.files.length +
+          countPreparingComposerImages(attachmentTargetKey),
+        pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
+      );
       const pending = hydrateImagesFromPersisted(entry.attachments).filter((image) => {
         const key = composerImageDedupKey(image);
         if (existingIds.has(image.id) || existingDedupKeys.has(key)) return false;
@@ -584,17 +594,6 @@ export function useComposerStash(input: {
   };
   const restoreStashEntryStable = useStableCallback(restoreStashEntry);
 
-  const warnTakeNotDurable = () => {
-    toastManager.add({
-      type: "warning",
-      title: m(msg("Stash entry may come back")),
-      description: m(
-        msg("Browser storage rejected the delete, so this prompt could reappear after a reload."),
-      ),
-      data: { hideCopyButton: true },
-    });
-  };
-
   const deleteStashEntry = (entry: PromptStashEntry) => {
     const { entry: removed, durable } = takeStashEntry(entry.id);
     if (!stashQueue.some((candidate) => candidate.id !== entry.id)) {
@@ -609,7 +608,16 @@ export function useComposerStash(input: {
         });
       }
     }
-    if (!durable) warnTakeNotDurable();
+    if (!durable) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Stash entry may come back")),
+        description: m(
+          msg("Browser storage rejected the delete, so this prompt could reappear after a reload."),
+        ),
+        data: { hideCopyButton: true },
+      });
+    }
   };
   const deleteStashEntryStable = useStableCallback(deleteStashEntry);
 
@@ -617,13 +625,10 @@ export function useComposerStash(input: {
     // Stashing clears the draft. A pasted attachment still downloading would then land in the
     // emptied composer instead of travelling with the entry it belongs to.
     if (pendingDraftWork.has(attachmentTargetKey)) {
-      // An attachment that followed a closed question here has no chip to wait for.
       toastManager.add({
         type: "info",
         title: m(msg("Still bringing attached context into this message.")),
-        ...(countMovedQuestionImports(attachmentTargetKey) > 0
-          ? {}
-          : { description: m(msg("Stash again once its chip resolves.")) }),
+        description: m(msg("Stash again once its chip resolves.")),
       });
       return;
     }
@@ -763,6 +768,19 @@ export function useComposerStash(input: {
         });
         return;
       }
+      if (!durable) {
+        toastManager.add({
+          type: "warning",
+          title: m(msg("Stashed prompt will not survive a reload")),
+          description: m(
+            msg(
+              "Browser storage is unavailable, so this stash is kept in memory only for this session.",
+            ),
+          ),
+          data: { hideCopyButton: true },
+        });
+      }
+
       // A queued edit's cancel can settle after the user switched threads; the live refs then
       // belong to the thread on screen.
       const clearComposer = () => {
@@ -793,27 +811,12 @@ export function useComposerStash(input: {
         // Written before the cancel so a failed write leaves the message queued; a refused
         // cancel takes the entry back out.
         const moved = await movedQueuedMessage.onMovedToStash({
-          unstash: () => {
-            const rollback = takeStashEntry(entryId);
-            if (durable && !rollback.durable) warnTakeNotDurable();
-          },
+          unstash: () => takeStashEntry(entryId),
           clearComposer,
         });
         if (!moved) return;
       } else {
         clearComposer();
-      }
-      if (!durable) {
-        toastManager.add({
-          type: "warning",
-          title: m(msg("Stashed prompt will not survive a reload")),
-          description: m(
-            msg(
-              "Browser storage is unavailable, so this stash is kept in memory only for this session.",
-            ),
-          ),
-          data: { hideCopyButton: true },
-        });
       }
       pulseStashBadge();
 
@@ -907,7 +910,6 @@ export function useComposerStash(input: {
     event.stopPropagation();
     if (event.repeat) return;
     if (isCommandPaletteOpen(view) || isRevertingCheckpoint()) return;
-    if (composerEditorRef.current?.isInert()) return;
     if (isContextMenuOpen() || view.document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null)
       return;
     if (!embedded && view.document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;

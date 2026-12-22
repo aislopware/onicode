@@ -2,10 +2,7 @@ import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@onicode/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
-import {
-  isProviderSkillUserInvocable,
-  providerSkillInstructionsPath,
-} from "@onicode/client-runtime/providerSkills";
+import { isProviderSkillUserInvocable } from "@onicode/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@onicode/shared/inlineSkills";
 import {
   Extension,
@@ -29,11 +26,9 @@ import {
   Plugin,
   PluginKey,
   Selection,
-  type SelectionBookmark,
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import type { Step } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
   Fragment,
@@ -189,7 +184,6 @@ import {
   type ComposerAttachmentInsertion,
 } from "./composerAttachmentInsertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
-import { isImeKeyDown } from "../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerPromptEditorHandle {
@@ -209,8 +203,6 @@ export interface ComposerPromptEditorHandle {
     contextIds: string[];
   };
   isCaretOnVisualEdge: (edge: "start" | "end") => boolean;
-  /** Window-level shortcuts must skip an editor a maximized panel or a saving edit made inert. */
-  isInert: () => boolean;
 }
 
 export interface ComposerPromptEditorProps {
@@ -534,16 +526,13 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
   const skillLabel = skill
     ? formatProviderSkillDisplayName(skill)
     : (node.attrs.skillLabel as string) || skillName;
-  const instructionsPath = skill ? providerSkillInstructionsPath(skill) : undefined;
   return (
     <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
       <SkillChipPopover
         label={skillLabel}
         description={skill ? skillPopoverDescription(skill) : skillDescription}
         onViewInstructions={
-          instructionsPath && actions.environmentId
-            ? () => actions.openMention(instructionsPath)
-            : undefined
+          skill?.path && actions.environmentId ? () => actions.openMention(skill.path) : undefined
         }
       />
     </NodeViewWrapper>
@@ -674,10 +663,8 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     const from = removeOnCancel.before && doc.textBetween(pos - 1, pos) === " " ? pos - 1 : pos;
     const to = removeOnCancel.after && doc.textBetween(end, end + 1) === " " ? end + 1 : end;
     // A read-only composer (dictation) can still receive a new citation, so Cancel must undo it.
-    // Not the focus command: it defers DOM focus a frame, so keys typed meanwhile land on body.
-    // Focus comes first because the view scrolls only to a selection it owns.
-    if (editor.isEditable) editor.view.focus();
-    editor.chain().deleteRange({ from, to }).setTextSelection(from).scrollIntoView().run();
+    const chain = editor.chain();
+    (editor.isEditable ? chain.focus() : chain).deleteRange({ from, to }).run();
   };
 
   const sentRef = useRef(false);
@@ -698,15 +685,8 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     const trailingSpace =
       doc.textBetween(end, end + 1) === " " && doc.resolve(end).end() === end + 1;
     const caret = trailingSpace ? end + 1 : end;
-    // Not the focus command: it defers DOM focus a frame, so keys typed meanwhile land on body.
-    editor.view.focus();
     // The send's controlled rewrite may still be pending; emitting this caret move would restore the old prompt.
-    editor
-      .chain()
-      .setMeta(SILENT_SELECTION_META, sent)
-      .setTextSelection(caret)
-      .scrollIntoView()
-      .run();
+    editor.chain().setMeta(SILENT_SELECTION_META, sent).focus(caret).run();
   };
 
   return (
@@ -1040,32 +1020,10 @@ const ComposerImeSelectAll = Extension.create({
 
 const ChipSelectionPluginKey = new PluginKey<DecorationSet>("composer-chip-range-selection");
 
-/** The selection an IME composition replaced, deleted at its start since Chrome would not. */
-interface CompositionReplace {
-  readonly after: ProseMirrorNode;
-  readonly selection: SelectionBookmark;
-  readonly deletion: ReadonlyArray<Step>;
-  readonly restore: ReadonlyArray<Step>;
-}
-
 /** Highlights chips inside a text selection; their node views draw no native highlight. */
-const ComposerChipSelectionExtension = Extension.create<
-  Record<string, never>,
-  { replace: CompositionReplace | null }
->({
+const ComposerChipSelectionExtension = Extension.create({
   name: "composer-chip-range-selection",
-  addStorage() {
-    return { replace: null };
-  },
-  // Until the composition settles its edits stay out of history, so a cancel keeps redo.
-  dispatchTransaction({ transaction, next }) {
-    if (this.storage.replace !== null && transaction.docChanged) {
-      transaction.setMeta("addToHistory", false);
-    }
-    next(transaction);
-  },
   addProseMirrorPlugins() {
-    const storage = this.storage;
     return [
       new Plugin<DecorationSet>({
         key: ChipSelectionPluginKey,
@@ -1079,28 +1037,9 @@ const ComposerChipSelectionExtension = Extension.create<
           handleDOMEvents: {
             // Chrome's IME skips deleting a range bounded by a user-select: none chip.
             compositionstart: (view) => {
-              storage.replace = null;
-              if (!ChipSelectionPluginKey.getState(view.state)?.find().length) return false;
-              const { selection } = view.state;
-              const tr = view.state.tr.deleteSelection();
-              storage.replace = {
-                after: tr.doc,
-                selection: selection.getBookmark(),
-                deletion: tr.steps,
-                restore: tr.steps.map((step, index) => step.invert(tr.docs[index]!)).reverse(),
-              };
-              view.dispatch(tr);
-              return false;
-            },
-            compositionend: (view) => {
-              const replace = storage.replace;
-              if (replace === null) return false;
-              // After ProseMirror has read the committed or removed preedit text from the DOM.
-              setTimeout(() => {
-                if (storage.replace !== replace) return;
-                storage.replace = null;
-                if (!view.isDestroyed && !view.composing) settleCompositionReplace(view, replace);
-              });
+              if (ChipSelectionPluginKey.getState(view.state)?.find().length) {
+                view.dispatch(markAsCompositionReplace(view.state.tr.deleteSelection()));
+              }
               return false;
             },
           },
@@ -1109,39 +1048,6 @@ const ComposerChipSelectionExtension = Extension.create<
     ];
   },
 });
-
-/**
- * Gives a canceled composition its selection back, and records a committed one as a single undo
- * step that replaces the selection, as typing over it would.
- */
-function settleCompositionReplace(view: EditorView, replace: CompositionReplace) {
-  const { doc } = view.state;
-  const start = replace.after.content.findDiffStart(doc.content);
-  const size = doc.content.size - replace.after.content.size;
-  const inserted =
-    start === null || size <= 0 ? null : { at: start, slice: doc.slice(start, start + size) };
-  // Anything but text put where the selection was is not this composition's to settle.
-  if (
-    start !== null &&
-    (inserted === null || !replace.after.replace(inserted.at, inserted.at, inserted.slice).eq(doc))
-  ) {
-    return;
-  }
-  const committedSelection = view.state.selection.getBookmark();
-  const restore = view.state.tr;
-  if (inserted !== null) restore.delete(inserted.at, inserted.at + size);
-  for (const step of replace.restore) restore.step(step);
-  view.dispatch(
-    restore.setSelection(replace.selection.resolve(restore.doc)).setMeta("addToHistory", false),
-  );
-  if (inserted === null) return;
-  const commit = view.state.tr;
-  for (const step of replace.deletion) commit.step(step);
-  commit.replace(inserted.at, inserted.at, inserted.slice);
-  view.dispatch(
-    markAsCompositionReplace(commit.setSelection(committedSelection.resolve(commit.doc))),
-  );
-}
 
 function chipSelectionDecorations({ doc, selection }: EditorState): DecorationSet {
   if (selection.empty) return DecorationSet.empty;
@@ -1776,15 +1682,6 @@ function ComposerPromptEditorTiptapInner(
       enablePasteRules: false,
       editorProps: {
         attributes: editorAttributes,
-        // A modifier-click would node-select the nearest selectable ancestor (quote, list item).
-        handleClickOn: (view, pos, node, _nodePos, event, direct) => {
-          if (!direct || node.isAtom || !(event.metaKey || event.ctrlKey)) return false;
-          const $pos = view.state.doc.resolve(pos);
-          view.dispatch(
-            view.state.tr.setSelection(TextSelection.between($pos, $pos)).setMeta("pointer", true),
-          );
-          return true;
-        },
         handleDOMEvents: {
           // Chromium shares one document undo stack across inputs, so undoing past another field's
           // edits can fire historyUndo/historyRedo on an unfocused composer.
@@ -1892,14 +1789,12 @@ function ComposerPromptEditorTiptapInner(
                 // Chromium does not move forward from just before a chip that starts a
                 // line, so step over the chip and retry.
                 const chip = focusNode?.childNodes[focusOffset];
-                const htmlElementCtor =
-                  view.dom.ownerDocument.defaultView?.HTMLElement ?? HTMLElement;
                 if (
                   backward ||
                   !focusNode ||
                   selection.focusNode !== focusNode ||
                   selection.focusOffset !== focusOffset ||
-                  !(chip instanceof htmlElementCtor) ||
+                  !(chip instanceof HTMLElement) ||
                   chip.isContentEditable
                 ) {
                   break;
@@ -1999,7 +1894,7 @@ function ComposerPromptEditorTiptapInner(
               }
             }
           }
-          if (event.key === "Enter" && isImeKeyDown(event)) {
+          if (event.key === "Enter" && (event.isComposing || event.keyCode === 229)) {
             event.stopPropagation();
             return true;
           }
@@ -2705,7 +2600,6 @@ function ComposerPromptEditorTiptapInner(
         }
       },
       readSnapshot,
-      isInert: () => editor?.view.dom.closest("[inert]") != null,
       isCaretOnVisualEdge: (edge) => {
         const snapshot = readSnapshot();
         if (snapshot.value.length === 0) return true;
@@ -2756,9 +2650,9 @@ function ComposerPromptEditorTiptapInner(
       clipboardData.setData("text/html", encodeComposerContextClipboardHtml(text, fragment));
     }
     if (cut) {
-      editor.view.focus();
       editor
         .chain()
+        .focus()
         .command(({ tr }) => {
           markAsClipboardEdit(tr, "cut");
           return true;

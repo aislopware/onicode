@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs and compares Onicode's bidirectional server wire transfer benchmark and client wire
-// efficiency suite.
+// efficiency suite. See docs/internals/16_performance-regressions.md.
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";

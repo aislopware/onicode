@@ -1,13 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  MarkedText,
-  messageFromError,
-  translatableError,
-  translatableMessage,
-} from "@onicode/client-runtime/errors";
+import { MarkedText, messageFromError, translatableMessage } from "@onicode/client-runtime/errors";
 import { videoMimeType } from "@onicode/shared/video";
 import * as Effect from "effect/Effect";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import * as Equal from "effect/Equal";
 import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
@@ -70,9 +65,11 @@ export async function loadLocalAttachmentPreview(
   } catch (cause) {
     release();
     if (signal.aborted) return null;
-    throw Object.assign(
-      translatableError(msg("This attachment is no longer available. Attach the file again.")),
-      { cause },
+    throw new Error(
+      (await getMessages())(msg("This attachment is no longer available. Attach the file again.")),
+      {
+        cause,
+      },
     );
   }
 }
@@ -113,7 +110,7 @@ const localAttachmentPreviewFamily = Atom.family((key: LocalAttachmentPreviewKey
         try: (signal) => loadLocalAttachmentPreview(key.attachment, signal),
         catch: (cause) =>
           new LocalAttachmentPreviewLoadError({
-            ...(cause instanceof Error && cause.message.trim().length > 0
+            ...(cause instanceof Error
               ? messageFromError(cause)
               : translatableMessage(msg("The local file is unavailable."))),
             cause,

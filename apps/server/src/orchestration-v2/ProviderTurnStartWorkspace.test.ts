@@ -1,9 +1,7 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import { EventId, ProjectId, ThreadId } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -36,22 +34,19 @@ const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
   Layer.provide(ProjectFaviconResolver.layer.pipe(Layer.provide(OniProjectFileLoader.layer))),
   Layer.provideMerge(WorkspacePaths.layer),
 );
-const layerProjectionStore = ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest));
 const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
   Layer.provideMerge(RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata))),
   Layer.provideMerge(
     TaskFolders.layer.pipe(
       Layer.provide(
-        Layer.mergeAll(TaskFolderStore.layer, layerProjectionStore, LayoutCommandApprovals.layer),
+        Layer.mergeAll(TaskFolderStore.layer, ProjectionStore.layer, LayoutCommandApprovals.layer),
       ),
       Layer.provide(ManagedPolicy.layerTest()),
     ),
   ),
-  Layer.provide(layerProjectionStore),
 );
 
 const layerTest = layerRestore.pipe(
-  Layer.provideMerge(layerProjectionStore),
   Layer.provideMerge(ProjectStore.layer),
   Layer.provideMerge(layerRealGit),
   Layer.provideMerge(ServerSettings.layerTest()),
@@ -113,45 +108,6 @@ const fixture = Effect.gen(function* () {
     worktreePath,
     branch: "feature/restore",
   };
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const at = DateTime.makeUnsafe("2026-03-24T00:00:00.000Z");
-  const providerInstanceId = ProviderInstanceId.make("codex");
-  yield* projections.apply({
-    id: EventId.make(`thread:${thread.id}`),
-    type: "thread.created",
-    threadId: thread.id,
-    occurredAt: at,
-    payload: {
-      createdBy: "user",
-      creationSource: "web",
-      id: thread.id,
-      projectId,
-      title: "Restore",
-      providerInstanceId,
-      modelSelection: {
-        instanceId: providerInstanceId,
-        model: "gpt-5.4",
-      },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: thread.branch,
-      worktreePath: thread.worktreePath,
-      activeProviderThreadId: null,
-      lineage: {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: thread.id,
-      },
-      forkedFrom: null,
-      createdAt: at,
-      updatedAt: at,
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      lastVisitedAt: null,
-      deletedAt: null,
-    },
-  });
   return { fs, path, baseDir, worktreesDir, workspaceRoot, worktreePath, git, restore, thread };
 });
 
@@ -398,8 +354,6 @@ it.effect(
       const { fs, path, worktreePath, restore, thread } = yield* fixture;
       const entered = yield* Deferred.make<void>();
       const started = yield* withTurnStartLease(
-        fs,
-        path,
         worktreePath,
         Effect.gen(function* () {
           const starting = yield* restore
@@ -440,7 +394,6 @@ it.effect.each([
       yield* fs.makeDirectory(hooks, { recursive: true });
       yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fs.chmod(hook, 0o755);
-      yield* git(workspaceRoot, ["config", "core.hooksPath", hooks]);
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const setupDir = path.join(stateDir, "pending-worktree-setup");
       if (scenario === "setup marker write failure") {

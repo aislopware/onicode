@@ -9,7 +9,7 @@ vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ dispatch }),
 }));
 vi.mock("../../state/entities", () => ({
-  useQuietThreadShell: () => ({ projectId: "project-source" }),
+  useThreadShell: () => ({ projectId: "project-source" }),
   useProject: () => ({
     title: "web",
     workspaceRoot: "/home/me/repo/apps/web",

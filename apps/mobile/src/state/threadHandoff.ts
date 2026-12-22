@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { offersThreadHandoff } from "@onicode/client-runtime/link-request";
+import { offersLinkedEnvironments } from "@onicode/client-runtime/link-request";
 import { createThreadHandoffEnvironmentAtoms } from "@onicode/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@onicode/contracts";
 
@@ -8,13 +8,13 @@ import { environmentServerConfigsAtom } from "./server";
 
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
-/** Whether `environmentId` offers thread moves and this app may move its threads over one. */
+/** Whether `environmentId` offers links and this app may move its threads over one. */
 export function useCanMoveThreads(environmentId: EnvironmentId | null): boolean {
   const permitted = useAtomValue(threadHandoffEnvironment.start.permissionAtom(environmentId));
   return useAtomValue(
     environmentServerConfigsAtom,
     (configs) =>
       permitted &&
-      offersThreadHandoff(environmentId === null ? undefined : configs.get(environmentId)),
+      offersLinkedEnvironments(environmentId === null ? undefined : configs.get(environmentId)),
   );
 }

@@ -6,18 +6,14 @@ import {
   type IssueListTarget,
 } from "@onicode/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@onicode/contracts";
 import { useMessages } from "gt-react-native";
+import type { EnvironmentId } from "@onicode/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
 import { formatEnvironmentQueryError } from "./query";
-import { composerPullRequests } from "./pull-requests";
 
-export const issueEnvironment = createIssueEnvironmentAtoms(
-  connectionAtomRuntime,
-  composerPullRequests.linkChanges,
-);
+export const issueEnvironment = createIssueEnvironmentAtoms(connectionAtomRuntime);
 
 const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment);
 

@@ -6,11 +6,7 @@ import * as NodeModule from "node:module";
 import type { EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
 import { workspaceDetailRouter } from "../layout/workspace/workspace-detail-selection";
 import type { NavigationState } from "@react-navigation/native";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@onicode/contracts";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { act, createElement, isValidElement, type ReactNode } from "react";
@@ -142,11 +138,7 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
   }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
-vi.mock("../../state/projectClones", () => ({
-  listedCloneStarts: () => new Set<string>(),
-  useMountEnvironmentProjectClones: () => {},
-  waitForHandoffClone: vi.fn(),
-}));
+vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
 vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
 vi.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
 // Only filesystem.browse of `~` answers, with the host's home as its parentPath.
@@ -167,7 +159,6 @@ vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));
 vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
-vi.mock("../../state/queries", () => ({ useDebouncedValue: <A>(value: A) => value }));
 vi.mock("../../state/sourceControl", () => ({
   sourceControlEnvironment: {
     discovery: (input: unknown) => input,
@@ -467,50 +458,8 @@ describe("local project navigation", () => {
     return { created, projected, submit };
   }
 
-  it("does not explain a projection timeout after the user went back", async () => {
-    const { created, projected, submit } = setup();
-    const navigation = mountProjectFlow(false);
-    const submission = submit();
-    created.resolve(AsyncResult.success(undefined));
-    await created.promise;
-    navigation.back();
-    projected.resolve(null);
-    await submission;
-
-    expect(state.projects).toEqual(["/tmp/oni-mobile-audit-fixture"]);
-    expect(state.alert).not.toHaveBeenCalled();
-    expect(state.dispatch).not.toHaveBeenCalled();
-  });
-
-  it("does not announce an existing project after the user went back", async () => {
-    state.existingProjects = [
-      {
-        environmentId: "environment",
-        id: "existing",
-        title: "bike-documents",
-        workspaceRoot: "/home/tester/projects/bike-documents",
-      },
-    ];
-    try {
-      const { submit } = setup("~/projects/bike-documents/");
-      state.scopes.add(AuthFilesystemReadScope);
-      const navigation = mountProjectFlow(false);
-      // The home path lookup is a server round trip, so the user can leave before it answers.
-      const submission = submit();
-      navigation.back();
-      await submission;
-
-      expect(state.projects).toEqual([]);
-      expect(state.alert).not.toHaveBeenCalled();
-      expect(state.dispatch).not.toHaveBeenCalled();
-    } finally {
-      state.existingProjects = [];
-    }
-  });
-
   it.each([
     { origin: "Thread", withDraft: true, withChooser: true },
-    { origin: "NewTaskProject", withDraft: false, withChooser: true },
     { origin: "AddProject", withDraft: false, withChooser: false },
   ])(
     "waits for projection then selects the draft from $origin",

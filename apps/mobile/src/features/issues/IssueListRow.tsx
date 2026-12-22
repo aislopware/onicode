@@ -1,13 +1,11 @@
 import type { EnvironmentIssueEntry } from "@onicode/client-runtime/issue-list";
-import { issueAssigneesLabel } from "@onicode/client-runtime/issue-presentation";
-import { useGT, useMessages, plural, part } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { ListRowLabel } from "../pull-requests/PullRequestListRow";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
@@ -25,8 +23,6 @@ export const IssueListRow = memo(function IssueListRow(props: {
   readonly sidebar: boolean;
 }) {
   const gt = useGT();
-  const m = useMessages();
-  const locale = useFormattingLocale();
   const { item } = props;
   const foreground = props.selected
     ? selectedThreadRowColors.foregroundClassName
@@ -50,9 +46,14 @@ export const IssueListRow = memo(function IssueListRow(props: {
           status.label,
           gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
           item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
-          item.assignees.length ? issueAssigneesLabel(item.assignees, locale, m) : null,
           item.commentCount
-            ? gt`${plural({ count: item.commentCount }, { one: part`${{ count: item.commentCount }} comment`, other: part`${{ count: item.commentCount }} comments` })}`
+            ? gt`${plural(
+                { count: item.commentCount },
+                {
+                  one: part`${{ count: item.commentCount }} comment`,
+                  other: part`${{ count: item.commentCount }} comments`,
+                },
+              )}`
             : null,
         ]
           .filter(Boolean)
@@ -95,7 +96,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
           >
             {item.title}
           </Text>
-          {item.labels.length > 0 || item.assignees.length > 0 || item.commentCount > 0 ? (
+          {item.labels.length > 0 || item.commentCount > 0 ? (
             <View className="flex-row items-center gap-1.5">
               <View className="min-w-0 flex-1 flex-row items-center gap-1">
                 {item.labels.slice(0, 2).map((label) => (
@@ -105,31 +106,6 @@ export const IssueListRow = memo(function IssueListRow(props: {
                   <Text className={cn("shrink-0 text-2xs", muted)}>+{item.labels.length - 2}</Text>
                 ) : null}
               </View>
-              {item.assignees.length > 0 ? (
-                <View className="shrink-0 flex-row items-center">
-                  {item.assignees.slice(0, 3).map((assignee, index) => (
-                    <View
-                      key={assignee.login}
-                      className={cn(
-                        "rounded-full border",
-                        props.selected
-                          ? "border-thread-selected"
-                          : props.sidebar
-                            ? "border-drawer"
-                            : "border-screen",
-                        index > 0 && "-ms-1.5",
-                      )}
-                    >
-                      <PullRequestAvatar actor={assignee} size={16} decorative />
-                    </View>
-                  ))}
-                  {item.assignees.length > 3 ? (
-                    <Text className={cn("ms-1 text-2xs tabular-nums", muted)}>
-                      +{item.assignees.length - 3}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
               {item.commentCount > 0 ? (
                 <View className="shrink-0 flex-row items-center gap-1">
                   <SymbolView name="bubble.left" size={12} tintColorClassName="accent-icon-muted" />

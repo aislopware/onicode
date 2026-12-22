@@ -12,7 +12,7 @@ import {
   FileIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
-} from "~/icons";
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -30,7 +30,7 @@ import { GuideExcerpt, type ExcerptCommenting } from "./GuideExcerpt";
 import { GuideFileDiff } from "./GuideFileDiff";
 import { GuideNotes } from "./GuideNotes";
 import { GuideProse } from "./GuideProse";
-import { letterStopNotes, stopText } from "@onicode/client-runtime/review-guide-tour";
+import { letterStopNotes } from "@onicode/client-runtime/review-guide-tour";
 
 const ATTENTION_LABELS = {
   tradeoff: msg("A tradeoff to weigh"),
@@ -76,7 +76,6 @@ export function GuideStop({
   const gt = useGT();
   const resolve = useMessages();
   const { lettered, byExcerpt } = letterStopNotes(stop);
-  const text = stopText(stop, resolve);
   const excerptPaths = new Set(stop.excerpts.map((excerpt) => excerpt.path));
   const otherFiles = stop.files.filter((file) => !excerptPaths.has(file.path));
 
@@ -140,10 +139,10 @@ export function GuideStop({
         </Collapsible>
 
         <div className="flex max-w-[60rem] flex-col gap-2">
-          <h2 className="text-lg font-semibold text-foreground">{text.title}</h2>
-          {text.summary.trim() !== "" ? (
+          <h2 className="text-lg font-semibold text-foreground">{stop.title}</h2>
+          {stop.summary.trim() !== "" ? (
             <div className="text-sm text-muted-foreground">
-              <GuideProse text={text.summary} />
+              <GuideProse text={stop.summary} />
             </div>
           ) : null}
         </div>
@@ -186,14 +185,14 @@ export function GuideStop({
               {stop.excerpts.length > 0 ? gt`Also in this stop` : gt`Files in this stop`}
             </h3>
             <DiffWorkerPoolProvider>
-              <ul className="flex flex-col overflow-hidden rounded-lg border border-border">
+              <ul className="flex flex-col overflow-hidden rounded-lg border border-border/60">
                 {otherFiles.map((file) => {
                   const diff = files.get(file.path);
                   const stat = diff === undefined ? null : getDiffLineStat([diff]);
                   return (
-                    <li key={file.path} className="border-border not-first:border-t">
+                    <li key={file.path} className="border-border/60 not-first:border-t">
                       <Collapsible>
-                        <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-2 data-panel-open:flex-wrap px-3 py-2 text-left text-xs outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                        <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-2 data-panel-open:flex-wrap px-3 py-2 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
                           <ChevronRightIcon
                             aria-hidden
                             className="size-3.5 shrink-0 text-muted-foreground group-data-panel-open:rotate-90"
@@ -235,7 +234,7 @@ export function GuideStop({
                           ) : (
                             <p className="px-3 py-2 text-xs text-muted-foreground">
                               {diffLoading
-                                ? gt`Loading the diff…`
+                                ? gt`Loading the diff...`
                                 : gt`This file is not in the loaded diff.`}
                             </p>
                           )}
@@ -267,7 +266,7 @@ export function GuideStop({
                     key={question}
                     type="button"
                     onClick={() => onAsk(question)}
-                    className="flex min-w-0 items-start gap-2 rounded-lg border border-border px-3 py-1.5 text-left text-sm text-foreground outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    className="flex min-w-0 items-start gap-2 rounded-lg border border-border/60 px-3 py-1.5 text-left text-sm text-foreground outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   >
                     <MessageCircleQuestionIcon
                       aria-hidden
@@ -290,7 +289,7 @@ export function GuideStop({
           </section>
         ) : null}
 
-        <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+        <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-border/60 pt-4">
           {nextTitle !== null ? (
             <Button size="multiline" className="max-w-full" onClick={() => onStep(1)}>
               <span className="min-w-0 break-words">

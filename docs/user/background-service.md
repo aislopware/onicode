@@ -1,209 +1,102 @@
 # Running Onicode in the background
 
-On Linux, macOS, and Windows, Onicode can run as a service for your user so you
-do not need to keep a terminal open.
+Run Onicode as a background user service on Linux, macOS, or Windows so your host stays reachable without keeping a terminal open.
 
 ## Manage the service
 
-Install the `onicode` CLI first ([Install Onicode](./install.md#command-line)), then
-run these commands on the machine that will host Onicode:
+Install the `onicode` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
 
-| Task                                  | Command                     |
-| ------------------------------------- | --------------------------- |
-| Set up access from your other devices | `onicode up`                |
-| See how your other devices reach it   | `onicode status`            |
-| Install and start                     | `onicode service install`   |
-| Inspect status and log location       | `onicode service status`    |
-| Move to a newer release               | `onicode update`            |
-| Restart                               | `onicode service restart`   |
-| Stop and remove from startup          | `onicode service uninstall` |
+| Task                                    | Command                                                   |
+| --------------------------------------- | --------------------------------------------------------- |
+| Set up access from other devices        | `onicode up`                                                   |
+| Check how other devices reach it        | `onicode status`                                               |
+| Install and start (or repair)           | `onicode service install`                                      |
+| Check status and log path               | `onicode service status`                                       |
+| Update to a newer release               | `onicode update`                                               |
+| Restart                                 | `onicode service restart`                                      |
+| Stop and remove from startup            | `onicode service uninstall`                                    |
+| Remove service, launcher, and downloads | `onicode uninstall` (keeps `~/.onicode/userdata` and `service.env`) |
 
-The service never writes a pairing code to its log. To connect a device, run
-`onicode pair` on the host, or `onicode up` to set up access from your other devices.
-
-Uninstalling the service leaves your projects, threads, and settings intact.
-Running `onicode service install` again repairs a service that `onicode service status`
-reports as broken.
-
-`onicode update` downloads the newest release on your channel and switches `onicode`
-and the service to it. Restarting interrupts running agent turns, terminals,
-and remote clients, so it asks first; answer no and the service keeps running
-the old version until you run `onicode service restart`. Pass `--yes` from a
-script. A server you started by hand is left running; stop and start it again
-to pick up the new version. Wait for any remote update already in progress
-before updating; to match a remote client's version, follow
-[Updating Onicode](./updating.md).
-
-Pass an exact version (`onicode update 0.0.42`) to pin one, or `--allow-downgrade`
-to move backwards.
-
-`onicode uninstall` removes the background service, the `onicode` launcher, and the
-downloaded versions after showing you the list and asking once. Your projects,
-threads, and settings under `~/.onicode/userdata` are kept, along with `service.env`
-under Onicode home. Pass `--yes` from a script.
+- Pairing codes are never written to logs; run `onicode pair` or `onicode up` on the host to connect a device.
+- `onicode update` asks before restarting (pass `--yes` in scripts). Pin a version with `onicode update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
 ## Local network access
 
-A new service answers only on this machine. Other devices reach it once you
-choose the local network in `onicode up` (or run `onicode up --lan`, which sets
-`ONICODE_LAN=true` in `service.env`). It then listens on your local network and
-Tailscale addresses, so the desktop and mobile apps on the same network or
-tailnet connect directly. It still does not answer on public addresses. Anyone
-on the same network can reach the port, so a pairing code is all that keeps them
-out.
-
-Choose the tailnet in `onicode up` (or run `onicode up --tailnet-only`, which sets
-`ONICODE_TAILNET_ONLY=true`) to answer only on this machine and its Tailscale addresses.
-Devices on your local network can't connect then.
-
-A service installed before `ONICODE_LAN` existed keeps listening on the local
-network. `onicode status` says so, and `onicode up --no-lan` turns it off. Any
-`ONICODE_HOST` value replaces this setting.
+New services bind to localhost only. Run `onicode up --lan` (sets `ONICODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `onicode up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `ONICODE_HOST` overrides `ONICODE_LAN`. Hosted `app.t3.codes` always uses T3 Connect.
 
 ## Configure the service environment
 
-Put custom environment variables in `service.env` under the service's Onicode home
-directory, normally `~/.onicode/service.env`. This file survives service installation
-and updates. For example:
+Add `KEY=VALUE` entries to `service.env` in your Onicode home directory (`~/.onicode/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
 
 ```dotenv
 ONICODE_PORT=3773
 ONICODE_HOST=127.0.0.1
 ```
 
-Use `KEY=VALUE` entries, quoting values that contain spaces or `#`. Values are
-literal: shell commands and variable expansion are not evaluated. Entries
-override the inherited service environment, except for `PATH`, `ONICODE_HOME`,
-`ONICODE_BOOT_SERVICE_UNIT`, and `ONICODE_SERVICE_LAUNCHER_CONTEXT` (including case variants).
-
-Run `onicode service restart` after changing the file. Changes apply when the service
-starts again; switching the server version alone keeps the current values.
-For a service installed before env-file support, run `onicode service install` once
-with an up-to-date CLI.
-A missing file is ignored; other read failures stop service startup.
-If the file contains credentials, restrict access to that file with `chmod 600`
-(for the default Onicode home, `chmod 600 ~/.onicode/service.env`).
+- `PATH`, `ONICODE_HOME`, `ONICODE_BOOT_SERVICE_UNIT`, and `ONICODE_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
+- Run `onicode service restart` after editing (and `chmod 600 ~/.onicode/service.env` if it holds secrets).
 
 ## Platform support
 
-Linux needs systemd user services. Setup enables lingering so Onicode starts at
-boot and keeps running after logout. If this needs administrator permission,
-setup prints a recovery command before changing the service.
+- **Linux**: Requires systemd user services with lingering enabled so Onicode starts at boot and survives logout.
+- **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `onicode` path in `~/Library/LaunchAgents/dev.aislopware.onicode.service.plist`. That path stays the same across updates, so the grant carries over; a service installed by an older version moves to it on its next update and needs the grant once more.
+- **Windows**: Runs windowless via Task Scheduler (`onicode-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
 
-macOS starts the service when you log in and stops it when you log out. Keep the
-Mac logged in and awake for unattended remote access. Installing over SSH while
-nobody is logged in at the Mac's screen can fail at the final start step; the
-service is still installed and will start at the next login. If agents can't read
-Desktop/Documents/Downloads, grant Full Disk Access to the `onicode` path in
-`~/Library/LaunchAgents/dev.aislopware.onicode.service.plist`. That path stays the
-same across updates, so the grant carries over; a service installed by an older
-version moves to it on its next update and needs the grant once more.
+> Note: Signing out of T3 Connect does not stop or uninstall the background service.
 
-Windows starts the service when you log in and stops it when you sign out. It
-runs without a window as the `onicode-<domain>-<user name>` task in Task Scheduler, and Task
-Scheduler starts it again within a minute if it exits. Lock the screen instead
-of signing out, and keep the PC awake, for unattended remote access. Installing
-over SSH while nobody is signed in at the PC can fail at the final start step;
-the service is still installed and will start at the next sign-in.
+## Keep the server responsive under memory pressure (Linux)
 
-## Keep the server responsive when agents use all memory
-
-On Linux, agents already run with lower priority than the server. When they
-fill the machine's memory, though, the kernel may still slow down or stop the
-server, because only an administrator can reserve memory for it. Run, as your
-normal user:
+On Linux, agents run at lower priority than the server, but heavy memory use can still trigger the OOM killer. Run as your normal user:
 
 ```sh
 onicode service protect
 ```
 
-It shows the system settings it will change, asks before applying them, and
-then asks for your sudo password. If the machine runs Tailscale or SSH, it
-also offers to protect them, so you can still reach the machine. Memory
-protection takes effect at once. On a kernel with the memory cgroup controller
-disabled, such as Raspberry Pi OS by default, only the out-of-memory protection
-applies until you add `cgroup_enable=memory` to the kernel command line and
-reboot; `onicode service status` says so. The server's protection from the kernel's
-out-of-memory killer takes effect after `onicode service restart`. `onicode service status` reports whether
-the protection is in place, and `onicode service protect --undo` removes it.
+It previews system changes, asks for confirmation and `sudo`, and optionally protects Tailscale and SSH too. Run `onicode service restart` for OOM-killer protection to take effect, or `onicode service protect --undo` to remove it.
+
+When the host is in trouble, the sidebar (or a pill at the bottom of the thread
+list on mobile) says so: **Low on memory** (this can happen before
+memory runs out), **Almost out of disk space** (where Onicode keeps its data and
+worktrees), or **Machine overloaded** (work waiting for a CPU or for the disk).
+A machine that is merely busy shows nothing. With several machines in trouble,
+one notice covers them all. On Linux the warning names the agents using the most
+memory or CPU, and you can force stop one there to free the machine for the
+rest. Their threads also show a warning icon in the thread list.
+
+You can hide the notice until the problem clears, for an hour, or until tomorrow
+(on mobile, swipe the pill away to hide it until the problem clears). Hiding
+lasts only on that device, and a different problem always shows. A notice hidden
+until the problem clears also shows again if the problem comes back later, or if
+no device was connected to that machine for a while. The thread warning icons
+stay. A machine running an older Onicode
+Code can't tell when a problem clears, so there only the timed choices are
+offered and a swipe hides the pill for an hour.
 
 ## Troubleshooting
 
-Start with `onicode service status` on the host. It prints the log path and, on Linux,
-checks whether the installed service is running, enabled, and allowed to survive
-logout.
+Run `onicode service status` on the host to see the log path and health checks:
 
-If it stops when your SSH session closes, check for `linger-disabled`. An
-administrator can enable lingering with:
+| Status                                 | Fix                                                                                                                                             |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run Onicode as root. |
+| `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                           |
+| `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status onicode.service`, then run `onicode service install`.                                                      |
+| `restart-pending`                      | Run `onicode service restart` to switch to the newly installed version.                                                                              |
 
-```sh
-sudo loginctl enable-linger "$(id -un)"
-```
-
-Over SSH, allow sudo to prompt:
-
-```sh
-ssh -t your-server 'sudo loginctl enable-linger "$(id -un)"'
-```
-
-Then retry service setup as your normal user. Run only the `loginctl` command
-with sudo; running Onicode as root creates a separate installation and Connect
-identity. Without administrator access, run `onicode serve` in a terminal and keep
-that session open.
-
-| Status problem                          | Next step                                                                                                                      |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `linger-unavailable`                    | Run `loginctl show-user "$(id -un)" --property=Linger` and check that systemd-logind is available.                             |
-| `user-manager-unavailable`              | Run `systemctl --user status` in a login session for the service user; check your distribution's systemd user-session support. |
-| `service-disabled` or `service-stopped` | Read the log and, on Linux, `systemctl --user status onicode.service`, then use the repair command printed by Onicode.         |
-| `restart-pending`                       | A newer version is installed but the service still runs the previous one. Run `onicode service restart`.                       |
-
-On macOS, check **System Settings → General → Login Items** if the service no
-longer starts at login. If agent work cannot access Desktop, Documents, or
-Downloads, it may need Full Disk Access for the `onicode` executable listed in
-`ProgramArguments` in
-`~/Library/LaunchAgents/dev.aislopware.onicode.service.plist`.
+For T3 Connect issues, see [T3 Connect troubleshooting](./t3-connect-troubleshooting.md).
 
 ## Reclaim database space
 
-Onicode removes internal history older than a day on its own while it runs;
-your conversations are kept. Databases created before this shrank automatically
-still hold the freed space on disk until a one-time offline repair returns it
-and turns on automatic shrinking. Settings > Maintenance (desktop) or
-Settings > Maintenance (mobile) suggests the repair when at least 1 GiB can be
-reclaimed.
+Onicode automatically prunes old internal history while keeping conversations. Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
 
-When the desktop app or the background service runs Onicode on that machine,
-select **Reclaim** in Settings on desktop. Onicode checks for free disk
-space, then stops, repairs the database, and starts again. It is offline while
-the repair runs, and running agents stop. If the repair fails, Settings shows
-why.
+For manually started servers (or CLI use), stop any hand-started server or desktop app and run:
 
-In other cases, such as a server you started by hand, run `onicode doctor` on the
-machine that hosts the environment. It reports the database size and the
-space it can reclaim, then asks which repairs to run;
-pass `--fix` to run the recommended ones without a prompt (for scripts), or
-`--dry-run` to only report. An installed background service for the same data
-directory is stopped for the repair and started again afterwards, also when
-the repair fails. Quit a server you started by hand, or the desktop app, first:
-the repair refuses to touch a database that is in use, and names the server
-process that holds it when it can tell. While the repair runs, a server started
-for the same data directory, for example by a desktop app connecting over SSH,
-is refused until the repair ends. Use `--base-dir` for a different data
-directory.
+```sh
+onicode doctor          # Interactive repair (auto-stops/restarts a background service)
+onicode doctor --dry-run
+onicode doctor --fix    # Non-interactive recommended repairs
+```
 
-The repair's time grows with the size of the whole database, not only the
-space it reclaims, and can exceed an hour on a large database or a slow disk;
-`onicode doctor` shows each step as it runs. It rebuilds the database through a
-temporary copy, so it needs free space of about twice the data still in use
-(the database size minus the reclaimable space): once in the system temporary
-directory (on Linux and macOS, `TMPDIR`, or `/var/tmp` when it is not set) and
-once next to the database for its write-ahead log.
-
-If you upgraded from a version before 0.1.0, its database (`state.sqlite`) is
-still kept next to the current one so you can roll back. `onicode doctor` offers to
-delete it, but never selects that repair for you and `--fix` skips it: once it
-is gone, a version before 0.1.0 starts with no threads or settings. It does
-not offer to delete it while any project or thread you have not deleted is
-missing from the current database, so the old file stays available for
-recovery.
+- Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
+- `onicode doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).

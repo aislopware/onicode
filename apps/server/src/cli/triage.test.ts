@@ -14,10 +14,7 @@ import { matchAgentAnswer, pickAgent } from "./triage.ts";
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
 
 async function fixture(commands: ReadonlyArray<string>) {
-  // The agent records its realpath cwd; macOS tmpdir is a symlink into /private.
-  const root = await NodeFSP.realpath(
-    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-triage-")),
-  );
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-triage-"));
   const bin = NodePath.join(root, "bin");
   const record = NodePath.join(root, "launch.json");
   await NodeFSP.mkdir(bin);

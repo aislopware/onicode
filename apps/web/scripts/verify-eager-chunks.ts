@@ -50,7 +50,7 @@ export class EagerChunkBudgetError extends Schema.TaggedError<EagerChunkBudgetEr
       `The app loads ${this.files.length} chunks at startup, over the budget of ${this.budget}:`,
       ...this.files.map((file) => `  ${file}`),
       "",
-      "A common cause is an import() in a module that a second entry also",
+      "A common cause is an import() in a module that a second entry (epub-preview.html) also",
       "bundles: Rolldown then moves the main bundle's modules into shared chunks. Compare these",
       "chunks with main's build and move the import() into code only the main app reaches.",
     ].join("\n");

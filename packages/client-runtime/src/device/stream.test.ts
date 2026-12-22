@@ -87,6 +87,7 @@ describe("native device stream transport", () => {
         access: {
           httpBase: "https://environment.test/api/device-hub",
           wsBase: "wss://environment.test/api/device-hub",
+          credentials: false,
           query: { wsTicket: "stream-ticket", hostId: "ssh-host" },
         },
       },
@@ -127,17 +128,6 @@ describe("native device stream transport", () => {
     socket.onclose?.({ code: 1006, reason: "" });
     expect(events.onUnauthorized).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
-    client.stop();
-  });
-
-  it("reports Android input only once video arrives, since serve-emu also opens sockets to stopped emulators", async () => {
-    const { client, opened, events } = setup("android");
-    client.start();
-    const socket = await opened;
-    socket.onopen?.();
-    expect(events.onInputConnected).not.toHaveBeenCalledWith(true);
-    socket.onmessage?.({ data: Uint8Array.of(0, 0, 0, 1, 0x41).buffer });
-    expect(events.onInputConnected).toHaveBeenLastCalledWith(true);
     client.stop();
   });
 
@@ -189,6 +179,7 @@ describe("iOS keypad protocol", () => {
         access: {
           httpBase: "https://device.test",
           wsBase: "wss://device.test",
+          credentials: false,
           query: {},
         },
       },
@@ -287,7 +278,6 @@ function recoveryFixture(
   platform: "ios" | "android" = "ios",
   preferMjpeg = true,
   serveSimOnly = false,
-  allowMjpeg = false,
 ) {
   vi.useFakeTimers();
   const sockets: Socket[] = [];
@@ -366,11 +356,11 @@ function recoveryFixture(
       platform,
       preferMjpeg,
       serveSimOnly,
-      allowMjpeg,
       deviceId: "test-device",
       access: {
         httpBase: "https://test/api/device-hub",
         wsBase: "wss://test/api/device-hub",
+        credentials: true,
         query: {},
       },
     },
@@ -424,14 +414,14 @@ describe("shared device stream readiness and recovery", () => {
     );
     client.start();
     await vi.advanceTimersByTimeAsync(0);
-    // No MJPEG priming: Device Farm serves AVCC/MJPEG and the input socket directly.
+    // No MJPEG priming: Simlock serves only the AVCC stream and the input socket.
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "https://test/api/device-hub/vendor/serve-sim/helper/test-device/stream.avcc",
     ]);
     expect(sockets.map((socket) => socket.url)).toEqual([
       "wss://test/api/device-hub/vendor/serve-sim/helper/ws?device=test-device",
     ]);
-    // Device Farm adds meta (5), keep-alive (6), and lease-end (7) frames to serve-sim's envelopes.
+    // Simlock adds meta (5), keep-alive (6), and lease-end (7) frames to serve-sim's envelopes.
     videoBodies[0]!.enqueue(
       new Uint8Array([
         ...envelope(5, [0x7b, 0x7d]),
@@ -452,7 +442,7 @@ describe("shared device stream readiness and recovery", () => {
         ...new TextEncoder().encode('{"width":1080,"height":2400,"orientation":"portrait"}'),
       ]).buffer,
     });
-    expect(events.onInputConnected).toHaveBeenLastCalledWith(true, undefined, false);
+    expect(events.onInputConnected).toHaveBeenLastCalledWith(true, undefined);
     client.sendTouch("begin", 0.25, 0.5);
     client.pressButton("back");
     const sent = input.send.mock.calls.map(([payload]) => {
@@ -463,65 +453,6 @@ describe("shared device stream readiness and recovery", () => {
       [0x03, { type: "begin", x: 0.25, y: 0.5 }],
       [0x04, { button: "back" }],
     ]);
-    client.stop();
-  });
-
-  it("streams an MJPEG-only Device Farm iOS device, infers screen dimensions over 1x1 placeholder, and marks view-only input", async () => {
-    const { client, events, fetch, sockets, image, imageReady } = recoveryFixture(
-      "ios",
-      true,
-      true,
-      true,
-    );
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(fetch).not.toHaveBeenCalled();
-    expect(events.onMjpegFallback).toHaveBeenCalledWith(
-      "https://test/api/device-hub/vendor/serve-sim/helper/test-device/stream.mjpeg",
-    );
-    const input = sockets[0]!;
-    input.onmessage?.({ data: Uint8Array.of(0x83).buffer });
-    input.onmessage?.({
-      data: new Uint8Array([
-        0x82,
-        ...new TextEncoder().encode(
-          '{"width":1,"height":1,"orientation":"portrait","inputUnavailable":true}',
-        ),
-      ]).buffer,
-    });
-    expect(events.onInputConnected).toHaveBeenLastCalledWith(
-      false,
-      "View-only stream (direct touch input unavailable)",
-      true,
-    );
-    imageReady();
-    expect(events.onScreen).toHaveBeenLastCalledWith(
-      expect.objectContaining({ width: 400, height: 800, orientation: "portrait" }),
-    );
-    expect(image.src).toBe(
-      "https://test/api/device-hub/vendor/serve-sim/helper/test-device/stream.mjpeg",
-    );
-    client.stop();
-  });
-
-  it("sniffs PNG vs JPEG seed frames in AVCC streams", async () => {
-    const blobs: Blob[] = [];
-    vi.stubGlobal(
-      "createImageBitmap",
-      vi.fn(async (blob: Blob) => {
-        blobs.push(blob);
-        return { width: 390, height: 844, close: vi.fn() };
-      }),
-    );
-    const { client, events, videoBodies } = recoveryFixture("ios", false, true, true);
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    videoBodies[0]!.enqueue(new Uint8Array(envelope(4, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a])));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(blobs[0]?.type).toBe("image/png");
-    expect(events.onScreen).toHaveBeenLastCalledWith(
-      expect.objectContaining({ width: 390, height: 844 }),
-    );
     client.stop();
   });
 });
@@ -623,6 +554,7 @@ describe("WebRTC device streams", () => {
         access: {
           httpBase: "https://test/api/device-hub",
           wsBase: "wss://test/api/device-hub",
+          credentials: true,
           query: { hostId: "eas" },
         },
       },
@@ -747,85 +679,6 @@ describe("WebRTC device streams", () => {
     expect(peers).toHaveLength(attempts + 1);
     expect(events.onMjpegFallback).toHaveBeenCalledOnce();
     expect(events.onStatus).toHaveBeenLastCalledWith("error", expect.any(String));
-    client.stop();
-  });
-
-  it("falls back to MJPEG when AVCC decoder configuration fails on a serve-sim-only Android farm device and updates landscape placeholder orientation", async () => {
-    const { client, events, videoBodies, Decoder, image } = recoveryFixture(
-      "android",
-      false,
-      true,
-      true,
-    );
-    Decoder.isConfigSupported.mockResolvedValue({ supported: false });
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    videoBodies[0]!.enqueue(new Uint8Array(envelope(1, [1, 0x64, 0, 0x1f])));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(events.onMjpegFallback).toHaveBeenCalledWith(
-      "https://test/api/device-hub/vendor/serve-sim/helper/test-device/stream.mjpeg",
-    );
-    expect(events.onStatus).not.toHaveBeenCalledWith("error", expect.anything());
-    // Landscape MJPEG frame replaces a 1x1 portrait placeholder with landscape orientation.
-    image.naturalWidth = 1200;
-    image.naturalHeight = 600;
-    image.dispatchEvent(new Event("load"));
-    expect(events.onScreen).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        width: 1200,
-        height: 600,
-        orientation: "landscape_left",
-      }),
-    );
-    client.stop();
-  });
-
-  it("ignores a stale serve-sim-only 404 whose body cancel resolves after stop and restart", async () => {
-    const { client, events, fetch, videoBodies } = recoveryFixture("ios", false, true, false);
-    let resolveCancel!: () => void;
-    const cancelHeld = new Promise<void>((resolve) => {
-      resolveCancel = resolve;
-    });
-    const onCancel = vi.fn(() => cancelHeld);
-    fetch
-      .mockImplementationOnce(() =>
-        Promise.resolve(
-          new Response(
-            new ReadableStream<Uint8Array>({
-              cancel: onCancel,
-            }),
-            { status: 404 },
-          ),
-        ),
-      )
-      .mockImplementationOnce((_url: string, init: RequestInit) =>
-        Promise.resolve(
-          new Response(
-            new ReadableStream<Uint8Array>({
-              start(body) {
-                videoBodies.push(body);
-                init.signal?.addEventListener("abort", () => body.error(new Error("aborted")), {
-                  once: true,
-                });
-              },
-            }),
-          ),
-        ),
-      );
-
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(onCancel).toHaveBeenCalledOnce();
-
-    // Restart while the stale 404's body cancel is still pending.
-    client.stop();
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    resolveCancel();
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(events.onStatus).not.toHaveBeenCalledWith("error", expect.anything());
-    expect(videoBodies).toHaveLength(1);
     client.stop();
   });
 });

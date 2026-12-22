@@ -30,9 +30,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { graphemeFloor } from "@onicode/shared/String";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import type { ProjectConflictError } from "./ProjectService.ts";
+import { cutGraphemes } from "./WorktreeSetupTracker.ts";
 
 export class ProjectCloneTracker extends Context.Service<
   ProjectCloneTracker,
@@ -66,8 +66,7 @@ export interface ProjectCloneHooks {
     readonly projectId: ProjectId;
     readonly workspaceRoot: string;
     readonly subdirectory: string | null;
-    readonly operationId: string;
-  }) => Effect.Effect<string | undefined | void>;
+  }) => Effect.Effect<void>;
 }
 
 const DONE_RETENTION = "30 seconds";
@@ -78,7 +77,7 @@ const STALL_AFTER = "20 seconds";
 
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  return `${text.slice(0, graphemeFloor(text, maxLength - 1))}…`;
+  return `${cutGraphemes(text, maxLength - 1)}…`;
 }
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -165,7 +164,6 @@ export const make = Effect.gen(function* () {
       readonly stage: ProjectCloneStage;
       readonly percent: number | null;
       readonly detail: string | null;
-      readonly lfsDownloadBytes?: number;
     },
   ) =>
     modify(projectId, (tracked) => ({
@@ -176,7 +174,6 @@ export const make = Effect.gen(function* () {
         percent: update.percent,
         detail:
           update.detail === null ? null : clampText(update.detail, PROJECT_CLONE_DETAIL_MAX_LENGTH),
-        lfsDownloadBytes: update.lfsDownloadBytes ?? null,
         stalled: false,
       },
     })).pipe(Effect.asVoid);
@@ -203,7 +200,6 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
     phase: "done" | "failed" | "cancelled",
     error: string | null,
-    workspaceRoot?: string,
   ) {
     const endedAt = yield* nowIso;
     yield* modify(projectId, (tracked) => ({
@@ -216,7 +212,6 @@ export const make = Effect.gen(function* () {
         percent: phase === "done" ? 100 : tracked.snapshot.percent,
         stalled: false,
         error: error === null ? null : clampText(error, PROJECT_CLONE_ERROR_MAX_LENGTH),
-        ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
       },
     }));
     if (phase === "done") yield* scheduleRemoval(projectId);
@@ -264,26 +259,10 @@ export const make = Effect.gen(function* () {
               projectId,
               workspaceRoot: tracked.input.destinationPath,
               subdirectory: tracked.input.subdirectory,
-              operationId: `${tracked.snapshot.startedAt}:${tracked.snapshot.sequence}`,
             })
-            .pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("ProjectCloneTracker.onCloned failed", cause).pipe(
-                  Effect.as(undefined),
-                ),
-              ),
-            ),
+            .pipe(Effect.ignoreCause({ log: true })),
         ),
-        Effect.flatMap((workspaceRoot) =>
-          finish(
-            projectId,
-            "done",
-            null,
-            typeof workspaceRoot === "string" && workspaceRoot.length > 0
-              ? workspaceRoot
-              : undefined,
-          ),
-        ),
+        Effect.andThen(finish(projectId, "done", null)),
       ),
     ).pipe(Effect.ignoreCause());
 
@@ -438,24 +417,20 @@ export const make = Effect.gen(function* () {
       }
       yield* repositories.discardClone(tracked.input.destinationPath);
       const startedAt = yield* nowIso;
-      yield* modify(projectId, (entry) => {
-        const { workspaceRoot: _clearedWorkspaceRoot, ...restSnapshot } = entry.snapshot;
-        return {
-          ...entry,
-          snapshot: {
-            ...restSnapshot,
-            phase: "running",
-            stage: "connecting",
-            percent: null,
-            detail: null,
-            lfsDownloadBytes: null,
-            stalled: false,
-            error: null,
-            startedAt,
-            endedAt: null,
-          },
-        };
-      });
+      yield* modify(projectId, (entry) => ({
+        ...entry,
+        snapshot: {
+          ...entry.snapshot,
+          phase: "running",
+          stage: "connecting",
+          percent: null,
+          detail: null,
+          stalled: false,
+          error: null,
+          startedAt,
+          endedAt: null,
+        },
+      }));
       yield* launch(projectId);
       return true;
     },

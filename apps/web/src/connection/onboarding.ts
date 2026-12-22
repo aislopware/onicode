@@ -23,19 +23,6 @@ export const connectPairing = createRuntimeCommand(connectionAtomRuntime, {
     ),
 });
 
-export const connectTailnet = createRuntimeCommand(connectionAtomRuntime, {
-  label: "web:connection:connect-tailnet",
-  scheduler: onboardingScheduler,
-  concurrency: {
-    mode: "singleFlight",
-    key: (input: ConnectionOnboarding.TailnetConnectionInput) => JSON.stringify(input),
-  },
-  execute: (input: ConnectionOnboarding.TailnetConnectionInput) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.registerTailnet(input)),
-    ),
-});
-
 export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:connect-ssh",
   scheduler: onboardingScheduler,
@@ -49,24 +36,23 @@ export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime,
     ),
 });
 
-export const connectProfileVoucher = createRuntimeCommand(connectionAtomRuntime, {
-  label: "web:connection:connect-profile-voucher",
-  scheduler: onboardingScheduler,
-  concurrency: {
-    mode: "singleFlight",
-    key: (input: ConnectionOnboarding.ProfileVoucherConnectionInput) =>
-      `${input.voucher.targetEnvironmentId}:${input.voucher.nonce}`,
-  },
-  execute: (input: ConnectionOnboarding.ProfileVoucherConnectionInput) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.registerProfileVoucher(input)),
-    ),
-});
-
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:reaches-environment",
   execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.reaches(input)),
+    ),
+});
+
+export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:pair-route-directly",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.DirectPairingInput) => input.routeId,
+  },
+  execute: (input: ConnectionOnboarding.DirectPairingInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.pairDirectly(input)),
     ),
 });

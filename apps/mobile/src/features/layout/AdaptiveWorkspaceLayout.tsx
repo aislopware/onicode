@@ -86,7 +86,6 @@ import {
   ANDROID_WORKSPACE_RAIL_WIDTH,
 } from "./workspace/AndroidWorkspaceNavigation";
 import {
-  registerWorkspaceDetailLinkPreparer,
   selectWorkspaceDetail,
   type WorkspaceDetail,
   type WorkspaceDetailSheet,
@@ -223,21 +222,12 @@ export function Inspector(props: {
  * Actions whose identities never change, so a pane toggle doesn't re-render every screen that
  * holds one. Each call runs the latest render's handler.
  */
-function useStableActions(
-  actions: Required<AdaptiveWorkspaceActions> & {
-    readonly prepareDetailLink: (detail: WorkspaceDetail) => void;
-  },
-): AdaptiveWorkspaceActions {
+function useStableActions(actions: Required<AdaptiveWorkspaceActions>): AdaptiveWorkspaceActions {
   const latest = useRef(actions);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- points the stable actions at the handlers this commit rendered
   useLayoutEffect(() => {
     latest.current = actions;
   });
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers this workspace layout to prepare deep links and notification taps
-  useEffect(
-    () => registerWorkspaceDetailLinkPreparer((detail) => latest.current.prepareDetailLink(detail)),
-    [],
-  );
   const [stable] = useState((): AdaptiveWorkspaceActions => ({
     startNewTask: () => latest.current.startNewTask(),
     selectDetail: (detail, sheet) => latest.current.selectDetail(detail, sheet),
@@ -578,11 +568,9 @@ function AdaptiveWorkspaceLayoutContent(
   ) => {
     const state = rootStackState(navigation);
     if (!state) return;
-    const { workspace: routes, overlays } = workspaceRoutesOf(
-      state.routes.slice(0, state.index + 1),
-    );
+    const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
     const next = workspaceTabNavigationState(
-      { ...state, routes },
+      { ...state, routes: workspace },
       tab,
       currentWorkspaceSelections(),
       {
@@ -593,7 +581,7 @@ function AdaptiveWorkspaceLayoutContent(
       },
     );
     if (tab === "threads") {
-      const reopened = threadReopenedByTab(routes, next.routes, currentWorkspaceSelections());
+      const reopened = threadReopenedByTab(workspace, next.routes, currentWorkspaceSelections());
       if (reopened !== "unchanged") markWorkspaceThreadReopened(reopened);
     }
     if (layout.variant === "medium") {
@@ -604,21 +592,17 @@ function AdaptiveWorkspaceLayoutContent(
   };
   const handleOpenSettings = () => openWorkspaceTab("settings");
 
-  function prepareDetailSelection(detail: WorkspaceDetail) {
-    if (Platform.OS === "android") Keyboard.dismiss();
-    setFileInspectorPreferredVisible(false);
-    setInspectorSheetRoute(null);
-    if (layout.variant === "medium") setPrimarySidebarVisible(false);
-    workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
-    // A chat the user selects is theirs, also when the app had reopened that same chat.
-    if (detail.name === "Thread") markWorkspaceThreadReopened(undefined);
-    startOpeningDetail(detail);
-  }
-
   /** The one way to show a page in the detail column; see `selectWorkspaceDetail`. */
   function handleSelectDetail(detail: WorkspaceDetail, sheet?: WorkspaceDetailSheet) {
     threadSelectionDeferral.run(() => {
-      prepareDetailSelection(detail);
+      if (Platform.OS === "android") Keyboard.dismiss();
+      setFileInspectorPreferredVisible(false);
+      setInspectorSheetRoute(null);
+      if (layout.variant === "medium") setPrimarySidebarVisible(false);
+      workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
+      // A chat the user selects is theirs, also when the app had reopened that same chat.
+      if (detail.name === "Thread") markWorkspaceThreadReopened(undefined);
+      startOpeningDetail(detail);
       navigation.dispatch(selectWorkspaceDetail(detail, sheet));
     });
   }
@@ -979,7 +963,6 @@ function AdaptiveWorkspaceLayoutContent(
   const actions = useStableActions({
     startNewTask: handleStartNewTask,
     selectDetail: handleSelectDetail,
-    prepareDetailLink: prepareDetailSelection,
     registerWorkspaceInspector,
     setPrimarySidebarSearchQuery,
     showInspector,

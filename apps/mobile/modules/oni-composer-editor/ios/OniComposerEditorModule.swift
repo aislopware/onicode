@@ -6,39 +6,7 @@ enum OniComposerClipboard {
 
   // Pasted thread links become chips in JS; packages/shared/src/threadLinks.ts parses them.
   static func hasThreadLink(_ text: String) -> Bool {
-    text.contains("oni-thread://v2/") || text.contains("oni-thread://v3/")
-  }
-
-  // JS keeps a rich-text link's destination; packages/shared/src/pastedMarkdownLinks.ts restores it.
-  static func hasWebLink(_ html: String) -> Bool {
-    html.range(of: #"<a\s[^>]*href"#, options: [.regularExpression, .caseInsensitive]) != nil
-  }
-
-  /// Notes and other UIKit apps copy rich text as RTF without HTML; their links reach JS as anchors,
-  /// with the RTF's own text for a pasteboard that carries no plain rendition.
-  static func rtfLinks(_ board: UIPasteboard) -> (html: String, text: String)? {
-    guard let data = board.data(forPasteboardType: "public.rtf"),
-          let text = try? NSAttributedString(
-            data: data,
-            options: [.documentType: NSAttributedString.DocumentType.rtf],
-            documentAttributes: nil
-          ) else { return nil }
-    let escape = { (raw: String) in
-      raw.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-        .replacingOccurrences(of: "\"", with: "&quot;")
-    }
-    var html = ""
-    var linked = false
-    text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-      let run = escape(text.attributedSubstring(from: range).string)
-      if let href = (value as? URL)?.absoluteString ?? value as? String {
-        linked = true
-        html += "<a href=\"\(escape(href))\">\(run)</a>"
-      } else {
-        html += run
-      }
-    }
-    return linked ? (html, text.string) : nil
+    text.contains("oni-thread://v2/") || text.contains("https://app.t3.codes/threads/")
   }
 
   private static func filteredFragment(for text: String, fragment: String) -> (encoded: Data, attribute: String)? {
@@ -95,14 +63,6 @@ enum OniComposerClipboard {
     UIPasteboard.general.items = [items]
   }
 
-  // Keeps the item's other types, such as the HTML and RTF a selection copy carries.
-  static func replaceText(_ text: String) {
-    let board = UIPasteboard.general
-    var item = board.items.first ?? [:]
-    item["public.utf8-plain-text"] = text
-    board.items = [item]
-  }
-
   static func attach(text: String, fragment: String, expectedText: String? = nil) {
     guard let filtered = filteredFragment(for: text, fragment: fragment) else { return }
     let board = UIPasteboard.general
@@ -139,12 +99,6 @@ public class OniComposerEditorModule: Module {
   @MainActor
   func writeContextClipboard(text: String, fragment: String) async {
     OniComposerClipboard.write(text: text, fragment: fragment)
-  }
-
-  @JS
-  @MainActor
-  func replaceClipboardText(text: String) async {
-    OniComposerClipboard.replaceText(text)
   }
 
   @JS
@@ -206,14 +160,8 @@ public class OniComposerEditorModule: Module {
       Prop("alternateSubmitTitle") { (view: OniComposerEditorView, title: String) in
         view.setAlternateSubmitTitle(title)
       }
-      Prop("keyCommandTitles") { (view: OniComposerEditorView, titles: [String: String]) in
-        view.setKeyCommandTitles(titles)
-      }
       Prop("enterBehavior") { (view: OniComposerEditorView, behavior: String) in
         view.setEnterBehavior(behavior)
-      }
-      Prop("promptRecallEnabled") { (view: OniComposerEditorView, enabled: Bool) in
-        view.setPromptRecallEnabled(enabled)
       }
       Prop("textPasteThresholdBytes") { (view: OniComposerEditorView, threshold: Int) in
         view.setTextPasteThresholdBytes(threshold)
@@ -228,9 +176,8 @@ public class OniComposerEditorModule: Module {
         "onComposerFocus",
         "onComposerBlur",
         "onComposerSubmit",
-        "onComposerRecallPrompt",
         "onComposerPasteImages",
-        "onComposerImageReadStart",
+        "onComposerPasteImagesPending",
         "onComposerContextPress",
         "onComposerPasteContext",
         "onComposerPasteText",

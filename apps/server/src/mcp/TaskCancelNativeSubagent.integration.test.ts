@@ -63,13 +63,13 @@ const provider: ServerProvider = {
 
 // Cancellation races with turn completion and checkpoint capture; "recorded" restarts before the Stop outbox runs.
 const cancelBackgroundOnlyTask = (
-  background: "subagent" | "command" | "none",
+  background: "subagent" | "command",
   {
     cancelAt = "settled",
     remote = false,
   }: {
     readonly remote?: boolean;
-    readonly cancelAt?: "settled" | "checkpoint" | "recorded" | "delegate" | "turn" | "monitor";
+    readonly cancelAt?: "settled" | "checkpoint" | "recorded" | "delegate";
   } = {},
 ) =>
   Effect.scoped(
@@ -285,11 +285,9 @@ const cancelBackgroundOnlyTask = (
         const started = yield* watch((event) =>
           background === "subagent"
             ? event.type === "subagent.updated" && event.payload.id === subagentId
-            : background === "none"
-              ? event.type === "runtime-request.updated" && event.payload.id === "request:unrelated"
-              : event.type === "provider-thread.updated" &&
-                event.threadId === task.childThreadId &&
-                (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
+            : event.type === "provider-thread.updated" &&
+              event.threadId === task.childThreadId &&
+              (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
         );
         // An async question the child asked during its turn, and one no run of this task owns.
         const question = (id: string, nodeId: NodeId) =>
@@ -311,11 +309,7 @@ const cancelBackgroundOnlyTask = (
         for (const event of [
           question("request:owned", child.turn.rootNodeId),
           question("request:unrelated", NodeId.make("node:unrelated")),
-          ...(background === "subagent"
-            ? nativeSubagentEvents
-            : background === "command"
-              ? shellEvents
-              : []),
+          ...(background === "subagent" ? nativeSubagentEvents : shellEvents),
         ]) {
           yield* Queue.offer(child.events, event);
         }
@@ -381,13 +375,10 @@ const cancelBackgroundOnlyTask = (
           assert.equal(delegated.status, "starting");
           return undefined;
         }
-        const before = yield* service.taskStatus(scope, { taskId: task.id });
+        const before = yield* service.taskStatus(scope, task.id);
         assert.equal(before.status, "running");
         // The child's run completes when its turn ends, before its checkpoint capture runs.
-        assert.equal(
-          before.workState,
-          cancelAt === "turn" || background === "none" ? "working" : "waiting_for_children",
-        );
+        assert.equal(before.workState, "waiting_for_children");
 
         const parentTask = Effect.map(orchestrator.getThreadProjection(parentThreadId), (parent) =>
           parent.subagents.find((entry) => entry.id === task.id),
@@ -466,14 +457,11 @@ const cancelBackgroundOnlyTask = (
         }
         // Stop reached the provider turn that owns the shell.
         if (background === "command") assert.deepEqual(interrupted, [["bg-sleep"]]);
-        assert.equal(childAfter.runs.length, cancelAt === "monitor" || cancelAt === "turn" ? 2 : 1);
-        // A Stop accepted before the run's checkpoint settled it ends that run as interrupted,
-        // unless its turn had ended with nothing left to stop.
+        assert.equal(childAfter.runs.length, 1);
+        // A Stop accepted before the run's checkpoint settled it ends that run as interrupted.
         assert.equal(
           childAfter.runs.find((run) => run.id === child.turn.runId)?.status,
-          background !== "none" && (cancelAt === "checkpoint" || cancelAt === "turn")
-            ? "interrupted"
-            : "completed",
+          cancelAt === "checkpoint" ? "interrupted" : "completed",
         );
         assert.deepEqual(
           childAfter.runtimeRequests.map((request) => [request.id, request.status]),
@@ -483,7 +471,7 @@ const cancelBackgroundOnlyTask = (
           ],
         );
 
-        const after = yield* service.taskStatus(scope, { taskId: task.id });
+        const after = yield* service.taskStatus(scope, task.id);
         assert.equal(after.status, "interrupted");
         assert.equal(after.workState, "result_available");
         const settledTask = yield* parentTask;
@@ -504,7 +492,7 @@ const cancelBackgroundOnlyTask = (
         const task = (yield* orchestrator.getThreadProjection(
           stopped.scope.thread!.threadId,
         )).subagents.find((entry) => entry.id === stopped.taskId);
-        const status = yield* service.taskStatus(stopped.scope, { taskId: stopped.taskId });
+        const status = yield* service.taskStatus(stopped.scope, stopped.taskId);
         assert.equal(status.status, "interrupted");
         assert.equal(status.summary, task?.result);
         assert.equal(task?.status, "interrupted");
@@ -524,10 +512,6 @@ it.effect("task_cancel ends a delegated child's background shell command", () =>
 
 it.effect("task_cancel ends background work while the child's run captures its checkpoint", () =>
   cancelBackgroundOnlyTask("command", { cancelAt: "checkpoint" }),
-);
-
-it.effect("task_cancel settles a child that left nothing running while its run captures", () =>
-  cancelBackgroundOnlyTask("none", { cancelAt: "checkpoint" }),
 );
 
 it.effect("cancellation and Stop commit together and recover before the outbox ran", () =>

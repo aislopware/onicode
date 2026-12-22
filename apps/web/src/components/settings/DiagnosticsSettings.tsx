@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { moveChartBarFocus } from "./chartBarFocus";
+
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { resolveUsageAccess } from "@onicode/client-runtime/state/usage-access";
 import { environmentSession } from "../../state/session";
@@ -8,20 +8,20 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { AuthEnvironmentMaintainScope } from "@onicode/contracts";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
-  TriangleAlertIcon as AlertTriangleIcon,
+  AlertTriangleIcon,
   CopyIcon,
   FolderOpenIcon,
   InfoIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-} from "~/icons";
+} from "lucide-react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 import type {
   ServerProcessDiagnosticsEntry,
@@ -31,7 +31,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-import { formatBytes } from "@onicode/client-runtime/byteSize";
+import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
@@ -48,7 +48,6 @@ import {
   formatProcessName,
   formatShortProcessName,
 } from "./DiagnosticsSettings.logic";
-import { ErrorReportingSettings } from "./ErrorReportingSettings";
 import { ExpandableText } from "./ExpandableText";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
 import {
@@ -90,15 +89,15 @@ export function StatBlock({
 }) {
   const gt = useGT();
   return (
-    <div className="min-w-0 border-border px-4 py-3 sm:px-5">
-      <div className="flex min-w-0 items-center gap-1.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+    <div className="min-w-0 border-border/60 px-4 py-3 sm:px-5">
+      <div className="flex min-w-0 items-center gap-1.5 text-2xs font-medium uppercase tracking-widest text-muted-foreground/70">
         <span className="min-w-0 truncate">{label}</span>
         {tooltip ? (
           <SharedTooltipTrigger
             render={
               <button
                 type="button"
-                className="cursor-pointer inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                className="cursor-pointer inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground/60 hover:text-foreground"
                 aria-label={gt`${{ label }} details`}
               >
                 <InfoIcon className="size-3" />
@@ -125,19 +124,19 @@ function StatsGrid({ children }: { children: ReactNode }) {
   return (
     <div className="relative grid grid-cols-2 sm:grid-cols-4">
       <span
-        className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-border"
+        className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-border/60"
         aria-hidden
       />
       <span
-        className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-border sm:hidden"
+        className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-border/60 sm:hidden"
         aria-hidden
       />
       <span
-        className="pointer-events-none absolute inset-y-0 left-1/4 hidden w-px bg-border sm:block"
+        className="pointer-events-none absolute inset-y-0 left-1/4 hidden w-px bg-border/60 sm:block"
         aria-hidden
       />
       <span
-        className="pointer-events-none absolute inset-y-0 left-3/4 hidden w-px bg-border sm:block"
+        className="pointer-events-none absolute inset-y-0 left-3/4 hidden w-px bg-border/60 sm:block"
         aria-hidden
       />
       {children}
@@ -178,7 +177,7 @@ function DiagnosticsTable({
             ))}
           </colgroup>
         ) : null}
-        <thead className="border-b border-border text-2xs uppercase tracking-wider text-muted-foreground">
+        <thead className="border-b border-border/60 text-2xs uppercase tracking-widest text-muted-foreground/70">
           <tr>
             {headers.map((header, index) => (
               <th
@@ -193,7 +192,7 @@ function DiagnosticsTable({
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-border">{children}</tbody>
+        <tbody className="divide-y divide-border/60">{children}</tbody>
       </table>
     </ScrollArea>
   );
@@ -329,7 +328,6 @@ function ProcessDiagnosticsTable({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
   const [collapsedPids, setCollapsedPids] = useState<ReadonlySet<number>>(() => new Set());
   const visibleProcesses = visibleProcessTree(processes, collapsedPids);
 
@@ -346,7 +344,7 @@ function ProcessDiagnosticsTable({
   };
 
   return (
-    <div className="border-t border-border">
+    <div className="border-t border-border/60">
       <ScrollArea
         radius="none"
         chainVerticalScroll
@@ -364,7 +362,7 @@ function ProcessDiagnosticsTable({
             <col className="w-[11%]" />
             <col className="w-[6%]" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border bg-card text-2xs uppercase tracking-wider text-muted-foreground">
+          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70">
             <tr>
               <th className="px-4 py-2 font-semibold sm:pl-5">
                 <T>Name</T>
@@ -389,7 +387,7 @@ function ProcessDiagnosticsTable({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border">
+          <tbody className="divide-y divide-border/50">
             {visibleProcesses.length === 0 ? (
               <tr>
                 <td colSpan={7} className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
@@ -398,7 +396,7 @@ function ProcessDiagnosticsTable({
               </tr>
             ) : null}
             {visibleProcesses.map((process) => (
-              <tr key={process.pid} className="hover:bg-accent/60">
+              <tr key={process.pid} className="hover:bg-muted/20">
                 <td className="px-4 py-2 align-middle sm:pl-5">
                   <ProcessNameCell
                     process={process}
@@ -407,10 +405,10 @@ function ProcessDiagnosticsTable({
                   />
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatCpuPercent(process.cpuPercent, locale)}%
+                  {formatCpuPercent(process.cpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatBytes(process.rssBytes, locale, m)}
+                  {formatBytes(process.rssBytes)}
                 </td>
                 <td className="px-3 py-2 align-middle text-muted-foreground">
                   <SharedTooltipTrigger
@@ -491,29 +489,23 @@ function ProcessResourceHistoryChart({
   }>;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
   const maxCpuPercent = Math.max(1, ...buckets.map((bucket) => bucket.maxCpuPercent));
 
   return (
-    <div className="border-t border-border px-4 py-3 sm:px-5">
-      <div
-        className="flex h-28 items-end gap-1 overflow-hidden rounded-sm bg-muted p-2"
-        onKeyDown={moveChartBarFocus}
-      >
-        {buckets.map((bucket, index) => {
+    <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+      <div className="flex h-28 items-end gap-1 overflow-hidden rounded-sm bg-muted/10 p-2">
+        {buckets.map((bucket) => {
           const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
           const averageHeight = Math.max(2, (bucket.avgCpuPercent / maxCpuPercent) * 100);
           return (
             <SharedTooltipTrigger
               key={DateTime.formatIso(bucket.startedAt)}
               render={
-                <div
-                  role="img"
-                  aria-label={gt`Average CPU ${{ average: formatCpuPercent(bucket.avgCpuPercent, locale) }}%, peak CPU ${{ peak: formatCpuPercent(bucket.maxCpuPercent, locale) }}%`}
-                  tabIndex={index === 0 ? 0 : -1}
-                  className="flex h-full min-w-1 flex-1 items-end rounded-sm outline-none focus-visible:outline-ring-inset"
-                >
+                <div className="flex h-full min-w-1 flex-1 items-end">
                   <div className="relative h-full w-full">
+                    <span className="sr-only">
+                      {gt`Average CPU ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak CPU ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
+                    </span>
                     <div
                       className="absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15 transition-colors"
                       style={{ height: `${peakHeight}%` }}
@@ -525,7 +517,7 @@ function ProcessResourceHistoryChart({
                   </div>
                 </div>
               }
-              label={gt`Avg ${{ average: formatCpuPercent(bucket.avgCpuPercent, locale) }}%, peak ${{ peak: formatCpuPercent(bucket.maxCpuPercent, locale) }}%`}
+              label={gt`Avg ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
             />
           );
         })}
@@ -572,14 +564,13 @@ function ProcessResourceHistoryTable({
   emptyLabel: string;
 }) {
   const m = useMessages();
-  const locale = useFormattingLocale();
   const shallowestChildDepth = processes.reduce<number | null>((minDepth, process) => {
     if (process.isServerRoot) return minDepth;
     return minDepth === null ? process.depth : Math.min(minDepth, process.depth);
   }, null);
 
   return (
-    <div className="border-t border-border">
+    <div className="border-t border-border/60">
       <ScrollArea
         chainVerticalScroll
         scrollFade
@@ -597,7 +588,7 @@ function ProcessResourceHistoryTable({
             <col className="w-[16%]" />
             <col className="w-[10%]" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border bg-card text-2xs uppercase tracking-wider text-muted-foreground">
+          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70">
             <tr>
               <th className="px-4 py-2 font-semibold sm:pl-5">
                 <T>Process</T>
@@ -625,7 +616,7 @@ function ProcessResourceHistoryTable({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border">
+          <tbody className="divide-y divide-border/50">
             {processes.length === 0 ? (
               <tr>
                 <td colSpan={8} className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
@@ -634,7 +625,7 @@ function ProcessResourceHistoryTable({
               </tr>
             ) : null}
             {processes.map((process) => (
-              <tr key={process.processKey} className="hover:bg-accent/60">
+              <tr key={process.processKey} className="hover:bg-muted/20">
                 <td className="px-4 py-2 align-middle sm:pl-5">
                   <ResourceHistoryProcessNameCell
                     process={process}
@@ -649,16 +640,16 @@ function ProcessResourceHistoryTable({
                   {formatCpuTime(process.cpuSecondsApprox, m)}
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatCpuPercent(process.currentCpuPercent, locale)}%
+                  {formatCpuPercent(process.currentCpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatCpuPercent(process.avgCpuPercent, locale)}%
+                  {formatCpuPercent(process.avgCpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatCpuPercent(process.maxCpuPercent, locale)}%
+                  {formatCpuPercent(process.maxCpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatBytes(process.maxRssBytes, locale, m)}
+                  {formatBytes(process.maxRssBytes)}
                 </td>
                 <td className="px-3 py-2 align-middle text-muted-foreground">
                   <SharedTooltipTrigger
@@ -685,7 +676,7 @@ function DiagnosticsLastChecked({ checkedAt }: { checkedAt: DateTime.Utc | null 
 
   if (relative.status === "missing") {
     return (
-      <span className="text-2xs text-muted-foreground">
+      <span className="text-2xs text-muted-foreground/50">
         <T>Checking</T>
       </span>
     );
@@ -693,14 +684,14 @@ function DiagnosticsLastChecked({ checkedAt }: { checkedAt: DateTime.Utc | null 
 
   if (relative.status === "invalid") {
     return (
-      <span className="text-2xs text-muted-foreground">
+      <span className="text-2xs text-muted-foreground/50">
         <T>Checked unavailable</T>
       </span>
     );
   }
 
   return (
-    <span className="text-2xs text-muted-foreground">
+    <span className="text-2xs text-muted-foreground/60">
       {relative.suffix ? (
         <T context="the time is an elapsed time such as 5m">
           Checked{" "}
@@ -752,8 +743,7 @@ export function DiagnosticsSettingsPanel() {
 function DiagnosticsSettingsBody() {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
-  const countFormat = new Intl.NumberFormat(locale);
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const { environment } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const canMaintainEnvironment = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
@@ -995,14 +985,12 @@ function DiagnosticsSettingsBody() {
           />
           <StatBlock
             label={gt`CPU`}
-            value={
-              processData ? `${formatCpuPercent(processData.totalCpuPercent, locale)}%` : "..."
-            }
+            value={processData ? `${formatCpuPercent(processData.totalCpuPercent)}%` : "..."}
             tooltip={gt`Total CPU across live child processes of the current server process. The desktop shell and other parent processes are not included.`}
           />
           <StatBlock
             label={gt`Memory`}
-            value={processData ? formatBytes(processData.totalRssBytes, locale, m) : "..."}
+            value={processData ? formatBytes(processData.totalRssBytes) : "..."}
             tooltip={gt`Total resident memory across live child processes of the current server process. The desktop shell and other parent processes are not included.`}
           />
           <StatBlock
@@ -1011,7 +999,7 @@ function DiagnosticsSettingsBody() {
           />
         </StatsGrid>
         {processDiagnosticsError || processError ? (
-          <div className="space-y-2 border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-5">
+          <div className="space-y-2 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
             {processDiagnosticsError ? (
               <div className="flex items-start gap-2 text-destructive">
                 <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
@@ -1033,7 +1021,7 @@ function DiagnosticsSettingsBody() {
           onSignal={signalProcess}
           emptyLabel={
             isProcessInitialLoading
-              ? gt`Loading live processes…`
+              ? gt`Loading live processes...`
               : gt`No live descendant processes found.`
           }
         />
@@ -1073,7 +1061,7 @@ function DiagnosticsSettingsBody() {
               resourceData
                 ? resourceData.sampleIntervalMs === 0
                   ? gt`On demand`
-                  : formatDiagnosticsDuration(resourceData.sampleIntervalMs, locale)
+                  : formatDiagnosticsDuration(resourceData.sampleIntervalMs)
                 : "..."
             }
           />
@@ -1083,7 +1071,7 @@ function DiagnosticsSettingsBody() {
           />
         </StatsGrid>
         {processResourceError || resourceError ? (
-          <div className="space-y-2 border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-5">
+          <div className="space-y-2 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
             {processResourceError ? (
               <div className="flex items-start gap-2 text-destructive">
                 <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
@@ -1103,7 +1091,7 @@ function DiagnosticsSettingsBody() {
           processes={resourceData?.topProcesses ?? []}
           emptyLabel={
             isResourceInitialLoading
-              ? gt`Collecting process resource samples…`
+              ? gt`Collecting process resource samples...`
               : gt`No process resource samples found for this window.`
           }
         />
@@ -1159,7 +1147,7 @@ function DiagnosticsSettingsBody() {
             value={data ? countFormat.format(data.slowSpanCount) : "..."}
             tooltip={
               data
-                ? gt`Spans with a duration of ${{ duration: formatDiagnosticsDuration(data.slowSpanThresholdMs, locale) }} or longer.`
+                ? gt`Spans with a duration of ${{ duration: formatDiagnosticsDuration(data.slowSpanThresholdMs) }} or longer.`
                 : gt`Spans at or above the configured slow-span threshold.`
             }
             tone={data && data.slowSpanCount > 0 ? "warning" : "default"}
@@ -1171,7 +1159,7 @@ function DiagnosticsSettingsBody() {
           />
         </StatsGrid>
         {openLogsDirectoryError || traceDiagnosticsError || error ? (
-          <div className="space-y-2 border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-5">
+          <div className="space-y-2 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
             {openLogsDirectoryError ? (
               <div className="flex items-start gap-2 text-destructive">
                 <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
@@ -1215,7 +1203,7 @@ function DiagnosticsSettingsBody() {
                   <ExpandableText text={failure.cause} />
                 </td>
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDiagnosticsDuration(failure.durationMs, locale)}
+                  {formatDiagnosticsDuration(failure.durationMs)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5">
                   <RelativeTimeNoWrap value={failure.endedAt} />
@@ -1225,7 +1213,7 @@ function DiagnosticsSettingsBody() {
           </DiagnosticsTable>
         ) : (
           <EmptyRows
-            label={isInitialLoading ? gt`Loading failures…` : gt`No failed spans found.`}
+            label={isInitialLoading ? gt`Loading failures...` : gt`No failed spans found.`}
           />
         )}
       </SettingsSection>
@@ -1255,7 +1243,9 @@ function DiagnosticsSettingsBody() {
           </DiagnosticsTable>
         ) : (
           <EmptyRows
-            label={isInitialLoading ? gt`Loading failure groups…` : gt`No repeated failures found.`}
+            label={
+              isInitialLoading ? gt`Loading failure groups...` : gt`No repeated failures found.`
+            }
           />
         )}
       </SettingsSection>
@@ -1273,7 +1263,7 @@ function DiagnosticsSettingsBody() {
                   {span.name}
                 </td>
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDiagnosticsDuration(span.durationMs, locale)}
+                  {formatDiagnosticsDuration(span.durationMs)}
                 </td>
                 <td className="w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground">
                   <RelativeTimeNoWrap value={span.endedAt} />
@@ -1285,7 +1275,7 @@ function DiagnosticsSettingsBody() {
             ))}
           </DiagnosticsTable>
         ) : (
-          <EmptyRows label={isInitialLoading ? gt`Loading slow spans…` : gt`No spans found.`} />
+          <EmptyRows label={isInitialLoading ? gt`Loading slow spans...` : gt`No spans found.`} />
         )}
       </SettingsSection>
 
@@ -1306,7 +1296,7 @@ function DiagnosticsSettingsBody() {
                 <col className="w-[26%]" />
                 <col className="w-[30%]" />
               </colgroup>
-              <thead className="border-b border-border text-2xs uppercase tracking-wider text-muted-foreground">
+              <thead className="border-b border-border/60 text-2xs uppercase tracking-widest text-muted-foreground/70">
                 <tr>
                   <th className="whitespace-nowrap px-4 py-2.5 font-semibold sm:pl-5">
                     <T>Time</T>
@@ -1325,17 +1315,17 @@ function DiagnosticsSettingsBody() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className="divide-y divide-border/60">
                 {data.latestWarningAndErrorLogs.map((event) => (
                   <tr
                     key={`${event.traceId}:${event.spanId}:${DateTime.formatIso(event.seenAt)}:${event.message}`}
-                    className="hover:bg-accent/60"
+                    className="hover:bg-muted/15"
                   >
                     <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground sm:pl-5">
                       <RelativeTimeNoWrap value={event.seenAt} />
                     </td>
                     <td className="px-4 py-3 align-top">
-                      <span className="inline-flex rounded-sm bg-muted px-1.5 py-0.5 font-mono text-2xs font-medium uppercase text-foreground/80">
+                      <span className="inline-flex rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-medium uppercase text-foreground/80">
                         {event.level}
                       </span>
                     </td>
@@ -1359,7 +1349,7 @@ function DiagnosticsSettingsBody() {
           </ScrollArea>
         ) : (
           <EmptyRows
-            label={isInitialLoading ? gt`Loading recent logs…` : gt`No warnings or errors found.`}
+            label={isInitialLoading ? gt`Loading recent logs...` : gt`No warnings or errors found.`}
           />
         )}
       </SettingsSection>
@@ -1383,19 +1373,18 @@ function DiagnosticsSettingsBody() {
                   {countFormat.format(span.failureCount)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDiagnosticsDuration(span.averageDurationMs, locale)}
+                  {formatDiagnosticsDuration(span.averageDurationMs)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums last:sm:pr-5">
-                  {formatDiagnosticsDuration(span.maxDurationMs, locale)}
+                  {formatDiagnosticsDuration(span.maxDurationMs)}
                 </td>
               </tr>
             ))}
           </DiagnosticsTable>
         ) : (
-          <EmptyRows label={isInitialLoading ? gt`Loading span names…` : gt`No spans found.`} />
+          <EmptyRows label={isInitialLoading ? gt`Loading span names...` : gt`No spans found.`} />
         )}
       </SettingsSection>
-      {exportFormEnvironmentId === environmentId && <ErrorReportingSettings />}
       {exportFormEnvironmentId === environmentId && <TelemetryExportSettings />}
     </SettingsPageContainer>
   );

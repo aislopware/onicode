@@ -10,15 +10,13 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@onicode/contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "~/icons";
-import { T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
-import { refreshUsageLimits } from "@onicode/client-runtime/state/usage";
+import { environmentIdsKey, refreshUsageLimits } from "@onicode/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -79,7 +77,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   WorkspaceBreadcrumb,
@@ -192,18 +189,14 @@ export function UsagePage() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const locale = useLocale();
   const m = useMessages();
-  const optionShortcut = (
-    option: (typeof METRIC_OPTIONS)[number] | (typeof WINDOW_OPTIONS)[number],
-  ) =>
-    shortcutLabelForCommand(keybindings, option.command, {
-      context: { usagePageOpen: true },
-    });
   const shortcutTitle = (
     option: (typeof METRIC_OPTIONS)[number] | (typeof WINDOW_OPTIONS)[number],
   ) => {
-    const shortcut = optionShortcut(option);
+    const shortcut = shortcutLabelForCommand(keybindings, option.command, {
+      context: { usagePageOpen: true },
+    });
     return shortcut ? gt`${{ label: m(option.label) }} (${{ shortcut }})` : m(option.label);
   };
   const [windowSelection, setWindowSelection] = useState(() => ({
@@ -369,8 +362,7 @@ export function UsagePage() {
           presentation.serverConfig !== null &&
           (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
       )
-      .map(([environmentId]) => environmentId)
-      .sort(),
+      .map(([environmentId]) => environmentId),
   );
   const autoRefreshLimits = useEffectEvent(() => {
     void refreshLimits(true);
@@ -449,14 +441,9 @@ export function UsagePage() {
             }}
           >
             {WINDOW_OPTIONS.map((option) => (
-              <Tooltip key={option.days}>
-                <TooltipTrigger render={<Toggle value={String(option.days)} />}>
-                  {m(option.label)}
-                </TooltipTrigger>
-                <TooltipPopup side="bottom" shortcut={optionShortcut(option)}>
-                  {m(option.label)}
-                </TooltipPopup>
-              </Tooltip>
+              <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+                {m(option.label)}
+              </Toggle>
             ))}
           </ToggleGroup>
         )}
@@ -470,14 +457,9 @@ export function UsagePage() {
           }}
         >
           {METRIC_OPTIONS.map((option) => (
-            <Tooltip key={option.value}>
-              <TooltipTrigger render={<Toggle value={option.value} />}>
-                {m(option.label)}
-              </TooltipTrigger>
-              <TooltipPopup side="bottom" shortcut={optionShortcut(option)}>
-                {m(option.label)}
-              </TooltipPopup>
-            </Tooltip>
+            <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
+              {m(option.label)}
+            </Toggle>
           ))}
         </ToggleGroup>
         <Button
@@ -668,7 +650,7 @@ function UsageOverview({
   readonly onSelectModel: (key: string) => void;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const locale = useLocale();
   const m = useMessages();
   const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const shownHourly = shownWindow.resolution === "hour";
@@ -734,7 +716,13 @@ function UsageOverview({
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <span>
                 <span className={figureClass(loadingPartial)}>
-                  {gt`${plural({ count: merged.sessions }, { one: part`${{ formatted: formatCount(merged.sessions, locale) }} session`, other: part`${{ formatted: formatCount(merged.sessions, locale) }} sessions` })}`}
+                  {gt`${plural(
+                    { count: merged.sessions },
+                    {
+                      one: part`${{ formatted: formatCount(merged.sessions, locale) }} session`,
+                      other: part`${{ formatted: formatCount(merged.sessions, locale) }} sessions`,
+                    },
+                  )}`}
                 </span>
                 {metric === "cost" && ` · ${gt`API estimate`}`}
               </span>
@@ -770,7 +758,11 @@ function UsageOverview({
             const totals = merged.providers.find((entry) => entry.provider === provider);
             const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
             const providerSessions = totals?.sessions ?? 0;
-            const sessionLabel = gt`${plural({ count: providerSessions }, { one: part`${{ formatted: formatCount(providerSessions, locale) }} session`, other: part`${{ formatted: formatCount(providerSessions, locale) }} sessions` })}`;
+            const formatted = formatCount(providerSessions, locale);
+            const sessionLabel = gt`${plural(
+              { count: providerSessions },
+              { one: part`${{ formatted }} session`, other: part`${{ formatted }} sessions` },
+            )}`;
             const providerLoading = loadingProviders.has(provider);
             const awaitingData = providerLoading && !providersWithData.has(provider);
             return (
@@ -985,7 +977,7 @@ function UsageOverview({
                   return (
                     <tr
                       key={key}
-                      className="relative border-b border-border text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-accent/60 has-focus-visible:bg-accent/60"
+                      className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
                     >
                       <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
                       <td className="py-2.5 text-left whitespace-normal">
@@ -1074,7 +1066,7 @@ function UsageOverview({
                   breakdownPeriods.map((period) => (
                     <tr
                       key={"hourStart" in period ? period.hourStart : period.day}
-                      className="border-b border-border transition-colors hover:bg-accent/60"
+                      className="border-b border-border/50 transition-colors hover:bg-muted/50"
                     >
                       <td className="py-2 pl-2 text-foreground">
                         {"hourStart" in period
@@ -1251,7 +1243,13 @@ function UsageEnvironmentFilter({
     ? gt`All environments`
     : selectedEnvironments.length === 1
       ? selectedEnvironments[0]!.label
-      : gt`${plural({ count: selectedEnvironments.length }, { one: part`${{ count: selectedEnvironments.length }} environments`, other: part`${{ count: selectedEnvironments.length }} environments` })}`;
+      : gt`${plural(
+          { count: selectedEnvironments.length },
+          {
+            one: part`${{ count: selectedEnvironments.length }} environments`,
+            other: part`${{ count: selectedEnvironments.length }} environments`,
+          },
+        )}`;
   const hasIssue =
     selectedEnvironments.some((environment) => environment.error !== null) ||
     contractMismatches.length > 0;
@@ -1404,7 +1402,13 @@ function UsageProviderFilter({
         ? gt`No providers`
         : visible.length === 1
           ? PROVIDER_PRESENTATION[visible[0]!].label
-          : gt`${plural({ count: visible.length }, { one: part`${{ count: visible.length }} providers`, other: part`${{ count: visible.length }} providers` })}`;
+          : gt`${plural(
+              { count: visible.length },
+              {
+                one: part`${{ count: visible.length }} providers`,
+                other: part`${{ count: visible.length }} providers`,
+              },
+            )}`;
 
   return (
     <Menu>

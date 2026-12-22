@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -86,52 +87,7 @@ const layerFor = (state: State) => {
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-rewind-" })),
     Layer.provide(layerNode),
   );
-  // Holds every new checkout's index locked until its background refresh is settled.
-  const layerGit = Layer.effect(
-    GitVcsDriver.GitVcsDriver,
-    Effect.gen(function* () {
-      const git = yield* GitVcsDriver.GitVcsDriver;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const indexLock = (cwd: string) =>
-        git
-          .execute({
-            operation: "rewind-test",
-            cwd,
-            args: ["rev-parse", "--git-path", "index.lock"],
-          })
-          .pipe(Effect.map((result) => path.resolve(cwd, result.stdout.trim())));
-      return {
-        ...git,
-        createWorktree: (...args: Parameters<typeof git.createWorktree>) =>
-          git.createWorktree(...args).pipe(
-            Effect.tap(({ worktree }) =>
-              // The real refresh swaps its own lock in, so it ends first.
-              git.settleIndexRefresh(worktree.path).pipe(
-                Effect.andThen(indexLock(worktree.path)),
-                Effect.flatMap((lock) => fileSystem.writeFileString(lock, "refresh")),
-                Effect.orDie,
-              ),
-            ),
-          ),
-        settleIndexRefresh: (cwd: string) =>
-          indexLock(cwd).pipe(
-            Effect.flatMap((lock) =>
-              // A test's own lock stays.
-              fileSystem
-                .readFileString(lock)
-                .pipe(
-                  Effect.flatMap((held) =>
-                    held === "refresh" ? fileSystem.remove(lock) : Effect.void,
-                  ),
-                ),
-            ),
-            Effect.ignore,
-          ),
-      };
-    }),
-  ).pipe(
-    Layer.provide(GitVcsDriver.layer),
+  const layerGit = GitVcsDriver.layer.pipe(
     Layer.provideMerge(layerConfig),
     Layer.provideMerge(layerNode),
   );
@@ -289,13 +245,17 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     { path: path.join(tmp, "web"), name: "web" },
   ];
   const plan = yield* taskFolders.plan({ projectId });
-  const { taskFolder } = yield* taskFolders.create({
-    plan: plan!,
-    branch,
-    projectStart: { refName: "main", baseRefName: "main" },
-    startFromOrigin: false,
-    projectCommands: "permitted",
-  });
+  // On the live clock a new worktree swaps in a refreshed index a second later, briefly holding
+  // index.lock; a rewind landing then fails. The test clock keeps that refresh in the foreground.
+  const { taskFolder } = yield* taskFolders
+    .create({
+      plan: plan!,
+      branch,
+      projectStart: { refName: "main", baseRefName: "main" },
+      startFromOrigin: false,
+      projectCommands: "permitted",
+    })
+    .pipe(Effect.provide(TestClock.layer()));
   const worktreePath = taskFolder.projectPath;
   const folders = {
     shop: worktreePath,

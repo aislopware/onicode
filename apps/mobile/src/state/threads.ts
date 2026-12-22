@@ -39,12 +39,8 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.commandHistoryAtom,
-  threadFamilies.rowSequence,
 );
-// Each change re-renders the thread screen, and a phone pays for that in battery and heat.
-export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {
-  notifyInterval: "100 millis",
-});
+export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
@@ -96,7 +92,6 @@ const steadyShells = createSteadyShellAtoms({
  * environments that miss it, not once per environment. Requests and removals do not wait.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
-export const steadyShellsHoldingEnvironmentIdsAtom = steadyShells.holdingEnvironmentIdsAtom;
 /** Environments whose listed rows may be out of date, after a short delay; see client-runtime. */
 export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironmentIdsAtom;
 /** The same, for hosts checking in rather than retrying: the header's syncing status. */

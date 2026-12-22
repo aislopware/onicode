@@ -1,11 +1,6 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@onicode/shared/HostProcess";
-import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,8 +8,6 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
-import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -208,58 +201,22 @@ const emptyRecording = (): RecordedRegistration => ({
 
 describe("DesktopLinuxUrlHandler", () => {
   it.each([
-    {
-      from: "Onicode-0.15.0.AppImage",
-      to: "Onicode-0.16.0.AppImage",
-      stable: "Onicode.AppImage",
-      replaced: true,
-    },
-    {
-      from: "Onicode-0.5.0-x86_64.AppImage",
-      to: "Onicode-0.16.0.AppImage",
-      stable: "Onicode.AppImage",
-      replaced: true,
-    },
-    {
-      from: "Onicode-0.15.0-arm64.AppImage",
-      to: "Onicode-0.16.0-arm64.AppImage",
-      stable: "Onicode-arm64.AppImage",
-      replaced: true,
-    },
-    {
-      from: "onicode.AppImage",
-      to: "Onicode-0.16.0.AppImage",
-      stable: "Onicode.AppImage",
-      replaced: false,
-    },
-    {
-      from: "../Onicode-0.15.0.AppImage",
-      to: "Onicode-0.16.0.AppImage",
-      stable: "Onicode.AppImage",
-      replaced: false,
-    },
-    {
-      from: "Onicode-0.16.0.AppImage",
-      to: "Onicode-0.16.0.AppImage",
-      stable: "Onicode.AppImage",
-      replaced: false,
-    },
-    { from: "Onicode-0.15.0.AppImage", to: "Onicode.AppImage", stable: null, replaced: false },
-  ])("moves $to to $stable after an update from $from", ({ from, to, stable, replaced }) => {
+    { from: "Onicode-0.1.8-x86_64.AppImage", to: "Onicode-x86_64.AppImage", restored: true },
+    { from: "Onicode-x86_64.AppImage", to: "Onicode-x86_64.AppImage", restored: false },
+  ])("finds the launch path an update from $from to $to removed", ({ from, to, restored }) => {
     for (const dir of ["/home/alice/Applications", '/home/al ice/My "100%" $Apps\\x']) {
       const previous = dir + "/" + from;
-      assert.deepEqual(
-        DesktopLinuxUrlHandler.versionFreeAppImageMigration({
-          previousEntry: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-            displayName: "Onicode",
-            execTarget: previous,
-            scheme: "onicode",
-          }),
+      const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
+        displayName: "Onicode (Beta)",
+        execTarget: previous,
+        scheme: "onicode",
+      });
+      assert.equal(
+        DesktopLinuxUrlHandler.replacedVersionedAppImagePath({
+          previousEntry,
           appImagePath: dir + "/" + to,
         }),
-        stable === null
-          ? null
-          : { stablePath: dir + "/" + stable, replacedPath: replaced ? previous : null },
+        restored ? previous : null,
       );
     }
   });
@@ -362,71 +319,4 @@ describe("DesktopLinuxUrlHandler", () => {
       assert.deepEqual(writeFailed.commands, []);
     });
   });
-
-  for (const stalledHelper of ["update-desktop-database", "xdg-mime"] as const) {
-    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-      `finishes registration after a timed-out ${stalledHelper} ignores SIGTERM`,
-      () =>
-        Effect.gen(function* () {
-          const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const nodeExecutable = yield* HostProcess.ExecutablePath;
-          const recorded = emptyRecording();
-          const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
-          const ready = yield* Deferred.make<void>();
-          const processSpawner = ChildProcessSpawner.make((command) =>
-            Effect.gen(function* () {
-              if (!ChildProcess.isStandardCommand(command)) {
-                return yield* Effect.die("expected a single registration command");
-              }
-              recorded.commands.push({ command: command.command, args: command.args.map(String) });
-              if (command.command !== stalledHelper) return mockProcess(0);
-              const child = yield* realSpawner.spawn(
-                ChildProcess.make(
-                  nodeExecutable,
-                  [
-                    "-e",
-                    // The watchdog makes the unfixed case exit with a distinguishable code.
-                    "process.on('SIGTERM', () => setTimeout(() => process.exit(99), 5000));" +
-                      "process.stdout.write('ready\\n'); setInterval(() => {}, 2147483647);",
-                  ],
-                  { ...command.options, stdout: "pipe" },
-                ),
-              );
-              yield* Deferred.succeed(spawned, child);
-              yield* Stream.runHead(child.stdout);
-              yield* Deferred.succeed(ready, undefined);
-              return child;
-            }),
-          );
-          const registration = yield* runRegister(recorded, { processSpawner }).pipe(
-            Effect.forkScoped,
-          );
-          const child = yield* Deferred.await(spawned);
-          yield* Effect.addFinalizer(() =>
-            child.isRunning.pipe(
-              Effect.flatMap((running) =>
-                running ? child.kill({ killSignal: "SIGKILL" }) : Effect.void,
-              ),
-              Effect.ignore,
-            ),
-          );
-          yield* Deferred.await(ready);
-          yield* TestClock.adjust("5 seconds");
-          yield* Fiber.join(registration);
-
-          const exit = yield* Effect.exit(child.exitCode);
-          if (Exit.isFailure(exit)) {
-            assert.include(Cause.pretty(exit.cause), "SIGKILL");
-          } else {
-            assert.fail(`${stalledHelper} exited with ${exit.value} instead of being force-killed`);
-          }
-          assert.deepEqual(
-            recorded.commands.map(({ command }) => command),
-            ["update-desktop-database", "xdg-mime"],
-          );
-        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    );
-  }
 });
-
-// The two app id spellings differ only by case, so they collide on macOS and Windows temp dirs.

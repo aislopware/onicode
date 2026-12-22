@@ -2,7 +2,7 @@ import { T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
 import * as Option from "effect/Option";
 import type { SshDeviceHostConfig } from "@onicode/contracts";
-import { CheckIcon, ChevronDownIcon, MonitorIcon, XIcon } from "~/icons";
+import { CheckIcon, ChevronDownIcon, MonitorIcon, XIcon } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
@@ -118,7 +118,12 @@ function DeviceHostEditorForm({
         <DialogDescription>
           {targets.length === 1
             ? gt`Connect from ${{ environment: targets[0]?.label }}.`
-            : gt`${plural({ count: targets.length }, { other: part`Connect from ${{ count: targets.length }} selected environments.` })}`}{" "}
+            : gt`${plural(
+                { count: targets.length },
+                {
+                  other: part`Connect from ${{ count: targets.length }} selected environments.`,
+                },
+              )}`}{" "}
           <T>Hosts on the same machine are skipped.</T>
         </DialogDescription>
       </DialogHeader>
@@ -207,7 +212,7 @@ function DeviceHostEditorForm({
         <Collapsible
           open={checksOpen}
           onOpenChange={(open) => setExpandedChecks({ key: connectionKey, open })}
-          render={<div className="rounded-lg border border-border" />}
+          render={<div className="rounded-lg border border-border/60" />}
         >
           <div className="flex items-center justify-between gap-3 px-3 py-2.5">
             {targets.length === 1 ? (
@@ -245,57 +250,57 @@ function DeviceHostEditorForm({
             </Button>
           </div>
           {results ? (
-            <CollapsiblePanel>
-              <ul className="border-t border-border divide-y divide-border">
-                {targets.map((target) => {
-                  const result = results[target.environmentId];
-                  if (!result) return null;
-                  return (
-                    <li key={target.environmentId} className="px-3 py-2.5 text-xs">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="truncate font-medium">{target.label}</span>
-                        <span
-                          className={`flex shrink-0 items-center gap-1.5 ${result.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
-                        >
-                          {result.status === "pending" ? (
-                            <>
-                              <Spinner size="xs" /> <T>Checking…</T>
-                            </>
-                          ) : result.status === "local" ? (
-                            <>
-                              <MonitorIcon className="size-3" /> <T>Already available locally</T>
-                            </>
-                          ) : result.status === "failed" ? (
-                            <>
-                              <XIcon className="size-3" />{" "}
-                              {gt({ context: "connection check status" })`Failed`}
-                            </>
-                          ) : (
-                            <>
-                              <CheckIcon className="size-3" /> <T>Connected</T>
-                            </>
-                          )}
-                        </span>
+            <CollapsiblePanel
+              render={<ul className="border-t border-border/60 divide-y divide-border/40" />}
+            >
+              {targets.map((target) => {
+                const result = results[target.environmentId];
+                if (!result) return null;
+                return (
+                  <li key={target.environmentId} className="px-3 py-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="truncate font-medium">{target.label}</span>
+                      <span
+                        className={`flex shrink-0 items-center gap-1.5 ${result.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
+                      >
+                        {result.status === "pending" ? (
+                          <>
+                            <Spinner size="xs" /> <T>Checking…</T>
+                          </>
+                        ) : result.status === "local" ? (
+                          <>
+                            <MonitorIcon className="size-3" /> <T>Already available locally</T>
+                          </>
+                        ) : result.status === "failed" ? (
+                          <>
+                            <XIcon className="size-3" />{" "}
+                            {gt({ context: "connection check status" })`Failed`}
+                          </>
+                        ) : (
+                          <>
+                            <CheckIcon className="size-3" /> <T>Connected</T>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    {result.status === "connected" ? (
+                      <div className="mt-1.5">
+                        <DeviceHostAvailability platforms={result.platforms} />
                       </div>
-                      {result.status === "connected" ? (
-                        <div className="mt-1.5">
-                          <DeviceHostAvailability platforms={result.platforms} />
-                        </div>
-                      ) : null}
-                      {result.status === "failed" ? (
-                        <details className="mt-1.5 text-muted-foreground">
-                          <summary className="cursor-pointer">
-                            <T>Show error</T>
-                          </summary>
-                          <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words">
-                            {result.error}
-                          </p>
-                        </details>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
+                    ) : null}
+                    {result.status === "failed" ? (
+                      <details className="mt-1.5 text-muted-foreground">
+                        <summary className="cursor-pointer">
+                          <T>Show error</T>
+                        </summary>
+                        <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words">
+                          {result.error}
+                        </p>
+                      </details>
+                    ) : null}
+                  </li>
+                );
+              })}
             </CollapsiblePanel>
           ) : null}
         </Collapsible>

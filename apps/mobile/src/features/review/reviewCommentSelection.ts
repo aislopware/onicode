@@ -7,6 +7,7 @@ import {
   formatComposerContextReference,
   replaceComposerContextReferences,
 } from "@onicode/shared/composerContextReferences";
+
 import {
   buildReviewCommentContextRecord,
   formatReviewCommentContext,
@@ -15,8 +16,8 @@ import {
 } from "@onicode/shared/reviewCommentFormat";
 
 import type { ReviewRenderableFile, ReviewRenderableLineRow } from "./reviewModel";
-import { msg, plural, part, mSource } from "gt-react-native";
-import { type MessageResolver } from "../../i18n/messages";
+import { mSource, msg } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 
 export {
   buildReviewCommentTarget,
@@ -235,17 +236,8 @@ function extractReviewCommentBody(rawBody: string): {
   };
 }
 
-/** A stored "12 to 18", "line" or "3 lines" range label in the UI language. */
+/** A stored "12 to 18" range label in the UI language, as the web chip shows it. */
 export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
-  if (rangeLabel === "line") return resolve(msg({ context: "review comment range" })`line`);
-  const count = /^(\d+) lines$/u.exec(rangeLabel)?.[1];
-  if (count !== undefined) {
-    return resolve(
-      msg({
-        context: "review comment range",
-      })`${plural({ count: Number(count) }, { one: part`${{ count: Number(count) }} line`, other: part`${{ count: Number(count) }} lines` })}`,
-    );
-  }
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
   return range === null
     ? rangeLabel
@@ -276,7 +268,7 @@ export function reviewCommentChipLabel(
   rangeLabel: string,
   resolve: MessageResolver,
 ): string {
-  return rangeLabel.length > 0 && label.endsWith(` ${rangeLabel}`)
+  return label.endsWith(` ${rangeLabel}`)
     ? `${label.slice(0, -rangeLabel.length)}${reviewCommentRangeText(rangeLabel, resolve)}`
     : label;
 }
@@ -357,7 +349,6 @@ export function reviewCommentComposerDraft(target: ReviewCommentTarget, comment:
     ? { text: formatComposerContextReference(record), records: [record] }
     : upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
 }
-
 export function parseReviewInlineComments(
   value: string,
   context?: OrchestrationMessageContext,

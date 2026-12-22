@@ -11,6 +11,7 @@ import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { type M, mSource, useMessages } from "gt-react";
 import { useContext } from "react";
 
+import { configuredHostedAppUrl } from "../hostedPairing";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -129,7 +130,8 @@ function readActiveCopyReferenceTarget(
       : panelEnvironmentId;
     const issuesSupported =
       issueEnvironmentId !== null &&
-      registry.get(environmentServerConfigsAtom).has(issueEnvironmentId);
+      registry.get(environmentServerConfigsAtom).get(issueEnvironmentId)?.environment.capabilities
+        .issues === true;
     const issueDetail =
       issueEnvironmentId !== null && issuesSupported
         ? AsyncResult.getOrElse(
@@ -162,6 +164,7 @@ function readActiveCopyReferenceTarget(
       sideThreadTitle,
       panelEnvironmentId,
       thread,
+      hostedAppUrl: configuredHostedAppUrl(),
     },
     resolve,
   );
@@ -217,7 +220,9 @@ export function useActiveCopyReferenceTarget(
         : panelEnvironmentId
       : null;
   const serverConfigs = useServerConfigs();
-  const issuesSupported = issueEnvironmentId !== null && serverConfigs.has(issueEnvironmentId);
+  const issuesSupported =
+    issueEnvironmentId !== null &&
+    serverConfigs.get(issueEnvironmentId)?.environment.capabilities.issues === true;
   const issueDetail = useEnvironmentQuery(
     activeSurface?.kind === "issue" && issueEnvironmentId !== null && issuesSupported
       ? issueEnvironment.detail({
@@ -257,6 +262,7 @@ export function useActiveCopyReferenceTarget(
       sideThreadTitle: sideThreadShell?.title ?? null,
       panelEnvironmentId,
       thread,
+      hostedAppUrl: configuredHostedAppUrl(),
     },
     messages,
   );

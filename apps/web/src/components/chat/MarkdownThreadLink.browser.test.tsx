@@ -111,11 +111,7 @@ function setup() {
   return { reply, registry: AtomRegistry.make() };
 }
 
-it.each([
-  { legacy: false, encoded: false },
-  { legacy: true, encoded: false },
-  { legacy: false, encoded: true },
-])(
+it.each([{ legacy: false, encoded: false }])(
   "resolves an unloaded thread with its icon and the correct destination, %j",
   async ({ legacy, encoded }) => {
     const { reply, registry } = setup();
@@ -195,36 +191,45 @@ it.each([
   },
 );
 
-it.for([
-  { name: "a machine only this environment links to", linkedId: "linked-vm" },
-  { name: "a saved machine this client is not connected to", linkedId: "saved-vm" },
-])("opens a thread on $name as a read through the link", async ({ linkedId }) => {
-  const { registry } = setup();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  state.linked = new Map([[linkedId, "fs-17"]]);
-  const environmentId = EnvironmentId.make("environment");
-  const link = { environmentId: EnvironmentId.make(linkedId), threadId: ThreadId.make("there") };
-  await using screen = await render(
-    <RegistryContext value={registry}>
-      <MarkdownThreadLink environmentId={environmentId} threadRef={HERE} link={link} label={null} />
-    </RegistryContext>,
-  );
-  const chip = screen.getByRole("button", { name: "Thread, Thread on fs-17" });
-  await chip.click();
-  const surface = linkedThreadSurface({
-    viaEnvironmentId: environmentId,
-    ...link,
-    label: "fs-17",
-    title: null,
-  });
-  expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: surface.id, surfaces: [surface] });
-  await chip.click();
-  expect(panel().surfaces).toHaveLength(1);
-  expect(screen.router?.state.location.pathname).toBe("/");
-  // The modifier reads it on the main screen instead, through the same environment.
-  await chip.click({ modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"] });
-  await vi.waitFor(() =>
-    expect(screen.router?.state.location.pathname).toBe(`/linked/environment/${linkedId}/there`),
-  );
-  expect(panel().surfaces).toHaveLength(1);
-});
+it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm" }])(
+  "opens a thread on $name as a read through the link",
+  async ({ linkedId }) => {
+    const { registry } = setup();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    state.linked = new Map([[linkedId, "fs-17"]]);
+    const environmentId = EnvironmentId.make("environment");
+    const link = { environmentId: EnvironmentId.make(linkedId), threadId: ThreadId.make("there") };
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <MarkdownThreadLink
+          environmentId={environmentId}
+          threadRef={HERE}
+          link={link}
+          label={null}
+        />
+      </RegistryContext>,
+    );
+    const chip = screen.getByRole("button", { name: "Thread, Thread on fs-17" });
+    await chip.click();
+    const surface = linkedThreadSurface({
+      viaEnvironmentId: environmentId,
+      ...link,
+      label: "fs-17",
+      title: null,
+    });
+    expect(panel()).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: surface.id,
+      surfaces: [surface],
+    });
+    await chip.click();
+    expect(panel().surfaces).toHaveLength(1);
+    expect(screen.router?.state.location.pathname).toBe("/");
+    // The modifier reads it on the main screen instead, through the same environment.
+    await chip.click({ modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"] });
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe(`/linked/environment/${linkedId}/there`),
+    );
+    expect(panel().surfaces).toHaveLength(1);
+  },
+);

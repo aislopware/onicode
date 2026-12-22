@@ -44,7 +44,6 @@ vi.mock("./atom-registry", () => ({ appAtomRegistry: { refresh: mocks.refresh } 
 vi.mock("./orchestration", () => ({
   orchestrationEnvironment: { threadSearch: mocks.threadSearch },
 }));
-vi.mock("./filesystem", () => ({ filesystemEnvironment: {} }));
 vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
 vi.mock("./threads", () => ({
   olderSettledThreads: { olderSettledAtom: () => Atom.make(null) },

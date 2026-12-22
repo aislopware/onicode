@@ -35,19 +35,6 @@ vi.mock(
   },
 );
 
-vi.mock(import("~/environments/primary/target"), async (original) => {
-  const [actual, { fakePrimaryEnvironmentTarget }] = await Promise.all([
-    original(),
-    import("../../../test/fakeEnvironment"),
-  ]);
-  return {
-    ...actual,
-    readPrimaryEnvironmentTarget: fakePrimaryEnvironmentTarget,
-    resolvePrimaryEnvironmentHttpUrl: (pathname: string) =>
-      new URL(pathname, fakePrimaryEnvironmentTarget().httpBaseUrl).toString(),
-  };
-});
-
 it("starting without a project moves focus to the newly mounted No project trigger", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {

@@ -1,10 +1,5 @@
 import { threadSearchMatchKey } from "@onicode/client-runtime/state/thread-search";
 import {
-  changeThreadSwipe,
-  DEFAULT_THREAD_SWIPES,
-  resolveThreadSwipeButtons,
-} from "@onicode/client-runtime/state/thread-list";
-import {
   areAllVisibleThreadsSelected,
   beginThreadSelectionDelete,
   enterThreadSelection,
@@ -51,7 +46,6 @@ import {
   buildThreadListRowItems,
   getThreadListOrderedSection,
   layoutThreadListRowMenuActions,
-  resolveThreadListSnoozePresets,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
   resolveThreadListWokeAt,
@@ -73,96 +67,6 @@ function makeThread(
 
 const NOW = "2026-06-02T00:00:00.000Z";
 
-it("swaps Snooze into full swipe without promoting the second button when snooze is gated", () => {
-  const active = makeThread({ id: ThreadId.make("active"), title: "Active thread" });
-  const swipes = changeThreadSwipe(DEFAULT_THREAD_SWIPES, "full", "snooze");
-  expect(swipes).toEqual({ full: "snooze", secondary: "settle" });
-  const defaults = { primary: "settle", secondary: "snooze" } as const;
-  expect(resolveThreadSwipeButtons(defaults, swipes, active, true, true)).toEqual({
-    primary: "snooze",
-    secondary: "settle",
-  });
-  const copy = changeThreadSwipe(swipes, "secondary", "copy-thread");
-  const gated = { primary: "settle", secondary: null } as const;
-  expect(resolveThreadSwipeButtons(gated, copy, active, true, true)).toEqual({
-    primary: null,
-    secondary: "copy-thread",
-  });
-  expect(resolveThreadSwipeButtons(gated, copy, active, false, true)).toEqual({
-    primary: null,
-    secondary: null,
-  });
-  const wake = { primary: "unsnooze", secondary: null } as const;
-  expect(resolveThreadSwipeButtons(wake, swipes, active, true, true)).toEqual(wake);
-});
-
-it("hides the mark-unread swipe action on interrupted and cancelled runs", () => {
-  const swipes = changeThreadSwipe(DEFAULT_THREAD_SWIPES, "secondary", "mark-unread");
-  const defaults = { primary: "settle", secondary: "snooze" } as const;
-  const threadWithStatus = (status: "completed" | "interrupted" | "cancelled") =>
-    presentThreadShell(
-      environmentId,
-      makeRawThreadShell({
-        latestRunId: RunId.make(`run-${status}`),
-        status,
-        latestRunCompletedAt: DateTime.makeUnsafe(NOW),
-      }),
-    );
-
-  expect(
-    resolveThreadSwipeButtons(defaults, swipes, threadWithStatus("completed"), true, true),
-  ).toEqual({
-    primary: "settle",
-    secondary: "mark-unread",
-  });
-  expect(
-    resolveThreadSwipeButtons(defaults, swipes, threadWithStatus("interrupted"), true, true),
-  ).toEqual({
-    primary: "settle",
-    secondary: null,
-  });
-  expect(
-    resolveThreadSwipeButtons(defaults, swipes, threadWithStatus("cancelled"), true, true),
-  ).toEqual({
-    primary: "settle",
-    secondary: null,
-  });
-});
-
-describe("resolveThreadListSnoozePresets", () => {
-  it.each([
-    { locale: "de-DE", is24Hour: undefined, hourCycle: undefined },
-    { locale: "en", is24Hour: true, hourCycle: "h23" },
-    { locale: "en", is24Hour: false, hourCycle: "h12" },
-  ] as const)(
-    "names a wake in the app locale $locale, its hour on the device clock ($is24Hour)",
-    ({ locale, is24Hour, hourCycle }) => {
-      const lateEvening = new Date(2026, 4, 8, 23, 30);
-      const wake = new Date(2026, 4, 9, 0, 30);
-
-      const presets = resolveThreadListSnoozePresets({
-        secondary: "snooze",
-        now: lateEvening.toISOString(),
-        presets: [{ kind: "after", minutes: 60 }],
-        locale,
-        is24Hour,
-      });
-
-      // Unknown, the system setting falls back to the device locale's own hour cycle.
-      const device = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();
-      const time = wake.toLocaleTimeString(locale, {
-        hour: "numeric",
-        minute: "2-digit",
-        hourCycle:
-          hourCycle ?? (device.hourCycle === "h23" || device.hourCycle === "h24" ? "h23" : "h12"),
-      });
-      expect(presets[0]?.whenLabel).toBe(
-        `${wake.toLocaleDateString(locale, { weekday: "short" })} ${time}`,
-      );
-    },
-  );
-});
-
 describe("layoutThreadListRowMenuActions", () => {
   const actions = (...ids: string[]): MenuAction[] => ids.map((id) => ({ id, title: id }));
   const leafIds = (items: readonly MenuAction[]): string[] =>
@@ -179,7 +83,7 @@ describe("layoutThreadListRowMenuActions", () => {
         "move-up",
         "move-down",
       ),
-      handOff: actions("continue-elsewhere", "hand-off-other"),
+      handOff: actions("continue-elsewhere", "share-guest"),
       trailing: actions("copy-thread", "copy-thread-id", "auto-settle", "archive"),
       destructive: actions("delete"),
     };
@@ -254,7 +158,7 @@ describe("layoutThreadListRowMenuActions", () => {
 });
 
 describe("resolveThreadListStatus", () => {
-  it.each(["failed", "completed", "cancelled", "interrupted"] as const)(
+  it.each(["failed", "completed"] as const)(
     "preserves a cached %s outcome while disconnected",
     (status) => {
       const thread = presentThreadShell(
@@ -276,11 +180,7 @@ describe("resolveThreadListStatus", () => {
     ["connecting", "connecting"],
     ["reconnecting", "reconnecting"],
     ["offline", "offline"],
-    ["error", "offline"],
-    ["unsupported", "offline"],
-    ["available", "offline"],
     ["connected", "working"],
-    [undefined, "working"],
   ] as const)(
     "presents cached running work with connection phase %s",
     (connectionPhase, expected) => {
@@ -343,9 +243,20 @@ describe("resolveThreadListStatus", () => {
     expect(resolveThreadListRowStatus({ ...failed, lastVisitedAt: null })).toBe("failed");
   });
 
+  it("shows a waiting guest message as Request, after the agent's own requests", () => {
+    const thread = presentThreadShell(
+      environmentId,
+      decodeThreadShell(makeRawThreadShell({ status: "running" })),
+    );
+    const guest = { ...thread, pendingGuestMessageCount: 1 };
+
+    expect(resolveThreadListStatus(guest)).toBe("request");
+    expect(resolveThreadListStatus({ ...guest, hasPendingUserInput: true })).toBe("input");
+    expect(resolveThreadListStatus({ ...guest, hasPendingApprovals: true })).toBe("approval");
+  });
+
   it.each([
     { roster: "dev server", task: { kind: "command" }, status: "ready" },
-    { roster: "dev server watchdog", task: { kind: "monitor" }, status: "ready" },
     { roster: "awaited command", task: { kind: "command", awaited: true }, status: "waiting" },
   ] as const)(
     "presents an unseen completion with a $roster roster as $status",
@@ -935,7 +846,7 @@ describe("pending mobile thread moves", () => {
     }).items.map((item) => item.thread.id);
   }
 
-  it.each(["active", "pinned"] as const)(
+  it.each(["active"] as const)(
     "holds %s order through every intermediate key upsert",
     (section) => {
       const { rows, assignments, pending, update } = fixture(section);
@@ -1082,7 +993,7 @@ describe("thread drag destinations", () => {
     ).toEqual(["hidden", "b", "a", "c"]);
   });
 
-  it.each(["active", "pinned"] as const)(
+  it.each(["pinned"] as const)(
     "persists a dropped %s row and holds its order until confirmed",
     (section) => {
       const ordered = ["a", "b", "c", "d"].map((id) =>
@@ -1127,7 +1038,7 @@ describe("thread drag destinations", () => {
 });
 
 describe("cross-section thread drops", () => {
-  it.each(["pinned", "active"] as const)("inserts into an empty %s section", (section) => {
+  it.each(["pinned"] as const)("inserts into an empty %s section", (section) => {
     const thread = makeThread({ id: ThreadId.make("source"), title: "source" });
     const id = `${thread.environmentId}:${thread.id}`;
     const destination = { section, targetId: null, placement: "before" as const };

@@ -72,25 +72,6 @@ describe("applyUsageLimitsUpdate", () => {
       windows: [{ ...session, usedPercent: 55 }, weekly],
     });
   });
-
-  it("preserves overageState, credentialFingerprint, and externalUsage across incremental updates", () => {
-    const withMetadata = {
-      ...published,
-      overageState: "on" as const,
-      credentialFingerprint: "fp:abc123",
-      externalUsage: { label: "Billing", url: "https://example.com/billing" },
-    };
-    const next = applyUsageLimitsUpdate({
-      previous: withMetadata,
-      checkedAt: "2026-09-03T12:00:05.000Z",
-      update: {
-        windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 60 }],
-      },
-    });
-    expect(next?.overageState).toBe("on");
-    expect(next?.credentialFingerprint).toBe("fp:abc123");
-    expect(next?.externalUsage).toEqual(withMetadata.externalUsage);
-  });
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {

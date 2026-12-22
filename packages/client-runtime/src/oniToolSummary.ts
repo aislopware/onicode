@@ -1,7 +1,6 @@
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { OniMcpToolSummaryAction } from "@onicode/shared/oniMcpToolPresentation";
-import { readRunCodeEnvelope, runCodeItemStatus } from "@onicode/shared/toolOutput";
 
 export interface OniToolSummaryCall {
   readonly input: unknown;
@@ -24,57 +23,37 @@ interface ToolResult {
   readonly failed: boolean;
 }
 
-function isRunCodeEnvelopeRecord(value: unknown): boolean {
-  const record = asRecord(value);
-  return (
-    record !== undefined && typeof record.ok === "boolean" && typeof record.execId === "string"
-  );
-}
-
-function isUnambiguousRunCodeValue(value: unknown): boolean {
-  return isRunCodeEnvelopeRecord(value) || readRunCodeEnvelope(value) !== undefined;
-}
-
-function readResult(value: unknown, depth = 0, runCode = false): ToolResult {
+function readResult(value: unknown, depth = 0): ToolResult {
   if (depth > 4) return { failed: false };
-  const rcStatus =
-    (depth === 0 && (runCode || isUnambiguousRunCodeValue(value))) || isRunCodeEnvelopeRecord(value)
-      ? runCodeItemStatus(value)
-      : undefined;
-  if (rcStatus === "interrupted") return { failed: false };
-  const runCodeFailed = rcStatus === "failed";
   if (typeof value === "string") {
     try {
-      const parsed = readResult(JSON.parse(value), depth + 1, runCode);
-      return runCodeFailed ? { ...parsed, failed: true } : parsed;
+      return readResult(JSON.parse(value), depth + 1);
     } catch {
-      return { failed: runCodeFailed || (runCode && runCodeItemStatus(value) === "failed") };
+      return { failed: false };
     }
   }
   if (Array.isArray(value)) {
     let data: ToolResult["data"];
-    let failed = runCodeFailed;
+    let failed = false;
     for (const block of value) {
       const record = asRecord(block);
       const text = record?.text ?? asRecord(record?.content)?.text;
-      const result = readResult(asRecord(text)?.text ?? text, depth + 1, runCode);
+      const result = readResult(asRecord(text)?.text ?? text, depth + 1);
       data ??= result.data;
       failed ||= result.failed;
     }
     return { ...(data ? { data } : {}), failed };
   }
   const record = asRecord(value);
-  if (!record) return { failed: runCodeFailed };
+  if (!record) return { failed: false };
   const failed =
-    runCodeFailed ||
     record.isError === true ||
     record.is_error === true ||
-    (record.ok === false && (runCode || typeof record.execId === "string")) ||
     (typeof record._tag === "string" && /(?:Error|Failure)$/.test(record._tag)) ||
     record.error != null;
   const content = record.structuredContent ?? record.content;
   if (content !== undefined) {
-    const result = readResult(content, depth + 1, runCode);
+    const result = readResult(content, depth + 1);
     return { ...(result.data ? { data: result.data } : {}), failed: failed || result.failed };
   }
   return { data: record, failed };
@@ -87,11 +66,8 @@ function readInput(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** MCP errors can be returned as data even when the provider completed the tool call. */
-export function oniToolResultIndicatesFailure(
-  output: unknown,
-  action?: OniMcpToolSummaryAction,
-): boolean {
-  return readResult(output, 0, action === "run-code").failed;
+export function oniToolResultIndicatesFailure(output: unknown): boolean {
+  return readResult(output).failed;
 }
 
 // A row's static past-tense verb ("Opened a pull request") is wrong when the call reports another outcome.
@@ -156,9 +132,8 @@ export function summarizeOniToolCalls(
   calls: ReadonlyArray<OniToolSummaryCall>,
   resolve: M = mSource,
 ): { label: string; failedCount: number } {
-  const isRunCode = action === "run-code";
   const results = calls.map((call) => {
-    const result = readResult(call.output, 0, isRunCode);
+    const result = readResult(call.output);
     return {
       input: readInput(call.input),
       output: result.data,
@@ -187,19 +162,6 @@ export function summarizeOniToolCalls(
       ? undefined
       : `${id(call.input?.environmentId) ?? ""}\n${id(call.input?.projectId) ?? ""}\n${name}`;
   });
-  const applied = done
-    ? selected.filter(
-        (call) => call.output?.status !== "declined" && call.output?.status !== "unchanged",
-      )
-    : [];
-  const pluginIdOf = (call: (typeof selected)[number]) =>
-    id(asRecord(call.output?.plugin)?.id) ?? id(call.input?.id);
-  const skillOf = (call: (typeof selected)[number]) =>
-    id(call.output?.deleted) ??
-    id(call.output?.name) ??
-    id(asRecord(call.output?.check)?.slug) ??
-    id(call.input?.slug) ??
-    id(call.input?.name);
   let label: string;
   switch (action) {
     case "delegate": {
@@ -1174,29 +1136,6 @@ export function summarizeOniToolCalls(
           );
       break;
     }
-    case "run-code": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Ran ${{ count }} script`,
-                other: part`Ran ${{ count }} scripts`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to run ${{ count }} script`,
-                other: part`Tried to run ${{ count }} scripts`,
-              },
-            )}`,
-          );
-      break;
-    }
     case "send-to-user": {
       const count = selected.length;
       label = done
@@ -1215,6 +1154,53 @@ export function summarizeOniToolCalls(
               {
                 one: part`Tried to send ${{ count }} message`,
                 other: part`Tried to send ${{ count }} messages`,
+              },
+            )}`,
+          );
+      break;
+    }
+    // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
+    case "feedback": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Wrote ${{ count }} Onicode feedback report`,
+                other: part`Wrote ${{ count }} Onicode feedback reports`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to write ${{ count }} Onicode feedback report`,
+                other: part`Tried to write ${{ count }} Onicode feedback reports`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "tool-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Searched Onicode tools ${{ count }} time`,
+                other: part`Searched Onicode tools ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to search Onicode tools ${{ count }} time`,
+                other: part`Tried to search Onicode tools ${{ count }} times`,
               },
             )}`,
           );
@@ -1263,17 +1249,6 @@ export function summarizeOniToolCalls(
                 other: part`Tried to check task status ${{ count }} times`,
               },
             )}`,
-          );
-      break;
-    }
-    case "output-submit": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural({ count }, { one: part`Submitted ${{ count }} result`, other: part`Submitted ${{ count }} results` })}`,
-          )
-        : resolve(
-            msg`${plural({ count }, { one: part`Tried to submit ${{ count }} result`, other: part`Tried to submit ${{ count }} results` })}`,
           );
       break;
     }
@@ -1387,121 +1362,6 @@ export function summarizeOniToolCalls(
               {
                 one: part`Tried to search threads ${{ count }} time`,
                 other: part`Tried to search threads ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "memory-save": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Saved ${{ count }} memory note`,
-                other: part`Saved ${{ count }} memory notes`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to save ${{ count }} memory note`,
-                other: part`Tried to save ${{ count }} memory notes`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "memory-update": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Updated ${{ count }} memory note`,
-                other: part`Updated ${{ count }} memory notes`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to update ${{ count }} memory note`,
-                other: part`Tried to update ${{ count }} memory notes`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "memory-delete": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Deleted ${{ count }} memory note`,
-                other: part`Deleted ${{ count }} memory notes`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to delete ${{ count }} memory note`,
-                other: part`Tried to delete ${{ count }} memory notes`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "memory-read": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Read memory ${{ count }} time`,
-                other: part`Read memory ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to read memory ${{ count }} time`,
-                other: part`Tried to read memory ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "memory-search": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Searched memory ${{ count }} time`,
-                other: part`Searched memory ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to search memory ${{ count }} time`,
-                other: part`Tried to search memory ${{ count }} times`,
               },
             )}`,
           );
@@ -1714,52 +1574,6 @@ export function summarizeOniToolCalls(
           );
       break;
     }
-    case "instructions-read": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Read your instructions ${{ count }} time`,
-                other: part`Read your instructions ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to read your instructions ${{ count }} time`,
-                other: part`Tried to read your instructions ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "instructions-propose": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Proposed ${{ count }} instructions change`,
-                other: part`Proposed ${{ count }} instructions changes`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to propose ${{ count }} instructions change`,
-                other: part`Tried to propose ${{ count }} instructions changes`,
-              },
-            )}`,
-          );
-      break;
-    }
     case "theme-read": {
       const count = selected.length;
       label = done
@@ -1778,6 +1592,75 @@ export function summarizeOniToolCalls(
               {
                 one: part`Tried to check themes ${{ count }} time`,
                 other: part`Tried to check themes ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "widget-set": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Set a Home Screen widget ${{ count }} time`,
+                other: part`Set Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to set a Home Screen widget ${{ count }} time`,
+                other: part`Tried to set Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "widget-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Listed Home Screen widgets ${{ count }} time`,
+                other: part`Listed Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to list Home Screen widgets ${{ count }} time`,
+                other: part`Tried to list Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "widget-delete": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Deleted a Home Screen widget ${{ count }} time`,
+                other: part`Deleted Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to delete a Home Screen widget ${{ count }} time`,
+                other: part`Tried to delete Home Screen widgets ${{ count }} times`,
               },
             )}`,
           );
@@ -1824,360 +1707,6 @@ export function summarizeOniToolCalls(
               {
                 one: part`Tried to check MCP servers ${{ count }} time`,
                 other: part`Tried to check MCP servers ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "plugin-list": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Checked plugins ${{ count }} time`,
-                other: part`Checked plugins ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to check plugins ${{ count }} time`,
-                other: part`Tried to check plugins ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "plugin-install": {
-      // A declined card completes the call without installing anything.
-      const count = applied.length > 0 ? applied.length : selected.length;
-      label =
-        applied.length > 0
-          ? resolve(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Installed ${{ count }} plugin`,
-                  other: part`Installed ${{ count }} plugins`,
-                },
-              )}`,
-            )
-          : resolve(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Tried to install ${{ count }} plugin`,
-                  other: part`Tried to install ${{ count }} plugins`,
-                },
-              )}`,
-            );
-      break;
-    }
-    case "plugin-update": {
-      const count = countEntities((applied.length > 0 ? applied : selected).map(pluginIdOf));
-      label =
-        applied.length > 0
-          ? resolve(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Updated ${{ count }} plugin`,
-                  other: part`Updated ${{ count }} plugins`,
-                },
-              )}`,
-            )
-          : resolve(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Tried to update ${{ count }} plugin`,
-                  other: part`Tried to update ${{ count }} plugins`,
-                },
-              )}`,
-            );
-      break;
-    }
-    case "plugin-uninstall": {
-      const count = countEntities((applied.length > 0 ? applied : selected).map(pluginIdOf));
-      label =
-        applied.length > 0
-          ? resolve(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Uninstalled ${{ count }} plugin`,
-                  other: part`Uninstalled ${{ count }} plugins`,
-                },
-              )}`,
-            )
-          : resolve(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Tried to uninstall ${{ count }} plugin`,
-                  other: part`Tried to uninstall ${{ count }} plugins`,
-                },
-              )}`,
-            );
-      break;
-    }
-    case "skill-list": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Checked skills ${{ count }} time`,
-                other: part`Checked skills ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to check skills ${{ count }} time`,
-                other: part`Tried to check skills ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "skill-read": {
-      const count = countEntities(selected.map(skillOf));
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Read ${{ count }} skill`,
-                other: part`Read ${{ count }} skills`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to read ${{ count }} skill`,
-                other: part`Tried to read ${{ count }} skills`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "skill-search": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Searched skills ${{ count }} time`,
-                other: part`Searched skills ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to search skills ${{ count }} time`,
-                other: part`Tried to search skills ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "skill-install": {
-      // The first call previews; only the confirming call installs.
-      const installed = selected.reduce((total, call) => {
-        const slugs = call.output?.installed;
-        return total + (Array.isArray(slugs) ? slugs.length : 0);
-      }, 0);
-      const count = installed > 0 ? installed : selected.length;
-      label =
-        done && installed > 0
-          ? resolve(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Installed ${{ count }} skill`,
-                  other: part`Installed ${{ count }} skills`,
-                },
-              )}`,
-            )
-          : done
-            ? resolve(
-                msg`${plural(
-                  { count },
-                  {
-                    one: part`Previewed ${{ count }} skill source`,
-                    other: part`Previewed ${{ count }} skill sources`,
-                  },
-                )}`,
-              )
-            : resolve(
-                msg`${plural(
-                  { count },
-                  {
-                    one: part`Tried to install skills ${{ count }} time`,
-                    other: part`Tried to install skills ${{ count }} times`,
-                  },
-                )}`,
-              );
-      break;
-    }
-    case "skill-update": {
-      const updated = selected.filter((call) => call.output?.applied === true);
-      const count = countEntities((updated.length > 0 ? updated : selected).map(skillOf));
-      label =
-        updated.length > 0
-          ? resolve(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Updated ${{ count }} skill`,
-                  other: part`Updated ${{ count }} skills`,
-                },
-              )}`,
-            )
-          : done
-            ? resolve(
-                msg`${plural(
-                  { count },
-                  {
-                    one: part`Checked ${{ count }} skill for updates`,
-                    other: part`Checked ${{ count }} skills for updates`,
-                  },
-                )}`,
-              )
-            : resolve(
-                msg`${plural(
-                  { count },
-                  {
-                    one: part`Tried to update ${{ count }} skill`,
-                    other: part`Tried to update ${{ count }} skills`,
-                  },
-                )}`,
-              );
-      break;
-    }
-    case "skill-delete": {
-      const count = countEntities(selected.map(skillOf));
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Deleted ${{ count }} skill`,
-                other: part`Deleted ${{ count }} skills`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to delete ${{ count }} skill`,
-                other: part`Tried to delete ${{ count }} skills`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "skill-import": {
-      const count = countEntities(selected.map(skillOf));
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Imported ${{ count }} skill`,
-                other: part`Imported ${{ count }} skills`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to import ${{ count }} skill`,
-                other: part`Tried to import ${{ count }} skills`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "skill-switch": {
-      const count = countEntities(selected.map(skillOf));
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Switched ${{ count }} skill`,
-                other: part`Switched ${{ count }} skills`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to switch ${{ count }} skill`,
-                other: part`Tried to switch ${{ count }} skills`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "mcp-repository-trust": {
-      const count = countEntities(mcpServerIds);
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Trusted ${{ count }} project MCP server`,
-                other: part`Trusted ${{ count }} project MCP servers`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to trust ${{ count }} project MCP server`,
-                other: part`Tried to trust ${{ count }} project MCP servers`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "mcp-repository-untrust": {
-      const count = countEntities(mcpServerIds);
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Removed ${{ count }} trusted project MCP server`,
-                other: part`Removed ${{ count }} trusted project MCP servers`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to remove ${{ count }} trusted project MCP server`,
-                other: part`Tried to remove ${{ count }} trusted project MCP servers`,
               },
             )}`,
           );
@@ -3182,98 +2711,6 @@ export function summarizeOniToolCalls(
               {
                 one: part`Tried to review ${{ count }} pull request`,
                 other: part`Tried to review ${{ count }} pull requests`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "sync-status": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Checked profile sync status ${{ count }} time`,
-                other: part`Checked profile sync status ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to check profile sync status ${{ count }} time`,
-                other: part`Tried to check profile sync status ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "sync-members": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Listed synced machines ${{ count }} time`,
-                other: part`Listed synced machines ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to list synced machines ${{ count }} time`,
-                other: part`Tried to list synced machines ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "sync-pending-approvals": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Listed pending sync approvals ${{ count }} time`,
-                other: part`Listed pending sync approvals ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to list pending sync approvals ${{ count }} time`,
-                other: part`Tried to list pending sync approvals ${{ count }} times`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "sync-reconcile": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Reconciled profile sync ${{ count }} time`,
-                other: part`Reconciled profile sync ${{ count }} times`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to reconcile profile sync ${{ count }} time`,
-                other: part`Tried to reconcile profile sync ${{ count }} times`,
               },
             )}`,
           );

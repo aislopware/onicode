@@ -3,17 +3,17 @@ import type { ScopedThreadRef } from "@onicode/contracts";
 import { classifyMarkdownImageSource } from "@onicode/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
-import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
   decodeMarkdownFragmentId,
   legacyMarkdownFragmentId,
+  markdownHeadingSlug,
   renderedMarkdownFragmentId,
   SANITIZED_FRAGMENT_PREFIX,
 } from "~/components/chat/markdownFragments";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
-import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { serverEnvironment } from "~/state/server";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
 import {
@@ -25,7 +25,6 @@ import {
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-import { LineCappedText, useMoreCharactersLabel } from "./shownText";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@onicode/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@onicode/shared/markdownFrontmatter";
@@ -42,7 +41,6 @@ import {
   findFootnoteRefChunkIndex,
   joinMarkdownChunks,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
-  markdownHeadingPiece,
   type MarkdownChunk,
   type MarkdownFootnotes,
   type MarkdownFootnotesSection,
@@ -50,9 +48,8 @@ import {
 } from "@onicode/shared/markdownChunks";
 
 const ESTIMATED_LINE_PX = 24;
-const FOOTNOTE_TARGET_ID = /^fn-(\d+)$/;
+const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
-const HEADING_TAG = /^h[1-6]$/;
 
 const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { footnotes: "omit" };
 const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seeded" };
@@ -60,11 +57,17 @@ const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
 
+function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
+  if (footnotesMode === "omit-seeded") return CHUNK_FOOTNOTES_OMIT_SEEDED;
+  if (footnotesMode === "omit") return CHUNK_FOOTNOTES_OMIT;
+  return undefined;
+}
+
 interface LinkBase {
   readonly cwd: string;
   readonly dir: string;
-  readonly windowsDrivePaths?: boolean | undefined;
   readonly homeDirectory?: string | undefined;
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 function plainText(node: Nodes): string {
@@ -196,9 +199,37 @@ export function renderedMarkdownText(
   return blocks.join("\0");
 }
 
-// A piece's shown text for find, parsed once. Splitting a file again makes new chunk and
-// footnote objects, so entries for old text are dropped with them.
+// A piece's shown text for find and its fragment ids, parsed once. Splitting a file again makes
+// new chunk and footnote objects, so entries for old text are dropped with them.
 const findTextByPiece = new WeakMap<object, string>();
+const fragmentsByPiece = new WeakMap<object, readonly PieceFragment[]>();
+
+/** An id a piece renders; `slug` is set when a heading's id was derived from its text. */
+interface PieceFragment {
+  readonly id: string;
+  readonly slug: string | null;
+}
+
+const HEADING_TAG = /^h[1-6]$/;
+
+export function collectChunkFragments(
+  node: Nodes,
+  fragments: PieceFragment[] = [],
+): PieceFragment[] {
+  if (node.type !== "element" && node.type !== "root") return fragments;
+  const rawId = node.type === "element" ? node.properties.id : undefined;
+  if (typeof rawId === "string") {
+    const id = renderedMarkdownFragmentId(rawId);
+    const slug =
+      node.type === "element" && HEADING_TAG.test(node.tagName) ? markdownHeadingSlug(node) : "";
+    const derived =
+      slug !== "" &&
+      (id === slug || (id.startsWith(`${slug}-`) && /^\d+$/.test(id.slice(slug.length + 1))));
+    fragments.push({ id, slug: derived ? slug : null });
+  }
+  for (const child of node.children) collectChunkFragments(child, fragments);
+  return fragments;
+}
 
 const savedPositions = createPositionMemory<{
   readonly index: number;
@@ -218,81 +249,92 @@ type ChunkItem =
       readonly section: MarkdownFootnotesSection;
     };
 
-interface HeadingTarget {
-  readonly index: number;
-  readonly id: string;
-}
-
-export function chunkedMarkdownFragmentIds(href: string, hasDocumentFootnotes: boolean) {
-  const decodedId = decodeMarkdownFragmentId(href);
-  const fallbackId = legacyMarkdownFragmentId(decodedId);
-  const noteMatch = hasDocumentFootnotes ? FOOTNOTE_TARGET_ID.exec(fallbackId) : null;
-  const isFootnoteTarget = noteMatch !== null;
-  const refMatch =
-    hasDocumentFootnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(fallbackId) : null;
-  // wordsHast adds the first prefix to footnote links and IDs; sanitization prefixes the IDs again.
-  const id = isFootnoteTarget || refMatch ? SANITIZED_FRAGMENT_PREFIX + fallbackId : decodedId;
-  return { decodedId, id, fallbackId, isFootnoteTarget, noteMatch, refMatch };
-}
-
-/**
- * Resolves a `#fragment` link to its virtualized piece and rendered id using O(text) heading
- * lookup. Footnote routes are claimed only when that note or backlink exists in the file, and
- * exact rendered ids win over legacy `user-content-` aliases.
- */
-export function resolveChunkedMarkdownTarget(input: {
-  readonly href: string;
-  readonly chunks: readonly MarkdownChunk[];
-  readonly footnotes?: MarkdownFootnotes | undefined;
-  readonly footnotesIndex: number | null;
-}): HeadingTarget | null {
-  const { href, chunks, footnotes, footnotesIndex } = input;
-  const ids = chunkedMarkdownFragmentIds(href, Boolean(footnotes));
-  if (!ids.id) return null;
-  if (footnotes) {
-    if (ids.noteMatch !== null && footnotesIndex !== null) {
-      if (findFootnoteRefChunkIndex(footnotes, Number(ids.noteMatch[1]), 1) !== null) {
-        return { index: footnotesIndex, id: ids.id };
-      }
-    }
-    if (ids.refMatch !== null) {
-      const refIndex = findFootnoteRefChunkIndex(
-        footnotes,
-        Number(ids.refMatch[1]),
-        Number(ids.refMatch[2] ?? 1),
-      );
-      if (refIndex !== null) return { index: refIndex, id: ids.id };
-    }
-  }
-  const exact = markdownHeadingPiece(chunks, ids.decodedId);
-  if (exact !== null) return exact;
-  if (ids.fallbackId === "") return null;
-  return markdownHeadingPiece(
-    chunks,
-    (fileId) => legacyMarkdownFragmentId(fileId) === ids.fallbackId,
-  );
-}
-
-function findScopedFragmentTarget(container: Element, normalizedId: string): HTMLElement | null {
+function findScopedFragmentTarget(
+  container: HTMLElement,
+  normalizedId: string,
+): HTMLElement | null {
   for (const element of container.querySelectorAll<HTMLElement>("[id]")) {
     if (renderedMarkdownFragmentId(element.id) === normalizedId) return element;
   }
   return null;
 }
 
-function mountedPiece(root: HTMLElement, target: HeadingTarget): Element | null {
-  return root.querySelector(`[data-markdown-piece="${target.index}"]`);
+/**
+ * Numbers repeated heading slugs across the whole file, as a single render would, and
+ * returns the piece holding the target with the id that piece rendered for it.
+ */
+export function findDocumentFragment(
+  pieces: readonly { readonly index: number; readonly fragments: readonly PieceFragment[] }[],
+  exactId: string,
+  fallbackId: string,
+) {
+  const taken = new Set<string>();
+  for (const { fragments } of pieces) {
+    for (const fragment of fragments) {
+      if (fragment.slug === null) taken.add(fragment.id);
+    }
+  }
+  // Accept older fragment forms only if no heading or explicit id matches exactly.
+  let fallback = null;
+  const nextSuffix = new Map<string, number>();
+  for (const { index, fragments } of pieces) {
+    for (const fragment of fragments) {
+      let id = fragment.id;
+      if (fragment.slug !== null) {
+        let count = nextSuffix.get(fragment.slug) ?? 0;
+        id = fragment.slug;
+        while (taken.has(id)) {
+          count += 1;
+          id = `${fragment.slug}-${count}`;
+        }
+        nextSuffix.set(fragment.slug, count);
+        taken.add(id);
+      }
+      if (id === exactId) return { index, id: fragment.id };
+      if (!fallback && fallbackId !== "" && legacyMarkdownFragmentId(id) === fallbackId) {
+        fallback = { index, id: fragment.id };
+      }
+    }
+  }
+  return fallback;
 }
 
-function pieceHeading(piece: Element, target: HeadingTarget): HTMLElement | null {
-  const exact = findScopedFragmentTarget(piece, target.id);
-  if (exact !== null) return exact;
-  const fallbackId = legacyMarkdownFragmentId(target.id);
-  if (fallbackId === "") return null;
-  for (const element of piece.querySelectorAll<HTMLElement>("[id]")) {
-    if (legacyMarkdownFragmentId(element.id) === fallbackId) return element;
+export function chunkedMarkdownFragmentIds(href: string, hasDocumentFootnotes: boolean) {
+  const decodedId = decodeMarkdownFragmentId(href);
+  const fallbackId = legacyMarkdownFragmentId(decodedId);
+  const isFootnoteTarget = hasDocumentFootnotes && FOOTNOTE_TARGET_ID.test(fallbackId);
+  const refMatch =
+    hasDocumentFootnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(fallbackId) : null;
+  // wordsHast adds the first prefix to footnote links and IDs; sanitization prefixes the IDs again.
+  const id = isFootnoteTarget || refMatch ? SANITIZED_FRAGMENT_PREFIX + fallbackId : decodedId;
+  return { decodedId, id, fallbackId, isFootnoteTarget, refMatch };
+}
+
+/**
+ * Picks the piece and rendered id a link scrolls to. Footnote routes are claimed only when
+ * the note or reference exists; otherwise the link may name an authored id that looks like one.
+ */
+export function findFragmentDestination(
+  ids: ReturnType<typeof chunkedMarkdownFragmentIds>,
+  footnotes: MarkdownFootnotes | undefined,
+  footnotesItemIndex: number | null,
+  getPieces: () => Parameters<typeof findDocumentFragment>[0],
+): { readonly index: number; readonly id: string } | null {
+  if (footnotes) {
+    if (
+      ids.isFootnoteTarget &&
+      footnotesItemIndex !== null &&
+      findFootnoteRefChunkIndex(footnotes, Number(ids.fallbackId.slice("fn-".length)), 1) !== null
+    ) {
+      return { index: footnotesItemIndex, id: ids.id };
+    }
+    if (ids.refMatch) {
+      const occurrence = ids.refMatch[2] ? Number(ids.refMatch[2]) : 1;
+      const index = findFootnoteRefChunkIndex(footnotes, Number(ids.refMatch[1]), occurrence);
+      if (index !== null) return { index, id: ids.id };
+    }
   }
-  return null;
+  return findDocumentFragment(getPieces(), ids.decodedId, ids.fallbackId);
 }
 
 /**
@@ -401,7 +443,7 @@ export function ChunkedMarkdown(props: {
   readonly chunks: readonly MarkdownChunk[];
   /** Link definitions from the whole file, so references resolve across pieces. */
   readonly definitions: string;
-  /** Document-wide footnotes, so references and definitions resolve across pieces. */
+  /** Document-wide footnote metadata so references and definitions resolve across pieces. */
   readonly footnotes?: MarkdownFootnotes | undefined;
   /** Shows a spinner after the last chunk while more of the file streams in. */
   readonly loading?: boolean;
@@ -413,99 +455,7 @@ export function ChunkedMarkdown(props: {
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
 }) {
-  const { chunks, footnotes, onTaskListChange } = props;
-  const more = useMoreCharactersLabel();
-  const rootRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<LegendListRef | null>(null);
-  const positionKey = previewPositionKey(
-    props.threadRef.environmentId,
-    props.threadRef.threadId,
-    props.cwd,
-    props.relativePath,
-  );
-  // A linked heading in a piece the list has not mounted, revealed once it mounts. It belongs to
-  // the file and thread it was clicked in, which a caller may swap without remounting it.
-  const [pendingLink, setPendingLink] = useState<{
-    readonly positionKey: string;
-    readonly target: HeadingTarget;
-  } | null>(null);
-  const pendingHeading = pendingLink?.positionKey === positionKey ? pendingLink.target : null;
-  const setPendingHeading = (target: HeadingTarget | null) =>
-    setPendingLink(target === null ? null : { positionKey, target });
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- waits for the virtualized list to mount the piece holding a linked heading
-  useEffect(() => {
-    const root = rootRef.current;
-    if (pendingHeading === null || !root) return;
-    // A mounted piece already holds its headings; a cut or plain-text piece never will.
-    const reveal = () => {
-      const piece = mountedPiece(root, pendingHeading);
-      if (piece === null) return;
-      pieceHeading(piece, pendingHeading)?.scrollIntoView({ block: "start" });
-      setPendingLink(null);
-    };
-    const view = root.ownerDocument.defaultView ?? window;
-    const observer = new MutationObserver(reveal);
-    observer.observe(root, { childList: true, subtree: true });
-    const frame = view.requestAnimationFrame(reveal);
-    return () => {
-      observer.disconnect();
-      view.cancelAnimationFrame(frame);
-    };
-  }, [pendingHeading]);
-  const dropPendingHeading = () => setPendingHeading(null);
-  // Pieces past the draw distance are not mounted, so a heading link finds its piece in the text.
-  const revealLinkedHeading = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
-      return;
-    }
-    const anchor = isElementOfAnyWindow(event.target)
-      ? event.target.closest<HTMLAnchorElement>('a[href^="#"]')
-      : null;
-    const href = anchor?.getAttribute("href");
-    if (!href) return;
-    const ids = chunkedMarkdownFragmentIds(href, Boolean(footnotes));
-    if (!ids.id) return;
-
-    // Mounted ids match the link as written, so an authored non-heading `id="fn-2"` wins over footnote routing.
-    const pieceElement = anchor?.closest<HTMLElement>(".chat-markdown") ?? null;
-    const local =
-      (pieceElement && findScopedFragmentTarget(pieceElement, ids.decodedId)) ??
-      findScopedFragmentTarget(event.currentTarget, ids.decodedId);
-    if (local && !HEADING_TAG.test(local.tagName.toLowerCase())) {
-      event.preventDefault();
-      event.stopPropagation();
-      local.scrollIntoView({ block: "start" });
-      setPendingHeading(null);
-      return;
-    }
-
-    const target = resolveChunkedMarkdownTarget({ href, chunks, footnotes, footnotesIndex });
-    if (target === null) {
-      if (!local) return;
-      event.preventDefault();
-      event.stopPropagation();
-      local.scrollIntoView({ block: "start" });
-      setPendingHeading(null);
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    const piece = mountedPiece(event.currentTarget, target);
-    if (piece !== null) {
-      pieceHeading(piece, target)?.scrollIntoView({ block: "start" });
-      setPendingHeading(null);
-      return;
-    }
-    setPendingHeading(target);
-    void listRef.current?.scrollToIndex({ index: target.index, viewPosition: 0, animated: false });
-  };
+  const { chunks, onTaskListChange } = props;
   const items: ChunkItem[] = [];
   let start = 0;
   let lines = 0;
@@ -514,16 +464,23 @@ export function ChunkedMarkdown(props: {
     lines += chunk.lines;
     start += chunk.text.length + 1;
   }
-  const footnotesSection = buildMarkdownFootnotesSection(props.definitions, footnotes);
-  const footnotesIndex = footnotesSection === null ? null : items.length;
+  const footnotesSection = buildMarkdownFootnotesSection(props.definitions, props.footnotes);
+  const footnotesItemIndex = footnotesSection !== null ? items.length : null;
   if (footnotesSection !== null) {
     items.push({ kind: "footnotes", index: items.length, section: footnotesSection });
   }
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const selectedRows = useSelectedRowIndices(container);
+  const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
-  const homeDirectory = config?.homeDirectory;
+  const positionKey = previewPositionKey(
+    props.threadRef.environmentId,
+    props.threadRef.threadId,
+    props.cwd,
+    props.relativePath,
+  );
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
@@ -533,16 +490,17 @@ export function ChunkedMarkdown(props: {
     </div>
   );
   if (awaitingSaved) return spinner;
+
   // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
   const linkBase: LinkBase = {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
+    homeDirectory: config?.homeDirectory,
     windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
-    homeDirectory,
   };
   const findText = (row: number) => {
     const item = items[row];
-    const piece = item?.kind === "footnotes" ? footnotes : item?.chunk;
+    const piece = item?.kind === "footnotes" ? props.footnotes : item?.chunk;
     if (!item || !piece) return "";
     let text = findTextByPiece.get(piece);
     if (text !== undefined) return text;
@@ -555,27 +513,123 @@ export function ChunkedMarkdown(props: {
         item.chunk.text,
         item.index,
         props.definitions,
-        footnotes,
+        props.footnotes,
       );
       text = renderedMarkdownText(
         maskMarkdownFrontmatter(prepared.text),
         math,
         linkBase,
-        prepared.footnotesMode === "omit-seeded"
-          ? CHUNK_FOOTNOTES_OMIT_SEEDED
-          : prepared.footnotesMode === "omit"
-            ? CHUNK_FOOTNOTES_OMIT
-            : undefined,
+        chunkExtensions(prepared.footnotesMode),
       );
     }
     findTextByPiece.set(piece, text);
     return text;
   };
 
+  const pieceFragments = (item: Extract<ChunkItem, { kind: "chunk" }>) => {
+    let fragments = fragmentsByPiece.get(item.chunk);
+    if (fragments) return fragments;
+    const { text, footnotesMode } = prepareMarkdownChunk(
+      item.chunk.text,
+      item.index,
+      props.definitions,
+      props.footnotes,
+    );
+    fragments = collectChunkFragments(
+      wordsHast(maskMarkdownFrontmatter(text), {
+        math,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
+      }),
+    );
+    fragmentsByPiece.set(item.chunk, fragments);
+    return fragments;
+  };
+
+  const handleFragmentClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const anchor = target.closest<HTMLAnchorElement>('a[href^="#"]');
+    if (!anchor) return;
+    const href = anchor.getAttribute("href");
+    if (!href) return;
+    const container = containerRef.current;
+    if (!container) return;
+
+    const ids = chunkedMarkdownFragmentIds(href, Boolean(props.footnotes));
+    if (!ids.id) return;
+
+    // The clicked piece first: without shared footnotes each piece keeps its own section.
+    // Heading ids restart per piece, so a heading found here may not be the one the link names.
+    const piece = anchor.closest<HTMLElement>(".chat-markdown");
+    // Mounted ids match the link as written, so an authored `id="fn-2"` wins over footnote routing.
+    const local =
+      (piece && findScopedFragmentTarget(piece, ids.decodedId)) ??
+      findScopedFragmentTarget(container, ids.decodedId);
+    if (local && !HEADING_TAG.test(local.tagName.toLowerCase())) {
+      event.preventDefault();
+      event.stopPropagation();
+      local.scrollIntoView({ block: "start" });
+      return;
+    }
+
+    const destination = findFragmentDestination(ids, props.footnotes, footnotesItemIndex, () =>
+      items.flatMap((item) =>
+        item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
+          ? []
+          : [{ index: item.index, fragments: pieceFragments(item) }],
+      ),
+    );
+    if (destination === null) {
+      if (!local) return;
+      event.preventDefault();
+      event.stopPropagation();
+      local.scrollIntoView({ block: "start" });
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    const { index, id } = destination;
+    const findMounted = () => {
+      const row = containerRef.current?.querySelector<HTMLElement>(
+        `[data-markdown-find-row="${index}"]`,
+      );
+      return row ? findScopedFragmentTarget(row, id) : null;
+    };
+    const mounted = findMounted();
+    if (mounted) {
+      mounted.scrollIntoView({ block: "start" });
+      return;
+    }
+    void listRef.current
+      ?.scrollToIndex({ index, viewPosition: 0, animated: false })
+      .then(() => findMounted()?.scrollIntoView({ block: "start" }));
+  };
+
+  // Rows re-render only when this changes; a new workspace revision re-mints their images.
+  const extraData = `${props.workspaceMutationId ?? ""}\0${
+    props.footnotes
+      ? `${props.definitions}\0${props.footnotes.stubs}\0${props.footnotes.definitions}\0${props.footnotes.chunkRefs.map((refs) => refs.join(",")).join("|")}`
+      : props.definitions
+  }`;
+
   const list = (
     <div
       ref={(node) => {
-        rootRef.current = node;
+        containerRef.current = node;
         setContainer(node);
         if (!node) return;
         // Native Select All selects the whole page, so the copy event fires outside the preview.
@@ -586,16 +640,11 @@ export function ChunkedMarkdown(props: {
         return () => ownerDocument.removeEventListener("copy", copyWholeFile);
       }}
       className="flex min-h-0 flex-1 flex-col"
+      onClickCapture={handleFragmentClickCapture}
       onKeyDown={selectRenderedContentOnSelectAll}
-      onClickCapture={revealLinkedHeading}
-      // Scrolling or other input drops a heading still waiting for its piece.
-      onWheelCapture={dropPendingHeading}
-      onTouchStartCapture={dropPendingHeading}
-      onPointerDownCapture={dropPendingHeading}
-      onKeyDownCapture={dropPendingHeading}
     >
       <LegendList<ChunkItem>
-        // The initial index only applies on mount, so another file or thread needs a new list.
+        // The panel keeps this mounted across threads; the initial index only applies on mount.
         key={positionKey}
         ref={listRef}
         data={items}
@@ -613,12 +662,7 @@ export function ChunkedMarkdown(props: {
             viewOffset: list.positionAtIndex(list.start) - list.scroll,
           });
         }}
-        // Rows re-render only when this changes; a new workspace revision re-mints their images.
-        extraData={`${props.workspaceMutationId ?? ""}\0${
-          footnotes
-            ? `${props.definitions}\0${footnotes.stubs}\0${footnotes.definitions}\0${footnotes.chunkRefs.map((refs) => refs.join(",")).join("|")}`
-            : props.definitions
-        }`}
+        extraData={extraData}
         {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
         keyExtractor={(item) => (item.kind === "footnotes" ? "footnotes" : String(item.index))}
         estimatedItemSize={(lines / Math.max(items.length, 1)) * ESTIMATED_LINE_PX}
@@ -636,11 +680,7 @@ export function ChunkedMarkdown(props: {
         renderItem={({ item }) => {
           if (item.kind === "footnotes") {
             return (
-              <div
-                className="pb-5"
-                data-markdown-piece={item.index}
-                data-markdown-find-row={item.index}
-              >
+              <div className="pb-5" data-markdown-find-row={item.index}>
                 <FileMarkdownPreview
                   text={item.section.text}
                   cwd={props.cwd}
@@ -664,18 +704,10 @@ export function ChunkedMarkdown(props: {
           }
           if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
             return (
-              <div
-                className="pb-5"
-                data-markdown-piece={item.index}
-                data-markdown-find-row={item.index}
-              >
+              <div className="pb-5" data-markdown-find-row={item.index}>
                 {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
                 <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
-                  <LineCappedText
-                    text={item.chunk.text}
-                    more={more}
-                    total={Number.POSITIVE_INFINITY}
-                  />
+                  {item.chunk.text}
                 </pre>
               </div>
             );
@@ -684,29 +716,18 @@ export function ChunkedMarkdown(props: {
             item.chunk.text,
             item.index,
             props.definitions,
-            footnotes,
+            props.footnotes,
           );
           return (
-            <div
-              className="pb-5"
-              data-markdown-piece={item.index}
-              data-markdown-find-row={item.index}
-            >
+            <div className="pb-5" data-markdown-find-row={item.index}>
               <FileMarkdownPreview
-                text={item.chunk.text}
-                definitions={prepared.prefix}
+                text={prepared.text}
                 cwd={props.cwd}
                 relativePath={props.relativePath}
                 threadRef={props.threadRef}
                 workspaceMutationId={props.workspaceMutationId}
                 className="mx-auto max-w-4xl px-6"
-                extensions={
-                  prepared.footnotesMode === "omit-seeded"
-                    ? CHUNK_FOOTNOTES_OMIT_SEEDED
-                    : prepared.footnotesMode === "omit"
-                      ? CHUNK_FOOTNOTES_OMIT
-                      : undefined
-                }
+                extensions={chunkExtensions(prepared.footnotesMode)}
                 onTaskListChange={
                   onTaskListChange &&
                   ((input) =>

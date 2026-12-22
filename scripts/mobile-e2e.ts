@@ -170,18 +170,11 @@ async function main() {
   const concurrency = concurrencyFlag ? Number(concurrencyFlag) : undefined;
   const review = !args.includes("--no-review");
 
-  const agentDeviceUrl =
-    NodeProcess.env.AGENT_DEVICE_DAEMON_BASE_URL?.trim().replace(/\/+$/, "") ||
-    (NodeProcess.env.FARM_HUB?.trim()
-      ? `${NodeProcess.env.FARM_HUB.trim().replace(/\/+$/, "")}/v1/agent-device`
-      : undefined);
-  const token =
-    NodeProcess.env.FARM_TOKEN?.trim() ||
-    NodeProcess.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN?.trim() ||
-    undefined;
-  if (!agentDeviceUrl)
+  const agentDeviceUrl = NodeProcess.env.SIMLOCK_AGENT_DEVICE_URL;
+  const token = NodeProcess.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
+  if (!agentDeviceUrl || !token)
     throw new Error(
-      "Set FARM_HUB (or AGENT_DEVICE_DAEMON_BASE_URL) and optionally FARM_TOKEN to run on Device Farm.",
+      "Set SIMLOCK_AGENT_DEVICE_URL (<gateway>/v1/agent-device) and AGENT_DEVICE_DAEMON_AUTH_TOKEN (a Simlock agent token) to run on the device pool.",
     );
   const host = await tailnetAddress();
 
@@ -195,7 +188,7 @@ async function main() {
     config,
     JSON.stringify({
       daemonBaseUrl: agentDeviceUrl,
-      ...(token ? { daemonAuthToken: token } : {}),
+      daemonAuthToken: token,
       stateDir: NodePath.join(rootDir, "agent-device"),
     }),
     { mode: 0o600 },

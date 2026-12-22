@@ -9,11 +9,6 @@ public final class OniKeyboardCommandsModule: Module {
       Prop("enabledCommands") { (view: OniKeyboardCommandsView, commands: [String]) in
         view.setEnabledCommands(commands)
       }
-      // JS supplies translated titles keyed by command id; "find" names Command-F and
-      // "threadJump" is a pattern with an {index} placeholder.
-      Prop("titles") { (view: OniKeyboardCommandsView, titles: [String: String]) in
-        view.setTitles(titles)
-      }
       Events("onCommand")
     }
   }
@@ -22,7 +17,6 @@ public final class OniKeyboardCommandsModule: Module {
 public final class OniKeyboardCommandsView: ExpoView {
   let onCommand = EventDispatcher()
   private var enabledCommands = Set<String>()
-  private var titles: [String: String] = [:]
   private let shortcutInputView = UIView(frame: .zero)
 
   public override var canBecomeFirstResponder: Bool { true }
@@ -40,15 +34,11 @@ public final class OniKeyboardCommandsView: ExpoView {
   }
 
   public override var keyCommands: [UIKeyCommand]? {
-    buildKeyCommands(isPad: UIDevice.current.userInterfaceIdiom == .pad)
-  }
-
-  func buildKeyCommands(isPad: Bool) -> [UIKeyCommand] {
-    let usesWideShortcuts = isPad || traitCollection.horizontalSizeClass == .regular
+    let isPad = UIDevice.current.userInterfaceIdiom == .pad
     var commands = [
       enabledCommand("newTask", input: "n", modifiers: .command, action: #selector(newTask), title: "New Task"),
-      enabledCommand("focusSearch", input: "f", modifiers: .command, action: #selector(focusSearch), title: "Find", titleKey: "find"),
-      usesWideShortcuts
+      enabledCommand("focusSearch", input: "f", modifiers: .command, action: #selector(focusSearch), title: "Find"),
+      isPad
         ? enabledCommand("commandPalette", input: "k", modifiers: .command, action: #selector(openCommandPalette), title: "Command Palette")
         : enabledCommand("focusSearch", input: "k", modifiers: .command, action: #selector(focusSearch), title: "Focus Search"),
       enabledCommand("paletteNext", input: UIKeyCommand.inputDownArrow, modifiers: [], action: #selector(paletteNext), title: "Next Result"),
@@ -68,14 +58,14 @@ public final class OniKeyboardCommandsView: ExpoView {
       enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
       enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
     ].compactMap { $0 }
-    if usesWideShortcuts {
+    if isPad {
       commands += (1...9).compactMap { index in
         enabledCommand(
           "thread.jump.\(index)",
           input: String(index),
           modifiers: .command,
           action: #selector(jumpToThread(_:)),
-          title: titles["threadJump"]?.replacingOccurrences(of: "{index}", with: String(index)) ?? "Go to Thread \(index)"
+          title: "Go to Thread \(index)"
         )
       }
     }
@@ -84,17 +74,6 @@ public final class OniKeyboardCommandsView: ExpoView {
 
   func setEnabledCommands(_ commands: [String]) {
     enabledCommands = Set(commands)
-    reloadKeyCommands()
-  }
-
-  func setTitles(_ titles: [String: String]) {
-    guard titles != self.titles else { return }
-    self.titles = titles
-    reloadKeyCommands()
-  }
-
-  // UIKit asks for the key commands again when the first responder changes.
-  private func reloadKeyCommands() {
     if isFirstResponder {
       resignFirstResponder()
     }
@@ -106,20 +85,16 @@ public final class OniKeyboardCommandsView: ExpoView {
     input: String,
     modifiers: UIKeyModifierFlags,
     action: Selector,
-    title: String,
-    titleKey: String? = nil
+    title: String
   ) -> UIKeyCommand? {
     guard enabledCommands.contains(identifier) else { return nil }
-    return command(input, modifiers: modifiers, action: action, title: titles[titleKey ?? identifier] ?? title)
+    return command(input, modifiers: modifiers, action: action, title: title)
   }
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     inputAssistantItem.leadingBarButtonGroups = []
     inputAssistantItem.trailingBarButtonGroups = []
-    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (view: OniKeyboardCommandsView, _: UITraitCollection) in
-      view.reloadKeyCommands()
-    }
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(reclaimFirstResponderIfAvailable),
@@ -196,41 +171,11 @@ public final class OniKeyboardCommandsView: ExpoView {
   }
 }
 
-extension UIWindow {
+private extension UIView {
   var oniFirstResponder: UIResponder? {
-    if let responder = rootViewController?.oniControllerFirstResponder() { return responder }
-    return oniSubviewFirstResponder
-  }
-}
-
-extension UIViewController {
-  func oniControllerFirstResponder() -> UIResponder? {
-    var visited = Set<ObjectIdentifier>()
-    return oniControllerFirstResponder(visited: &visited)
-  }
-
-  private func oniControllerFirstResponder(visited: inout Set<ObjectIdentifier>) -> UIResponder? {
-    guard visited.insert(ObjectIdentifier(self)).inserted else { return nil }
-    if isFirstResponder { return self }
-    // UIKit forwards presentedViewController from children to their presenting ancestor; visited deduplicates.
-    if let presented = presentedViewController,
-       let responder = presented.oniControllerFirstResponder(visited: &visited) {
-      return responder
-    }
-    for child in children {
-      if let responder = child.oniControllerFirstResponder(visited: &visited) {
-        return responder
-      }
-    }
-    return nil
-  }
-}
-
-extension UIView {
-  var oniSubviewFirstResponder: UIResponder? {
     if isFirstResponder { return self }
     for subview in subviews {
-      if let responder = subview.oniSubviewFirstResponder { return responder }
+      if let responder = subview.oniFirstResponder { return responder }
     }
     return nil
   }

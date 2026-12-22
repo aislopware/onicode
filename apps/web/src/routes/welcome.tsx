@@ -1,10 +1,11 @@
-import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { EnvironmentId, ProviderInstanceId } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
 import { NoProjectsHero } from "../components/NoProjectsHero";
+import { DesktopSignInStep } from "../components/onboarding/DesktopSignInStep";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
@@ -13,6 +14,12 @@ const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
 const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
 
 export const Route = createFileRoute("/welcome")({
+  beforeLoad: ({ context }) => {
+    const { authGateState } = context;
+    if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
+      throw redirect({ to: "/pair", replace: true });
+    }
+  },
   // `setup` names an agent to start setting up, as a chat banner's Set up button asks.
   validateSearch: (raw: Record<string, unknown>): { setup?: ProviderInstanceId | undefined } => ({
     setup: Option.getOrUndefined(decodeProviderInstanceId(raw.setup)),
@@ -52,26 +59,29 @@ function WelcomeRouteView() {
   if (waitingForCatalog) return null;
   if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
   return (
-    <WelcomePage
-      key={environmentId}
-      environmentId={environmentId}
-      reviewProjects={reviewProjects}
-      setupInstanceId={setupForEnvironment}
-      onCancel={
-        reviewProjects
-          ? () => void navigate({ to: "/settings/projects", replace: true })
-          : undefined
-      }
-      onDone={async (projectRef) => {
-        setDismissed(true);
-        if (projectRef !== undefined) {
-          await openNewThread(projectRef, { replace: true }).catch(() =>
-            navigate({ to: "/", replace: true }),
-          );
-          return;
+    // Plain first-run setup only: a shortcut into one part of setup goes straight there.
+    <DesktopSignInStep enabled={!reviewProjects && !resumeAgents && setupInstanceId === undefined}>
+      <WelcomePage
+        key={environmentId}
+        environmentId={environmentId}
+        reviewProjects={reviewProjects}
+        setupInstanceId={setupForEnvironment}
+        onCancel={
+          reviewProjects
+            ? () => void navigate({ to: "/settings/projects", replace: true })
+            : undefined
         }
-        await navigate({ to: "/", replace: true });
-      }}
-    />
+        onDone={async (projectRef) => {
+          setDismissed(true);
+          if (projectRef !== undefined) {
+            await openNewThread(projectRef, { replace: true }).catch(() =>
+              navigate({ to: "/", replace: true }),
+            );
+            return;
+          }
+          await navigate({ to: "/", replace: true });
+        }}
+      />
+    </DesktopSignInStep>
   );
 }

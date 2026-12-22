@@ -11,6 +11,7 @@ import {
   ServerProcessResourceHistoryInput,
   ServerProcessResourceHistoryResult,
   ServerProviderUpdatedPayload,
+  ServerSelfUpdateError,
   UsageLimitSourceId,
   WS_METHODS,
   type ServerConfig,
@@ -28,11 +29,17 @@ import * as Story from "../testkit/story/Story.ts";
 const { Server } = Story;
 type HostRef = ReturnType<typeof Server.host>;
 
+const TRACK_MISMATCH = new ServerSelfUpdateError({
+  reason:
+    "This Stable build can't update from the Nightly track on its own. Switch the update track back to Stable, or use Review beside Update track to retry the switch to Nightly.",
+  trackMismatch: { buildChannel: "latest", savedChannel: "nightly" },
+});
+
 const UNCOMMITTED_RESUME = {
   status: "failed",
   stage: "resuming",
-  fromVersion: "0.0.30-dev",
-  targetVersion: "0.0.31-dev",
+  fromVersion: "0.0.30",
+  targetVersion: "0.0.31",
   message: "The service launcher resumed without committing the requested server version.",
 } as const;
 
@@ -84,7 +91,9 @@ const mcpFixture = () => {
     ...DEFAULT_SERVER_SETTINGS,
     defaultAutoPull: false,
     disabledSkills: [],
+    mcpGatewayEnabled: false,
     projectSettingsOverrides: {},
+    secretProviders: {},
     mcpServers: {
       linear: {
         enabled: true,
@@ -116,7 +125,7 @@ const setupMcpSteps = (host: HostRef) =>
     ),
     Server.mountAtom(host, "toolsList", undefined, { await: true }),
     Server.mountAtom(host, "mcpServerIcons", undefined, { await: true }),
-    Server.mountAtom(host, "mcpGatewayServers", {}, { await: true }),
+    Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
   ] as const;
 
 const HISTORY_BASE_ISO = "2026-06-17T12:00:00.000Z";
@@ -217,11 +226,7 @@ describe("Spec: Server Self-Update Recovery", () => {
 
     return Story.make({ name: "update-boot-cancel", hosts: [host] })(
       Server.connect(host),
-      Server.startUpdate(host, "0.0.31-dev", {
-        mode: "loss",
-        loss: "cancel",
-        awaitInstalling: true,
-      }),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "cancel", awaitInstalling: true }),
       Server.cancelUpdate(host),
     );
   });
@@ -231,7 +236,7 @@ describe("Spec: Server Self-Update Recovery", () => {
 
     return Story.make({ name: "update-boot-no-progress", hosts: [host] })(
       Server.connect(host),
-      Server.startUpdate(host, "0.0.31-dev", { mode: "loss", loss: "no_progress" }),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "no_progress" }),
       Server.expectUpdateFailed(host, { assertNotObserving: true }),
     );
   });
@@ -241,7 +246,7 @@ describe("Spec: Server Self-Update Recovery", () => {
 
     return Story.make({ name: "update-boot-server-error", hosts: [host] })(
       Server.connect(host),
-      Server.startUpdate(host, "0.0.31-dev", {
+      Server.startUpdate(host, "0.0.31", {
         mode: "loss",
         loss: "server_error",
         awaitInstalling: true,
@@ -258,7 +263,7 @@ describe("Spec: Server Self-Update Recovery", () => {
 
       return Story.make({ name: "update-boot-interrupt-resume", hosts: [host] })(
         Server.connect(host),
-        Server.startUpdate(host, "0.0.31-dev", {
+        Server.startUpdate(host, "0.0.31", {
           mode: "loss",
           loss: "interrupt",
           awaitInstalling: true,
@@ -266,9 +271,9 @@ describe("Spec: Server Self-Update Recovery", () => {
         Server.releaseUpdateLoss(host),
         Server.awaitUpdateObserving(host),
         Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
-        Server.pushUpdateReady(host, "0.0.30-dev"),
+        Server.pushUpdateReady(host, "0.0.30"),
         Server.expectUpdateState(host, { status: "running" }),
-        Server.pushUpdateReady(host, "0.0.31-dev"),
+        Server.pushUpdateReady(host, "0.0.31"),
         Server.expectUpdateSucceeded(host),
       );
     },
@@ -279,17 +284,13 @@ describe("Spec: Server Self-Update Recovery", () => {
 
     return Story.make({ name: "update-boot-socket-resume", hosts: [host] })(
       Server.connect(host),
-      Server.startUpdate(host, "0.0.31-dev", {
-        mode: "loss",
-        loss: "socket",
-        awaitInstalling: true,
-      }),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "socket", awaitInstalling: true }),
       Server.releaseUpdateLoss(host, { reconnect: true }),
       Server.awaitUpdateObserving(host),
       Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
-      Server.pushUpdateReady(host, "0.0.30-dev"),
+      Server.pushUpdateReady(host, "0.0.30"),
       Server.expectUpdateState(host, { status: "running" }),
-      Server.pushUpdateReady(host, "0.0.31-dev"),
+      Server.pushUpdateReady(host, "0.0.31"),
       Server.expectUpdateSucceeded(host),
     );
   });
@@ -299,20 +300,58 @@ describe("Spec: Server Self-Update Recovery", () => {
 
     return Story.make({ name: "update-respawn-socket-resume", hosts: [host] })(
       Server.connect(host),
-      Server.startUpdate(host, "0.0.31-dev", {
-        mode: "loss",
-        loss: "socket",
-        awaitInstalling: true,
-      }),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "socket", awaitInstalling: true }),
       Server.releaseUpdateLoss(host, { reconnect: true }),
       Server.awaitUpdateObserving(host),
       Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
-      Server.pushUpdateReady(host, "0.0.30-dev"),
+      Server.pushUpdateReady(host, "0.0.30"),
       Server.expectUpdateState(host, { status: "running" }),
-      Server.pushUpdateReady(host, "0.0.31-dev"),
+      Server.pushUpdateReady(host, "0.0.31"),
       Server.expectUpdateSucceeded(host),
     );
   });
+
+  it.effect(
+    "reports localized track mismatch on desktop-managed streaming updates without resuming",
+    () => {
+      const host = Server.updateHost("env-update-desktop-stream-mismatch", "desktop-managed");
+
+      return Story.make({ name: "update-desktop-stream-track-mismatch", hosts: [host] })(
+        Server.connect(host),
+        Server.startUpdate(host, "0.0.31", {
+          mode: "loss",
+          loss: "track_mismatch",
+          trackMismatch: TRACK_MISMATCH,
+          awaitInstalling: true,
+        }),
+        Server.releaseUpdateLoss(host),
+        Server.expectUpdateFailed(host, {
+          assertNotObserving: true,
+          trackMismatchMessage: TRACK_MISMATCH.message,
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "reports localized track mismatch on desktop-managed unary updates without resuming",
+    () => {
+      const host = Server.updateHost("env-update-desktop-unary-mismatch", "desktop-managed", false);
+
+      return Story.make({ name: "update-desktop-unary-track-mismatch", hosts: [host] })(
+        Server.connect(host),
+        Server.startUpdate(host, "0.0.31", {
+          mode: "loss",
+          loss: "track_mismatch",
+          trackMismatch: TRACK_MISMATCH,
+        }),
+        Server.expectUpdateFailed(host, {
+          assertNotObserving: true,
+          trackMismatchMessage: TRACK_MISMATCH.message,
+        }),
+      );
+    },
+  );
 
   it.effect(
     "fails a desktop-managed update on socket drop without entering resume observation",
@@ -321,11 +360,7 @@ describe("Spec: Server Self-Update Recovery", () => {
 
       return Story.make({ name: "update-desktop-socket-no-resume", hosts: [host] })(
         Server.connect(host),
-        Server.startUpdate(host, "0.0.31-dev", {
-          mode: "loss",
-          loss: "socket",
-          awaitInstalling: true,
-        }),
+        Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "socket", awaitInstalling: true }),
         Server.releaseUpdateLoss(host),
         Server.expectUpdateFailed(host, { assertNotObserving: true, allowInterruptIdle: true }),
       );
@@ -339,14 +374,14 @@ describe("Spec: Server Self-Update Recovery", () => {
 
       return Story.make({ name: "launcher-uncommitted-resume", hosts: [host] })(
         Server.connect(host),
-        Server.startUpdate(host, "0.0.31-dev", {
+        Server.startUpdate(host, "0.0.31", {
           mode: "launcher",
           baselineAt: "2026-08-01T00:00:00.000Z",
         }),
         Server.awaitUpdateObserving(host),
-        Server.pushUpdateReady(host, "0.0.30-dev", { at: "2026-08-01T00:00:00.000Z" }),
+        Server.pushUpdateReady(host, "0.0.30", { at: "2026-08-01T00:00:00.000Z" }),
         Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
-        Server.pushUpdateReady(host, "0.0.31-dev", { at: "2026-08-01T00:05:00.000Z" }),
+        Server.pushUpdateReady(host, "0.0.31", { at: "2026-08-01T00:05:00.000Z" }),
         Server.expectUpdateFailed(host, { exactState: UNCOMMITTED_RESUME }),
       );
     },
@@ -358,14 +393,14 @@ describe("Spec: Server Self-Update Recovery", () => {
       const host = Server.updateHost("env-launcher-reconnect", "boot-service");
       const committedOutcome: ServerSelfUpdateOutcome = {
         id: "update-1",
-        fromVersion: "0.0.30-dev",
-        targetVersion: "0.0.31-dev",
+        fromVersion: "0.0.30",
+        targetVersion: "0.0.31",
         status: "committed",
       };
 
       return Story.make({ name: "launcher-baseline-reconnect", hosts: [host] })(
         Server.connect(host, { interceptLifecycleClose: true }),
-        Server.startUpdate(host, "0.0.31-dev", {
+        Server.startUpdate(host, "0.0.31", {
           mode: "launcher",
           baselineAt: "2026-08-01T00:00:00.000Z",
           interceptBaseline: true,
@@ -374,9 +409,9 @@ describe("Spec: Server Self-Update Recovery", () => {
         Server.awaitUpdateObserving(host, { expectedRequestSockets: [1] }),
         // Baseline timestamp was discarded across reconnect, so a different ready.at without
         // an outcome does not abort the wait before the committed outcome arrives.
-        Server.pushUpdateReady(host, "0.0.30-dev", { at: "2026-08-01T00:01:00.000Z" }),
+        Server.pushUpdateReady(host, "0.0.30", { at: "2026-08-01T00:01:00.000Z" }),
         Server.expectUpdateState(host, { status: "running", stage: "resuming" }),
-        Server.pushUpdateReady(host, "0.0.31-dev", {
+        Server.pushUpdateReady(host, "0.0.31", {
           at: "2026-08-01T00:05:00.000Z",
           updateOutcome: committedOutcome,
         }),
@@ -607,8 +642,8 @@ describe("Spec: Server Lifecycle Stream and Host Resources", () => {
       });
       const outcome: ServerSelfUpdateOutcome = {
         id: "update-1",
-        fromVersion: "0.0.30-dev",
-        targetVersion: "0.0.31-dev",
+        fromVersion: "0.0.30",
+        targetVersion: "0.0.31",
         status: "rolled-back",
         reason: "prepared-timeout",
       };
@@ -735,8 +770,9 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         defaultAutoPull: true,
         disabledSkills: ["skill-a"],
       };
+      const gatewayEnabled: ServerSettings = { ...skillToggled, mcpGatewayEnabled: true };
       const v2Settings: ServerSettings = {
-        ...skillToggled,
+        ...gatewayEnabled,
         mcpServers: {
           linear: {
             enabled: true,
@@ -804,6 +840,15 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
           [WS_METHODS.mcpServerIcons]: 1,
         }),
 
+        // Toggling mcpGatewayEnabled refetches only mcpGatewayServers.
+        Server.pushSettings(host, gatewayEnabled),
+        Server.expectAtom(host, "mcpGatewayServers"),
+        Server.expectRpc(host, {
+          [WS_METHODS.toolsList]: 2,
+          [WS_METHODS.mcpGatewayServers]: 2,
+          [WS_METHODS.mcpServerIcons]: 1,
+        }),
+
         // Changing an MCP HTTP URL refreshes gateway servers, server icons, and toolsList.
         Server.pushSettings(host, v2Settings),
         Server.expectAtom(host, "mcpGatewayServers"),
@@ -811,7 +856,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Server.expectAtom(host, "toolsList"),
         Server.expectRpc(host, {
           [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 2,
+          [WS_METHODS.mcpGatewayServers]: 3,
           [WS_METHODS.mcpServerIcons]: 2,
         }),
 
@@ -824,7 +869,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Server.expectAtom(host, "mcpServerIcons"),
         Server.expectRpc(host, {
           [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 3,
+          [WS_METHODS.mcpGatewayServers]: 4,
           [WS_METHODS.mcpServerIcons]: 3,
         }),
 
@@ -833,7 +878,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Server.expectAtom(host, "mcpServerIcons"),
         Server.expectRpc(host, {
           [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 4,
+          [WS_METHODS.mcpGatewayServers]: 5,
           [WS_METHODS.mcpServerIcons]: 4,
         }),
       );
@@ -860,24 +905,16 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
 
         // Remounting while fresh after trigger disposal does not refetch.
         Server.unmountAtom(host, "mcpGatewayServers"),
-        Server.mountAtom(host, "mcpGatewayServers", {}, { await: true }),
+        Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
         Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
 
         // Settings changing while unmounted stay quiet until remount, then refetch once.
         Server.unmountAtom(host, "mcpGatewayServers"),
-        Server.pushSettings(host, {
-          ...baseSettings,
-          mcpServers: {
-            linear: {
-              enabled: true,
-              transport: { type: "http", url: "https://mcp.linear.app/v2", headers: [] },
-            },
-          },
-        }),
+        Server.pushSettings(host, { ...baseSettings, mcpGatewayEnabled: true }),
         Story.settle(1),
         Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
 
-        Server.mountAtom(host, "mcpGatewayServers", {}, { await: true }),
+        Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
         Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 2 }),
       );
     },

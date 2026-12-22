@@ -46,13 +46,8 @@ describe("filterSettingsSections", () => {
         section.rows.map((row) => row.label),
       ]),
     },
-    { query: "   ", expected: visible("") },
     { query: "appear", expected: [["Interface", ["Appearance"]]] },
-    { query: "KEYBOARD", expected: [["Interface", ["Keyboard"]]] },
     { query: "dark mode", expected: [["Interface", ["Appearance"]]] },
-    { query: "microphone", expected: [["Interface", ["Voice"]]] },
-    { query: "funnel", expected: [["Connections", ["Environments"]]] },
-    { query: "agent credits", expected: [["Server settings", ["Source control & issues"]]] },
     { query: "vibration", expected: [["Interface", ["Chat"]]] },
     { query: "haptics", expected: [["Interface", ["Chat"]]] },
     { query: "read aloud", expected: [["Interface", ["Voice"]]] },
@@ -60,21 +55,6 @@ describe("filterSettingsSections", () => {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
     },
-    {
-      query: "accounts",
-      expected: [["Server settings", ["Provider accounts"]]],
-    },
-    {
-      query: "usage",
-      expected: [
-        [null, ["Usage"]],
-        ["Interface", ["Appearance"]],
-      ],
-    },
-    { query: "pin", expected: [["Code", ["Projects"]]] },
-    { query: "pin project", expected: [["Code", ["Projects"]]] },
-    { query: "pinned projects", expected: [["Code", ["Projects"]]] },
-    { query: "zzzz", expected: [] },
   ])("$query", ({ query, expected }) => {
     expect(visible(query)).toEqual(expected);
   });

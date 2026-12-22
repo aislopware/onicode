@@ -9,7 +9,6 @@ import { getCachedReviewParsedDiff } from "./reviewState";
 import {
   applyReviewDiffMetadata,
   buildReviewParsedDiff,
-  reviewGitPreviewInput,
   filterReviewParsedDiffToFolder,
   type ReviewParsedDiff,
   type ReviewRenderableFile,
@@ -26,7 +25,6 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { reviewEnvironment } from "../../state/review";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   filterPullRequestTestFiles,
@@ -127,24 +125,21 @@ function logReviewDiffDiagnostic(message: string, details?: Record<string, unkno
 
 function formatHeaderDiffSummary(
   parsedDiff: ReviewParsedDiff,
-  files: ReviewSectionItem["files"] | undefined,
-  locale: string,
+  files?: ReviewSectionItem["files"],
 ): {
   readonly additions: string | null;
   readonly deletions: string | null;
 } {
   if (files) {
-    const additions = files.reduce((total, file) => total + file.additions, 0);
-    const deletions = files.reduce((total, file) => total + file.deletions, 0);
     return {
-      additions: `+${formatDiffCount(additions, locale)}`,
-      deletions: `−${formatDiffCount(deletions, locale)}`,
+      additions: `+${formatDiffCount(files.reduce((total, file) => total + file.additions, 0))}`,
+      deletions: `−${formatDiffCount(files.reduce((total, file) => total + file.deletions, 0))}`,
     };
   }
   if (parsedDiff.kind !== "files") return { additions: null, deletions: null };
   return {
-    additions: `+${formatDiffCount(parsedDiff.additions, locale)}`,
-    deletions: `−${formatDiffCount(parsedDiff.deletions, locale)}`,
+    additions: `+${formatDiffCount(parsedDiff.additions)}`,
+    deletions: `−${formatDiffCount(parsedDiff.deletions)}`,
   };
 }
 
@@ -163,7 +158,6 @@ export function useReviewDiffData(input: {
   const { draftMessage, draftContext, selectedSection, threadKey } = input;
   const messages = useMessages();
   const locale = useLocale();
-  const formattingLocale = useFormattingLocale();
   const selectedSectionId = selectedSection?.id ?? null;
   const source = selectedSection?.source;
   const lazySource = source?.truncated && source.files ? source : null;
@@ -218,7 +212,7 @@ export function useReviewDiffData(input: {
                   input: {
                     cacheKey: scope,
                     // Newer preview revisions refresh patches read under an older one.
-                    preview: reviewGitPreviewInput(cwd, lazySource.kind),
+                    preview: { cwd, sourceKind: lazySource.kind },
                     request: {
                       cwd,
                       ...(lazySource.baseRef ? { baseRef: lazySource.baseRef } : {}),
@@ -287,8 +281,8 @@ export function useReviewDiffData(input: {
     };
   }, [lazySource, previewDiff, selectedSection, patches, messages, locale]);
   const headerDiffSummary = useMemo(
-    () => formatHeaderDiffSummary(parsedDiff, selectedSection?.files, formattingLocale),
-    [parsedDiff, selectedSection?.files, formattingLocale],
+    () => formatHeaderDiffSummary(parsedDiff, selectedSection?.files),
+    [parsedDiff, selectedSection?.files],
   );
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed diff moves the lines they quote, so their chip, range and excerpt follow
   useEffect(() => {

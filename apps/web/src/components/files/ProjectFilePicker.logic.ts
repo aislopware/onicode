@@ -1,6 +1,5 @@
 import type { ProjectEntry } from "@onicode/contracts";
 import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@onicode/shared/searchRanking";
-import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
 
@@ -38,13 +37,16 @@ function composedCharacters(text: string): string[] {
   return chars;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 // A bold part is shaped alone, so a highlight inside 👍🏽 or किताबें takes the whole cluster.
 function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[] {
+  const segments = graphemes.segment(value);
   const whole: number[] = [];
   for (const [start, end] of groupMatchRanges(indices)) {
-    const from = Math.max(graphemeFloor(value, start), (whole.at(-1) ?? -1) + 1);
-    const to = graphemeCeil(value, end);
-    for (let i = from; i < to; i += 1) whole.push(i);
+    const last = segments.containing(end - 1)!;
+    const from = Math.max(segments.containing(start)!.index, (whole.at(-1) ?? -1) + 1);
+    for (let i = from; i < last.index + last.segment.length; i += 1) whole.push(i);
   }
   return whole;
 }
@@ -123,20 +125,6 @@ export function groupMatchRanges(
 }
 
 /** Preserve server ranking and query normalization while filtering files and computing highlights. */
-const queryCharsOf = (rawQuery: string) =>
-  composedCharacters(
-    normalizeSearchQuery(rawQuery, {
-      trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
-    }).replaceAll(/\s/g, ""),
-  )
-    .map(foldCharacter)
-    .filter((char) => char.length > 0);
-
-/** Whether `rawQuery` still matches a file kept from an earlier search, as the newer one will. */
-export function fileMatchesQuery(path: string, rawQuery: string): boolean {
-  return findMatchIndices(path, queryCharsOf(rawQuery)) !== null;
-}
-
 export function getProjectFilePickerMatches(
   entries: ReadonlyArray<ProjectEntry>,
   rawQuery: string,
@@ -144,7 +132,13 @@ export function getProjectFilePickerMatches(
 ): ProjectFilePickerMatch[] {
   if (limit <= 0) return [];
 
-  const queryChars = queryCharsOf(rawQuery);
+  const queryChars = composedCharacters(
+    normalizeSearchQuery(rawQuery, {
+      trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
+    }).replaceAll(/\s/g, ""),
+  )
+    .map(foldCharacter)
+    .filter((char) => char.length > 0);
   const matches: ProjectFilePickerMatch[] = [];
 
   for (const entry of entries) {

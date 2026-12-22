@@ -84,11 +84,7 @@ export function formatDiffExcerpt(lines: ReadonlyArray<DiffExcerptLine>): string
       const newRange = diffRange(run, "new");
       return [
         `@@ -${oldRange.start},${oldRange.count} +${newRange.start},${newRange.count} @@`,
-        // A guide excerpt's context without an old number has no old line to consume.
-        ...run.map(
-          (line) =>
-            `${line.change === "context" && line.oldLineNumber === null ? "+" : diffChangeMarker(line.change)}${line.content}`,
-        ),
+        ...run.map((line) => `${diffChangeMarker(line.change)}${line.content}`),
       ];
     })
     .join("\n");

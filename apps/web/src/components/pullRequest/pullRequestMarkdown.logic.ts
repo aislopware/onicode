@@ -1,7 +1,4 @@
-import {
-  changeRequestFileBase,
-  changeRequestReferenceAutolinker,
-} from "@onicode/client-runtime/pull-request-references";
+import { changeRequestReferenceAutolinker } from "@onicode/client-runtime/pull-request-references";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import type { Nodes } from "hast";
 
@@ -124,9 +121,6 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
   ];
 }
 
-/** GitHub and GitLab render `:alias:` emoji in prose, but not in code. */
-export const EMOJI_SHORTCODE_PROVIDERS: ReadonlySet<string> = new Set(["github", "gitlab"]);
-
 const NO_EXTENSIONS: MarkdownExtensions = {};
 const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
 
@@ -142,43 +136,30 @@ export function pullRequestFootnoteExtensions(
   if (withMode === undefined) byMode.set(footnotes, (withMode = { ...base, footnotes }));
   return withMode;
 }
-
-// Least recently used first; each pushed head adds a key, so old ones fall out.
 const markdownExtensions = new Map<string, MarkdownExtensions>();
-const MARKDOWN_EXTENSIONS_LIMIT = 32;
 
 /**
  * One extension object per repository, so every comment of a pull request shares one markdown
  * renderer and its parse cache instead of parsing again on each render.
  */
 export function pullRequestMarkdownExtensions(
-  changeRequest: {
-    readonly provider: string;
-    readonly url: string;
-    readonly headSha?: string | undefined;
-    /** Path links then open on the forge at `headSha`: the checkout holds none of these files. */
-    readonly borrowedCheckout?: boolean | undefined;
-  } | null,
+  changeRequest: { readonly provider: string; readonly url: string } | null,
 ): MarkdownExtensions {
   if (changeRequest === null) return NO_EXTENSIONS;
   const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
     .repositoryUrl;
   if (repositoryUrl === undefined) return NO_EXTENSIONS;
-  const fileBase = changeRequest.borrowedCheckout ? changeRequestFileBase(changeRequest) : null;
-  const key = `${changeRequest.provider}\u0000${repositoryUrl}\u0000${fileBase ?? ""}`;
-  const extensions = markdownExtensions.get(key) ?? {
-    changeRequest: {
-      repositoryUrl,
-      autolinks: changeRequestReferenceAutolinker(changeRequest),
-      fileBase,
-    },
-    githubEmoji: EMOJI_SHORTCODE_PROVIDERS.has(changeRequest.provider),
-  };
-  markdownExtensions.delete(key);
-  markdownExtensions.set(key, extensions);
-  if (markdownExtensions.size > MARKDOWN_EXTENSIONS_LIMIT) {
-    const oldest = markdownExtensions.keys().next();
-    if (!oldest.done) markdownExtensions.delete(oldest.value);
+  const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
+  let extensions = markdownExtensions.get(key);
+  if (extensions === undefined) {
+    extensions = {
+      changeRequest: {
+        repositoryUrl,
+        autolinks: changeRequestReferenceAutolinker(changeRequest),
+      },
+      githubEmoji: changeRequest.provider === "github",
+    };
+    markdownExtensions.set(key, extensions);
   }
   return extensions;
 }
@@ -190,7 +171,7 @@ const PREVIEW_MARKDOWN = {
   insights: false,
   extensions: NO_EXTENSIONS,
 };
-const EMOJI_PREVIEW_MARKDOWN = {
+const GITHUB_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
   extensions: { githubEmoji: true },
 };
@@ -241,8 +222,6 @@ function commentPreviewText(node: Nodes): string {
 }
 
 export function pullRequestCommentPreview(body: string, provider: string): string {
-  const options = EMOJI_SHORTCODE_PROVIDERS.has(provider)
-    ? EMOJI_PREVIEW_MARKDOWN
-    : PREVIEW_MARKDOWN;
+  const options = provider === "github" ? GITHUB_PREVIEW_MARKDOWN : PREVIEW_MARKDOWN;
   return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

@@ -13,38 +13,29 @@ export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
   const shebang = /^#![ \t]*([^ \t\n]+)([^\n]*)/.exec(header);
   if (!shebang) return undefined;
   const [, command = "", args = ""] = shebang;
-  const executable = basename(command);
-  const interpreter = executable === "env" ? envCommand(args) : executable;
+  const executable = command.slice(command.lastIndexOf("/") + 1);
+  let interpreter = executable;
+  if (executable === "env") {
+    // env runs its first operand; options (some with a separate value) and NAME=value come before it.
+    // `-S`/`--split-string=` values hold more words, split at unquoted whitespace.
+    const words = (args.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((word) =>
+      word.replace(/["']/g, ""),
+    );
+    let index = 0;
+    while (index < words.length) {
+      const word = words[index]!;
+      const splitString = /^(?:-S|--split-string=)(.+)$/.exec(word)?.[1];
+      if (splitString) words[index] = splitString;
+      else if (word.startsWith("-") || word.includes("="))
+        index += /^(?:-[iv0]*[uaCP]|--argv0|--unset|--chdir)$/.test(word) ? 2 : 1;
+      else break;
+    }
+    const program = words[index] ?? "";
+    interpreter = program.slice(program.lastIndexOf("/") + 1);
+  }
   if (/\bpython[\d.]*\b/.test(interpreter)) return "text/x-python";
   if (/\b(?:node|nodejs)\b/.test(interpreter)) return "text/javascript";
   if (/\bruby\b/.test(interpreter)) return "text/x-ruby";
   if (/\b(?:sh|bash|zsh|fish)\b/.test(interpreter)) return "text/x-shellscript";
   return undefined;
-}
-
-const basename = (command: string) => command.slice(command.lastIndexOf("/") + 1);
-
-// A short-option group such as `-iu` takes the next word when its last option does.
-const takesArgument = (word: string) =>
-  /^-[iv0]*[uCPa]$/.test(word) || word === "--unset" || word === "--chdir" || word === "--argv0";
-
-// `env` runs the first word that is neither an option nor a `NAME=value` assignment; `-S` splits
-// its argument into more words.
-function envCommand(args: string): string {
-  // `-S`/`--split-string=` values hold more words, split at unquoted whitespace.
-  const words = (args.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((word) =>
-    word.replace(/["']/g, ""),
-  );
-  for (let index = 0; index < words.length; index++) {
-    const word = words[index]!;
-    if (word === "--") return basename(words[index + 1] ?? "");
-    const splitString = /^(?:-S|--split-string=)(.+)$/.exec(word)?.[1];
-    if (splitString) {
-      words[index--] = splitString;
-      continue;
-    }
-    if (takesArgument(word)) index++;
-    else if (!word.startsWith("-") && !/^[^=]+=/.test(word)) return basename(word);
-  }
-  return "";
 }

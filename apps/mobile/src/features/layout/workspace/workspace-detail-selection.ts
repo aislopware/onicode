@@ -55,22 +55,6 @@ function showsDetail(route: RouteLike, detail: WorkspaceDetail) {
   return IDENTITY[detail.name].every((key) => current?.[key] === target?.[key]);
 }
 
-/**
- * Whether `shown` is still the top page and still shows the same thread, pull request or issue.
- * Selecting another detail reuses the page's key, so a late result checks this before navigating.
- * A page native Back is popping is still on top in the router's state, but no longer shows.
- */
-export function workspacePageStillShows(
-  state: { readonly index: number; readonly routes: readonly RouteLike[] } | undefined,
-  shown: RouteLike & { readonly key: string },
-): boolean {
-  const top = state?.routes[state.index];
-  if (top?.key !== shown.key || shown.key === nativelyPoppingRoute) return false;
-  return top.name in IDENTITY
-    ? showsDetail(top, shown as WorkspaceDetail)
-    : top.params === shown.params;
-}
-
 // UIKit pops a card by native Back before the router hears of it, so a row tapped meanwhile
 // must not reuse the card on its way out.
 let nativelyPoppingRoute: string | null = null;
@@ -144,49 +128,14 @@ export function workspaceDetailRouter<Action extends NavigationAction>(
   };
 }
 
-/**
- * The workspace detail route (`Thread`, `PullRequest`, or `Issue`) at the base of a parsed link,
- * even when the link opens a child page above it (such as `/new/draft/files`).
- */
-export function workspaceDetailOfLinkState(
-  state: PartialState<NavigationState> | NavigationState,
-): WorkspaceDetail | undefined {
-  const first = state.routes.find((route) => route.name !== "Home");
-  if (!first || first.state) return undefined;
-  if (first.name !== "Thread" && first.name !== "PullRequest" && first.name !== "Issue")
-    return undefined;
-  return { name: first.name, params: first.params } as WorkspaceDetail;
-}
-
 /** A link to a single thread, pull request or issue selects it, like its list row would. */
 export function workspaceDetailLinkAction(
   state: PartialState<NavigationState> | NavigationState,
 ): SelectWorkspaceDetailAction | undefined {
   const pages = state.routes.filter((route) => route.name !== "Home");
-  if (pages.length !== 1) return undefined;
-  const detail = workspaceDetailOfLinkState(state);
-  return detail ? selectWorkspaceDetail(detail) : undefined;
-}
-
-type WorkspaceDetailLinkPreparer = (detail: WorkspaceDetail) => void;
-let detailLinkPreparer: WorkspaceDetailLinkPreparer | null = null;
-
-/**
- * Registers the mounted workspace layout's handler so deep links and notification taps settle
- * panes, sync the active workspace tab, and preload the thread just like a list-row tap.
- */
-export function registerWorkspaceDetailLinkPreparer(
-  preparer: WorkspaceDetailLinkPreparer,
-): () => void {
-  detailLinkPreparer = preparer;
-  return () => {
-    if (detailLinkPreparer === preparer) detailLinkPreparer = null;
-  };
-}
-
-/** Runs the registered workspace preparer if mounted; returns whether one handled the link. */
-export function prepareWorkspaceDetailLink(detail: WorkspaceDetail): boolean {
-  if (detailLinkPreparer === null) return false;
-  detailLinkPreparer(detail);
-  return true;
+  const [page] = pages;
+  if (pages.length !== 1 || !page || page.state) return undefined;
+  if (page.name !== "Thread" && page.name !== "PullRequest" && page.name !== "Issue")
+    return undefined;
+  return selectWorkspaceDetail({ name: page.name, params: page.params } as WorkspaceDetail);
 }

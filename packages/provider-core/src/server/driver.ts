@@ -31,8 +31,6 @@ export interface ProviderDriverMetadata {
   /** Defaults to true; false rejects multiple instances of a global resource. */
   readonly supportsMultipleInstances?: boolean;
   readonly hasDefaultInstance?: boolean;
-  /** Its snapshot's usage limits read files behind `usageAccess`, so a new grant refreshes them. */
-  readonly limitsNeedUsageAccess?: boolean;
 }
 
 export type ProviderWorkspaceSnapshot = ServerProvider &
@@ -50,19 +48,10 @@ export interface ProviderInstance {
   readonly displayName: string | undefined;
   readonly accentColor?: string | undefined;
   readonly enabled: boolean;
-  /** The configured variables with secrets resolved; the registry sets it on live instances. */
-  readonly environment?: ResolvedProviderInstanceEnvironment | undefined;
-  /**
-   * Snapshots must stamp `displayName` as configured: a rename keeps the instance live, and the
-   * registry restamps them. An instance that uses the name elsewhere takes the new one here.
-   */
-  readonly rename?: (displayName: string | undefined) => void;
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
-  /** `snapshotForCwd` can return `workspaceModels`: a folder's own config adds models. */
-  readonly listsWorkspaceModels?: boolean;
   /**
    * Modes this instance offers that cannot run in `cwd`. Must stay cheap: clients ask whenever a
    * mode picker opens, so read configuration and never start the provider.
@@ -81,10 +70,9 @@ export interface ProviderInstance {
   readonly beforeUpdate?: Effect.Effect<void>;
   /** Moves a long-lived service onto a newly updated binary before its version is read back. */
   readonly afterUpdate?: Effect.Effect<void, ProviderDriverError>;
-  readonly consumeResetCredit?: () => Effect.Effect<
-    ProviderConsumeResetCreditOutcome,
-    ProviderDriverError
-  >;
+  readonly consumeResetCredit?: (
+    creditId: string | undefined,
+  ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapter["Service"];
   readonly textGeneration: ProviderTextGeneration;
   /** Its text generation can investigate a checkout read-only, which review guides need. */
@@ -120,8 +108,6 @@ export interface ProviderInstance {
 export interface ProviderContinuationIdentity {
   readonly driverKind: ProviderDriverKind;
   readonly continuationKey: string;
-  /** True when the real key could not be determined (e.g. offline managed first boot). */
-  readonly continuationKeyUnknown?: true;
 }
 
 export function defaultProviderContinuationIdentity(input: {

@@ -1,4 +1,8 @@
-import { type ServerSettings } from "@onicode/contracts";
+import {
+  requireSettingsSecretLiteral,
+  type ServerSettings,
+  type SettingsSecretUnresolvedError,
+} from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { normalizeHost } from "@onicode/source-control-core/server/pullRequestUtils";
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
@@ -81,7 +85,8 @@ export type TanStackSourceCredentialUnavailableError =
   | TanStackSourceNotSignedInError
   | TanStackSourceHostDisabledError
   | TanStackSourceCliFailedError
-  | TanStackSourceCliTimeoutError;
+  | TanStackSourceCliTimeoutError
+  | SettingsSecretUnresolvedError;
 
 /** Where requests to a host get their token. The API layer asks; it never reads a source itself. */
 export class TanStackSourceCredentials extends Context.Service<
@@ -171,9 +176,16 @@ export const make = Effect.gen(function* () {
     );
 
   const savedToken = (host: string) =>
-    sourceControlHost.settings.get.pipe(
-      Effect.map((settings) => readSettings(settings).tokens[host]?.trim() || null),
-      Effect.orElseSucceed(() => null),
+    sourceControlHost.settings.getWithSecrets(TanStackSource.definition.kind).pipe(
+      Effect.map((settings) => ({
+        token: readSettings(settings).tokens[host],
+        secretProviders: settings.secretProviders,
+      })),
+      Effect.orElseSucceed(() => ({ token: undefined, secretProviders: {} })),
+      Effect.flatMap(({ token, secretProviders }) =>
+        requireSettingsSecretLiteral(token, secretProviders),
+      ),
+      Effect.map((token) => token.trim() || null),
     );
 
   const cacheKey = (host: string, account: string | undefined) =>

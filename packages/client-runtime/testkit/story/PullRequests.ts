@@ -10,7 +10,7 @@ import {
   PullRequestListStatsResult,
   PullRequestOperationError,
   PullRequestPreview,
-  PullRequestRefreshEvent,
+  PullRequestRefreshSignal,
   PullRequestRoutingIdentityResult,
   PullRequestRoutingResult,
   PullRequestStack,
@@ -24,6 +24,7 @@ import {
   type PullRequestListInput,
   type PullRequestListStatsInput,
   type PullRequestRef,
+  type PullRequestRefreshSignal as PullRequestRefreshSignalType,
   type PullRequestUpdateInput,
 } from "@onicode/contracts";
 import { expect } from "@effect/vitest";
@@ -92,10 +93,6 @@ import {
   type StoryStep,
 } from "./Runner.ts";
 
-type PullRequestRefreshSignalType = number | PullRequestRefreshEvent;
-
-const encodePullRequestRefreshEvent = Schema.encodeSync(PullRequestRefreshEvent);
-
 const enc = {
   routing: Schema.encodeSync(PullRequestRoutingResult),
   routingIdentity: Schema.encodeSync(PullRequestRoutingIdentityResult),
@@ -110,8 +107,7 @@ const enc = {
   labelCandidates: Schema.encodeSync(PullRequestLabelCandidateList),
   linkedThreads: Schema.encodeSync(PullRequestLinkedThreadsResult),
   issueLinkedThreads: Schema.encodeSync(IssueLinkedThreadsResult),
-  refreshSignal: (signal: number | PullRequestRefreshEvent) =>
-    encodePullRequestRefreshEvent(typeof signal === "number" ? { revision: signal } : signal),
+  refreshSignal: Schema.encodeSync(PullRequestRefreshSignal),
   prError: Schema.encodeSync(PullRequestOperationError),
 };
 const decodeJsonUnknown = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -1250,6 +1246,17 @@ export const PullRequests = {
         yield* Effect.addFinalizer(() => closeClientSession(ctx.clients, clientName, scope));
         const session = yield* makeClientSession(state, scope, options.trackHeld);
         ctx.clients.set(clientName, session);
+
+        if (options.awaitCapability !== undefined) {
+          const [hostRef, capability] = options.awaitCapability;
+          const configAtom = session.sessions.initialConfigValueAtom(hostRef.environmentId);
+          yield* Scope.addFinalizer(scope, Effect.sync(session.registry.mount(configAtom)));
+          yield* awaitAtom(
+            session.registry,
+            configAtom,
+            (config) => config?.environment.capabilities[capability] === true,
+          );
+        }
       }),
     );
   },

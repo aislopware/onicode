@@ -17,7 +17,7 @@ const encodeJsonLine = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const makeFakePi = (
   reply: string,
-  setModelError?: unknown,
+  setModelError?: string,
   turnEvents: ReadonlyArray<Record<string, unknown>> = [],
   models?: ReadonlyArray<Record<string, unknown>>,
   version = "0.84.3",
@@ -161,11 +161,7 @@ it.effect("keeps the reply when Pi answers after a failed attempt", () =>
 
 it.effect.each([
   { model: "demo/demo-model", thinking: "off", expected: "off", version: "0.84.3" },
-  { model: "demo/demo-model", thinking: "max", expected: "max", version: "1.4.0" },
-  { model: "demo/demo-model", thinking: "invalid", expected: undefined, version: "0.84.3" },
   { model: "demo/demo-model", thinking: undefined, expected: undefined, version: "0.84.3" },
-  { model: "default", thinking: "off", expected: "off", version: "0.84.3" },
-  { model: "demo/demo-model", thinking: "low", expected: undefined, version: "0.84.2" },
 ])(
   "handles thinking=$thinking for $model on Pi $version",
   ({ model, thinking, expected, version }) =>

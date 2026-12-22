@@ -41,7 +41,6 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
-import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 
 const INITIAL_RESTART_DELAY = Duration.millis(500);
@@ -274,7 +273,6 @@ export interface DesktopBackendInstance {
   readonly stop: (options?: { readonly timeout?: Duration.Duration }) => Effect.Effect<void>;
   readonly currentConfig: Effect.Effect<Option.Option<DesktopBackendStartConfig>>;
   readonly snapshot: Effect.Effect<DesktopBackendSnapshot>;
-  readonly changes: Stream.Stream<void>;
   readonly waitForReady: (timeout: Duration.Duration) => Effect.Effect<boolean>;
 }
 
@@ -547,9 +545,8 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     ),
   );
   // The child has a deadline for reading fd 3. Keep recovery bookkeeping off its startup path.
-  // Outside the run scope, so a stop during recording still lets its record be forgotten.
   const tracking = options.trackProcess
-    ? yield* options.trackProcess(handle.pid).pipe(Effect.forkChild)
+    ? yield* options.trackProcess(handle.pid).pipe(Effect.forkScoped)
     : undefined;
   const outputFibers: Array<Fiber.Fiber<void, never>> = [];
   const serverReady = yield* Deferred.make<void>();
@@ -765,8 +762,8 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   yield* stopHostServe;
   // A cancelled run may leave a survivor. Only forget after observing a real exit.
   if (tracking && Exit.isSuccess(exit)) {
-    const recorded = yield* Fiber.await(tracking);
-    if (Exit.isSuccess(recorded)) yield* recorded.value;
+    const forgetProcess = yield* Fiber.join(tracking);
+    yield* forgetProcess;
   }
   yield* Effect.forEach(outputFibers, Fiber.await, {
     concurrency: "unbounded",
@@ -803,7 +800,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const backendOutputLog = yield* backendOutputLogFactory.forInstance(spec.id);
   const desktopTelemetryPublisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
   const desktopBrowserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
-  const serverExposure = yield* Effect.serviceOption(DesktopServerExposure.DesktopServerExposure);
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
@@ -836,16 +832,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     })),
   );
   const currentConfig = SubscriptionRef.get(state).pipe(Effect.map((current) => current.config));
-  const changes = SubscriptionRef.changes(state).pipe(
-    Stream.changesWith(
-      (previous, next) =>
-        previous.config === next.config &&
-        previous.ready === next.ready &&
-        previous.desiredRunning === next.desiredRunning &&
-        Option.isSome(previous.restartFiber) === Option.isSome(next.restartFiber),
-    ),
-    Stream.as<void>(undefined),
-  );
 
   const cancelRestart = Effect.gen(function* () {
     const restartFiber = yield* SubscriptionRef.modify(state, (current) => [
@@ -1107,12 +1093,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             desktopBrowserStream: desktopBrowserHost.events,
             onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
             onDesktopTelemetryControl: (message) =>
-              message.type === "tailscaleServeProblem"
-                ? Option.match(serverExposure, {
-                    onNone: () => Effect.void,
-                    onSome: (exposure) => exposure.reportTailscaleServeProblem(message.message),
-                  })
-                : desktopTelemetryPublisher.handleControlForSource(spec.id, message),
+              desktopTelemetryPublisher.handleControlForSource(spec.id, message),
             onStarted: Effect.fn("desktop.backendInstance.onStarted")(function* (pid) {
               yield* updateActiveRun(runId, (run) => ({
                 ...run,
@@ -1413,7 +1394,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     stop,
     currentConfig,
     snapshot,
-    changes,
     waitForReady,
   } satisfies DesktopBackendInstance;
 });

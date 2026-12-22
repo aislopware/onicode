@@ -195,18 +195,8 @@ const trackedOn = (locator: Locator.Locator) => (scene: Rendered): Tracked =>
   ) => layer.mount !== undefined)
     ?.mount as unknown as Tracked
 const tracked = trackedOn(positioner)
-const listTracked = trackedOn(list)
 const chipsTracked = trackedOn(Locator.attr("class", "chips"))
 const sent = (tag: string, fields: object = {}) => ({ _tag: tag, ...fields }) as never
-const show = <
-  S extends Rendered & {
-    readonly mounted: (mount: Tracked, message: never) => S
-    readonly expectMount: (mount: Tracked) => S
-  }
->(scene: S): S =>
-  scene.mounted(tracked(scene), sent("ShowedPopup")).expectMount(
-    listTracked(scene)
-  )
 
 const partsOf = (
   scene: { readonly parts: (f: (combobox: Parts) => void) => unknown }
@@ -240,7 +230,9 @@ const base: ComboboxProps = { open: false, inputValue: "", items: fruits }
 
 const shown = Effect.fnUntraced(
   function*(props: ComboboxProps, view: typeof standIn = standIn) {
-    return show(yield* HtmlScene.make(Combobox, props, view))
+    const scene = yield* HtmlScene.make(Combobox, props, view)
+    scene.mounted(tracked(scene), sent("ShowedPopup"))
+    return scene
   }
 )
 
@@ -361,7 +353,10 @@ describe("Combobox", () => {
         edited("ap"),
         opened("input-change")
       )
-      show(scene.props({ ...base, open: true, inputValue: "ap" }))
+      scene.props({ ...base, open: true, inputValue: "ap" }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
       assert.deepStrictEqual(values(scene), ["apple", "apricot", "grape"])
       assert.isNull(partsOf(scene).highlighted)
       assert.deepInclude(scene.get(input).attrs, {
@@ -376,7 +371,10 @@ describe("Combobox", () => {
       scene.props(base)
       scene.fire(input, "input", typed("り", "insertCompositionText", true))
         .emitted(opened("input-change"))
-      show(scene.props({ ...base, open: true }))
+      scene.props({ ...base, open: true }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
       scene.fire(input, "compositionend", { value: "りんご" }).emitted(
         edited("りんご")
       )
@@ -425,9 +423,11 @@ describe("Combobox", () => {
       scene.fire(input, "mousedown", pointer("mouse")).emitted(
         opened("input-press")
       ).expectDefaultPrevented(false)
-      show(scene.props({ ...base, open: true }))
+      scene.props({ ...base, open: true }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
       scene.fire(input, "mousedown", pointer("mouse")).expectIgnored()
-      scene.mounted(listTracked(scene), sent("MovedPointer", { value: null }))
       scene.fire(item("banana"), "pointerenter").emitted(
         highlighted("banana", 2, "pointer")
       )
@@ -473,7 +473,10 @@ describe("Combobox", () => {
         highlighted("apple", 0)
       )
         .expectDefaultPrevented()
-      show(scene.props({ ...base, open: true }))
+      scene.props({ ...base, open: true }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
       assert.deepInclude(scene.get(item("apple")).attrs, {
         "data-highlighted": ""
       })
@@ -490,7 +493,10 @@ describe("Combobox", () => {
         opened("list-navigation"),
         highlighted("grape", 4)
       )
-      show(scene.props({ ...base, open: true }))
+      scene.props({ ...base, open: true }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted(null, -1)
       )
@@ -532,14 +538,13 @@ describe("Combobox", () => {
         opened("list-navigation"),
         highlighted("banana", 2)
       )
-      show(
-        scene.props({
-          ...base,
-          value: "banana",
-          inputValue: "Banana",
-          open: true
-        })
-      )
+      scene.props({
+        ...base,
+        value: "banana",
+        inputValue: "Banana",
+        open: true
+      })
+        .mounted(tracked(scene), sent("ShowedPopup"))
       assert.strictEqual(values(scene).length, 5)
     }))
 
@@ -553,14 +558,13 @@ describe("Combobox", () => {
         edited("an"),
         opened("input-change")
       )
-      show(
-        scene.props({
-          ...base,
-          autoHighlight: true,
-          open: true,
-          inputValue: "an"
-        })
-      )
+      scene.props({
+        ...base,
+        autoHighlight: true,
+        open: true,
+        inputValue: "an"
+      })
+        .mounted(tracked(scene), sent("ShowedPopup"))
       assert.strictEqual(
         scene.get(input).attrs?.["aria-activedescendant"],
         scene.get(item("banana")).attrs?.id
@@ -576,7 +580,10 @@ describe("Combobox", () => {
           highlighted(null, -1, "none"),
           settled(false)
         )
-      show(scene.props({ ...base, open: true }))
+      scene.props({ ...base, open: true }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
       scene.fire(input, "keydown", key("Enter")).expectIgnored()
       scene.fire(input, "keyup", key("Enter")).emitted(dismissed("none"))
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
@@ -619,7 +626,10 @@ describe("Combobox", () => {
         edited("ap"),
         opened("input-change")
       )
-      show(scene.props({ ...base, open: true, inputValue: "ap" }))
+      scene.props({ ...base, open: true, inputValue: "ap" }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
       scene.fire(item("apricot"), "click", pointer("mouse")).emitted(
         picked("apricot"),
         edited("Apricot", "item-press"),
@@ -635,7 +645,8 @@ describe("Combobox", () => {
         edited("gr"),
         opened("input-change")
       )
-      show(scene.props({ ...base, value: "apricot", open: true, inputValue: "gr" }))
+      scene.props({ ...base, value: "apricot", open: true, inputValue: "gr" })
+        .mounted(tracked(scene), sent("ShowedPopup"))
       scene.mounted(
         tracked(scene),
         sent("PressedOutside", { pointerType: "mouse" })
@@ -775,8 +786,6 @@ describe("Combobox", () => {
         "aria-labelledby": labelId
       })
       assert.deepInclude(scene.get(list).attrs, { "aria-labelledby": labelId })
-      scene.fire(trigger, "keydown", key("ArrowDown", { alt: true }))
-        .expectIgnored()
       scene.fire(trigger, "keydown", key("g")).emitted(picked("grape", "none"))
       scene.resolve(Typeahead.WaitReset, undefined)
       scene.props({ ...props, value: "grape" })
@@ -789,7 +798,10 @@ describe("Combobox", () => {
         highlighted("grape", 4, "none")
       )
         .expectDefaultPrevented(false)
-      show(scene.props({ ...props, value: "grape", open: true }))
+      scene.props({ ...props, value: "grape", open: true }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
       assert.strictEqual(
         scene.get(trigger).attrs?.["aria-controls"],
         scene.get(popup).attrs?.id
@@ -827,7 +839,6 @@ describe("Combobox", () => {
       }))
       const props = { ...base, items: grid, grid: true, open: true }
       const scene = yield* HtmlScene.make(Combobox, props, gridStandIn)
-      scene.expectMount(listTracked(scene))
       assert.deepInclude(scene.get(input).attrs, { "aria-haspopup": "grid" })
       assert.deepInclude(scene.get(trigger).attrs, {
         "aria-haspopup": "grid",
@@ -933,7 +944,10 @@ describe("Combobox", () => {
         opened("list-navigation"),
         highlighted("apple", 0)
       )
-      show(scene.props({ ...base, readOnly: true, open: true }))
+      scene.props({ ...base, readOnly: true, open: true }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
       scene.fire(input, "keydown", key("Enter")).expectDefaultPrevented()
       scene.fire(item("apple"), "click", pointer("mouse")).expectHandled()
       scene.props({ ...base, name: "fruit" })

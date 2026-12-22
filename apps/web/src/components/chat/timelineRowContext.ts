@@ -30,12 +30,12 @@ import { type ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePre
 import { type AssistantCitationTarget } from "./AssistantCitationSource";
 import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
 import { type TimestampFormat } from "@onicode/contracts/settings";
-import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import type { TurnItemDetailSource } from "../../state/queries";
+import { type HandoffTimelineRun } from "./V2LifecycleRow";
 
 /**
  * Where an expanded row reads an item's detail and a command's output. The owner's rows read them
- * from the environment; a linked environment's thread reads them through the link.
+ * from the environment; the guest page reads them through its own routes.
  */
 export interface TurnItemSource {
   readonly detail: TurnItemDetailSource;
@@ -77,6 +77,13 @@ export interface TimelineRowSharedState {
   onImageExpand: (preview: ExpandedImagePreview) => void;
   displayThreadKey?: string;
   onOpenToolDiff: ((target: ToolCallDiffTarget) => void) | undefined;
+  /**
+   * Draws a published HTML visual. Unset, the row loads it from the environment; the guest page
+   * loads it through its own route.
+   */
+  renderHtmlRender: ((row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode) | undefined;
+  /** Unset, expanded rows read detail and command output from the environment. */
+  turnItemSource: TurnItemSource | undefined;
   subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
@@ -84,13 +91,6 @@ export interface TimelineRowSharedState {
     /** How the click asked to open a subagent or side chat; a plain click when absent. */
     intent?: SideThreadOpenIntent,
   ) => void;
-  /**
-   * Draws a published HTML visual. Unset, the row loads it from the environment; a linked
-   * environment's thread shows a placeholder, since its files stay on that machine.
-   */
-  renderHtmlRender: ((row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode) | undefined;
-  /** Unset, expanded rows read detail and command output from the environment. */
-  turnItemSource: TurnItemSource | undefined;
   workflowOpening: WorkflowOpening | null;
   /** Absent hides "Fork from this response", as in the guest view. */
   onForkFromRun:
@@ -111,8 +111,6 @@ export interface TimelineRowSharedState {
   workGroupViewState: WorkGroupViewState;
 }
 
-type ProviderStarting = NonNullable<ThreadRunSummary["providerStarting"]>;
-
 export interface TimelineRowActivityState {
   isWorking: boolean;
   isCompacting: boolean;
@@ -120,9 +118,7 @@ export interface TimelineRowActivityState {
   awaitingUser: boolean;
   isPreparingWorktree: boolean;
   providerStartingLabel: string | null;
-  // Primitives: the run summary rebuilds its starting provider on every projection event.
-  providerStartingInstanceId: ProviderStarting["instanceId"] | null;
-  providerStartingDriver: ProviderStarting["driver"] | null;
+  providerStarting: NonNullable<ThreadRunSummary["providerStarting"]> | null;
   latestRunId: RunId | null;
   backgroundWorktreeSetup: WorktreeSetupSnapshot | null;
   liveAnswerPreview: string | null;

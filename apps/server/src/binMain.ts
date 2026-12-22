@@ -1,8 +1,8 @@
 import { enableCliCompileCache } from "./cliCompileCache.ts";
 
 // Packaged builds load this graph with require(esm): top-level await anywhere in it breaks them.
-// ACP agents spawn `acp-mcp-call` per tool call, so it dispatches before the full CLI module graph
-// (seconds of evaluation) loads; `bin.ts` dispatches `acp-mcp-bridge` before this graph.
+// ACP agents spawn `acp-mcp-bridge` per session and `acp-mcp-call` per tool call, so those fast
+// paths dispatch before the full CLI module graph (seconds of evaluation) loads.
 export async function runCliCommand() {
   const command = process.argv[2];
   if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
@@ -19,7 +19,7 @@ export async function runCliCommand() {
   extendConnectionAttemptTimeout();
   if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
-    await removeWorktreeContents(process.argv[3]!);
+    removeWorktreeContents(process.argv[3]!);
   } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
     try {
@@ -39,8 +39,8 @@ export async function runCliCommand() {
   } else if (command === "__managed-chatgpt-token") {
     const { runManagedChatGptTokenCli } = await import("./cli/managedChatGptToken.ts");
     await runManagedChatGptTokenCli(process.argv.slice(3));
-  } else if (command === "acp-mcp-call") {
-    // Spawned per fallback tool call, so reuse the compiled Effect chunks.
+  } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
+    // Spawned per ACP session and per fallback tool call, so reuse the compiled Effect chunks.
     enableCliCompileCache();
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));

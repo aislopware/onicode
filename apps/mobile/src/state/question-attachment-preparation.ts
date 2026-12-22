@@ -4,32 +4,24 @@ import {
   type ComposerMediaSource,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
-import { startComposerDraftOperation, startNativeImagePaste } from "./composerDraftOperations";
+import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
   appendComposerDraftAttachments,
   clearComposerDraft,
   getComposerDraftSnapshot,
-  joinNativeImagesToDraft,
   releaseUnusedComposerAttachmentFiles,
 } from "./use-composer-drafts";
 
 const imagePreparations = new Map<string, Set<(threadKey: string | null) => void>>();
 
-/** A paste of `images` images, or an accepted picker selection, can finish in the thread draft. */
-export function startQuestionImagePreparation(key: string, source: number | "selection") {
-  let waitingForSelection = source === "selection";
-  // A pick may hold files, and how many is unknown, so the thread's held send counts no images.
-  const images = source === "selection" ? 0 : source;
+/** A paste or accepted picker selection can finish in the thread draft. */
+export function startQuestionImagePreparation(key: string, waitingForSelection = false) {
   let destination: string | null = key;
   let threadOperation: ReturnType<typeof startComposerDraftOperation> | undefined;
-  let finishThreadPaste: ((success: boolean) => void) | undefined;
-  let landedInThread = false;
   const resolve = (threadKey: string | null) => {
     destination = waitingForSelection ? null : threadKey;
-    if (destination === null) return;
-    threadOperation = startComposerDraftOperation(destination);
-    finishThreadPaste = startNativeImagePaste(destination, images);
+    if (destination !== null) threadOperation = startComposerDraftOperation(destination);
   };
   const pending = imagePreparations.get(key) ?? new Set();
   pending.add(resolve);
@@ -55,16 +47,11 @@ export function startQuestionImagePreparation(key: string, source: number | "sel
       const rejected =
         target === key
           ? scope.append(result.attachments)
-          : // The image a held send counts on, unlike attachments a question returns unsent.
-            joinNativeImagesToDraft(() =>
-              appendUnsentQuestionAttachments(target, result.attachments),
-            );
-      landedInThread = !result.error && rejected === 0 && result.attachments.length > 0;
+          : appendUnsentQuestionAttachments(target, result.attachments);
       return { error: result.error, rejected };
     },
     finish: () => {
       threadOperation?.finish();
-      finishThreadPaste?.(landedInThread);
       if (imagePreparations.get(key) !== pending || !pending.delete(resolve)) return;
       if (pending.size === 0) imagePreparations.delete(key);
       changeQuestionAttachmentPreparation(key, -1);
@@ -115,12 +102,10 @@ export async function pickQuestionAttachments(
     readonly kind: ComposerMediaSource | "files";
     readonly maxUploadBytes?: number | undefined;
     readonly resizeImages?: boolean;
-    readonly loadResizeImages?: () => Promise<boolean>;
   },
 ): Promise<{ error: string | null; rejected: number }> {
-  const preparation = startQuestionImagePreparation(input.key, "selection");
+  const preparation = startQuestionImagePreparation(input.key, true);
   try {
-    const resizeImages = input.resizeImages ?? (await input.loadResizeImages?.());
     const existingCount = getComposerDraftSnapshot(input.key).attachments.length;
     const acceptSelection = () => input.isActive() && preparation.acceptSelection();
     const result =
@@ -129,14 +114,14 @@ export async function pickQuestionAttachments(
             existingCount,
             maxBytes: input.maxUploadBytes,
             acceptSelection,
-            resizeImages,
+            resizeImages: input.resizeImages,
           })
         : await pickComposerMedia({
             existingCount,
             source: input.kind,
             maxVideoBytes: input.maxUploadBytes,
             acceptSelection,
-            resizeImages,
+            resizeImages: input.resizeImages,
           });
     const attachments = "files" in result ? result.files : result.attachments;
     return await preparation.complete({ attachments, error: result.error }, input);

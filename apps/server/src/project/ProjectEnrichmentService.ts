@@ -1,4 +1,4 @@
-import type { OrchestrationProjectShell, RepositoryIdentity } from "@onicode/contracts";
+import type { RepositoryIdentity } from "@onicode/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -28,21 +28,6 @@ export interface ProjectEnrichment {
   readonly repositoryIdentity: RepositoryIdentity | null;
   readonly faviconPath: string | null;
   readonly repositoryIdentityResolved: boolean;
-  /** A first lookup for the root is queued or running; its change is always published. */
-  readonly repositoryIdentityPending?: boolean;
-}
-
-/** The shell clients receive: the identity known now, and whether a lookup is still due. */
-export function withProjectEnrichment(
-  project: OrchestrationProjectShell,
-  enrichment: ProjectEnrichment,
-): OrchestrationProjectShell {
-  const { repositoryIdentityPending: _, ...shell } = project;
-  return {
-    ...shell,
-    repositoryIdentity: enrichment.repositoryIdentity,
-    ...(enrichment.repositoryIdentityPending === true ? { repositoryIdentityPending: true } : {}),
-  };
 }
 
 export interface ProjectEnrichmentChange {
@@ -100,13 +85,6 @@ interface EnrichmentWorkLane {
   readonly queue: Queue.Queue<string>;
 }
 
-// A lagging subscriber keeps only each root's latest change, so it never loses a lookup's end.
-interface ChangeSubscriber {
-  readonly latest: Map<string, ProjectEnrichmentChange>;
-  readonly wake: Queue.Queue<void>;
-  readonly changes: PubSub.PubSub<ProjectEnrichmentChange>;
-}
-
 export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   options: ProjectEnrichmentServiceOptions = {},
 ) {
@@ -120,16 +98,6 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const lastRepositoryIdentities = new Map<string, RepositoryIdentity>();
   // `invalidate` drops a root's in-flight lookup so its late result cannot overwrite a newer one.
   const lookupsInFlight = new Map<string, object>();
-  // Outlives the cache entry too, so an expired null or failed lookup does not read as pending.
-  const finishedLookups = new Set<string>();
-  const rememberFinishedLookup = (workspaceRoot: string) => {
-    finishedLookups.delete(workspaceRoot);
-    if (finishedLookups.size >= cacheCapacity) {
-      const oldestRoot = finishedLookups.values().next().value;
-      if (oldestRoot !== undefined) finishedLookups.delete(oldestRoot);
-    }
-    finishedLookups.add(workspaceRoot);
-  };
   const rememberRepositoryIdentity = (
     workspaceRoot: string,
     repositoryIdentity: RepositoryIdentity | null,
@@ -152,9 +120,9 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         return Effect.exit(repositoryIdentityResolver.resolve(workspaceRoot)).pipe(
           Effect.tap((result) =>
             Effect.sync(() => {
-              if (!isCurrent()) return;
-              rememberFinishedLookup(workspaceRoot);
-              if (Exit.isSuccess(result)) rememberRepositoryIdentity(workspaceRoot, result.value);
+              if (Exit.isSuccess(result) && isCurrent()) {
+                rememberRepositoryIdentity(workspaceRoot, result.value);
+              }
             }),
           ),
           Effect.ensuring(
@@ -191,14 +159,9 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   });
   const repositoryIdentityLane = yield* makeWorkLane;
   const faviconLane = yield* makeWorkLane;
-  const subscribers = new Set<ChangeSubscriber>();
-  yield* Effect.addFinalizer(() =>
-    Effect.forEach(
-      subscribers,
-      (subscriber) =>
-        Queue.shutdown(subscriber.wake).pipe(Effect.andThen(PubSub.shutdown(subscriber.changes))),
-      { discard: true },
-    ),
+  const changes = yield* Effect.acquireRelease(
+    PubSub.sliding<ProjectEnrichmentChange>(256),
+    (pubsub) => PubSub.shutdown(pubsub),
   );
 
   const removePending = (lane: EnrichmentWorkLane, workspaceRoot: string) =>
@@ -238,7 +201,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       yield* logFailure(workspaceRoot, "repositoryIdentity", repositoryIdentity);
       const faviconPath = yield* Cache.getSuccess(faviconCache, workspaceRoot);
       const repositoryIdentityResolved = Exit.isSuccess(repositoryIdentity);
-      return {
+      yield* PubSub.publish(changes, {
         workspaceRoot,
         repositoryIdentityResolved,
         enrichment: {
@@ -246,51 +209,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
           faviconPath: availableValue(faviconPath),
           repositoryIdentityResolved,
         },
-      } satisfies ProjectEnrichmentChange;
-    },
-  );
-  // A failure goes out too: it ends the pending state clients were sent for the root.
-  const publishChange = (change: ProjectEnrichmentChange) =>
-    Effect.sync(() => {
-      for (const subscriber of subscribers) {
-        subscriber.latest.delete(change.workspaceRoot);
-        subscriber.latest.set(change.workspaceRoot, change);
-        Queue.offerUnsafe(subscriber.wake, undefined);
-      }
-    });
-
-  const subscribeChanges: ProjectEnrichmentService["Service"]["subscribeChanges"] = Effect.gen(
-    function* () {
-      const changes = yield* Effect.acquireRelease(
-        PubSub.bounded<ProjectEnrichmentChange>(64),
-        PubSub.shutdown,
-      );
-      const subscription = yield* PubSub.subscribe(changes);
-      const subscriber: ChangeSubscriber = {
-        latest: new Map(),
-        wake: yield* Queue.sliding<void>(1),
-        changes,
-      };
-      yield* Effect.acquireRelease(
-        Effect.sync(() => subscribers.add(subscriber)),
-        () =>
-          Effect.sync(() => {
-            subscribers.delete(subscriber);
-            Queue.shutdownUnsafe(subscriber.wake);
-          }),
-      );
-      yield* Queue.take(subscriber.wake).pipe(
-        Effect.andThen(
-          Effect.suspend(() => {
-            const batch = [...subscriber.latest.values()];
-            subscriber.latest.clear();
-            return PubSub.publishAll(changes, batch);
-          }),
-        ),
-        Effect.repeat({ while: (open) => open }),
-        Effect.forkScoped,
-      );
-      return subscription;
+      });
     },
   );
 
@@ -308,17 +227,14 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     yield* logFailure(workspaceRoot, "faviconPath", faviconPath);
   });
 
-  const startWorkers = <A>(
+  const startWorkers = (
     lane: EnrichmentWorkLane,
-    resolve: (workspaceRoot: string) => Effect.Effect<A>,
-    // Runs once the root has left the lane, so a read that saw it pending also sees what follows.
-    settle: (result: A) => Effect.Effect<unknown> = () => Effect.void,
+    resolve: (workspaceRoot: string) => Effect.Effect<void>,
   ) => {
     const worker = Queue.take(lane.queue).pipe(
       Effect.flatMap((workspaceRoot) =>
         resolve(workspaceRoot).pipe(Effect.ensuring(removePending(lane, workspaceRoot))),
       ),
-      Effect.flatMap(settle),
       Effect.forever,
       withoutParentSpan,
     );
@@ -328,7 +244,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   };
   yield* Effect.all(
     [
-      startWorkers(repositoryIdentityLane, resolveRepositoryIdentity, publishChange),
+      startWorkers(repositoryIdentityLane, resolveRepositoryIdentity),
       startWorkers(faviconLane, resolveFavicon),
     ],
     { concurrency: "unbounded", discard: true },
@@ -352,37 +268,23 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     }).pipe(Effect.withSpan("ProjectEnrichmentService.requestLane"));
   });
 
-  // Only a lane lookup publishes its end, so a root a full lane dropped is not pending.
-  const isLookupPending = (workspaceRoot: string) =>
-    Ref.get(repositoryIdentityLane.pendingRoots).pipe(
-      Effect.map(
-        (queuedRoots) =>
-          queuedRoots.has(workspaceRoot) &&
-          !finishedLookups.has(workspaceRoot) &&
-          !lastRepositoryIdentities.has(workspaceRoot),
-      ),
-    );
-
   // peek/request/getAvailable run per project on every shell read, inside the caller's span; own spans were ~0ms noise.
   const peek: ProjectEnrichmentService["Service"]["peek"] = Effect.fnUntraced(
     function* (workspaceRoot) {
-      const [repositoryIdentity, faviconPath, repositoryIdentityPending] = yield* Effect.all(
+      const [repositoryIdentity, faviconPath] = yield* Effect.all(
         [
           Cache.getSuccess(repositoryIdentityCache, workspaceRoot),
           Cache.getSuccess(faviconCache, workspaceRoot),
-          isLookupPending(workspaceRoot),
         ] as const,
         { concurrency: "unbounded" },
       );
       const repositoryIdentityResolved = isSuccessfullyResolved(repositoryIdentity);
-      const lastRepositoryIdentity = lastRepositoryIdentities.get(workspaceRoot) ?? null;
       return {
         repositoryIdentity: repositoryIdentityResolved
           ? availableValue(repositoryIdentity)
-          : lastRepositoryIdentity,
+          : (lastRepositoryIdentities.get(workspaceRoot) ?? null),
         faviconPath: availableValue(faviconPath),
         repositoryIdentityResolved,
-        repositoryIdentityPending,
       };
     },
   );
@@ -395,8 +297,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       );
       yield* Effect.all(
         [
-          // A lookup another caller started publishes nothing, so the lane waits on it and does.
-          hasRepositoryIdentity && !lookupsInFlight.has(workspaceRoot)
+          hasRepositoryIdentity
             ? Effect.void
             : requestLane(repositoryIdentityLane, workspaceRoot, "repositoryIdentity"),
           hasFaviconPath ? Effect.void : requestLane(faviconLane, workspaceRoot, "faviconPath"),
@@ -410,8 +311,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     function* (workspaceRoot) {
       const available = yield* peek(workspaceRoot);
       yield* request(workspaceRoot);
-      // Read again after the request queues the root: its change is then sure to follow.
-      return { ...available, repositoryIdentityPending: yield* isLookupPending(workspaceRoot) };
+      return available;
     },
   );
 
@@ -433,7 +333,6 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
             Effect.sync(() => {
               lookupsInFlight.delete(workspaceRoot);
               lastRepositoryIdentities.delete(workspaceRoot);
-              finishedLookups.delete(workspaceRoot);
             }),
             Cache.invalidate(faviconCache, workspaceRoot),
             // The resolver keeps its own misses, which would outlive a clone filling the folder.
@@ -454,7 +353,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         .pipe(Effect.orElseSucceed(() => null));
       if (identity === null) return;
       yield* Cache.invalidate(repositoryIdentityCache, workspaceRoot);
-      yield* publishChange(yield* resolveRepositoryIdentity(workspaceRoot));
+      yield* resolveRepositoryIdentity(workspaceRoot);
     });
 
   return ProjectEnrichmentService.of({
@@ -464,7 +363,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     readRepositoryIdentity,
     invalidate,
     refreshRepositoryIdentity,
-    subscribeChanges,
+    subscribeChanges: PubSub.subscribe(changes),
   });
 });
 

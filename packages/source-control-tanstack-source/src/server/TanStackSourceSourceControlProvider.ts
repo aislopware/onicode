@@ -1,4 +1,5 @@
 import {
+  requireSettingsSecretLiteral,
   SourceControlProviderError,
   type ChangeRequest,
   type SourceControlProviderAuth,
@@ -95,9 +96,9 @@ export const makeDiscovery = Effect.gen(function* () {
   );
 
   const probe = Effect.fn("TanStackSourceSourceControlProvider.discovery")(function* (cwd: string) {
-    const current = yield* sourceControlHost.settings.get.pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
+    const current = yield* sourceControlHost.settings
+      .getWithSecrets(TanStackSource.definition.kind)
+      .pipe(Effect.orElseSucceed(() => undefined));
     const settings = readSourceControlHostSettings(
       TanStackSource.settings,
       current?.sourceControlHosts[TanStackSource.definition.kind],
@@ -149,7 +150,19 @@ export const makeDiscovery = Effect.gen(function* () {
         }),
       });
 
-    const savedToken = (settings.tokens[HOST] ?? "").trim() !== "";
+    const saved = yield* Effect.result(
+      requireSettingsSecretLiteral(settings.tokens[HOST], current?.secretProviders ?? {}),
+    );
+    if (Result.isFailure(saved))
+      return item({
+        available: true,
+        auth: providerAuth({
+          status: "unauthenticated",
+          host: HOST,
+          detail: saved.failure.message,
+        }),
+      });
+    const savedToken = saved.success.trim() !== "";
     const envToken = TanStackSourceCredentials.environmentToken(HOST, environment) !== null;
     if (savedToken || envToken) {
       const tokenSource = savedToken ? "the token saved in Settings" : "SRC_TOKEN";

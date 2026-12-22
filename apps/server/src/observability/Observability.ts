@@ -16,10 +16,8 @@ import * as ServerConfig from "../config.ts";
 import * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 import * as ServerLogger from "../serverLogger.ts";
 import * as BrowserTraceCollector from "./BrowserTraceCollector.ts";
-import * as FeatureMetrics from "./FeatureMetrics.ts";
 import * as HeapAttribution from "./HeapAttribution.ts";
 import * as OtlpExportFailures from "./OtlpExportFailures.ts";
-import * as ServerSentry from "./ServerSentry.ts";
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
@@ -31,7 +29,6 @@ export const layer = Layer.unwrap(
     const layerSerialization = SharedObservability.layerOtlpSerialization(traces.protocol);
     const resource = ServerConfig.otlpResource(config, yield* HostProcess.Hostname);
     const attribution = yield* ResourceAttribution.ResourceAttribution;
-    const sentry = yield* ServerSentry.start();
 
     const layerTraceReferences = Layer.mergeAll(
       Layer.succeed(Tracer.MinimumTraceLevel, config.traceMinLevel),
@@ -65,15 +62,8 @@ export const layer = Layer.unwrap(
                 exportInterval: `${traces.exportIntervalMs} millis`,
                 headers: traces.headers,
                 resource,
-                onDrop: yield* OtlpExportFailures.onDrop("traces"),
               }).pipe(Effect.provide(OtlpExportFailures.layer("traces")));
 
-        const sentryDelegate =
-          sentry === undefined
-            ? delegate
-            : sentry.wrapTracer(
-                delegate ?? Tracer.make({ span: (options) => new Tracer.NativeSpan(options) }),
-              );
         const sampleRoutineSpans = ServerConfig.sampleRoutineSpans(config);
         const tracer = yield* makeLocalFileTracer({
           filePath: config.serverTracePath,
@@ -82,7 +72,7 @@ export const layer = Layer.unwrap(
           batchWindowMs: config.traceBatchWindowMs,
           sink,
           sampleRoutineSpans,
-          ...(sentryDelegate ? { delegate: sentryDelegate } : {}),
+          ...(delegate ? { delegate } : {}),
         });
 
         const heapAttribution = yield* HeapAttribution.make(tracer);
@@ -90,7 +80,6 @@ export const layer = Layer.unwrap(
 
         return Layer.mergeAll(
           Layer.succeed(Tracer.Tracer, heapAttribution.tracer),
-          Layer.succeed(HeapAttribution.ActiveSpanTracker, heapAttribution.spanTracker),
           BrowserTraceCollector.layer(sink, { sampleRoutineSpans }),
         );
       }),
@@ -115,13 +104,7 @@ export const layer = Layer.unwrap(
 
     return layerOtelWarnings.pipe(
       Layer.provideMerge(
-        Layer.mergeAll(
-          ServerLogger.layerWithSentry(sentry),
-          layerTraceReferences,
-          Layer.succeed(FeatureMetrics.FeatureMetricSink, sentry?.metrics),
-          layerTracer,
-          metricsLayer,
-        ),
+        Layer.mergeAll(ServerLogger.layer, layerTraceReferences, layerTracer, metricsLayer),
       ),
       Layer.provide(
         OtelEnvironment.layerResourceAttributes(config.otelEnvironment.resourceAttributes),

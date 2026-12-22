@@ -18,7 +18,6 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
@@ -411,7 +410,6 @@ export const layerThreadWorktreeRestore = Layer.effect(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const projections = yield* ProjectionStoreV2;
     const projects = yield* ProjectService.ProjectService;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     // Sends and terminals restore before dispatch, so turn start finds the checkout present and
@@ -461,20 +459,11 @@ export const layerThreadWorktreeRestore = Layer.effect(
       Effect.uninterruptible,
     );
     return {
-      restore: Effect.fn("ThreadWorktreeRestore.restore")(function* (thread: WorktreeThread) {
-        // Cleanup removes a deleted thread's worktree under this lease, so the thread is read
-        // again inside it: one deleted since the caller read it gets no new checkout.
-        if (thread.worktreePath === null) return yield* restoreLeased(thread);
-        yield* withWorkspaceLease(
-          fileSystem,
-          path,
-          thread.worktreePath,
-          projections.getThreadShell(thread.id).pipe(
-            Effect.orElseSucceed(() => thread),
-            Effect.flatMap((current) => (current === null ? Effect.void : restoreLeased(thread))),
-          ),
-        );
-      }),
+      restore: Effect.fn("ThreadWorktreeRestore.restore")((thread: WorktreeThread) =>
+        thread.worktreePath === null
+          ? restoreLeased(thread)
+          : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
+      ),
       restoreLeased,
       markSetupPending,
       pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(function* ({
@@ -555,23 +544,14 @@ export const makePrepareTerminalLaunch = Effect.fn(
     ) {
       return { input, recover: TerminalCwdRecovery.defaultValue() };
     }
-    // Runs under the terminal's workspace lease, where cleanup removes a deleted thread's
-    // worktree; a thread deleted since the launch was prepared gets no new checkout.
     const recover = (error: TerminalCwdNotFoundError) =>
-      getThreadShell(thread.id).pipe(
-        Effect.orElseSucceed(() => thread),
-        Effect.flatMap((current) =>
-          current === null
-            ? Effect.fail(error)
-            : worktreeRestore.restoreLeased(thread).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("failed to recreate missing worktree", {
-                    threadId: thread.id,
-                    worktreePath,
-                    cause,
-                  }).pipe(Effect.andThen(Effect.fail(error))),
-                ),
-              ),
+      worktreeRestore.restoreLeased(thread).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("failed to recreate missing worktree", {
+            threadId: thread.id,
+            worktreePath,
+            cause,
+          }).pipe(Effect.andThen(Effect.fail(error))),
         ),
       );
     // The lease must cover the worktree root, even when the terminal opens in a subdirectory.

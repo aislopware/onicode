@@ -2,10 +2,9 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 
 import {
-  ONICODE_STDIO_MCP_ENV,
   ONICODE_MCP_BEARER_ENV,
+  ONICODE_MCP_BROWSER_TOOLS_ENV,
   ONICODE_MCP_URL_ENV,
-  ONICODE_PI_DEVICE_TOOLS_ENV,
   ONICODE_PI_RUNTIME_MODE_ENV,
   ONICODE_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -43,11 +42,7 @@ describe("pi Onicode MCP injection", () => {
     const launch = buildPiRpcLaunch({
       launchArgs: resolvedArgs.args,
       environment: { PATH: "/usr/bin" },
-      mcpSession: {
-        ...mcpSession,
-        capabilities: new Set(["code-mode", "device"]),
-        computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-      },
+      mcpSession,
       extensionPath: "/tmp/cache/pi-oni-mcp-extension.ts",
       runtimeMode: "approval-required",
     });
@@ -73,25 +68,25 @@ describe("pi Onicode MCP injection", () => {
     assert.notInclude(launch.args, "--no-extensions");
     assert.equal(launch.env[ONICODE_MCP_URL_ENV], "http://127.0.0.1:43123/mcp");
     assert.equal(launch.env[ONICODE_MCP_BEARER_ENV], "secret-pi-token");
+    for (const preview of [false, true]) {
+      const gated = buildPiRpcLaunch({
+        launchArgs: [],
+        environment: {},
+        extensionPath: "/tmp/extension.ts",
+        mcpSession: { ...mcpSession, capabilities: new Set(preview ? ["preview" as const] : []) },
+      });
+      assert.equal(gated.env[ONICODE_MCP_BROWSER_TOOLS_ENV], preview ? "1" : "0");
+    }
     assert.equal(launch.env[ONICODE_PI_RUNTIME_MODE_ENV], "approval-required");
-    // The extension adds the device line only for a session that may drive simulators.
-    assert.equal(launch.env[ONICODE_PI_DEVICE_TOOLS_ENV], "1");
-    assert.deepEqual(JSON.parse(launch.env[ONICODE_STDIO_MCP_ENV]!), {
-      computer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-    });
-    assert.equal(
-      launch.env[ONICODE_PI_MCP_EXTENSION_PATH_ENV],
-      "/tmp/cache/pi-oni-mcp-extension.ts",
-    );
+    assert.equal(launch.env[ONICODE_PI_MCP_EXTENSION_PATH_ENV], "/tmp/cache/pi-oni-mcp-extension.ts");
 
     const permissionOnly = buildPiRpcLaunch({
       launchArgs: [],
       environment: {
         [ONICODE_MCP_URL_ENV]: "http://127.0.0.1:9999/stale",
         [ONICODE_MCP_BEARER_ENV]: "stale-token",
+        [ONICODE_MCP_BROWSER_TOOLS_ENV]: "1",
         [ONICODE_PI_MCP_EXTENSION_PATH_ENV]: "/stale/extension.ts",
-        [ONICODE_STDIO_MCP_ENV]: "{}",
-        [ONICODE_PI_DEVICE_TOOLS_ENV]: "1",
       },
       mcpSession: undefined,
       extensionPath: "/tmp/cache/pi-oni-mcp-extension.ts",
@@ -105,8 +100,7 @@ describe("pi Onicode MCP injection", () => {
     ]);
     assert.isUndefined(permissionOnly.env[ONICODE_MCP_URL_ENV]);
     assert.isUndefined(permissionOnly.env[ONICODE_MCP_BEARER_ENV]);
-    assert.isUndefined(permissionOnly.env[ONICODE_STDIO_MCP_ENV]);
-    assert.isUndefined(permissionOnly.env[ONICODE_PI_DEVICE_TOOLS_ENV]);
+    assert.isUndefined(permissionOnly.env[ONICODE_MCP_BROWSER_TOOLS_ENV]);
     assert.equal(permissionOnly.env[ONICODE_PI_RUNTIME_MODE_ENV], "auto-accept-edits");
     assert.equal(
       permissionOnly.env[ONICODE_PI_MCP_EXTENSION_PATH_ENV],

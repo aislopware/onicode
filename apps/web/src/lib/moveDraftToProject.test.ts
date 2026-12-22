@@ -8,7 +8,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId } from "@onicode/contracts
 import { createModelSelection } from "@onicode/shared/model";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { draftFanoutSelectionsAtom } from "../components/chat/draftFanoutSelections";
+import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";

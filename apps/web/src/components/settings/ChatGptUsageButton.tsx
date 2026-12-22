@@ -1,6 +1,6 @@
 import { T } from "gt-react";
 import type { ComponentProps } from "react";
-import { ExternalLinkIcon } from "~/icons";
+import { ExternalLinkIcon } from "lucide-react";
 import { CHATGPT_USAGE_URL } from "@onicode/shared/usageLimits";
 import { ensureLocalApi } from "../../localApi";
 import { Button } from "../ui/button";

@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
+import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { parseUrl } from "./url.ts";
@@ -13,8 +14,10 @@ import { parseUrl } from "./url.ts";
 export const THREAD_LINK_PROTOCOL = "oni-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
-const V3_PREFIX = `${THREAD_LINK_PROTOCOL}://v3/`;
-const THREAD_HREF = String.raw`oni-thread:\/\/v[123]\/`;
+const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
+const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
+const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
+const THREAD_HREF = String.raw`oni-thread:\/\/v[12]\/`;
 // Unescaped brackets end a label, so consecutive unclosed brackets cannot restart a long scan.
 // Code spans and autolinks bind tighter than brackets, so a label holding ` or < is left to the parser.
 const LABEL = String.raw`(?:\\[^\n]|[^\\[\]\n<\`])*`;
@@ -55,7 +58,7 @@ const LABEL_MARKER = new RegExp(String.raw`${ESCAPED_CHARACTER}|[[\]\n<\`]`, "g"
 const DESTINATION_PADDING = String.raw`[ \t]*(?:(?:\r\n?|\n)[ \t]*)?`;
 const DESTINATION_END = String.raw`${DESTINATION_PADDING}\)`;
 const PADDED_DESTINATION_END = new RegExp(`^${DESTINATION_END}`);
-const THREAD_DESTINATION = String.raw`(?:<(?<angleHref>${THREAD_HREF}[^\s<>]+)>${DESTINATION_END}|(?<customHref>${THREAD_HREF}))`;
+const THREAD_DESTINATION = String.raw`(?:(?:<(?<angleHref>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>|(?<href>${HOSTED_LINK}))${DESTINATION_END}|(?<customHref>${THREAD_HREF}))`;
 const PARSED_THREAD_DESTINATION = new RegExp(`^${THREAD_DESTINATION}`);
 const TITLE_BREAK = String.raw`(?:\r\n?|\n)(?![ \t]*(?:\r|\n))`;
 const titleChars = (forbidden: string) =>
@@ -63,11 +66,16 @@ const titleChars = (forbidden: string) =>
 const LINK_TITLE = String.raw`(?:"${titleChars('"')}"|'${titleChars("'")}'|\(${titleChars("()")}\))`;
 const TITLE_SEPARATOR = String.raw`(?=[ \t\r\n])${DESTINATION_PADDING}`;
 const LINK_TITLE_END = new RegExp(`^${TITLE_SEPARATOR}${LINK_TITLE}${DESTINATION_END}`);
+// GFM autolinks drop these after a URL, so a `?` followed only by them ends a sentence.
+const TRAILING_PUNCTUATION = String.raw`?!.,:;*_~'")`;
 const LINK_PATTERNS = [
   String.raw`\[(?<label>${LABEL})\]\(${DESTINATION_PADDING}${THREAD_DESTINATION}`,
   // A bare destination is read by readDestination, which balances nested parentheses and escapes.
   String.raw`\[${LABEL}\]\((?:${DESTINATION_PADDING}(?:<[^<>\r\n]*>(?:${TITLE_SEPARATOR}${LINK_TITLE})?${DESTINATION_END}|${LINK_TITLE}${DESTINATION_END}|(?<siteHref>(?=[^\s)])))|${DESTINATION_END})`,
-  String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+)>`,
+  String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>`,
+  // After a URL character the hosted link is part of a longer URL, such as a redirect target. Before
+  // one, even past trailing punctuation or an entity GFM drops, the URL runs on past the thread ID.
+  String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?<bare>${HOSTED_LINK})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$-]|&(?![A-Za-z]+;)))`,
 ].join("|");
 const THREAD_LINK = new RegExp(`${ESCAPED_CHARACTER}|${LINK_PATTERNS}`, "gm");
 const THREAD_LINK_OUTSIDE_CODE = new RegExp(
@@ -170,37 +178,43 @@ function findCodeSpanEnd(
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
-/**
- * A v1 link names no environment; the message's own, or a unique match, stands in. `exact` ids came
- * percent-encoded from a v3 link, so no other reading of them is tried.
- */
+/** A v1 link names no environment; the message's own, or a unique match, stands in. */
 export interface ThreadLink {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId;
-  readonly exact?: true;
+  readonly hosted?: boolean;
 }
 
-function percentDecoded(id: string): string | undefined {
+// Escapes even URL-safe punctuation, so a sentence's closing period never reads as part of an id.
+const hostedSegment = (id: string) =>
+  encodeURIComponent(id).replace(
+    /[.!~*'()]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+
+/** Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself. */
+export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_HOSTED_APP_URL): string {
+  const path = `/threads/${hostedSegment(ref.environmentId)}/${hostedSegment(ref.threadId)}`;
+  return new URL(path, origin).toString();
+}
+
+const HOSTED_PATH = new RegExp(`^(${HOSTED_SEGMENT})/(${HOSTED_SEGMENT})$`);
+
+function parseHostedThreadLinkPath(path: string): ThreadLink | null {
+  const match = HOSTED_PATH.exec(path);
+  if (!match) return null;
   try {
-    return decodeURIComponent(id);
+    const environmentId = Option.getOrNull(decodeEnvironmentId(decodeURIComponent(match[1]!)));
+    const threadId = Option.getOrNull(decodeThreadId(decodeURIComponent(match[2]!)));
+    return environmentId === null || threadId === null
+      ? null
+      : { environmentId, threadId, hosted: true };
   } catch {
-    return undefined;
+    return null;
   }
 }
 
-const APP_THREAD_SEGMENT = String.raw`(?:%[0-9A-Fa-f]{2}|[^/?#\s])+`;
-const APP_THREAD_PATH = new RegExp(`^(${APP_THREAD_SEGMENT})/(${APP_THREAD_SEGMENT})$`);
-
-function parseAppThreadLinkPath(path: string): ThreadLink | null {
-  const match = APP_THREAD_PATH.exec(path);
-  if (!match) return null;
-  const environmentId = Option.getOrNull(decodeEnvironmentId(percentDecoded(match[1]!)));
-  const threadId = Option.getOrNull(decodeThreadId(percentDecoded(match[2]!)));
-  if (environmentId === null || threadId === null) return null;
-  return { environmentId, threadId, exact: true };
-}
-
-// First path segments the app or its server serve as something other than `/$env/$thread`.
+// First path segments the web app or its server serve as something other than `/$env/$thread`.
 const NON_THREAD_SEGMENTS = new Set([
   "api",
   "assets",
@@ -209,7 +223,6 @@ const NON_THREAD_SEGMENTS = new Set([
   "mcp",
   "oauth",
   "projects",
-  "remote-desktop",
   "settings",
 ]);
 
@@ -219,56 +232,58 @@ function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): Th
   if (!url || url.origin === "null" || url.search || url.hash) return null;
   if (!appOrigins.some((origin) => parseUrl(origin)?.origin === url.origin)) return null;
   if (url.pathname.startsWith("/threads/")) {
-    return parseAppThreadLinkPath(url.pathname.slice("/threads/".length));
+    return parseHostedThreadLinkPath(url.pathname.slice("/threads/".length));
   }
   const path = url.pathname.slice(1);
   return NON_THREAD_SEGMENTS.has(path.slice(0, path.indexOf("/")))
     ? null
-    : parseAppThreadLinkPath(path);
+    : parseHostedThreadLinkPath(path);
 }
 
 /**
- * v1 and v2 ids are as written: thread ids hold percent escapes of their own. A v3 link, for an
- * environment a v2 link cannot name, percent-encodes both ids. `appOrigins` are origins serving
- * Onicode (the page's own, a self-hosted server's), whose thread routes open inside the client too.
+ * The ids as written. Thread ids can hold percent escapes of their own, so they are not decoded,
+ * except in a hosted link, which escapes them itself. `appOrigins` are origins serving Onicode
+ * (the page's own, a self-hosted server's), whose thread routes are hosted links too.
  */
 export function parseThreadLinkHref(
   href: string,
   appOrigins: ReadonlyArray<string> = [],
 ): ThreadLink | null {
+  if (href.startsWith(HOSTED_PREFIX)) {
+    return parseHostedThreadLinkPath(href.slice(HOSTED_PREFIX.length));
+  }
   if (appOrigins.length > 0 && /^https?:/i.test(href)) return parseAppThreadLink(href, appOrigins);
   if (href.startsWith(V1_PREFIX)) {
     const threadId = Option.getOrNull(decodeThreadId(href.slice(V1_PREFIX.length)));
     return threadId === null ? null : { environmentId: null, threadId };
   }
-  const exact = href.startsWith(V3_PREFIX);
-  if (!exact && !href.startsWith(V2_PREFIX)) return null;
+  if (!href.startsWith(V2_PREFIX)) return null;
   const path = href.slice(V2_PREFIX.length);
   const slash = path.indexOf("/");
   if (slash < 0) return null;
-  const id = (segment: string) => (exact ? percentDecoded(segment) : segment);
-  const environmentId = Option.getOrNull(decodeEnvironmentId(id(path.slice(0, slash))));
-  const threadId = Option.getOrNull(decodeThreadId(id(path.slice(slash + 1))));
-  if (environmentId === null || threadId === null) return null;
-  return exact ? { environmentId, threadId, exact } : { environmentId, threadId };
+  const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, slash)));
+  const threadId = Option.getOrNull(decodeThreadId(path.slice(slash + 1)));
+  return environmentId === null || threadId === null ? null : { environmentId, threadId };
 }
 
-function percentDecodedThreadLinkId(link: ThreadLink): ThreadId | null {
-  if (link.exact) return null;
-  const decoded = percentDecoded(link.threadId);
-  return decoded === undefined || decoded === link.threadId
-    ? null
-    : Option.getOrNull(decodeThreadId(decoded));
+function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
+  try {
+    const decoded = decodeURIComponent(threadId);
+    return decoded === threadId ? null : Option.getOrNull(decodeThreadId(decoded));
+  } catch {
+    return null;
+  }
 }
 
-/** The threads a link can name, in its own environment or else the message's: as written, then decoded. */
+/** The threads a link can name, in its own environment or else the message's: as written, then decoded for custom-scheme links. */
 export function threadLinkCandidates(
   link: ThreadLink,
   messageEnvironmentId: EnvironmentId,
 ): ReadonlyArray<ScopedThreadRef> {
   const environmentId = link.environmentId ?? messageEnvironmentId;
-  const decodedId = percentDecodedThreadLinkId(link);
   const written = { environmentId, threadId: link.threadId };
+  if (link.hosted) return [written];
+  const decodedId = percentDecodedThreadLinkId(link.threadId);
   return decodedId === null ? [written] : [written, { environmentId, threadId: decodedId }];
 }
 
@@ -278,7 +293,7 @@ export function guessThreadLinkRef(
   refs: ReadonlyArray<ScopedThreadRef>,
 ): ScopedThreadRef | null {
   if (link.environmentId !== null) return null;
-  const decodedId = percentDecodedThreadLinkId(link);
+  const decodedId = percentDecodedThreadLinkId(link.threadId);
   for (const threadId of decodedId === null ? [link.threadId] : [link.threadId, decodedId]) {
     let match: ScopedThreadRef | null = null;
     for (const ref of refs) {
@@ -291,18 +306,18 @@ export function guessThreadLinkRef(
   return null;
 }
 
-// A Markdown destination cannot hold these verbatim. v1 and v2 links percent-encode such a thread id,
-// and readers try it as written, then decoded.
+// A Markdown destination cannot hold these verbatim. v2 ids are written unescaped, so those links
+// become hosted links, which escape; v1 ids may be escaped because their readers also try decoding.
 const UNSAFE_HREF = /[\s<>\\\p{Cc}]/u;
-const hrefId = (id: string) => (UNSAFE_HREF.test(id) ? encodeURIComponent(id) : id);
 
-function threadLinkHref({ environmentId, threadId, exact }: ThreadLink): string {
-  if (environmentId === null) return V1_PREFIX + hrefId(threadId);
-  // Older clients read no v3, so it is written only for ids a v2 link cannot name: an environment
-  // id holding a slash, where v2 splits, or one it would have to encode.
-  return exact || environmentId.includes("/") || UNSAFE_HREF.test(environmentId)
-    ? `${V3_PREFIX}${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`
-    : `${V2_PREFIX}${environmentId}/${hrefId(threadId)}`;
+function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
+  if (environmentId === null) {
+    return V1_PREFIX + (UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId);
+  }
+  // A v2 link splits at its first slash, so an environment id holding one cannot be written there.
+  return environmentId.includes("/") || UNSAFE_HREF.test(environmentId + threadId)
+    ? hostedThreadLink({ environmentId, threadId })
+    : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 
 // A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
@@ -353,8 +368,19 @@ export function formatThreadLink(ref: ThreadLink, label?: string): string {
   return cleaned ? `[${cleaned}](${destination})` : `<${href}>`;
 }
 
+/** What a person copies out of Onicode: a Markdown link that opens the thread anywhere. */
+export function formatHostedThreadLink(
+  ref: ScopedThreadRef,
+  label: string,
+  origin?: string,
+): string {
+  const href = hostedThreadLink(ref, origin);
+  const cleaned = linkLabel(label);
+  return cleaned ? `[${cleaned}](${href})` : href;
+}
+
 export function hasThreadLinks(markdown: string): boolean {
-  return markdown.includes(`${THREAD_LINK_PROTOCOL}://v`);
+  return markdown.includes(`${THREAD_LINK_PROTOCOL}://v`) || markdown.includes(HOSTED_PREFIX);
 }
 
 /** Every thread the markdown's links can name, so their titles are keyed reads. */
@@ -363,14 +389,12 @@ export function threadLinkRefs(
   messageEnvironmentId: EnvironmentId,
 ): ReadonlyArray<ScopedThreadRef> {
   const refs = new Map<string, ScopedThreadRef>();
-  const add = (link: ThreadLink) => {
+  replaceThreadLinks(markdown, (link) => {
     for (const ref of threadLinkCandidates(link, messageEnvironmentId)) {
-      refs.set(JSON.stringify([ref.environmentId, ref.threadId]), ref);
+      refs.set(`${ref.environmentId}/${ref.threadId}`, ref);
     }
     return undefined;
-  };
-  // A reference definition is never relabeled, but the links that use it still open its thread.
-  replaceThreadLinks(markdown, add, add);
+  });
   return [...refs.values()];
 }
 
@@ -453,18 +477,6 @@ function parseMarkdown(markdown: string) {
   return undefined;
 }
 
-interface ParsedLinkSource {
-  readonly text: string;
-  readonly source: string;
-  readonly links: ReadonlyMap<number, { end: number; href: string | undefined; label: string }>;
-  readonly skippedRanges: ReadonlyArray<{ start: number; end: number }> | undefined;
-  readonly definitions: ReadonlyArray<ThreadLink>;
-}
-
-// Clients read a streamed message's links and relabel them on every revision; one parse serves both.
-const PARSED_SOURCES_KEPT = 8;
-const parsedSources = new Map<string, ParsedLinkSource>();
-
 // An HTML tag's attribute may hold a backtick, which must not open a code span, or a thread URL,
 // which must stay literal. As in CommonMark, escapes and code are read left to right first, so
 // only real tags are masked.
@@ -473,7 +485,7 @@ const HTML_TAG_SCAN = new RegExp(
   "gm",
 );
 
-// Masks whole tags, keeping offsets and line breaks. `;` separates adjacent links from the masked tag.
+// Masks whole tags, keeping offsets, line breaks, and the `<` that ends a bare URL touching one.
 function maskHtmlTags(markdown: string) {
   if (!/<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown)) return markdown;
   const pattern = new RegExp(HTML_TAG_SCAN);
@@ -490,16 +502,14 @@ function maskHtmlTags(markdown: string) {
       const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
     } else if (match[0].startsWith("<") && (match[0].includes("`") || hasThreadLinks(match[0]))) {
-      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
+      masked += markdown.slice(cursor, match.index) + match[0].replace(/(?!^)[^\r\n]/g, ";");
       cursor = pattern.lastIndex;
     }
   }
   return masked + markdown.slice(cursor);
 }
 
-function parsedLinkSource(markdown: string): ParsedLinkSource {
-  const cached = parsedSources.get(markdown);
-  if (cached) return cached;
+function parsedLinkSource(markdown: string) {
   const text = maskHtmlTags(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
   // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
@@ -511,13 +521,11 @@ function parsedLinkSource(markdown: string): ParsedLinkSource {
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(text);
   const links = new Map<number, { end: number; href: string | undefined; label: string }>();
-  const unparsed = { text, source, links, skippedRanges: undefined, definitions: [] };
-  if (!scanCode && !scanLabels) return unparsed;
+  if (!scanCode && !scanLabels) return { text, source, links, skippedRanges: undefined };
 
   const root = parseMarkdown(markdown);
-  if (!root) return unparsed;
+  if (!root) return { text, source, links, skippedRanges: undefined };
 
-  const definitions: ThreadLink[] = [];
   const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
   let lines: ReturnType<typeof codeSpanLines> | undefined;
   let lineIndex = 0;
@@ -526,10 +534,6 @@ function parsedLinkSource(markdown: string): ParsedLinkSource {
     const node = pending.pop()!;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (node.type === "definition") {
-      const link = parseThreadLinkHref(node.url);
-      if (link !== null) definitions.push(link);
-    }
     if (
       node.type === "code" ||
       node.type === "inlineCode" ||
@@ -568,7 +572,7 @@ function parsedLinkSource(markdown: string): ParsedLinkSource {
           const range = destinationRanges.get(node);
           const href =
             node.title == null && range
-              ? readParsedThreadDestination(markdown.slice(range.start, range.end))
+              ? readParsedThreadDestination(markdown.slice(range.start, range.end), node.url)
               : undefined;
           links.set(opening, { end, href, label });
           continue;
@@ -581,12 +585,7 @@ function parsedLinkSource(markdown: string): ParsedLinkSource {
       }
     }
   }
-  const parsed = { text, source: scanCode ? text : source, links, skippedRanges, definitions };
-  if (parsedSources.size >= PARSED_SOURCES_KEPT) {
-    parsedSources.delete(parsedSources.keys().next().value!);
-  }
-  parsedSources.set(markdown, parsed);
-  return parsed;
+  return { text, source: scanCode ? text : source, links, skippedRanges };
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
@@ -612,29 +611,25 @@ function readDestination(markdown: string, match: RegExpExecArray) {
   return { href: undefined, end: match.index + 1 };
 }
 
-function readParsedThreadDestination(destination: string) {
-  // Custom-scheme IDs keep their literal spelling.
+function readParsedThreadDestination(destination: string, decoded: string) {
+  // Hosted URLs allow Markdown escapes. Custom-scheme IDs keep their literal spelling.
+  if (decoded.startsWith(HOSTED_PREFIX)) return decoded;
   const source = destination + ")";
   const match = PARSED_THREAD_DESTINATION.exec(source);
   return match?.groups?.customHref ? readDestination(source, match).href : match?.groups?.angleHref;
 }
 
-/**
- * Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text.
- * Reference definitions are never rewritten; `onDefinition` sees their thread links.
- */
+/** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
 export function replaceThreadLinks(
   markdown: string,
   replace: (link: ThreadLink, label: string | undefined) => string | undefined,
-  onDefinition?: (link: ThreadLink) => void,
 ): string {
   if (!hasThreadLinks(markdown)) return markdown;
   // A leading BOM is not content: Markdown blocks such as fences start after it.
   if (markdown.startsWith("\uFEFF"))
-    return `\uFEFF${replaceThreadLinks(markdown.slice(1), replace, onDefinition)}`;
+    return `\uFEFF${replaceThreadLinks(markdown.slice(1), replace)}`;
   // Hermes' matchAll yields matches without `groups`; exec keeps them.
-  const { text, source, links, skippedRanges, definitions } = parsedLinkSource(markdown);
-  if (onDefinition) for (const definition of definitions) onDefinition(definition);
+  const { text, source, links, skippedRanges } = parsedLinkSource(markdown);
   const basePattern = skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE;
   const pattern = new RegExp(
     links.size ? String.raw`${basePattern.source}|\[` : basePattern.source,
@@ -664,7 +659,8 @@ export function replaceThreadLinks(
       continue;
     }
     const parsed = links.get(match.index);
-    let href = match.groups?.angleHref ?? match.groups?.autolink;
+    let href =
+      match.groups?.angleHref ?? match.groups?.href ?? match.groups?.autolink ?? match.groups?.bare;
     if (parsed) ({ href, end: pattern.lastIndex } = parsed);
     else if (match.groups?.customHref)
       ({ href, end: pattern.lastIndex } = readDestination(markdown, match));

@@ -1,6 +1,5 @@
-import { formatDecimal } from "@onicode/client-runtime/byteSize";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -17,10 +16,8 @@ import { type ReactNode, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import {
-  environmentAtomList,
-  environmentIdsKey,
-} from "@onicode/client-runtime/state/environment-atom-list";
+import { formatFixed } from "../../lib/formatBytes";
+import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -42,8 +39,7 @@ const reclaimPermissionsAtom = environmentAtomList(
   serverEnvironment.reclaimDatabaseSpace.permissionAtom,
 );
 
-const formatGiB = (bytes: number, locale: string | undefined) =>
-  `${formatDecimal(bytes / 1024 ** 3, locale, 1)} GiB`;
+const formatGiB = (bytes: number) => `${formatFixed(bytes / 1024 ** 3, 1)} GiB`;
 
 /** Offers to reclaim the space on every machine whose database still holds at least 1 GiB of freed pages. */
 export function DatabaseStorageNotice({
@@ -52,7 +48,6 @@ export function DatabaseStorageNotice({
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
   const environmentIds = environments.map((environment) => environment.environmentId);
   const recommendations = useAtomValue(
     serverEnvironment.databaseCompactionRecommendations(JSON.stringify(environmentIds)),
@@ -114,7 +109,7 @@ export function DatabaseStorageNotice({
         ) : (
           <SettingsRow
             key={environmentId}
-            title={gt`${{ amount: formatGiB(status.reclaimableBytes, locale) }} on ${{ environment: label }}`}
+            title={gt`${{ amount: formatGiB(status.reclaimableBytes) }} on ${{ environment: label }}`}
             description={<code className="select-text break-all">{status.compactCommand}</code>}
             control={
               <div className="flex flex-wrap items-center gap-1.5">
@@ -148,14 +143,13 @@ function ReclaimRow({
 }) {
   const m = useMessages();
   const gt = useGT();
-  const locale = useFormattingLocale();
   const reclaim = useAtomCommand(serverEnvironment.reclaimDatabaseSpace);
   const [confirming, setConfirming] = useState(false);
   const [requested, setRequested] = useState(false);
   // A failed repair reports back after the restart, which ends the wait.
   const restarting = requested && status.reclaimFailure === undefined;
   const minutes = databaseReclaimMinutes(status);
-  const amount = formatGiB(status.reclaimableBytes, locale);
+  const amount = formatGiB(status.reclaimableBytes);
   const start = async () => {
     setConfirming(false);
     setRequested(true);

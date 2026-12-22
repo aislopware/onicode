@@ -1,11 +1,9 @@
-import { isExecutableOnPath } from "@onicode/source-control-core/server/discovery";
 import { normalizeHost } from "@onicode/source-control-core/server/pullRequestUtils";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -15,11 +13,14 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
-import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import { readSourceControlHostSettings } from "@onicode/source-control-core/shared/definition";
-import { type ServerSettings } from "@onicode/contracts";
+import {
+  requireSettingsSecretLiteral,
+  type ServerSettings,
+  type SettingsSecretUnresolvedError,
+} from "@onicode/contracts";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
@@ -32,9 +33,6 @@ export const GH_PROCESS_CONCURRENCY = { key: "gh", limit: 4 } as const;
 
 const TOKEN_TTL = Duration.minutes(5);
 const MISSING_TTL = Duration.seconds(10);
-// Brief backoff after a CLI timeout or locked keychain so a stalled OS keyring cannot be stormed.
-const TIMEOUT_TTL = Duration.seconds(15);
-const KEYCHAIN_BLOCKED_TTL = Duration.seconds(2);
 
 export const GitHubCredentialSource = Schema.Literals(["settings", "app", "env", "gh"]);
 export type GitHubCredentialSource = typeof GitHubCredentialSource.Type;
@@ -116,18 +114,10 @@ export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabl
 
 export class GitHubCliFailedError extends Schema.TaggedError<GitHubCliFailedError>()(
   "GitHubCliFailedError",
-  {
-    host: Schema.String,
-    cause: Schema.Defect(),
-    keychainBlocked: Schema.optional(Schema.Boolean),
-    detail: Schema.optional(Schema.String),
-  },
+  { host: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return (
-      this.detail ??
-      `The GitHub CLI could not hand over a credential for ${this.host}. Check \`gh auth status\` on the server.`
-    );
+    return `The GitHub CLI could not hand over a credential for ${this.host}. Check \`gh auth status\` on the server.`;
   }
 }
 
@@ -145,7 +135,8 @@ export type GitHubCredentialUnavailableError =
   | GitHubNotSignedInError
   | GitHubHostDisabledError
   | GitHubCliFailedError
-  | GitHubCliTimeoutError;
+  | GitHubCliTimeoutError
+  | SettingsSecretUnresolvedError;
 
 export class GitHubCredentials extends Context.Service<
   GitHubCredentials,
@@ -158,7 +149,7 @@ export class GitHubCredentials extends Context.Service<
       host: string,
     ) => Effect.Effect<
       Option.Option<GitHubCredential>,
-      GitHubHostDisabledError | GitHubNotSignedInError
+      GitHubHostDisabledError | GitHubNotSignedInError | SettingsSecretUnresolvedError
     >;
     readonly fingerprint: (host: string, token: string) => Effect.Effect<string>;
     readonly invalidate: (host: string) => Effect.Effect<void>;
@@ -201,17 +192,7 @@ export const make = Effect.gen(function* () {
   const process = yield* makeGhProcess;
   const crypto = yield* Digest.Digest;
   const environment = yield* HostProcess.Environment;
-  const platform = yield* HostProcess.Platform;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
-  const fileSystem = yield* FileSystem.FileSystem;
-
-  // Cache.makeWith merges layer and caller contexts, so SpawnExecutableResolution overrides
-  // from either site take effect automatically while host env/platform/fs stay pinned to make.
-  const isGhOnPath = isExecutableOnPath("gh", { cwd: workingDirectory }).pipe(
-    Effect.provideService(HostProcess.Platform, platform),
-    Effect.provideService(HostProcess.Environment, environment),
-    Effect.provideService(FileSystem.FileSystem, fileSystem),
-  );
 
   const fingerprintOf = (host: string, token: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(token)).pipe(
@@ -246,26 +227,15 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((error) =>
           error._tag === "VcsProcessSpawnError" &&
-          MacOsKeychain.isMacOsKeychainBlockedError(error.cause)
-            ? new GitHubCliFailedError({
-                host,
-                cause: error,
-                keychainBlocked: true,
-                detail: error.cause.message,
-              })
-            : error._tag === "VcsProcessSpawnError" &&
-                error.cause instanceof PlatformError.PlatformError &&
-                error.cause.reason._tag === "NotFound"
-              ? new GitHubCliMissingError({ host })
-              : // gh exits non-zero with "no oauth token" when it has no login for the host.
-                error._tag === "VcsProcessExitError"
-                ? new GitHubNotSignedInError({
-                    host,
-                    ...(account === undefined ? {} : { account }),
-                  })
-                : error._tag === "VcsProcessTimeoutError"
-                  ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
-                  : new GitHubCliFailedError({ host, cause: error }),
+          error.cause instanceof PlatformError.PlatformError &&
+          error.cause.reason._tag === "NotFound"
+            ? new GitHubCliMissingError({ host })
+            : // gh exits non-zero with "no oauth token" when it has no login for the host.
+              error._tag === "VcsProcessExitError"
+              ? new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) })
+              : error._tag === "VcsProcessTimeoutError"
+                ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
+                : new GitHubCliFailedError({ host, cause: error }),
         ),
         Effect.map((output) => output.stdout.trim()),
         Effect.filterOrFail(
@@ -326,41 +296,37 @@ export const make = Effect.gen(function* () {
     );
 
   const savedToken = (host: string) =>
-    sourceControlHost.settings.get.pipe(
-      Effect.map((settings) => readSettings(settings).tokens[host]?.trim() || null),
-      Effect.orElseSucceed(() => null),
+    sourceControlHost.settings.getWithSecrets(GitHubClient.definition.kind).pipe(
+      Effect.map((settings) => ({
+        token: readSettings(settings).tokens[host],
+        secretProviders: settings.secretProviders,
+      })),
+      Effect.orElseSucceed(() => ({ token: undefined, secretProviders: {} })),
+      Effect.flatMap(({ token, secretProviders }) =>
+        requireSettingsSecretLiteral(token, secretProviders),
+      ),
+      Effect.map((token) => token.trim() || null),
     );
 
-  // The desktop can hand the server GH_CONFIG_DIR after start; a new folder is a new gh login.
   const cacheKey = (host: string, account: string | undefined) =>
-    [host, account ?? "", environment.GH_CONFIG_DIR ?? ""].join("\u0000");
+    account === undefined ? host : `${host}\u0000${account}`;
 
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
-    const [host = key, requestedAccount = ""] = key.split("\u0000");
-    const choice = requestedAccount === "" ? undefined : requestedAccount;
+    const [host = key, choice] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
-    if (fromEnv !== null) {
-      return {
-        host,
-        token: Redacted.make(fromEnv),
-        source: "env",
-        fingerprint: yield* fingerprintOf(host, fromEnv),
-      } satisfies GitHubCredential;
-    }
-    if (!(yield* isGhOnPath)) {
-      return yield* new GitHubCliMissingError({ host });
-    }
     const { token, account } =
-      choice === undefined
-        ? yield* fromActive(host)
-        : yield* fromGh(host, choice).pipe(
-            Effect.map((token) => ({ token, account: choice as string | undefined })),
-            Effect.catchTags({ GitHubNotSignedInError: () => fromActive(host) }),
-          );
+      fromEnv !== null
+        ? { token: fromEnv, account: undefined }
+        : choice === undefined
+          ? yield* fromActive(host)
+          : yield* fromGh(host, choice).pipe(
+              Effect.map((token) => ({ token, account: choice as string | undefined })),
+              Effect.catchTags({ GitHubNotSignedInError: () => fromActive(host) }),
+            );
     return {
       host,
       token: Redacted.make(token),
-      source: "gh",
+      source: fromEnv !== null ? "env" : "gh",
       ...(account === undefined ? {} : { account }),
       fingerprint: yield* fingerprintOf(host, token),
     } satisfies GitHubCredential;
@@ -368,22 +334,16 @@ export const make = Effect.gen(function* () {
 
   const cache = yield* Cache.makeWith(lookup, {
     capacity: 32,
+    // A timeout is remembered like a missing login: a gh that hangs once (e.g. on a stuck
+    // keyring) hangs for the next reader too, and each retry holds a gh slot for the full timeout.
     timeToLive: (exit) =>
       Exit.isSuccess(exit)
         ? TOKEN_TTL
         : Exit.findErrorOption(exit).pipe(
-            Option.match({
-              onNone: () => MISSING_TTL,
-              onSome: (error) =>
-                error._tag === "GitHubCliTimeoutError"
-                  ? TIMEOUT_TTL
-                  : error._tag === "GitHubCliFailedError"
-                    ? error.keychainBlocked === true
-                      ? KEYCHAIN_BLOCKED_TTL
-                      : Duration.zero
-                    : MISSING_TTL,
-            }),
-          ),
+              Option.exists((error) => error._tag === "GitHubCliFailedError"),
+            )
+          ? Duration.zero
+          : MISSING_TTL,
   });
 
   const saved = Effect.fn("GitHubCredentials.saved")(function* (rawHost: string) {

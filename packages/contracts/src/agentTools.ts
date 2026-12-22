@@ -1,7 +1,5 @@
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
   ForwardCompatibleArray,
@@ -20,15 +18,15 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
  */
 
 /**
- * Lowercase letters, digits, `-` and `_`, starting with a letter, which every provider accepts
- * as a server key and tool prefix. No `__` or trailing `_`: Claude names tools
- * `mcp__<server>__<tool>`, so `onicode__x` would be routed to, and pre-approved as, Onicode's own.
+ * Lowercase letters, digits, `-` and `_`, starting with a letter: the subset
+ * every provider accepts as a server key and tool prefix (Claude names tools
+ * `mcp__<server>__<tool>`, OpenCode `<server>_<tool>`).
  */
-const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9-]*(?:_[a-z0-9-]+)*$/;
+const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
 const MCP_SERVER_NAME_MAX_CHARS = 48;
 /** Onicode's own server, which every session already gets. */
 const ONICODE_MCP_SERVER_NAME = "onicode";
-/** Reserved for Onicode's own servers; tool presentation reads `onicode-direct` as Onicode's. */
+/** Reserved for Onicode's own servers: Codex also gets a direct-only `onicode-direct`. */
 const RESERVED_MCP_SERVER_NAMES: ReadonlySet<string> = new Set([
   ONICODE_MCP_SERVER_NAME,
   "onicode-direct",
@@ -83,13 +81,6 @@ export const McpServerOAuth = Schema.Struct({
    * to the issuer's origin or to this exact address.
    */
   tokenEndpoint: Schema.optionalKey(TrimmedNonEmptyString),
-  /**
-   * The loopback port the client's redirect URI was registered with, for providers such as Slack
-   * that match it exactly. Without it, Onicode picks a port and the provider must accept any.
-   */
-  callbackPort: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
-  ),
   clientSecret: Schema.optionalKey(
     Schema.Struct({
       value: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -119,13 +110,6 @@ export const McpServerConfig = Schema.Struct({
 });
 export type McpServerConfig = typeof McpServerConfig.Type;
 
-/** The `.mcp.json` entry a project's server was copied from when the user trusted it. */
-export const McpServerRepositoryPin = Schema.Struct({
-  name: TrimmedNonEmptyString,
-  sha256: TrimmedNonEmptyString,
-});
-export type McpServerRepositoryPin = typeof McpServerRepositoryPin.Type;
-
 /**
  * One server in a project's overrides. With a transport it adds a server to
  * the project, or replaces the environment's server of the same name. Without
@@ -134,41 +118,13 @@ export type McpServerRepositoryPin = typeof McpServerRepositoryPin.Type;
 export const McpServerProjectOverride = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: Schema.optionalKey(McpServerTransport),
-  /** Trusted from the repository's `.mcp.json`: the file's name for it and the entry's hash then. */
-  repository: Schema.optionalKey(McpServerRepositoryPin),
 });
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
 
-const readableMcpServerName = Schema.decodeUnknownOption(McpServerName);
-
-/** Servers by name. An entry that doesn't decode is dropped, so one bad entry leaves the rest working. */
-const lenientMcpServerRecord = <Value extends Schema.Top>(value: Value) => {
-  const record = Schema.Record(McpServerName, value);
-  const readableValue = Schema.decodeUnknownOption(value as never);
-  return Schema.Record(Schema.String, Schema.Unknown).pipe(
-    Schema.decodeTo(
-      record,
-      SchemaTransformation.transform<
-        (typeof record)["Encoded"],
-        { readonly [name: string]: unknown }
-      >({
-        decode: (raw) =>
-          Object.fromEntries(
-            Object.entries(raw).filter(
-              ([name, entry]) =>
-                Option.isSome(readableMcpServerName(name)) && Option.isSome(readableValue(entry)),
-            ),
-          ) as (typeof record)["Encoded"],
-        encode: (servers) => servers,
-      }),
-    ),
-  );
-};
-
-export const McpServers = lenientMcpServerRecord(McpServerConfig);
+export const McpServers = Schema.Record(McpServerName, McpServerConfig);
 export type McpServers = typeof McpServers.Type;
 
-export const McpServerProjectOverrides = lenientMcpServerRecord(McpServerProjectOverride);
+export const McpServerProjectOverrides = Schema.Record(McpServerName, McpServerProjectOverride);
 export type McpServerProjectOverrides = typeof McpServerProjectOverrides.Type;
 
 /**
@@ -218,28 +174,6 @@ export function mcpServerVariableRecord(
   return record;
 }
 
-/**
- * The client a Claude Code `.mcp.json` entry registered with its server's sign-in (`oauth.clientId`
- * and `callbackPort`); undefined without one. Its secret lives in Claude Code's keychain, not here.
- */
-export function claudeMcpOAuth(
-  entry: Readonly<Record<string, unknown>>,
-): McpServerOAuth | undefined {
-  const oauth = entry.oauth;
-  if (typeof oauth !== "object" || oauth === null) return undefined;
-  const { clientId, callbackPort } = oauth as Readonly<Record<string, unknown>>;
-  if (typeof clientId !== "string" || clientId.trim().length === 0) return undefined;
-  return {
-    clientId: clientId.trim(),
-    ...(typeof callbackPort === "number" &&
-    Number.isInteger(callbackPort) &&
-    callbackPort >= 1 &&
-    callbackPort <= 65535
-      ? { callbackPort }
-      : {}),
-  };
-}
-
 /** What a row shows for a server: its command line or URL, never a secret. */
 export function mcpServerTransportSummary(transport: McpServerTransport): string {
   return transport.type === "stdio"
@@ -258,8 +192,7 @@ export const AgentToolsListInput = Schema.Struct({
 export type AgentToolsListInput = typeof AgentToolsListInput.Type;
 
 export const AgentToolsMcpServer = Schema.Struct({
-  // Not McpServerName: an older environment can list a name today's rules reject.
-  name: TrimmedNonEmptyString,
+  name: McpServerName,
   /** Its command line or URL, never a secret. */
   summary: Schema.String,
   definedBy: Schema.Literals(["settings", "project"]),
@@ -267,14 +200,6 @@ export const AgentToolsMcpServer = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
-  /** Left out of sessions while these environment variables aren't set. */
-  missingVariables: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** Never set: Onicode's own servers no longer mask a user's server. Kept for released clients. */
-  replacedByOnicode: Schema.optionalKey(Schema.Boolean),
-  /** Trusted from the repository; it runs a file in the workspace, so only Full access threads start it. */
-  fullAccessOnly: Schema.optionalKey(Schema.Literal(true)),
-  /** The installed plugin that brings it; `definedBy` stays "settings" for older clients. */
-  plugin: Schema.optionalKey(Schema.String),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 
@@ -299,64 +224,6 @@ export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>
   {
     message: TrimmedNonEmptyString,
     cause: Schema.optional(Schema.Defect()),
-  },
-) {}
-
-// ── Servers a repository suggests ───────────────────────────────────
-
-export const RepositoryMcpServersInput = Schema.Struct({ projectId: ProjectId });
-export type RepositoryMcpServersInput = typeof RepositoryMcpServersInput.Type;
-
-/**
- * A server the project's `.mcp.json` names. Never started until the user trusts it, which copies the
- * entry into the project's servers with its hash; a later edit to the file asks for review.
- */
-export const RepositoryMcpServer = Schema.Struct({
-  /** The file's name for it. */
-  name: Schema.String,
-  /** The name Onicode keeps it under once trusted. */
-  savedAs: Schema.String,
-  /** Its command line or URL as the file has it now. */
-  summary: Schema.String,
-  /** Environment variables or headers the entry sets, by name only. */
-  variables: Schema.Array(Schema.String),
-  /** SHA-256 of the entry as the file has it now; trusting sends it back. */
-  sha256: Schema.String,
-  /** `changed`: trusted, but the file's entry differs from the copy Onicode runs. */
-  state: Schema.Literals(["suggested", "trusted", "changed"]),
-  /** The trusted copy's command line or URL, when the file changed since. */
-  trustedSummary: Schema.optionalKey(Schema.String),
-  /** It runs a file in the workspace, which its hash does not cover: only Full access threads start it. */
-  runsWorkspaceFile: Schema.Boolean,
-  /** Trusting it replaces the environment's or the project's own server of that name in this project. */
-  replaces: Schema.optionalKey(Schema.Literals(["environment", "project"])),
-  /** Onicode can't run it: `sse` predates the HTTP transport, `invalid` doesn't parse. */
-  unsupported: Schema.optionalKey(Schema.Literals(["sse", "invalid"])),
-});
-export type RepositoryMcpServer = typeof RepositoryMcpServer.Type;
-
-export const RepositoryMcpServers = Schema.Struct({
-  /** False when the project has no `.mcp.json`. */
-  found: Schema.Boolean,
-  servers: Schema.Array(RepositoryMcpServer),
-});
-export type RepositoryMcpServers = typeof RepositoryMcpServers.Type;
-
-export const RepositoryMcpServerTrustInput = Schema.Struct({
-  projectId: ProjectId,
-  /** The file's name for the server. */
-  name: TrimmedNonEmptyString,
-  /** The hash the user reviewed; `null` untrusts it. */
-  sha256: Schema.NullOr(TrimmedNonEmptyString),
-});
-export type RepositoryMcpServerTrustInput = typeof RepositoryMcpServerTrustInput.Type;
-
-export class RepositoryMcpServerError extends Schema.TaggedError<RepositoryMcpServerError>()(
-  "RepositoryMcpServerError",
-  {
-    message: TrimmedNonEmptyString,
-    /** The file changed since it was listed; list it again and review. */
-    changed: Schema.optional(Schema.Boolean),
   },
 ) {}
 
@@ -401,23 +268,13 @@ export type AgentMcpServer = typeof AgentMcpServer.Type;
 export const AgentMcpServers = Schema.Struct({ servers: Schema.Array(AgentMcpServer) });
 export type AgentMcpServers = typeof AgentMcpServers.Type;
 
-// The pattern allows single underscores between parts only.
-const trimServerNameEnd = (text: string) => {
-  let end = text.length;
-  while (end > 0 && (text[end - 1] === "-" || text[end - 1] === "_")) end -= 1;
-  return end === text.length ? text : text.slice(0, end);
-};
-
 const mcpServerNameBase = (name: string) =>
-  trimServerNameEnd(
-    trimServerNameEnd(
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, "-")
-        .replace(/_+/g, "_")
-        .replace(/^[^a-z]+/, ""),
-    ).slice(0, MCP_SERVER_NAME_MAX_CHARS),
-  ) || "server";
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[^a-z]+/, "")
+    .replace(/-+$/, "")
+    .slice(0, MCP_SERVER_NAME_MAX_CHARS) || "server";
 
 const numberedMcpServerName = (base: string, suffix: number) =>
   `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;

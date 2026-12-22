@@ -10,9 +10,13 @@ import {
   sessionGrantsScope,
 } from "@onicode/contracts";
 import {
-  abortTerminalPlainWrite,
-  type KnownTerminalSession,
-} from "@onicode/client-runtime/state/terminal";
+  createTerminalPasteSession,
+  hostPlatformFromOs,
+  resolveModifiedTerminalInput,
+  type HostPlatform,
+  type PendingModifier,
+} from "@onicode/client-runtime/mobile-terminal-input";
+import { type KnownTerminalSession } from "@onicode/client-runtime/state/terminal";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -53,7 +57,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { uuidv4 } from "../../lib/uuid";
-import { useServerConfig } from "../../state/entities";
+import { useServerConfigs } from "../../state/entities";
 import { useConnectionsReady } from "../../state/workspace";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -87,13 +91,6 @@ import {
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
 } from "./terminalMenu";
-import {
-  hostPlatformFromOs,
-  resolveModifiedTerminalInput,
-  type HostPlatform,
-  type PendingModifier,
-} from "./terminalInput";
-import { createTerminalPasteSession } from "./terminalPaste";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState";
 import { getKeyboardShowEpoch, subscribeKeyboardShowing } from "./terminalKeyboardShowing";
 
@@ -459,6 +456,7 @@ function ThreadTerminal(props: {
     isReady: hasResolvedFontPreference,
     appearance,
     themeAppearance: appearanceScheme,
+    themeId,
     setTerminalFontSize,
     themeVariables,
   } = useAppearancePreferences();
@@ -484,13 +482,7 @@ function ThreadTerminal(props: {
           })
         : null) ?? { cols: DEFAULT_TERMINAL_COLS, rows: DEFAULT_TERMINAL_ROWS },
   );
-  const [pasteSession] = useState(() =>
-    createTerminalPasteSession({
-      environmentId: selectedThread.environmentId,
-      threadId: selectedThread.id,
-      terminalId,
-    }),
-  );
+  const [pasteSession] = useState(createTerminalPasteSession);
   const exitNavigation = useTerminalExitNavigation({
     environmentId: String(selectedThread.environmentId),
     threadId: String(selectedThread.id),
@@ -550,7 +542,6 @@ function ThreadTerminal(props: {
             terminalId,
             cwd: launchLocation.cwd,
             worktreePath: launchLocation.worktreePath,
-            projectId: selectedThread.projectId,
             cols: initialAttachGridSize.cols,
             rows: initialAttachGridSize.rows,
             ...(pendingLaunch?.env ? { env: pendingLaunch.env } : {}),
@@ -565,7 +556,6 @@ function ThreadTerminal(props: {
       launchLocation,
       pendingLaunch,
       selectedThread.id,
-      selectedThread.projectId,
       terminalId,
     ],
   );
@@ -594,10 +584,11 @@ function ThreadTerminal(props: {
   const isRunning = terminal.status === "running" || terminal.status === "starting";
 
   const cwd = terminal.summary?.cwd ?? selectedThreadProject?.workspaceRoot ?? null;
-  const hostOs = useServerConfig(
-    routeEnvironmentId,
-    (config) => config?.environment.platform.os ?? null,
-  );
+  const serverConfigs = useServerConfigs();
+  const hostOs =
+    routeEnvironmentId === null
+      ? null
+      : (serverConfigs.get(routeEnvironmentId)?.environment.platform.os ?? null);
   const hostPlatform = useMemo(
     () =>
       hostPlatformFromOs(hostOs) ??
@@ -605,7 +596,7 @@ function ThreadTerminal(props: {
     [hostOs, selectedEnvironmentConnection?.environmentLabel],
   );
 
-  const terminalTheme = getMobileTerminalTheme(appearanceScheme);
+  const terminalTheme = getMobileTerminalTheme(themeId, appearanceScheme);
   const headerSubtitle = selectedThreadProject?.title ?? "";
   const terminalToolbarActions = useMemo<ReadonlyArray<TerminalToolbarAction>>(() => {
     const modifierActions: ReadonlyArray<TerminalToolbarAction> =
@@ -670,43 +661,33 @@ function ThreadTerminal(props: {
     messages,
   );
 
-  const writeChunk = async (
+  const writeInput = async (
     data: string,
     plainWrite?: TerminalWriteInput["plainWrite"],
-    binary?: true,
-  ): Promise<boolean | "not-dispatched"> => {
+  ): Promise<boolean> => {
     if (
-      !readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope) ||
-      (plainWrite !== "abort" && !isRunning)
+      !isRunning ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope)
     ) {
-      return "not-dispatched";
+      return false;
     }
-    const result =
-      plainWrite === "abort"
-        ? await abortTerminalPlainWrite(appAtomRegistry, terminalEnvironment.write, {
-            environmentId: selectedThread.environmentId,
-            input: { threadId: selectedThread.id, terminalId },
-          })
-        : await writeTerminal({
-            environmentId: selectedThread.environmentId,
-            input: {
-              threadId: selectedThread.id,
-              terminalId,
-              data,
-              ...(plainWrite ? { plainWrite } : {}),
-              ...(binary ? { binary } : {}),
-            },
-          });
+
+    const result = await writeTerminal({
+      environmentId: selectedThread.environmentId,
+      input: {
+        threadId: selectedThread.id,
+        terminalId,
+        data,
+        ...(plainWrite ? { plainWrite } : {}),
+      },
+    });
     return result._tag === "Success";
   };
-
-  // Android's IME delivers a system paste as one input, which can exceed one write.
-  const writeInput = (data: string) => pasteSession.write(data, writeChunk);
 
   const pasteText = async (readText: () => Promise<string>) => {
     await pasteSession.paste({
       readText,
-      write: writeChunk,
+      write: writeInput,
       onReadError: (cause) => {
         console.error(new TerminalClipboardReadError({ terminalId, cause }));
       },
@@ -715,7 +696,7 @@ function ThreadTerminal(props: {
 
   const writeModifiedInput = (data: string) => {
     if (pendingModifier === null) {
-      void writeInput(data);
+      void pasteSession.write(data, writeInput);
       return;
     }
 
@@ -729,22 +710,11 @@ function ThreadTerminal(props: {
       void pasteText(Clipboard.getStringAsync);
       return;
     }
-    void writeInput(resolved.data);
+    void pasteSession.write(resolved.data, writeInput);
   };
 
-  const handleInput = (data: string, binary?: true) => {
+  const handleInput = (data: string) => {
     if (data.length === 0) {
-      return;
-    }
-    // Mouse reports from the terminal itself, never typed, so a pending modifier waits.
-    if (binary) {
-      // The server rejects a phase on binary input, so mouse reports keep only the ordering.
-      void pasteSession.write(
-        data,
-        (chunk, phase) =>
-          phase === "abort" ? Promise.resolve(true) : writeChunk(chunk, undefined, true),
-        { allowInterrupt: false },
-      );
       return;
     }
 

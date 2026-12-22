@@ -1,6 +1,5 @@
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as SharedObservability from "@onicode/shared/observability";
-import type { SentryEffectInstrumentation } from "@onicode/shared/sentry";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -50,38 +49,28 @@ function prettyCauseFields(value: unknown): unknown {
   return changed ? Object.create(prototype, descriptors) : value;
 }
 
-const makeLayer = Effect.fn("ServerLogger.makeLayer")(function* (
-  sentry: SentryEffectInstrumentation | undefined,
-) {
+export const layer = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const hostName = yield* HostProcess.Hostname;
   const layerMinimumLogLevel = Layer.succeed(References.MinimumLogLevel, config.logLevel);
 
   const logs = config.otlpLogsExport;
-  const otlpLogsUrl = config.otlpLogsUrl;
   const otlpLogger =
-    otlpLogsUrl === undefined
+    config.otlpLogsUrl === undefined
       ? undefined
-      : OtlpExportFailures.onDrop("logs").pipe(
-          Effect.flatMap((onDrop) =>
-            OtlpLogger.make({
-              url: otlpLogsUrl,
-              exportInterval: `${logs.exportIntervalMs} millis`,
-              headers: logs.headers,
-              resource: ServerConfig.otlpResource(config, hostName),
-              onDrop,
-            }),
-          ),
-          Effect.map(redactingCredentials),
-        );
+      : OtlpLogger.make({
+          url: config.otlpLogsUrl,
+          exportInterval: `${logs.exportIntervalMs} millis`,
+          headers: logs.headers,
+          resource: ServerConfig.otlpResource(config, hostName),
+        }).pipe(Effect.map(redactingCredentials));
 
   // Logger.layer replaces the whole set; name every logger here.
   // OTLP includes traced messages as log records, so also using tracerLogger would duplicate in-span exports.
-  const sentryLoggers = sentry === undefined ? [] : [redactingCredentials(sentry.logger)];
   const layerLogger = Logger.layer(
     otlpLogger === undefined
-      ? [consolePretty(), Logger.tracerLogger, ...sentryLoggers]
-      : [consolePretty(), otlpLogger, ...sentryLoggers],
+      ? [consolePretty(), Logger.tracerLogger]
+      : [consolePretty(), otlpLogger],
     { mergeWithExisting: false },
   ).pipe(
     Layer.provide(OtlpExporter.layerFlusher),
@@ -90,9 +79,4 @@ const makeLayer = Effect.fn("ServerLogger.makeLayer")(function* (
   );
 
   return Layer.mergeAll(layerLogger, layerMinimumLogLevel);
-});
-
-export const layerWithSentry = (sentry: SentryEffectInstrumentation | undefined) =>
-  Layer.unwrap(makeLayer(sentry));
-
-export const layer = layerWithSentry(undefined);
+}).pipe(Layer.unwrap);

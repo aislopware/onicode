@@ -1,5 +1,4 @@
 import {
-  deleteSession,
   forkSession,
   getSessionMessages,
   getSubagentMessages,
@@ -37,12 +36,10 @@ export async function runClaudeHistoryWorker(
               .catch(() => undefined);
             return headMessageId === undefined ? forked : { ...forked, headMessageId };
           })
-        : method === "deleteSession"
-          ? await deleteSession(sessionId, options).then(() => null)
-          : method === "getSubagentMessages" && agentId !== undefined
-            ? await getSubagentMessages(sessionId, agentId, options)
-            : (() => {
-                throw new Error("Unknown Claude history operation.");
-              })();
+        : method === "getSubagentMessages" && agentId !== undefined
+          ? await getSubagentMessages(sessionId, agentId, options)
+          : (() => {
+              throw new Error("Unknown Claude history operation.");
+            })();
   process.stdout.write(JSON.stringify(result));
 }

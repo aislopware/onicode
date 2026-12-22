@@ -106,17 +106,16 @@ describe("DesktopTelemetryReceiver", () => {
           UNRELATED: "keep",
           ONICODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         };
-        const applySnapshot = makeApplyDesktopShellEnvironmentSnapshot(environment, "darwin");
-        const message = {
+        yield* makeApplyDesktopShellEnvironmentSnapshot(
+          environment,
+          "darwin",
+        )({
           version: 1,
           type: "shellEnvironment",
           platform,
           discovered,
           environment: { PATH: "/fresh/bin", JAVA_HOME: null },
-        } as const;
-        // Only a changed PATH asks providers to look for their CLIs again.
-        expect(yield* applySnapshot(message)).toBe(applied);
-        expect(yield* applySnapshot(message)).toBe(false);
+        });
         expect(environment).toEqual({
           PATH: applied ? "/fresh/bin" : "/old/bin",
           ...(applied ? {} : { JAVA_HOME: "/old/java" }),
@@ -124,26 +123,5 @@ describe("DesktopTelemetryReceiver", () => {
           ...(pending ? { ONICODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" } : {}),
         });
       }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("preserves ONICODE_PREPEND_PATH ahead of desktop shell environment snapshots", () =>
-    Effect.gen(function* () {
-      const environment: NodeJS.ProcessEnv = {
-        PATH: "/old/bin",
-        ONICODE_PREPEND_PATH: "/Applications/Onicode.app/Contents/Resources/secret-broker",
-      };
-      const applySnapshot = makeApplyDesktopShellEnvironmentSnapshot(environment, "darwin");
-      const changed = yield* applySnapshot({
-        version: 1,
-        type: "shellEnvironment",
-        platform: "darwin",
-        discovered: true,
-        environment: { PATH: "/opt/homebrew/bin:/usr/bin" },
-      });
-      expect(changed).toBe(true);
-      expect(environment.PATH).toBe(
-        "/Applications/Onicode.app/Contents/Resources/secret-broker:/opt/homebrew/bin:/usr/bin",
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

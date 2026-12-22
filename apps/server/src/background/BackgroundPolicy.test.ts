@@ -34,7 +34,7 @@ const nominalHostPower: HostPowerSnapshot = {
 function makeReport(overrides: Partial<ClientActivityReportInput> = {}): ClientActivityReportInput {
   return {
     clientId: "client-1",
-    clientKind: "desktop-renderer",
+    clientKind: "web",
     visible: true,
     focused: true,
     recentlyInteracted: true,

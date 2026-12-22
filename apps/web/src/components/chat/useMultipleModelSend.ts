@@ -22,9 +22,7 @@ import {
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
-import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -39,13 +37,13 @@ import {
   withMessageContext,
 } from "../ChatView.logic";
 import {
+  draftFanoutSelectionsAtom,
   draftSendState,
   type MultipleModelTarget,
   type prepareTurnAttachments,
   restoreComposerDraft,
   startFanoutThread,
 } from "./chatViewSend";
-import { draftFanoutSelectionsAtom } from "./draftFanoutSelections";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 
 interface MultipleModelSendInput {
@@ -56,6 +54,7 @@ interface MultipleModelSendInput {
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly composerRef: ComposerHandleRef;
   readonly promptRef: { current: string };
+  readonly runtimeMode: RuntimeMode;
   readonly startFromOrigin: boolean;
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
@@ -77,6 +76,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     composerDraftTarget,
     composerRef,
     promptRef,
+    runtimeMode,
     startFromOrigin,
     worktreeRepositories,
     resetLocalDispatch,
@@ -98,7 +98,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     selections,
     targets,
     sendSnapshot,
-    runtimeMode,
     createdAt,
     attachmentsPromise,
     usesAttachmentUploads,
@@ -113,7 +112,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly selections: ReadonlyArray<ModelSelection>;
     readonly targets: ReadonlyArray<MultipleModelTarget>;
     readonly sendSnapshot: ComposerSendSnapshot;
-    readonly runtimeMode: RuntimeMode;
     readonly createdAt: string;
     readonly attachmentsPromise: ReturnType<typeof prepareTurnAttachments>;
     readonly usesAttachmentUploads: boolean;
@@ -167,37 +165,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
         environmentId,
       );
-      const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-      const effectivePools =
-        serverConfig !== null && serverConfig !== undefined
-          ? resolveEffectiveProviderPools({
-              settings: serverConfig.settings,
-              providers: serverConfig.providers,
-              projectId: project.id,
-            })
-          : [];
-      const distinctInstancesByPoolId = new Map<string, Set<string>>();
-      for (const target of targets) {
-        const pool = findPoolForInstance(effectivePools, target.selection.instanceId);
-        if (!pool) continue;
-        const set = distinctInstancesByPoolId.get(pool.poolId) ?? new Set<string>();
-        set.add(target.selection.instanceId);
-        distinctInstancesByPoolId.set(pool.poolId, set);
-      }
       const starts = Promise.all(
         targets.map(async (target) => {
-          const targetPool = findPoolForInstance(effectivePools, target.selection.instanceId);
-          const comparesDistinctAccountsInPool =
-            targetPool !== undefined &&
-            (distinctInstancesByPoolId.get(targetPool.poolId)?.size ?? 0) >= 2;
-          const targetAccountRouting =
-            targetPool === undefined
-              ? undefined
-              : comparesDistinctAccountsInPool
-                ? ({ mode: "pinned", poolId: targetPool.poolId } as const)
-                : targetPool.mode !== "manual"
-                  ? ({ mode: "auto", poolId: targetPool.poolId } as const)
-                  : undefined;
           const started = await startFanoutThread({
             retryKey: JSON.stringify([
               routeThreadKey,
@@ -224,9 +193,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                     }),
                   },
                   modelSelection: target.selection,
-                  ...(targetAccountRouting === undefined
-                    ? {}
-                    : { accountRouting: targetAccountRouting }),
                   titleSeed: title,
                   runtimeMode,
                   interactionMode: DEFAULT_INTERACTION_MODE,

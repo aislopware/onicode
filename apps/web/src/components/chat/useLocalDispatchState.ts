@@ -4,7 +4,7 @@ import {
   type ProviderInstanceId,
   type RuntimeRequestId,
 } from "@onicode/contracts";
-import { type RefObject, useState } from "react";
+import { useState } from "react";
 import { type ComposerSubmissionIntent } from "../../composer-logic";
 import { type SessionPhase, type Thread } from "../../types";
 import {
@@ -15,8 +15,8 @@ import {
 
 export function useLocalDispatchState(input: {
   environmentId: EnvironmentId;
-  routeThreadKey: string;
-  currentRouteThreadKeyRef: RefObject<string | null>;
+  /** The scoped route thread key, which stays the same when a draft is promoted. */
+  threadKey: string;
   activeThread: Thread | undefined;
   activeLatestRun: Thread["latestRun"] | null;
   latestUserMessageId: MessageId | null;
@@ -25,16 +25,15 @@ export function useLocalDispatchState(input: {
   activePendingUserInput: RuntimeRequestId | null;
   threadError: string | null | undefined;
 }) {
-  const key = input.routeThreadKey;
-  const [stored, setLocalDispatch] = useState<{
-    key: string;
-    snapshot: LocalDispatchSnapshot;
-  } | null>(null);
-  // ChatView stays mounted across threads, and a detached send still holds its own thread's setters.
-  const localDispatch = stored?.key === key ? stored.snapshot : null;
+  const [localDispatch, setLocalDispatch] = useState<LocalDispatchSnapshot | null>(null);
+  const [localDispatchThreadKey, setLocalDispatchThreadKey] = useState(input.threadKey);
+  if (localDispatchThreadKey !== input.threadKey) {
+    setLocalDispatchThreadKey(input.threadKey);
+    setLocalDispatch(null);
+  }
 
   const resetLocalDispatch = () => {
-    setLocalDispatch((current) => (current?.key === key ? null : current));
+    setLocalDispatch(null);
   };
 
   const serverAcknowledgedLocalDispatch = hasServerAcknowledgedLocalDispatch({
@@ -53,32 +52,23 @@ export function useLocalDispatchState(input: {
     submissionIntent?: ComposerSubmissionIntent;
     providerInstanceId?: ProviderInstanceId;
   }) => {
-    // A send that finishes after the user left its thread has no busy state on screen to show.
-    if (input.currentRouteThreadKeyRef.current !== key) return;
     const preparingWorktree = Boolean(options?.preparingWorktree);
     setLocalDispatch((current) => {
-      const active =
-        serverAcknowledgedLocalDispatch || current?.key !== key ? null : current.snapshot;
+      const active = serverAcknowledgedLocalDispatch ? null : current;
       if (active) {
         const submissionIntent = options?.submissionIntent ?? active.submissionIntent;
         const providerInstanceId = options?.providerInstanceId ?? active.providerInstanceId;
         return active.preparingWorktree === preparingWorktree &&
           active.submissionIntent === submissionIntent &&
           active.providerInstanceId === providerInstanceId
-          ? current
-          : {
-              key,
-              snapshot: { ...active, preparingWorktree, submissionIntent, providerInstanceId },
-            };
+          ? active
+          : { ...active, preparingWorktree, submissionIntent, providerInstanceId };
       }
-      return {
-        key,
-        snapshot: createLocalDispatchSnapshot(input.activeThread, {
-          ...options,
-          environmentId: input.environmentId,
-          latestUserMessageId: input.latestUserMessageId,
-        }),
-      };
+      return createLocalDispatchSnapshot(input.activeThread, {
+        ...options,
+        environmentId: input.environmentId,
+        latestUserMessageId: input.latestUserMessageId,
+      });
     });
   };
 

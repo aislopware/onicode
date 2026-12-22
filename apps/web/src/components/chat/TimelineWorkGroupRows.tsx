@@ -3,9 +3,8 @@ import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@onicode/contracts";
 import { type ToolActivityIcon } from "@onicode/contracts";
 import {
-  liveActivityToolStatus,
+  liveThoughtLine,
   resolveViewedImageAsset,
-  resolveWorkEntryToolPresentation,
   workEntriesViewedImagePaths,
 } from "@onicode/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@onicode/client-runtime/work-log/scroll-anchor";
@@ -15,13 +14,13 @@ import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { memo, use, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "~/icons";
+import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -60,17 +59,12 @@ import {
   SimpleWorkEntryRow,
 } from "./TimelineWorkEntryRow";
 import {
+  sliceThoughtPreviewSource,
   thoughtPreviewMarkdown,
   toolGroupSummaryIconName,
-  withLiveToolItem,
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
-import { useTurnItemOutput } from "../../state/entities";
-import {
-  deriveLiveRecentSteps,
-  formatWorkingTimerNow,
-  type LiveRecentStep,
-} from "./TimelineWorkGroupRows.logic";
+import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
@@ -122,8 +116,8 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 });
 
 function WorkingTimer({ createdAt }: { createdAt: string }) {
-  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const m = useMessages();
+  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   return (
     <span
       ref={tickTextContent(
@@ -350,7 +344,7 @@ function ExpandedWorkGroupEntries({
             maxHeight: `calc(min(18rem, 50dvh) + ${expandedContentHeight}px + var(${workGroupOverflowAllowanceVar}, 0px))`,
           }}
           className={cn(
-            "scrollbar-gutter-stable scroll-py-6 overflow-x-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "scrollbar-gutter-stable scroll-py-6 overflow-x-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
             getVirtualizedScrollFadeClassName(fades),
           )}
         />
@@ -384,7 +378,7 @@ export function WorkDisclosure({
       data-scroll-anchor-ignore
       onClick={onToggle}
       aria-busy={loading}
-      className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
       <span>
         {label}
@@ -416,11 +410,11 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       Working for <WorkingTimer createdAt={row.createdAt} />
     </T>
   ) : (
-    <T>Working…</T>
+    <T>Working...</T>
   );
   const agents = row.agents;
   return (
-    <div className="border-b border-border pb-2 pt-1">
+    <div className="border-b border-border/60 pb-2 pt-1">
       <div
         className={cn(
           "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
@@ -477,7 +471,6 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
       </PopoverTrigger>
       <PopoverPopup side="bottom" align="end" width="lg" padding="compact">
         <WorktreeSetupCard
-          environmentId={ctx.activeThreadEnvironmentId}
           snapshot={snapshot}
           embedded
           onCancel={null}
@@ -515,8 +508,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     isPreparingWorktree,
     liveAnswerPreview,
     providerStartingLabel,
-    providerStartingInstanceId,
-    providerStartingDriver,
+    providerStarting,
   } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
@@ -531,11 +523,11 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       }
       iconName="brain"
       iconNode={
-        providerStartingInstanceId === null || providerStartingDriver === null ? undefined : (
+        providerStarting === null ? undefined : (
           <ProviderStartingIcon
             environmentId={ctx.activeThreadEnvironmentId ?? null}
-            instanceId={providerStartingInstanceId}
-            driver={providerStartingDriver}
+            instanceId={providerStarting.instanceId}
+            driver={providerStarting.driver}
           />
         )
       }
@@ -548,7 +540,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   return (
     <button
       type="button"
-      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left outline-none focus-visible:outline-ring-inset hover:[&_.text-secondary-label]:text-foreground"
+      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       aria-expanded={row.expanded === true}
       onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
     >
@@ -661,20 +653,17 @@ function LiveActivityContent({
       label={
         <span
           className={cn(
-            "relative block truncate",
+            "block truncate",
             highlighted && "text-foreground",
-            active && "overflow-hidden",
+            active && "live-tool-shine",
           )}
         >
           {label}
-          {active ? (
-            <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
-          ) : null}
         </span>
       }
       trailing={
         showTrailingFailureMark ? (
-          <XIcon aria-hidden className={cn("size-3.5 shrink-0", failedToolIconClassName)} />
+          <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
         ) : null
       }
     />
@@ -687,434 +676,102 @@ export function LiveWorkEntryTimelineRow({
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
-  const rawItem = row.entry.projectedItem?.item;
-  const isStreamingTool =
-    rawItem !== undefined &&
-    rawItem.status === "running" &&
-    (rawItem.type === "command_execution" || rawItem.type === "dynamic_tool");
-  const liveToolItem = useTurnItemOutput(isStreamingTool ? ctx.threadRef : null, rawItem?.id);
-  const entry = withLiveToolItem(row.entry, liveToolItem);
-  const liveRailId = useId();
-  const liveStatus = liveActivityToolStatus(entry.toolLifecycleStatus, row.active);
-  const livePresentation = resolveWorkEntryToolPresentation(
-    { ...entry, toolLifecycleStatus: liveStatus },
-    undefined,
-    m,
-  );
-  const serverIcon = useMcpServerIcon(entry.toolSource?.key ?? livePresentation?.mcpServerKey);
   const threadTarget = useThreadReadTarget(
-    entry,
+    row.entry,
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const label = liveWorkEntryLabel(entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
-  const threadLabel = threadReadLabel(label, entry, threadTarget, m);
+  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
+  const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
-  const item = entry.projectedItem?.item;
+  const item = row.entry.projectedItem?.item;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
 
-  const failed = workEntryDisplayIndicatesToolFailure(entry);
-  const isReasoningActive = entry.itemType === "reasoning";
-  const recentWindow =
-    !row.expanded && isReasoningActive
-      ? deriveLiveRecentSteps({
-          groupedEntries: row.groupedEntries,
-          activeEntry: entry,
-          active: row.active,
-          workspaceRoot: ctx.workspaceRoot,
-          resolve: m,
-          windowsHost: ctx.windowsHost,
-        })
-      : { steps: [] as ReadonlyArray<LiveRecentStep>, hiddenCount: 0 };
-
-  const showRecentStepsRail = !row.expanded && isReasoningActive && recentWindow.steps.length >= 1;
-
-  const headerLabel = isReasoningActive ? (
-    row.active ? (
-      gt`Thinking`
-    ) : (
-      gt`Thought`
-    )
-  ) : threadLabel ? (
-    <ThreadReadLabel label={threadLabel} linked={false} />
-  ) : (
-    label
-  );
-
-  const canRevealChevron =
-    row.expanded ||
-    row.groupedEntries.length > 1 ||
-    showRecentStepsRail ||
-    workEntryIsVisibleInGroup(entry);
-
-  const liveButtonAriaLabel = failed
-    ? gt`${{ label: threadLabel?.text ?? label }}, tool call failed`
-    : showRecentStepsRail
-      ? row.active
-        ? gt`Thinking`
-        : gt`Thought`
-      : undefined;
+  const failed = workEntryDisplayIndicatesToolFailure(row.entry);
+  const thoughtLine =
+    row.thought && !row.expanded
+      ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
+      : "";
+  const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
 
   return (
     <button
       type="button"
       className={cn(
-        "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left outline-none focus-visible:outline-ring-inset hover:[&_.text-secondary-label]:text-foreground",
-        showRecentStepsRail ? "flex-col items-stretch" : "min-h-6 items-center",
+        "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        thoughtLine ? "flex-col items-start" : "min-h-6 items-center",
       )}
-      aria-label={liveButtonAriaLabel}
-      aria-describedby={showRecentStepsRail ? liveRailId : undefined}
+      aria-label={
+        failed
+          ? gt`${{ label: `${thoughtLine ? `${thoughtLine} ` : ""}${threadLabel?.text ?? label}` }}, tool call failed`
+          : undefined
+      }
       aria-expanded={row.expanded}
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
-      <div className="flex min-h-6 min-w-0 items-center gap-1">
-        <LiveActivityRow
-          label={headerLabel}
-          iconName={livePresentation?.icon ?? workEntryIconName(entry, m)}
-          toolIcon={entry.toolIcon ?? entry.toolSource?.icon ?? serverIcon}
-          failed={failed}
-          active={row.active}
-          shimmer={row.active && isReasoningActive}
-        />
-        {canRevealChevron ? (
-          <ChevronRightIcon
-            aria-hidden="true"
-            className={cn(
-              "size-3.5 shrink-0 text-icon-muted opacity-40 transition-[transform,opacity] duration-200 ease-out-quint group-hover/live-work:opacity-95 motion-reduce:transition-none",
-              row.expanded && "rotate-90 opacity-85",
-            )}
-          />
-        ) : null}
-      </div>
-      {showRecentStepsRail ? (
-        <LiveRecentStepsRail
-          id={liveRailId}
-          groupId={row.groupId}
-          steps={recentWindow.steps}
-          hiddenCount={recentWindow.hiddenCount}
-          markdownCwd={ctx.markdownCwd}
-        />
-      ) : null}
-    </button>
-  );
-}
-
-const THINKING_GLIDE_EASING = "cubic-bezier(0.19, 1, 0.22, 1)";
-const THINKING_EXIT_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
-const MAX_REVEALED_LIVE_RAILS = 64;
-const revealedLiveRails = new Set<string>();
-
-function markLiveRailRevealed(groupId: string): boolean {
-  if (revealedLiveRails.has(groupId)) return true;
-  if (revealedLiveRails.size >= MAX_REVEALED_LIVE_RAILS) {
-    const oldest = revealedLiveRails.values().next().value;
-    if (oldest !== undefined) revealedLiveRails.delete(oldest);
-  }
-  revealedLiveRails.add(groupId);
-  return false;
-}
-
-function readCurrentTranslateY(element: HTMLElement): number {
-  if (typeof window === "undefined") return 0;
-  const transform = window.getComputedStyle(element).transform;
-  if (!transform || transform === "none") return 0;
-  try {
-    return new DOMMatrix(transform).m42;
-  } catch {
-    return 0;
-  }
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
-interface LiveStepsSnapshot {
-  readonly steps: ReadonlyArray<LiveRecentStep>;
-  readonly tops: ReadonlyMap<string, number>;
-  readonly listTop: number;
-}
-
-function LiveRecentStepsRail({
-  id,
-  groupId,
-  steps,
-  hiddenCount,
-  markdownCwd,
-}: {
-  id: string;
-  groupId: string;
-  steps: ReadonlyArray<LiveRecentStep>;
-  hiddenCount: number;
-  markdownCwd: string | undefined;
-}) {
-  const gt = useGT();
-  const shellRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const ghostLayerRef = useRef<HTMLDivElement>(null);
-  const rowElsRef = useRef(new Map<string, HTMLDivElement>());
-  const rowAnimsRef = useRef(new Map<string, Animation>());
-  const ghostAnimsRef = useRef(new Set<Animation>());
-  const shellAnimRef = useRef<Animation | null>(null);
-  const prevHeightRef = useRef<number | null>(null);
-  const prevSignatureRef = useRef<string | null>(null);
-  const prevHiddenCountRef = useRef<number | null>(null);
-  const prevSnapshotRef = useRef<LiveStepsSnapshot | null>(null);
-  const stepsSignature = steps.map((step) => step.key).join("\0");
-
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smooth height reveal and FLIP glide gated on step-key/hiddenCount changes so streaming tokens never cancel in-flight animations
-  useLayoutEffect(() => {
-    const prev = prevSnapshotRef.current;
-    if (
-      prev !== null &&
-      prevSignatureRef.current === stepsSignature &&
-      prevHiddenCountRef.current === hiddenCount
-    ) {
-      // Keep the latest text snapshot for future eviction ghosts without forcing layout or restarting animations.
-      prevSnapshotRef.current = { ...prev, steps };
-      return;
-    }
-
-    const shellEl = shellRef.current;
-    const listEl = listRef.current;
-    const rowEls = rowElsRef.current;
-    const rowAnims = rowAnimsRef.current;
-    const ghostAnims = ghostAnimsRef.current;
-    const reduceMotion = prefersReducedMotion();
-    const canAnimate =
-      !reduceMotion &&
-      typeof HTMLElement !== "undefined" &&
-      typeof HTMLElement.prototype.animate === "function";
-    const isInitialMount = prevSignatureRef.current === null;
-    const alreadyRevealed = isInitialMount ? markLiveRailRevealed(groupId) : false;
-
-    // Smoothly tween the rail's outer height whenever it first appears (0 -> h) or changes
-    // step count / earlier-steps label, preventing a 1-frame snap-up of content above.
-    if (shellEl) {
-      let fromHeight = prevHeightRef.current;
-      if (shellAnimRef.current) {
-        fromHeight = shellEl.getBoundingClientRect().height;
-        shellAnimRef.current.cancel();
-        shellAnimRef.current = null;
-        shellEl.style.overflow = "";
-      }
-      const nextHeight = shellEl.offsetHeight;
-      if (fromHeight === null && alreadyRevealed) {
-        fromHeight = nextHeight;
-      }
-      if (canAnimate && nextHeight > 0) {
-        const startHeight = fromHeight === null ? 0 : fromHeight;
-        if (Math.abs(nextHeight - startHeight) > 1) {
-          shellEl.style.overflow = "hidden";
-          const keyframes: Keyframe[] =
-            fromHeight === null
-              ? [
-                  { height: "0px", opacity: 0 },
-                  { height: `${nextHeight}px`, opacity: 1 },
-                ]
-              : [{ height: `${startHeight}px` }, { height: `${nextHeight}px` }];
-          const anim = shellEl.animate(keyframes, {
-            duration: fromHeight === null ? 280 : 240,
-            easing: THINKING_GLIDE_EASING,
-          });
-          shellAnimRef.current = anim;
-          const finishShell = () => {
-            if (shellAnimRef.current === anim) {
-              shellAnimRef.current = null;
-              shellEl.style.overflow = "";
-            }
-          };
-          anim.onfinish = finishShell;
-          anim.oncancel = finishShell;
-        }
-      }
-      prevHeightRef.current = nextHeight;
-    }
-
-    // Capture any in-flight vertical offset before cancelling animations so rapid
-    // step arrivals smoothly retarget without jumping.
-    const inFlightYs = new Map<string, number>();
-    for (const step of steps) {
-      const el = rowEls.get(step.key);
-      if (!el) continue;
-      if (canAnimate && rowAnims.has(step.key)) {
-        inFlightYs.set(step.key, readCurrentTranslateY(el));
-      }
-      const existing = rowAnims.get(step.key);
-      if (existing) {
-        existing.cancel();
-        rowAnims.delete(step.key);
-      }
-    }
-
-    // Measure pure layout positions (offsetTop is invariant to parent virtualizer
-    // transforms and container scrolling).
-    const nextListTop = listEl?.offsetTop ?? 0;
-    const nextTops = new Map<string, number>();
-    for (const step of steps) {
-      const el = rowEls.get(step.key);
-      if (el) nextTops.set(step.key, el.offsetTop);
-    }
-
-    if (canAnimate && prev !== null) {
-      const listShiftY = prev.listTop - nextListTop;
-      const prevKeySet = new Set(prev.steps.map((step) => step.key));
-      const nextKeySet = new Set(steps.map((step) => step.key));
-      const hasSurvivor = steps.some((step) => prevKeySet.has(step.key));
-
-      if (hasSurvivor && ghostLayerRef.current) {
-        const evictedSteps = prev.steps.filter((step) => !nextKeySet.has(step.key));
-        for (const evicted of evictedSteps) {
-          const ghost = document.createElement("div");
-          ghost.setAttribute("aria-hidden", "true");
-          ghost.className = cn(
-            "pointer-events-none absolute inset-x-0 truncate text-xs leading-5",
-            evicted.failed ? "text-destructive" : "text-muted-foreground/80",
-          );
-          ghost.style.top = `${(prev.tops.get(evicted.key) ?? 0) + listShiftY}px`;
-          ghost.textContent = evicted.text;
-          ghostLayerRef.current.appendChild(ghost);
-          const anim = ghost.animate(
-            [
-              { opacity: 0.45, transform: "translateY(0)" },
-              { opacity: 0, transform: "translateY(-7px)" },
-            ],
-            { duration: 180, easing: THINKING_EXIT_EASING, fill: "forwards" },
-          );
-          ghostAnims.add(anim);
-          const cleanupGhost = () => {
-            ghostAnims.delete(anim);
-            ghost.remove();
-          };
-          anim.onfinish = cleanupGhost;
-          anim.oncancel = cleanupGhost;
-        }
-      }
-
-      for (const step of steps) {
-        const el = rowEls.get(step.key);
-        if (!el) continue;
-        if (prevKeySet.has(step.key)) {
-          const prevTop = prev.tops.get(step.key);
-          const nextTop = nextTops.get(step.key) ?? 0;
-          const deltaY =
-            (prevTop !== undefined ? prevTop - nextTop + listShiftY : 0) +
-            (inFlightYs.get(step.key) ?? 0);
-          if (Math.abs(deltaY) > 0.5) {
-            const anim = el.animate(
-              [{ transform: `translateY(${deltaY}px)` }, { transform: "translateY(0)" }],
-              { duration: 280, easing: THINKING_GLIDE_EASING },
-            );
-            rowAnims.set(step.key, anim);
-            anim.onfinish = () => {
-              if (rowAnims.get(step.key) === anim) rowAnims.delete(step.key);
-            };
+      {thoughtLine ? (
+        <WorkLogRow
+          icon={
+            <span className="flex size-4 items-center justify-center text-icon-muted">
+              <ToolActivityIconView
+                icon={undefined}
+                fallbackName="brain"
+                className="block size-4 shrink-0 stroke-2"
+                muted
+              />
+            </span>
           }
-        } else {
-          const anim = el.animate(
-            [
-              { opacity: 0, transform: "translateY(7px)" },
-              { opacity: 1, transform: "translateY(0)" },
-            ],
-            { duration: 260, easing: THINKING_GLIDE_EASING },
-          );
-          rowAnims.set(step.key, anim);
-          anim.onfinish = () => {
-            if (rowAnims.get(step.key) === anim) rowAnims.delete(step.key);
-          };
-        }
-      }
-    }
-
-    prevSignatureRef.current = stepsSignature;
-    prevHiddenCountRef.current = hiddenCount;
-    prevSnapshotRef.current = { steps, tops: nextTops, listTop: nextListTop };
-  }, [groupId, hiddenCount, steps, stepsSignature]);
-
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- cancel WAAPI handles and detach exit ghosts on unmount
-  useLayoutEffect(
-    () => () => {
-      shellAnimRef.current?.cancel();
-      shellAnimRef.current = null;
-      for (const anim of rowAnimsRef.current.values()) anim.cancel();
-      rowAnimsRef.current.clear();
-      for (const anim of ghostAnimsRef.current) anim.cancel();
-      ghostAnimsRef.current.clear();
-      ghostLayerRef.current?.replaceChildren();
-    },
-    [],
-  );
-
-  return (
-    <div
-      id={id}
-      ref={shellRef}
-      data-live-thinking-rail=""
-      className="ms-3 mt-1 mb-1.5 flex min-w-0 flex-col border-s border-border/75 ps-3.5 select-none"
-    >
-      {hiddenCount > 0 ? (
-        <span className="mb-1 min-w-0 truncate text-2xs leading-4 text-muted-foreground tabular-nums">
-          {gt`${plural(
-            { count: hiddenCount },
-            {
-              one: part`${{ count: hiddenCount }} earlier step`,
-              other: part`${{ count: hiddenCount }} earlier steps`,
-            },
-          )}`}
-        </span>
-      ) : null}
-      <div ref={listRef} className="relative flex min-w-0 flex-col gap-1 overflow-hidden">
-        <div
-          ref={ghostLayerRef}
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 overflow-visible"
+          label={
+            <span className="line-clamp-4">
+              <ChatMarkdown
+                inline
+                text={escapeAsterisksOutsideMath(thoughtLine)}
+                cwd={ctx.markdownCwd}
+                parseRawHtml={false}
+                extensions={thoughtPreviewMarkdown(gt`Thought`, "text")}
+              />
+            </span>
+          }
+          wrapLabel
         />
-        {steps.map((step, index) => {
-          const isLast = index === steps.length - 1;
-          const isOldestOfThree = steps.length >= 3 && index === 0;
-          return (
-            <div
-              key={step.key}
-              ref={(node) => {
-                if (node) rowElsRef.current.set(step.key, node);
-                else rowElsRef.current.delete(step.key);
-              }}
-              data-live-thinking-step={step.kind}
-              className={cn(
-                "min-w-0 text-xs leading-5 transition-colors duration-300 ease-out motion-reduce:transition-none",
-                step.failed
-                  ? "truncate text-destructive"
-                  : isLast
-                    ? "line-clamp-2 text-foreground"
-                    : isOldestOfThree
-                      ? "truncate text-muted-foreground/80"
-                      : "truncate text-secondary-label",
-              )}
-            >
-              {step.kind === "thought" ? (
-                <ChatMarkdown
-                  inline
-                  text={escapeAsterisksOutsideMath(step.text)}
-                  cwd={markdownCwd}
-                  parseRawHtml={false}
-                  extensions={thoughtPreviewMarkdown(gt`Thinking`, "text")}
-                />
-              ) : (
-                step.text
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
+      ) : null}
+      <LiveActivityRow
+        label={
+          thoughtIsStatus ? (
+            row.active ? (
+              gt`Thinking`
+            ) : (
+              gt`Thought`
+            )
+          ) : row.entry.itemType === "reasoning" ? (
+            <ChatMarkdown
+              inline
+              text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
+              cwd={ctx.markdownCwd}
+              parseRawHtml={false}
+              extensions={
+                row.active
+                  ? thoughtPreviewMarkdown(gt`Thinking`)
+                  : thoughtPreviewMarkdown(gt`Thought`)
+              }
+            />
+          ) : threadLabel ? (
+            <ThreadReadLabel label={threadLabel} linked={false} />
+          ) : (
+            label
+          )
+        }
+        iconName={workEntryIconName(row.entry, m)}
+        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
+        failed={failed}
+        active={row.active}
+      />
+    </button>
   );
 }
 
@@ -1163,18 +820,7 @@ function WorkGroupHeader(props: {
           muted
         />
       }
-      label={
-        <span className="inline-flex max-w-full min-w-0 items-center gap-1">
-          <span className="min-w-0 truncate">{props.label}</span>
-          <ChevronRightIcon
-            aria-hidden="true"
-            className={cn(
-              "size-3.5 shrink-0 text-icon-muted opacity-40 transition-[transform,opacity] duration-200 ease-out-quint group-hover/timeline-row:opacity-95 motion-reduce:transition-none",
-              props.expanded && "rotate-90 opacity-85",
-            )}
-          />
-        </span>
-      }
+      label={<span className="block truncate">{props.label}</span>}
       trailing={
         <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
       }

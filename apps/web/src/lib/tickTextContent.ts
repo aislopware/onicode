@@ -1,26 +1,12 @@
-import {
-  type ClockStore,
-  durationClock,
-  secondTick,
-  toServerClock,
-} from "@onicode/client-runtime/clock";
-import type { EnvironmentId } from "@onicode/contracts";
+import { type ClockStore, durationClock, secondTick } from "@onicode/client-runtime/clock";
 import { formatLiveDuration } from "@onicode/shared/orchestrationTimingCopy";
 import type { MessageResolver } from "~/i18n/messages";
 
-export function tickLiveDuration(
-  startedAtMs: number,
-  resolve: MessageResolver,
-  environmentId?: EnvironmentId,
-) {
+export function tickLiveDuration(startedAtMs: number, resolve: MessageResolver) {
   return tickTextContent(
-    (nowMs) =>
-      formatLiveDuration(
-        (environmentId === undefined ? nowMs : toServerClock(environmentId, nowMs)) - startedAtMs,
-        resolve,
-      ),
+    (nowMs) => formatLiveDuration(nowMs - startedAtMs, resolve),
     true,
-    durationClock(startedAtMs, environmentId),
+    durationClock(startedAtMs),
   );
 }
 

@@ -1,22 +1,20 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
-import { useAtomValue } from "@effect/atom-react";
 import { scopedSettingsTargetMember } from "./scopedSettings";
+import { AuthSettingsWriteScope } from "@onicode/contracts";
 import { EnvironmentId, type OniProjectFileScript } from "@onicode/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@onicode/shared/keybindings";
-import { ChevronDownIcon, PlusIcon } from "~/icons";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { useMessages, T, useGT } from "gt-react";
 import { useState } from "react";
 import { useOniProjectFileState } from "../../hooks/useOniProjectFileScripts";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { textDirection } from "../../textDirection";
 import { useEnvironments } from "../../state/environments";
-import { projectScriptsPermissionsAtom } from "../../state/server";
 import {
   EMPTY_PROJECT_SCRIPT_INPUT,
   editorRequestForScript,
@@ -50,7 +48,7 @@ const ACTION_SETTING_KEYS = ["defaultProjectScripts"] as const;
 export function ProjectActionsSettings() {
   const m = useMessages();
   const gt = useGT();
-  const { scope, targets, target, connectedEnvironments } = useSettingsScope();
+  const { scope, targets, target } = useSettingsScope();
   const { environments } = useEnvironments();
   const representativeConfig = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
@@ -63,12 +61,6 @@ export function ProjectActionsSettings() {
       JSON.stringify(candidate.settings.defaultProjectScripts) !== JSON.stringify(scripts),
   );
   const canWriteSettings = useScopedSettingsWriteAllowed();
-  const scriptPermissions = useAtomValue(
-    projectScriptsPermissionsAtom(
-      environmentIdsKey(connectedEnvironments.map(({ environmentId }) => environmentId)),
-    ),
-  );
-  const canEditScripts = scriptPermissions.length > 0 && scriptPermissions.every(Boolean);
   const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
   const { saving, persist, submit } = useProjectScriptSettings(
     targets.flatMap((candidate) => {
@@ -146,7 +138,7 @@ export function ProjectActionsSettings() {
               id="import-scripts"
               size="xs"
               variant="ghost"
-              disabled={saving || !canEditScripts}
+              disabled={saving || !canWriteSettings}
               type="button"
             />
           }
@@ -211,7 +203,7 @@ export function ProjectActionsSettings() {
         <ProjectActionsList
           scripts={scripts}
           keybindings={keybindings}
-          disabled={saving || !canEditScripts}
+          disabled={saving || !canWriteSettings}
           onEdit={(script) => setRequest(editorRequestForScript(script, keybindings))}
         />
       )}
@@ -230,17 +222,12 @@ export function ProjectActionsSettings() {
             ? gt`Runs in each project's checkout or worktree, with an optional shortcut.`
             : gt`Runs in this checkout or its worktree, with an optional shortcut.`
         }
-        status={
-          canWriteSettings && !canEditScripts
-            ? gt`This connection cannot change project actions.`
-            : undefined
-        }
         onResetOverride={() => void persist(() => null)}
         control={
           <Button
             size="sm"
             variant="outline"
-            disabled={saving || !canEditScripts || targets.length === 0}
+            disabled={saving || !canWriteSettings || targets.length === 0}
             onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
           >
             <PlusIcon className="size-3.5" />
@@ -258,6 +245,7 @@ export function ProjectActionsSettings() {
       {target && (
         <ProjectScriptEditorDialog
           environmentId={target.environmentId}
+          editScope={AuthSettingsWriteScope}
           request={request}
           scripts={scripts}
           onSubmit={submit}

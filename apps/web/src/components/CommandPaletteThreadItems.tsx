@@ -16,7 +16,7 @@ import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { MessageSquareIcon } from "~/icons";
+import { MessageSquareIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
@@ -33,10 +33,6 @@ import { useThreadSearch } from "../state/queries";
 import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "../hooks/useProjectIconFallbacks";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
@@ -163,7 +159,6 @@ function useThreadActionItems(input: {
     providerEntryByEnvironmentAndInstanceIdAtom,
   );
   const { projectByKey } = useProjectLookups();
-  const projectIconFallbacksByKey = useProjectIconFallbacksByKey();
   return buildThreadActionItems(
     {
       threads,
@@ -193,10 +188,6 @@ function useThreadActionItems(input: {
         return (
           <ThreadCommandSubtitle
             project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
-            projectIconFallbacks={
-              projectIconFallbacksByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
-              NO_PROJECT_ICON_FALLBACKS
-            }
             projectTitle={projectTitle ?? null}
             environmentLabel={
               projectEnvironmentLocationById.get(thread.environmentId)?.label ??

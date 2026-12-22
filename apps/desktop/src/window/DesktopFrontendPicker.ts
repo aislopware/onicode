@@ -109,7 +109,7 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
     picker.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     picker.webContents.on("will-navigate", (event, url) => {
       event.preventDefault();
-      if (url === Pages.GUIDE) {
+      if (url === Pages.GUIDE || url === Pages.TERMS) {
         runFork(shell.openExternal(url));
         return;
       }

@@ -63,22 +63,10 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     moreInApp: {} as Record<string, string>,
   };
   const providers = props.providers ?? [
-    {
-      name: "Codex",
-      // oxlint-disable-next-line onicode/no-untranslated-copy -- widget fallback until the app publishes translated text
-      detail: "Open Onicode to connect",
-      windows: [],
-      expiresAt: 0,
-      totalWindows: 0,
-    },
-    {
-      name: "Claude",
-      // oxlint-disable-next-line onicode/no-untranslated-copy -- widget fallback until the app publishes translated text
-      detail: "Open Onicode to connect",
-      windows: [],
-      expiresAt: 0,
-      totalWindows: 0,
-    },
+    // oxlint-disable-next-line onicode/no-untranslated-copy -- widget fallback until the app publishes translated text
+    { name: "Codex", detail: "Open Onicode to connect", windows: [], expiresAt: 0, totalWindows: 0 },
+    // oxlint-disable-next-line onicode/no-untranslated-copy -- widget fallback until the app publishes translated text
+    { name: "Claude", detail: "Open Onicode to connect", windows: [], expiresAt: 0, totalWindows: 0 },
   ];
 
   const pad = 14;
@@ -485,14 +473,11 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           {props.checkedAt
             ? text.asOf.replace(
                 "{time}",
-                new Date(props.checkedAt).toLocaleString(props.locale, {
+                new Date(props.checkedAt).toLocaleString(undefined, {
                   hour: "numeric",
                   minute: "2-digit",
                   month: "short",
                   day: "numeric",
-                  ...(props.is24Hour === undefined
-                    ? {}
-                    : { hourCycle: props.is24Hour ? "h23" : "h12" }),
                 }),
               )
             : text.tapToConnect}

@@ -1,5 +1,4 @@
-import { T, Var, useGT, useMessages } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { T, Var, useGT } from "gt-react";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type {
   EnvironmentId,
@@ -9,7 +8,6 @@ import type {
 } from "@onicode/contracts";
 import {
   fileReadExcerpt,
-  fileSearchDetailShowsPattern,
   fileSearchFailureText,
   isJsonToolText,
   toolArgumentLanguage,
@@ -19,16 +17,18 @@ import {
   turnItemOutputImages,
   turnItemOutputText,
 } from "@onicode/client-runtime/work-log/item-detail";
-import { formatDiffCount } from "@onicode/client-runtime/diff-count";
-import { ExternalLinkIcon } from "~/icons";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
 
-import { anchorOpenHandlers, useOpenLink } from "../../browser/useOpenLink";
+import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
+import { useOpenLink } from "../../browser/useOpenLink";
+import { isElectron } from "../../env";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
-import { useTurnItemOutput } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import { Button } from "../ui/button";
 import ChatMarkdown from "../ChatMarkdown";
@@ -40,18 +40,17 @@ import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPa
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
-import { TaskChecklist } from "./TaskChecklist";
 import type { TurnItemSource } from "./timelineRowContext";
 import {
   fileChangeInspectorPaths,
   fileReadNotFoundText,
+  fileSearchInspectorShowsPattern,
   labelNamesFile,
 } from "./V2ItemInspector.logic";
 
 interface V2ItemInspectorProps {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly environmentId: EnvironmentId;
-  readonly threadRef?: ScopedThreadRef | null | undefined;
   readonly cwd?: string | undefined;
   readonly workspaceRoot?: string | undefined;
   readonly onOpenToolDiff?: ((target: ToolCallDiffTarget) => void) | undefined;
@@ -137,25 +136,11 @@ function StructuredValue({
 function useFetchedTurnItem(
   projectedItem: OrchestrationV2ProjectedTurnItem,
   environmentId: EnvironmentId,
-  threadRef: ScopedThreadRef | null | undefined,
   source: TurnItemSource | undefined,
   skip = false,
 ) {
   const gt = useGT();
-  const messages = useMessages();
-  const projectedWireItem = projectedItem.item;
-  const isLiveTool =
-    source === undefined &&
-    projectedWireItem.status === "running" &&
-    (projectedWireItem.type === "command_execution" || projectedWireItem.type === "dynamic_tool");
-  const liveToolItem = useTurnItemOutput(
-    isLiveTool ? (threadRef ?? { environmentId, threadId: projectedItem.sourceThreadId }) : null,
-    threadRef ? projectedWireItem.id : projectedItem.sourceItemId,
-  );
-  const wireItem =
-    liveToolItem !== null && liveToolItem.type === projectedWireItem.type
-      ? liveToolItem
-      : projectedWireItem;
+  const wireItem = projectedItem.item;
   const fetches = !skip && turnItemNeedsDetailFetch(wireItem);
   const detail = useTurnItemDetail(
     fetches
@@ -167,7 +152,6 @@ function useFetchedTurnItem(
         }
       : null,
     source?.detail,
-    messages,
   );
   const fetchedItem = detail.data?.item;
   const item = fetchedItem?.type === wireItem.type ? fetchedItem : wireItem;
@@ -268,7 +252,6 @@ function ToolOutput(props: ToolOutputState) {
 export function FetchedToolOutput(props: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly environmentId: EnvironmentId;
-  readonly threadRef?: ScopedThreadRef | null | undefined;
   readonly fileRead: boolean;
   readonly cwd: string | undefined;
   readonly workspaceRoot: string | undefined;
@@ -280,7 +263,6 @@ export function FetchedToolOutput(props: {
   const { item, output } = useFetchedTurnItem(
     props.projectedItem,
     props.environmentId,
-    props.threadRef,
     props.source,
   );
   const excerpt =
@@ -316,13 +298,30 @@ function WebSearchResultLink(props: {
   readonly children: ReactNode;
 }) {
   const openLink = useOpenLink(props.threadRef);
+  // Subscribe so the synchronous _blank decision sees hydrated settings, as ChatMarkdown does.
+  const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
   return (
     <a
       href={props.href}
       target="_blank"
       rel="noreferrer"
       className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
-      {...anchorOpenHandlers(openLink, props.href)}
+      onClick={(event) => {
+        if (
+          resolveLinkTarget({
+            url: props.href,
+            event,
+            preference: linkTargetPreference,
+            canOpenInApp: canOpenLinksInApp(props.threadRef),
+          }) !== "app" &&
+          // Chromium downloads Alt-clicked links, so desktop sends them to the system browser itself.
+          !(isElectron && event.altKey)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        void openLink(props.href, { event }).catch(console.error);
+      }}
     >
       {props.children}
       <ExternalLinkIcon className="size-3" />
@@ -365,7 +364,7 @@ function ToolCallBody(
 
 export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspectorProps) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
   // Command rows stream their output, including the final output, from the server.
   const environmentStreamsOutput = useCommandOutputStreaming(props.environmentId);
   const streamsOutput =
@@ -376,7 +375,6 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   const fetched = useFetchedTurnItem(
     props.projectedItem,
     props.environmentId,
-    props.threadRef,
     props.source,
     streamsOutput,
   );
@@ -397,9 +395,8 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       {item.type === "reasoning" && (item.text || outputState.pending || outputState.error) ? (
         <div className="space-y-1.5">
           {item.text ? (
-            <div className="rounded-md border border-border/50 bg-muted/15 px-3 py-2 text-secondary-label">
+            <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
               <ChatMarkdown
-                className="reasoning-markdown text-ui text-secondary-label"
                 text={item.text}
                 cwd={props.cwd}
                 threadRef={{
@@ -466,11 +463,11 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                   role="group"
                   aria-label={gt`${{ additions: item.additions ?? 0 }} additions, ${{ deletions: item.deletions ?? 0 }} deletions`}
                 >
-                  <span aria-hidden="true" className="text-diff-addition-foreground">
-                    +{formatDiffCount(item.additions ?? 0, locale)}
+                  <span aria-hidden="true" className="text-diff-addition">
+                    +{formatDiffCount(item.additions ?? 0)}
                   </span>{" "}
-                  <span aria-hidden="true" className="text-diff-deletion-foreground">
-                    −{formatDiffCount(item.deletions ?? 0, locale)}
+                  <span aria-hidden="true" className="text-diff-deletion">
+                    -{formatDiffCount(item.deletions ?? 0)}
                   </span>
                 </span>
               ) : null}
@@ -497,12 +494,12 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         </div>
       ) : null}
 
-      {item.type === "file_search" && fileSearchDetailShowsPattern(item) ? (
+      {item.type === "file_search" && fileSearchInspectorShowsPattern(item) ? (
         <div className={cn("text-foreground/85", monoClassName)}>{item.pattern}</div>
       ) : null}
 
       {item.type === "web_search" && item.patterns?.length ? (
-        <div className={cn("text-foreground", monoClassName)}>{item.patterns.join("\n")}</div>
+        <div className={cn("text-foreground/85", monoClassName)}>{item.patterns.join("\n")}</div>
       ) : null}
 
       {fileSearchFailure ? (
@@ -570,7 +567,14 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
       {item.type === "error" ? <StructuredValue value={item.failure.message} /> : null}
       {item.type === "todo_list" ? (
-        <TaskChecklist steps={item.steps} explanation={item.explanation} />
+        <StructuredValue
+          value={item.steps
+            .map(
+              (step) =>
+                `${step.status === "completed" ? "✓" : step.status === "running" ? "◉" : "○"} ${step.text}`,
+            )
+            .join("\n")}
+        />
       ) : null}
     </div>
   );

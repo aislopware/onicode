@@ -1,17 +1,16 @@
 import { EnvironmentId, type ServerConfig, ThreadId, TurnItemId } from "@onicode/contracts";
+import type { RelayEnvironmentStatusResponse } from "@onicode/contracts/relay";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import { BearerConnectionProfile } from "./connection/catalog.ts";
-import { BearerConnectionTarget, SshConnectionTarget } from "./connection/model.ts";
+import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import {
   ANOTHER_ADDRESS,
   linkableMachines,
-  linkedEnvironmentNames,
-  linkNamesQuery,
   linkPairing,
-  linkPairingNotice,
   linkRequestAnswerInput,
   linkRequestFailureMessage,
   linkRequestTarget,
@@ -84,7 +83,7 @@ const presentation = (
     environmentId,
     entry: {
       ...(first ?? {
-        target: new SshConnectionTarget({ environmentId, label, connectionId: `${id}-ssh` }),
+        target: new RelayConnectionTarget({ environmentId, label }),
         profile: Option.none(),
       }),
       ...(rest.length === 0 ? {} : { alternateRoutes: rest }),
@@ -109,6 +108,45 @@ const presentation = (
   };
 };
 
+const discovered = (
+  id: string,
+  label: string,
+  machine?: "mac-mini",
+): RelayDiscoveredEnvironment => ({
+  environment: {
+    environmentId: EnvironmentId.make(id),
+    label,
+    endpoint: {
+      httpBaseUrl: `https://${id}.onicode.example`,
+      wsBaseUrl: `wss://${id}.onicode.example`,
+      providerKind: "cloudflare_tunnel",
+    },
+    linkedAt: "2026-10-01T00:00:00.000Z",
+  },
+  availability: "online",
+  status:
+    machine === undefined
+      ? Option.none()
+      : Option.some({
+          environmentId: EnvironmentId.make(id),
+          endpoint: {
+            httpBaseUrl: `https://${id}.onicode.example`,
+            wsBaseUrl: `wss://${id}.onicode.example`,
+            providerKind: "cloudflare_tunnel",
+          },
+          status: "online",
+          checkedAt: "2026-10-01T00:00:00.000Z",
+          descriptor: {
+            environmentId: EnvironmentId.make(id),
+            label,
+            platform: { os: "darwin", arch: "arm64", machine },
+            serverVersion: "1.0.0",
+            capabilities: {},
+          },
+        } as unknown as RelayEnvironmentStatusResponse),
+  error: Option.none(),
+});
+
 describe("linkableMachines", () => {
   it("lists the other machines with reported addresses before saved ones, once each", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
@@ -123,6 +161,7 @@ describe("linkableMachines", () => {
         environments: [here, vps, mini],
         threadEnvironmentId: here.environmentId,
         links: [{ environmentId: mini.environmentId, status: "unreachable" }],
+        connect: new Map(),
       }),
     ).toEqual([
       {
@@ -130,6 +169,7 @@ describe("linkableMachines", () => {
         label: "VPS",
         machine: "laptop",
         connected: true,
+        connectOnly: false,
         linked: false,
         saved: { enabled: vps.entry.enabled, connection: vps.connection },
         urls: ["https://vps.ts.net", "https://vps.example.com"],
@@ -139,6 +179,7 @@ describe("linkableMachines", () => {
         label: "Mini",
         machine: "server",
         connected: false,
+        connectOnly: false,
         linked: true,
         saved: { enabled: mini.entry.enabled, connection: mini.connection },
         urls: [],
@@ -146,88 +187,76 @@ describe("linkableMachines", () => {
     ]);
   });
 
-  it("adds machines only another environment links to, linked when the thread's environment is", () => {
+  it("reaches a machine saved only over T3 Connect at its Connect address", () => {
+    const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
+    const box = presentation("environment-box", "Box");
+    const [listed] = linkableMachines({
+      environments: [here, box],
+      threadEnvironmentId: here.environmentId,
+      links: [],
+      connect: new Map([[box.environmentId, discovered(box.environmentId, "Box")]]),
+    });
+    expect(listed?.urls).toEqual(["https://environment-box.onicode.example"]);
+    // Until discovery has found it, there is no address to offer.
+    expect(
+      linkableMachines({
+        environments: [here, box],
+        threadEnvironmentId: here.environmentId,
+        links: [],
+        connect: new Map(),
+      })[0]?.urls,
+    ).toEqual([]);
+  });
+
+  it("offers machines only on T3 Connect after the saved ones, at their Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const vps = presentation("environment-vps", "VPS", { saved: ["https://vps.ts.net"] });
-    const box = EnvironmentId.make("environment-box");
     const listed = linkableMachines({
       environments: [here, vps],
       threadEnvironmentId: here.environmentId,
-      links: [{ environmentId: box, status: "reachable" }],
-      through: [
-        { environmentId: vps.environmentId, label: "vps" },
-        { environmentId: here.environmentId, label: "here" },
-        { environmentId: box, label: "Box" },
-      ],
-    });
-    // The other environment's addresses for it are no address this one can use.
-    expect(listed.map((machine) => [machine.label, machine.linked, machine.urls])).toEqual([
-      ["VPS", false, ["https://vps.ts.net"]],
-      ["Box", true, []],
-    ]);
-    expect(listed[1]?.saved).toBeNull();
-  });
-});
-
-describe("linkedEnvironmentNames", () => {
-  it("names the unexpired links as this client does, else as the link does", () => {
-    const vps = EnvironmentId.make("environment-vps");
-    const mini = EnvironmentId.make("environment-mini");
-    const unsaved = EnvironmentId.make("environment-unsaved");
-    expect(
-      linkedEnvironmentNames({
-        links: [
-          { environmentId: vps, label: "vps-01" },
-          // An older server's full list still holds expired links.
-          { environmentId: mini, label: "mini", status: "expired" },
-          { environmentId: unsaved, label: "Office box", status: "reachable" },
-        ],
-        environments: [
-          { environmentId: vps, label: "Hetzner VPS" },
-          { environmentId: mini, label: "Mac mini" },
-        ],
-      }),
-    ).toEqual(
-      new Map([
-        [vps, "Hetzner VPS"],
-        [unsaved, "Office box"],
+      links: [{ environmentId: EnvironmentId.make("environment-old"), status: "reachable" }],
+      connect: new Map([
+        // This environment and saved machines are listed once, as saved.
+        [here.environmentId, discovered(here.environmentId, "Here")],
+        [vps.environmentId, discovered(vps.environmentId, "VPS")],
+        ["environment-mini", discovered("environment-mini", "Mac mini", "mac-mini")],
+        ["environment-old", discovered("environment-old", "Old box")],
       ]),
-    );
-  });
-});
+    });
+    expect(listed.map((machine) => [machine.label, machine.connectOnly])).toEqual([
+      ["VPS", false],
+      ["Mac mini", true],
+      ["Old box", true],
+    ]);
+    expect(listed[1]).toEqual({
+      environmentId: EnvironmentId.make("environment-mini"),
+      label: "Mac mini",
+      machine: "mac-mini",
+      connected: false,
+      connectOnly: true,
+      linked: false,
+      saved: null,
+      urls: ["https://environment-mini.onicode.example"],
+    });
+    expect(listed[2]).toMatchObject({ machine: "server", linked: true });
 
-describe("linkNamesQuery", () => {
-  const config = (
-    capabilities: Record<string, boolean>,
-    options: { readonly policyDisabled?: boolean } = {},
-  ) =>
-    ({
-      environment: { capabilities },
-      ...(options.policyDisabled
-        ? {
-            managedPolicy: {
-              organization: "Example Corp",
-              lockedSettings: [],
-              limits: { linkedEnvironments: false },
-            },
-          }
-        : {}),
-    }) as unknown as ServerConfig;
-  it.each([
-    {
-      name: "a server that serves link names",
-      capabilities: {},
-      options: {},
-      expected: "names",
-    },
-    {
-      name: "a server with links off by policy",
-      capabilities: {},
-      options: { policyDisabled: true },
-      expected: null,
-    },
-  ])("reads $name with $expected", ({ capabilities, options, expected }) => {
-    expect(linkNamesQuery(config(capabilities, options))).toBe(expected);
+    // A Connect record that publishes only a loopback address gives the machine none.
+    const local = discovered("environment-local", "Local");
+    const published = {
+      ...local,
+      environment: {
+        ...local.environment,
+        endpoint: { ...local.environment.endpoint, httpBaseUrl: "http://127.0.0.1:3773/" },
+      },
+    };
+    expect(
+      linkableMachines({
+        environments: [],
+        threadEnvironmentId: EnvironmentId.make("environment-here"),
+        links: [],
+        connect: new Map([["environment-local", published]]),
+      })[0]?.urls,
+    ).toEqual([]);
   });
 });
 
@@ -278,31 +307,11 @@ describe("linkPairing", () => {
       reason: "offline",
     });
     expect(reason(saved({}, false))).toEqual({ kind: "unavailable", reason: "disabled" });
+    expect(reason(saved({ phase: "reconnecting", awaitingApproval: true }))).toMatchObject({
+      reason: "approval",
+    });
     expect(reason(saved({ phase: "error" }))).toMatchObject({ reason: "failed" });
-    expect(reason(saved({ phase: "unsupported", error: "Update Onicode on Box." }))).toEqual({
-      kind: "unavailable",
-      reason: "unsupported",
-    });
-    expect(reason(saved({ phase: "unsupported", error: "Update Onicode on Box." }, false))).toEqual(
-      {
-        kind: "unavailable",
-        reason: "unsupported",
-      },
-    );
     expect(reason(saved({ phase: "connecting" }))).toMatchObject({ reason: "connecting" });
-    expect(
-      linkPairingNotice(
-        { kind: "unavailable", reason: "unsupported" },
-        {
-          label: "Box",
-          saved: saved({ phase: "unsupported", error: "Update Onicode on Box." }).saved,
-        },
-      ),
-    ).toEqual({
-      title: "Could not connect to Box.",
-      detail: "Update Onicode on Box.",
-      reconnect: false,
-    });
     // A failed attempt is not a reason to ask for a code while the machine is away.
     expect(
       linkPairing({ ...ready, machine: saved({ phase: "reconnecting" }), mintFailed: true }),
@@ -338,9 +347,10 @@ describe("linkRequestTarget", () => {
     label: "Box",
     machine: "server",
     connected: true,
+    connectOnly: false,
     linked: false,
     saved: null,
-    urls: ["http://10.0.0.2:3773", "https://box.tailnet.example/"],
+    urls: ["http://10.0.0.2:3773", "https://box.t3connect.example/"],
   } as const;
 
   it("takes a machine from an address the agent gave only where this app already reaches it", () => {
@@ -354,24 +364,26 @@ describe("linkRequestTarget", () => {
     expect(linkRequestTarget(unfamiliar, [box], box.environmentId)).toEqual({ kind: "address" });
     expect(linkRequestTargetName(unfamiliar)).toBe("https://other.example");
     // A username in the address must not pass for the host the code goes to.
-    expect(linkRequestTargetName({ url: "https://box.tailnet.example@other.example/x" })).toBe(
+    expect(linkRequestTargetName({ url: "https://box.t3connect.example@other.example/x" })).toBe(
       "https://other.example",
     );
     // A known address in another spelling is the box, linked at its own addresses only.
-    expect(linkRequestTarget({ url: "https://BOX.tailnet.example:443/mcp" }, [box], null)).toEqual({
+    expect(
+      linkRequestTarget({ url: "https://BOX.t3connect.example:443/mcp" }, [box], null),
+    ).toEqual({
       kind: "machine",
       environmentId: box.environmentId,
       label: "Box",
       urls: box.urls,
       linked: false,
     });
-    expect(linkRequestTarget({ url: "http://box.tailnet.example" }, [box], null)).toEqual({
+    expect(linkRequestTarget({ url: "http://box.t3connect.example" }, [box], null)).toEqual({
       kind: "address",
     });
     expect(linkRequestTarget({ url: "not a url" }, [box], null)).toEqual({ kind: "address" });
-    expect(linkRequestTarget({ url: "blob:https://box.tailnet.example/1" }, [box], null)).toEqual({
-      kind: "address",
-    });
+    expect(linkRequestTarget({ url: "blob:https://box.t3connect.example/1" }, [box], null)).toEqual(
+      { kind: "address" },
+    );
     // A private address two machines share names neither.
     const mini = { ...box, environmentId: EnvironmentId.make("environment-mini") };
     expect(linkRequestTarget({ url: "http://10.0.0.2:3773" }, [box, mini], null)).toEqual({

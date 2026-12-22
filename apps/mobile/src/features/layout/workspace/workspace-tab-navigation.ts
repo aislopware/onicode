@@ -4,7 +4,7 @@ import {
   type SettingsPageTarget,
 } from "../../settings/components/settings-page-targets";
 import { settingsNavigationState } from "../../settings/settings-navigation";
-import { workspaceUsesColumns, type WorkspaceTab } from "./workspace-tabs-state";
+import type { WorkspaceTab } from "./workspace-tabs-state";
 
 type RouteLike = {
   readonly name: string;
@@ -142,7 +142,6 @@ function issueSelection(params: object | undefined): Omit<IssueSelection, "key">
     scope: identity.scope,
     issueKey: identity.issueKey,
     ...(typeof value?.host === "string" ? { host: value.host } : {}),
-    ...(typeof value?.workspace === "string" ? { workspace: value.workspace } : {}),
   };
 }
 
@@ -150,8 +149,7 @@ function sameIssue(left: IssueSelection | undefined, right: Omit<IssueSelection,
   return (
     left !== undefined &&
     ISSUE_IDENTITY.every((key) => left[key] === right[key]) &&
-    left.host === right.host &&
-    left.workspace === right.workspace
+    left.host === right.host
   );
 }
 
@@ -235,7 +233,7 @@ function keyedPage<Route extends RouteLike>(route: Route): Route & { readonly ke
 
 function detailRoute(
   state: { readonly routes: readonly RouteLike[] },
-  tab: WorkspaceTab,
+  tab: "threads" | "pullRequests" | "issues",
   selections: WorkspaceSelections,
   check: WorkspaceSelectionCheck,
   seedPullRequest?: (identity: Omit<PullRequestSelection, "key">) => object,
@@ -271,7 +269,6 @@ function detailRoute(
       }) ?? { key: issue.key, name: "Issue", params: identityOf(issue) }
     );
   }
-  if (tab !== "pullRequests") return undefined;
   const pullRequest = selections.pullRequests;
   if (!pullRequest || !check.pullRequest(pullRequest)) return undefined;
   return (
@@ -325,7 +322,7 @@ export function workspaceTabNavigationState<
   }
   const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
   const detail =
-    options.columns && workspaceUsesColumns(tab)
+    options.columns && (tab === "threads" || tab === "pullRequests" || tab === "issues")
       ? detailRoute(state, tab, selections, options.check, options.seedPullRequest)
       : undefined;
   const routes = [keyed(home), ...(detail ? [keyedPage(detail)] : []), ...overlays];

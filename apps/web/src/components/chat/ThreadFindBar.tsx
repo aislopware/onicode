@@ -7,7 +7,7 @@ import {
   type Ref,
 } from "react";
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon, XIcon } from "~/icons";
+import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { cn } from "~/lib/utils";
@@ -17,7 +17,6 @@ import {
   type ThreadFindAnnouncement,
 } from "./threadFind";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 interface ThreadFindBarProps {
   readonly open: boolean;
@@ -78,7 +77,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   const navigationDisabled =
     props.matchCount === 0 || props.status === "loading" || props.counting === true;
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (isImeKeyDown(event.nativeEvent)) return;
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key !== "Enter") return;
     event.preventDefault();
     event.stopPropagation();
@@ -88,13 +87,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   return (
     <div
       data-thread-find-bar
-      className="absolute z-40 w-(--thread-details-panel-width)"
-      // The same pixel gap as the details card under it, at any interface font size.
-      style={{
-        top: THREAD_DETAILS_CARD_GAP,
-        right: THREAD_DETAILS_CARD_GAP,
-        maxWidth: `calc(100% - ${THREAD_DETAILS_CARD_GAP * 2}px)`,
-      }}
+      className="absolute top-3 right-3 z-40 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))] transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none"
     >
       <InputGroup
         variant="popover"
@@ -105,11 +98,9 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
         aria-busy={props.status === "loading" || props.counting === true}
         className="w-full"
       >
-        {/* Native search inputs clear on Escape even during IME composition. */}
         <InputGroupInput
           ref={inputRef}
-          type="text"
-          role="searchbox"
+          type="search"
           size="sm"
           value={props.query}
           aria-label={gt`Find in thread`}

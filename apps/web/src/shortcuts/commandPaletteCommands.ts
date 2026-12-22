@@ -15,15 +15,18 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
-import { isImeKeyDown } from "../lib/imeKeyDown";
 
 function consume(event: KeyboardEvent): void {
   event.preventDefault();
   event.stopPropagation();
 }
 
+function isImeComposing(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
 function isCommandPaletteShortcutEvent(event: KeyboardEvent): boolean {
-  return isCommandPaletteMounted() && !isImeKeyDown(event);
+  return isCommandPaletteMounted() && !isImeComposing(event);
 }
 
 const toggleOverlay =

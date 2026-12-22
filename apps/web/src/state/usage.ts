@@ -40,7 +40,6 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           session: AsyncResult.getOrElse(sessionResult, () => null),
           hasSessionError: sessionResult._tag === "Failure",
         },
-        // English: useUsage resolves it, and this atom outlives a language switch.
         mSource,
       );
       if (!access.canReadDiagnostics) {

@@ -10,7 +10,7 @@ import {
   environmentThemeFileHasColors,
 } from "@onicode/contracts";
 import { fromJsonStringPretty, fromLenientJson } from "@onicode/shared/schemaJson";
-import { BUILT_IN_THEME_ID, UNPUBLISHABLE_THEME_IDS } from "@onicode/shared/themePalettes";
+import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@onicode/shared/themePalettes";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -186,6 +186,7 @@ export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissi
 }
 
 const envOniHome = Config.String("ONICODE_HOME").pipe(Config.option);
+const DEV_STATE_PLACEHOLDER_URL = new URL("http://localhost");
 
 const hasLiveServer = (statePath: string) =>
   readPersistedServerRuntimeState(statePath).pipe(
@@ -197,7 +198,7 @@ export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option
   const envHome = Option.filter(yield* envOniHome, (value) => value.trim().length > 0);
   const configuredBaseDir = Option.orElse(explicitBaseDir, () => envHome);
   const baseDir = yield* resolveBaseDir(Option.getOrUndefined(configuredBaseDir));
-  const userdataPaths = yield* ServerConfig.deriveServerPaths(baseDir, false, {
+  const userdataPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {
     baseDirIsExplicit: Option.isSome(configuredBaseDir),
   });
   // A dev server with an implicit home keeps its state in `dev`; follow it unless a
@@ -207,7 +208,7 @@ export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option
     Option.isNone(configuredBaseDir) &&
     !(yield* hasLiveServer(userdataPaths.serverRuntimeStatePath))
   ) {
-    const devPaths = yield* ServerConfig.deriveServerPaths(baseDir, true);
+    const devPaths = yield* ServerConfig.deriveServerPaths(baseDir, DEV_STATE_PLACEHOLDER_URL);
     if (yield* hasLiveServer(devPaths.serverRuntimeStatePath)) derivedPaths = devPaths;
   }
   return {
@@ -461,9 +462,10 @@ const publishThemeFile = Effect.fn(function* (input: {
   return { themeId, revert, cleanup };
 });
 
+/** Web and desktop cannot resolve the mobile default, and mobile does not follow this setting. */
 const resolvableThemeIds = Effect.fn(function* (themesDir: string) {
   const published = yield* readPublishedThemes(themesDir);
-  return [BUILT_IN_THEME_ID, ...published.map((theme) => theme.id)].toSorted();
+  return [...BUILT_IN_THEME_IDS, ...published.map((theme) => theme.id)].toSorted();
 });
 
 const themeSetCommand = Command.make("set", {
@@ -474,20 +476,16 @@ const themeSetCommand = Command.make("set", {
   ),
   theme: Argument.String("theme").pipe(
     Argument.withDescription(
-      `A theme id ("${BUILT_IN_THEME_ID}" for the built-in look, or one this machine publishes, where themes/nightfall.json is "nightfall"), or a path to a theme JSON file to publish and set in one step.`,
+      'A theme id (a built-in, or one this machine publishes, where themes/nightfall.json is "nightfall"), or a path to a theme JSON file to publish and set in one step.',
     ),
   ),
 }).pipe(
   Command.withDescription(
-    "Set the environment's theme. The desktop app on this machine switches to it; desktop apps on other machines and the mobile app do not.",
+    "Set the environment's theme. The web app this server serves and the desktop app on this machine switch to it; a desktop app connected from another machine does not.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workingDirectory = yield* HostProcess.WorkingDirectory;
-      const resolveFromCwd = (filePath: string) =>
-        path.isAbsolute(filePath) ? filePath : path.resolve(workingDirectory, filePath);
       let target = yield* expandHomePath(flags.theme.trim());
       if (target.length === 0) {
         return yield* new ThemeTargetMissingError({
@@ -510,12 +508,8 @@ const themeSetCommand = Command.make("set", {
           (yield* HostProcess.Platform) === "win32" && !expanded.startsWith("\\\\?\\")
             ? expanded.replace(/ +$/, "")
             : expanded;
-        const resolvedAsTyped = resolveFromCwd(asTyped);
-        const info = yield* fs.stat(resolvedAsTyped).pipe(Effect.option);
-        target =
-          Option.isSome(info) && info.value.type === "File"
-            ? resolvedAsTyped
-            : resolveFromCwd(target);
+        const info = yield* fs.stat(asTyped).pipe(Effect.option);
+        if (Option.isSome(info) && info.value.type === "File") target = asTyped;
       }
       const targetIsFile =
         looksLikePath && (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)));

@@ -21,18 +21,7 @@ export interface TunnelNavigation {
   readonly pageColor?: string;
 }
 
-/** A site's HTTP sign-in challenge, held until `resolveAuth` answers it or `onAuthCancel`. */
-export interface TunnelAuthRequest {
-  readonly requestId: string;
-  /** iOS: scheme, host and port as the page sees them. Android: the host alone. */
-  readonly origin: string;
-  /** The site's own text, empty when it sent none. */
-  readonly realm: string;
-  /** Android only: the main frame's origin, sent only while the challenge can be its own. */
-  readonly mainFrameOrigin?: string;
-}
-
-const TUNNEL_FAILURE_CAUSES = ["environment", "port", "outdated", "address", "conflict"] as const;
+const TUNNEL_FAILURE_CAUSES = ["environment", "port", "outdated"] as const;
 type TunnelFailureCause = (typeof TUNNEL_FAILURE_CAUSES)[number];
 
 export interface TunnelWebViewRef {
@@ -40,12 +29,6 @@ export interface TunnelWebViewRef {
   readonly goBack: () => Promise<void>;
   readonly goForward: () => Promise<void>;
   readonly reload: () => Promise<void>;
-  /** Null cancels, and the page shows the site's 401 response. */
-  readonly resolveAuth: (
-    requestId: string,
-    username: string | null,
-    password: string | null,
-  ) => Promise<void>;
 }
 
 const PreviewTunnel = requireNativeModule<{
@@ -67,12 +50,9 @@ const NativeTunnelWebView = requireNativeView<
         url: string;
         debug?: string;
         cause?: string;
-        unsupported?: boolean;
       }>,
     ) => void;
     readonly onPageScroll: (event: NativeSyntheticEvent<{ y: number }>) => void;
-    readonly onAuthRequest: (event: NativeSyntheticEvent<TunnelAuthRequest>) => void;
-    readonly onAuthCancel: (event: NativeSyntheticEvent<{ requestIds: string[] }>) => void;
   }
 >("OniPreviewTunnel");
 
@@ -85,8 +65,6 @@ export function TunnelWebView({
   onLoadError,
   onScrollDirection,
   onAccess,
-  onAuthRequest,
-  onAuthCancel,
   topInset,
   ...props
 }: ViewProps & {
@@ -96,7 +74,7 @@ export function TunnelWebView({
   readonly onNavigationChange: (navigation: TunnelNavigation) => void;
   /**
    * `url` is the address that failed, or empty when the platform does not report it.
-   * `unsupported` means this device's webview cannot route localhost at all; Android only.
+   * `unsupported` means this device's webview cannot route localhost at all.
    */
   readonly onLoadError: (failure: {
     readonly url: string;
@@ -105,16 +83,11 @@ export function TunnelWebView({
     /** What the native proxy saw, shown with the error so a report carries it. iOS only. */
     readonly debug?: string;
     /**
-     * Environment out of reach (`environment`), nothing on the port (`port`), or an Onicode
-     * server without the tunnel (`outdated`). iOS: `address` for a loopback address the
-     * environment doesn't carry. Android: `conflict` while another environment's page is open.
+     * Whether the environment itself was out of reach (`environment`), answered that nothing
+     * listens on the port (`port`), or runs a Onicode server without the tunnel (`outdated`).
      */
     readonly cause?: TunnelFailureCause;
   }) => void;
-  /** A site asks to sign in; answer through the ref's `resolveAuth`. */
-  readonly onAuthRequest: (request: TunnelAuthRequest) => void;
-  /** The page moved on or went, so these requests need no answer and their prompts close. */
-  readonly onAuthCancel: (requestIds: readonly string[]) => void;
   /** Whether the last connection could get into the environment's tunnel at all. */
   readonly onAccess?: (available: boolean) => void;
   /** iOS only: room at the top the page scrolls under, for a bar laid over it. */
@@ -139,8 +112,6 @@ export function TunnelWebView({
           });
         }}
         onNavigationChange={({ nativeEvent }) => onNavigationChange(nativeEvent)}
-        onAuthRequest={({ nativeEvent }) => onAuthRequest(nativeEvent)}
-        onAuthCancel={({ nativeEvent }) => onAuthCancel(nativeEvent.requestIds)}
         onPageScroll={({ nativeEvent }) => {
           const down = nativeEvent.y > 0 && nativeEvent.y > scrollY.current;
           scrollY.current = nativeEvent.y;
@@ -149,7 +120,8 @@ export function TunnelWebView({
         onLoadError={({ nativeEvent }) =>
           onLoadError({
             url: nativeEvent.url,
-            unsupported: nativeEvent.unsupported === true,
+            // The view reports a setup failure with no URL and code -1, before any page loads.
+            unsupported: nativeEvent.code === -1 && nativeEvent.url === "",
             description: nativeEvent.description,
             debug: nativeEvent.debug,
             cause: TUNNEL_FAILURE_CAUSES.find((cause) => cause === nativeEvent.cause),

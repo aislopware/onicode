@@ -1,11 +1,10 @@
-import { act, createElement, Fragment, use, useEffect, useMemo, type ReactNode } from "react";
+import { act, createElement, Fragment, useEffect, useMemo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { inlineFilePreviewKind, isPdfFile } from "./filePreview";
 import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
 import {
-  createThreadMediaVisibility,
   ThreadMediaRetainContext,
   ThreadMediaVisibleContext,
 } from "../features/threads/ThreadMarkdownVideo";
@@ -14,7 +13,7 @@ import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
 import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts";
 import { acquireAudioSession, activateAudioSession, releaseAudioSession } from "./audioSession";
 import { ThreadFeed } from "../features/threads/ThreadFeed";
-import type { ThreadFeedEntry } from "./threadActivity";
+import type { ThreadFeedEntry } from "@onicode/client-runtime/work-log/thread-feed";
 import type { MarkdownImageRenderer } from "../native/SelectableMarkdownText";
 import type { FilePreviewItem, FilePreviewSource } from "../components/ui/FilePreviewModal.types";
 
@@ -82,6 +81,7 @@ vi.mock("expo-audio", () => ({
   setIsAudioActiveAsync: audio.setActive,
 }));
 vi.mock("@react-navigation/native", () => ({
+  createNavigationContainerRef: () => ({ isReady: () => false }),
   useIsFocused: () => true,
   useNavigation: () => ({ navigate: audio.navigate }),
   useRoute: () => ({ name: "Thread", params: {} }),
@@ -168,15 +168,11 @@ vi.mock("../state/assets", () => ({
   assetEnvironment: {},
 }));
 vi.mock("../features/threads/ThreadMarkdownVideo", async (importOriginal) => {
+  const { createContext } = await import("react");
   const actual = await importOriginal<typeof import("../features/threads/ThreadMarkdownVideo")>();
   return {
     ...actual,
-    // Rows outside a feed are visible; a test that provides a row store drives it.
-    useThreadMediaVisible: () => {
-      const provided = use(actual.ThreadMediaVisibleContext) !== null;
-      const visible = actual.useThreadMediaVisible();
-      return provided ? visible : true;
-    },
+    ThreadMediaVisibleContext: createContext(true),
     ThreadMarkdownVideo: (props: Parameters<typeof actual.ThreadMarkdownVideo>[0]) =>
       createElement(actual.ThreadMarkdownVideo, { ...props, thumbnailVisible: true }),
   };
@@ -197,22 +193,16 @@ vi.mock("../state/server", async () => {
   const noConfig = Atom.make(null);
   return { serverEnvironment: { configValueAtom: () => noConfig } };
 });
-vi.mock("../features/browser/useOpenLocalPreview", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../features/browser/useOpenLocalPreview")>()),
-  useLocalPreviewUrl: () => () => null,
-}));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://example.com" } }),
 }));
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
-vi.mock("../features/threads/markdownImageRevision", () => ({
-  useMarkdownImageRevision: () => undefined,
-}));
 vi.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironment: {} }));
 vi.mock("../features/threads/useThreadChipIcons", () => ({ useThreadChipIcons: () => new Map() }));
 vi.mock("../state/entities", () => ({
   useLiveThreadLinkLabels: (text: string) => text,
+  useEnvironmentPreviewTunnelOff: () => false,
 }));
 vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
 vi.mock("../features/threads/useOpenThreadLink", () => ({ useOpenThreadLink: () => vi.fn() }));
@@ -352,18 +342,12 @@ vi.mock("./attachmentDownload", () => ({}));
 vi.mock("./uuid", () => ({}));
 vi.mock("../features/threads/thread-context-divider", () => ({}));
 vi.mock("../features/threads/thread-handoff-row", () => ({ ThreadModelSwitchDivider: () => null }));
+vi.mock("../features/threads/ThreadGuestShareBar", () => ({ useThreadGuestShare: () => null }));
 vi.mock("../features/threads/SecretRequestCard", () => ({}));
 vi.mock("../features/threads/LinkRequestCard", () => ({ LinkRequestCard: () => null }));
 vi.mock("../features/threads/worktree-setup-card", () => ({}));
 vi.mock("../features/threads/CopyTextButton", () => ({ CopyTextButton: () => null }));
-vi.mock("../features/threads/thread-work-log", async () => {
-  const { createContext } = await import("react");
-  return {
-    THREAD_DISCLOSURE_TRANSITION_MS: 100,
-    useWorkspacePreparationRetryRunIds: () => new Set(),
-    WorkspacePreparationRetryRunsContext: createContext(new Set()),
-  };
-});
+vi.mock("../features/threads/thread-work-log", () => ({ THREAD_DISCLOSURE_TRANSITION_MS: 100 }));
 vi.mock("../features/threads/thread-subagent-group", () => ({ ThreadSubagentGroup: () => null }));
 vi.mock("../features/threads/CollapsibleUserMessageBody", () => ({
   CollapsibleUserMessageBody: (props: { children: ReactNode }) => props.children,
@@ -554,16 +538,14 @@ describe("ThreadInlineFilePreview playback", () => {
     const container = document.createElement("div");
     root = createRoot(container);
     const retainRow = vi.fn();
-    const visibility = createThreadMediaVisibility();
-    visibility.set(true);
-    const render = () =>
+    const render = (visible: boolean) =>
       root!.render(
         createElement(
           ThreadMediaRetainContext,
           { value: retainRow },
           createElement(
             ThreadMediaVisibleContext,
-            { value: visibility },
+            { value: visible },
             createElement(ThreadInlineFilePreview, {
               source: { kind: "document", name: "sound.mp3", uri: "https://example.com/sound.mp3" },
               onOpen() {},
@@ -571,16 +553,16 @@ describe("ThreadInlineFilePreview playback", () => {
           ),
         ),
       );
-    await act(async () => render());
+    await act(async () => render(true));
     const playButton = () =>
       container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]');
     const pauseButton = () =>
       container.querySelector<HTMLButtonElement>('button[aria-label="Pause audio"]');
     expect(playButton()).not.toBeNull();
     // An idle preview still unmounts off-screen, so off-screen rows stay cheap.
-    await act(async () => visibility.set(false));
+    await act(async () => render(false));
     expect(playButton()).toBeNull();
-    await act(async () => visibility.set(true));
+    await act(async () => render(true));
     await act(async () => playButton()!.click());
     expect(audio.player.play).toHaveBeenCalledOnce();
     expect(pauseButton()).not.toBeNull();
@@ -590,13 +572,13 @@ describe("ThreadInlineFilePreview playback", () => {
     audio.player.pause.mockClear();
     // Scrolling the playing chip out of view (or a new reply pushing it out)
     // must not unmount it: unmounting disposes the native player mid-playback.
-    await act(async () => visibility.set(false));
+    await act(async () => render(false));
     expect(pauseButton()).not.toBeNull();
     expect(audio.player.release).not.toHaveBeenCalled();
     expect(audio.player.pause).not.toHaveBeenCalled();
     // Once playback finishes, the off-screen preview can unmount again.
     audio.status = { ...audio.status, didJustFinish: true, currentTime: 10 };
-    await act(async () => render());
+    await act(async () => render(false));
     expect(pauseButton()).toBeNull();
     expect(playButton()).toBeNull();
     expect(audio.player.release).toHaveBeenCalledOnce();
@@ -608,8 +590,6 @@ describe("PDF preview detection", () => {
   it.each([
     [{ name: "download", mimeType: "APPLICATION/PDF; charset=binary" }, true],
     [{ name: "https://example.com/report.pdf?signature=abc#page=2" }, true],
-    [{ name: "report.pdf", mimeType: "text/plain" }, false],
-    [{ name: "https://example.com/page?download=report.pdf" }, false],
   ])("classifies %j as %s", (file, expected) => {
     expect(isPdfFile(file)).toBe(expected);
   });
@@ -619,38 +599,9 @@ describe("inline file previews", () => {
   it.each([
     [{ name: "sound.MP3" }, "audio"],
     [{ name: "sound", mimeType: "audio/wav" }, "audio"],
-    [{ name: "speech.aiff", mimeType: "audio/aiff" }, "audio"],
-    [{ name: "report.PDF", mimeType: "text/plain" }, null],
-    [{ name: "report.csv" }, null],
-    [{ name: "report.tsv" }, null],
-    [{ name: "report", mimeType: "text/csv; charset=utf-8" }, null],
-    [{ name: "report.csv", mimeType: "image/png" }, null],
-    [{ name: "image.png" }, null],
-    [{ name: "clip.mp4" }, null],
     [{ name: "file.zip" }, null],
-    [{ name: "report.docx" }, null],
-    [{ name: "report.xlsx" }, null],
-    [{ name: "report.pptx" }, null],
-    [{ name: "download", mimeType: "application/pdf" }, null],
-    [{ name: "sound.mp3", mimeType: "application/pdf" }, null],
   ])("classifies %j as %s", (file, expected) => {
-    expect(inlineFilePreviewKind(file, "ios")).toBe(expected);
-  });
-
-  it("disables inline AIFF previews on Android while keeping other audio playable", () => {
-    expect(
-      inlineFilePreviewKind({ name: "speech.aiff", mimeType: "audio/aiff" }, "android"),
-    ).toBeNull();
-    expect(
-      inlineFilePreviewKind({ name: "speech.aif", mimeType: "audio/x-aiff" }, "android"),
-    ).toBeNull();
-    expect(
-      inlineFilePreviewKind({ name: "speech.aifc", mimeType: "audio/x-aifc" }, "android"),
-    ).toBeNull();
-    expect(inlineFilePreviewKind({ name: "speech#1.aiff" }, "android")).toBeNull();
-    expect(inlineFilePreviewKind({ name: "sound.mp3", mimeType: "audio/mpeg" }, "android")).toBe(
-      "audio",
-    );
+    expect(inlineFilePreviewKind(file)).toBe(expected);
   });
 });
 

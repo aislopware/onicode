@@ -11,7 +11,6 @@ import {
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { normalizeFileMetadataPath } from "@onicode/shared/path";
-import { graphemeFloor } from "@onicode/shared/String";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -34,6 +33,7 @@ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.t
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { cutGraphemes } from "../project/WorktreeSetupTracker.ts";
 import { projectMutationOperation } from "../project/ProjectMutation.ts";
 import * as OniProjectFileLoader from "../project/OniProjectFileLoader.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -353,7 +353,6 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
     } satisfies ProjectMutationTarget;
   }
 
-  // Untrimmed: a folder whose name ends in a space is not the project at its neighbour.
   const normalizedWorkspaceRootResult = yield* Effect.result(
     normalizeWorkspaceRootForProjectCommand(input.identifier),
   );
@@ -520,7 +519,7 @@ const projectAddCommand = Command.make("add", {
             const name = (path.basename(resolved) || resolved).trim() || "folder";
             return {
               path: resolved,
-              name: name.slice(0, graphemeFloor(name, 128)).trim() || "folder",
+              name: cutGraphemes(name, 128).trim(),
             };
           })
           .filter(
@@ -568,7 +567,7 @@ const projectAddCommand = Command.make("add", {
 
         const title = yield* resolveProjectTitle(workspaceRoot, Option.getOrUndefined(flags.title));
         // Found here, not by a running server: this command runs on the server's machine.
-        const found = (yield* discoverFolders(workspaceRoot)) ?? [];
+        const found = yield* discoverFolders(workspaceRoot);
         if (named.length > PROJECT_TRACKED_FOLDERS_MAX) {
           return yield* new ProjectTooManyTrackedFoldersError({
             operation: "addProject",

@@ -1,5 +1,5 @@
+import { EnvironmentId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@onicode/contracts";
 import {
   classifyComposerAttachmentFile,
   fileAttachmentCapabilityBlockReason,
@@ -102,68 +102,27 @@ describe("composer attachment files", () => {
     expect(imagesToAttachBesidePastedText({ ...message, bypassAutoAttachment: true })).toEqual([]);
   });
 
-  it("keeps already-uploaded large files sendable after a route drop to 50 MiB", () => {
-    const envA = EnvironmentId.make("env-a");
-    const envB = EnvironmentId.make("env-b");
-    const largeSize = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 10 * 1024 * 1024;
-    const base = {
-      attachmentUploadsCapabilityKnown: true,
-      supportsAttachmentUploads: true,
-      maxFileAttachmentBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-      environmentId: envA,
+  it("lets a file already stored on this environment pass a smaller route limit", () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const stored = {
+      name: "big.zip",
+      sizeBytes: 60,
+      uploadedAttachmentId: "attachment-1",
+      uploadEnvironmentId: environmentId,
     };
+    const reason = (file: typeof stored | { name: string; sizeBytes: number }) =>
+      fileAttachmentCapabilityBlockReason({
+        files: [file],
+        environmentId,
+        attachmentUploadsCapabilityKnown: true,
+        supportsAttachmentUploads: true,
+        maxFileAttachmentBytes: 50,
+      });
 
-    // Un-uploaded large file is still blocked over a 50 MiB route.
-    expect(
-      fileAttachmentCapabilityBlockReason({
-        ...base,
-        files: [{ id: "f1", name: "big.bin", sizeBytes: largeSize }],
-      }),
-    ).toContain("exceeds");
-
-    // Completed upload on the same environment (via stamped draft field or ready queue entry) passes.
-    expect(
-      fileAttachmentCapabilityBlockReason({
-        ...base,
-        files: [
-          {
-            id: "f2",
-            name: "big.bin",
-            sizeBytes: largeSize,
-            uploadedAttachmentId: "att-1",
-            uploadEnvironmentId: envA,
-          },
-        ],
-      }),
-    ).toBeNull();
-    expect(
-      fileAttachmentCapabilityBlockReason({
-        ...base,
-        files: [{ id: "f3", name: "big.bin", sizeBytes: largeSize }],
-        uploadsByImageId: {
-          f3: {
-            status: "ready",
-            environmentId: envA,
-            attachmentId: "att-2",
-          },
-        },
-      }),
-    ).toBeNull();
-
-    // Uploaded to a different environment still requires upload on envA and stays blocked.
-    expect(
-      fileAttachmentCapabilityBlockReason({
-        ...base,
-        files: [
-          {
-            id: "f4",
-            name: "big.bin",
-            sizeBytes: largeSize,
-            uploadedAttachmentId: "att-3",
-            uploadEnvironmentId: envB,
-          },
-        ],
-      }),
-    ).toContain("exceeds");
+    expect(reason(stored)).toBeNull();
+    expect(reason({ name: "big.zip", sizeBytes: 60 })).toContain("big.zip");
+    expect(reason({ ...stored, uploadEnvironmentId: EnvironmentId.make("env-2") })).toContain(
+      "big.zip",
+    );
   });
 });

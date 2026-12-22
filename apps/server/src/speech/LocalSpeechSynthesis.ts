@@ -121,7 +121,7 @@ const gguf = (filename: string, size: number, sha256: string): SpeechModelStore.
 });
 
 // LibriTTS-R recordings (CC BY 4.0), for models that imitate a speaker instead of naming voices.
-const VOICE_CLIP_RELEASE = "t3-2026.11.17";
+const VOICE_CLIP_RELEASE = "oni-2026.11.17";
 const voiceClip = (id: string, name: string, size: number, sha256: string, text: string) => {
   const filename = `audio-${VOICE_CLIP_RELEASE}-voice-${id}.wav`;
   return {
@@ -129,10 +129,10 @@ const voiceClip = (id: string, name: string, size: number, sha256: string, text:
     name,
     clip: {
       file: {
-        id: "pingdotgg/audio.cpp",
+        id: "aislopware/audio.cpp",
         revision: VOICE_CLIP_RELEASE,
         filename,
-        url: `https://github.com/pingdotgg/audio.cpp/releases/download/${VOICE_CLIP_RELEASE}/${filename}`,
+        url: `https://github.com/aislopware/audio.cpp/releases/download/${VOICE_CLIP_RELEASE}/${filename}`,
         size,
         sha256,
       },
@@ -361,7 +361,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     voices: KOKORO_VOICES.map((id) => ({ id })),
     languages: ["en", "es", "fr", "hi", "it", "pt"],
     espeakData: {
-      id: "pingdotgg/audio.cpp",
+      id: "aislopware/audio.cpp",
       revision: AUDIO_CPP_VERSION,
       ...AUDIO_CPP_ESPEAK_DATA,
     },
@@ -589,7 +589,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     voiceOption: false,
     languages: ["en"],
     espeakData: {
-      id: "pingdotgg/audio.cpp",
+      id: "aislopware/audio.cpp",
       revision: AUDIO_CPP_VERSION,
       ...AUDIO_CPP_ESPEAK_DATA,
     },
@@ -608,7 +608,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     voiceOption: false,
     languages: ["en"],
     espeakData: {
-      id: "pingdotgg/audio.cpp",
+      id: "aislopware/audio.cpp",
       revision: AUDIO_CPP_VERSION,
       ...AUDIO_CPP_ESPEAK_DATA,
     },
@@ -629,7 +629,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     })),
     languages: ["en"],
     espeakData: {
-      id: "pingdotgg/audio.cpp",
+      id: "aislopware/audio.cpp",
       revision: AUDIO_CPP_VERSION,
       ...AUDIO_CPP_ESPEAK_DATA,
     },
@@ -1043,7 +1043,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     languages: ["en"],
     // Reads words outside its lexicon, such as numbers, through eSpeak-ng.
     espeakData: {
-      id: "pingdotgg/audio.cpp",
+      id: "aislopware/audio.cpp",
       revision: AUDIO_CPP_VERSION,
       ...AUDIO_CPP_ESPEAK_DATA,
     },
@@ -1073,7 +1073,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     ].map(capitalized),
     languages: ["en"],
     espeakData: {
-      id: "pingdotgg/audio.cpp",
+      id: "aislopware/audio.cpp",
       revision: AUDIO_CPP_VERSION,
       ...AUDIO_CPP_ESPEAK_DATA,
     },
@@ -1292,7 +1292,7 @@ const make = Effect.gen(function* () {
     glibc: platform === "linux" ? yield* HostProcess.GlibcVersion : undefined,
   });
   const runtimeFile = runtime && {
-    id: "pingdotgg/audio.cpp",
+    id: "aislopware/audio.cpp",
     revision: AUDIO_CPP_VERSION,
     filename: runtime.filename,
     url: runtime.url,

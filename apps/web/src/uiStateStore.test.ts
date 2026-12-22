@@ -92,13 +92,6 @@ describe("parsePersistedState", () => {
       pullRequestMergeMethod: "merge",
     });
   });
-
-  it("keys a VPN default saved with its port by address", () => {
-    expect(
-      parsePersistedState({ defaultAdvertisedEndpointKey: "vpn-ip:http://100.81.22.33:3773" })
-        .defaultAdvertisedEndpointKey,
-    ).toBe("vpn-ip:100.81.22.33");
-  });
 });
 
 function createLocalStorageStub(): Storage {

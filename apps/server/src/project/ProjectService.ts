@@ -1,4 +1,3 @@
-import * as NodeUtil from "node:util";
 import {
   CommandId,
   isListedThreadLineage,
@@ -10,17 +9,12 @@ import {
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
-  ThreadId,
+  type ThreadId,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import * as Clock from "effect/Clock";
-import {
-  isWindowsAbsolutePath,
-  isWslSharePath,
-  normalizeProjectPathForComparison,
-} from "@onicode/shared/path";
-import { resolveProjectScripts } from "@onicode/shared/projectScripts";
+import { isWslSharePath, normalizeProjectPathForComparison } from "@onicode/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -34,10 +28,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
-import type * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
-import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
@@ -49,13 +41,10 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
-import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import * as WorktreeSetupTracker from "./WorktreeSetupTracker.ts";
-import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -65,7 +54,6 @@ import {
   projectFolders,
   sameProjectFolders,
 } from "../workspace/WorkspaceFolders.ts";
-import { withProjectRegistrationReservation } from "../workspace/workspaceLease.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 export interface ProjectCreateInput extends ProjectCreatePayload {
@@ -143,8 +131,6 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
       "list-threads",
       "delete-thread",
       "dispatch-project-command",
-      "write-project-settings",
-      "delete-project-instructions",
     ]),
     projectId: Schema.optional(ProjectId),
     workspaceRoot: Schema.optional(Schema.String),
@@ -155,9 +141,6 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
     return `Project operation '${this.operation}' failed${this.projectId === undefined ? "" : ` for ${this.projectId}`}.`;
   }
 }
-
-const isProjectOperationError = Schema.is(ProjectOperationError);
-const isEventSinkWriteError = Schema.is(EventSink.EventSinkWriteError);
 
 export type ProjectServiceError =
   | ProjectNotFoundError
@@ -185,7 +168,6 @@ export class ProjectService extends Context.Service<
       readonly projectId: ProjectId;
       readonly workspaceRoot: string;
       readonly subdirectory: string | null;
-      readonly operationId?: string | undefined;
     }) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
@@ -236,15 +218,8 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const instructions = yield* AgentInstructions.AgentInstructionsRepository;
-  // Terminals live in the server process; the CLI builds this service without them.
-  const terminals = yield* Effect.serviceOption(TerminalManager.TerminalManager);
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const hostPlatform = yield* HostProcess.Platform;
-  const worktreeSetupTracker = yield* Effect.serviceOption(
-    WorktreeSetupTracker.WorktreeSetupTracker,
-  );
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
@@ -284,15 +259,19 @@ export const make = Effect.gen(function* () {
   const folderScans = yield* Semaphore.make(1);
   const syncFolders = Effect.fn("ProjectService.syncFolders")(function* (
     row: ProjectStore.ProjectRow,
-    now: number,
   ) {
+    const now = yield* Clock.currentTimeMillis;
+    // A pending filesystem read can outlive the refresh interval and still hold a libuv worker.
+    if ((folderSyncDue.get(row.projectId) ?? 0) > now || scanningRoots.has(row.workspaceRoot))
+      return;
+    scanningRoots.add(row.workspaceRoot);
+    folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
     const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       folderScans.withPermits(1),
+      Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
     );
-    // An unmounted or unreadable folder keeps what it tracks until it can be read again.
-    if (discovered === null) return;
     if (sameProjectFolders(mergeProjectFolders(discovered, row.trackedFolders), row.trackedFolders))
       return;
     const command = {
@@ -301,54 +280,22 @@ export const make = Effect.gen(function* () {
       projectId: row.projectId,
     } as const;
     // `row` was read before the scan: an update since then may have added or removed a folder.
-    yield* commit(command, {
-      refine: (current) => {
-        if (current?.deletedAt !== null || current.workspaceRoot !== row.workspaceRoot)
-          return Effect.succeed(null);
-        const trackedFolders = mergeProjectFolders(discovered, current.trackedFolders);
-        return Effect.succeed(
-          sameProjectFolders(trackedFolders, current.trackedFolders)
-            ? null
-            : { ...command, trackedFolders },
-        );
-      },
+    yield* commit(command, (current) => {
+      if (current?.deletedAt !== null || current.workspaceRoot !== row.workspaceRoot)
+        return Effect.succeed(null);
+      const trackedFolders = mergeProjectFolders(discovered, current.trackedFolders);
+      return Effect.succeed(
+        sameProjectFolders(trackedFolders, current.trackedFolders)
+          ? null
+          : { ...command, trackedFolders },
+      );
     });
   });
 
-  const maybeScheduleFolderSync = Effect.fnUntraced(function* (row: ProjectStore.ProjectRow) {
-    if (row.deletedAt !== null) return;
-    const now = yield* Clock.currentTimeMillis;
-    yield* Effect.uninterruptible(
-      Effect.suspend(() => {
-        // A pending filesystem read can outlive the refresh interval and still hold a libuv worker.
-        const dueAt = folderSyncDue.get(row.projectId);
-        if ((dueAt !== undefined && dueAt > now) || scanningRoots.has(row.workspaceRoot)) {
-          return Effect.void;
-        }
-        scanningRoots.add(row.workspaceRoot);
-        folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
-        return syncFolders(row, now).pipe(
-          Effect.ignoreCause({ log: true }),
-          Effect.forkIn(scope),
-          Effect.tap((fiber) =>
-            Effect.sync(() => {
-              fiber.addObserver(() => {
-                scanningRoots.delete(row.workspaceRoot);
-              });
-            }),
-          ),
-          Effect.onError(() =>
-            Effect.sync(() => {
-              scanningRoots.delete(row.workspaceRoot);
-            }),
-          ),
-        );
-      }),
-    );
-  });
-
   const hydrate = Effect.fn("ProjectService.hydrate")(function* (row: ProjectStore.ProjectRow) {
-    yield* maybeScheduleFolderSync(row);
+    if (row.deletedAt === null) {
+      yield* syncFolders(row).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
+    }
     const enrichment =
       row.deletedAt === null
         ? yield* projectEnrichment.getAvailable(row.workspaceRoot)
@@ -371,7 +318,8 @@ export const make = Effect.gen(function* () {
     readonly createIfMissing?: boolean;
   }) =>
     workspacePaths
-      .normalizeWorkspaceRoot(input.workspaceRoot, {
+      // Project roots are stored trimmed (TrimmedNonEmptyString), so lookups and creates must match.
+      .normalizeWorkspaceRoot(input.workspaceRoot.trim(), {
         createIfMissing: input.createIfMissing ?? false,
       })
       .pipe(
@@ -385,29 +333,6 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-
-  // Paths elsewhere on the wire trim, so git and terminals would run in the neighbouring folder.
-  const rejectUntrimmedWorkspaceRoot = Effect.fn("ProjectService.rejectUntrimmedWorkspaceRoot")(
-    function* (projectId: ProjectId, workspaceRoot: string) {
-      if (workspaceRoot.trim() !== workspaceRoot) {
-        return yield* new ProjectInvalidError({
-          projectId,
-          detail: `Onicode cannot use a folder whose path starts or ends with a space: "${workspaceRoot}".`,
-        });
-      }
-      // `foo /`, `foo /.`, and `~/` under a space-suffixed home resolve to a trailing-space root,
-      // which normalizing could otherwise create or stat before refusing.
-      const resolved = path.resolve(
-        expandHomePath(workspaceRoot, yield* HostProcess.HomeDirectory),
-      );
-      if (resolved.trim() !== resolved) {
-        return yield* new ProjectInvalidError({
-          projectId,
-          detail: `Onicode cannot use a folder whose path starts or ends with a space: "${resolved}".`,
-        });
-      }
-    },
-  );
 
   const rejectWorktreeContainer = Effect.fn("ProjectService.rejectWorktreeContainer")(function* (
     projectId: ProjectId,
@@ -494,27 +419,20 @@ export const make = Effect.gen(function* () {
 
   const commit = Effect.fn("ProjectService.commit")(function* (
     initial: ProjectCommand,
-    options?: {
-      // Decides the command from the row as it is under the project's lock; null commits nothing.
-      // It must keep the command's type and workspace root, which pick the locks.
-      readonly refine?: (
-        current: ProjectStore.ProjectRow | undefined,
-      ) => Effect.Effect<ProjectCommand | null, ProjectServiceError>;
-      // Runs under the project lock before a first commit: a failure commits nothing, so a retry
-      // with the same command id runs it again, and a replayed receipt skips it.
-      readonly beforeCommit?: Effect.Effect<void, ProjectOperationError> | undefined;
-    },
+    // Decides the command from the row as it is under the project's lock; null commits nothing.
+    // It must keep the command's type and workspace root, which pick the locks.
+    refine?: (
+      current: ProjectStore.ProjectRow | undefined,
+    ) => Effect.Effect<ProjectCommand | null, ProjectServiceError>,
+    // Runs under the same lock just before the command first commits; a failure commits nothing,
+    // so a retry runs it again, while a retry of a committed command skips it.
+    beforeCommit?: Effect.Effect<void, ProjectOperationError>,
   ) {
     const { projectId } = initial;
-    const refine = options?.refine;
-    const beforeCommit = options?.beforeCommit;
     const dispatchError = (cause: unknown) =>
       new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause });
     const workspaceRoot = initial.type === "project.delete" ? undefined : initial.workspaceRoot;
     const planAndCommit = Effect.gen(function* () {
-      // A retry gets the first outcome, though the row it would be refined against has moved on.
-      const decided = yield* eventSink.projectCommandReceipt(initial.commandId);
-      if (Option.isSome(decided)) return { receipt: decided.value };
       const project = Option.getOrUndefined(yield* readRow(projectId, { includeDeleted: true }));
       let command = initial;
       if (refine !== undefined) {
@@ -581,33 +499,14 @@ export const make = Effect.gen(function* () {
         workspaceRoot === undefined
           ? planAndCommit
           : workspaceLocks.withLock(
-              isWindowsAbsolutePath(workspaceRoot)
-                ? normalizeProjectPathForComparison(workspaceRoot)
-                : workspaceRoot,
+              normalizeProjectPathForComparison(workspaceRoot),
               planAndCommit,
             ),
       )
-      .pipe(
-        Effect.mapError((error) => {
-          const inner = isEventSinkWriteError(error) ? error.cause : error;
-          return isProjectOperationError(inner) && inner.operation === "write-project-settings"
-            ? inner
-            : dispatchError(error);
-        }),
-      );
+      .pipe(Effect.mapError(dispatchError));
     if (outcome === null) return;
     if ("refused" in outcome) return yield* Effect.failCause(outcome.refused);
-    return yield* settle(initial, outcome.receipt);
-  }, withCommandMetrics);
-
-  // The outcome a command's receipt records, as its first sender saw it.
-  const settle = Effect.fnUntraced(function* (
-    initial: Pick<ProjectCommand, "commandId" | "projectId" | "type">,
-    receipt: CommandReceiptStore.ProjectCommandReceiptV2,
-  ) {
-    const { projectId } = initial;
-    const dispatchError = (cause: unknown) =>
-      new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause });
+    const { receipt } = outcome;
     if (receipt.projectId !== projectId || receipt.commandType !== initial.type) {
       return yield* dispatchError(
         `Command ${initial.commandId} was already used by ${receipt.commandType} for ${receipt.projectId}.`,
@@ -632,35 +531,7 @@ export const make = Effect.gen(function* () {
           rejection ?? receipt.error ?? "The command was previously rejected.",
         );
     }
-  });
-
-  // A retry gets its first outcome before anything is checked again: the folders it named may be
-  // gone since, and the project deleted.
-  const replayed = Effect.fn("ProjectService.replayed")(function* (
-    initial: Pick<ProjectCommand, "commandId" | "projectId" | "type">,
-  ) {
-    const receipt = yield* eventSink.projectCommandReceipt(initial.commandId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProjectOperationError({
-            operation: "dispatch-project-command",
-            projectId: initial.projectId,
-            cause,
-          }),
-      ),
-    );
-    if (Option.isNone(receipt)) return false;
-    yield* settle(initial, receipt.value);
-    return true;
-  });
-
-  // A first attempt may have stopped between its commit and its metadata refresh.
-  const refreshReplayed = Effect.fn("ProjectService.refreshReplayed")(function* (
-    projectId: ProjectId,
-  ) {
-    const row = yield* readRow(projectId, { includeDeleted: true });
-    if (Option.isSome(row)) yield* projectEnrichment.invalidate([row.value.workspaceRoot]);
-  });
+  }, withCommandMetrics);
 
   const readCommitted = Effect.fn("ProjectService.readCommitted")(function* (projectId: ProjectId) {
     const row = yield* readRow(projectId, { includeDeleted: true });
@@ -709,13 +580,11 @@ export const make = Effect.gen(function* () {
               Effect.map((rows) =>
                 Option.fromUndefinedOr(
                   rows.find((row) => row.workspaceRoot === normalized) ??
-                    (isWindowsAbsolutePath(normalized)
-                      ? rows.find(
-                          (row) =>
-                            normalizeProjectPathForComparison(row.workspaceRoot) ===
-                            normalizeProjectPathForComparison(normalized),
-                        )
-                      : undefined),
+                    rows.find(
+                      (row) =>
+                        normalizeProjectPathForComparison(row.workspaceRoot) ===
+                        normalizeProjectPathForComparison(normalized),
+                    ),
                 ),
               ),
             )
@@ -726,118 +595,83 @@ export const make = Effect.gen(function* () {
     return Option.isNone(row) ? Option.none() : Option.some(yield* hydrate(row.value));
   });
 
-  // New threads resolve these from the settings overrides; once folded, the record is never read.
-  const writeProjectSettings = (
+  // Once project settings are folded, project defaults resolve from Settings only, where the app's editor saves them.
+  const saveProjectSettings = (
     projectId: ProjectId,
     input: Pick<
-      ProjectUpdatePayload,
-      "defaultModelSelection" | "defaultThreadEnvMode" | "scripts" | "autoPull"
+      ProjectUpdateInput,
+      "scripts" | "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull"
     >,
-    previousScripts?: ProjectStore.ProjectRow["scripts"],
-  ) => {
-    if (
-      input.defaultModelSelection === undefined &&
-      input.defaultThreadEnvMode === undefined &&
-      input.scripts === undefined &&
-      input.autoPull === undefined
-    )
-      return undefined;
-    return Effect.gen(function* () {
-      const { scripts } = input;
-      // A caller echoing the scripts it read, the project's own or the environment's it
-      // inherits, must not flip inheriting into owning them or into choosing none.
-      const echoesReadScripts =
-        scripts !== undefined &&
-        previousScripts !== undefined &&
-        (yield* serverSettings.getSettings.pipe(
-          Effect.map((settings) =>
-            [settings, { ...settings, defaultProjectScripts: [] }].some((read) =>
-              NodeUtil.isDeepStrictEqual(
-                scripts,
-                resolveProjectScripts(read, { id: projectId, scripts: previousScripts }),
-              ),
-            ),
+  ) =>
+    input.scripts === undefined &&
+    input.defaultModelSelection === undefined &&
+    input.defaultThreadEnvMode === undefined &&
+    input.autoPull === undefined
+      ? Effect.void
+      : serverSettings.getSettings.pipe(
+          // A patch replaces the project's whole entry, so its other overrides are carried over.
+          Effect.flatMap(({ projectSettingsOverrides }) => {
+            const entry = {
+              ...projectSettingsOverrides[projectId],
+              ...(input.scripts === undefined ? {} : { defaultProjectScripts: input.scripts }),
+              ...(input.defaultModelSelection == null
+                ? {}
+                : { defaultModelSelection: input.defaultModelSelection }),
+              ...(input.defaultThreadEnvMode == null
+                ? {}
+                : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+              ...(input.autoPull === undefined ? {} : { defaultAutoPull: input.autoPull }),
+            };
+            // A cleared project default inherits the machine's setting again.
+            if (input.defaultModelSelection === null) delete entry.defaultModelSelection;
+            if (input.defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
+            return serverSettings.updateSettings({
+              projectSettingsOverrides: { [projectId]: entry },
+            });
+          }),
+          Effect.asVoid,
+          Effect.mapError(
+            (cause) =>
+              new ProjectOperationError({
+                operation: "dispatch-project-command",
+                projectId,
+                cause,
+              }),
           ),
-        ));
-      yield* serverSettings.updateProjectSettingsOverride(projectId, {
-        defaultModelSelection: input.defaultModelSelection,
-        defaultThreadEnvMode: input.defaultThreadEnvMode,
-        // Like empty scripts on the legacy record, an empty list uses the environment's.
-        defaultProjectScripts:
-          scripts === undefined || echoesReadScripts
-            ? undefined
-            : scripts.length === 0
-              ? null
-              : scripts,
-        defaultAutoPull: input.autoPull,
-      });
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProjectOperationError({ operation: "write-project-settings", projectId, cause }),
-      ),
-      Effect.withSpan("ProjectService.writeProjectSettings"),
-    );
-  };
+        );
 
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
-      if (
-        yield* replayed({
+      yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
+      const workspaceRoot = yield* normalizeWorkspaceRoot({
+        projectId: input.projectId,
+        workspaceRoot: input.workspaceRoot,
+        createIfMissing: input.createWorkspaceRootIfMissing ?? false,
+      });
+      yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+      const trackedFolders = yield* normalizeTrackedFolders(
+        input.projectId,
+        workspaceRoot,
+        input.trackedFolders ?? [],
+      );
+      yield* commit(
+        {
+          type: "project.create",
           commandId: input.commandId,
           projectId: input.projectId,
-          type: "project.create",
-        })
-      ) {
-        yield* refreshReplayed(input.projectId);
-        return yield* readCommitted(input.projectId);
-      }
-      yield* rejectUntrimmedWorkspaceRoot(input.projectId, input.workspaceRoot);
-      yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
-      const expandedWorkspaceRoot = path.resolve(
-        expandHomePath(input.workspaceRoot, yield* HostProcess.HomeDirectory),
-      );
-      const workspaceRoot = yield* withProjectRegistrationReservation(
-        fileSystem,
-        path,
-        expandedWorkspaceRoot,
-        Effect.gen(function* () {
-          const normalized = yield* normalizeWorkspaceRoot({
-            projectId: input.projectId,
-            workspaceRoot: input.workspaceRoot,
-            createIfMissing: input.createWorkspaceRootIfMissing ?? false,
-          });
-          yield* rejectUntrimmedWorkspaceRoot(input.projectId, normalized);
-          yield* rejectWorktreeContainer(input.projectId, normalized);
-          const trackedFolders = yield* normalizeTrackedFolders(
-            input.projectId,
-            normalized,
-            input.trackedFolders ?? [],
-          );
-          yield* commit(
-            {
-              type: "project.create",
-              commandId: input.commandId,
-              projectId: input.projectId,
-              title: input.title,
-              workspaceRoot: normalized,
-              ...(input.defaultModelSelection === undefined
-                ? {}
-                : { defaultModelSelection: input.defaultModelSelection }),
-              ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-              trackedFolders,
-            },
-            {
-              beforeCommit: writeProjectSettings(input.projectId, {
-                // A new project has nothing to clear.
-                defaultModelSelection: input.defaultModelSelection ?? undefined,
-                scripts: input.scripts?.length === 0 ? undefined : input.scripts,
-              }),
-            },
-          );
-          return normalized;
+          title: input.title,
+          workspaceRoot,
+          ...(input.defaultModelSelection === undefined
+            ? {}
+            : { defaultModelSelection: input.defaultModelSelection }),
+          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+          trackedFolders,
+        },
+        undefined,
+        saveProjectSettings(input.projectId, {
+          scripts: input.scripts,
+          defaultModelSelection: input.defaultModelSelection,
         }),
-        hostPlatform,
       );
       yield* projectEnrichment.invalidate([workspaceRoot]);
       return yield* readCommitted(input.projectId);
@@ -846,147 +680,112 @@ export const make = Effect.gen(function* () {
 
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
-      if (
-        yield* replayed({
-          commandId: input.commandId,
-          projectId: input.projectId,
-          type: "project.meta.update",
-        })
-      ) {
-        // The folder it moved from is no longer known.
-        if (input.workspaceRoot !== undefined || input.faviconPath !== undefined)
-          yield* refreshReplayed(input.projectId);
-        return yield* readCommitted(input.projectId);
+      const existing = yield* readRow(input.projectId);
+      if (Option.isNone(existing)) {
+        return yield* new ProjectNotFoundError({ projectId: input.projectId });
       }
-      if (input.workspaceRoot !== undefined) {
-        yield* rejectUntrimmedWorkspaceRoot(input.projectId, input.workspaceRoot);
+      const previousRoot = existing.value.workspaceRoot;
+      if (input.workspaceRoot !== undefined && input.workspaceRoot !== previousRoot) {
+        yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
       }
-      const commitUpdate = Effect.gen(function* () {
-        const existing = yield* readRow(input.projectId);
-        if (Option.isNone(existing)) {
-          return yield* new ProjectNotFoundError({ projectId: input.projectId });
-        }
-        const previousRoot = existing.value.workspaceRoot;
-        if (input.workspaceRoot !== undefined && input.workspaceRoot !== previousRoot) {
-          yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
-        }
-        const workspaceRoot =
-          input.workspaceRoot === undefined
-            ? previousRoot
-            : yield* normalizeWorkspaceRoot({
-                projectId: input.projectId,
-                workspaceRoot: input.workspaceRoot,
-              });
-        if (workspaceRoot !== previousRoot) {
-          yield* rejectUntrimmedWorkspaceRoot(input.projectId, workspaceRoot);
-          yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
-        }
-        const baseCommand = {
-          type: "project.meta.update",
-          commandId: input.commandId,
-          projectId: input.projectId,
-          ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.defaultModelSelection === undefined
-            ? {}
-            : { defaultModelSelection: input.defaultModelSelection }),
-          ...(input.autoPull === undefined ? {} : { autoPull: input.autoPull }),
-          ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
-          ...(input.faviconPath === undefined ? {} : { faviconPath: input.faviconPath }),
-          ...(input.defaultThreadEnvMode === undefined
-            ? {}
-            : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-          ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
-          ...(input.archived === undefined ? {} : { archived: input.archived }),
-        } as const;
-        const command =
-          input.workspaceRoot === undefined ? baseCommand : { ...baseCommand, workspaceRoot };
-        // Checked against the row under the lock: an update that ran meanwhile may have moved the
-        // project's folder or changed what it tracks.
-        yield* commit(command, {
-          refine: Effect.fnUntraced(function* (current) {
-            if (current === undefined || current.deletedAt !== null) return command;
-            if (input.expectedMissingWorkspaceRoot !== undefined) {
-              const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
-                Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
-                Effect.catch((error) =>
-                  Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
-                ),
-              );
-              if (root === "unreadable") {
-                return yield* new ProjectInvalidError({
-                  projectId: input.projectId,
-                  detail: `Could not check the project directory: ${current.workspaceRoot}`,
-                });
-              }
-              if (
-                current.workspaceRoot !== input.expectedMissingWorkspaceRoot ||
-                root === "present"
-              ) {
-                return yield* new ProjectInvalidError({
-                  projectId: input.projectId,
-                  detail: "The project directory is available. Reopen the thread and try again.",
-                });
-              }
-            }
-            const effectiveCommand =
-              input.workspaceRoot !== undefined && workspaceRoot === current.workspaceRoot
-                ? baseCommand
-                : command;
-            const root = input.workspaceRoot !== undefined ? workspaceRoot : current.workspaceRoot;
-            // Moving the project's folder re-checks the folders it keeps tracking.
-            const untracked = new Set(
-              (input.untrackFolders ?? []).map((entry) => path.resolve(entry)),
-            );
-            const tracking = input.trackFolders ?? [];
-            if (
-              input.trackedFolders === undefined &&
-              untracked.size === 0 &&
-              tracking.length === 0 &&
-              root === current.workspaceRoot
-            )
-              return effectiveCommand;
-            const listed: ReadonlyArray<ProjectTrackedFolder> =
-              input.trackedFolders ?? current.trackedFolders;
-            const kept = listed.filter(
-              (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
-            );
-            const trackedFolders = yield* normalizeTrackedFolders(
-              input.projectId,
-              root,
-              [
-                ...kept,
-                ...tracking.filter(
-                  (folder) =>
-                    !kept.some((entry) => path.resolve(entry.path) === path.resolve(folder.path)),
-                ),
-              ],
-              current.trackedFolders,
-            );
-            return { ...effectiveCommand, trackedFolders };
-          }),
-          beforeCommit: writeProjectSettings(input.projectId, input, existing.value.scripts),
-        });
-        return { previousRoot, workspaceRoot };
-      });
-      const { previousRoot, workspaceRoot } =
+      const workspaceRoot =
         input.workspaceRoot === undefined
-          ? yield* commitUpdate
-          : yield* withProjectRegistrationReservation(
-              fileSystem,
-              path,
-              path.resolve(expandHomePath(input.workspaceRoot, yield* HostProcess.HomeDirectory)),
-              commitUpdate,
-              hostPlatform,
+          ? previousRoot
+          : yield* normalizeWorkspaceRoot({
+              projectId: input.projectId,
+              workspaceRoot: input.workspaceRoot,
+            });
+      if (workspaceRoot !== previousRoot) {
+        yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+      }
+      const command = {
+        type: "project.meta.update",
+        commandId: input.commandId,
+        projectId: input.projectId,
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
+        ...(input.defaultModelSelection === undefined
+          ? {}
+          : { defaultModelSelection: input.defaultModelSelection }),
+        ...(input.autoPull === undefined ? {} : { autoPull: input.autoPull }),
+        ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
+        ...(input.faviconPath === undefined ? {} : { faviconPath: input.faviconPath }),
+        ...(input.defaultThreadEnvMode === undefined
+          ? {}
+          : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+        ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+        ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+        ...(input.archived === undefined ? {} : { archived: input.archived }),
+      } as const;
+      // Checked against the row under the lock: an update that ran meanwhile may have moved the
+      // project's folder or changed what it tracks.
+      yield* commit(
+        command,
+        Effect.fnUntraced(function* (current) {
+          if (current === undefined || current.deletedAt !== null) return command;
+          if (input.expectedMissingWorkspaceRoot !== undefined) {
+            const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
+              Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
+              Effect.catch((error) =>
+                Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
+              ),
             );
+            if (root === "unreadable") {
+              return yield* new ProjectInvalidError({
+                projectId: input.projectId,
+                detail: `Could not check the project directory: ${current.workspaceRoot}`,
+              });
+            }
+            if (
+              current.workspaceRoot !== input.expectedMissingWorkspaceRoot ||
+              root === "present"
+            ) {
+              return yield* new ProjectInvalidError({
+                projectId: input.projectId,
+                detail: "The project directory is available. Reopen the thread and try again.",
+              });
+            }
+          }
+          const root = command.workspaceRoot ?? current.workspaceRoot;
+          // Moving the project's folder re-checks the folders it keeps tracking.
+          const untracked = new Set(
+            (input.untrackFolders ?? []).map((entry) => path.resolve(entry)),
+          );
+          const tracking = input.trackFolders ?? [];
+          if (
+            input.trackedFolders === undefined &&
+            untracked.size === 0 &&
+            tracking.length === 0 &&
+            root === current.workspaceRoot
+          )
+            return command;
+          const listed: ReadonlyArray<ProjectTrackedFolder> =
+            input.trackedFolders ?? current.trackedFolders;
+          const kept = listed.filter(
+            (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
+          );
+          const trackedFolders = yield* normalizeTrackedFolders(
+            input.projectId,
+            root,
+            [
+              ...kept,
+              ...tracking.filter(
+                (folder) =>
+                  !kept.some((entry) => path.resolve(entry.path) === path.resolve(folder.path)),
+              ),
+            ],
+            current.trackedFolders,
+          );
+          return { ...command, trackedFolders };
+        }),
+        saveProjectSettings(input.projectId, input),
+      );
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }
       return yield* readCommitted(input.projectId);
     },
   );
-
-  let finishCloneCounter = 0;
 
   const finishClone: ProjectService["Service"]["finishClone"] = Effect.fn(
     "ProjectService.finishClone",
@@ -996,19 +795,14 @@ export const make = Effect.gen(function* () {
     const inside =
       nested !== null &&
       isWithinRoot(path, nested, input.workspaceRoot) &&
-      (yield* Effect.gen(function* () {
-        const [canonicalRoot, canonicalNested, stat] = yield* Effect.all([
-          fileSystem.realPath(input.workspaceRoot),
-          fileSystem.realPath(nested),
-          fileSystem.stat(nested),
-        ]);
-        return stat.type === "Directory" && isWithinRoot(path, canonicalNested, canonicalRoot);
-      }).pipe(Effect.orElseSucceed(() => false)));
+      (yield* fileSystem.stat(nested).pipe(
+        Effect.map((stat) => stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ));
     const workspaceRoot = inside ? nested : input.workspaceRoot;
     yield* projectEnrichment.refreshRepositoryIdentity(workspaceRoot);
-    const suffix = input.operationId ?? `${yield* DateTime.now}:${++finishCloneCounter}`;
     const project = yield* update({
-      commandId: CommandId.make(`project-clone-done:${input.projectId}:${suffix}`),
+      commandId: CommandId.make(`project-clone-done:${input.projectId}`),
       projectId: input.projectId,
       workspaceRoot,
     });
@@ -1081,9 +875,6 @@ export const make = Effect.gen(function* () {
         committed.receipt.error ?? "Thread deletion was previously rejected.",
       );
     }
-    if (Option.isSome(worktreeSetupTracker)) {
-      yield* worktreeSetupTracker.value.clearWorkspaceFailure(threadId);
-    }
   });
 
   const deleteChildThreads = Effect.fn("ProjectService.deleteChildThreads")(function* (
@@ -1145,12 +936,13 @@ export const make = Effect.gen(function* () {
   // Best-effort cleanup releases disabled instances kept alive by overrides; crashes have no replay to revisit deletion.
   const clearProjectSettingsOverrides = (projectId: ProjectId) =>
     serverSettings.getSettings.pipe(
-      Effect.flatMap(({ projectSettingsOverrides }) => {
-        const patch = deletedProjectOverridePatch(projectId, projectSettingsOverrides[projectId]);
-        return patch === null
-          ? Effect.void
-          : serverSettings.updateSettings(patch, { origin: "internal" });
-      }),
+      Effect.flatMap(({ projectSettingsOverrides }) =>
+        serverSettings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: deletedProjectOverridePatch(projectSettingsOverrides[projectId]),
+          },
+        }),
+      ),
       Effect.asVoid,
       Effect.catchCause((cause) =>
         Effect.logWarning(
@@ -1159,52 +951,6 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
-
-  // Draft threads have no row, so a deletion another client makes leaves their terminals open.
-  const closeDraftThreadTerminals = Effect.fn("ProjectService.closeDraftThreadTerminals")(
-    function* (projectId: ProjectId, workspaceRoot: string) {
-      if (Option.isNone(terminals)) return;
-      const manager = terminals.value;
-      // A live project nested inside the deleted one keeps its own drafts.
-      const nestedRoots = (yield* listRows).flatMap((row) =>
-        row.deletedAt === null && isWithinRoot(path, row.workspaceRoot, workspaceRoot)
-          ? [row.workspaceRoot]
-          : [],
-      );
-      const threadIds = new Set(
-        (yield* manager.list)
-          .filter(({ projectId: owner, cwd, worktreePath }) =>
-            owner !== null
-              ? owner === projectId
-              : // Older clients send no project. A draft on a worktree may then belong to
-                // another project even when its folder is inside.
-                worktreePath === null &&
-                isWithinRoot(path, cwd, workspaceRoot) &&
-                !nestedRoots.some((root) => isWithinRoot(path, cwd, root)),
-          )
-          .map((terminal) => terminal.threadId),
-      );
-      yield* Effect.forEach(
-        threadIds,
-        (threadId) =>
-          Effect.suspend(() => threadProjections.findThread(ThreadId.make(threadId))).pipe(
-            Effect.flatMap((thread) =>
-              thread === null ? manager.close({ threadId, deleteHistory: true }) : Effect.void,
-            ),
-            Effect.catchCause((cause) =>
-              Effect.logWarning(
-                `Failed to close the terminals of draft thread ${threadId}.`,
-                cause,
-              ),
-            ),
-          ),
-        { discard: true },
-      );
-    },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Failed to close draft thread terminals of a deleted project.", cause),
-    ),
-  );
 
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
@@ -1223,31 +969,18 @@ export const make = Effect.gen(function* () {
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);
       }
-      // Every delete, so a retry removes what a failed first attempt left.
-      yield* instructions.deleteScope(AgentInstructions.projectScopeKey(projectId)).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProjectOperationError({
-              operation: "delete-project-instructions",
-              projectId,
-              cause,
-            }),
-        ),
-      );
-      yield* closeDraftThreadTerminals(projectId, existing.value.workspaceRoot);
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
       return yield* readCommitted(projectId);
     },
   );
 
   const enrichShell = (shell: OrchestrationProjectShell) =>
-    projectEnrichment
-      .getAvailable(shell.workspaceRoot)
-      .pipe(
-        Effect.map((enrichment) =>
-          ProjectEnrichmentService.withProjectEnrichment(shell, enrichment),
-        ),
-      );
+    projectEnrichment.getAvailable(shell.workspaceRoot).pipe(
+      Effect.map((enrichment) => ({
+        ...shell,
+        repositoryIdentity: enrichment.repositoryIdentity,
+      })),
+    );
 
   const getShell: ProjectService["Service"]["getShell"] = Effect.fn("ProjectService.getShell")(
     function* (projectId) {
@@ -1332,5 +1065,5 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ProjectService, make).pipe(
-  Layer.provide(Layer.merge(ThreadCommandExecutor.layer, AgentInstructions.layer)),
+  Layer.provide(ThreadCommandExecutor.layer),
 );

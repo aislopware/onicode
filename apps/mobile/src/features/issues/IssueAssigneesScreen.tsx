@@ -45,7 +45,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       : issueEnvironment.candidates({ ...target, input: { ...target.input, query: hostQuery } }),
   );
   const view = issueAssigneeSearchView({
-    loaded: result.data,
+    loaded: result.data?.assignees ?? [],
     searchable,
     query,
     debouncedQuery,
@@ -66,11 +66,6 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
   const held = (candidate: IssueAssigneeCandidate) =>
     detail ? issueAssigneeHeld(detail, candidate) : false;
   const candidates = view.candidates;
-  const blocked =
-    detail && !allowed
-      ? (access?.blocked ?? gt`Changing assignees needs triage access on this tracker.`)
-      : null;
-  const searchFailed = view.error !== null && candidates.length > 0;
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
@@ -110,16 +105,14 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       }))}
       allowed={allowed}
       notice={
-        blocked ??
-        (searchFailed
-          ? gt`Only the people already listed are matched: the host search failed. ${{ error: view.error ?? "" }}`
-          : null)
+        detail && !allowed
+          ? (access?.blocked ?? gt`Changing assignees needs triage access on this tracker.`)
+          : null
       }
       pending={(result.isPending && !result.data) || view.pending}
-      // Under the access notice a failed search offers no Retry: nothing found could be picked.
-      loadError={!result.data ? result.error : blocked !== null ? null : view.error}
+      loadError={result.data ? view.error : result.error}
       onRetry={hostQuery === null ? result.refresh : search.refresh}
-      truncated={view.truncated}
+      truncated={result.data?.truncated === true}
       onToggle={(id) => {
         const candidate = candidates.find((entry) => entry.id === id);
         if (candidate) {

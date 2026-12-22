@@ -1,6 +1,6 @@
 import type { ProviderOptionDescriptor } from "@onicode/contracts";
 import { DEFAULT_VARIANT_CHOICE_ID } from "@onicode/shared/model";
-import { ZapIcon } from "~/icons";
+import { ZapIcon } from "lucide-react";
 
 import type { ComposerControlSize } from "./ComposerControl";
 

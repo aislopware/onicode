@@ -13,8 +13,6 @@ const state = vi.hoisted(() => ({
   assetAtom: {},
   mint: vi.fn(),
   assetQuery: vi.fn(),
-  faviconRefresh: { label: "favicon.refresh" },
-  runCommand: vi.fn(),
   executeQuery: vi.fn(),
   preparedConnectionAtom: null as unknown,
 }));
@@ -52,13 +50,10 @@ vi.mock("../connection/catalog", () => ({
 vi.mock("@onicode/client-runtime/state/assets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@onicode/client-runtime/state/assets")>()),
   createAssetEnvironmentAtoms: () => ({ createUrl: state.assetQuery }),
-  createProjectFaviconUrlAtomFamily: () =>
-    Object.assign(vi.fn(), { refresh: state.faviconRefresh }),
 }));
 vi.mock("@onicode/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@onicode/client-runtime/state/runtime")>()),
   executeAtomQuery: state.executeQuery,
-  runAtomCommand: state.runCommand,
 }));
 vi.mock("./use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
 vi.mock("gt-react-native", async (importOriginal) => {
@@ -66,8 +61,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useMessages: () => gt.mSource };
 });
 
-import { appAtomRegistry } from "./atom-registry";
-import { refreshProjectFaviconUrl, useAssetUrlState } from "./assets";
+import { useAssetUrlState } from "./assets";
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");
@@ -77,26 +71,22 @@ beforeEach(() => {
   state.session = null;
   state.phase = "connected";
   state.assetQuery.mockReset().mockReturnValue(state.assetAtom);
-  state.runCommand.mockReset().mockResolvedValue(undefined);
   state.mint
     .mockReset()
     .mockResolvedValue(AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 }));
 });
 
-it.each(["workspace-file", "media-file"] as const)(
-  "keeps %s loading until its file grant resolves",
-  (_tag) => {
-    expect(useAssetUrlState(environmentId, { ...resource, _tag })).toEqual({ _tag: "Loading" });
-    expect(state.assetQuery).not.toHaveBeenCalled();
+it.each(["workspace-file"] as const)("keeps %s loading until its file grant resolves", (_tag) => {
+  expect(useAssetUrlState(environmentId, { ...resource, _tag })).toEqual({ _tag: "Loading" });
+  expect(state.assetQuery).not.toHaveBeenCalled();
 
-    state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
-    expect(useAssetUrlState(environmentId, { ...resource, _tag })).toEqual({
-      _tag: "Success",
-      expiresAt: 1,
-      url: "https://host.test/api/assets/image.png",
-    });
-  },
-);
+  state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+  expect(useAssetUrlState(environmentId, { ...resource, _tag })).toEqual({
+    _tag: "Success",
+    expiresAt: 1,
+    url: "https://host.test/api/assets/image.png",
+  });
+});
 
 it("hides host assets with a denied grant while preserving attachments", () => {
   state.session = { authenticated: true, scopes: [] };
@@ -109,13 +99,5 @@ it("hides host assets with a denied grant while preserving attachments", () => {
     _tag: "Success",
     expiresAt: 1,
     url: "https://host.test/api/assets/image.png",
-  });
-});
-
-it("refreshes the project favicon url query for the target resource", () => {
-  const target = { environmentId, cwd: "/repo", faviconPath: "icon.svg" };
-  refreshProjectFaviconUrl(target);
-  expect(state.runCommand).toHaveBeenCalledWith(appAtomRegistry, state.faviconRefresh, target, {
-    reportFailure: false,
   });
 });

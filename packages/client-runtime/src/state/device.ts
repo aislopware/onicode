@@ -1,11 +1,10 @@
-import { type DeviceServiceState, type DeviceToolVersions, WS_METHODS } from "@onicode/contracts";
+import { type DeviceToolVersions, WS_METHODS } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
-  createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 import { mSource, msg } from "gt-i18n";
@@ -43,26 +42,6 @@ export function createDeviceEnvironmentAtoms<R, E>(
       label: "environment-data:device:state",
       tag: WS_METHODS.subscribeDeviceState,
       idleTtlMs: 30_000,
-    }),
-    computerStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:computer:status",
-      tag: WS_METHODS.computerStatus,
-      idleTtlMs: 0,
-      // Asked for only while access is on: follows the download and the driver's start, which can
-      // trail the saved setting; a settled status waits for the next mount or refresh.
-      refreshIntervalMs: 1_000,
-      isFinal: ({ install, daemon }) =>
-        install.state === "unsupported" ||
-        install.state === "failed" ||
-        (install.state === "installed" && daemon.state !== "stopped"),
-    }),
-    browserUseStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:browser-use:status",
-      tag: WS_METHODS.browserUseStatus,
-      idleTtlMs: 0,
-      // Asked for only while browser use is on: follows the download, which can trail the setting.
-      refreshIntervalMs: 1_000,
-      isFinal: ({ install }) => install.state !== "installing" && install.state !== "missing",
     }),
     configure: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:device:configure",
@@ -117,25 +96,6 @@ export function createDeviceEnvironmentAtoms<R, E>(
   };
 }
 
-/**
- * The devices Stop all ends: running simulators and emulators, plus any active Device Farm lease
- * (returning leased physical farm phones without powering off local USB devices).
- */
-export function stoppableDevices(
-  state:
-    | (Pick<DeviceServiceState, "devices"> & {
-        readonly hosts?: DeviceServiceState["hosts"] | undefined;
-      })
-    | null,
-) {
-  const farmHostIds = new Set(
-    (state?.hosts ?? []).filter((host) => host.kind === "farm").map((host) => host.id),
-  );
-  return (state?.devices ?? []).filter(
-    (device) => device.booted && (!device.physical || farmHostIds.has(device.hostId)),
-  );
-}
-
 export function deviceToolVersionLabels(
   tools: DeviceToolVersions | undefined,
   resolve: M = mSource,
@@ -183,5 +143,5 @@ export function deviceToolUpdatePolicy(
       );
 }
 export const deviceToolUpdateOwnership = msg(
-  "This environment's Onicode server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your desktop or mobile app does not update a remote server.",
+  "This environment's Onicode server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
 );

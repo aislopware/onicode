@@ -15,11 +15,7 @@ import { contextChipIconSource } from "../lib/contextChipIconSource";
 import { markdownFileIconSource } from "../lib/markdownFileIcons";
 import { markdownLinkIcon } from "../lib/markdownLinkIcons";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
-import {
-  markdownFileLinkParentSuffixes,
-  resolveMarkdownFileIcon,
-  resolveMarkdownLinkPresentation,
-} from "../lib/markdownLinks";
+import { resolveMarkdownFileIcon, resolveMarkdownLinkPresentation } from "../lib/markdownLinks";
 import type {
   MarkdownLinkCustomization,
   SelectableMarkdownTextProps,
@@ -73,8 +69,6 @@ export function withChipIcon(
 function presentation(
   url: string,
   props: Pick<SelectableMarkdownTextProps, "linkCustomization" | "skills" | "models" | "textStyle">,
-  parentSuffixByPath: ReadonlyMap<string, string>,
-  folderTint: string,
 ): MarkdownLinkCustomization | undefined {
   const custom = props.linkCustomization?.(url);
   if (custom) return custom;
@@ -106,14 +100,11 @@ function presentation(
       },
     };
   }
-  const link = resolveMarkdownLinkPresentation(url, parentSuffixByPath);
+  const link = resolveMarkdownLinkPresentation(url);
   if (link.kind === "file")
     return {
       label: link.label,
-      // Desktop draws a muted folder for a folder link, as for any folder entry in the tree.
-      ...(link.folder
-        ? { icon: CONTEXT_CHIP_ICON_SOURCES.folder, iconTintColor: folderTint }
-        : { icon: markdownFileIconSource(link.icon) }),
+      icon: markdownFileIconSource(link.icon),
       chip: { accent: contextChipPresentation("mention").accent, tintsIcon: false },
     };
   const icon = link.kind === "external" ? markdownLinkIcon(link.host) : null;
@@ -136,9 +127,6 @@ export function useEnrichedLinkVariants(
   const { fontFamilies } = useAppearancePreferences();
   const links = useMemo(() => {
     const byUrl = new Map<string, MarkdownLinkCustomization>();
-    const parentSuffixByPath = markdownFileLinkParentSuffixes(
-      urls.filter((url) => !fileHrefs.has(url)),
-    );
     for (const url of urls) {
       if (byUrl.has(url)) continue;
       const label = fileHrefs.has(url) ? fileEmbedLabel?.(url, false) : null;
@@ -148,16 +136,11 @@ export function useEnrichedLinkVariants(
             color: textStyle.fileTextColor,
             icon: markdownFileIconSource(resolveMarkdownFileIcon(label)),
           }
-        : presentation(
-            url,
-            { linkCustomization, skills, models, textStyle },
-            parentSuffixByPath,
-            theme["--color-icon-subtle"],
-          );
+        : presentation(url, { linkCustomization, skills, models, textStyle });
       if (value) byUrl.set(url, value);
     }
     return byUrl;
-  }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel, theme]);
+  }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel]);
   const chipForegrounds = useMemo(
     () =>
       new Map(

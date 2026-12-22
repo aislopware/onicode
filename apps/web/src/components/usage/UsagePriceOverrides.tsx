@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope, type EnvironmentId, sessionGrantsScope } from "@onicode/contracts";
-import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "~/icons";
+import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useRef, useState } from "react";
@@ -61,7 +61,10 @@ const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
       environmentId,
       label: environment.entry.target.label,
       prices: settings?.usagePriceOverrides ?? null,
-      aliases: settings?.usageModelAliases ?? null,
+      aliases:
+        environment.serverConfig?.environment.capabilities.usageModelAliases === true
+          ? (settings?.usageModelAliases ?? null)
+          : null,
       unavailable:
         environment.connection.phase !== "connected"
           ? msg("Offline")

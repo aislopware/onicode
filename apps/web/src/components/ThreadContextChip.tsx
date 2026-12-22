@@ -1,16 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
+import { selectProjectGroupingSettings } from "@onicode/client-runtime/state/project-grouping";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/models";
 import type { ThreadContextRecord, ProjectId } from "@onicode/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { MessagesSquareIcon } from "~/icons";
+import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
+import { useClientSettings } from "~/hooks/useSettings";
+import { useProjectIconFallbacks } from "~/state/projects";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { useProjectIconFallbacks } from "~/hooks/useProjectIconFallbacks";
 import { readThreadShell, useProject } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
@@ -49,7 +51,8 @@ export function ThreadContextChip(props: {
   const metadata = lookup.data?.[threadId];
   const projectId = shellProjectId ?? props.projectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
-  const projectIconFallbacks = useProjectIconFallbacks(project);
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
   const title = shellTitle || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
   const view = useOwnerWindow();
@@ -87,7 +90,7 @@ export function ThreadContextChip(props: {
             {project ? (
               <ProjectFavicon
                 project={project}
-                fallbackProjects={projectIconFallbacks}
+                fallbackProjects={iconFallbacks}
                 className="size-[1em] self-center"
               />
             ) : (
@@ -102,7 +105,7 @@ export function ThreadContextChip(props: {
           threadRef={threadRef}
           title={title}
           project={project}
-          projectIconFallbacks={projectIconFallbacks}
+          iconFallbacks={iconFallbacks}
           unreadable={props.unreadable === true}
         />
       </ThreadHoverCardPopup>

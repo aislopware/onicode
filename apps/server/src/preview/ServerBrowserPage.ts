@@ -25,7 +25,6 @@ import * as Schema from "effect/Schema";
 import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
-import { type CaptureClip, joinTiles, tileClip } from "./pngTiles.ts";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
@@ -152,7 +151,7 @@ const targetLocator = (
         detail: { staleRef: true },
       });
     }
-    return page.getByRef(nativeRef);
+    return page.locator(`aria-ref=${nativeRef}`);
   }
   // Playwright's strict locators reject ambiguous controls rather than acting on row one.
   return page.locator(selector);
@@ -551,39 +550,6 @@ const readPageMetrics = async (cdp: CDPSession) => {
   );
 };
 
-// Hidden native guests can leave CDP captures pending forever. This deadline also
-// releases a viewer's still-capture lock, which an agent snapshot may be waiting for.
-const NO_FRAMES =
-  "The browser is not producing screenshot frames. For a desktop tab the Onicode window is hidden: close the tab and open the page in a new one, which captures without the window.";
-
-/** What a capture of a page that paints nothing fails with. */
-export const noFrames = (message = NO_FRAMES) =>
-  new ServerBrowserOperationError({ tag: "PreviewAutomationExecutionError", message });
-
-/** `onExpired` is handed a promise that settles once the abandoned work is answered after all. */
-const withinFrameDeadline = <A>(
-  capture: Promise<A>,
-  onExpired?: (answered: Promise<void>) => void,
-  message = NO_FRAMES,
-) => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      onExpired?.(capture.then(constVoid, constVoid));
-      reject(noFrames(message));
-    }, SCREENSHOT_TIMEOUT_MS);
-  });
-  return Promise.race([capture, expired]).finally(() => clearTimeout(timer));
-};
-
-// A page whose script is busy answers no read. A capture waits its turn behind this one.
-const measuredForCapture = (cdp: CDPSession) =>
-  withinFrameDeadline(
-    readPageMetrics(cdp),
-    undefined,
-    "The page did not answer in time to be measured for a capture. Try again once it is idle.",
-  );
-
 /** Runs in the page's own isolated world, as the server has no image library. */
 const SHRINK_IMAGE = `async function (encoded, mimeType, width, height, quality) {
   const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
@@ -630,6 +596,7 @@ const shrinkImage = async (
   if (exceptionDetails) throw new Error("The snapshot could not shrink its screenshot.");
   return result.value as string;
 };
+
 // Never pass a clip scale: Chromium mirrors the top-left of the page into a `backdrop-filter`
 // in any capture it shrinks.
 export const captureViewport = async (
@@ -650,7 +617,17 @@ export const captureViewport = async (
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(noFrames()), timeoutMs);
+    timer = setTimeout(
+      () =>
+        reject(
+          new ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message:
+              "The browser is not producing screenshot frames. For a desktop tab, show or restore the Onicode window and try again.",
+          }),
+        ),
+      timeoutMs,
+    );
   });
   // Hidden native guests can leave CDP captures pending forever. This deadline also
   // releases a viewer's still-capture lock, which an agent snapshot may be waiting for.
@@ -705,114 +682,6 @@ export const captureViewport = async (
   }
 };
 
-/** Whether a desktop page answers a capture. In a hidden or covered window it paints nothing. */
-export const paints = (cdp: CDPSession) =>
-  captureViewport(cdp, { format: "jpeg", quality: 1 }).then(
-    () => true,
-    () => false,
-  );
-
-// The app's smallest window, which every desktop page paints at least.
-const SMALLEST_PAINTED = { width: 400, height: 360 };
-
-/**
- * How much of a desktop page Chromium paints, in display-independent pixels. Fails when the page
- * paints nothing, as in a hidden window: no capture of it would answer either.
- */
-export const paintedSize = async (cdp: CDPSession) => {
-  const page = await measuredForCapture(cdp);
-  const shown = pngSize(await captureViewport(cdp, { format: "png" }));
-  const display = page.ratio / page.zoom;
-  return {
-    width: Math.max(SMALLEST_PAINTED.width, Math.floor(shown.width / display)),
-    height: Math.max(SMALLEST_PAINTED.height, Math.floor(shown.height / display)),
-  };
-};
-
-const finite = (value: unknown) =>
-  typeof value === "number" && Number.isFinite(value) ? value : null;
-
-const clipOf = (value: unknown): CaptureClip | null => {
-  const clip =
-    typeof value === "object" && value !== null ? (value as Readonly<Record<string, unknown>>) : {};
-  const x = finite(clip.x);
-  const y = finite(clip.y);
-  const width = finite(clip.width);
-  const height = finite(clip.height);
-  const scale = clip.scale === undefined ? 1 : finite(clip.scale);
-  if (x === null || y === null || width === null || height === null || scale === null) return null;
-  return width > 0 && height > 0 && scale > 0 ? { x, y, width, height, scale } : null;
-};
-
-/**
- * A driver's `Page.captureScreenshot` on a desktop page. A clip larger than the page paints is
- * captured in tiles and joined, since Chromium repeats the page across a capture it cannot paint.
- * `onExpired` is told of a capture that missed its deadline: when Chromium answers it after all,
- * it puts back the emulation it saved when that capture began.
- */
-export const captureDesktopPage = async (
-  cdp: CDPSession,
-  params: Readonly<Record<string, unknown>>,
-  painted: () => Promise<{ readonly width: number; readonly height: number }>,
-  onExpired: (answered: Promise<void>) => void,
-) => {
-  const send = (clip?: CaptureClip) =>
-    withinFrameDeadline(
-      cdp.send("Page.captureScreenshot", { ...params, ...(clip ? { format: "png", clip } : {}) }),
-      onExpired,
-    );
-  const clip = clipOf(params.clip);
-  if (clip === null) return send();
-  const page = await measuredForCapture(cdp);
-  const plan = tileClip(clip, page.ratio / page.zoom, await painted());
-  if (plan.tiles.length === 1) return send();
-  const format = params.format ?? "png";
-  if (format !== "png" && format !== "jpeg" && format !== "webp") {
-    throw new Error(`The Browser panel cannot capture a region this large as ${String(format)}.`);
-  }
-  const tiles: Array<{ left: number; top: number; png: Buffer }> = [];
-  // As large as its tiles came back: how Chromium rounds a clip's last part pixel is its own.
-  let width = 0;
-  let height = 0;
-  for (const tile of plan.tiles) {
-    const { data } = await send(tile.clip);
-    const size = pngSize(data);
-    width = Math.max(width, tile.left + size.width);
-    height = Math.max(height, tile.top + size.height);
-    tiles.push({ left: tile.left, top: tile.top, png: Buffer.from(data, "base64") });
-  }
-  const joined = (await joinTiles(width, height, tiles)).toString("base64");
-  if (format === "png") return { data: joined };
-  const quality = finite(params.quality);
-  return {
-    data: await redrawInPage(
-      cdp,
-      joined,
-      {
-        width,
-        height,
-        type: `image/${format}`,
-        ...(quality === null ? {} : { quality: quality / 100 }),
-      },
-      `The page could not encode a region this large as ${format}. Capture it as PNG.`,
-    ),
-  };
-};
-
-// obu closes its connection on a CDP message above 224 MiB, and a capture travels in base64.
-const MAX_CAPTURE_REPLY_CHARS = 215 * 1024 * 1024;
-
-/** A capture a driver's connection carries, refused when its reply would close that connection. */
-export const carried = <A extends { readonly data: string }>(
-  shot: A,
-  limit = MAX_CAPTURE_REPLY_CHARS,
-) => {
-  if (shot.data.length <= limit) return shot;
-  throw new Error(
-    `The capture is ${Math.round((shot.data.length * 0.75) / 1_000_000)} MB as an image, more than the driver's connection carries. Capture a smaller size or scale.`,
-  );
-};
-
 export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
   answered(
     cdp
@@ -831,68 +700,14 @@ export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
       .then(() => captureViewport(cdp, { format: "jpeg", quality })),
   );
 
-/** Runs in the page's own isolated world, as the server has no image library. */
-const REDRAW_PNG = `async function (png, width, height, type, quality) {
-  const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
-  const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-  // Namespaced, as an XML document's createElement makes a plain element with no getContext.
-  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  context.imageSmoothingQuality = "high";
-  context.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-  const url = canvas.toDataURL(type, quality);
-  // A canvas too large to encode, or a type it cannot write, gives an empty or PNG URL instead.
-  if (!url.startsWith("data:" + type + ";base64,")) throw new Error("not encoded");
-  return url.slice(url.indexOf(",") + 1);
-}`;
-
-const redrawInPage = async (
-  cdp: CDPSession,
-  png: string,
-  target: {
-    readonly width: number;
-    readonly height: number;
-    readonly type: string;
-    readonly quality?: number;
-  },
-  failure: string,
-) => {
-  const { frameTree } = await cdp.send("Page.getFrameTree");
-  const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
-    frameId: frameTree.frame.id,
-    worldName: "oni-preview-screenshot",
-  });
-  const { result, exceptionDetails } = await cdp.send("Runtime.callFunctionOn", {
-    functionDeclaration: REDRAW_PNG,
-    executionContextId,
-    arguments: [
-      { value: png },
-      { value: target.width },
-      { value: target.height },
-      { value: target.type },
-      { value: target.quality },
-    ],
-    awaitPromise: true,
-    returnByValue: true,
-  });
-  if (exceptionDetails) throw new Error(failure);
-  return result.value as string;
-};
-
 const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   const size = pngSize(png);
-  return redrawInPage(
+  return shrinkImage(
     cdp,
     png,
-    {
-      width: Math.round(size.width * scale),
-      height: Math.round(size.height * scale),
-      type: "image/png",
-    },
-    "The snapshot could not shrink its screenshot.",
+    "image/png",
+    Math.round(size.width * scale),
+    Math.round(size.height * scale),
   );
 };
 
@@ -999,9 +814,8 @@ const capture = async (
   const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
   const filled = /^\s*- iframe (?:\[active\] )?\[ref=(\S+?)\].*:$/gm;
   for (const [, ref] of unread.length ? tree.matchAll(filled) : []) {
-    if (ref === undefined) continue;
     const iframe = await track("frames", () =>
-      input.page.getByRef(ref).elementHandle({ timeout: 2_000 }),
+      input.page.locator(`aria-ref=${ref}`).elementHandle({ timeout: 2_000 }),
     );
     if (!iframe) throw pageChanged();
     const frame = await track("frames", () => iframe.contentFrame());
@@ -1216,7 +1030,7 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
 };
 
 // Playwright's own timeout covers finding the element, not a page that stops answering the evaluation.
-const pageAnswer = async <A>(answer: Promise<A>, timeout: number, outcome?: string) => {
+const pageAnswer = async <A>(answer: Promise<A>, timeout: number) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -1224,10 +1038,7 @@ const pageAnswer = async <A>(answer: Promise<A>, timeout: number, outcome?: stri
         reject(
           new ServerBrowserOperationError({
             tag: "PreviewAutomationTimeoutError",
-            message:
-              outcome === undefined
-                ? `The page did not answer within ${timeout}ms. Check the field before retrying.`
-                : `The target was not found or the page did not answer within ${timeout}ms, so ${outcome}.`,
+            message: `The page did not answer within ${timeout}ms. Check the field before retrying.`,
             detail: { timeoutMs: timeout },
           }),
         ),
@@ -1296,7 +1107,6 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
-  const untyped = "no text was typed";
   const timeout = remaining();
   await using field = await pageAnswer(
     locator === null
@@ -1304,13 +1114,12 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
         page.evaluateHandle(textTarget, null)
       : locator.evaluateHandle(textTarget, input.clear, { timeout }),
     timeout,
-    untyped,
   );
   const element = field.asElement();
   if (!element) {
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationTargetNotEditableError",
-      message: `The target is not an enabled text field, so ${untyped}.`,
+      message: "The target is not an enabled text field, so no text was typed.",
     });
   }
 
@@ -1325,7 +1134,6 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
           ),
       ),
       remaining(),
-      untyped,
     );
     if (valueOnly) {
       await element.fill(input.text, { timeout: remaining() });
@@ -1337,7 +1145,6 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   await using guard = await pageAnswer(
     field.evaluateHandle(guardTyping, guardTimeout),
     guardTimeout,
-    untyped,
   );
   let interrupted = false;
   const interrupt = () => {
@@ -1421,22 +1228,17 @@ export const select = async (
 ): Promise<PreviewAutomationSelectResult> => {
   const locator = targetLocator(page, input)!;
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const deadline = Date.now() + timeout;
-  const options = await pageAnswer(
-    locator.evaluate(
-      (element) =>
-        element.tagName === "SELECT"
-          ? Array.from(
-              (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
-                .options,
-              ({ value, label }) => ({ value, label }),
-            )
-          : null,
-      undefined,
-      { timeout },
-    ),
-    timeout,
-    "nothing was selected",
+  const options = await locator.evaluate(
+    (element) =>
+      element.tagName === "SELECT"
+        ? Array.from(
+            (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
+              .options,
+            ({ value, label }) => ({ value, label }),
+          )
+        : null,
+    undefined,
+    { timeout },
   );
   if (options === null)
     throw new ServerBrowserOperationError({
@@ -1459,7 +1261,7 @@ export const select = async (
       resolved.length === choices.length
         ? resolved
         : choices.map((choice, index) => choice?.value ?? input.values[index]!),
-      { timeout: Math.max(1, deadline - Date.now()) },
+      { timeout },
     ),
   };
 };
@@ -1500,15 +1302,12 @@ export const press = async (page: Page, input: PreviewAutomationPressInput) => {
 export const scroll = async (page: Page, input: PreviewAutomationScrollInput) => {
   const delta = [input.deltaX ?? 0, input.deltaY ?? 0] as const;
   const locator = targetLocator(page, input);
-  const timeout = DEFAULT_TIMEOUT_MS;
-  await pageAnswer(
-    locator === null
-      ? // Page-side code is passed as source: the server compiles without DOM types.
-        page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`)
-      : locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta, { timeout }),
-    timeout,
-    "it may not have scrolled",
-  );
+  if (locator === null) {
+    // Page-side code is passed as source: the server compiles without DOM types.
+    await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
+    return;
+  }
+  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta);
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;

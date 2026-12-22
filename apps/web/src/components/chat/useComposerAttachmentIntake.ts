@@ -1,4 +1,5 @@
-import { msg, useMessages } from "gt-react";
+import { useMessages, msg } from "gt-react";
+
 import { getFormattingLocale } from "~/i18n/runtime";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
@@ -59,7 +60,6 @@ import { serializeComposerImages } from "./composerImagePersistence";
 import { pendingDraftWork } from "./pendingDraftWork";
 import {
   addPreparingComposerImages,
-  cancelHeldComposerSend,
   getPreparingComposerImages,
   isPreparingComposerImage,
   joinPreparedImagesToDraft,
@@ -99,10 +99,8 @@ export function useComposerAttachmentIntake(input: {
   readonly isRevertingCheckpointRef: RefObject<boolean>;
   readonly setThreadError: ChatComposerProps["setThreadError"];
   readonly countReservedAttachments: () => number;
-  readonly addComposerImagesToDraft: (
-    images: ComposerImageAttachment[],
-    options: { readonly onCapacityExceeded: (image: ComposerImageAttachment) => void },
-  ) => string[];
+  readonly addComposerImage: (image: ComposerImageAttachment) => string[];
+  readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
   readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
     readonly addedIds: ReadonlyArray<string>;
@@ -154,6 +152,7 @@ export function useComposerAttachmentIntake(input: {
     isRevertingCheckpointRef,
     setThreadError,
     countReservedAttachments,
+    addComposerImage,
     addComposerImagesToDraft,
     addComposerFilesToDraft,
     removeComposerImageFromDraft,
@@ -325,9 +324,6 @@ export function useComposerAttachmentIntake(input: {
         reservedCount += 1;
       }
     }
-    if (error !== null) {
-      cancelHeldComposerSend(attachmentTargetKey);
-    }
     setThreadError(threadId, error);
     let insertedAny = false;
     let stagedCount = 0;
@@ -358,7 +354,7 @@ export function useComposerAttachmentIntake(input: {
           type: "info",
           title: m(msg`Large paste attached as ${{ name: attached.name }}`),
           description: m(
-            msg`${{ size: formatAttachmentSize(attached.sizeBytes, getFormattingLocale(), m) }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
+            msg`${{ size: formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale()) }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
           ),
           data: { hideCopyButton: true },
         });
@@ -410,7 +406,6 @@ export function useComposerAttachmentIntake(input: {
           );
         }
         if (failure !== undefined) {
-          cancelHeldComposerSend(attachmentTargetKey);
           setThreadError(threadId, failure);
         }
         return stagedCount - stagedBefore === localPathFallbacks.length;
@@ -498,30 +493,32 @@ export function useComposerAttachmentIntake(input: {
         previewUrl: URL.createObjectURL(file),
         file,
       }));
-    // A recovered image can finish first and take the slot this one reserved.
-    const rejectedImageNames: string[] = [];
-    const capacityOptions = {
-      onCapacityExceeded: (image: ComposerImageAttachment) => rejectedImageNames.push(image.name),
-    };
+    const unrestoredImageNames: string[] = [];
     const draftStore = useComposerDraftStore.getState();
     const storedImageIds = joinPreparedImagesToDraft(
       () =>
         new Set(
           movedThread
-            ? draftStore.addImages(movedThread, nextImages, capacityOptions)
-            : addComposerImagesToDraft(nextImages, capacityOptions),
+            ? draftStore.addImages(movedThread, nextImages, {
+                onCapacityExceeded: (image) => unrestoredImageNames.push(image.name),
+              })
+            : nextImages.length === 1 && nextImages[0]
+              ? addComposerImage(nextImages[0])
+              : nextImages.length > 1
+                ? addComposerImagesToDraft(nextImages)
+                : [],
         ),
     );
     const completionErrors = [...compressionErrors]
       .filter(([id]) => isPreparingComposerImage(completionTargetKey, id))
       .map(([, message]) => message)
       .slice(-1);
-    // Keep the placeholders until the draft decides whether the images fit,
+    // Keep the placeholders until the draft decides whether the recovered images fit,
     // so a held send can be cancelled before the last placeholder disappears.
     const stillPreparingIds = removePreparingComposerImages(
       completionTargetKey,
       new Set(preparingImages.map((image) => image.id)),
-      { cancelSubmission: completionErrors.length > 0 || rejectedImageNames.length > 0 },
+      { cancelSubmission: completionErrors.length > 0 || unrestoredImageNames.length > 0 },
     );
     if (questionAttachmentTarget && !movedThread)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, -stillPreparingIds.size);
@@ -546,15 +543,11 @@ export function useComposerAttachmentIntake(input: {
     // now other work (a failed send, an overlapping paste) may have set a
     // thread error this call knows nothing about, and clearing it would
     // swallow that message.
-    if (rejectedImageNames.length > 0) {
+    if (unrestoredImageNames.length > 0) {
       completionErrors.push(
-        movedThread
-          ? m(
-              msg`${{ names: rejectedImageNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
-            )
-          : m(
-              msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
-            ),
+        m(
+          msg`${{ names: unrestoredImageNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
+        ),
       );
     }
     if (completionErrors.length > 0) {

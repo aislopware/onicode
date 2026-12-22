@@ -296,7 +296,7 @@ const fetchDirectoryEntries = Effect.fn("fetchDirectoryEntries")(function* (path
 });
 
 // Protocol composition reads `.fields` synchronously; suspend hides them.
-const EAGER_STRUCT_SCHEMAS = new Set(["V2TurnStartParams", "V2TurnSteerParams"]);
+const EAGER_STRUCT_SCHEMAS = new Set(["V2TurnStartParams"]);
 
 function collectSchemaEntries(
   chunk: string,

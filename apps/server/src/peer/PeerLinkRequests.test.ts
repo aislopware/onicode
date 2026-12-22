@@ -117,79 +117,67 @@ const scope: McpInvocationContext.McpInvocationScope = {
   issuedAt: 1,
 };
 
-/** A real orchestrator and links; the wrapper can hold a link in progress. */
-const makeLaptopWith = (
-  wrapLinks?: (links: PeerLinks.PeerLinks["Service"]) => PeerLinks.PeerLinks["Service"],
-) =>
-  Effect.gen(function* () {
-    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
-    const answering =
-      wrapLinks === undefined
-        ? linking
-        : Context.add(
-            linking,
-            PeerLinks.PeerLinks,
-            wrapLinks(Context.get(linking, PeerLinks.PeerLinks)),
-          );
-    // The orchestrator's own database, apart from the one links are kept in.
-    const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-    const layerDatabase = Layer.succeedContext(database);
-    const layerOrchestrator = Layer.mergeAll(
-      layerDatabase,
-      ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
-      ProviderReplayHarness.layerWithRegistry(
-        { name: "peer-link-requests" },
-        ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        {
-          databaseLayer: layerDatabase,
-          runEffectWorker: false,
-          continuationRequests: Layer.succeed(
-            ProviderContinuationRequests.ProviderContinuationRequests,
-            { offer: () => Effect.void, take: Effect.never },
-          ),
-        },
-      ),
-    );
-    const layerThreads = ThreadManagement.layer.pipe(
-      Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
-    );
-    const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
-      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provideMerge(PeerLinkRequests.layer),
-      Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provide(Layer.succeedContext(answering)),
-      Layer.provide(NodeCrypto.layer),
-      Layer.provideMerge(layerThreads),
-      Layer.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "oni-peer-link-requests-" }).pipe(
-          Layer.provide(NodeServices.layer),
+/** A real orchestrator and links. */
+const makeLaptop = Effect.gen(function* () {
+  const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+  // The orchestrator's own database, apart from the one links are kept in.
+  const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+  const layerDatabase = Layer.succeedContext(database);
+  const layerOrchestrator = Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "peer-link-requests" },
+      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      {
+        databaseLayer: layerDatabase,
+        runEffectWorker: false,
+        continuationRequests: Layer.succeed(
+          ProviderContinuationRequests.ProviderContinuationRequests,
+          { offer: () => Effect.void, take: Effect.never },
         ),
+      },
+    ),
+  );
+  const layerThreads = ThreadManagement.layer.pipe(
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+  );
+  const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(PeerLinkRequests.layer),
+    Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(Layer.succeedContext(linking)),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provideMerge(layerThreads),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "oni-peer-link-requests-" }).pipe(
+        Layer.provide(NodeServices.layer),
       ),
-      Layer.provide(NodeServices.layer),
-      Layer.fresh,
-    );
-    const here = yield* Layer.build(layerHere);
-    const server = Context.get(here, McpServer.McpServer);
-    return {
-      links: Context.get(answering, PeerLinks.PeerLinks),
-      requests: Context.get(here, PeerLinkRequests.PeerLinkRequests),
-      threads: Context.get(here, ThreadManagement.ThreadManagementService),
-      orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
-      sink: Context.get(here, EventSink.EventSinkV2),
-      projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
-      sql: Context.get(database, SqlClient.SqlClient),
-      call: (args: Record<string, unknown>, callScope = scope) =>
-        server
-          .callTool({ name: "oni_environment_link", arguments: args })
-          .pipe(
-            Effect.provideService(McpInvocationContext.McpInvocationContext, callScope),
-            Effect.provideService(McpSchema.McpServerClient, mcpClient),
-          ),
-    };
-  });
-const makeLaptop = makeLaptopWith();
+    ),
+    Layer.provide(NodeServices.layer),
+    Layer.fresh,
+  );
+  const here = yield* Layer.build(layerHere);
+  const server = Context.get(here, McpServer.McpServer);
+  return {
+    links: Context.get(linking, PeerLinks.PeerLinks),
+    requests: Context.get(here, PeerLinkRequests.PeerLinkRequests),
+    threads: Context.get(here, ThreadManagement.ThreadManagementService),
+    orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
+    sink: Context.get(here, EventSink.EventSinkV2),
+    projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
+    sql: Context.get(database, SqlClient.SqlClient),
+    call: (args: Record<string, unknown>, callScope = scope) =>
+      server
+        .callTool({ name: "oni_environment_link", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, callScope),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        ),
+  };
+});
 type Laptop = Effect.Success<typeof makeLaptop>;
 
 /** The laptop's thread, mid-turn when its agent asks, in `runtimeMode`. */

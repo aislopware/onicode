@@ -1,4 +1,8 @@
-import { BUILT_IN_THEME_ID } from "@onicode/shared/themePalettes";
+import {
+  MOBILE_DEFAULT_THEME_ID,
+  MOBILE_THEME_IDS,
+  type MobileThemeId,
+} from "@onicode/shared/themePalettes";
 
 import { SHOWCASE_SCENES, type ShowcaseScene } from "./mobile-showcase-environment.ts";
 
@@ -7,9 +11,9 @@ export type { ShowcaseScene };
 
 export type ShowcaseAppearance = "light" | "dark";
 
-export const SHOWCASE_THEMES = [BUILT_IN_THEME_ID] as const;
-const DEFAULT_SHOWCASE_THEME = BUILT_IN_THEME_ID;
-export type ShowcaseTheme = (typeof SHOWCASE_THEMES)[number];
+export const SHOWCASE_THEMES = MOBILE_THEME_IDS;
+const DEFAULT_SHOWCASE_THEME = MOBILE_DEFAULT_THEME_ID;
+export type ShowcaseTheme = MobileThemeId;
 
 export interface ShowcaseStoreAssetSpec {
   readonly store: "apple" | "google-play";
@@ -156,7 +160,7 @@ const config: ShowcaseConfig = {
       id: "pixel",
       platform: "android",
       avd: "Pixel_10_Pro",
-      // Apple Silicon defaults to ARM64; x86_64 KVM hosts override it.
+      // Apple Silicon defaults to ARM64; Blacksmith Linux CI overrides to x86_64 for KVM.
       abi: resolveShowcaseAndroidAbi(process.env.ONICODE_SHOWCASE_ANDROID_ABI),
       appearance: "dark",
       theme: DEFAULT_SHOWCASE_THEME,

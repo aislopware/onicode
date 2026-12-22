@@ -587,60 +587,6 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
-  it.effect(
-    "gives Antigravity an Onicode-owned temp directory that is removed with the process",
-    () => {
-      const agent = {
-        ...makeAgent({ binary: { "linux-x86_64": { archive: archiveUrl, cmd: "./agy" } } }),
-        id: "antigravity-acp",
-      };
-      return Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "oni-acp-registry-runtime-temp-",
-        });
-        const runtimeTempDir = `${cacheDir}/antigravity-tmp/acp-registry`;
-        yield* fileSystem.makeDirectory(`${runtimeTempDir}/run-killed/_MEI123`, {
-          recursive: true,
-        });
-        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
-          cacheDir,
-          toolsDir: `${cacheDir}/tools`,
-          runtimeTempDir,
-          registryUrl,
-        });
-        expect(yield* fileSystem.exists(`${runtimeTempDir}/run-killed`)).toBe(false);
-
-        const temp = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const resolved = yield* resolver.resolve(
-              settings({ agentId: "antigravity-acp" }),
-              "/workspace",
-              { TMPDIR: "/tmp" },
-            );
-            const directory = resolved.spawn.env?.TMPDIR ?? "";
-            expect(directory.startsWith(`${runtimeTempDir}/run-`)).toBe(true);
-            expect(yield* fileSystem.exists(directory)).toBe(true);
-            return directory;
-          }),
-        );
-        expect(yield* fileSystem.exists(temp)).toBe(false);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          layerResolver((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                new Response(request.url === registryUrl ? makeRegistry(agent) : "#!/bin/sh\n"),
-              ),
-            ),
-          ),
-        ),
-      );
-    },
-  );
-
   it.effect("keeps a prepared binary ready after the registry advances its version", () => {
     const makeBinaryAgent = (version: string) => ({
       ...makeAgent({
@@ -1226,9 +1172,7 @@ describe("AcpRegistrySupport", () => {
   });
 
   it.effect.each([
-    { name: "legacy registry", source: undefined, agentId: "example-agent", referenced: true },
     { name: "registry", source: "registry", agentId: "example-agent", referenced: true },
-    { name: "padded registry", source: "registry", agentId: " example-agent ", referenced: true },
     { name: "local command", source: "local", agentId: "example-agent", referenced: false },
   ] as const)(
     "checks $name references before uninstalling only managed binaries",

@@ -58,7 +58,7 @@ function nativeHost() {
   const host: sdk.MuseSdkHost = {
     connection: {
       mintCommandId: () => "command",
-      request: async (method: string) =>
+      request: async (method) =>
         method.startsWith("session/")
           ? {
               session: { sessionId: "command", modelId: "muse-wonder-1.0", activeTurnId: null },
@@ -77,7 +77,7 @@ function nativeHost() {
                 ],
               }
             : {},
-      command: async (_method: string, params: Record<string, unknown>) => ({
+      command: async (_method, params) => ({
         session: { sessionId: params.sessionId, modelId: "muse-wonder-1.0", activeTurnId: null },
         history: { items: [] },
       }),

@@ -72,7 +72,7 @@ export function focusRequestedPermission(open: boolean, trigger: HTMLElement | n
 }
 
 /** Focuses the checked permission in the menu this trigger opened. */
-function focusCheckedPermission(trigger: HTMLElement | null): void {
+export function focusCheckedPermission(trigger: HTMLElement | null): void {
   const popupId = trigger?.getAttribute("aria-controls");
   const popup = trigger && popupId ? trigger.ownerDocument.getElementById(popupId) : null;
   popup

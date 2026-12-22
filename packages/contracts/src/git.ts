@@ -393,7 +393,6 @@ export const GitCommandFailureReason = Schema.Literals([
   "branch_checked_out_in_worktree",
   "config_locked",
   "host_key_unverified",
-  "local_changes_would_be_overwritten",
   "not_a_repository",
   "path_already_exists",
   "push_hook_failed",
@@ -438,9 +437,28 @@ export class TextGenerationError extends Schema.TaggedError<TextGenerationError>
   }
 }
 
+/** Why GitManager, not the host, refused to open a pull request. Reported in analytics. */
+export const GitManagerFailureReason = Schema.Literals([
+  "branch-missing",
+  "branch-not-checked-out",
+  "worktree-stale",
+  "head-moved",
+  "detached-head",
+  "head-is-base",
+  "not-pushed",
+  "unpushed-commits",
+  "push-failed",
+  "upstream-not-recorded",
+  "push-hooks-unreadable",
+  "private-unsupported",
+  "body-not-written",
+]);
+export type GitManagerFailureReason = typeof GitManagerFailureReason.Type;
+
 export class GitManagerError extends Schema.TaggedError<GitManagerError>()("GitManagerError", {
   operation: Schema.String,
   cwd: Schema.String,
+  reason: ForwardCompatibleOptional(GitManagerFailureReason),
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {

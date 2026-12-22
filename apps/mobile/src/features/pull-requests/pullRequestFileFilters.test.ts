@@ -2,8 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildNativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import { buildReviewParsedDiff } from "../review/reviewModel";
 import {
-  fileJumpHoldsThroughFilters,
-  fileKeptThroughFilter,
   filterPullRequestTestFiles,
   filterPullRequestViewedFiles,
   shownPatchIndices,
@@ -46,13 +44,10 @@ describe("mobile PR test file filter", () => {
     const paths = viewedFilePaths(
       parsed,
       (path) => path !== "src/unread.ts",
-      (path) => path === "src/drafted.ts",
-      "src/opened.ts",
+      (path) => path === "src/opened.ts" || path === "src/drafted.ts",
     );
-    // The file held on screen stays, but turning the filter on hides it like any other.
     expect(paths).toEqual({
       viewed: ["src/read.ts", "src/opened.ts", "src/drafted.ts"],
-      hidable: ["src/read.ts", "src/opened.ts"],
       hidden: ["src/read.ts"],
     });
     const visible = filterPullRequestViewedFiles(parsed, new Set(paths.hidden));
@@ -66,53 +61,12 @@ describe("mobile PR test file filter", () => {
     expect(filterPullRequestViewedFiles(parsed, new Set())).toBe(parsed);
   });
 
-  it("holds the view on the nearest file a filter keeps, never on one it hides", () => {
-    const paths = ["a.ts", "b.ts", "c.ts", "d.ts"];
-    const viewed = new Set(["b.ts", "c.ts"]);
-    const hidesViewed = (path: string) => viewed.has(path);
-    expect(fileKeptThroughFilter(paths, "a.ts", hidesViewed)).toBe("a.ts");
-    expect(fileKeptThroughFilter(paths, "b.ts", hidesViewed)).toBe("d.ts");
-    expect(fileKeptThroughFilter(["a.ts", "b.ts", "c.ts"], "c.ts", hidesViewed)).toBe("a.ts");
-    // A pull request whose only file is viewed: hiding viewed files keeps nothing on screen.
-    expect(fileKeptThroughFilter(["b.ts"], "b.ts", hidesViewed)).toBeNull();
-    expect(fileKeptThroughFilter(paths, "b.ts", () => false)).toBe("b.ts");
-  });
-
-  it("re-runs a file jump only when a switched filter changes the files shown", () => {
-    const off = { hideTestFiles: false, hideViewedFiles: false };
-    const files = {
-      loaded: [{ path: "src/app.ts" }, { path: "src/app.test.ts" }],
-      includePath: undefined,
-      hiddenViewedPaths: [],
-    };
-    expect(fileJumpHoldsThroughFilters(off, off, files)).toBe(true);
-    // Every viewed file stays on screen (marked here, drafted on, or the link's target).
-    expect(fileJumpHoldsThroughFilters(off, { ...off, hideViewedFiles: true }, files)).toBe(true);
-    expect(
-      fileJumpHoldsThroughFilters(
-        off,
-        { ...off, hideViewedFiles: true },
-        { ...files, hiddenViewedPaths: ["src/app.ts"] },
-      ),
-    ).toBe(false);
-    expect(fileJumpHoldsThroughFilters(off, { ...off, hideTestFiles: true }, files)).toBe(false);
-    // The only test file is the guide's target, which the test filter keeps.
-    expect(
-      fileJumpHoldsThroughFilters(
-        off,
-        { ...off, hideTestFiles: true },
-        { ...files, includePath: "src/app.test.ts" },
-      ),
-    ).toBe(true);
-  });
-
   it("loads patches for the files the review will show, skipping hidden tests", () => {
     const files = ["a.test.ts", "b.test.ts", "c.test.ts", "d.ts", "e.test.ts", "f.ts", "g.ts"].map(
       (path) => ({ path }),
     );
     expect(shownPatchIndices(files, true, null)).toEqual([3, 5, 6]);
     expect(shownPatchIndices(files, true, 5)).toEqual([5, 6]);
-    expect(shownPatchIndices(files, true, 1)).toEqual([1]);
     expect(shownPatchIndices(files, false, null)).toEqual([0, 1, 2]);
   });
 });

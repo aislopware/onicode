@@ -1,14 +1,24 @@
+import type { AgentFeedbackMode } from "@onicode/contracts";
+
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
-/** PR, CI and issue tools are `oni.*` ops in `run_code`. Session-invariant, so a harness with a
- * native system-prompt append can carry it once per session. */
-export const CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-Link each PR you take over or push to with \`oni.pullRequests.link\` as your next call, every layer of a stack (\`linkMany\`); \`oni.pullRequests.create\` pushes the branch and links its PR itself. Skip PRs you only read and PRs named only as background. Link issues you take on or file with \`oni.issues.link\`. To monitor a PR, or when work you were asked for, such as a merge, waits on checks or reviews (even after an earlier unwatch): push first, \`oni.pullRequests.watch\`, then end your turn; no sleep or polling loops. A delegated child never watches; its last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Before handing back, \`oni.pullRequests.unwatch\` what you watch. Use \`oni.pullRequests.*\` and \`oni.ci.*\` for PRs and checks when available, so Onicode shows them; a forge CLI only when they aren't available or the user asks.
+/** None while agent feedback is off, so users who never opt in pay no context for it. */
+const AGENT_FEEDBACK_INSTRUCTIONS = {
+  off: "",
+  "on-request": "Use `oni_feedback` only when the user asks you to send Onicode feedback.",
+  auto: "`oni_feedback` reports are wanted and cheap. Send one, then continue, when a Onicode tool or `onicode` command fails or gives a wrong result, the user corrects how you use Onicode, or a Onicode capability you looked for is missing. Once per problem; also when the user asks. Only about Onicode, never the user's code or other tools.",
+} satisfies Record<AgentFeedbackMode, string>;
+
+/** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
+export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
+Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, call unwatch_pull_request on any PR you watch. When pull_request_* tools are listed, use them, ci_logs and ci_rerun for PRs and checks, not forge CLIs, unless the user asks. pull_request_create links for you.
+If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 
 /** Omit model and effort when the harness manages them dynamically. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
+  readonly agentFeedback?: AgentFeedbackMode;
   readonly model?: string | undefined;
   readonly modelName?: string | undefined;
   readonly reasoningEffort?: string | undefined;
@@ -26,13 +36,15 @@ export function buildRuntimeInstructions(runtime: {
   const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
   const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
   const runtimeInfo = `<runtime_info>In case you're asked: you are running in Onicode through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in Onicode's files viewer.</runtime_info>`;
+  const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
+  const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
-  return [
-    runtimeInfo,
-    ...(runtime.pullRequestLinking === false ? [] : [CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS]),
-    ...(workspace === "" ? [] : [workspace]),
-  ].join("\n\n");
+  const linked =
+    runtime.pullRequestLinking === false
+      ? runtimeInfo
+      : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
+  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
 }
 
 function toSingleLine(value: string): string {

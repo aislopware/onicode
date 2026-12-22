@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { OniLockup } from "../OniMark";
+import { OniWordmark } from "../OniWordmark";
 
 export function StandalonePage({ children }: { readonly children: ReactNode }) {
   return (
@@ -23,7 +23,11 @@ export function StandalonePageHeader({
   return (
     <>
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
-        <OniLockup aria-label="Onicode" className="h-3.5 w-auto shrink-0" role="img" />
+        <span className="flex items-baseline gap-1.5" role="img" aria-label="Onicode">
+          <OniWordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />
+          {/* oxlint-disable-next-line onicode/no-untranslated-copy -- product wordmark */}
+          <span className="text-lg font-medium tracking-tight">Code</span>
+        </span>
         {context ? <span className="text-sm">{context}</span> : null}
       </div>
       <h1 className="mt-6 text-xl leading-tight font-semibold">{title}</h1>

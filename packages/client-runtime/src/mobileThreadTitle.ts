@@ -1,19 +1,19 @@
-import { graphemeFloor, trimCutPrefix } from "@onicode/shared/String";
+import { graphemeCutIndex } from "@onicode/shared/String";
 
 // With a title menu UIKit moves the whole trailing group into More before it
 // truncates either label. It sizes each label by its first line, but exposes
 // the remaining text to accessibility too.
 function menuLine(text: string, width: number, fontSize: number) {
   let remaining = width / fontSize;
-  let offset = 0;
+  const characters: string[] = [];
   let cut = 0;
   for (const character of text) {
-    offset += character.length;
+    characters.push(character);
     remaining -= /[il .·-]/u.test(character) ? 0.32 : /[a-z0-9]/u.test(character) ? 0.6 : 1;
-    if (remaining >= 1) cut = offset;
+    if (remaining >= 1) cut = characters.length;
     if (remaining < 0) {
-      const end = graphemeFloor(text, cut);
-      const prefix = trimCutPrefix(text.slice(0, end), text.slice(end));
+      const end = graphemeCutIndex(characters, cut);
+      const prefix = characters.slice(0, end).join("").trimEnd();
       return `${prefix}…\n${text.slice(prefix.length)}`;
     }
   }

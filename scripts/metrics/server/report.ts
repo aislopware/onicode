@@ -76,7 +76,7 @@ export const Measured = Schema.Struct({
   scaling: Schema.optional(Scaling),
   streaming: Schema.optional(Window),
   soak: Schema.optional(Soak),
-  /** One desktop-like client attached over the WebSocket RPC, with N threads subscribed. */
+  /** One web-like client attached over the WebSocket RPC, with N threads subscribed. */
   clients: Schema.optional(
     Schema.Struct({
       /** The quiet window by subscribed thread count. */
@@ -186,29 +186,6 @@ export function parsePsCpuTime(text: string) {
 }
 
 /**
- * The environment a bench server inherits. Inherited `ONICODE_*` would send its traces to the
- * user's collector or turn on Tailscale Serve, so the bench sets each one it wants itself.
- */
-export function inheritedServerEnvironment(
-  host: Readonly<Record<string, string | undefined>>,
-  options: { readonly noAgentScope: boolean },
-): Record<string, string> {
-  const dropped = new Set([
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CONFIG_DIR",
-    ...(options.noAgentScope ? ["XDG_RUNTIME_DIR"] : []),
-  ]);
-  return Object.fromEntries(
-    Object.entries(host).filter(
-      (entry): entry is [string, string] =>
-        entry[1] !== undefined &&
-        !dropped.has(entry[0]) &&
-        !entry[0].toUpperCase().startsWith("ONICODE_"),
-    ),
-  );
-}
-
-/**
  * `--only`, `--threads` and `--soak` as run options. Thread counts must ascend because threads stay
  * open, so a lower count after a higher one would mislabel its window. A soak alone runs nothing else.
  */
@@ -274,7 +251,8 @@ export function flatten(measured: Measured): Map<string, number> {
 
 /**
  * How far a metric moves between runs of the same commit, and whether it moves little enough to
- * gate on. First match wins. Re-derive from A/A files with `server-metrics noise`.
+ * gate on. First match wins. Re-derive from A/A files with `server-metrics noise`; see
+ * docs/internals/performance-regressions.md for the runs these came from.
  */
 export interface NoiseRule {
   readonly pattern: RegExp;

@@ -133,7 +133,7 @@ describe("ACP Registry probe", () => {
           type: "select",
           options: [{ id: "ask", label: "Ask" }],
           currentValue: "ask",
-          agentMode: true,
+          role: "mode",
         },
       ],
       modelOptionIds: ["effort"],

@@ -9,6 +9,7 @@ import type { M } from "gt-i18n";
 import {
   formatThreadLink,
   guessThreadLinkRef,
+  hostedThreadLink,
   parseThreadLinkHref,
   replaceThreadLinks,
   threadLinkCandidates,
@@ -49,9 +50,6 @@ describe("thread link destinations", () => {
     expect(guessThreadLinkRef(there, [ref("elsewhere", "a%3A1"), ref("elsewhere", "a:1")])).toBe(
       null,
     );
-    // A v3 link's ids are exact, so a thread whose id decodes once more never stands in.
-    const exact = parseThreadLinkHref("oni-thread://v3/there/work%2520item")!;
-    expect(threadLinkCandidates(exact, local)).toEqual([ref("there", "work%20item")]);
   });
 });
 
@@ -84,19 +82,6 @@ describe("thread links", () => {
         title,
       ),
     ).toBe("[There](oni-thread://v2/there/t1) and [Here](oni-thread://v2/local/t1)");
-  });
-
-  it.each([
-    ["(", ")"],
-    ['"', '"'],
-    ["'", "'"],
-  ])("replaces thread autolinks after a blank line in a %s...%s title", (open, close) => {
-    for (const blankLine of ["\r\r", "\n\n", "\n \t\n", "\r\n\r\n"]) {
-      const markdown = `[x](https://example.com ${open}a${blankLine}<oni-thread://v2/there/t1>${close})`;
-      expect(replaceThreadLinks(markdown, () => "[There](oni-thread://v2/there/t1)")).toBe(
-        `[x](https://example.com ${open}a${blankLine}[There](oni-thread://v2/there/t1)${close})`,
-      );
-    }
   });
 
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
@@ -166,10 +151,7 @@ describe("thread links", () => {
       separated,
     );
     expect(labels).toEqual(["Label\u2028> > example"]);
-    for (const escaped of [
-      "\\``<oni-thread://v2/env-1/t1>`",
-      "\\```<oni-thread://v2/env-1/t1>``",
-    ]) {
+    for (const escaped of ["\\``<oni-thread://v2/env-1/t1>`", "\\```<oni-thread://v2/env-1/t1>``"]) {
       expect(threadLinkRefs(escaped, local)).toEqual([]);
     }
     const indented = "    <oni-thread://v2/local/demo>\n\nSee <oni-thread://v2/local/prose>";
@@ -215,9 +197,6 @@ describe("thread links", () => {
         local,
       ),
     ).toEqual([ref("there", "t1"), ref("local", "t%3A2"), ref("local", "t:2")]);
-    expect(
-      threadLinkRefs("<oni-thread://v3/team%2Fa/b> <oni-thread://v3/team/a%2Fb>", local),
-    ).toEqual([ref("team/a", "b"), ref("team", "a/b")]);
   });
 
   it("lists a message's thread links on runtimes whose matchAll omits named groups, such as Hermes", () => {
@@ -231,9 +210,9 @@ describe("thread links", () => {
         return match;
       });
     });
-    expect(
-      threadLinkRefs("<oni-thread://v2/local/t1> [a](oni-thread://v2/there/t2)", local),
-    ).toEqual([ref("local", "t1"), ref("there", "t2")]);
+    expect(threadLinkRefs("<oni-thread://v2/local/t1> [a](oni-thread://v2/there/t2)", local)).toEqual(
+      [ref("local", "t1"), ref("there", "t2")],
+    );
   });
 
   it("keeps a title's backslashes and markup characters as written", () => {
@@ -301,88 +280,128 @@ describe("thread links", () => {
     expect(parseThreadLinkHref(link.slice(1, -1))).toEqual(
       ref("env-1", "thread:delegated-task:mcp%3A1"),
     );
-    // Older clients read no v3, so only an environment a v2 link cannot name is written in it.
-    expect(formatThreadLink(ref("env-1", "work item"))).toBe("<oni-thread://v2/env-1/work%20item>");
-    const slashed = ref("team/a b", "t:1");
-    expect(formatThreadLink(slashed)).toBe("<oni-thread://v3/team%2Fa%20b/t%3A1>");
-    expect(parseThreadLinkHref("oni-thread://v3/team%2Fa%20b/t%3A1")).toEqual({
-      ...slashed,
-      exact: true,
-    });
   });
+});
 
+describe("hosted thread links", () => {
   it("reads either thread route on an app origin, and nothing else there", () => {
     const origins = ["https://onicode.example.com:8443"];
-    const thread = { environmentId: "env-1", threadId: "thread-1", exact: true };
+    const thread = { environmentId: "env-1", threadId: "thread-1", hosted: true };
     for (const path of ["/threads/env-1/thread-1", "/env-1/thread-1"]) {
-      expect(parseThreadLinkHref(`https://onicode.example.com:8443${path}`, origins)).toEqual(
-        thread,
-      );
+      expect(parseThreadLinkHref(`https://onicode.example.com:8443${path}`, origins)).toEqual(thread);
       expect(parseThreadLinkHref(`https://onicode.example.com:8443${path}`)).toBeNull();
       expect(parseThreadLinkHref(`https://onicode.example.com:9443${path}`, origins)).toBeNull();
-      expect(
-        parseThreadLinkHref(`https://onicode.example.com:8443${path}?x=1`, origins),
-      ).toBeNull();
+      expect(parseThreadLinkHref(`https://onicode.example.com:8443${path}?x=1`, origins)).toBeNull();
     }
-    for (const path of [
-      "/api/environment",
-      "/settings/about",
-      "/draft/draft-1",
-      "/remote-desktop/env-1",
-      "/a/b/c",
-    ]) {
+    for (const path of ["/api/environment", "/settings/about", "/draft/draft-1", "/a/b/c"]) {
       expect(parseThreadLinkHref(`https://onicode.example.com:8443${path}`, origins)).toBeNull();
     }
   });
 
-  it("leaves a thread link that is escaped or inside another link as written", () => {
-    const autolink = "<oni-thread://v2/there/t1>";
-    const relabeled = "[There](oni-thread://v2/there/t1)";
-    const title = titlesIn({ there: { t1: "There" } });
-    for (const [markdown, expected] of [
-      [`[ ${autolink} ](https://example.com)`],
-      [`[${autolink}](<https://example.com/a b> "Title")`],
-      [`[${autolink}]( https://example.com "Example")`],
-      [`[${autolink}](\n<https://example.com>)`],
-      [`[${autolink}](<> "two words")`],
-      [`[${autolink}]( "two words")`, `[${relabeled}]( "two words")`],
-      [`[${autolink}](<https://example.com/a\\>b>)`],
-      [
-        `[${autolink}]( https://example.com/a(b(c))) ${autolink}`,
-        `[${autolink}]( https://example.com/a(b(c))) ${relabeled}`,
-      ],
-      [
-        `[${autolink}](https://example.com/a\\(b) ${autolink}`,
-        `[${autolink}](https://example.com/a\\(b) ${relabeled}`,
-      ],
-      [
-        `[${autolink}](https://example.com/a(b ${autolink})`,
-        `[${relabeled}](https://example.com/a(b ${relabeled})`,
-      ],
-      [
-        `[${autolink}]( https://example.com) ${autolink}`,
-        `[${autolink}]( https://example.com) ${relabeled}`,
-      ],
-      [`[${autolink}](oni-thread://v2/local/id "Title")`],
-      [`[a](https://example.com/x_(y)) ${autolink}`, `[a](https://example.com/x_(y)) ${relabeled}`],
-      [`(${autolink}) **${autolink}**`, `(${relabeled}) **${relabeled}**`],
-      [`[[[ [old](oni-thread://v2/there/t1)`, `[[[ ${relabeled}`],
-      [`\\\\[old](oni-thread://v2/there/t1)`, `\\\\${relabeled}`],
-      [`\\\\\\\\[old](oni-thread://v2/there/t1)`, `\\\\\\\\${relabeled}`],
-      [`\\[old](oni-thread://v2/there/t1) \\${autolink}`],
-      [`\\[ ${autolink} ](https://example.com)`, `\\[ ${relabeled} ](https://example.com)`],
-    ] as const) {
-      expect(relabelThreadLinks(markdown, local, title)).toBe(expected ?? markdown);
-      expect(threadLinkRefs(markdown, local)).toEqual(
-        expected === undefined ? [] : [ref("there", "t1")],
-      );
-    }
+  it("escapes every id character a sentence or path could claim, and reads it back", () => {
+    const thread = ref("env.1", "thread:delegated/mcp%3A1.");
+    const link = hostedThreadLink(thread);
+    expect(link).toBe("https://app.t3.codes/threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
+    expect(parseThreadLinkHref(link)).toEqual({ ...thread, hosted: true });
+    expect(hostedThreadLink(thread, "https://preview.t3.codes/")).toMatch(
+      /^https:\/\/preview\.onicode\.codes\/threads\//,
+    );
+
+    const literal = ref("local", "task%3A1");
+    const literalUrl = hostedThreadLink(literal);
+    expect(literalUrl).toBe("https://app.t3.codes/threads/local/task%253A1");
+    expect(threadLinkCandidates(parseThreadLinkHref(literalUrl)!, local)).toEqual([literal]);
+    expect(threadLinkRefs(literalUrl, local)).toEqual([literal]);
+    expect(relabelThreadLinks(literalUrl, local, titlesIn({ local: { "task:1": "Other" } }))).toBe(
+      "Thread no longer available",
+    );
+    expect(
+      relabelThreadLinks(
+        literalUrl,
+        local,
+        titlesIn({ local: { "task%3A1": "Literal", "task:1": "Other" } }),
+      ),
+    ).toBe("[Literal](oni-thread://v2/local/task%3A1)");
   });
 
-  it("rewrites a thread link after many unclosed website links", () => {
-    const openers = "[x](".repeat(50_000);
-    expect(replaceThreadLinks(`${openers} <oni-thread://v2/local/prose>`, () => "linked")).toBe(
-      `${openers} linked`,
+  it("reads only a bare thread path on the hosted app", () => {
+    expect(parseThreadLinkHref("https://app.t3.codes/threads/env-1/thread-1")).toEqual({
+      ...ref("env-1", "thread-1"),
+      hosted: true,
+    });
+    expect(parseThreadLinkHref("https://app.t3.codes/threads/env.1/task.foo")).toEqual({
+      ...ref("env.1", "task.foo"),
+      hosted: true,
+    });
+    expect(parseThreadLinkHref("https://app.t3.codes/threads/local/task.")).toBeNull();
+    expect(parseThreadLinkHref("https://app.t3.codes/threads/env-1/thread-1?prompt=go")).toBeNull();
+    expect(parseThreadLinkHref("https://app.t3.codes/threads/env-1/thread-1/extra")).toBeNull();
+    expect(parseThreadLinkHref("https://app.t3.codes/threads/env-1")).toBeNull();
+    expect(parseThreadLinkHref("https://app.t3.codes/env-1/thread-1")).toBeNull();
+    expect(parseThreadLinkHref("https://evil.test/threads/env-1/thread-1")).toBeNull();
+  });
+
+  it("titles hosted links in every Markdown form and writes them as v2 links", () => {
+    const title = titlesIn({ there: { t1: "There" }, local: { "task.foo": "Dotted" } });
+    expect(
+      relabelThreadLinks(
+        [
+          "See https://app.t3.codes/threads/there/t1.",
+          "See https://app.t3.codes/threads/local/task.foo.",
+          "Did you check https://app.t3.codes/threads/there/t1?",
+          "(https://app.t3.codes/threads/there/t1?)",
+          "https://app.t3.codes/threads/there/t1?.x",
+          "[old](https://app.t3.codes/threads/there/t1)",
+          "<https://app.t3.codes/threads/there/t1>",
+          "`https://app.t3.codes/threads/there/t1`",
+          "https://app.t3.codes/threads/there/t1?prompt=go",
+          "https://app.t3.codes/threads/local/task.foo?prompt=go",
+          "https://app.t3.codes/threads/local/task.foo/extra",
+          "https://app.t3.codes/threads/local/mcp:launch:1234",
+          "https://app.t3.codes/threads/there/t1+extra https://app.t3.codes/threads/there/t1&a=1",
+          "https://app.t3.codes/threads/there/t1;v=2 https://app.t3.codes/threads/there/t1!v2",
+          "[https://app.t3.codes/threads/there/t1] https://app.t3.codes/threads/there/t1。",
+          'https://app.t3.codes/threads/there/t1&amp; https://app.t3.codes/threads/there/t1<a title="https://app.t3.codes/threads/there/t1">x</a>',
+          "“https://app.t3.codes/threads/there/t1” https://app.t3.codes/threads/there/t1’s https://app.t3.codes/threads/there/t1… https://app.t3.codes/threads/there/t1🎉",
+        ].join("\n"),
+        local,
+        title,
+      ),
+    ).toBe(
+      [
+        "See [There](oni-thread://v2/there/t1).",
+        "See [Dotted](oni-thread://v2/local/task.foo).",
+        "Did you check [There](oni-thread://v2/there/t1)?",
+        "([There](oni-thread://v2/there/t1)?)",
+        "https://app.t3.codes/threads/there/t1?.x",
+        "[There](oni-thread://v2/there/t1)",
+        "[There](oni-thread://v2/there/t1)",
+        "`https://app.t3.codes/threads/there/t1`",
+        "https://app.t3.codes/threads/there/t1?prompt=go",
+        "https://app.t3.codes/threads/local/task.foo?prompt=go",
+        "https://app.t3.codes/threads/local/task.foo/extra",
+        "https://app.t3.codes/threads/local/mcp:launch:1234",
+        "https://app.t3.codes/threads/there/t1+extra https://app.t3.codes/threads/there/t1&a=1",
+        "https://app.t3.codes/threads/there/t1;v=2 https://app.t3.codes/threads/there/t1!v2",
+        "[[There](oni-thread://v2/there/t1)] [There](oni-thread://v2/there/t1)。",
+        '[There](oni-thread://v2/there/t1)&amp; [There](oni-thread://v2/there/t1)<a title="https://app.t3.codes/threads/there/t1">x</a>',
+        "“[There](oni-thread://v2/there/t1)” [There](oni-thread://v2/there/t1)’s [There](oni-thread://v2/there/t1)… [There](oni-thread://v2/there/t1)🎉",
+      ].join("\n"),
+    );
+    expect(
+      relabelThreadLinks("https://app.t3.codes/threads/there/t1", local, () => undefined),
+    ).toBe("Thread on another machine");
+    expect(threadLinkRefs("Open https://app.t3.codes/threads/there/t%3A1", local)).toEqual([
+      ref("there", "t:1"),
+    ]);
+    expect(threadLinkRefs("https://app.t3.codes/threads/local/task.foo", local)).toEqual([
+      ref("local", "task.foo"),
+    ]);
+    expect(threadLinkRefs("|a|\n|-|\n|https://app.t3.codes/threads/local/t1|", local)).toEqual([
+      ref("local", "t1"),
+    ]);
+    expect(threadLinkRefs("https://app.t3.codes/threads/local/task.foo?prompt=go", local)).toEqual(
+      [],
     );
   });
 });

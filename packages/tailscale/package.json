@@ -6,10 +6,6 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
-    },
-    "./localApi": {
-      "types": "./src/localApi.ts",
-      "import": "./src/localApi.ts"
     }
   },
   "scripts": {
@@ -22,9 +18,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@tanstack/oracles": "catalog:",
     "@types/node": "catalog:",
-    "fast-check": "catalog:",
     "vite-plus": "catalog:"
   }
 }

@@ -52,17 +52,6 @@ vi.mock(import("~/state/session"), async (original) => ({
   usePreparedConnection: (() => Option.none()) as never,
   useEnvironmentScope: (() => false) as never,
 }));
-vi.mock(import("~/state/query"), async (original) => ({
-  ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: { links: [] },
-    error: null,
-    isPending: false,
-    isInitialLoading: false,
-    isRefreshing: false,
-    refresh: () => {},
-  })) as never,
-}));
 
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
 
@@ -114,10 +103,7 @@ describe("LinkEnvironmentDialog", () => {
   it("links a map machine at its reported address only if that address answers as it", async () => {
     await using _screen = await renderDialog();
 
-    await userEvent.fill(
-      page.getByPlaceholder("From Sharing & access there, or onicode pair"),
-      "CODE",
-    );
+    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or onicode pair"), "CODE");
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
@@ -135,10 +121,7 @@ describe("LinkEnvironmentDialog", () => {
       page.getByPlaceholder("https://box.example.ts.net"),
       " https://vm.example.ts.net ",
     );
-    await userEvent.fill(
-      page.getByPlaceholder("From Sharing & access there, or onicode pair"),
-      "CODE",
-    );
+    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or onicode pair"), "CODE");
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
@@ -202,10 +185,7 @@ describe("LinkEnvironmentDialog", () => {
       page.getByPlaceholder("https://box.example.ts.net"),
       "https://other.example",
     );
-    await userEvent.fill(
-      page.getByPlaceholder("From Sharing & access there, or onicode pair"),
-      "CODE",
-    );
+    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or onicode pair"), "CODE");
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());

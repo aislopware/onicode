@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
   type ManagedPolicySummary,
@@ -30,6 +32,8 @@ const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySu
       ),
     ),
     Layer.provide(FetchHttpClient.layer),
+    Layer.provide(NodeServices.layer),
+    Layer.provide(NodeCrypto.layer),
   );
 
 const request = {
@@ -76,14 +80,12 @@ it.effect.each([
     expect(yield* generators.runner(ProviderInstanceId.make("codex"))).toBeUndefined();
 
     upstream.mockResolvedValueOnce(
-      Response.json({ error: { message: "Incorrect API key provided: secret" } }, { status: 401 }),
+      Response.json({ error: { message: "Incorrect API key provided" } }, { status: 401 }),
     );
     const failure = yield* Effect.flip(
       run!(request).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
     );
-    expect(failure.detail).toMatch(
-      /rejected the API key: Incorrect API key provided: \[REDACTED\]$/,
-    );
+    expect(failure.detail).toMatch(/rejected the API key: Incorrect API key provided$/);
   }),
 );
 

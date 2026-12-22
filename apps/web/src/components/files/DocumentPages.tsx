@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { MinusIcon, PlusIcon, RotateCcwIcon } from "~/icons";
+import { MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
@@ -71,7 +71,6 @@ export function sanitizeDocumentHtml(source: string): string {
       "data-rtf-whitespace",
     ],
   });
-  if (fragment === null) return "";
   for (const image of fragment.querySelectorAll("img")) {
     if (
       !/^data:image\/(png|jpe?g|gif|webp);base64,[a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2}$/i.test(
@@ -119,7 +118,7 @@ export default function DocumentPages(props: {
   return (
     <>
       {!props.output ? (
-        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-1 text-xs text-muted-foreground">
+        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1 text-muted-foreground tabular-nums" role="status">
             {props.details}
           </span>

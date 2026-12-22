@@ -15,7 +15,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@onicode/contracts";
-import { ChevronRightIcon, WorkflowIcon } from "~/icons";
+import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -148,7 +148,7 @@ function WorkflowMemberRow(props: {
                 {...trigger((intent) => props.onOpenThread(threadId, intent))}
                 className={cn(
                   className,
-                  "cursor-pointer transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  "cursor-pointer transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
                 )}
               />
             )
@@ -177,13 +177,13 @@ function WorkflowMemberRow(props: {
           </span>
           {member.cached || member.startedAt ? (
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              <WorkflowMemberElapsed environmentId={props.environmentId} member={member} />
+              <WorkflowMemberElapsed member={member} />
             </span>
           ) : null}
           {threadId !== null ? (
             <ChevronRightIcon
               aria-hidden
-              className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover/subagent:text-foreground"
+              className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground"
             />
           ) : null}
         </TooltipTrigger>
@@ -199,7 +199,7 @@ function WorkflowMemberRow(props: {
             )}
             providers={props.providers}
             driver={props.driver}
-            elapsed={<WorkflowMemberElapsed environmentId={props.environmentId} member={member} />}
+            elapsed={<WorkflowMemberElapsed member={member} />}
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}

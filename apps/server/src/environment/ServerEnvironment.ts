@@ -20,11 +20,11 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
-import { readAlwaysOn } from "./alwaysOn.ts";
-import { resolveServerSelfUpdateCapability } from "../service/selfUpdate.ts";
-import { resolveServiceLauncherMode } from "../service/serviceLauncherClient.ts";
+import { readAlwaysOn } from "../cloud/alwaysOn.ts";
+import { readAgentActivityPublishingActive } from "../cloud/config.ts";
+import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
+import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
-import * as ServerVersionPolicy from "../versionPolicy.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -189,22 +189,11 @@ const makeIdentity = Effect.gen(function* () {
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const identity = yield* ServerEnvironmentIdentity;
   const hostPlatform = yield* HostProcess.Platform;
   const hostArchitecture = yield* HostProcess.Architecture;
-  const hostEnv = yield* HostProcess.Environment;
   const hostLibc = hostPlatform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
-  const hasExplicitBrokerOverride = Boolean(
-    hostEnv.ONICODE_BROKER_SOCKET?.trim() || hostEnv.ONICODE_BROKER_PATH?.trim(),
-  );
-  const platformSupportsBundledBroker =
-    (hostPlatform === "darwin" || (hostPlatform === "linux" && hostLibc === "gnu")) &&
-    (hostArchitecture === "arm64" || hostArchitecture === "x64");
-  const secretBrokerSupported =
-    hostEnv.ONICODE_SECRET_BROKER_ENABLED?.trim() !== "0" &&
-    (platformSupportsBundledBroker || hasExplicitBrokerOverride);
   const environmentId = yield* identity.getEnvironmentId;
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
   // Host label and machine probes spawn OS commands; run them concurrently with startup and join on descriptor reads.
@@ -236,37 +225,132 @@ export const make = Effect.gen(function* () {
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
     ...(databaseMigration === undefined ? {} : { databaseMigration }),
     capabilities: {
+      repositoryIdentity: true,
+      connectionProbe: true,
+      attachmentUploads: true,
+      accessTokenRenewal: true,
+      sessionKeyPairing: true,
+      questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
-      ...(secretBrokerSupported ? { secretLeases: true, secretBroker: true } : {}),
+      pullRequests: true,
+      pullRequestChecks: true,
+      issues: true,
+      linkedThreadRefreshes: true,
+      issueLinkedThreads: true,
+      gitLabIssueSummaries: true,
+      issueTrackerAccounts: true,
+      sideChats: true,
+      vcsBranchStatus: true,
+      inlineMessageContext: true,
+      requiredWorktreeBootstrap: true,
+      worktreeLaunchWithoutBaseRef: true,
+      threadSettlement: true,
+      threadAutoSettlement: true,
+      storageCleanup: true,
+      storageCleanupRun: true,
+      databaseStorage: true,
+      otlpEndpointCheck: true,
+      textGeneratorUpdates: true,
+      agentMcpServerUpdates: true,
+      secretSourceCheck: true,
+      projectWorktreeCleanup: true,
+      settledWorktreeCleanup: true,
+      worktreesDirectory: true,
       ...(hostPlatform === "darwin" ? { fastWorktreeCheckout: true } : {}),
+      threadAutoSettlementScope: true,
+      threadRestartContinuation: true,
+      projectSettingsOverrides: true,
+      projectProviderInstanceOverrides: true,
+      threadSnooze: true,
+      threadForceStop: true,
+      hostPressure: true,
+      environmentThemes: true,
+      usageLimitSources: true,
+      providerWorkspaceSnapshotsOnDemand: true,
+      modelCatalogRefresh: true,
+      usagePriceOverrides: true,
+      usageModelAliases: true,
+      threadPinning: true,
+      threadPinReorder: true,
+      threadActiveReorder: true,
+      threadAutoSettleOptOut: true,
+      threadProjectFromScratch: true,
+      threadTitleRegeneration: true,
+      commandOutputStreaming: true,
+      threadVisitedTracking: true,
+      threadPullRequests: true,
+      threadPullRequestWatch: true,
+      pullRequestStackActions: true,
+      threadPullRequestLinking: true,
+      serverResolvedCommandContext: true,
+      threadStop: true,
+      threadWorkspaceMoves: true,
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
+      previewTunnelSetting: true,
+      environmentIcon: true,
+      environmentName: true,
+      projectCloneTracking: true,
+      projectOrganization: true,
+      ignoredFileListing: true,
+      ignoredFileSearch: true,
       windowsDrivePaths,
+      triage: true,
+      oneTimeSchedules: true,
+      freshContext: true,
+      scheduledTaskThreadModes: true,
+      scheduledTaskSendMode: true,
+      scheduledTaskGateScripts: true,
+      npmReleaseLookup: true,
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
+      cloudVoiceTranscription: true,
+      voicePcm16: true,
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
       ...(serverInstallation === null ? {} : { serverInstallation }),
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
         ? { serverSelfUpdateProgress: true }
         : {}),
       ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
-      ...(desktopAppUpdate ? { desktopAppUpdate: true } : {}),
+      ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
+      serverBrowser: true,
+      peerLinks: true,
+      threadGroups: true,
+      mcpModeLimitHeader: true,
+      linkFence: true,
+      linkThreadStream: true,
+      linkClientPairing: true,
+      linkPairingForLink: true,
+      threadImport: true,
+      runScopedThreadWait: true,
+      mcpApprovalCodes: true,
+      peerLinkPairingCodes: true,
+      mcpHostedApproval: true,
+      shellThreadFamilies: true,
+      shellOlderSettled: true,
+      htmlPreviewTheme: true,
+      agentFeedback: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };
 
-  // Uptime changes at runtime, so it is read per request. The descriptor is the clients' liveness
-  // probe: when file I/O stalls, answer with the last value read and keep one shared read in flight
-  // instead of hanging.
+  // Publishing opt-in, relay links and uptime change at runtime (also from the `t3 connect` CLI),
+  // so they are read per request. The descriptor is the clients' liveness probe: when file I/O
+  // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
-  let lastAlwaysOn: boolean | undefined = undefined;
-  let pendingRead: Deferred.Deferred<boolean | undefined> | undefined;
+  const readRuntimeFields = Effect.all({
+    agentActivityPublishing: readAgentActivityPublishingActive(secrets),
+    alwaysOn: readAlwaysOn(secrets),
+  });
+  type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
+  let lastRuntimeFields: RuntimeFields = { agentActivityPublishing: false, alwaysOn: undefined };
+  let pendingRead: Deferred.Deferred<RuntimeFields> | undefined;
   const startRead = Effect.suspend(() => {
     if (pendingRead !== undefined) return Effect.succeed(pendingRead);
-    const read = Deferred.makeUnsafe<boolean | undefined>();
+    const read = Deferred.makeUnsafe<RuntimeFields>();
     pendingRead = read;
-    return readAlwaysOn(secrets).pipe(
-      Effect.tap((alwaysOn) =>
+    return readRuntimeFields.pipe(
+      Effect.tap((fields) =>
         Effect.sync(() => {
-          lastAlwaysOn = alwaysOn;
+          lastRuntimeFields = fields;
         }),
       ),
       Effect.ensuring(
@@ -279,9 +363,9 @@ export const make = Effect.gen(function* () {
       Effect.as(read),
     );
   }).pipe(Effect.uninterruptible);
-  const alwaysOn = startRead.pipe(
+  const runtimeFields = startRead.pipe(
     Effect.flatMap((read) => Deferred.await(read).pipe(Effect.timeoutOption("1 second"))),
-    Effect.map(Option.getOrElse(() => lastAlwaysOn)),
+    Effect.map(Option.getOrElse(() => lastRuntimeFields)),
   );
 
   // A settings `environmentName` renames this environment live; empty uses the machine's name.
@@ -300,27 +384,20 @@ export const make = Effect.gen(function* () {
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     getDescriptor: Effect.gen(function* () {
-      const [{ label: machineLabel, machine }, alwaysOnValue, name, minClientVersion] =
-        yield* Effect.all(
-          [
-            Fiber.join(hostMetadataFiber),
-            alwaysOn,
-            environmentName,
-            versionPolicy.getEffectiveMinClientVersion,
-          ],
-          { concurrency: "unbounded" },
-        );
+      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =
+        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
+          concurrency: "unbounded",
+        });
       return {
         ...baseDescriptor,
-        minClientVersion,
-        ...(versionPolicy.allowVersionMismatch ? { allowVersionMismatch: true as const } : {}),
         label: name || machineLabel,
         platform: {
           os: platformOs(hostPlatform),
           arch: platformArch(hostArchitecture),
           ...(machine === null ? {} : { machine }),
         },
-        ...(alwaysOnValue === undefined ? {} : { alwaysOn: alwaysOnValue }),
+        ...(alwaysOn === undefined ? {} : { alwaysOn }),
+        capabilities: { ...baseDescriptor.capabilities, agentActivityPublishing },
       };
     }),
   });

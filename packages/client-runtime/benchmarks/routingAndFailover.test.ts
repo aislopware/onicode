@@ -19,11 +19,13 @@ const ROUTING_CEILINGS = {
   "failover-lan-to-tailnet-ms": 4_000,
   // Tailnet intentionally uses CONNECTION_PROBE_TIMEOUT (15s) on blackhole to tolerate DERP spikes;
   // this ceiling guards that failover adds <= 1s of overhead on top of that 15s probe.
-  "failover-tailnet-to-public-ms": 16_000,
+  "failover-tailnet-to-relay-ms": 16_000,
   "failover-open-sockets": 1,
   "flapping-lan-drops-in-10m": 2,
   "refused-lan-http-requests-in-30m": 15,
   "silent-lan-tailnet-http-probes-in-30m": 10,
+  "relay-refused-dead-direct-attempt-ms": 6_000,
+  "relay-refused-dead-direct-http-probes": 4,
   "mobile-long-resume-dead-socket-ms": 1_500,
   "mobile-long-resume-open-sockets": 1,
   "cold-start-remembered-route-ms": 150,
@@ -84,33 +86,32 @@ const measureTimeUntil = <E>(waiter: Effect.Effect<void, E>, stepMs: number, max
 const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")(function* () {
   const lanOrigin = "http://192.168.1.70:3773";
   const tailnetOrigin = "http://100.101.102.70:3773";
-  const publicOrigin = "https://remote-tier3.example.test";
+  const relayOrigin = "https://tunnel-tier3.example.test";
   const box = Story.Host.define("bench-tier3", {
     label: "3-Tier Box",
     httpBaseUrl: lanOrigin,
-    aliasOrigins: [tailnetOrigin, publicOrigin],
+    aliasOrigins: [tailnetOrigin, relayOrigin],
   });
 
   let lanToTailnetMs = 0;
-  let tailnetToPublicMs = 0;
+  let tailnetToRelayMs = 0;
   let maxOpenSockets = 0;
 
   yield* Story.make({
     name: "bench-3-tier-failover",
+    initialCloudAccount: { accountId: "account-1" },
     hosts: [box],
   })(
+    Story.Relay.linkHost(box, { httpBaseUrl: relayOrigin }),
     Story.Client.registerBearer(box, { httpBaseUrl: lanOrigin, connectionId: "bearer:lan-tier3" }),
     Story.Client.registerBearer(box, {
       httpBaseUrl: tailnetOrigin,
       connectionId: "bearer:tail-tier3",
     }),
-    Story.Client.registerBearer(box, {
-      httpBaseUrl: publicOrigin,
-      connectionId: "bearer:public-tier3",
-    }),
+    Story.Client.registerRelay(box),
     Story.Client.awaitConnected(box, { minGeneration: 1 }),
     Story.do(
-      "blackhole LAN -> failover to Tailnet, then blackhole Tailnet -> failover to Public",
+      "blackhole LAN -> failover to Tailnet, then blackhole Tailnet -> failover to Relay",
       (state) =>
         Effect.gen(function* () {
           const host = state.host(box);
@@ -135,19 +136,19 @@ const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")
           yield* TestClock.adjust("500 millis");
           maxOpenSockets = Math.max(maxOpenSockets, countOpenSockets(host.sockets));
 
-          // 2. Blackhole Tailnet + network-changed -> failover to Public.
+          // 2. Blackhole Tailnet + network-changed -> failover to Relay.
           host.endpointBehavior(tailnetOrigin).httpSilent = true;
           host.endpointBehavior(tailnetOrigin).socketSilent = true;
           yield* state.platform.emitWakeup("network-changed");
-          tailnetToPublicMs = yield* measureTimeUntil(
+          tailnetToRelayMs = yield* measureTimeUntil(
             state
               .awaitState(box.environmentId, (s) => s.phase === "connected" && s.generation >= 3)
               .pipe(Effect.asVoid),
             100,
             400,
           );
-          expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
-            publicOrigin,
+          expect((yield* state.currentPrepared(box.environmentId))?.target._tag).toBe(
+            "RelayConnectionTarget",
           );
           yield* TestClock.adjust("500 millis");
           maxOpenSockets = Math.max(maxOpenSockets, countOpenSockets(host.sockets));
@@ -155,25 +156,27 @@ const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")
     ),
   );
 
-  return { lanToTailnetMs, tailnetToPublicMs, maxOpenSockets };
+  return { lanToTailnetMs, tailnetToRelayMs, maxOpenSockets };
 });
 
 const measureFlappingLanOver10m = Effect.fn("routingBenchmark.flappingLan")(function* () {
   const lanOrigin = "http://192.168.1.71:3773";
-  const publicOrigin = "https://remote-flap.example.test";
+  const relayOrigin = "https://tunnel-flap.example.test";
   const box = Story.Host.define("bench-flap", {
     label: "Flapping LAN Box",
     httpBaseUrl: lanOrigin,
-    aliasOrigins: [publicOrigin],
+    aliasOrigins: [relayOrigin],
   });
 
   let lanDropsIn10m = 0;
 
   yield* Story.make({
     name: "bench-flapping-lan",
+    initialCloudAccount: { accountId: "account-1" },
     hosts: [box],
   })(
-    Story.do("start on Public while LAN is down, then make LAN flap every 500ms for 10m", (state) =>
+    Story.Relay.linkHost(box, { httpBaseUrl: relayOrigin }),
+    Story.do("start on Relay while LAN is down, then make LAN flap every 500ms for 10m", (state) =>
       Effect.gen(function* () {
         const host = state.host(box);
         host.endpointBehavior(lanOrigin).httpSilent = true;
@@ -182,14 +185,11 @@ const measureFlappingLanOver10m = Effect.fn("routingBenchmark.flappingLan")(func
           httpBaseUrl: lanOrigin,
           connectionId: "bearer:lan-flap",
         }).run(state);
-        yield* Story.Client.registerBearer(box, {
-          httpBaseUrl: publicOrigin,
-          connectionId: "bearer:public-flap",
-        }).run(state);
+        yield* Story.Client.registerRelay(box).run(state);
         yield* TestClock.adjust("600 millis");
         yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
-        expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
-          publicOrigin,
+        expect((yield* state.currentPrepared(box.environmentId))?.target._tag).toBe(
+          "RelayConnectionTarget",
         );
 
         // LAN starts answering HTTP 200 and opening WS, then drops 500ms after connecting.
@@ -199,13 +199,13 @@ const measureFlappingLanOver10m = Effect.fn("routingBenchmark.flappingLan")(func
 
         // Simulate 10 minutes in 400ms steps (< ROUTE_CHECK_HEAD_START_MS = 500ms so async LAN
         // descriptor fetches settle before head-start expires): whenever connected on LAN, drop it.
-        let publicConnectedSteps = 0;
+        let relayConnectedSteps = 0;
         for (let step = 0; step < 1_500; step += 1) {
           yield* TestClock.adjust("400 millis");
           const s = yield* state.currentState(box.environmentId);
           const p = yield* state.currentPrepared(box.environmentId);
-          if (s?.phase === "connected" && p?.httpBaseUrl.includes(publicOrigin)) {
-            publicConnectedSteps += 1;
+          if (s?.phase === "connected" && p?.target._tag === "RelayConnectionTarget") {
+            relayConnectedSteps += 1;
           }
           if (s?.phase === "connected" && p?.httpBaseUrl.includes(lanOrigin)) {
             const openLan = host.sockets.filter(
@@ -220,9 +220,9 @@ const measureFlappingLanOver10m = Effect.fn("routingBenchmark.flappingLan")(func
           }
         }
         // Guard against "fixing" flapping by never attempting LAN or by staying offline:
-        // the client must upgrade to LAN at least once, drop it, and then stay stably on Public.
+        // the client must upgrade to LAN at least once, drop it, and then stay stably on Relay.
         expect(lanDropsIn10m).toBeGreaterThanOrEqual(1);
-        expect(publicConnectedSteps).toBeGreaterThanOrEqual(1_400);
+        expect(relayConnectedSteps).toBeGreaterThanOrEqual(1_400);
       }),
     ),
   );
@@ -232,21 +232,23 @@ const measureFlappingLanOver10m = Effect.fn("routingBenchmark.flappingLan")(func
 
 const measureRefusedLanProbesIn30m = Effect.fn("routingBenchmark.refusedLan30m")(function* () {
   const lanOrigin = "http://192.168.1.72:3773";
-  const publicOrigin = "https://remote-refused.example.test";
+  const relayOrigin = "https://tunnel-refused.example.test";
   const box = Story.Host.define("bench-refused-30m", {
     label: "Refused LAN Box",
     httpBaseUrl: lanOrigin,
-    aliasOrigins: [publicOrigin],
+    aliasOrigins: [relayOrigin],
   });
 
   let refusedLanHttpRequests = 0;
 
   yield* Story.make({
     name: "bench-refused-lan-30m",
+    initialCloudAccount: { accountId: "account-1" },
     hosts: [box],
   })(
+    Story.Relay.linkHost(box, { httpBaseUrl: relayOrigin }),
     Story.do(
-      "connect on Public while LAN refuses ws-ticket with 401 and measure probes over 30m",
+      "connect on Relay while LAN refuses ws-ticket with 401 and measure probes over 30m",
       (state) =>
         Effect.gen(function* () {
           const host = state.host(box);
@@ -267,7 +269,7 @@ const measureRefusedLanProbesIn30m = Effect.fn("routingBenchmark.refusedLan30m")
                 )
               : Effect.succeed(
                   Response.json({
-                    ticket: `public-ticket-${++ticketCount}`,
+                    ticket: `relay-ticket-${++ticketCount}`,
                     expiresAt: "2099-01-01T00:00:00.000Z",
                   }),
                 ),
@@ -276,14 +278,11 @@ const measureRefusedLanProbesIn30m = Effect.fn("routingBenchmark.refusedLan30m")
             httpBaseUrl: lanOrigin,
             connectionId: "bearer:lan-refused",
           }).run(state);
-          yield* Story.Client.registerBearer(box, {
-            httpBaseUrl: publicOrigin,
-            connectionId: "bearer:public-refused",
-          }).run(state);
+          yield* Story.Client.registerRelay(box).run(state);
           yield* TestClock.adjust("600 millis");
           yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
-          expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
-            publicOrigin,
+          expect((yield* state.currentPrepared(box.environmentId))?.target._tag).toBe(
+            "RelayConnectionTarget",
           );
 
           const countLanHttp = () =>
@@ -303,21 +302,23 @@ const measureRefusedLanProbesIn30m = Effect.fn("routingBenchmark.refusedLan30m")
 const measureSilentDirectProbesIn30m = Effect.fn("routingBenchmark.silentDirect30m")(function* () {
   const lanOrigin = "http://192.168.1.73:3773";
   const tailnetOrigin = "http://100.101.102.73:3773";
-  const publicOrigin = "https://remote-silent.example.test";
+  const relayOrigin = "https://tunnel-silent.example.test";
   const box = Story.Host.define("bench-silent-30m", {
     label: "Silent Direct Box",
     httpBaseUrl: lanOrigin,
-    aliasOrigins: [tailnetOrigin, publicOrigin],
+    aliasOrigins: [tailnetOrigin, relayOrigin],
   });
 
   let silentDirectProbes = 0;
 
   yield* Story.make({
     name: "bench-silent-direct-30m",
+    initialCloudAccount: { accountId: "account-1" },
     hosts: [box],
   })(
+    Story.Relay.linkHost(box, { httpBaseUrl: relayOrigin }),
     Story.do(
-      "connect on Public while LAN + Tailnet are silent and measure probes over 30m",
+      "connect on Relay while LAN + Tailnet are silent and measure probes over 30m",
       (state) =>
         Effect.gen(function* () {
           const host = state.host(box);
@@ -334,10 +335,7 @@ const measureSilentDirectProbesIn30m = Effect.fn("routingBenchmark.silentDirect3
             httpBaseUrl: tailnetOrigin,
             connectionId: "bearer:tail-silent",
           }).run(state);
-          yield* Story.Client.registerBearer(box, {
-            httpBaseUrl: publicOrigin,
-            connectionId: "bearer:public-silent",
-          }).run(state);
+          yield* Story.Client.registerRelay(box).run(state);
           yield* TestClock.adjust("600 millis");
           yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
           // Drain initial 2.5s route-check fibers before starting the 30-minute steady-state count.
@@ -359,6 +357,64 @@ const measureSilentDirectProbesIn30m = Effect.fn("routingBenchmark.silentDirect3
 
   return silentDirectProbes;
 });
+
+const measureRelayRefusedDeadDirectAttempt = Effect.fn("routingBenchmark.relayRefusedDeadDirect")(
+  function* () {
+    const lanOrigin = "http://192.168.1.74:3773";
+    const tailnetOrigin = "http://100.101.102.74:3773";
+    const relayOrigin = "https://tunnel-refused-dead.example.test";
+    const box = Story.Host.define("bench-relay-refused-dead", {
+      label: "Relay Refused Dead Direct",
+      httpBaseUrl: lanOrigin,
+      aliasOrigins: [tailnetOrigin, relayOrigin],
+    });
+
+    let attemptMs = 0;
+    let directHttpProbes = 0;
+
+    yield* Story.make({
+      name: "bench-relay-refused-dead-direct",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.Relay.linkHost(box, { httpBaseUrl: relayOrigin }),
+      Story.Auth.setRelay(box, { connectFault: { kind: "tunnel_not_enabled" } }),
+      Story.do(
+        "measure single attempt duration and probes when LAN+Tailnet silent and Relay refuses",
+        (state) =>
+          Effect.gen(function* () {
+            const host = state.host(box);
+            host.endpointBehavior(lanOrigin).httpSilent = true;
+            host.endpointBehavior(lanOrigin).socketSilent = true;
+            host.endpointBehavior(tailnetOrigin).httpSilent = true;
+            host.endpointBehavior(tailnetOrigin).socketSilent = true;
+
+            yield* Story.Client.registerBearer(box, {
+              httpBaseUrl: lanOrigin,
+              connectionId: "bearer:lan-rr",
+            }).run(state);
+            yield* Story.Client.registerBearer(box, {
+              httpBaseUrl: tailnetOrigin,
+              connectionId: "bearer:tail-rr",
+            }).run(state);
+            yield* Story.Client.registerRelay(box).run(state);
+
+            attemptMs = yield* measureTimeUntil(
+              state.awaitState(box.environmentId, (s) => s.phase === "backoff").pipe(Effect.asVoid),
+              100,
+              250,
+            );
+            directHttpProbes = host.httpRequests.filter((r) => {
+              const o = new URL(r.url).origin;
+              return o === lanOrigin || o === tailnetOrigin;
+            }).length;
+          }),
+      ),
+    );
+
+    return { attemptMs, directHttpProbes };
+  },
+);
 
 const measureMobileLongResumeDeadSocket = Effect.fn("routingBenchmark.mobileLongResume")(
   function* () {
@@ -402,11 +458,11 @@ const measureMobileLongResumeDeadSocket = Effect.fn("routingBenchmark.mobileLong
 
 const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(function* () {
   const lanOrigin = "http://192.168.1.76:3773";
-  const publicOrigin = "https://remote-dispose.example.test";
+  const relayOrigin = "https://tunnel-dispose.example.test";
   const box = Story.Host.define("bench-dispose", {
     label: "Disposal Hygiene Box",
     httpBaseUrl: lanOrigin,
-    aliasOrigins: [publicOrigin],
+    aliasOrigins: [relayOrigin],
   });
 
   let openSocketsAfterDisable = 0;
@@ -414,13 +470,12 @@ const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(fun
 
   yield* Story.make({
     name: "bench-disposal-hygiene",
+    initialCloudAccount: { accountId: "account-1" },
     hosts: [box],
   })(
+    Story.Relay.linkHost(box, { httpBaseUrl: relayOrigin }),
     Story.Client.registerBearer(box, { httpBaseUrl: lanOrigin, connectionId: "bearer:lan-disp" }),
-    Story.Client.registerBearer(box, {
-      httpBaseUrl: publicOrigin,
-      connectionId: "bearer:public-disp",
-    }),
+    Story.Client.registerRelay(box),
     Story.Client.awaitConnected(box, { minGeneration: 1 }),
     Story.do(
       "toggle enable/disable 3x, disable permanently, verify 0 sockets and 0 idle requests over 5m",
@@ -440,11 +495,15 @@ const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(fun
           openSocketsAfterDisable = countOpenSockets(host.sockets);
           const httpBefore = host.httpRequests.length;
           const socketsBefore = host.sockets.length;
+          const relayBefore = state.relay.connectCalls.length;
           for (let m = 0; m < 5; m += 1) {
             yield* TestClock.adjust("1 minute");
           }
           idleRequestsIn5m =
-            host.httpRequests.length - httpBefore + (host.sockets.length - socketsBefore);
+            host.httpRequests.length -
+            httpBefore +
+            (host.sockets.length - socketsBefore) +
+            (state.relay.connectCalls.length - relayBefore);
         }),
     ),
   );
@@ -455,19 +514,19 @@ const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(fun
 const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMemory")(
   function* () {
     const officeWorkLan = "http://192.168.10.50:3773";
-    const officePublicOrigin = "https://remote-coldstart-office.example.test";
+    const officeRelayOrigin = "https://tunnel-coldstart-office.example.test";
     const dualWorkLan = "http://192.168.10.51:3773";
     const dualHomeLan = "http://192.168.1.51:3773";
-    const dualPublicOrigin = "https://remote-coldstart-dual.example.test";
+    const dualRelayOrigin = "https://tunnel-coldstart-dual.example.test";
     const officeBox = Story.Host.define("bench-coldstart-office", {
       label: "Office Box",
       httpBaseUrl: officeWorkLan,
-      aliasOrigins: [officePublicOrigin],
+      aliasOrigins: [officeRelayOrigin],
     });
     const dualLanBox = Story.Host.define("bench-coldstart-duallan", {
       label: "Dual LAN Box",
       httpBaseUrl: dualWorkLan,
-      aliasOrigins: [dualHomeLan, dualPublicOrigin],
+      aliasOrigins: [dualHomeLan, dualRelayOrigin],
     });
 
     let rememberedReloadMs = 0;
@@ -475,32 +534,29 @@ const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMe
 
     yield* Story.make({
       name: "bench-cold-start-route-memory",
+      initialCloudAccount: { accountId: "account-1" },
       hosts: [officeBox, dualLanBox],
     })(
-      Story.do("connect at home over Public, reload app, and verify 0ms cold-start skip", (state) =>
+      Story.Relay.linkHost(officeBox, { httpBaseUrl: officeRelayOrigin }),
+      Story.Relay.linkHost(dualLanBox, { httpBaseUrl: dualRelayOrigin }),
+      Story.do("connect at home over Relay, reload app, and verify 0ms cold-start skip", (state) =>
         Effect.gen(function* () {
           const officeHost = state.host(officeBox);
           officeHost.endpointBehavior(officeWorkLan).httpSilent = true;
           officeHost.endpointBehavior(officeWorkLan).socketSilent = true;
 
-          // First session at home: pays the 500ms work-LAN head start once, lands on Public.
+          // First session at home: pays the 500ms work-LAN head start once, lands on Relay.
           yield* Story.Client.registerBearer(officeBox, {
             httpBaseUrl: officeWorkLan,
             connectionId: "bearer:work-lan",
           }).run(state);
-          yield* Story.Client.registerBearer(officeBox, {
-            httpBaseUrl: officePublicOrigin,
-            connectionId: "bearer:public-office",
-          }).run(state);
+          yield* Story.Client.registerRelay(officeBox).run(state);
           yield* TestClock.adjust("600 millis");
           yield* state.awaitState(officeBox.environmentId, (s) => s.phase === "connected");
-          expect((yield* state.currentPrepared(officeBox.environmentId))?.httpBaseUrl).toContain(
-            officePublicOrigin,
+          expect((yield* state.currentPrepared(officeBox.environmentId))?.target._tag).toBe(
+            "RelayConnectionTarget",
           );
-          yield* state.storage.awaitLastConnectedRoute(
-            officeBox.environmentId,
-            "bearer:public-office",
-          );
+          yield* state.storage.awaitLastConnectedRoute(officeBox.environmentId, "relay");
 
           // Simulate reopening the phone app at home: must skip the 500ms dead work-LAN wait.
           yield* state.restart();
@@ -511,8 +567,8 @@ const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMe
             25,
             80,
           );
-          expect((yield* state.currentPrepared(officeBox.environmentId))?.httpBaseUrl).toContain(
-            officePublicOrigin,
+          expect((yield* state.currentPrepared(officeBox.environmentId))?.target._tag).toBe(
+            "RelayConnectionTarget",
           );
 
           // Arrive back at the office: background check after cold-start upgrades back to work-LAN
@@ -550,10 +606,7 @@ const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMe
               httpBaseUrl: dualWorkLan,
               connectionId: "bearer:dual-work-lan",
             }).run(state);
-            yield* Story.Client.registerBearer(dualLanBox, {
-              httpBaseUrl: dualPublicOrigin,
-              connectionId: "bearer:dual-public",
-            }).run(state);
+            yield* Story.Client.registerRelay(dualLanBox).run(state);
             expect(state.storage.targetsByEnv.get(dualLanBox.environmentId)?.[0]).toMatchObject({
               _tag: "BearerConnectionTarget",
               connectionId: "bearer:dual-work-lan",
@@ -587,6 +640,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
       const flappingDrops = yield* measureFlappingLanOver10m();
       const refusedLanHttp = yield* measureRefusedLanProbesIn30m();
       const silentDirectProbes = yield* measureSilentDirectProbesIn30m();
+      const relayRefused = yield* measureRelayRefusedDeadDirectAttempt();
       const mobileResume = yield* measureMobileLongResumeDeadSocket();
       const coldStart = yield* measureColdStartRouteMemory();
       const disposal = yield* measureDisposalHygiene();
@@ -600,11 +654,11 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           ceiling: ROUTING_CEILINGS["failover-lan-to-tailnet-ms"],
         },
         {
-          id: "failover-tailnet-to-public-ms",
-          label: "Tailnet -> Public failover time on blackhole + network-changed",
+          id: "failover-tailnet-to-relay-ms",
+          label: "Tailnet -> Relay failover time on blackhole + network-changed",
           unit: "ms",
-          observed: tier3.tailnetToPublicMs,
-          ceiling: ROUTING_CEILINGS["failover-tailnet-to-public-ms"],
+          observed: tier3.tailnetToRelayMs,
+          ceiling: ROUTING_CEILINGS["failover-tailnet-to-relay-ms"],
         },
         {
           id: "failover-open-sockets",
@@ -615,24 +669,38 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
         },
         {
           id: "flapping-lan-drops-in-10m",
-          label: "Flapping LAN connect/drop cycles over 10m (with healthy Public)",
+          label: "Flapping LAN connect/drop cycles over 10m (with healthy Relay)",
           unit: "count",
           observed: flappingDrops,
           ceiling: ROUTING_CEILINGS["flapping-lan-drops-in-10m"],
         },
         {
           id: "refused-lan-http-requests-in-30m",
-          label: "HTTP requests sent to 401-refused LAN over 30m Public session",
+          label: "HTTP requests sent to 401-refused LAN over 30m Relay session",
           unit: "count",
           observed: refusedLanHttp,
           ceiling: ROUTING_CEILINGS["refused-lan-http-requests-in-30m"],
         },
         {
           id: "silent-lan-tailnet-http-probes-in-30m",
-          label: "HTTP probes sent to silent LAN + Tailnet over 30m Public session",
+          label: "HTTP probes sent to silent LAN + Tailnet over 30m Relay session",
           unit: "count",
           observed: silentDirectProbes,
           ceiling: ROUTING_CEILINGS["silent-lan-tailnet-http-probes-in-30m"],
+        },
+        {
+          id: "relay-refused-dead-direct-attempt-ms",
+          label: "Outage attempt duration (silent LAN+Tailnet, Relay refused)",
+          unit: "ms",
+          observed: relayRefused.attemptMs,
+          ceiling: ROUTING_CEILINGS["relay-refused-dead-direct-attempt-ms"],
+        },
+        {
+          id: "relay-refused-dead-direct-http-probes",
+          label: "Direct HTTP probes per attempt (silent LAN+Tailnet, Relay refused)",
+          unit: "count",
+          observed: relayRefused.directHttpProbes,
+          ceiling: ROUTING_CEILINGS["relay-refused-dead-direct-http-probes"],
         },
         {
           id: "mobile-long-resume-dead-socket-ms",
@@ -650,7 +718,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
         },
         {
           id: "cold-start-remembered-route-ms",
-          label: "Cold-start connect latency at home with remembered Public (dead work LAN)",
+          label: "Cold-start connect latency at home with remembered Relay (dead work LAN)",
           unit: "ms",
           observed: coldStart.rememberedReloadMs,
           ceiling: ROUTING_CEILINGS["cold-start-remembered-route-ms"],
@@ -671,7 +739,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
         },
         {
           id: "disposal-idle-requests-in-5m",
-          label: "HTTP/WS requests sent over 5m while disabled",
+          label: "HTTP/WS/Relay requests sent over 5m while disabled",
           unit: "count",
           observed: disposal.idleRequestsIn5m,
           ceiling: ROUTING_CEILINGS["disposal-idle-requests-in-5m"],

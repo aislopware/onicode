@@ -15,7 +15,6 @@ import {
   resolveClaudeModelCatalog,
   resolveClaudeModelsForVersion,
   resolveClaudeModelSlug,
-  resolveClaudeReportedModelSlug,
   resolveClaudeUpdateRequiredModels,
   scopeClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
@@ -386,49 +385,5 @@ describe("Claude model catalog", () => {
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
     ]);
     assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
-  });
-
-  it("normalizes aliases, 1m suffixes, dates, and Bedrock/Vertex decorations in reported model slugs", () => {
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "opus"),
-      "claude-opus-5-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "claude-opus-5-5[1m]"),
-      "claude-opus-5-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "claude-opus-4-5-20251101"),
-      "claude-opus-4-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(
-        BUNDLED_CLAUDE_MODEL_CATALOG,
-        "us.anthropic.claude-opus-5-5-20260501-v1:0",
-      ),
-      "claude-opus-5-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(
-        BUNDLED_CLAUDE_MODEL_CATALOG,
-        "us.anthropic.claude-opus-4-8-v1[1m]",
-      ),
-      "claude-opus-4-8",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "claude-opus-5-5@20260501"),
-      "claude-opus-5-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "custom-gateway-model"),
-      "custom-gateway-model",
-    );
-    const withCustom1m = scopeClaudeModelCatalog(BUNDLED_CLAUDE_MODEL_CATALOG, [
-      { slug: "claude-opus-5-5[1m]", capabilities: { optionDescriptors: [] } },
-    ]);
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(withCustom1m, "claude-opus-5-5[1m]"),
-      "claude-opus-5-5[1m]",
-    );
   });
 });

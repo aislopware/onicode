@@ -1,14 +1,17 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { ChevronsLeftRightEllipsisIcon, NetworkIcon, PlusIcon, TerminalIcon } from "~/icons";
+
+import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   type DesktopDiscoveredSshHost,
   type DesktopSshEnvironmentTarget,
-  type EnvironmentId,
-  type TailnetDevice,
 } from "@onicode/contracts";
+import {
+  RelayConnectionRegistration,
+  RelayConnectionTarget,
+} from "@onicode/client-runtime/connection";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -40,14 +43,14 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { AnimatedHeight } from "../AnimatedHeight";
+import { environmentCatalog } from "~/connection/catalog";
 import {
   connectPairing as connectPairingAtom,
   connectSshEnvironment as connectSshEnvironmentAtom,
-  connectTailnet as connectTailnetAtom,
 } from "~/connection/onboarding";
 import { useEnvironmentQuery } from "~/state/query";
 import { desktopSshHostsStateAtom, filterDiscoveredSshHosts } from "~/state/desktopSshHosts";
-import { type EnvironmentPresentation, useEnvironments } from "~/state/environments";
+import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -63,8 +66,6 @@ import {
   parseRemotePairingFields,
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
-import { TailnetDevicePicker } from "./TailnetDevicePicker";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const SSH_PROTOCOL_NAME = "SSH";
@@ -100,14 +101,10 @@ export function AddEnvironmentDialog({
   const connectSshEnvironment = useAtomCommand(connectSshEnvironmentAtom, {
     reportFailure: false,
   });
-  const connectTailnet = useAtomCommand(connectTailnetAtom, { reportFailure: false });
-  const { environments } = useEnvironments();
-  // A route target is already added, yet it is the one machine a route can lead to.
-  const addedEnvironmentIds = new Set<EnvironmentId>(
-    environments
-      .map((environment) => environment.environmentId)
-      .filter((environmentId) => environmentId !== routeTarget?.environmentId),
-  );
+  const registerEnvironment = useAtomCommand(environmentCatalog.register, {
+    reportFailure: false,
+  });
+  const relayDiscoveryState = useRelayEnvironmentDiscovery();
   const savedDesktopSshEnvironmentKeys = (() => {
     const keys = new Set<string>();
     for (const environment of savedEnvironments) {
@@ -125,11 +122,7 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
-  const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh" | "tailscale">(
-    "remote",
-  );
-  const [remoteHint, setRemoteHint] = useState<string | null>(null);
-  const [pendingTailnetDeviceId, setPendingTailnetDeviceId] = useState<string | null>(null);
+  const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
@@ -172,7 +165,6 @@ export function AddEnvironmentDialog({
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
       setSavedBackendMode("remote");
-      setRemoteHint(null);
       setSavedBackendHost(prefill?.host ?? "");
       setSavedBackendPairingCode("");
       setSavedBackendSshHost("");
@@ -310,67 +302,8 @@ export function AddEnvironmentDialog({
     setIsAddingSavedBackend(false);
   };
 
-  const continueWithPairingCode = (host: string, hint: string) => {
-    setSavedBackendHost(host);
-    setSavedBackendPairingCode("");
-    setRemoteHint(hint);
-    setSavedBackendMode("remote");
-  };
-
-  const handlePickTailnetDevice = async (device: TailnetDevice) => {
-    if (isAddingSavedBackend) return;
-    const onicode = device.onicode;
-    if (!onicode) {
-      const address = device.addresses[0];
-      continueWithPairingCode(
-        address ? `http://${address}:3773` : (device.dnsName ?? device.name),
-        `No Onicode server answered on ${device.name}. Check the port, then enter a pairing code from it.`,
-      );
-      return;
-    }
-    if (!onicode.tailnetSignIn) {
-      continueWithPairingCode(
-        onicode.httpBaseUrl,
-        `${onicode.label} needs a pairing code. Turn on Tailscale sign-in in its Sharing & access to skip this.`,
-      );
-      return;
-    }
-
-    const session = savedBackendSessionRef.current;
-    setIsAddingSavedBackend(true);
-    setPendingTailnetDeviceId(device.id);
-    onErrorChange(null);
-    const expected = routeTarget ?? prefill;
-    const result = await connectTailnet({
-      httpBaseUrl: onicode.httpBaseUrl,
-      ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
-    });
-    setPendingTailnetDeviceId(null);
-    setIsAddingSavedBackend(false);
-    if (result._tag === "Failure") {
-      if (session === savedBackendSessionRef.current && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        continueWithPairingCode(
-          onicode.httpBaseUrl,
-          `${onicode.label} didn't sign this device in over Tailscale. Enter a pairing code from it instead.`,
-        );
-        onErrorChange(error instanceof Error ? error.message : null);
-      }
-      return;
-    }
-
-    handleOpenChange(false);
-    toastManager.add({
-      type: "success",
-      title: routeTarget ? "Route added" : "Environment connected",
-      description: routeTarget
-        ? `${routeTarget.label} can now be reached over Tailscale.`
-        : `${onicode.label} signed this device in over Tailscale.`,
-    });
-  };
-
   const handleSavedBackendSshFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (isImeKeyDown(event.nativeEvent)) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && savedBackendSshHost.trim().length > 0) {
       event.preventDefault();
       void handleAddSavedBackend();
@@ -405,7 +338,7 @@ export function AddEnvironmentDialog({
   };
 
   const handleSavedBackendSshHostKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (isImeKeyDown(event.nativeEvent)) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 
     const isSshHostPopupVisible = sshHostSuggestionsOpen && hasSshHostSuggestionContent;
     if (isSshHostPopupVisible) {
@@ -453,7 +386,7 @@ export function AddEnvironmentDialog({
     setSavedBackendHost(value);
   };
   const renderConnectionModeCard = (input: {
-    readonly mode: "remote" | "ssh" | "tailscale";
+    readonly mode: "remote" | "ssh";
     readonly title: string;
     readonly description: string;
     readonly icon?: ReactNode;
@@ -464,16 +397,15 @@ export function AddEnvironmentDialog({
         type="button"
         aria-pressed={selected}
         className={cn(
-          "group flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left outline-none focus-visible:outline-ring-inset",
+          "group flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left",
           selected
-            ? "border-primary bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:-outline-offset-4"
-            : "border-border hover:bg-accent/60",
+            ? "border-primary/50 bg-primary/5 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:-outline-offset-4"
+            : "border-border/60 hover:bg-muted/40",
         )}
         disabled={isAddingSavedBackend}
         onClick={() => {
           if (!selected) onErrorChange(null);
           setSavedBackendMode(input.mode);
-          setRemoteHint(null);
         }}
       >
         {input.icon ? (
@@ -482,7 +414,7 @@ export function AddEnvironmentDialog({
               "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border",
               selected
                 ? "border-primary/30 bg-primary/10 text-primary"
-                : "border-border bg-background text-muted-foreground group-hover:text-foreground",
+                : "border-border/70 bg-background text-muted-foreground group-hover:text-foreground",
             )}
           >
             {input.icon}
@@ -520,7 +452,6 @@ export function AddEnvironmentDialog({
           <Input
             value={savedBackendPairingCode}
             onChange={(event) => setSavedBackendPairingCode(event.target.value)}
-            autoFocus={remoteHint !== null}
             placeholder={gt`PAIRCODE`}
             disabled={isAddingSavedBackend}
             spellCheck={false}
@@ -529,13 +460,64 @@ export function AddEnvironmentDialog({
       </div>
       <div>
         <span className="mt-1 block text-2xs text-muted-foreground">
-          {remoteHint ?? <T>Paste a full pairing URL here to fill both fields automatically.</T>}
+          <T>Paste a full pairing URL here to fill both fields automatically.</T>
         </span>
       </div>
     </div>
   );
+  const relayRouteOffer =
+    routeTarget !== null &&
+    !routeTarget.relayManaged &&
+    relayDiscoveryState.environments.has(routeTarget.environmentId)
+      ? relayDiscoveryState.environments.get(routeTarget.environmentId)!.environment
+      : null;
+  const addRelayRoute = async () => {
+    if (relayRouteOffer === null || routeTarget === null) return;
+    setIsAddingSavedBackend(true);
+    const result = await registerEnvironment(
+      new RelayConnectionRegistration({
+        target: new RelayConnectionTarget({
+          environmentId: relayRouteOffer.environmentId,
+          label: routeTarget.label,
+        }),
+      }),
+    );
+    setIsAddingSavedBackend(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        onErrorChange(
+          error instanceof Error
+            ? (thrownErrorMessage(error, m) ?? error.message)
+            : gt`Could not add the route.`,
+        );
+      }
+      return;
+    }
+    handleOpenChange(false);
+    toastManager.add({
+      type: "success",
+      title: gt`Route added`,
+      description: gt`${{ environment: routeTarget.label }} falls back to T3 Connect when its other routes are unreachable.`,
+    });
+  };
   const renderRemoteModeBody = () => (
     <div className="space-y-4">
+      {relayRouteOffer !== null ? (
+        <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
+          <p className="text-xs text-muted-foreground">
+            <T>This machine is on your T3 Connect account. Use it as a fallback route.</T>
+          </p>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={isAddingSavedBackend}
+            onClick={() => void addRelayRoute()}
+          >
+            <T>Add T3 Connect</T>
+          </Button>
+        </div>
+      ) : null}
       {renderRemoteFields()}
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
       <Button
@@ -722,7 +704,7 @@ export function AddEnvironmentDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <div className={cn("grid gap-3", desktopBridge ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+            <div className="grid gap-3 sm:grid-cols-2">
               {renderConnectionModeCard({
                 mode: "remote",
                 title: gt`Remote link`,
@@ -737,27 +719,9 @@ export function AddEnvironmentDialog({
                     icon: <TerminalIcon aria-hidden className="size-4" />,
                   })
                 : null}
-              {renderConnectionModeCard({
-                mode: "tailscale",
-                title: "Tailscale",
-                description:
-                  "Pick a device on your tailnet. Servers with Tailscale sign-in need no code.",
-                icon: <NetworkIcon aria-hidden className="size-4" />,
-              })}
             </div>
             <AnimatedHeight>
-              {savedBackendMode === "ssh" ? (
-                renderSshFields()
-              ) : savedBackendMode === "tailscale" ? (
-                <TailnetDevicePicker
-                  addedEnvironmentIds={addedEnvironmentIds}
-                  pendingDeviceId={pendingTailnetDeviceId}
-                  disabled={isAddingSavedBackend}
-                  onPick={(device) => void handlePickTailnetDevice(device)}
-                />
-              ) : (
-                renderRemoteModeBody()
-              )}
+              {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
             </AnimatedHeight>
           </div>
         </DialogPanel>

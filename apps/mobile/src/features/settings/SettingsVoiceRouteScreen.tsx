@@ -194,7 +194,9 @@ function EnvironmentMethodSections({
   const [cloudOpen, setCloudOpen] = useState(false);
   const id = environment.environmentId;
   const destination = grant?.destination.environmentId === id ? grant.destination : null;
-  const cloudCapable = environment.serverConfig != null || destination?.kind === "cloud";
+  const cloudCapable =
+    environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true ||
+    destination?.kind === "cloud";
   return (
     <>
       <SettingsSection title={gt`Models`}>
@@ -241,9 +243,11 @@ export function SettingsVoiceRouteScreen() {
   const { grant, environments, isReady, grantEnvironment } = useGrantEnvironment();
   // An environment whose cloud sheet is open; it may not hold the grant yet.
   const [cloudSheet, setCloudSheet] = useState<EnvironmentId | null>(null);
-  // A sheet whose environment is no longer loaded is gone, so its pending choice is too.
+  // A sheet whose environment lost cloud transcription is gone, so its pending choice is too.
   const sheetEnvironment = environments.find(
-    (environment) => environment.environmentId === cloudSheet && environment.serverConfig != null,
+    (environment) =>
+      environment.environmentId === cloudSheet &&
+      environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true,
   );
   const insets = useSafeAreaInsets();
   const { permission, request: requestPermission } = useMicrophonePermission();

@@ -6,14 +6,6 @@ import * as Path from "effect/Path";
 
 import { discoverFxSkills } from "./skills.ts";
 
-// fx compares HOME by its real path, and macOS temp directories sit behind a /var symlink.
-const makeHome = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  return yield* fileSystem.realPath(
-    yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-fx-skills-home-" }),
-  );
-});
-
 describe("discoverFxSkills", () => {
   // fx 0.0.13 scans workspace roots from the workspace up to HOME, then
   // ~/.fx/skills, then home compatibility roots (src/builtins/skills.zig), and
@@ -24,7 +16,7 @@ describe("discoverFxSkills", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       // The workspace sits under the fake HOME, so the upward walk stops there.
-      const home = yield* makeHome;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-fx-skills-home-" });
       const parent = path.join(home, "projects");
       const workspace = path.join(parent, "app");
       const writeSkill = (root: string, name: string) =>
@@ -62,12 +54,4 @@ describe("discoverFxSkills", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
-
-  // For `$review` with two skills of exactly that name, fx's model loads the
-  // first in scan order, so only that one is offered; `Review` is a separate
-  // skill `$Review` loads. fx skips a SKILL.md whose frontmatter has no name
-  // or never closes, and a symlinked folder in its managed ~/.fx/skills.
-
-  // Nix home-manager and dotfile setups link ~/.fx/skills; fx then loads
-  // nothing from it, while the compatibility roots still count.
 });

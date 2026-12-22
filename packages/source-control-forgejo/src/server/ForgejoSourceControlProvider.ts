@@ -245,7 +245,7 @@ export const makeDiscovery = Effect.gen(function* () {
         if (!remote) return null;
         let failure: ForgejoCli.ForgejoCliError | undefined;
         for (const command of ["fj", "gt"] as const) {
-          if (!(yield* isExecutableOnPath(command, { cwd: input.cwd }))) continue;
+          if (!(yield* isExecutableOnPath(command))) continue;
           const logins = yield* listLogins({
             cwd: input.cwd,
             command,

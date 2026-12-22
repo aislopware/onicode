@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId } from "@onicode/contracts";
+import { ComposerContextId, GuestMessageId } from "@onicode/contracts";
 
 import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
 
@@ -74,20 +74,20 @@ describe("resolveUserMessageFileCards", () => {
 });
 
 describe("resolveUserMessagePresentation", () => {
-  it("attributes older server-sent restart continuations to Onicode, not another agent", () => {
-    const text = "Note: the Onicode server restarted.";
+  it("shows a guest's own words and name, not the attributed text the agent reads", () => {
     expect(
       resolveUserMessagePresentation({
         role: "user",
-        createdBy: "agent",
-        creationSource: "server",
-        text,
+        createdBy: "user",
+        text: "Message from guest Sam, sent by the owner:\n\nWhy?",
+        context: {
+          guest: {
+            guestMessageId: GuestMessageId.make("guest-message:one"),
+            name: "Sam",
+            text: "Why?",
+          },
+        },
       }),
-    ).toMatchObject({ attribution: "onicode" });
-    for (const creationSource of ["mcp", "provider"] as const) {
-      expect(
-        resolveUserMessagePresentation({ role: "user", createdBy: "agent", creationSource, text }),
-      ).toMatchObject({ attribution: "agent" });
-    }
+    ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
   });
 });

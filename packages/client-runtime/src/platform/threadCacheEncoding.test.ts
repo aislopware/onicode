@@ -5,7 +5,6 @@ import {
   EnvironmentId,
   NodeId,
   ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -58,33 +57,12 @@ const notice = (index: number, threadId = v2ThreadId) => ({
   message: `Notice ${index}`,
 });
 
-// A fork's row carries its source record's model, which no event brings back after a reopen.
-const inheritedSubagent = (index: number): OrchestrationV2TurnItem => {
-  const { type: _type, message: _message, ...base } = notice(index, otherThreadId);
-  const providerInstanceId = ProviderInstanceId.make("claudeAgent");
-  return {
-    ...base,
-    type: "subagent",
-    subagentId: NodeId.make(`subagent-${index}`),
-    origin: "provider_native",
-    driver: ProviderDriverKind.make("claudeAgent"),
-    providerInstanceId,
-    childThreadId: null,
-    prompt: "Look",
-    result: "Done",
-    model: "claude-haiku-4-5",
-    modelSelection: { instanceId: providerInstanceId, model: "claude-haiku-4-5" },
-  };
-};
-
 // Inherited rows come first, as in a fork, then local rows whose items alias turnItems.
 function projectionWith(
   noticeCount: number,
   ...previews: OrchestrationV2TurnItem[]
 ): OrchestrationV2ThreadProjection {
-  const inherited = Array.from({ length: 5 }, (_, index) =>
-    index === 4 ? inheritedSubagent(index) : notice(index, otherThreadId),
-  );
+  const inherited = Array.from({ length: 5 }, (_, index) => notice(index, otherThreadId));
   const turnItems = [
     ...previews,
     ...Array.from({ length: noticeCount }, (_, index) => notice(index + previews.length)),

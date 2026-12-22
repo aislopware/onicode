@@ -14,16 +14,12 @@ import { afterEach, vi } from "vite-plus/test";
 
 import * as ConnectionStorage from "./storage";
 
-const resetToast = vi.hoisted(() => ({ show: vi.fn<(backupPath: string) => void>() }));
-vi.mock("../components/ConnectionCatalogResetToast", () => ({
-  showConnectionCatalogResetToast: resetToast.show,
-}));
-
 const emptyCatalog = {
   schemaVersion: 1,
   targets: [],
   profiles: [],
   credentials: [],
+  remoteDpopTokens: [],
   disabledEnvironmentIds: [],
   pinnedEnvironmentIds: [],
 } as const;
@@ -68,7 +64,7 @@ describe("ConnectionStorage.makeCatalogStore", () => {
     }),
   );
 
-  it.effect("a write keeps what another window stored after this window last read", () =>
+  it.effect("a write keeps what another tab stored after this tab last read", () =>
     Effect.gen(function* () {
       let stored = encodeCatalog(emptyCatalog);
       const backend = {
@@ -78,67 +74,17 @@ describe("ConnectionStorage.makeCatalogStore", () => {
       const first = yield* ConnectionStorage.makeCatalogStore(backend);
       const second = yield* ConnectionStorage.makeCatalogStore(backend);
       yield* second.read;
-      const firstId = EnvironmentId.make("first");
-      const secondId = EnvironmentId.make("second");
+      const removed = EnvironmentId.make("removed");
 
-      yield* first.update((document) => ({
-        ...document,
-        disabledEnvironmentIds: [...document.disabledEnvironmentIds, firstId],
-      }));
-      yield* second.update((document) => ({
-        ...document,
-        disabledEnvironmentIds: [...document.disabledEnvironmentIds, secondId],
-      }));
+      yield* first.update((document) => ({ ...document, removedEnvironmentIds: [removed] }));
+      yield* second.update((document) => ({ ...document, disabledEnvironmentIds: [removed] }));
 
-      expect(decodeCatalog(stored).disabledEnvironmentIds).toEqual([firstId, secondId]);
-      expect((yield* first.read).disabledEnvironmentIds).toEqual([firstId]);
-    }),
-  );
-});
-
-const fixedHandle = (database: IDBDatabase) => ({
-  get: Effect.succeed(database),
-  invalidate: () => Effect.void,
-});
-
-describe("ConnectionStorage.makeCatalogBackend", () => {
-  it.effect("announces a reset catalog only when the desktop names its backup", () =>
-    Effect.gen(function* () {
-      const read = (desktopBridge: object) => {
-        vi.stubGlobal("window", { desktopBridge });
-        return ConnectionStorage.makeCatalogBackend(fixedHandle({} as IDBDatabase)).read;
-      };
-      // An older desktop shell has no reset method.
-      expect(yield* read({ getConnectionCatalog: async () => null })).toBeNull();
-
-      const takeConnectionCatalogReset = vi.fn(async (): Promise<string | null> => null);
-      expect(
-        yield* read({ getConnectionCatalog: async () => "{}", takeConnectionCatalogReset }),
-      ).toBe("{}");
-      expect(takeConnectionCatalogReset).not.toHaveBeenCalled();
-
-      const warned = yield* Deferred.make<void>();
-      vi.spyOn(console, "warn").mockImplementation(() => {
-        Deferred.doneUnsafe(warned, Effect.void);
+      expect(decodeCatalog(stored)).toMatchObject({
+        disabledEnvironmentIds: [removed],
+        removedEnvironmentIds: [removed],
       });
-      const failing = read({
-        getConnectionCatalog: async () => null,
-        takeConnectionCatalogReset: () => Promise.reject(new Error("IPC closed")),
-      });
-      expect(yield* failing).toBeNull();
-      yield* Deferred.await(warned);
-
-      const shown = yield* Deferred.make<string>();
-      resetToast.show.mockImplementation((backupPath) => {
-        Deferred.doneUnsafe(shown, Effect.succeed(backupPath));
-      });
-      const reset = read({
-        getConnectionCatalog: async () => null,
-        takeConnectionCatalogReset: async () => "/state/connection-catalog.json.ab.undecryptable",
-      });
-      expect(yield* reset).toBeNull();
-      expect(yield* Deferred.await(shown)).toBe("/state/connection-catalog.json.ab.undecryptable");
-      expect(resetToast.show).toHaveBeenCalledOnce();
+      expect((yield* first.read).disabledEnvironmentIds).toEqual([]);
+      expect((yield* first.readStored).disabledEnvironmentIds).toEqual([removed]);
     }),
   );
 });

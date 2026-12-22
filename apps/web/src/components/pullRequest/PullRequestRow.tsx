@@ -2,7 +2,7 @@ import type { PullRequestAction } from "@onicode/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { T, useMessages } from "gt-react";
-import { EyeIcon, SearchIcon, type IconComponent } from "~/icons";
+import { EyeIcon, SearchIcon, type LucideIcon } from "lucide-react";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
 import {
@@ -78,7 +78,7 @@ function PullRequestRowStatusWord({
   toneClassName,
   children,
 }: {
-  Icon: IconComponent | PullRequestGlyphIcon;
+  Icon: LucideIcon | PullRequestGlyphIcon;
   toneClassName?: string;
   children: ReactNode;
 }) {
@@ -304,9 +304,13 @@ function PullRequestRowImpl({
               {matchedElsewhere ? (
                 <SharedTooltipTrigger
                   render={
-                    <span className="flex min-w-6 items-center gap-1 overflow-hidden rounded-full border border-border px-1 text-3xs" />
+                    <span className="flex min-w-6 items-center gap-1 overflow-hidden rounded-full border border-border/60 px-1 text-3xs" />
                   }
-                  label={<T>Matched in the description</T>}
+                  label={
+                    <>
+                      <T>Matched in the description</T>
+                    </>
+                  }
                 >
                   <span className="sr-only">
                     <T>matched in the description</T>

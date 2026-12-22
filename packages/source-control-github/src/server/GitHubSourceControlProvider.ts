@@ -1,4 +1,8 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
+import {
+  requireSettingsSecretLiteral,
+  SourceControlFailureReason,
+  SourceControlProviderKind,
+} from "@onicode/contracts";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -45,7 +49,6 @@ import {
   parseGitHubRepositorySelector,
   parsePullRequestReference,
   resolveGitHubRepository,
-  withConfiguredRemoteUrls,
   type GitHubRepositoryLocator,
 } from "./gitHubRepositoryResolution.ts";
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
@@ -233,9 +236,9 @@ export const makeDiscovery = Effect.gen(function* () {
     label: discovery.label,
     installHint: discovery.installHint,
     probe: Effect.fn("GitHubSourceControlProvider.discovery")(function* (cwd: string) {
-      const current = yield* sourceControlHost.settings.get.pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
+      const current = yield* sourceControlHost.settings
+        .getWithSecrets(GitHubClient.definition.kind)
+        .pipe(Effect.orElseSucceed(() => undefined));
       const settings = readSourceControlHostSettings(
         GitHubClient.settings,
         current?.sourceControlHosts[GitHubClient.definition.kind],
@@ -247,7 +250,21 @@ export const makeDiscovery = Effect.gen(function* () {
         },
         spec: { ...discovery, parseAuth: (input) => parseGitHubAuth(input, settings) },
       });
-      const savedToken = (settings.tokens["github.com"] ?? "").trim() !== "";
+      const saved = yield* Effect.result(
+        requireSettingsSecretLiteral(settings.tokens["github.com"], current?.secretProviders ?? {}),
+      );
+      if (Result.isFailure(saved) && settings.hosts["github.com"]?.enabled !== false) {
+        return offerAppSignIn({
+          ...cli,
+          status: "available" as const,
+          auth: providerAuth({
+            status: "unauthenticated",
+            host: "github.com",
+            detail: saved.failure.message,
+          }),
+        });
+      }
+      const savedToken = Result.isSuccess(saved) && saved.success.trim() !== "";
       const signedIn =
         appSignIn.enabled && !savedToken && (settings.signIns["github.com"] ?? "").trim() !== "";
       const variable = environmentTokenVariable(environment);
@@ -330,6 +347,7 @@ export const makeDiscovery = Effect.gen(function* () {
 
 class GitHubFailure extends Schema.TaggedError<GitHubFailure>()("GitHubFailure", {
   detail: Schema.String,
+  reason: Schema.optional(SourceControlFailureReason),
   cause: Schema.Defect(),
 }) {}
 
@@ -341,7 +359,8 @@ class GitHubRepositoryLookupError extends Schema.TaggedError<GitHubRepositoryLoo
   },
 ) {}
 
-const failure = (detail: string, cause?: unknown) => new GitHubFailure({ detail, cause });
+const failure = (detail: string, cause?: unknown, reason?: SourceControlFailureReason) =>
+  new GitHubFailure({ detail, cause, ...(reason === undefined ? {} : { reason }) });
 
 // A gh login confirms a GitHub Enterprise Server whose hostname does not identify its provider.
 const refineRepositoryIdentity: NonNullable<
@@ -390,20 +409,24 @@ function fromGitHubApiError(
       return failure(
         "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`.",
         error,
+        "missing-tool",
       );
     case "GitHubNotSignedInError":
     case "GitHubHostDisabledError":
-      return failure(error.message, error);
+    case "SettingsSecretUnresolvedError":
+      return failure(error.message, error, "unauthenticated");
     case "GitHubApiAuthenticationError":
       return failure(
         "GitHub is not authenticated. Run `gh auth login` (or set GH_TOKEN) and retry.",
         error,
+        "unauthenticated",
       );
     case "GitHubApiRateLimitError":
     case "SourceControlRateLimitPausedError":
       return failure(
         `GitHub API rate limit exceeded. Requests resume ${rateLimitReset(error.retryAt)}.`,
         error,
+        "rate-limited",
       );
     case "GitHubApiNotFoundError":
       return failure(
@@ -411,12 +434,24 @@ function fromGitHubApiError(
           ? notFound
           : `${notFound} ${error.accessHint} ${ACCESS_HINT_STAKES}`,
         error,
+        "not-found",
       );
+    case "GitHubApiResponseError":
+      return failure(
+        error.message.trim() || "GitHub request failed.",
+        error,
+        // 422 is GitHub's validation refusal: no commits between the branches, an unknown base or head.
+        GitHubRequestPolicy.isForbiddenResponse(error)
+          ? "forbidden"
+          : error.status === 422
+            ? "invalid"
+            : undefined,
+      );
+    case "GitHubApiRequestError":
+      return failure(error.message.trim() || "GitHub request failed.", error, "unreachable");
     case "GitHubCliFailedError":
     case "GitHubCliTimeoutError":
     case "GitHubAppSessionError":
-    case "GitHubApiResponseError":
-    case "GitHubApiRequestError":
       return failure(error.message.trim() || "GitHub request failed.", error);
   }
 }
@@ -580,14 +615,13 @@ export const make = Effect.gen(function* () {
   const readRemotes = (cwd: string) =>
     Effect.all([
       gitRead(cwd, ["remote", "-v"]),
-      gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"]),
+      gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
     ]).pipe(
       Effect.orElseSucceed(() => [null, null] as const),
-      Effect.map(([remotes, config]) => {
-        const resolved = config?.exitCode === 0 ? config.stdout : "";
-        const fetched = remotes?.exitCode === 0 ? remotes.stdout : "";
-        return { remotes: withConfiguredRemoteUrls(fetched, resolved), resolved };
-      }),
+      Effect.map(([remotes, resolved]) => ({
+        remotes: remotes?.exitCode === 0 ? remotes.stdout : "",
+        resolved: resolved?.exitCode === 0 ? resolved.stdout : "",
+      })),
     );
 
   const resolveRepository = Effect.fn("GitHubSourceControlProvider.resolveRepository")(
@@ -887,7 +921,10 @@ export const make = Effect.gen(function* () {
       const headOwner =
         pullRequest.headRepositoryOwnerLogin ?? headNameWithOwner?.split("/")[0] ?? null;
 
-      const { remotes } = yield* readRemotes(input.cwd);
+      const remotes = yield* gitRead(input.cwd, ["remote", "-v"]).pipe(
+        Effect.map((result) => (result.exitCode === 0 ? result.stdout : "")),
+        Effect.mapError(gitFailure),
+      );
       const remoteFor = (nameWithOwner: string) =>
         parseFetchRemotes(remotes).find(
           (remote) =>
@@ -1020,6 +1057,7 @@ export const make = Effect.gen(function* () {
                 context.repository,
               ),
             }),
+        ...(error.reason === undefined ? {} : { reason: error.reason }),
         detail: error.detail,
         cause: error.cause,
       });
@@ -1118,7 +1156,7 @@ export const make = Effect.gen(function* () {
         return locator === null || `${locator.owner}/${locator.name}`.toLowerCase() === target;
       },
     ),
-    // `gh pr create` run in the checkout, as an agent in an Onicode worktree often does, takes its base
+    // `gh pr create` run in the checkout, as an agent in a Onicode worktree often does, takes its base
     // from this key.
     recordBranchBase: Effect.fn("GitHubSourceControlProvider.recordBranchBase")(function ({
       cwd,

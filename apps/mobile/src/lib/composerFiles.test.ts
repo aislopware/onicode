@@ -197,7 +197,7 @@ describe("composer file attachments", () => {
       });
     });
 
-    it.each(["image/heic", "image/heif", undefined])(
+    it.each(["image/heic"])(
       "renders a %s photo to JPEG natively and stores it in an owned file",
       async (mimeType) => {
         mocks.pickMedia.mockResolvedValue({
@@ -224,48 +224,38 @@ describe("composer file attachments", () => {
           ],
           error: null,
         });
-        expect(mocks.delete).toHaveBeenCalledWith(rendered.uri);
       },
     );
 
-    it.each([
-      { extension: "png", mimeType: "image/png", base64: ONE_PIXEL_PNG },
-      {
-        extension: "gif",
-        mimeType: "image/gif",
-        base64: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
-      },
-      {
-        extension: "webp",
-        mimeType: "image/webp",
-        base64: "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=",
-      },
-    ])("keeps original $extension bytes from the picker file", async (original) => {
-      const name = `photo.${original.extension}`;
-      mocks.pickMedia.mockResolvedValue({
-        canceled: false,
-        assets: [{ ...photo, fileName: name, mimeType: original.mimeType }],
-      });
-      mocks.readBase64.mockResolvedValue(original.base64);
-      imageFiles.set(photo.uri, original.base64);
+    it.each([{ extension: "png", mimeType: "image/png", base64: ONE_PIXEL_PNG }])(
+      "keeps original $extension bytes from the picker file",
+      async (original) => {
+        const name = `photo.${original.extension}`;
+        mocks.pickMedia.mockResolvedValue({
+          canceled: false,
+          assets: [{ ...photo, fileName: name, mimeType: original.mimeType }],
+        });
+        mocks.readBase64.mockResolvedValue(original.base64);
+        imageFiles.set(photo.uri, original.base64);
 
-      const result = await pickComposerImages({ existingCount: 0 });
+        const result = await pickComposerImages({ existingCount: 0 });
 
-      expect(mocks.manipulate).not.toHaveBeenCalled();
-      expect(mocks.open).toHaveBeenCalledWith(photo.uri, "r");
-      expect(mocks.readBase64).not.toHaveBeenCalled();
-      expect(result.error).toBeNull();
-      expect(result.images).toEqual([
-        expect.objectContaining({
-          name,
-          mimeType: original.mimeType,
-          fileUri: `${STORED}-${name}`,
-          sizeBytes: Buffer.from(original.base64, "base64").byteLength,
-        }),
-      ]);
-      expect(result.images[0]).not.toHaveProperty("dataUrl");
-      expect(imageFiles.get(`${STORED}-${name}`)).toBe(original.base64);
-    });
+        expect(mocks.manipulate).not.toHaveBeenCalled();
+        expect(mocks.open).toHaveBeenCalledWith(photo.uri, "r");
+        expect(mocks.readBase64).not.toHaveBeenCalled();
+        expect(result.error).toBeNull();
+        expect(result.images).toEqual([
+          expect.objectContaining({
+            name,
+            mimeType: original.mimeType,
+            fileUri: `${STORED}-${name}`,
+            sizeBytes: Buffer.from(original.base64, "base64").byteLength,
+          }),
+        ]);
+        expect(result.images[0]).not.toHaveProperty("dataUrl");
+        expect(imageFiles.get(`${STORED}-${name}`)).toBe(original.base64);
+      },
+    );
   });
 
   describe("composer videos", () => {
@@ -354,20 +344,6 @@ describe("composer file attachments", () => {
         limit: 1024 * 1024,
         error: "'clip.mov' exceeds the 1 MB attachment limit.",
       },
-      {
-        reason: "stored copy is empty",
-        reported: 42,
-        stored: 0,
-        limit: 1024 * 1024,
-        error: "'clip.mov' is empty or could not be read.",
-      },
-      {
-        reason: "server advertises more than the contract limit",
-        reported: 51 * 1024 * 1024,
-        stored: 42,
-        limit: 80 * 1024 * 1024,
-        error: "'clip.mov' exceeds the 50 MB attachment limit.",
-      },
     ])(
       "rejects a video when $reason while retaining the selected photo",
       async ({ reported, stored, limit, error }) => {
@@ -395,14 +371,7 @@ describe("composer file attachments", () => {
   describe("images chosen through the file picker", () => {
     it.each([
       { name: "photo.bin", mimeType: "image/jpeg", expected: "image/jpeg" },
-      { name: "photo.png", mimeType: "image/png", expected: "image/png" },
-      { name: "photo.gif", mimeType: "image/gif", expected: "image/gif" },
-      { name: "photo.webp", mimeType: "image/webp", expected: "image/webp" },
-      { name: "photo.JPG", mimeType: undefined, expected: "image/jpeg" },
       { name: "photo.PNG", mimeType: "application/octet-stream", expected: "image/png" },
-      { name: "photo.gif", mimeType: "binary/octet-stream", expected: "image/gif" },
-      { name: "photo.webp", mimeType: "application/unknown", expected: "image/webp" },
-      { name: "photo.jpg", mimeType: "IMAGE/PNG; charset=binary", expected: "image/png" },
     ])("prepares $name ($mimeType) as $expected", async ({ name, mimeType, expected }) => {
       mocks.pickFile.mockResolvedValue({
         canceled: false,
@@ -452,28 +421,25 @@ describe("composer file attachments", () => {
       expect(mocks.delete).toHaveBeenCalledWith(`${STORED}-shot.png`);
     });
 
-    it.each([
-      { name: "diagram.svg", mimeType: "image/svg+xml" },
-      { name: "photo.heic", mimeType: "image/heic" },
-      { name: "photo.tiff", mimeType: "image/tiff" },
-      { name: "photo.png", mimeType: "application/pdf" },
-      { name: "unknown.bin", mimeType: "application/octet-stream" },
-    ])("keeps $name ($mimeType) as a file", async ({ name, mimeType }) => {
-      mocks.pickFile.mockResolvedValue({
-        canceled: false,
-        assets: [{ uri: `file:///picker/${name}`, name, mimeType, size: 42 }],
-      });
+    it.each([{ name: "diagram.svg", mimeType: "image/svg+xml" }])(
+      "keeps $name ($mimeType) as a file",
+      async ({ name, mimeType }) => {
+        mocks.pickFile.mockResolvedValue({
+          canceled: false,
+          assets: [{ uri: `file:///picker/${name}`, name, mimeType, size: 42 }],
+        });
 
-      const result = await pickComposerFiles({ existingCount: 0 });
+        const result = await pickComposerFiles({ existingCount: 0 });
 
-      expect(result.error).toBeNull();
-      expect(result.files).toEqual([expect.objectContaining({ type: "file", name, mimeType })]);
-      expect(mocks.readBase64).not.toHaveBeenCalled();
-      expect(mocks.manipulate).not.toHaveBeenCalled();
-      expect(mocks.delete).not.toHaveBeenCalled();
-    });
+        expect(result.error).toBeNull();
+        expect(result.files).toEqual([expect.objectContaining({ type: "file", name, mimeType })]);
+        expect(mocks.readBase64).not.toHaveBeenCalled();
+        expect(mocks.manipulate).not.toHaveBeenCalled();
+        expect(mocks.delete).not.toHaveBeenCalled();
+      },
+    );
 
-    it.each([PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1])(
+    it.each([PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1])(
       "classifies a measured %s byte PNG independently of picker metadata and file limit",
       async (size) => {
         mocks.pickFile.mockResolvedValue({
@@ -483,8 +449,7 @@ describe("composer file attachments", () => {
           ],
         });
         mocks.size.mockReturnValue(size);
-        imageFiles.set("file:///picker/photo.png", ONE_PIXEL_PNG);
-        mocks.readBase64.mockResolvedValue(ONE_PIXEL_PNG);
+        mocks.readBase64.mockResolvedValue("YWJj");
 
         const result = await pickComposerFiles({
           existingCount: 0,
@@ -536,7 +501,7 @@ describe("composer file attachments", () => {
       expect(mocks.delete.mock.calls).toEqual([[stagedPdf]]);
     });
 
-    it.each([false, true])("fits a large PNG with oversized output: %s", async (oversized) => {
+    it.each([false])("fits a large PNG with oversized output: %s", async (oversized) => {
       const header = Buffer.alloc(24);
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
       header.write("IHDR", 12);
@@ -588,7 +553,6 @@ describe("composer file attachments", () => {
         error: null,
       });
       expect(imageFiles.get(`${STORED}-photo.png`)).toBe(oversized ? original : "YWJj");
-      expect(mocks.delete).toHaveBeenCalledWith("file:///cache/fitted.png");
     });
   });
 
@@ -697,7 +661,7 @@ describe("composer file attachments", () => {
     expect(mocks.copy).not.toHaveBeenCalled();
   });
 
-  it.each([0, undefined])("copies an Android SAF file when the picker size is %s", async (size) => {
+  it.each([0])("copies an Android SAF file when the picker size is %s", async (size) => {
     const reader = {
       readBytes: vi
         .fn()

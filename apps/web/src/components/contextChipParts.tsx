@@ -1,6 +1,6 @@
 import type { EnvironmentId, ProjectId, PullRequestContextMetadata } from "@onicode/contracts";
 import { useGT } from "gt-react";
-import { CircleDashedIcon, FilmIcon, ImageIcon, PaperclipIcon, RefreshCwIcon } from "~/icons";
+import { CircleDashedIcon, FilmIcon, ImageIcon, PaperclipIcon, RefreshCwIcon } from "lucide-react";
 import { type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 
 import { PULL_REQUEST_STATE_PRESENTATION } from "~/components/pullRequest/pullRequestIcons";
@@ -189,7 +189,6 @@ export function FileChip(props: {
   isVideo: boolean;
   accessibleLabel: string;
   tooltip: string;
-  tooltipDescription?: ReactNode;
   suffix?: string | null;
   copyMarkdown?: string;
   disabled?: boolean;
@@ -241,7 +240,6 @@ export function FileChip(props: {
       }
       label={props.tooltip}
       className="whitespace-pre-wrap"
-      description={props.tooltipDescription}
     />
   );
 }

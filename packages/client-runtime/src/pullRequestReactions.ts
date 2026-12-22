@@ -1,4 +1,5 @@
-import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type {
   PullRequestComment,
@@ -66,10 +67,22 @@ const NAMED_ACTOR_LIMIT = 3;
 function countRemainder(count: number, named: boolean, resolve: M): string {
   return named
     ? resolve(
-        msg`${plural({ count }, { one: part`${{ count }} other`, other: part`${{ count }} others` })}`,
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} other`,
+            other: part`${{ count }} others`,
+          },
+        )}`,
       )
     : resolve(
-        msg`${plural({ count }, { one: part`${{ count }} person`, other: part`${{ count }} people` })}`,
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} person`,
+            other: part`${{ count }} people`,
+          },
+        )}`,
       );
 }
 
@@ -97,8 +110,8 @@ function reactedWith(content: PullRequestReactionContent, names: string, resolve
 /** Hosts omit the viewer from actors; add You only if count has room, since viewer login is unavailable. */
 export function pullRequestReactionTooltip(
   reaction: PullRequestReaction,
-  resolve: M,
-  locale: string | undefined,
+  resolve: M = mSource,
+  locale = "en",
 ): string {
   const viewerHasRoom = reaction.actors.length < reaction.count;
   const names =

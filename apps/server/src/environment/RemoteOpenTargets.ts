@@ -1,18 +1,8 @@
 import { type RemoteOpenTarget } from "@onicode/contracts";
-import {
-  isLinkLocalAddress,
-  isLocalLoopbackHost,
-  isMachineLocalInterface,
-  isSharedAddressSpaceHost,
-  isTailnetHost,
-} from "@onicode/shared/hostClassification";
+import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NetService from "@onicode/shared/Net";
-import {
-  isTailscaleInterface,
-  readTailscaleSshEnabled,
-  readTailscaleStatus,
-} from "@onicode/tailscale";
+import { readTailscaleSshEnabled, readTailscaleStatus } from "@onicode/tailscale";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,9 +11,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;
+// Host addresses carry no zone, so dialing one leaves through an arbitrary interface.
+const IPV6_LINK_LOCAL = /^fe[89ab][0-9a-f]:/i;
 const TARGETS_CACHE_TTL = "60 seconds";
-// Point-to-point VPN tunnels do not participate in local LAN mDNS discovery.
-const TUNNEL_INTERFACE = /^(utun|ipsec|ppp|tun|tap|wg)/;
 
 export class RemoteOpenTargets extends Context.Service<
   RemoteOpenTargets,
@@ -53,20 +43,11 @@ export const make = Effect.gen(function* () {
     );
     const magicDnsName =
       tailscaleStatus?.running === false ? null : (tailscaleStatus?.magicDnsName ?? null);
-    const platform = yield* HostProcess.Platform;
-    const networkInterfaces = (yield* HostProcess.NetworkInterfaces)();
-    const interfaceEntries = Object.entries(networkInterfaces).flatMap(([name, entries]) => {
-      const tailscale = isTailscaleInterface(name, entries);
-      return (entries ?? []).map((entry) => ({
-        name,
-        entry,
-        tailscale,
-      }));
-    });
+    const hostAddresses = [...(yield* yield* HostProcess.Addresses)];
     // Status lists only IPv4; take the tailnet IPv6 address from the interfaces.
     const tailnetAddresses = new Set([
       ...(tailscaleStatus?.tailnetIpv4Addresses ?? []),
-      ...interfaceEntries.map(({ entry }) => entry.address).filter(isTailnetHost),
+      ...hostAddresses.filter(isTailnetHost),
     ]);
 
     const targets: Array<RemoteOpenTarget> = [];
@@ -89,22 +70,14 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    // Dialing a VPN tunnel address (no link-layer address) can loop inside the VPN client (Zscaler on macOS).
-    const lanAddresses = new Set(
-      interfaceEntries
-        .filter(
-          ({ name, entry, tailscale }) =>
-            !entry.internal &&
-            !tailscale &&
-            entry.mac !== "00:00:00:00:00:00" &&
-            !TUNNEL_INTERFACE.test(name) &&
-            !isLocalLoopbackHost(entry.address) &&
-            !isLinkLocalAddress(entry.address) &&
-            !isSharedAddressSpaceHost(entry.address) &&
-            !isMachineLocalInterface(name, entry.mac, platform) &&
-            !tailnetAddresses.has(entry.address),
-        )
-        .map(({ entry }) => entry.address),
+    // Dialing a VPN tunnel address can loop inside the VPN client (Zscaler on macOS).
+    const tunnelAddresses = yield* yield* HostProcess.TunnelAddresses;
+    const lanAddresses = hostAddresses.filter(
+      (address) =>
+        !isLocalLoopbackHost(address) &&
+        !IPV6_LINK_LOCAL.test(address) &&
+        !tailnetAddresses.has(address) &&
+        !tunnelAddresses.has(address),
     );
     if (!(yield* sshdListensOnAny(lanAddresses))) return targets;
 

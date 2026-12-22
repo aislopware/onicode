@@ -3,9 +3,6 @@ import {
   isOniMcpServerName,
   resolveOniMcpToolDefinition,
 } from "@onicode/shared/oniMcpToolPresentation";
-import { COMPUTER_USE_TOOL_SOURCE } from "@onicode/shared/toolActivity";
-
-import { COMPUTER_MCP_SERVER_NAME } from "./mcpSession.ts";
 
 export function normalizeMcpText(value: unknown, maxLength = 160): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -33,11 +30,6 @@ export function mcpToolPresentation(input: {
   readonly iconUrl?: unknown;
   readonly iconUrlDark?: unknown;
   readonly source?: unknown;
-  /**
-   * Onicode's own stdio servers in the session. A user's server can carry a driver's name
-   * (`computer`, `browser`) while Onicode's is off, and is then an integration like any other.
-   */
-  readonly ownServers: ReadonlyArray<string>;
 }): {
   readonly title?: string;
   readonly toolIcon?: ToolActivityIcon;
@@ -55,10 +47,6 @@ export function mcpToolPresentation(input: {
     (server && tool ? normalizeMcpText(tool.replace(/[_-]+/gu, " ")) : undefined);
   // Onicode's own tools are never a third-party integration, even ones the summary registry lacks.
   if (!server || isOniMcpServerName(server)) return title ? { title } : {};
-  const driver = input.ownServers.includes(server.toLowerCase()) ? server.toLowerCase() : undefined;
-  if (driver === COMPUTER_MCP_SERVER_NAME) {
-    return { ...(title ? { title } : {}), toolSource: COMPUTER_USE_TOOL_SOURCE };
-  }
   const name =
     normalizeMcpText(input.serverDisplayName) ??
     normalizeMcpText(source && Reflect.get(source, "name")) ??

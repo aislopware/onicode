@@ -27,13 +27,15 @@ import {
   type RunId,
   type RuntimeMode,
   type RuntimeRequestId,
-  type ThreadAccountRouting,
   type ThreadGroup,
   type ThreadId,
   type ThreadToolOverrides,
   type ThreadEnvMode,
   type UploadChatAttachment,
+  type GuestMessageId,
 } from "@onicode/contracts";
+import { derivePendingBackgroundWork } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import { visibleThreadPullRequests } from "@onicode/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
@@ -46,13 +48,12 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
+  getInitialServerConfig,
   isLostTransportCause,
   request,
   requestInSession,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { compareQueuedRuns, getUserQueuedThreadRuns } from "../state/threadWorkflows.ts";
-import { copySorted } from "@onicode/shared/Array";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
 
 interface CommandMetadata {
@@ -102,7 +103,6 @@ export interface CreateThreadInput extends CommandMetadata {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly modelSelection: ModelSelection;
-  readonly accountRouting?: ThreadAccountRouting | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly branch: string | null;
@@ -160,7 +160,6 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly limitRecovery?: import("@onicode/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
-  readonly accountRouting?: ThreadAccountRouting | null;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
   readonly regenerateTitle?: boolean;
@@ -231,7 +230,6 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
     readonly idleCompaction?: import("@onicode/contracts").OrchestrationV2IdleCompaction;
   };
   readonly modelSelection?: ModelSelection;
-  readonly accountRouting?: ThreadAccountRouting | null;
   readonly titleSeed?: string;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
@@ -307,16 +305,6 @@ export interface ResumeThreadQueueInput extends ThreadCommandInput {
 export interface PromoteQueuedRunInput extends ThreadCommandInput {
   readonly queuedRunId: RunId;
   readonly targetRunId: RunId;
-}
-
-export interface MoveQueuedRunFirstInput extends ThreadCommandInput {
-  readonly runId: RunId;
-  /** The queue's first run as last seen. */
-  readonly beforeRunId: RunId;
-}
-
-export interface SendSteerNowInput extends ThreadCommandInput {
-  readonly messageId: MessageId;
 }
 
 export interface CancelQueuedRunInput extends ThreadCommandInput {
@@ -405,7 +393,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
     const exit = yield* Effect.exit(attempt);
     if (Exit.isSuccess(exit)) return exit.value;
     if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
-    const replacement = yield* Effect.raceAllFirst([
+    const replacement = yield* Effect.raceFirst(
       SubscriptionRef.changes(supervisor.session).pipe(
         Stream.filter(
           (session) =>
@@ -419,9 +407,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
         Stream.runHead,
         Effect.as(Option.none()),
       ),
-      // A route edit or re-pair replaces the supervisor; this one never reconnects.
-      supervisor.closed.pipe(Effect.as(Option.none())),
-    ]);
+    );
     if (Option.isNone(replacement)) return yield* exit;
   }
 });
@@ -599,7 +585,6 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     projectId: input.projectId,
     title: input.title,
     modelSelection: input.modelSelection,
-    ...(input.accountRouting == null ? {} : { accountRouting: input.accountRouting }),
     runtimeMode: input.runtimeMode,
     interactionMode: input.interactionMode,
     branch: input.branch,
@@ -608,7 +593,13 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
 });
 
 function simpleThreadCommand(
-  type: "thread.archive" | "thread.unarchive" | "thread.settle" | "thread.pin" | "thread.unpin",
+  type:
+    | "thread.archive"
+    | "thread.unarchive"
+    | "thread.settle"
+    | "thread.pin"
+    | "thread.unpin"
+    | "thread.guest-share.close",
   input: ThreadCommandInput,
 ) {
   return allocateCommandId(input).pipe(
@@ -624,6 +615,45 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
+  });
+});
+
+export type CloseGuestShareInput = ThreadCommandInput;
+export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(function* (
+  input: CloseGuestShareInput,
+) {
+  return yield* simpleThreadCommand("thread.guest-share.close", input);
+});
+
+export interface ResolveGuestMessageInput extends ThreadCommandInput {
+  readonly guestMessageId: GuestMessageId;
+  readonly decision: "send" | "dismiss";
+  readonly creationSource?: "web" | "mobile";
+}
+/** Send runs the guest's text as a normal turn; the server supplies the text, not the client. */
+export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMessage")(function* (
+  input: ResolveGuestMessageInput,
+) {
+  const commandId = yield* allocateCommandId(input);
+  if (input.decision === "dismiss") {
+    return yield* dispatch({
+      type: "thread.guest-message.dismiss",
+      commandId,
+      threadId: input.threadId,
+      guestMessageId: input.guestMessageId,
+    });
+  }
+  return yield* dispatch({
+    type: "message.dispatch",
+    commandId,
+    threadId: input.threadId,
+    messageId: MessageId.make(commandId),
+    guestMessageId: input.guestMessageId,
+    text: "",
+    attachments: [],
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
   });
 });
 
@@ -792,7 +822,6 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         commandId: result === null ? commandId : CommandId.make(`${commandId}:model-selection`),
         threadId: input.threadId,
         modelSelection: input.modelSelection,
-        ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
       });
     }
     return result ?? { sequence: 0 };
@@ -912,7 +941,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       title: input.titleSeed ?? thread.title,
       generateTitle: input.titleSeed !== undefined,
       modelSelection: input.modelSelection ?? thread.modelSelection,
-      ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,
@@ -953,7 +981,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-        ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
         ...(input.sourceProposedPlan === undefined
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
@@ -985,7 +1012,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-      ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
       ...(input.sourceProposedPlan === undefined
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
@@ -1033,16 +1059,62 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     }
   }
   // A run named by the caller belongs to the parent, not the rerouted child.
-  const runId =
+  let runId =
     threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
   if (runId === undefined) {
-    // A paginated projection can omit commands still running from earlier turns.
-    return yield* dispatch({
-      type: "thread.stop",
-      commandId: yield* allocateCommandId(input),
-      threadId,
-    });
+    const config = yield* getInitialServerConfig();
+    if (config.environment.capabilities.threadStop === true) {
+      // A paginated projection can omit commands still running from earlier turns.
+      return yield* dispatch({
+        type: "thread.stop",
+        commandId: yield* allocateCommandId(input),
+        threadId,
+      });
+    }
   }
+  if (runId === undefined) {
+    const projection = yield* getProjection(threadId, {
+      fields: ["runs", "providerThreads", "turnItems"],
+    });
+    runId = projection.runs.findLast(
+      (run) =>
+        run.status === "preparing" ||
+        run.status === "starting" ||
+        run.status === "running" ||
+        run.status === "waiting",
+    )?.id;
+    if (runId === undefined) {
+      const latestRun = projection.runs.at(-1);
+      if (
+        derivePendingBackgroundWork({
+          latestRun,
+          providerThreads: projection.providerThreads,
+          turnItems: projection.turnItems,
+          activeProviderThreadId: projection.thread.activeProviderThreadId,
+          runs: projection.runs,
+        }).length > 0
+      ) {
+        runId = latestRun?.id;
+      }
+    }
+    if (runId === undefined) {
+      let result = { sequence: 0 };
+      for (const link of visibleThreadPullRequests(projection.thread.pullRequests ?? [])) {
+        if (link.watch === undefined) continue;
+        result = yield* dispatch({
+          type: "thread.pull-request.watch",
+          commandId: yield* allocateCommandId(result.sequence === 0 ? input : {}),
+          threadId,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+          watching: false,
+        });
+      }
+      return result;
+    }
+  }
+  if (runId === undefined) return { sequence: 0 };
   return yield* dispatch({
     type: "run.interrupt",
     commandId: yield* allocateCommandId(input),
@@ -1135,22 +1207,6 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     });
   },
 );
-
-export interface StopCodeExecInput extends ThreadCommandInput {
-  readonly execId: string;
-}
-
-/** Ends one background script from its timeline item; other scripts keep running. */
-export const stopCodeExec = Effect.fn("EnvironmentCommands.stopCodeExec")(function* (
-  input: StopCodeExecInput,
-) {
-  return yield* dispatch({
-    type: "code-exec.stop",
-    commandId: yield* allocateCommandId(input),
-    threadId: input.threadId,
-    execId: input.execId,
-  });
-});
 
 export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSession")(function* (
   input: StopThreadSessionInput,
@@ -1247,54 +1303,6 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
       threadId: input.threadId,
       queuedRunId: input.queuedRunId,
       targetRunId: input.targetRunId,
-    }),
-  );
-});
-
-export const moveQueuedRunFirst = Effect.fn("EnvironmentCommands.moveQueuedRunFirst")(function* (
-  input: MoveQueuedRunFirstInput,
-) {
-  const reorder = (commandId: CommandId, beforeRunId: RunId) =>
-    dispatch({
-      type: "queued-run.reorder",
-      commandId,
-      threadId: input.threadId,
-      runId: input.runId,
-      beforeRunId,
-    });
-  return yield* reorder(yield* allocateCommandId(input), input.beforeRunId).pipe(
-    // The first run can start between the tap and the command, which leaves this one first
-    // or puts a newer run first, which this one then goes before. Current servers place it first
-    // themselves; older ones refuse the started target.
-    Effect.catchTags({
-      OrchestrationV2DispatchCommandError: (error) =>
-        getProjection(input.threadId).pipe(
-          Effect.mapError(() => error),
-          Effect.flatMap((projection) => {
-            const queued = getUserQueuedThreadRuns(projection);
-            const first = copySorted(queued, compareQueuedRuns)[0];
-            if (!queued.some((run) => run.id === input.runId) || first?.id === input.runId) {
-              return Effect.void;
-            }
-            if (first === undefined || first.id === input.beforeRunId) return Effect.fail(error);
-            return allocateCommandId({}).pipe(
-              Effect.flatMap((commandId) => reorder(commandId, first.id)),
-            );
-          }),
-        ),
-    }),
-  );
-});
-
-export const sendSteerNow = Effect.fn("EnvironmentCommands.sendSteerNow")(function* (
-  input: SendSteerNowInput,
-) {
-  return yield* resendAfterSocketLoss(
-    dispatch({
-      type: "steer.send-now",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      messageId: input.messageId,
     }),
   );
 });

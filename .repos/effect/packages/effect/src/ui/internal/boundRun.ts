@@ -237,9 +237,9 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
     if (entry.waiting) return
     // Unplaced children also wake the tree so server rendering can detect completion.
     if (entry.inst !== undefined || placed === undefined) return Kernel.wake(tree)
-    // Replace held server nodes with a fresh failure fallback.
+    // A placement that can't start shows the failure, in place of any server nodes it holds.
     entry.holds = false
-    show(owner, placed, false)
+    show(owner, placed)
   }
   const resumed = () => {
     entry.unwatch = undefined
@@ -275,7 +275,7 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
   if (FeatureId in component) {
     const ctx = env.ctx
     if (ctx === undefined) {
-      if (env.cause !== undefined || defer(component)) return
+      if (env.cause !== undefined) return
       entry.waiting = true
       env.waiting.push(again)
       return
@@ -295,11 +295,13 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
   if (entry.placed !== undefined) show(owner, entry.placed)
 }
 
-const show = (owner: Inst, placed: Rec, adopt?: boolean): void => {
+// Draws `placed` again, with what its child shows now, and the server's nodes it holds.
+const show = (owner: Inst, placed: Rec): void => {
   const tree = owner.tree
   const go = () => Kernel.settle(owner, placed, undefined)
   if (tree.resumePlace === undefined) go()
-  else tree.resumePlace(placed, go, adopt)
+  else tree.resumePlace(placed, go)
+  Kernel.wake(tree)
 }
 
 const end = (entry: Entry): void => {

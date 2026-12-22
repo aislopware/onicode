@@ -26,7 +26,17 @@ import {
   makeWindow,
 } from "@onicode/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@onicode/shared/usageFormatCopy";
-import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react-native";
+import {
+  msg,
+  T,
+  useGT,
+  useLocale,
+  useMessages,
+  Var,
+  plural,
+  part,
+  type Msg,
+} from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -46,7 +56,6 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
-import { useSystem24HourClock } from "../threads/useMessageTimeFormatter";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -519,8 +528,7 @@ function ChartCard(props: {
   readonly fill?: boolean;
 }) {
   const { merged, metric } = props;
-  const locale = useFormattingLocale();
-  const is24Hour = useSystem24HourClock();
+  const locale = useLocale();
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
@@ -560,17 +568,12 @@ function ChartCard(props: {
       <View className="flex-row items-center justify-between">
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[0] ?? "", locale, is24Hour, props.timeZone)
+            ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
             : usageAxisDayLabel(props.sinceDay, locale)}
         </Text>
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(
-                props.days[props.days.length - 1] ?? "",
-                locale,
-                is24Hour,
-                props.timeZone,
-              )
+            ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
             : usageAxisDayLabel(props.untilDay, locale)}
         </Text>
       </View>

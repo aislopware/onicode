@@ -1,11 +1,8 @@
-import { isTransportConnectionErrorMessage } from "@onicode/client-runtime/errors";
 import { type M, msg } from "gt-react-native";
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@onicode/client-runtime/state/attachments";
-import type { EnvironmentShellStatus } from "@onicode/client-runtime/state/shell";
-import type { ThreadFamilyRead } from "@onicode/client-runtime/state/threads";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -17,7 +14,6 @@ import {
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
-  ThreadAccountRouting,
   ThreadId,
   type ModelSelection as ModelSelectionType,
   type ProjectId as ProjectIdType,
@@ -25,10 +21,20 @@ import {
   type RuntimeMode as RuntimeModeType,
   type ServerProvider,
   type ServerProviderModel,
-  type ThreadAccountRouting as ThreadAccountRoutingType,
 } from "@onicode/contracts";
+import {
+  shouldRetryThreadOutboxDelivery,
+  type ThreadOutboxDeliveryAction,
+} from "@onicode/client-runtime/state/thread-outbox";
 import * as Schema from "effect/Schema";
 import { normalizeQueuedCodexEffort } from "@onicode/shared/model";
+
+export {
+  resolveThreadOutboxDeliveryAction,
+  shouldRetryThreadOutboxDelivery,
+  threadOutboxRetryDelayMs,
+  type ThreadOutboxDeliveryAction,
+} from "@onicode/client-runtime/state/thread-outbox";
 
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import { withImplicitFastModeSelection } from "../lib/providerOptions";
@@ -38,7 +44,6 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 
 // v4 file-backed writes require native baselines with embedded readers and storage guards.
 const THREAD_OUTBOX_SCHEMA_VERSION = 4;
-const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
 
 const QueuedThreadCreationSchema = Schema.Struct({
   projectId: ProjectId,
@@ -64,7 +69,6 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
-  accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   compactBeforeSend: Schema.optional(Schema.Boolean),
   freshContext: Schema.optional(Schema.Boolean),
@@ -102,7 +106,6 @@ export interface QueuedThreadMessage {
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly modelSelection?: ModelSelectionType;
-  readonly accountRouting?: ThreadAccountRoutingType | null;
   readonly runtimeMode?: RuntimeModeType;
   readonly interactionMode?: ProviderInteractionModeType;
   /** Captured at enqueue because draining may occur long after the tap. */
@@ -204,39 +207,6 @@ export function flattenQueuedThreadMessages(
   return Object.values(queues).flat();
 }
 
-export function threadOutboxRetryDelayMs(attempt: number): number {
-  return Math.min(1_000 * 2 ** Math.max(0, attempt - 1), THREAD_OUTBOX_MAX_RETRY_DELAY_MS);
-}
-
-export type ThreadOutboxDeliveryAction = "wait" | "remove" | "send";
-
-export function resolveThreadOutboxDeliveryAction(input: {
-  readonly isCreation: boolean;
-  readonly threadExists: boolean;
-  readonly shellStatus: EnvironmentShellStatus;
-  readonly environmentConnected: boolean;
-  /**
-   * Set when the shell can leave idle subagent children out: absence alone is not deletion there,
-   * only a settled family read without the row is.
-   */
-  readonly familyRead?: ThreadFamilyRead;
-}): ThreadOutboxDeliveryAction {
-  if (input.isCreation) {
-    if (input.threadExists) {
-      return "remove";
-    }
-    // Wait for live shells; an unsynchronized list can hide delivered creations and cause duplicate re-issuance.
-    return input.environmentConnected && input.shellStatus === "live" ? "send" : "wait";
-  }
-  if (!input.threadExists) {
-    return input.shellStatus === "live" &&
-      (input.familyRead === undefined || input.familyRead === "settled")
-      ? "remove"
-      : "wait";
-  }
-  return input.environmentConnected ? "send" : "wait";
-}
-
 export type ThreadOutboxDispatchStep =
   | { readonly step: "wait" }
   | { readonly step: "remove" }
@@ -290,55 +260,6 @@ export function isQueuedThreadCreationSendable(message: QueuedThreadMessage): bo
     Boolean(message.creation.branch) ||
     message.creation.startsFromRepositoryDefaults === true
   );
-}
-
-function errorMessage(error: unknown): string | null {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return typeof error.message === "string" ? error.message : null;
-  }
-  return typeof error === "string" ? error : null;
-}
-
-function shouldRetryAttachmentUploadCause(cause: unknown): boolean {
-  if (typeof cause !== "object" || cause === null || !("_tag" in cause)) {
-    return false;
-  }
-  switch (cause._tag) {
-    case "ConnectionTransientError":
-    case "RpcClientError":
-    case "EnvironmentRpcUnavailableError":
-    case "EnvironmentNotRegisteredError":
-      return true;
-    case "AttachmentUploadError":
-      return "cause" in cause && shouldRetryAttachmentUploadCause(cause.cause);
-    default:
-      return false;
-  }
-}
-
-/** Dispatch/auth rejections invalidate payloads; other typed failures may be disconnected transports and must retry. */
-export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "_tag" in error) {
-    switch (error._tag) {
-      case "OrchestrationDispatchCommandError":
-      case "EnvironmentAuthorizationError":
-        return false;
-      case "ConnectionTransientError":
-      case "RpcClientError":
-      case "EnvironmentRpcUnavailableError":
-      case "EnvironmentNotRegisteredError":
-        return true;
-      // Only a typed transient cause retries an upload: plain errors carry arbitrary filenames.
-      case "AttachmentUploadError":
-        return "cause" in error && shouldRetryAttachmentUploadCause(error.cause);
-      default:
-        break;
-    }
-  }
-  return isTransportConnectionErrorMessage(errorMessage(error));
 }
 
 export type ThreadOutboxCommandStage = "settings-sync" | "start-turn";

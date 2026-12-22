@@ -27,11 +27,13 @@ export const receiveProviderAuthCallback = DesktopIpc.makeIpcMethod({
         receiveCodexAuthCallback(
           authorizationUrl,
           (url) => runPromise(shell.openExternal(url)),
+          undefined,
           signal,
         ),
       catch: () =>
         new CodexAuthCallbackError({
-          detail: "Could not receive ChatGPT sign-in on this computer. Try again.",
+          detail:
+            "Could not receive ChatGPT sign-in on this computer. Try again or paste the redirect URL.",
         }),
     });
     const window = yield* windows.currentMainOrFirst;

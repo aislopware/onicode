@@ -10,7 +10,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 // It affects only the caller's thread, so read-only sandboxes and plan mode may use it.
 const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   description:
-    "Show the user a Markdown message in this thread, exactly as written, before your turn ends. Use it for content the user must read in full mid-turn, such as a draft, a code block, or what a question you are about to ask refers to.",
+    "Show the user a Markdown message in this thread, exactly as written, before your turn ends. Use it for content the user must read in full mid-turn, such as a draft, a code block, or what a question you are about to ask refers to. Don't repeat it in your reply.",
   parameters: Schema.Struct({
     message: Schema.String.check(
       Schema.isMinLength(1),
@@ -35,6 +35,6 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
   // Claude Code defers MCP tools behind ToolSearch; Anthropic says to declare this from the first request.
-  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true });
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 export const MessageToolkit = Toolkit.make(SendToUserTool);

@@ -1,4 +1,3 @@
-import type { EnvironmentId } from "@onicode/contracts";
 import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { mSource, msg } from "gt-react-native";
 import { Platform } from "react-native";
@@ -26,7 +25,7 @@ export function getCompactBrandHeaderOptions(
 export function getConnectionAwareBrandHeaderOptions(opts: {
   readonly headerWidth: number;
   readonly trailingItemCount?: number;
-  readonly onOpenEnvironments: (environmentId?: EnvironmentId) => void;
+  readonly onOpenEnvironments: () => void;
   readonly fallbackTitleStyle?: NativeStackNavigationOptions["headerTitleStyle"];
   readonly resolve?: MessageResolver;
 }): NativeStackNavigationOptions {

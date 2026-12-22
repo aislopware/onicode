@@ -36,7 +36,7 @@ const command = Command.make(
     out: Flag.String("out").pipe(Flag.withDescription("Directory for results and run state.")),
     device: Flag.String("device").pipe(
       Flag.withDescription(
-        "Simulator UDID; leave out for a Device Farm lease, whose hub picks it.",
+        "Simulator UDID; leave out for a Simlock lease, whose gateway picks it.",
       ),
       Flag.withDefault(""),
     ),
@@ -124,8 +124,6 @@ const command = Command.make(
       ...(flags.pose === "duo-open" ? { fold: "open" as const } : {}),
       forgetOtherEnvironments: flags.forgetOtherEnvironments,
       longTurns: 60,
-      // Onicode's wakeup and render cases read the render counter, which upstream makes opt-in.
-      metroEnv: { EXPO_PUBLIC_ONI_RENDER_COUNTER: "1" },
     });
     const ctx: ScenarioContext = {
       env,
@@ -184,9 +182,7 @@ const command = Command.make(
   }, Effect.scoped),
 );
 
-if (import.meta.main) {
-  Command.run(command, { version: "0.0.0" }).pipe(
-    Effect.provide([NodeServices.layer, NodeCrypto.layer]),
-    NodeRuntime.runMain,
-  );
-}
+Command.run(command, { version: "0.0.0" }).pipe(
+  Effect.provide([NodeServices.layer, NodeCrypto.layer]),
+  NodeRuntime.runMain,
+);

@@ -95,7 +95,7 @@
  * if (html.split("aria-current").length !== 2) throw new Error("more than one link is current")
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -115,7 +115,7 @@ const TrackArrowKeys = makeTrackArrowKeys("TrackArrowKeys")
  * - `orientation`: `"horizontal"` by default, where Right and Left move
  *   focus between the links. `"vertical"` uses Down and Up.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -126,7 +126,7 @@ export const NavigationLinksProps = Schema.Struct({
 /**
  * The props of a `NavigationLinks`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -159,7 +159,7 @@ export type NavigationLinksProps = typeof NavigationLinksProps.Type
  *
  * It emits nothing: following a link is the browser's and the router's.
  *
- * @stability experimental
+ * @stability unstable
  * @category components
  * @since 4.2.0
  */
@@ -169,7 +169,7 @@ export const NavigationLinks = Html.component({
   model: Schema.Struct({}),
   message: Schema.Never,
   reads: {
-    direction: { provider: DirectionProvider, optional: true }
+    provider: { owner: DirectionProvider, optional: true }
   }
 }).make({
   init: () => ({}),
@@ -189,7 +189,7 @@ export const NavigationLinks = Html.component({
             TrackArrowKeys({
               scope,
               vertical: p.props.orientation === "vertical",
-              rtl: provided(p.reads.direction)
+              rtl: provided(p.reads.provider)
             })
           )
       ),

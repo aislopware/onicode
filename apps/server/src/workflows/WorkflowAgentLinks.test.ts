@@ -1,11 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  OrchestratorMcpFailure,
-  type RuntimeMode,
-  TrimmedNonEmptyString,
-} from "@onicode/contracts";
+import { EnvironmentId, OrchestratorMcpFailure, TrimmedNonEmptyString } from "@onicode/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -76,14 +71,10 @@ const decodeAnswer = <S extends Schema.Decoder<unknown>>(schema: S, value: unkno
   Schema.decodeUnknownEffect(schema)(value).pipe(Effect.orDie);
 
 /** The other environment, played by the test: each tool answers from a list, in order. */
-const peer = (
-  answers: Record<string, ReadonlyArray<unknown>>,
-  disabledByOrg?: string,
-  maxRuntimeMode?: RuntimeMode,
-) => {
+const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: string) => {
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
-  const layer = Layer.mergeAll(
+  const layer = Layer.merge(
     Layer.succeed(
       PeerMcpClient.PeerMcpClient,
       PeerMcpClient.PeerMcpClient.of({
@@ -101,12 +92,6 @@ const peer = (
       }),
     ),
     peerLinksLayer(disabledByOrg),
-    ServerSettings.layerTest(
-      {},
-      maxRuntimeMode === undefined
-        ? undefined
-        : { organization: "Example Corp", lockedSettings: [], limits: { maxRuntimeMode } },
-    ).pipe(Layer.orDie),
   );
   return { calls, layer };
 };
@@ -182,21 +167,16 @@ const threadRun = (runId: string, status: string, ordinal = 1) => ({
 const readPage = (overrides: {
   readonly recentRuns?: ReadonlyArray<ReturnType<typeof threadRun>>;
   readonly items?: ReadonlyArray<ReturnType<typeof assistant>>;
-  readonly hasMore?: boolean;
   readonly nextPosition?: number | null;
-  readonly earlierPosition?: number | null;
 }) => ({
   thread: threadDetail,
   recentRuns: overrides.recentRuns ?? [],
   items: overrides.items ?? [],
-  hasMore: overrides.hasMore ?? false,
+  hasMore: false,
   nextPosition:
     overrides.nextPosition === undefined
       ? (overrides.items?.at(-1)?.position ?? null)
       : overrides.nextPosition,
-  ...(overrides.earlierPosition === undefined
-    ? {}
-    : { earlierPosition: overrides.earlierPosition }),
 });
 const run = (status: string) => readPage({ recentRuns: [threadRun("turn-1", status)] });
 const waited = { threadId: "thread-1", runId: "turn-1", status: "idle" };
@@ -227,6 +207,7 @@ const assistant = (
   ...(overrides.nextTextOffset === undefined ? {} : { nextTextOffset: overrides.nextTextOffset }),
   updatedAt: TIMESTAMP,
 });
+
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
     const there = peer({
@@ -277,23 +258,6 @@ it.effect("starts a thread there by the project's folder, with the step's key as
     });
     // The link's own access is the ceiling, not a mode narrower than it.
     assert.equal(launch?.runtimeMode, "full-access");
-
-    // An administrator's ceiling here holds over a full-access link too.
-    const capped = peer(
-      {
-        oni_project_list: [{ projects: [project("p-app", "/work/app")], nextCursor: null }],
-        oni_thread_launch: [launched],
-      },
-      undefined,
-      "auto",
-    );
-    yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
-      ),
-      capped.layer,
-    );
-    assert.equal(capped.calls.at(-1)?.runtimeMode, "auto");
   }),
 );
 
@@ -341,9 +305,6 @@ it.effect("does not start anything while a policy turns links off", () =>
       ),
       there.layer,
     ).pipe(Effect.flip);
-    if (error._tag !== "WorkflowAgentError") {
-      assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
-    }
     assert.match(error.reason, /Example Corp/);
     assert.deepStrictEqual(there.calls, []);
   }),
@@ -385,50 +346,11 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
       reply: "Done, pushed.",
       output: { branch: "fix/1" },
     });
-    const waits = there.calls.filter((call) => call.tool === "oni_thread_wait");
-    assert.equal(waits.length, 3);
-    // A peer waits 45 s at most, so a longer piece would come back early.
-    assert.isTrue(waits.every((call) => Number(call.arguments.timeoutMs) <= 45_000));
-    // The reply is read from the newest page, not by how a peer pages a read without a cursor.
-    const reads = there.calls.filter((call) => call.tool === "oni_thread_read");
-    assert.equal(reads[1]?.arguments.beforePosition, Number.MAX_SAFE_INTEGER);
+    assert.equal(there.calls.filter((call) => call.tool === "oni_thread_wait").length, 3);
   }),
 );
 
-it.effect("a turn a restart continued there is followed to its continuation's reply", () =>
-  Effect.gen(function* () {
-    const there = peer({
-      oni_thread_wait: [{ ...waited, runId: "turn-2", timedOut: false, output: { head: "abc" } }],
-      oni_thread_read: [
-        readPage({
-          recentRuns: [threadRun("turn-2", "completed", 2), threadRun("turn-1", "interrupted", 1)],
-        }),
-        readPage({
-          items: [assistant(1, "turn-1", "cut off"), assistant(2, "turn-2", "finished")],
-        }),
-      ],
-    });
-    const result = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      there.layer,
-    );
-    assert.deepStrictEqual(result, {
-      ending: "completed",
-      detail: "",
-      reply: "finished",
-      output: { head: "abc" },
-    });
-    const reads = there.calls.filter((call) => call.tool === "oni_thread_read");
-    assert.deepStrictEqual(
-      reads.slice(1).map((call) => [call.arguments.beforePosition, call.arguments.afterPosition]),
-      [[Number.MAX_SAFE_INTEGER, undefined]],
-    );
-  }),
-);
-
-it.effect("collects a linked turn after fifty newer turns push it out of recentRuns", () =>
+it.effect("a restarted turn there gives the result of the turn that continued it", () =>
   Effect.gen(function* () {
     for (const newer of [0, 50]) {
       const history = [
@@ -460,107 +382,6 @@ it.effect("collects a linked turn after fifty newer turns push it out of recentR
         output: { pr: 7 },
       });
     }
-  }),
-);
-
-it.effect("the reply is read back from the newest page", () =>
-  Effect.gen(function* () {
-    const there = peer({
-      oni_thread_wait: [{ ...waited, timedOut: false, output: { head: "abc" } }],
-      oni_thread_read: [
-        run("completed"),
-        // Later turns fill the newest page; the step's reply is on the page before it.
-        readPage({ earlierPosition: 200, items: [assistant(201, "turn-2", "later")] }),
-        readPage({
-          earlierPosition: 100,
-          items: [assistant(101, "turn-1", "draft"), assistant(102, "turn-1", "final")],
-        }),
-      ],
-    });
-    const result = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      there.layer,
-    );
-    assert.equal(result.reply, "final");
-    // Pages older than the reply are never asked for.
-    assert.deepStrictEqual(
-      there.calls
-        .filter((call) => call.tool === "oni_thread_read")
-        .slice(1)
-        .map((call) => call.arguments.beforePosition),
-      [Number.MAX_SAFE_INTEGER, 200],
-    );
-  }),
-);
-
-it.effect("a peer that answers the same page again fails the reply instead of asking forever", () =>
-  Effect.gen(function* () {
-    const stuck = (page: {
-      readonly earlierPosition?: number;
-      readonly hasMore?: boolean;
-      readonly nextPosition?: number;
-    }) =>
-      readPage({
-        ...page,
-        items: [assistant(1, "turn-0", "other")],
-      });
-    const there = peer({
-      oni_thread_wait: [{ ...waited, timedOut: false, output: { head: "abc" } }],
-      oni_thread_read: [
-        run("completed"),
-        ...Array.from({ length: 4 }, () => stuck({ earlierPosition: 100 })),
-      ],
-    });
-    const error = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      there.layer,
-    ).pipe(Effect.flip);
-    if (error._tag !== "WorkflowAgentError") {
-      assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
-    }
-    assert.match(error.reason, /answered the same page of thread thread-1 again/);
-    assert.isTrue(there.calls.filter((call) => call.tool === "oni_thread_read").length <= 3);
-
-    // A long reply whose next piece starts where the last one did.
-    const piece = assistant(1, "turn-1", "again", {
-      itemId: "i",
-      textTruncated: true,
-      nextTextOffset: 6,
-    });
-    const long = peer({
-      oni_thread_wait: [{ ...waited, timedOut: false, output: { head: "abc" } }],
-      oni_thread_read: [
-        run("completed"),
-        readPage({
-          items: [
-            assistant(1, "turn-1", "Done, ", {
-              itemId: "i",
-              textTruncated: true,
-              nextTextOffset: 6,
-            }),
-          ],
-        }),
-        ...Array.from({ length: 4 }, () => readPage({ items: [piece] })),
-      ],
-    });
-    const stalled = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      long.layer,
-    ).pipe(Effect.flip);
-    if (stalled._tag !== "WorkflowAgentError") {
-      assert.fail(`Expected WorkflowAgentError, got ${stalled._tag}`);
-    }
-    assert.match(stalled.reason, /answered the same page of thread thread-1 again/);
-    assert.deepStrictEqual(
-      long.calls.flatMap((call) => call.arguments.textOffset ?? []),
-      [6],
-    );
   }),
 );
 
@@ -598,30 +419,8 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       ),
       revoked.layer,
     ).pipe(Effect.flip);
-    if (error._tag !== "WorkflowAgentError") {
-      assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
-    }
     assert.match(error.reason, /link revoked/);
-    // A cancelled run's sweep counts it as stopped instead of asking forever.
-    assert.isTrue(error.final);
     assert.equal(revoked.calls.length, 1);
-
-    // A turn that is no longer the thread's running one has nothing left to stop.
-    const notRunning = peer({
-      oni_thread_interrupt: [
-        new OrchestratorMcpFailure({ code: "thread_not_interruptible", message: "not running" }),
-      ],
-    });
-    const refusal = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.interrupt("thread-1", "env-b", "turn-1"),
-      ),
-      notRunning.layer,
-    ).pipe(Effect.flip);
-    if (refusal._tag !== "WorkflowAgentError") {
-      assert.fail(`Expected WorkflowAgentError, got ${refusal._tag}`);
-    }
-    assert.isTrue(refusal.final);
   }),
 );
 
@@ -730,11 +529,7 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
       if (ended) {
         assert.strictEqual(yield* stop, "ended");
       } else {
-        const failed = yield* Effect.flip(stop);
-        if (failed._tag !== "WorkflowAgentError") {
-          assert.fail(`Expected WorkflowAgentError, got ${failed._tag}`);
-        }
-        assert.strictEqual(failed.final, final);
+        assert.strictEqual((yield* Effect.flip(stop)).final, final);
       }
       assert.lengthOf(there.calls, 1);
     }

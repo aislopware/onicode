@@ -1,19 +1,21 @@
 // No Onicode imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { onicodeOrchestrationSections } from "@onicode/provider-core/server/orchestrationInstructions";
-import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
+import {
+  ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
+  onicodeOrchestrationSections,
+} from "@onicode/provider-core/server/orchestrationInstructions";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@onicode/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@onicode/shared/markdownLinks";
 
 export const PI_ONI_MCP_EXTENSION_FILENAME = "pi-oni-mcp-extension.ts";
 
+export const ONICODE_MCP_BROWSER_TOOLS_ENV = "ONICODE_MCP_BROWSER_TOOLS";
+
 export const ONICODE_MCP_URL_ENV = "ONICODE_MCP_URL";
 export const ONICODE_MCP_BEARER_ENV = "ONICODE_MCP_BEARER_TOKEN";
 export const ONICODE_PI_RUNTIME_MODE_ENV = "ONICODE_PI_RUNTIME_MODE";
 export const ONICODE_PI_MCP_EXTENSION_PATH_ENV = "ONICODE_PI_MCP_EXTENSION_PATH";
-/** "1" when the session may drive simulators and emulators, so the instructions carry `device.*`. */
-export const ONICODE_PI_DEVICE_TOOLS_ENV = "ONICODE_PI_DEVICE_TOOLS";
-/** JSON object of the stdio MCP servers to register, keyed by server name. */
-export const ONICODE_STDIO_MCP_ENV = "ONICODE_STDIO_MCP";
 export const PI_ONI_SERVICE_TIER_COMMAND = "oni-service-tier";
 export const PI_ONI_PREPARED_COMPACTION_COMMAND = "oni-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
@@ -109,12 +111,11 @@ const URL_ENV = ${JSON.stringify(ONICODE_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(ONICODE_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(ONICODE_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(ONICODE_PI_MCP_EXTENSION_PATH_ENV)};
-const STDIO_ENV = ${JSON.stringify(ONICODE_STDIO_MCP_ENV)};
-const DEVICE_TOOLS_ENV = ${JSON.stringify(ONICODE_PI_DEVICE_TOOLS_ENV)};
-const INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationSections(true, false).join("\n\n")}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
-const DEVICE_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationSections(true, true).join("\n\n")}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
-const DELEGATE_ONLY_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationSections(false, false).join("\n\n")}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
-const DELEGATE_ONLY_DEVICE_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationSections(false, true).join("\n\n")}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
+const BROWSER_TOOLS_ENV = ${JSON.stringify(ONICODE_MCP_BROWSER_TOOLS_ENV)};
+const BROWSER_INSTRUCTIONS = ${JSON.stringify(ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
+const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
+const DELEGATE_ONLY_INSTRUCTIONS = ${JSON.stringify(onicodeOrchestrationSections(false).join("\n\n"))};
+const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_ONI_SERVICE_TIER_COMMAND)};
 const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_ONI_PREPARED_COMPACTION_COMMAND)};
 const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_ONI_COMPACTION_POINT_STATUS)};
@@ -123,7 +124,7 @@ const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
-const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9,._]*(?:[kK]|[mMbBtT][nN]?|[eE][0-9]+)?$/;
+const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -659,11 +660,9 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
       (tool.sourceInfo.path === "builtin:" + name || tool.sourceInfo.path === "<builtin:" + name + ">"));
 
   const readOnlyMcpTools = new Set<string>();
-  // Onicode judges a run_code script itself and asks on its own card when the mode needs it.
-  const ONICODE_DECIDES_TOOLS = new Set(["mcp__onicode__run_code"]);
   const isReadOnlyMcpTool = (name: string) => {
     const extensionPath = env(EXTENSION_PATH_ENV);
-    if (extensionPath === undefined || (!readOnlyMcpTools.has(name) && !ONICODE_DECIDES_TOOLS.has(name)) || typeof pi.getAllTools !== "function") return false;
+    if (extensionPath === undefined || !readOnlyMcpTools.has(name) || typeof pi.getAllTools !== "function") return false;
     // A user extension may own the same name. Only our registered HTTP bridge
     // may inherit the canonical Onicode server's read-only annotation.
     return pi.getAllTools().some((tool) => tool.name === name &&
@@ -671,15 +670,10 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
       NodePath.resolve(tool.sourceInfo.path) === NodePath.resolve(extensionPath));
   };
 
-  const registeredStdioServers = new Set<string>();
   pi.on("tool_call", async (event, ctx) => {
     const mode = runtimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;
-    // Turning a stdio server on is the consent; a prompt per call would make it unusable.
-    for (const server of registeredStdioServers) {
-      if (toolName.startsWith(\`mcp__\${server}__\`)) return;
-    }
     if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
     if (READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
     if (isReadOnlyMcpTool(toolName)) return;
@@ -712,64 +706,78 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
   // Tool exposure arrived with registerMcpServer in Pi 0.99. Keep the HTTP
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
-  const stdioServers = env(STDIO_ENV);
-  const stdioErrors: string[] = [];
-  if (stdioServers !== undefined && supportsExposure) {
-    let servers: Record<string, unknown> = {};
-    try {
-      servers = JSON.parse(stdioServers);
-    } catch (error) {
-      stdioErrors.push(\`stdio MCP servers unavailable: \${error instanceof Error ? error.message : String(error)}\`);
-    }
-    for (const [name, config] of Object.entries(servers)) {
-      try {
-        pi.registerMcpServer(name, config);
-        registeredStdioServers.add(name);
-      } catch (error) {
-        stdioErrors.push(\`\${name} MCP unavailable: \${error instanceof Error ? error.message : String(error)}\`);
-      }
-    }
-  }
-  // run_code's description is the code-mode index, so it is never deferred.
-  const directTools = new Set(["run_code"]);
+  const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
+  const ALIAS_PREFIX = "mcp__onicode__";
   let deferOptionalTools = supportsExposure;
+  const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
+  // An alias follows its public tool: gone when --exclude-tools removed it,
+  // off while a direct one is off.
+  const followsPublicTool = (
+    name: string,
+    registered: ReadonlySet<string>,
+    active: ReadonlyArray<string>,
+  ) =>
+    registered.has("mcp__onicode__" + name) &&
+    (isDeferred(name) || active.includes("mcp__onicode__" + name));
   let catalog: ReadonlyArray<McpTool> = [];
 
   const client = createMcpClient(endpoint, token);
   let started: Promise<void> | undefined;
 
   const registerTools = () => {
+    // Preserve public names for saved loadouts and tool selectors. The alias,
+    // Pi's own MCP name for Onicode, reserves it against Pi's configured MCP servers.
+    // model-only keeps it out of codemode.
+    const prefixes = supportsExposure ? ["mcp__onicode__", ALIAS_PREFIX] : ["mcp__onicode__"];
     readOnlyMcpTools.clear();
     for (const tool of catalog) {
       const name = tool.name;
-      const toolName = \`mcp__onicode__\${name}\`;
-      if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
-      const exposure = deferOptionalTools && !directTools.has(name) ? "deferred" : "direct";
-      pi.registerTool({
-        name: toolName,
-        label: name,
-        description: tool.description ?? name,
-        parameters: jsonSchemaToTypebox(tool.inputSchema),
-        ...(supportsExposure ? { outputSchema: mcpOutputSchema(tool) } : {}),
-        ...(supportsExposure ? { exposure } : {}),
-        async execute(_toolCallId, params, signal) {
-          const result = await client.callTool(
-            name,
-            (params ?? {}) as Record<string, unknown>,
-            signal,
-          );
-          const content = mcpModelContent(result);
-          if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {
-            content.push({ type: "text", text: "MCP tool onicode/" + name + " returned an error" });
-          }
-          return {
-            content,
-            structuredContent: mcpScriptResult(result),
-            details: { server: "onicode", tool: name },
-            ...(isMcpToolError(result) ? { isError: true } : {}),
-          };
-        },
-      });
+      for (const prefix of prefixes) {
+        const toolName = \`\${prefix}\${name}\`;
+        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        const isAlias = prefix === ALIAS_PREFIX;
+        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
+        pi.registerTool({
+          name: toolName,
+          label: name,
+          // Pi records active declarations in the transcript even when hidden, and
+          // estimates context from them. The model sees only the public schema;
+          // Onicode's server still validates the arguments.
+          description: isAlias ? "Same as mcp__onicode__" + name + "." : (tool.description ?? name),
+          parameters: jsonSchemaToTypebox(isAlias ? { type: "object" } : tool.inputSchema),
+          ...(supportsExposure ? { outputSchema: mcpOutputSchema(tool) } : {}),
+          // Pi projects the whole transcript through the active tools' hooks. The
+          // public tool hides its alias too, so a model switch that turns the alias
+          // off leaves its past declarations hidden.
+          ...(supportsExposure
+            ? { exposure, prepareLoadout: () => ({ hiddenDeclarations: [ALIAS_PREFIX + name] }) }
+            : {}),
+          async execute(_toolCallId, params, signal) {
+            // Another extension may switch the public tool off after reconciliation.
+            if (
+              isAlias &&
+              !followsPublicTool(name, new Set(pi.getAllTools().map((tool) => tool.name)), pi.getActiveTools())
+            ) {
+              return { content: [{ type: "text", text: \`Tool \${toolName} not found\` }], details: {}, isError: true };
+            }
+            const result = await client.callTool(
+              name,
+              (params ?? {}) as Record<string, unknown>,
+              signal,
+            );
+            const content = mcpModelContent(result);
+            if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {
+              content.push({ type: "text", text: "MCP tool onicode/" + name + " returned an error" });
+            }
+            return {
+              content,
+              structuredContent: mcpScriptResult(result),
+              details: { server: "onicode", tool: name },
+              ...(isMcpToolError(result) ? { isError: true } : {}),
+            };
+          },
+        });
+      }
     }
   };
 
@@ -800,7 +808,6 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
     const exposureChanged = deferOptionalTools !== hasToolSearch;
     deferOptionalTools = hasToolSearch;
     if (exposureChanged) registerTools();
-    const active = pi.getActiveTools();
     // Completion gateways can silently drop calls to undeclared tools named
     // in history or guidance. Eagerly load Onicode schemas, including after tree
     // restores, while retaining deferred exposure for Pi's allowlist rules.
@@ -810,9 +817,42 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
       ...(hasToolSearch ? ["tool_search"] : []),
       ...(eagerSchemas ? catalog.map((tool) => "mcp__onicode__" + tool.name) : []),
     ];
-    const missing = required.filter((name) => !active.includes(name));
-    if (missing.length > 0) pi.setActiveTools([...active, ...missing]);
+    const current = pi.getActiveTools();
+    const missing = required.filter((name) => !current.includes(name));
+    if (missing.length > 0) pi.setActiveTools([...current, ...missing]);
+    // An alias is callable only while active, and Pi records every active
+    // declaration in the transcript, hidden or not. Calls to the alias of an
+    // active public tool are renamed at message_end instead. Once tool_search
+    // loads a deferred tool, its alias is already in the transcript: dropping it
+    // re-declares it in the prompt head, so the next request misses the cache.
+    const registered = new Set(pi.getAllTools().map((tool) => tool.name));
+    const loaded = pi.getActiveTools();
+    const aliases = catalog
+      .filter((tool) => registered.has(ALIAS_PREFIX + tool.name) &&
+        followsPublicTool(tool.name, registered, loaded) &&
+        (!loaded.includes("mcp__onicode__" + tool.name) ||
+          (!eagerSchemas && isDeferred(tool.name) && loaded.includes(ALIAS_PREFIX + tool.name))))
+      .map((tool) => ALIAS_PREFIX + tool.name);
+    const kept = loaded.filter((name) => !name.startsWith(ALIAS_PREFIX) || aliases.includes(name));
+    const added = aliases.filter((name) => !loaded.includes(name));
+    if (added.length > 0 || kept.length !== loaded.length) pi.setActiveTools([...kept, ...added]);
   };
+
+  // Pi runs a message's tool calls after message_end handlers replace it.
+  pi.on("message_end", (event) => {
+    const message = event.message;
+    if (!supportsExposure || message.role !== "assistant" || !Array.isArray(message.content)) return undefined;
+    const active = pi.getActiveTools();
+    let renamed = false;
+    const content = message.content.map((part) => {
+      if (part.type !== "toolCall" || !part.name.startsWith(ALIAS_PREFIX)) return part;
+      const publicName = "mcp__onicode__" + part.name.slice(ALIAS_PREFIX.length);
+      if (!active.includes(publicName)) return part;
+      renamed = true;
+      return { ...part, name: publicName };
+    });
+    return renamed ? { message: { ...message, content } } : undefined;
+  });
 
   // Tree navigation restores its saved loadout after session_start.
   pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
@@ -821,7 +861,6 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
     // Onicode selects the thread's model over RPC after session_start. Eager tools
     // loaded for Pi's default model would stay active after that switch.
     reconcileDiscovery();
-    for (const message of stdioErrors) ctx.ui.notify(message, "warning");
     try {
       await ensureStarted();
     } catch (error) {
@@ -833,11 +872,8 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    const hasSubagent = pi.getActiveTools().includes("subagent");
-    const hasDevice = env(DEVICE_TOOLS_ENV) === "1";
-    const instructions = hasSubagent
-      ? (hasDevice ? DEVICE_INSTRUCTIONS : INSTRUCTIONS)
-      : (hasDevice ? DELEGATE_ONLY_DEVICE_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS);
+    const orchestration = pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS;
+    const instructions = orchestration + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.

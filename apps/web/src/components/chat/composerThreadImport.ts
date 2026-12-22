@@ -1,30 +1,10 @@
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@onicode/contracts";
 
-import {
-  type ComposerThreadTarget,
-  composerTargetKey,
-  resolveComposerDraftKey,
-  useComposerDraftStore,
-} from "../../composerDraftStore";
-import { countMovedQuestionImports } from "../../questionAttachments";
-import { pendingThreadImports } from "./pendingThreadImports";
-import { countPreparingComposerImages } from "./preparingComposerImages";
-
-/** Slots in a draft held for attachments still on their way into it. */
-export function countReservedComposerSlots(targetKey: string): number {
-  return (
-    countPreparingComposerImages(targetKey) +
-    (pendingThreadImports.get(targetKey) ?? 0) +
-    countMovedQuestionImports(targetKey)
-  );
-}
-
-/** A draft's attachments plus its reserved slots; an unsent thread keeps both under its draft id. */
-export function countHeldComposerSlots(target: ComposerThreadTarget): number {
-  const state = useComposerDraftStore.getState();
-  const key = resolveComposerDraftKey(state, target) ?? composerTargetKey(target);
-  const draft = state.draftsByThreadKey[key];
-  return (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + countReservedComposerSlots(key);
+export function remainingComposerAttachmentSlots(
+  attachmentCount: number,
+  pendingThreadImports: number,
+) {
+  return Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - attachmentCount - pendingThreadImports);
 }
 
 export async function importComposerThreadAttachment(input: {

@@ -10,7 +10,7 @@ import type {
   SourceControlDiscoveryResult,
   SourceControlRepositoryInfo,
 } from "@onicode/contracts";
-import { SourceControlProviderKind } from "@onicode/contracts";
+import { FilesystemBrowseError, SourceControlProviderKind } from "@onicode/contracts";
 import {
   cloneUrlProtocol,
   cloneUrlRepositoryPath,
@@ -21,14 +21,12 @@ import {
   isAbsolutePath,
   isExplicitRelativePath,
   isHostPath,
-  isNetworkPath,
-  isUncPath,
-  isWindowsDrivePath,
   newProjectFolderName,
 } from "@onicode/shared/path";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Schema from "effect/Schema";
 
 import {
   appendBrowsePathSegment,
@@ -53,6 +51,40 @@ export function canCreateProjectInEnvironment(
   connectionPhase: EnvironmentConnectionPhase | null | undefined,
 ): boolean {
   return connectionPhase === "connected";
+}
+
+/**
+ * The requested environment when it can take a project, else the first that can. An explicit
+ * request that cannot is not redirected elsewhere.
+ */
+export function resolveAddProjectEnvironment<
+  T extends {
+    readonly environmentId: EnvironmentId;
+    readonly connectionState: EnvironmentConnectionPhase;
+  },
+>(environmentOptions: ReadonlyArray<T>, requestedEnvironmentId: EnvironmentId | null): T | null {
+  return (
+    environmentOptions.find(
+      (environment) =>
+        (requestedEnvironmentId === null || environment.environmentId === requestedEnvironmentId) &&
+        canCreateProjectInEnvironment(environment.connectionState),
+    ) ?? null
+  );
+}
+
+const isFilesystemBrowseError = Schema.is(FilesystemBrowseError);
+
+/** Clone destinations may name folders that do not exist yet; cloning creates them. */
+export function isMissingCloneParentBrowseFailure(input: {
+  readonly cloning: boolean;
+  readonly failure: unknown;
+}): boolean {
+  return (
+    input.cloning &&
+    isFilesystemBrowseError(input.failure) &&
+    input.failure.failure === "read_directory_failed" &&
+    input.failure.pathMissing === true
+  );
 }
 
 export function availableScratchWorkspaceRoot(
@@ -249,56 +281,23 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
  */
 export function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: string) {
   if (!repositoryRoot) return "";
-  const windows =
-    isWindowsDrivePath(repositoryRoot) ||
-    isUncPath(repositoryRoot) ||
-    isWindowsDrivePath(workspaceRoot) ||
-    isUncPath(workspaceRoot) ||
-    (isNetworkPath(repositoryRoot) && isNetworkPath(workspaceRoot));
-  if (windows) {
-    const normalizeWindows = (value: string) => {
-      let result = value.replaceAll("\\", "/");
-      while (result.length > 1 && result.endsWith("/")) {
-        result = result.slice(0, -1);
-      }
-      return result;
-    };
-    const root = normalizeWindows(repositoryRoot);
-    const workspace = normalizeWindows(workspaceRoot);
-    if (!root || !workspace) return "";
-    if (!workspace.toLowerCase().startsWith(root.toLowerCase())) return "";
-    const rest = workspace.slice(root.length);
-    return rest.startsWith("/") ? rest.slice(1) : "";
-  }
-  let end = repositoryRoot.length;
-  while (end > 1 && repositoryRoot[end - 1] === "/") {
-    end -= 1;
-  }
-  const prefix = repositoryRoot.slice(0, end);
-  let workspace = workspaceRoot;
-  while (workspace.length > 1 && workspace.endsWith("/")) {
-    workspace = workspace.slice(0, -1);
-  }
-  if (prefix === "/") {
-    return workspace.startsWith("/") ? workspace.slice(1) : "";
-  }
-  const rest = workspace.slice(prefix.length);
-  return workspace.startsWith(prefix) && rest.startsWith("/") ? rest.slice(1) : "";
+  const prefix = repositoryRoot.replace(/[\\/]+$/, "");
+  const rest = workspaceRoot.slice(prefix.length);
+  return workspaceRoot.startsWith(prefix) && /^[\\/]/.test(rest)
+    ? rest.slice(1).replaceAll("\\", "/")
+    : "";
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
   const trimmed = (repositoryOrRemoteUrl ?? "").trim();
-  // Only a URL or `host:path` has a query or fragment; local paths keep `#` and `?`, and SCP
-  // paths and ssh:// remotes keep a literal `#` in the repository name.
-  const isRemote =
-    trimmed.includes("://") ||
-    isScpLikeCloneUrl(trimmed) ||
-    (!isHostPath(trimmed) && /^[^/\\]+:/.test(trimmed));
-  const withoutQuery = isRemote
-    ? isScpLikeCloneUrl(trimmed)
+  // Local paths keep both delimiters. SSH remotes keep a literal # in the repository path.
+  const isLocalPath =
+    !trimmed.includes("://") && (isHostPath(trimmed) || isExplicitRelativePath(trimmed));
+  const withoutQuery = isLocalPath
+    ? trimmed
+    : isScpLikeCloneUrl(trimmed)
       ? withoutScpQuery(trimmed)
-      : trimmed.split(cloneUrlProtocol(trimmed) === "ssh" ? "?" : /[?#]/, 1)[0]!
-    : trimmed;
+      : trimmed.split(cloneUrlProtocol(trimmed) === "ssh" ? "?" : /[?#]/, 1)[0]!;
   const schemeIndex = withoutQuery.indexOf("://");
   const hasHost =
     (schemeIndex >= 0 && !/^file:\/\/\//i.test(withoutQuery)) ||

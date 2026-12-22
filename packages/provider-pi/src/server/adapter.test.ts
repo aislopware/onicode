@@ -423,15 +423,12 @@ describe("PiAdapter", () => {
         yield* fs.writeFile(filePath, bytes);
         return { attachment, filePath };
       });
-      const validPngBase64 =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-      const validPngBytes = Buffer.from(validPngBase64, "base64");
-      const png = yield* writeImg("image", "image.png", "image/png", validPngBytes);
+      const png = yield* writeImg("image", "image.png", "image/png", new Uint8Array([1, 2, 3]));
       const mislabelled = yield* writeImg(
         "mislabelled",
         "screenshot.jpg",
         "image/jpeg",
-        validPngBytes,
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       );
       const { fake, thread } = yield* openPi();
       yield* thread.startTurn("Hello pi", {
@@ -441,8 +438,8 @@ describe("PiAdapter", () => {
       assert.include(String(prompt["message"]), png.filePath);
       assert.include(String(prompt["message"]), mislabelled.filePath);
       assert.deepEqual(prompt["images"], [
-        { type: "image", data: validPngBase64, mimeType: "image/png" },
-        { type: "image", data: validPngBase64, mimeType: "image/png" },
+        { type: "image", data: "AQID", mimeType: "image/png" },
+        { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
       ]);
     }),
   );
@@ -3826,146 +3823,6 @@ describe("PiAdapter", () => {
       );
       yield* fake.takeRequest("get_state");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
-    }),
-  );
-
-  piTest(
-    "keeps a truncated PNG path-only instead of sending corrupted inline bytes",
-    Effect.gen(function* () {
-      const host = yield* ProviderHost.ProviderHost;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const validPng = Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-        "base64",
-      );
-      const truncated = validPng.subarray(0, 32);
-      const attachment: ChatAttachment = {
-        id: ChatAttachmentId.make("truncated"),
-        type: "image",
-        name: "truncated.png",
-        mimeType: "image/png",
-        sizeBytes: truncated.length,
-      };
-      const filePath = host.resolveAttachmentPath(attachment)!;
-      yield* fileSystem.writeFile(filePath, truncated);
-      const { fake, thread } = yield* openPi();
-      yield* thread.startTurn("Inspect this image", { attachments: [attachment] });
-      const prompt = yield* fake.takeRequest("prompt");
-      assert.include(String(prompt["message"]), filePath);
-      assert.isUndefined(prompt["images"]);
-    }),
-  );
-
-  piTest(
-    "fails to resume an imported session whose file is gone or empty",
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const { fake, harness, thread } = yield* openPi();
-      const providerThread = thread.currentProviderThread();
-      const dir = yield* fileSystem.makeTempDirectoryScoped();
-      const atFile = (file: string) => ({
-        ...providerThread,
-        nativeThreadRef: { driver: PI_PROVIDER, nativeId: file, strength: "strong" as const },
-      });
-      const missing = atFile(`${dir}/moved.jsonl`);
-      yield* fileSystem.writeFileString(`${dir}/empty.jsonl`, "");
-      for (const resume of [
-        { providerThread: missing, importedNativeSession: true },
-        { providerThread: atFile(`${dir}/empty.jsonl`), importedNativeSession: true },
-      ]) {
-        const error = yield* harness.session.resumeThread(resume).pipe(Effect.flip);
-        assert.equal(error._tag, "ProviderAdapterResumeThreadError");
-      }
-      assert.isFalse(fake.allRequests().some((request) => request.type === "switch_session"));
-      // A new session has no file until its first message.
-      fake.queueState({ sessionFile: missing.nativeThreadRef.nativeId });
-      yield* harness.session.resumeThread({ providerThread: missing });
-    }),
-  );
-
-  piTest(
-    "sends memory notes again after a compaction drops them from context",
-    Effect.gen(function* () {
-      const { fake, harness, thread } = yield* openPi();
-      const notes = [{ key: "memory:release-day", text: "Releases ship on Tuesdays" }];
-      const runNoteTurn = Effect.fnUntraced(function* (ordinal: number, compacts = false) {
-        const turn = yield* thread.startTurn(`Prompt ${ordinal}`, { appContext: notes });
-        const prompt = yield* fake.takeRequest("prompt");
-        yield* fake.emit(pi.promptAck({ id: prompt["id"] }));
-        yield* fake.emit(pi.agentStart);
-        if (compacts) {
-          yield* fake.emit({ type: "compaction_start", reason: "threshold" });
-          yield* fake.emit({
-            type: "compaction_end",
-            reason: "threshold",
-            result: { summary: "Smaller context", tokensBefore: 1000, estimatedTokensAfter: 100 },
-            aborted: false,
-            willRetry: false,
-          });
-        }
-        yield* fake.emit(pi.settled());
-        yield* fake.takeRequest("get_state");
-        yield* turn.awaitTerminal();
-        return String(prompt["message"]).includes("Releases ship on Tuesdays");
-      });
-
-      assert.deepEqual(
-        [yield* runNoteTurn(1), yield* runNoteTurn(2, true), yield* runNoteTurn(3)],
-        [true, false, true],
-      );
-
-      // One out of turn has no turn to hold its item, so the thread records when it compacted.
-      yield* fake.emit({ type: "compaction_start", reason: "threshold" });
-      yield* fake.emit({
-        type: "compaction_end",
-        reason: "threshold",
-        result: { summary: "Idle summary", tokensBefore: 1000, estimatedTokensAfter: 100 },
-        aborted: false,
-        willRetry: false,
-      });
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (event) => event.providerThread.nativeMetadata?.compactedAt !== undefined,
-      );
-      assert.isTrue(yield* runNoteTurn(4));
-    }),
-  );
-
-  piTest(
-    "sends memory notes again with a prompt held through a compaction",
-    Effect.gen(function* () {
-      const { fake, thread } = yield* openPi();
-      const notes = [{ key: "memory:release-day", text: "Releases ship on Tuesdays" }];
-      const carriesNotes = (prompt: Record<string, unknown>) =>
-        String(prompt["message"]).includes("Releases ship on Tuesdays");
-
-      const first = yield* thread.startTurn("Prompt 1", { appContext: notes });
-      const prompt1 = yield* fake.takeRequest("prompt");
-      assert.isTrue(carriesNotes(prompt1));
-      yield* fake.emitAll(pi.promptAck({ id: prompt1["id"] }), pi.agentStart, pi.settled());
-      yield* fake.takeRequest("get_state");
-      yield* first.awaitTerminal();
-
-      fake.deferNextLifecycle("prompt");
-      yield* thread.startTurn("Raced compaction", { appContext: notes });
-      const raced = yield* fake.takeRequest("prompt");
-      assert.isFalse(carriesNotes(raced));
-      yield* fake.emit({ type: "compaction_start", reason: "manual" });
-      yield* fake.emit({
-        type: "response",
-        command: "prompt",
-        success: false,
-        error: PI_COMPACTING_PROMPT_ERROR,
-      });
-      yield* fake.emit({
-        type: "compaction_end",
-        reason: "manual",
-        result: { summary: "Smaller context", tokensBefore: 1000, estimatedTokensAfter: 100 },
-        aborted: false,
-        willRetry: false,
-      });
-      // The compaction dropped the notes from context, so the held prompt carries them again.
-      assert.isTrue(carriesNotes(yield* fake.takeRequest("prompt")));
     }),
   );
 });

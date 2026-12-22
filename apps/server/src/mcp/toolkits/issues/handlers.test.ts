@@ -29,7 +29,6 @@ import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
-import * as ForgeRetryKeys from "../../../codeMode/ForgeRetryKeys.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
@@ -130,7 +129,7 @@ const detail: IssueDetail = {
 
 const defaultIssueOverrides: Partial<IssueService.IssueService["Service"]> = {
   detail: () => Effect.succeed(detail),
-  summary: () => Effect.succeed(detail),
+  linkMetadata: () => Effect.succeed(detail),
   projectScope: (projectId) =>
     Effect.succeed({
       projectId,
@@ -166,7 +165,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       label: "Test",
       platform: { os: "linux", arch: "x64" },
       serverVersion: "0.0.0",
-      capabilities: {},
+      capabilities: { repositoryIdentity: false },
     },
   });
   const layerSeed = Layer.effectDiscard(
@@ -276,12 +275,13 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       ),
     ).pipe(Layer.provide(layerSupport)),
   );
-  const layerTrackerRegistry = Layer.succeed(
-    IssueTrackerRegistry.IssueTrackerRegistry,
-    IssueTrackerRegistry.fromTrackers(options.trackers ?? []),
-  );
   const layerRealIssueService = IssueService.layer.pipe(
-    Layer.provideMerge(layerTrackerRegistry),
+    Layer.provide(
+      Layer.succeed(
+        IssueTrackerRegistry.IssueTrackerRegistry,
+        IssueTrackerRegistry.fromTrackers(options.trackers ?? []),
+      ),
+    ),
     Layer.provideMerge(layerProjects),
   );
   const overrides =
@@ -313,8 +313,6 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
 
   const built = yield* Layer.build(
     McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
-      Layer.provide(ForgeRetryKeys.layer),
-      Layer.provide(layerTrackerRegistry),
       Layer.provideMerge(layerThreadIssues),
     ),
   );
@@ -410,43 +408,11 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("says whether a new comment on the issue can be an internal note", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const withAudiences = yield* makeHarness({
-          issueOverrides: {
-            ...defaultIssueOverrides,
-            detail: () => Effect.succeed({ ...detail, commentAudiences: true }),
-          },
-        });
-        expect(yield* withAudiences.call("read_issue", { key: "7" })).toMatchObject({
-          commentAudiences: true,
-        });
-        const plain = yield* makeHarness();
-        expect(yield* plain.call("read_issue", { key: "7" })).not.toHaveProperty(
-          "commentAudiences",
-        );
-      }),
-    ),
-  );
-
   it.effect("files an issue in the bound Linear team an agent names", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const filedIn = yield* Ref.make<ReadonlyArray<string>>([]);
-        const readIn = yield* Ref.make<ReadonlyArray<string>>([]);
         const linear = makeLinearTracker({
-          getIssue: ({ scope, key }) =>
-            Ref.update(readIn, (teams) => [...teams, scope]).pipe(
-              Effect.as({
-                ...detail,
-                reactions: [],
-                key,
-                url: `https://linear.app/acme/issue/${key}`,
-                displayKey: key,
-                body: "",
-              }),
-            ),
           create: ({ scope }) =>
             Ref.update(filedIn, (teams) => [...teams, scope]).pipe(
               Effect.as({
@@ -475,9 +441,6 @@ describe("issue toolkit handlers", () => {
         expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
         expect(unbound.message).toContain("Use one of: ENG, OPS.");
         expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
-        // A key without its scope in it, as a GitHub fork's number, is read in the scope named.
-        yield* harness.call("read_issue", { key: "1", scope: "OPS" });
-        expect(yield* Ref.get(readIn)).toEqual(["OPS"]);
       }),
     ),
   );
@@ -557,7 +520,7 @@ describe("issue toolkit handlers", () => {
         const harness = yield* makeHarness({
           issueOverrides: {
             detail: () => Effect.succeed(lent),
-            summary: () => Effect.succeed(lent),
+            linkMetadata: () => Effect.succeed(lent),
             resolveUrl: (url) =>
               Effect.succeed({
                 projectId: ProjectId.make("other"),

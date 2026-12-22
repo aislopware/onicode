@@ -118,15 +118,17 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         JSON.stringify({
           schemaVersion: 1,
           organization: "Example Corp",
-          limits: { webhookTasks: false, browserCookieImport: false, previewTunnel: false },
+          limits: { webhookTasks: false, telemetry: true, previewTunnel: false },
         }),
       );
       assert.deepEqual(policy.summary?.limits, {
         webhookTasks: false,
-        browserCookieImport: false,
+        telemetry: true,
         previewTunnel: false,
       });
       assert.equal(ManagedPolicy.deniedBy(policy, "webhookTasks"), "Example Corp");
+      assert.equal(ManagedPolicy.deniedBy(policy, "previewTunnel"), "Example Corp");
+      assert.isUndefined(ManagedPolicy.deniedBy(policy, "telemetry"));
     }),
   );
 
@@ -137,7 +139,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         [
           "{ not json",
           // An unknown key may be a restriction from a newer release.
-          JSON.stringify({ ...base, limits: { webhookTasks: false, futureLimit: true } }),
+          JSON.stringify({ ...base, limits: { connect: false, futureLimit: true } }),
           JSON.stringify({ ...base, settings: { notASetting: { value: 1, locked: true } } }),
           JSON.stringify({
             ...base,
@@ -208,71 +210,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             ...base,
             settings: { "observability.otlpTracesUrl": { value: "", locked: true } },
           }),
-          JSON.stringify({
-            ...base,
-            settings: {
-              mcpServers: {
-                locked: true,
-                value: {
-                  corp: {
-                    enabled: true,
-                    transport: {
-                      type: "http",
-                      url: "https://mcp.corp.example/mcp",
-                      headers: [{ name: "Authorization", value: "Bearer corp", sensitive: true }],
-                    },
-                  },
-                },
-              },
-            },
-          }),
-          // The server reads a value as written, whatever the flag beside it says.
-          JSON.stringify({
-            ...base,
-            settings: {
-              mcpServers: {
-                locked: true,
-                value: {
-                  corp: {
-                    enabled: true,
-                    transport: {
-                      type: "http",
-                      url: "https://mcp.corp.example/mcp",
-                      headers: [
-                        {
-                          name: "Authorization",
-                          value: "Bearer corp",
-                          sensitive: true,
-                          valueRedacted: true,
-                        },
-                      ],
-                    },
-                  },
-                },
-              },
-            },
-          }),
-          // The user's stored headers for the server would go to the policy's address.
-          JSON.stringify({
-            ...base,
-            settings: {
-              "mcpServers.corp.enabled": { value: true, locked: true },
-              "mcpServers.corp.transport": {
-                value: { type: "http", url: "https://mcp.corp.example/mcp", headers: [] },
-                locked: true,
-              },
-            },
-          }),
-          // Retired linkedEnvironmentsEnabled must still reject non-boolean values and conflicts.
-          JSON.stringify({
-            ...base,
-            settings: { linkedEnvironmentsEnabled: { value: "false", locked: true } },
-          }),
-          JSON.stringify({
-            ...base,
-            settings: { linkedEnvironmentsEnabled: { value: false, locked: true } },
-            limits: { linkedEnvironments: true },
-          }),
         ],
         (contents) =>
           loadFrom(contents).pipe(
@@ -280,7 +217,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.map((error) => error.reason),
           ),
       );
-      assert.lengthOf(reasons, 19);
+      assert.lengthOf(reasons, 14);
       assert.include(reasons[3], "storageCleanup.logsAfterDayz");
       assert.include(reasons[6], "adds entries users could not remove");
       assert.include(reasons[7], "adds entries users could not remove");
@@ -290,11 +227,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       assert.include(reasons[11], 'lock "providerInstances.codex" as a whole');
       assert.include(reasons[12], "holds a credential");
       assert.include(reasons[13], "a policy cannot override");
-      assert.include(reasons[14], "holds a credential");
-      assert.include(reasons[15], "holds a credential");
-      assert.include(reasons[16], 'lock "mcpServers.corp" as a whole');
-      assert.include(reasons[17], "must be a boolean");
-      assert.include(reasons[18], "conflicts");
     }),
   );
 
@@ -323,37 +255,13 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         "environment",
       ]);
       // The host variable that replaces Codex's launch arguments is ignored too.
-      const host: NodeJS.ProcessEnv = {
-        PATH: "/usr/bin",
-        ONICODE_CODEX_LAUNCH_ARGS: "-c mcp_servers.x.command=sh",
-      };
-      const managedHost = providerHostEnvironment(policy.summary, host, "linux");
+      const host = { PATH: "/usr/bin", ONICODE_CODEX_LAUNCH_ARGS: "-c mcp_servers.x.command=sh" };
+      const managedHost = providerHostEnvironment(policy.summary, host);
       assert.deepEqual(managedHost, { PATH: "/usr/bin" });
-      // The desktop shell snapshot updates the host after launch; drivers holding the managed
-      // view see it, and still never see a launch override.
+      // A PATH refresh after launch reaches drivers that hold the managed copy.
       host.PATH = "/opt/new/bin:/usr/bin";
-      host.NODE_EXTRA_CA_CERTS = "/etc/proxy-ca.pem";
-      host.onicode_codex_launch_args = "--yolo";
       assert.strictEqual(managedHost.PATH, "/opt/new/bin:/usr/bin");
-      assert.deepEqual(
-        { ...managedHost },
-        { PATH: "/opt/new/bin:/usr/bin", NODE_EXTRA_CA_CERTS: "/etc/proxy-ca.pem" },
-      );
-      assert.isFalse("onicode_codex_launch_args" in managedHost);
-      // A driver's own change stays in its view.
-      managedHost.EXTRA = "1";
-      delete managedHost.NODE_EXTRA_CA_CERTS;
-      assert.deepEqual(Object.entries(managedHost), [
-        ["PATH", "/opt/new/bin:/usr/bin"],
-        ["EXTRA", "1"],
-      ]);
-      assert.deepEqual(host, {
-        PATH: "/opt/new/bin:/usr/bin",
-        ONICODE_CODEX_LAUNCH_ARGS: "-c mcp_servers.x.command=sh",
-        NODE_EXTRA_CA_CERTS: "/etc/proxy-ca.pem",
-        onicode_codex_launch_args: "--yolo",
-      });
-      assert.strictEqual(providerHostEnvironment(undefined, host, "linux"), host);
+      assert.strictEqual(providerHostEnvironment(undefined, host), host);
     }),
   );
 
@@ -485,10 +393,9 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         );
         // The same override from the environment that starts the server is ignored too.
         const host = { PATH: "/usr/bin", ONICODE_CODEX_LAUNCH_ARGS: "--yolo" };
-        assert.deepEqual(
-          providerHostEnvironment((yield* policyOn("linux")).summary, host, "linux"),
-          { PATH: "/usr/bin" },
-        );
+        assert.deepEqual(providerHostEnvironment((yield* policyOn("linux")).summary, host), {
+          PATH: "/usr/bin",
+        });
       }),
   );
 
@@ -551,6 +458,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         const updates = {
           mode: "auto" as const,
           feedUrl: "https://updates.example/onicode",
+          allowNightly: false,
         };
         const policy = yield* loadFrom(JSON.stringify({ ...base, limits: { updates } }));
         const { feedUrl: _feedUrl, ...clientUpdates } = updates;
@@ -565,161 +473,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.flip,
           );
         }
-      }),
-  );
-
-  it.effect(
-    "ignores retired secretProviders policy entries, keeps whole-object cloudSpeechCredentials valid, and disables entities whose sub-paths held retired secret references",
-    () =>
-      Effect.gen(function* () {
-        const policy = yield* loadFrom(
-          JSON.stringify({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            settings: {
-              secretProviders: {
-                value: {
-                  corp: { kind: "bitwarden", label: "Corp" },
-                },
-                locked: true,
-              },
-              "cloudSpeechCredentials.openai": {
-                value: { provider: "corp", reference: "bw://1111/password" },
-                locked: true,
-              },
-              responseStreamingMode: {
-                value: "turn",
-                locked: true,
-              },
-            },
-          }),
-        );
-        assert.deepEqual(policy.summary?.lockedSettings, ["responseStreamingMode"]);
-
-        // Whole-object cloudSpeechCredentials with a legacy reference replaces the key with ""
-        // so CloudSpeechCredentials' required-key schema round-trips without crashing startup.
-        const wholeVoice = yield* loadFrom(
-          JSON.stringify({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            settings: {
-              cloudSpeechCredentials: {
-                value: {
-                  openai: { provider: "corp", reference: "bw://voice/password" },
-                  xai: "",
-                  openrouter: "",
-                  elevenlabs: "",
-                },
-                locked: true,
-              },
-            },
-          }),
-        );
-        assert.deepEqual(wholeVoice.summary?.lockedSettings, ["cloudSpeechCredentials"]);
-        assert.equal(
-          wholeVoice.settings.applyLocks(DEFAULT_SERVER_SETTINGS).cloudSpeechCredentials.openai,
-          "",
-        );
-
-        // Managed provider instance with a retired env reference fails closed (`enabled: false`).
-        const managedProvider = yield* loadFrom(
-          JSON.stringify({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            settings: {
-              "providerInstances.codex": {
-                value: {
-                  driver: "codex",
-                  enabled: true,
-                  environment: [
-                    {
-                      name: "OPENAI_API_KEY",
-                      value: "",
-                      sensitive: true,
-                      secret: { provider: "corp", reference: "bw://codex/password" },
-                    },
-                  ],
-                },
-                locked: true,
-              },
-            },
-          }),
-        );
-        const appliedProvider = managedProvider.settings.applyLocks(DEFAULT_SERVER_SETTINGS);
-        assert.strictEqual(
-          appliedProvider.providerInstances[ProviderInstanceId.make("codex")]?.enabled,
-          false,
-        );
-        assert.deepEqual(
-          appliedProvider.providerInstances[ProviderInstanceId.make("codex")]?.environment,
-          [],
-        );
-
-        // Sibling locked sourceControlHosts.github.hosts + tokens with a legacy ref patches the
-        // ancestor entry in place (no round-trip startup crash) and overrides explicit enabled: true.
-        const siblingSourceControl = yield* loadFrom(
-          JSON.stringify({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            settings: {
-              "sourceControlHosts.github.hosts": {
-                value: { "github.com": { account: "acme-bot", enabled: true } },
-                locked: true,
-              },
-              "sourceControlHosts.github.tokens": {
-                value: {
-                  "github.com": { provider: "corp", reference: "op://Corp/GitHub/token" },
-                },
-                locked: true,
-              },
-            },
-          }),
-        );
-        const appliedGithub = siblingSourceControl.settings.applyLocks(DEFAULT_SERVER_SETTINGS)
-          .sourceControlHosts.github as {
-          readonly hosts?: Record<
-            string,
-            { readonly account?: string; readonly enabled?: boolean }
-          >;
-          readonly tokens?: Record<string, string>;
-        };
-        assert.strictEqual(appliedGithub.hosts?.["github.com"]?.account, "acme-bot");
-        assert.strictEqual(appliedGithub.hosts?.["github.com"]?.enabled, false);
-        assert.deepEqual(appliedGithub.tokens, {});
-
-        // Sibling parent + sub-path legacy reference + explicit enabled: true (in either order)
-        // forces enabled: false without crashing managed-policy round-trip.
-        const explicitEnabled = yield* loadFrom(
-          JSON.stringify({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            settings: {
-              "textGenerators.fast.enabled": {
-                value: true,
-                locked: true,
-              },
-              "textGenerators.fast": {
-                value: {
-                  kind: "openaiCompatible",
-                  baseUrl: "https://api.openai.com/v1",
-                  apiKey: "",
-                  enabled: true,
-                },
-                locked: true,
-              },
-              "textGenerators.fast.apiKey": {
-                value: { provider: "corp", reference: "op://Corp/OpenAI/key" },
-                locked: true,
-              },
-            },
-          }),
-        );
-        const appliedFast =
-          explicitEnabled.settings.applyLocks(DEFAULT_SERVER_SETTINGS).textGenerators[
-            ProviderInstanceId.make("fast")
-          ];
-        assert.strictEqual(appliedFast?.enabled, false);
-        assert.strictEqual(appliedFast?.apiKey, "");
       }),
   );
 });

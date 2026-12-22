@@ -1,4 +1,9 @@
-/** "Dev" on the development client; released builds carry no stage label. */
-export function resolveMobileStageLabel(appVariant: unknown): "Dev" | null {
-  return appVariant === "development" ? "Dev" : null;
+export type MobileStageLabel = "Dev" | "Nightly";
+
+export function resolveMobileStageLabel(appVariant: unknown): MobileStageLabel | null {
+  // oxlint-disable-next-line onicode/no-untranslated-copy -- release channel names
+  if (appVariant === "development") return "Dev";
+  // oxlint-disable-next-line onicode/no-untranslated-copy -- release channel names
+  if (appVariant === "preview") return "Nightly";
+  return null;
 }

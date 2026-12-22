@@ -9,7 +9,6 @@ import {
   runLinkBatch,
 } from "@onicode/client-runtime/link-batch";
 import { offersLinkedEnvironments } from "@onicode/client-runtime/link-request";
-import { offersLinkThrough } from "@onicode/client-runtime/state/peerLinks";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
@@ -17,9 +16,9 @@ import {
   type EnvironmentId,
 } from "@onicode/contracts";
 import * as Result from "effect/Result";
-import { T, useGT, useMessages, plural, part } from "gt-react-native";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Platform, Pressable, ScrollView, View } from "react-native";
+import { T, useGT, useMessages, plural, part, n } from "gt-react-native";
+import { useMemo, useRef, useState } from "react";
+import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -30,11 +29,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
-import {
-  peerLinkEnvironment,
-  useLinkableMachines,
-  useLinkThroughRoutes,
-} from "../../state/peerLinks";
+import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -45,53 +40,26 @@ import { LINK_ACCESS_CHOICES } from "../threads/LinkRequestCard";
 const NO_MACHINES: ReadonlySet<EnvironmentId> = new Set();
 const NO_OUTCOMES: ReadonlyMap<EnvironmentId, LinkBatchOutcome> = new Map();
 
-/**
- * Offers a batch link from `environmentId` once this app has two other machines saved, or one
- * that may get pairing codes from the machines it links to.
- */
+/** Offers a batch link from `environmentId` once this app has two other machines saved. */
 export function LinkSeveralEnvironmentsAction(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
-  const { open, onOpenChange } = props;
+  const [open, setOpen] = useState(false);
   const config = useEnvironmentServerConfig(props.environmentId);
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
-  const { environments } = useEnvironments();
-  const otherMachines = environments.length - 1;
-  const linksThrough = environments.some(
-    (environment) =>
-      environment.environmentId !== props.environmentId &&
-      environment.connection.phase === "connected" &&
-      offersLinkThrough(environment.serverConfig),
-  );
-  const sourceConnected = environments.some(
-    (environment) =>
-      environment.environmentId === props.environmentId &&
-      environment.connection.phase === "connected",
-  );
-  const sourceReady = canLink && offersLinkedEnvironments(config) && sourceConnected;
-  // An open sheet stays until closed, even if the relay drops; it only stops new links.
-  if (!open && (!sourceReady || (otherMachines < 2 && !linksThrough))) {
-    return null;
-  }
+  const otherMachines = useEnvironments().environments.length - 1;
+  if (!canLink || !offersLinkedEnvironments(config) || otherMachines < 2) return null;
   return (
     <View className="mt-3">
       <Button
         label={gt`Link several machines to ${{ environment: props.environmentLabel }}…`}
-        onPress={() => onOpenChange(true)}
+        onPress={() => setOpen(true)}
         fullWidth
       />
       {open ? (
-        <LinkSeveralSheet
-          environmentId={props.environmentId}
-          environmentLabel={props.environmentLabel}
-          canSubmit={sourceReady}
-          sourceConnected={sourceConnected}
-          onClose={() => onOpenChange(false)}
-        />
+        <LinkSeveralSheet environmentId={props.environmentId} onClose={() => setOpen(false)} />
       ) : null}
     </View>
   );
@@ -103,21 +71,12 @@ export function LinkSeveralEnvironmentsAction(props: {
  */
 function LinkSeveralSheet(props: {
   readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
-  /** The linking environment still offers links and this session may create them there. */
-  readonly canSubmit: boolean;
-  readonly sourceConnected: boolean;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
-  const routes = useLinkThroughRoutes(props.environmentId, true, access);
-  // Machines this app has no entry for are still pickable when one of its environments links
-  // to them at full access.
-  const machines = useLinkableMachines(props.environmentId, true, [...routes.values()]);
-  const { environments } = useEnvironments();
+  const machines = useLinkableMachines(props.environmentId, true);
   // The same shared list `useLinkableMachines` reads `linked` from.
   const links = useEnvironmentQuery(
     peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
@@ -134,9 +93,8 @@ function LinkSeveralSheet(props: {
   );
   const writable = useEnvironmentsWithScope(scoped, AuthAccessWriteScope);
   const [selected, setSelected] = useState(NO_MACHINES);
+  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
   const [outcomes, setOutcomes] = useState(NO_OUTCOMES);
-  // Machines whose own session gave no code: a retry goes through a route when there is one.
-  const [mintFailed, setMintFailed] = useState(NO_MACHINES);
   const [linking, setLinking] = useState(NO_MACHINES);
   // Two taps can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
@@ -146,44 +104,13 @@ function LinkSeveralSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const pairThrough = useAtomCommand(peerLinkEnvironment.pairLink, {
-    label: "pair link through a linked environment",
-    // The answer is a credential; keep it out of the console.
-    reportFailure: false,
-    reportDefect: false,
-  });
-  const candidates = linkBatchCandidates(machines, writable, linksState, routes, mintFailed);
-  const selectable = candidates.flatMap(({ machine, blocked, via }) =>
-    blocked === null && outcomes.get(machine.environmentId)?.kind !== "linked"
-      ? [{ ...machine, via }]
-      : [],
+  const candidates = linkBatchCandidates(machines, writable, linksState);
+  const selectable = candidates.flatMap(({ machine, blocked }) =>
+    blocked === null && outcomes.get(machine.environmentId)?.kind !== "linked" ? [machine] : [],
   );
   const chosen = selectable.filter((machine) => selected.has(machine.environmentId));
   const busy = linking.size > 0;
   const summary = linkBatchSummary(outcomes);
-  const outcomeText =
-    outcomes.size === 0 || busy
-      ? undefined
-      : summary.failed.length === 0
-        ? gt`${plural({ linked: summary.linked }, { one: part`Linked ${{ linked: summary.linked }} machine.`, other: part`Linked ${{ linked: summary.linked }} machines.` })}`
-        : gt`Linked ${{ linked: summary.linked }} of ${{ total: outcomes.size }}. The ones that failed stay selected, so you can try them again.`;
-  const disconnectedText =
-    props.sourceConnected || busy
-      ? undefined
-      : gt`${{ environment: props.environmentLabel }} is not connected.`;
-  // Live regions reach TalkBack; VoiceOver needs an explicit announcement. Each text is announced
-  // when it changes, so a reconnect does not read the earlier result out again.
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- announces the result to VoiceOver through AccessibilityInfo
-  useEffect(() => {
-    if (outcomeText && Platform.OS === "ios")
-      AccessibilityInfo.announceForAccessibility(outcomeText);
-  }, [outcomeText]);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- announces a disconnect to VoiceOver through AccessibilityInfo
-  useEffect(() => {
-    if (disconnectedText && Platform.OS === "ios") {
-      AccessibilityInfo.announceForAccessibility(disconnectedText);
-    }
-  }, [disconnectedText]);
   const allChosen = selectable.length > 0 && chosen.length === selectable.length;
 
   const toggle = (id: EnvironmentId) =>
@@ -193,19 +120,13 @@ function LinkSeveralSheet(props: {
       return next;
     });
   const submit = async () => {
-    if (inFlight.current || chosen.length === 0 || !props.canSubmit) return;
+    if (inFlight.current || chosen.length === 0) return;
     inFlight.current = true;
     setLinking(new Set(chosen.map((machine) => machine.environmentId)));
     const results = await runLinkBatch({
       machines: chosen,
       access,
       mint: mintPairingCodeOn,
-      pairThrough: async (environmentId, input) => {
-        const result = await pairThrough({ environmentId, input });
-        return result._tag === "Success"
-          ? Result.succeed(result.value)
-          : Result.fail(squashAtomCommandFailure(result));
-      },
       link: async (input) => {
         const result = await link({ environmentId: props.environmentId, input });
         return result._tag === "Success"
@@ -224,17 +145,6 @@ function LinkSeveralSheet(props: {
     });
     inFlight.current = false;
     setLinking(NO_MACHINES);
-    // A failed direct mint retries through a route; a failed route retries direct.
-    setMintFailed((current) => {
-      const next = new Set(current);
-      for (const machine of chosen) {
-        const outcome = results.get(machine.environmentId);
-        if (outcome?.kind !== "failed") continue;
-        if (machine.via !== null) next.delete(machine.environmentId);
-        else if (outcome.failure === "no_code") next.add(machine.environmentId);
-      }
-      return next;
-    });
     // What failed stays picked, so linking again retries only those.
     setSelected(new Set(linkBatchSummary(results).failed));
   };
@@ -290,7 +200,7 @@ function LinkSeveralSheet(props: {
               </View>
             ) : null}
             <SettingsSection title={gt`Machines`}>
-              {candidates.map(({ machine, blocked, via }, index) => {
+              {candidates.map(({ machine, blocked }, index) => {
                 const id = machine.environmentId;
                 const outcome = outcomes.get(id);
                 const available = blocked === null && outcome?.kind !== "linked";
@@ -301,15 +211,9 @@ function LinkSeveralSheet(props: {
                     ? gt({ context: "status of a machine that was just linked" })`Linked`
                     : outcome?.kind === "failed"
                       ? `${linkBatchFailureLabel(outcome.failure, m)}${outcome.detail === null ? "" : `: ${outcome.detail}`}`
-                      : blocked !== null
-                        ? linkBatchBlockLabel(blocked, m)
-                        : via === null
-                          ? null
-                          : gt`${{
-                              via:
-                                environments.find((known) => known.environmentId === via)?.entry
-                                  .target.label ?? "",
-                            }} gets the pairing code`;
+                      : blocked === null
+                        ? null
+                        : linkBatchBlockLabel(blocked, m);
                 return (
                   <Pressable
                     key={id}
@@ -394,29 +298,35 @@ function LinkSeveralSheet(props: {
             />
           ))}
         </SettingsSection>
-        {outcomeText ? (
+        {outcomes.size > 0 && !busy ? (
           <Text
             accessibilityLiveRegion="polite"
             className="font-sans text-sm leading-5 text-foreground-muted"
           >
-            {outcomeText}
-          </Text>
-        ) : null}
-        {disconnectedText ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            className="font-sans text-sm leading-5 text-foreground-muted"
-          >
-            {disconnectedText}
+            {summary.failed.length === 0
+              ? gt`${plural(
+                  { linked: summary.linked },
+                  {
+                    one: part`Linked ${n} machine.`,
+                    other: part`Linked ${n} machines.`,
+                  },
+                )}`
+              : gt`Linked ${{ linked: summary.linked }} of ${{ total: outcomes.size }}. The ones that failed stay selected, so you can try them again.`}
           </Text>
         ) : null}
         <Button
           label={
             busy
               ? gt`Linking…`
-              : gt`${plural({ count: chosen.length }, { one: part`Link ${{ count: chosen.length }} machine`, other: part`Link ${{ count: chosen.length }} machines` })}`
+              : gt`${plural(
+                  { count: chosen.length },
+                  {
+                    one: part`Link ${n} machine`,
+                    other: part`Link ${n} machines`,
+                  },
+                )}`
           }
-          disabled={busy || chosen.length === 0 || !props.canSubmit}
+          disabled={busy || chosen.length === 0}
           onPress={() => void submit()}
           tone="primary"
           fullWidth

@@ -1,7 +1,5 @@
-import { EnvironmentId, ProjectId } from "@onicode/contracts";
+import { ProjectId } from "@onicode/contracts";
 import { expect, it } from "@effect/vitest";
-import { AtomRegistry } from "effect/reactivity";
-import { vi } from "vite-plus/test";
 
 import {
   advanceScopedPullRequestRefreshState,
@@ -11,73 +9,7 @@ import {
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
   pullRequestRefreshMatchesStack,
-  pullRequestWatchStarting,
-  pullRequestWatchStartsFor,
-  trackPullRequestWatchStart,
 } from "./pullRequests.ts";
-
-it("shows a pressed Watch as starting until the link carries it, and drops a failed or stopped start", async () => {
-  vi.useFakeTimers();
-  try {
-    const registry = AtomRegistry.make();
-    const environmentId = EnvironmentId.make("environment-1");
-    const link = { url: "https://github.com/acme/web/pull/9" };
-    const starting = (threadId: string, watch?: unknown) =>
-      pullRequestWatchStarting(registry.get(pullRequestWatchStartsFor(environmentId, threadId)), {
-        ...link,
-        watch,
-      });
-    const resolve: Array<(result: { readonly _tag: string }) => void> = [];
-    const start = () =>
-      trackPullRequestWatchStart(
-        registry,
-        { environmentId, threadId: "thread-1", ...link, watching: true },
-        new Promise<{ readonly _tag: string }>((settle) => resolve.push(settle)),
-      );
-
-    const succeeded = start();
-    expect([starting("thread-1"), starting("thread-2")]).toEqual([true, false]);
-    resolve[0]?.({ _tag: "Success" });
-    await succeeded;
-    // The command can answer before the shell stream brings the watch.
-    expect([starting("thread-1"), starting("thread-1", {})]).toEqual([true, false]);
-    vi.runAllTimers();
-    expect(starting("thread-1")).toBe(false);
-
-    const failed = start();
-    resolve[1]?.({ _tag: "Failure" });
-    await failed;
-    expect(starting("thread-1")).toBe(false);
-
-    const target = { environmentId, threadId: "thread-1", ...link, watching: true };
-    const rejected = trackPullRequestWatchStart(
-      registry,
-      target,
-      Promise.reject(new Error("offline")),
-    );
-    await expect(rejected).rejects.toThrow("offline");
-    expect(starting("thread-1")).toBe(false);
-
-    const stopped = start();
-    resolve[2]?.({ _tag: "Success" });
-    await stopped;
-    const stop = { ...target, watching: false };
-    await trackPullRequestWatchStart(registry, stop, Promise.resolve({ _tag: "Success" }));
-    expect(starting("thread-1")).toBe(false);
-
-    // A press after the stop outlasts the stopped start's own wait.
-    vi.advanceTimersByTime(2_000);
-    const again = start();
-    resolve[3]?.({ _tag: "Success" });
-    await again;
-    vi.advanceTimersByTime(2_000);
-    expect(starting("thread-1")).toBe(true);
-    vi.runAllTimers();
-    expect(starting("thread-1")).toBe(false);
-  } finally {
-    vi.useRealTimers();
-  }
-});
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
   const p1 = ProjectId.make("project-1");

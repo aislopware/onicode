@@ -3,7 +3,6 @@ import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environ
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import {
   connectLinkedEnvironment,
-  linkedPairingOutcome,
   type LinkedThreadOpen,
   resolveLinkedThreadOpen,
 } from "@onicode/client-runtime/linked-thread";
@@ -17,7 +16,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { connectPairing, connectTailnet, reachesEnvironment } from "../connection/onboarding";
+import { connectPairing, reachesEnvironment } from "../connection/onboarding";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -202,7 +201,6 @@ export function useConnectLinkedEnvironment(
   const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
   const reaches = useAtomCommand(reachesEnvironment, quiet);
   const pair = useAtomCommand(connectPairing, quiet);
-  const tailnetSignIn = useAtomCommand(connectTailnet, quiet);
   const [state, setState] = useAtom(
     linkedEnvironmentConnectAtom(
       `${panelRef === null ? "main" : scopedThreadKey(panelRef)}:${surface.id}`,
@@ -251,13 +249,6 @@ export function useConnectLinkedEnvironment(
         const result = await pair({
           host,
           pairingCode,
-          expectedEnvironmentId: surface.environmentId,
-        });
-        return linkedPairingOutcome(result);
-      },
-      signIn: async (host) => {
-        const result = await tailnetSignIn({
-          httpBaseUrl: host,
           expectedEnvironmentId: surface.environmentId,
         });
         return result._tag === "Success";

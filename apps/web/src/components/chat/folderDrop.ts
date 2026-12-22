@@ -17,8 +17,8 @@ export function folderDropTarget(input: {
   primaryEnvironmentId: EnvironmentId | null;
   hostEnvironmentId?: string | null;
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null;
-  /** `null` when desktop bootstrap lookup failed so WSL vs native cannot be confirmed. */
-  primaryRunsInWsl: boolean | null;
+  isDesktopRenderer: boolean;
+  primaryRunsInWsl: boolean;
   /**
    * False where a path would replace an upload that works. A saved loopback address can be a
    * forward to another machine, which does not share this disk.
@@ -30,9 +30,9 @@ export function folderDropTarget(input: {
     input.primaryEnvironmentId !== null &&
     input.environmentId === input.primaryEnvironmentId
   ) {
-    if (input.primaryRunsInWsl === null) return "remote";
     return input.primaryRunsInWsl ? { wslBackendId: PRIMARY_LOCAL_ENVIRONMENT_ID } : "local";
   }
+  if (!input.isDesktopRenderer) return "remote";
   if (input.connection !== null) {
     const backendId = desktopLocalBackendId(input.connection.target);
     if (backendId?.startsWith("wsl:")) return { wslBackendId: backendId };

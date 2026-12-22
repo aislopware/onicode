@@ -1,19 +1,11 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
-import { stoppableDevices } from "@onicode/client-runtime/state/device";
 import type {
   DevicePlatform,
   DeviceServiceState,
   DeviceSummary,
   ScopedThreadRef,
 } from "@onicode/contracts";
-import {
-  ArrowUpRightIcon as ArrowUpRight,
-  CircleAlertIcon as CircleAlert,
-  PlayIcon as Play,
-  SmartphoneIcon as Smartphone,
-  SquareIcon as Square,
-  XIcon as X,
-} from "~/icons";
+import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
@@ -26,7 +18,7 @@ import {
   type RightPanelSurface,
 } from "~/rightPanelStore";
 import { Button } from "~/components/ui/button";
-import { DiscoveryList, DiscoveryListRow } from "~/components/ui/discovery-list";
+import { DiscoveryList } from "~/components/ui/discovery-list";
 import { Dialog } from "~/components/ui/dialog";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { WizardPopup } from "~/components/ui/wizard";
@@ -55,22 +47,6 @@ import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPane
 
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
   `${device.hostId}\u0000${device.id}`;
-
-// Marks synchronous picker replacement so another concurrent open in the same host does not treat it as dismissal.
-let replacingPickerHostKey: string | null = null;
-
-function openDeviceFromPicker(
-  hostKey: string,
-  threadRef: ScopedThreadRef,
-  target: Parameters<ReturnType<typeof useRightPanelStore.getState>["openDevice"]>[1],
-) {
-  replacingPickerHostKey = hostKey;
-  try {
-    useRightPanelStore.getState().openDevice(threadRef, target);
-  } finally {
-    replacingPickerHostKey = null;
-  }
-}
 
 export function DevicePanel(props: {
   readonly mode: PreviewPanelMode;
@@ -138,7 +114,7 @@ export function DevicePanel(props: {
     : undefined;
 
   const grouped = groupDevices(state);
-  const stoppable = stoppableDevices(state);
+  const stoppable = state.devices.filter((device) => device.booted && !device.physical);
 
   const startOperation = (pending: DeviceSummary | null) => {
     const started = { scope, pending, error: null };
@@ -154,32 +130,20 @@ export function DevicePanel(props: {
     const device = state.devices.find((candidate) => deviceKey(candidate) === value);
     if (!device) return;
     const settleOperation = startOperation(device);
-    // The new session's snapshot can arrive before or after `open` resolves; the picker reveals it below.
-    const finishTracking = trackUserDeviceOpen(environmentId, threadId, {
+    // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
+    const untrack = trackUserDeviceOpen(environmentId, threadId, {
       hostId: device.hostId,
       deviceId: device.id,
     });
     // Closing the picker while the device boots keeps its tab closed, even if it is reopened.
     const hostRef = rightPanelHostRef(props.threadRef);
-    const hostKey = `${hostRef.environmentId}\0${hostRef.threadId}`;
     let pickerClosed = false;
-    let pickerReplaced = false;
     const stopWatchingPicker = useRightPanelStore.subscribe((store) => {
-      const panel = selectThreadRightPanelState(store.byThreadKey, hostRef);
-      if (replacingPickerHostKey === hostKey) {
-        if (!panel.surfaces.some((surface) => surface.id === props.surface.id)) {
-          pickerReplaced = true;
-        }
-        return;
-      }
-      const pickerShown =
-        panel.isOpen &&
-        (pickerReplaced || panel.surfaces.some((surface) => surface.id === props.surface.id));
+      const pickerShown = selectThreadRightPanelState(store.byThreadKey, hostRef).surfaces.some(
+        (surface) => surface.id === props.surface.id,
+      );
       if (!pickerShown) pickerClosed = true;
     });
-    let openedSession:
-      | Pick<DeviceServiceState["sessions"][number], "hostId" | "deviceId" | "openedAt">
-      | undefined;
     const result = await open({
       environmentId,
       input: {
@@ -188,20 +152,15 @@ export function DevicePanel(props: {
         deviceId: device.id,
         platform: device.platform,
       },
-    })
-      .then((settled) => {
-        if (settled._tag === "Success") openedSession = settled.value;
-        return settled;
-      })
-      .finally(() => {
-        finishTracking(openedSession);
-        stopWatchingPicker();
-      });
+    }).finally(() => {
+      untrack();
+      stopWatchingPicker();
+    });
     if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause, m));
     else {
       // The server opened the device for the starting thread, so its tab opens there.
       if (!pickerClosed) {
-        openDeviceFromPicker(hostKey, props.threadRef, {
+        useRightPanelStore.getState().openDevice(props.threadRef, {
           hostId: result.value.hostId,
           deviceId: result.value.deviceId,
           platform: device.platform,
@@ -385,9 +344,7 @@ export function DevicePanel(props: {
                 (pendingDevice
                   ? pendingDevice.booted
                     ? gt`Opening device…`
-                    : state.hosts.find((host) => host.id === pendingDevice.hostId)?.kind === "farm"
-                      ? gt`Leasing device…`
-                      : gt`Starting device…`
+                    : gt`Starting device…`
                   : state.hostStatus === "installing"
                     ? (state.hostStatusDetail ?? gt`Installing device support…`)
                     : gt`Finding devices…`)
@@ -438,96 +395,74 @@ export function DevicePanel(props: {
                           </h3>
                         </div>
                         <DiscoveryList>
-                          {group.devices.map((device) => {
-                            const host = state.hosts.find(
-                              (candidate) => candidate.id === device.hostId,
-                            );
-                            const isFarm = host?.kind === "farm";
-                            const details = [
-                              device.version,
-                              device.farm?.driver === "vphone" ? "vphone" : undefined,
-                              device.physical
-                                ? gt({ context: "physical device, not a simulator" })`Physical`
-                                : undefined,
-                              device.booted
-                                ? isFarm
-                                  ? gt({ context: "device state" })`Leased`
-                                  : gt({ context: "device state" })`Running`
-                                : undefined,
-                              device.farm?.agentId,
-                              state.hosts.length > 1 ? host?.label : undefined,
-                            ]
-                              .filter((part) => part !== undefined)
-                              .join(" · ");
-                            return (
-                              <DiscoveryListRow
-                                key={deviceKey(device)}
-                                disabled={pendingDeviceKey !== null || isStopping(device)}
-                                trailing={
-                                  device.booted && (!device.physical || isFarm) ? (
-                                    <Tooltip>
-                                      <TooltipTrigger
-                                        render={
-                                          <Button
-                                            variant="outline"
-                                            size="icon-sm"
-                                            disabled={
-                                              isStopping(device) ||
-                                              pendingDeviceKey === deviceKey(device)
-                                            }
-                                            aria-label={
-                                              isFarm
-                                                ? gt`Return ${{ name: device.name }} to farm`
-                                                : gt`Stop ${{ name: device.name }}`
-                                            }
-                                            onClick={() => void stopDevices([device])}
-                                          />
+                          {group.devices.map((device) => (
+                            <div
+                              key={deviceKey(device)}
+                              className="flex items-center gap-3 px-3 py-3"
+                            >
+                              <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
+                                <Smartphone className="size-4" />
+                              </span>
+                              <div className="flex min-w-0 flex-1 flex-col">
+                                <span className="truncate text-sm font-medium text-foreground">
+                                  {device.name}
+                                </span>
+                                <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
+                                  <span className="truncate">
+                                    {state.hosts.find((host) => host.id === device.hostId)?.label}
+                                  </span>
+                                  <span className="shrink-0">
+                                    {`· ${device.version} ${device.physical ? `· ${gt({ context: "physical device, not a simulator" })`Physical`} ` : ""}· ${device.booted ? gt({ context: "device state" })`Running` : gt({ context: "device state" })`Stopped`}`}
+                                  </span>
+                                </span>
+                              </div>
+                              {device.booted && !device.physical ? (
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={
+                                      <Button
+                                        variant="outline"
+                                        size="icon-sm"
+                                        disabled={
+                                          isStopping(device) ||
+                                          pendingDeviceKey === deviceKey(device)
                                         }
-                                      >
-                                        {isStopping(device) ? <Spinner size="xs" /> : <Square />}
-                                      </TooltipTrigger>
-                                      <TooltipPopup>
-                                        {isFarm
-                                          ? gt({
-                                              context: "verb, returns a leased farm device",
-                                            })`Return to farm`
-                                          : gt({
-                                              context: "verb, powers off a running device",
-                                            })`Stop`}
-                                      </TooltipPopup>
-                                    </Tooltip>
-                                  ) : null
-                                }
+                                        aria-label={gt`Stop ${{ name: device.name }}`}
+                                        onClick={() => void stopDevices([device])}
+                                      />
+                                    }
+                                  >
+                                    {isStopping(device) ? <Spinner size="xs" /> : <Square />}
+                                  </TooltipTrigger>
+                                  <TooltipPopup>
+                                    {gt({ context: "verb, powers off a running device" })`Stop`}
+                                  </TooltipPopup>
+                                </Tooltip>
+                              ) : null}
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={pendingDeviceKey !== null || isStopping(device)}
                                 aria-label={
                                   device.booted
                                     ? gt`Open ${{ name: device.name }}`
                                     : gt`Start ${{ name: device.name }}`
                                 }
-                                // The label names the action, so the details that tell two devices
-                                // of one name apart are read as its description.
-                                aria-description={details}
                                 onClick={() => void selectDevice(deviceKey(device))}
-                                icon={
-                                  <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border">
-                                    <Smartphone className="size-4" />
-                                  </span>
-                                }
-                                title={device.name}
-                                description={details}
-                                action={
-                                  <span className="grid size-6 shrink-0 place-items-center text-muted-foreground group-hover:text-foreground [&>svg]:size-4">
-                                    {pendingDeviceKey === deviceKey(device) ? (
-                                      <Spinner size="xs" />
-                                    ) : device.booted ? (
-                                      <ArrowUpRight />
-                                    ) : (
-                                      <Play />
-                                    )}
-                                  </span>
-                                }
-                              />
-                            );
-                          })}
+                              >
+                                {pendingDeviceKey === deviceKey(device) ? (
+                                  <Spinner size="xs" />
+                                ) : device.booted ? (
+                                  <ArrowUpRight />
+                                ) : (
+                                  <Play />
+                                )}
+                                {device.booted
+                                  ? gt({ context: "verb, opens a running device" })`Open`
+                                  : gt({ context: "verb, boots a device" })`Start`}
+                              </Button>
+                            </div>
+                          ))}
                         </DiscoveryList>
                       </section>
                     ))}

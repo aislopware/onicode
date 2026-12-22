@@ -1,15 +1,15 @@
 import { useGT } from "gt-react";
-import { ChevronDownIcon } from "~/icons";
+import { ChevronDownIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   PullRequestFilterOptionIcon,
   type PullRequestFilterOption,
 } from "./PullRequestListFilters";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function PullRequestCompactFilterMenu<Value extends string>({
   label,
@@ -63,7 +63,7 @@ export function PullRequestCompactFilterMenu<Value extends string>({
         ) : (
           <>
             <span className="truncate">{current.label}</span>
-            <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+            <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
           </>
         )}
       </MenuTrigger>

@@ -2,23 +2,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ComposerContextId,
-  ContextHandoffId,
   ContextTransferId,
   EnvironmentId,
   MessageId,
-  NonNegativeInt,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
-  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2AppThread,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
@@ -109,67 +102,6 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
       assert.deepStrictEqual(handoff.fromProviderThreadIds, []);
       assert.include(handoff.summaryText, "What did we decide?");
       assert.include(handoff.summaryText, "keep the migration lightweight");
-    }),
-  );
-
-  it.effect("preserves role attribution when truncating imported history", () =>
-    Effect.gen(function* () {
-      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-      const handoff = yield* service.prepareLegacyImport({
-        threadId: ThreadId.make("thread:legacy-context"),
-        targetRunId: RunId.make("run:first-v2"),
-        toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
-        toProviderInstanceId: ProviderInstanceId.make("codex"),
-        items: [
-          importedItem({
-            role: "user",
-            id: "long",
-            text: `${"x".repeat(35_000)} retained final words`,
-            ordinal: 1,
-          }),
-        ],
-        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
-      });
-
-      assert.isAtMost(handoff.summaryText.length, 32_000);
-      assert.include(handoff.summaryText, "User:\n... retained final words");
-      assert.notMatch(handoff.summaryText, /\n+x+ retained final words/);
-    }),
-  );
-
-  it.effect("retains the newest oversized import even when it has no whitespace", () =>
-    Effect.gen(function* () {
-      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-      const handoff = yield* service.prepareLegacyImport({
-        threadId: ThreadId.make("thread:legacy-context"),
-        targetRunId: RunId.make("run:first-v2"),
-        toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
-        toProviderInstanceId: ProviderInstanceId.make("codex"),
-        items: [
-          importedItem({
-            role: "assistant",
-            id: "older",
-            text: "older message",
-            ordinal: 1,
-          }),
-          importedItem({
-            role: "user",
-            id: "long-single-token",
-            text: `${"🧪".repeat(35_000)}LATEST_SINGLE_TOKEN`,
-            ordinal: 2,
-          }),
-        ],
-        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
-      });
-
-      assert.include(
-        handoff.history?.omittedItemIds ?? [],
-        TurnItemId.make("turn-item:long-single-token"),
-      );
-      assert.isAtMost(handoff.summaryText.length, 32_000);
-      assert.include(handoff.summaryText, "User:\n... ");
-      assert.include(handoff.summaryText, "LATEST_SINGLE_TOKEN");
-      assert.notInclude(handoff.summaryText, "\ufffd");
     }),
   );
 
@@ -271,7 +203,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         "Write a plan",
         replyText,
         reply.text +
-          '\n[Reply plan: oni.threads.read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
+          '\n[Reply plan: oni_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
       ];
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),
@@ -351,7 +283,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         });
         const expected = [
           followUp.text +
-            `\n[Thread ${contextId}: oni.threads.read({"threadId":"${attachedThreadId}","environmentId":"env-remote"})]`,
+            `\n[Thread ${contextId}: oni_thread_read({"threadId":"${attachedThreadId}","environmentId":"env-remote"})]`,
         ];
         assert.deepEqual(
           handoff.history?.messages.map((message) => message.text),
@@ -405,7 +337,7 @@ it.effect("caps the side chat context block without summarizing discarded parent
     assert.isTrue(context.isWellFormed());
     assert.isTrue(
       context.endsWith(
-        `Use oni.threads.read on thread ${parentThreadId} to see the main thread's live state.`,
+        `Use oni_thread_read on thread ${parentThreadId} to see the main thread's live state.`,
       ),
     );
 
@@ -448,218 +380,40 @@ it.effect("caps the side chat context block without summarizing discarded parent
   }).pipe(Effect.provide(layerTest)),
 );
 
-const forkTestNow = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
-
-function forkTestThread(
-  id: ThreadId,
-  forkedFrom: OrchestrationV2AppThread["forkedFrom"] = null,
-): OrchestrationV2AppThread {
-  return {
-    createdBy: "user",
-    creationSource: "web",
-    id,
-    projectId: ProjectId.make("project:fork-history"),
-    title: "Fork history",
-    providerInstanceId: ProviderInstanceId.make("codex"),
-    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    activeProviderThreadId: null,
-    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
-    forkedFrom,
-    createdAt: forkTestNow,
-    updatedAt: forkTestNow,
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    lastVisitedAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
-    deletedAt: null,
-  };
-}
-
-/** One completed run of `threadId` whose user message is `text`. */
-function forkTestRun(
-  threadId: ThreadId,
-  ordinal: number,
-  text: string,
-  fresh?: "fresh" | "scheduled-fresh",
-) {
-  const freshContext = fresh === undefined ? undefined : true;
-  const runId = RunId.make(`${threadId}:run-${ordinal}`);
-  const messageId = MessageId.make(`${runId}:message`);
-  const run: OrchestrationV2Run = {
-    id: runId,
-    threadId,
-    ordinal,
-    providerInstanceId: ProviderInstanceId.make("codex"),
-    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-    providerThreadId: null,
-    userMessageId: messageId,
-    rootNodeId: null,
-    activeAttemptId: null,
-    status: "completed",
-    requestedAt: forkTestNow,
-    startedAt: forkTestNow,
-    completedAt: forkTestNow,
-    checkpointId: null,
-    contextHandoffId: null,
-    ...(freshContext ? { freshContext } : {}),
-  };
-  const item: OrchestrationV2TurnItem = {
-    id: TurnItemId.make(`${runId}:item`),
-    threadId,
-    runId,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal,
-    status: "completed",
-    title: null,
-    startedAt: forkTestNow,
-    completedAt: forkTestNow,
-    updatedAt: forkTestNow,
-    createdBy: "user",
-    creationSource: "web",
-    type: "user_message",
-    inputIntent: "turn_start",
-    messageId,
-    text,
-    attachments: [],
-    ...(fresh === "scheduled-fresh"
-      ? { scheduledTaskId: ScheduledTaskId.make("task:hourly") }
-      : {}),
-  };
-  return { run, item };
-}
-
-it.effect("a portable fork carries no context its source discarded for a fresh session", () =>
-  Effect.gen(function* () {
-    const parentId = ThreadId.make("thread:fork-history-parent");
-    const freshForkId = ThreadId.make("thread:fork-history-fresh-fork");
-    const supersededForkId = ThreadId.make("thread:fork-history-superseded-fork");
-    const parentRun = forkTestRun(parentId, 1, "PARENT_WORK");
-    const scheduledRun = forkTestRun(parentId, 2, "SCHEDULED_SIDE_RUN", "scheduled-fresh");
-    const forkBefore = forkTestRun(freshForkId, 1, "BEFORE_CLEAR");
-    const forkFresh = forkTestRun(freshForkId, 2, "FRESH_START", "fresh");
-    const forkLater = forkTestRun(freshForkId, 3, "FORK_FOLLOW_UP");
-    // Its fresh first run was cancelled before starting, so only the transfer records the discard.
-    const supersededRun = forkTestRun(supersededForkId, 1, "AFTER_DISCARD");
-    const forkedFromParent = { type: "run", threadId: parentId, runId: parentRun.run.id } as const;
-    const projection = (
-      thread: OrchestrationV2AppThread,
-      runs: ReadonlyArray<ReturnType<typeof forkTestRun>>,
-      contextTransfers: ReadonlyArray<unknown> = [],
-    ) => ({
-      thread,
-      runs: runs.map(({ run }) => run),
-      attempts: [],
-      providerThreads: [],
-      turnItems: runs.map(({ item }) => item),
-      contextTransfers,
-    });
-    const parent = projection(forkTestThread(parentId), [parentRun, scheduledRun]);
-    const freshFork = projection(forkTestThread(freshForkId, forkedFromParent), [
-      forkBefore,
-      forkFresh,
-      forkLater,
-    ]);
-    const supersededFork = projection(
-      forkTestThread(supersededForkId, forkedFromParent),
-      [supersededRun],
-      [{ type: "fork", targetThreadId: supersededForkId, status: "superseded" }],
-    );
-    const projections = new Map([
-      [parentId, parent],
-      [freshForkId, freshFork],
-      [supersededForkId, supersededFork],
-    ]);
-    // Runs whose every row was read, not only their prompts.
-    const fullyRead = new Set<RunId | null>();
-    const store: Parameters<typeof ContextHandoffService.readForkHistoryItems>[0] = {
-      getForkSourceRunIds: (threadId) =>
-        Effect.succeed(
-          threadId === freshForkId || threadId === supersededForkId
-            ? [parentRun.run.id]
-            : [
-                parentRun.run.id,
-                scheduledRun.run.id,
-                forkBefore.run.id,
-                forkFresh.run.id,
-                forkLater.run.id,
-                supersededRun.run.id,
-              ],
-        ),
-      getThreadRecords: (threadId, _fields, filter) => {
-        const found = projections.get(threadId);
-        if (found === undefined)
-          return Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId }));
-        const runIds = filter?.turnItemRunIds;
-        if (filter?.turnItemTypes === undefined) {
-          for (const runId of runIds ?? []) fullyRead.add(runId);
-        }
-        return Effect.succeed({
-          ...found,
-          turnItems: found.turnItems.filter(
-            (item) => runIds === undefined || runIds.includes(item.runId),
-          ),
-        } as never);
-      },
-    };
-    const targetFork = forkTestThread(ThreadId.make("thread:fork-history-target"));
-    const texts = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
-      items.flatMap((item) => (item.type === "user_message" ? [item.text] : []));
-
-    assert.deepEqual(
-      texts(
-        yield* ContextHandoffService.readForkHistoryItems(
-          store,
-          freshFork,
-          forkLater.run,
-          targetFork,
-        ),
-      ),
-      ["FRESH_START", "FORK_FOLLOW_UP"],
-    );
-    assert.isFalse(fullyRead.has(forkBefore.run.id));
-    assert.deepEqual(
-      texts(
-        yield* ContextHandoffService.readForkHistoryItems(
-          store,
-          supersededFork,
-          supersededRun.run,
-          targetFork,
-        ),
-      ),
-      ["AFTER_DISCARD"],
-    );
-    assert.deepEqual(
-      texts(
-        yield* ContextHandoffService.readForkHistoryItems(
-          store,
-          parent,
-          scheduledRun.run,
-          targetFork,
-        ),
-      ),
-      ["SCHEDULED_SIDE_RUN"],
-    );
-  }),
-);
-
 it.effect("inherited history stops at a missing fork ancestor", () =>
   Effect.gen(function* () {
-    const thread = forkTestThread(ThreadId.make("thread:fork-of-missing"), {
-      type: "run",
-      threadId: ThreadId.make("thread:missing-ancestor"),
-      runId: RunId.make("run:missing-ancestor"),
-    });
-    const { items } = yield* ContextHandoffService.readInheritedHandoffItems(
+    const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    const threadId = ThreadId.make("thread:fork-of-missing");
+    const thread: OrchestrationV2AppThread = {
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId: ProjectId.make("project:fork-of-missing"),
+      title: "Fork of a missing thread",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: {
+        type: "run",
+        threadId: ThreadId.make("thread:missing-ancestor"),
+        runId: RunId.make("run:missing-ancestor"),
+      },
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      snoozedUntil: null,
+      snoozedAt: null,
+      deletedAt: null,
+    };
+    const items = yield* ContextHandoffService.readInheritedHandoffItems(
       {
         getForkSourceRunIds: () => Effect.succeed([]),
         getThreadRecords: (missing) =>
@@ -671,168 +425,139 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
   }),
 );
 
-it.effect(
-  "keeps Reply citation links in provider switch and fork merge-back handoffs (#55802/#55994)",
-  () =>
-    Effect.gen(function* () {
-      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-      const threadId = ThreadId.make("thread:reply-link");
-      const targetRunId = RunId.make("run:reply-link-2");
-      const citedItemId = TurnItemId.make("turn-item:cited-answer");
-      const replyContextId = ComposerContextId.make("ctx-reply-1");
-      const replyUserItem: OrchestrationV2TurnItem = {
-        id: TurnItemId.make("turn-item:user-reply"),
-        threadId,
-        runId: RunId.make("run:reply-link-1"),
-        nodeId: null,
-        providerThreadId: ProviderThreadId.make("provider-thread:src"),
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 1,
-        status: "completed",
-        title: null,
-        startedAt: forkTestNow,
-        completedAt: forkTestNow,
-        updatedAt: forkTestNow,
-        type: "user_message",
-        messageId: MessageId.make("message:reply-user"),
-        createdBy: "user",
-        creationSource: "web",
-        inputIntent: "turn_start",
-        text: `Please clarify [Earlier answer](oni-context://v1/response/${replyContextId})`,
-        attachments: [],
-        context: {
-          version: 1,
-          records: [
-            {
-              version: 1,
-              kind: "response",
-              contextId: replyContextId,
-              itemId: citedItemId,
-              label: "Earlier answer",
-              citation: {
-                version: 1,
-                threadId,
-                environmentId: EnvironmentId.make("env-local"),
-                messageId: MessageId.make("message:cited-reply"),
-                text: "Earlier answer text",
-                start: NonNegativeInt.make(0),
-                end: NonNegativeInt.make(19),
-                prefix: "",
-                suffix: "",
-              },
-            },
-          ],
-        },
-      };
-      const providerHandoff = yield* service.prepareProviderHandoff({
-        threadId,
-        targetRunId,
-        transferId: ContextTransferId.make("transfer:switch-reply"),
-        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:src")],
-        toProviderThreadId: ProviderThreadId.make("provider-thread:dst"),
-        fromProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
-        toProviderInstanceId: ProviderInstanceId.make("antigravity"),
-        coveredRunOrdinals: { from: 1, to: 1 },
-        strategy: "full_thread_summary",
-        items: [replyUserItem],
-        createdAt: forkTestNow,
-      });
-      assert.include(
-        providerHandoff.history?.messages[0]?.text ?? "",
-        `[Reply ${replyContextId}: oni.threads.read(`,
-      );
-      assert.include(providerHandoff.history?.messages[0]?.text ?? "", citedItemId);
+const clearNow = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+const clearAncestorId = ThreadId.make("thread:ancestor-before-clear");
+const clearSourceId = ThreadId.make("thread:source-with-clear");
+const clearAncestorRunId = RunId.make("run:ancestor-1");
 
-      const mergeBackHandoff = yield* service.prepareForkDelta({
-        sourceThreadId: ThreadId.make("thread:fork-reply"),
-        targetThreadId: threadId,
-        targetRunId,
-        transferId: ContextTransferId.make("transfer:merge-reply"),
-        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:src")],
-        toProviderThreadId: ProviderThreadId.make("provider-thread:dst"),
-        fromProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
-        toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
-        coveredRunOrdinals: { from: 1, to: 1 },
-        deltaItems: [replyUserItem],
-        createdAt: forkTestNow,
-      });
-      assert.include(
-        mergeBackHandoff.history?.messages[0]?.text ?? "",
-        `[Reply ${replyContextId}: oni.threads.read(`,
-      );
-    }).pipe(Effect.provide(layerTest)),
-);
+function clearRun(id: RunId, threadId: ThreadId, ordinal: number, freshContext?: boolean) {
+  return {
+    id,
+    threadId,
+    ordinal,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    providerThreadId: ProviderThreadId.make(`pt:${id}`),
+    userMessageId: MessageId.make(`msg:${id}`),
+    rootNodeId: null as never,
+    activeAttemptId: null,
+    status: "completed" as const,
+    queuePosition: null,
+    requestedAt: clearNow,
+    startedAt: clearNow,
+    completedAt: clearNow,
+    checkpointId: null,
+    contextHandoffId: null,
+    ...(freshContext ? { freshContext: true } : {}),
+  };
+}
 
-it.effect(
-  "nativeSessionHoldsImportedHistory requires confirmed delivery on terminal handoff runs",
-  () =>
-    Effect.sync(() => {
-      const threadId = ThreadId.make("thread:import-delivery");
-      const providerThreadId = ProviderThreadId.make("provider-thread:import-1");
-      const targetRunId = RunId.make("run:import-1");
-      const providerThread: OrchestrationV2ProviderThread = {
-        id: providerThreadId,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-        driver: ProviderDriverKind.make("claudeAgent"),
-        providerSessionId: null,
-        nativeThreadRef: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          nativeId: "native-1",
-          strength: "strong",
-        },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: 1,
-        lastRunOrdinal: 1,
-        handoffIds: [ContextHandoffId.make("handoff:import-1")],
-        forkedFrom: null,
-        createdAt: forkTestNow,
-        updatedAt: forkTestNow,
-      };
-      const baseHandoff: OrchestrationV2ContextHandoff = {
-        id: ContextHandoffId.make("handoff:import-1"),
-        transferId: null,
-        threadId,
-        targetRunId,
-        fromProviderThreadIds: [],
-        toProviderThreadId: providerThreadId,
-        coveredRunOrdinals: { from: 1, to: 1 },
-        strategy: "manual_context",
-        status: "ready",
-        summaryMessageId: null,
-        summaryText: "Imported history",
-        createdByProviderInstanceId: null,
-        createdAt: forkTestNow,
-        updatedAt: forkTestNow,
-      };
-      const failedRun = { id: targetRunId, status: "failed" } as OrchestrationV2Run;
-      assert.isFalse(
-        ContextHandoffService.nativeSessionHoldsImportedHistory(
-          { contextHandoffs: [baseHandoff], runs: [failedRun] },
-          providerThread,
-        ),
-      );
-      assert.isTrue(
-        ContextHandoffService.nativeSessionHoldsImportedHistory(
-          {
-            contextHandoffs: [
-              {
-                ...baseHandoff,
-                delivery: {
-                  status: "inline",
-                  nativeThreadId: "native-1",
-                  itemIds: [],
-                },
-              },
-            ],
-            runs: [failedRun],
-          },
-          providerThread,
-        ),
-      );
-    }),
+function clearUserItem(
+  id: string,
+  threadId: ThreadId,
+  runId: RunId,
+  text: string,
+  ordinal: number,
+  scheduledTaskId?: string,
+) {
+  return {
+    ...importedItem({ role: "user", id, text, ordinal }),
+    threadId,
+    runId,
+    ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+  } as OrchestrationV2TurnItem;
+}
+
+function clearThread(
+  id: ThreadId,
+  forkedFrom: OrchestrationV2AppThread["forkedFrom"],
+): OrchestrationV2AppThread {
+  return {
+    createdBy: "user",
+    creationSource: "web",
+    id,
+    projectId: ProjectId.make("project:clear-fork"),
+    title: id,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: clearAncestorId },
+    forkedFrom,
+    createdAt: clearNow,
+    updatedAt: clearNow,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    deletedAt: null,
+  };
+}
+
+/** Portable fork history of a source forked from an ancestor, through its last run. */
+const readClearFork = Effect.fn(function* (
+  sourceRuns: ReadonlyArray<ReturnType<typeof clearRun>>,
+  sourceItems: ReadonlyArray<OrchestrationV2TurnItem>,
+) {
+  const sourceThread = clearThread(clearSourceId, {
+    type: "run",
+    threadId: clearAncestorId,
+    runId: clearAncestorRunId,
+  });
+  const fork = clearThread(ThreadId.make("thread:clear-fork"), {
+    type: "run",
+    threadId: clearSourceId,
+    runId: sourceRuns.at(-1)!.id,
+  });
+  const store = {
+    getForkSourceRunIds: (threadId: ThreadId) =>
+      Effect.succeed(
+        threadId === clearSourceId ? [clearAncestorRunId] : sourceRuns.map((run) => run.id),
+      ),
+    getThreadRecords: (threadId: ThreadId) =>
+      Effect.succeed(
+        (threadId === clearAncestorId
+          ? {
+              thread: clearThread(clearAncestorId, null),
+              runs: [clearRun(clearAncestorRunId, clearAncestorId, 1)],
+              attempts: [],
+              turnItems: [
+                clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1),
+              ],
+            }
+          : {
+              thread: sourceThread,
+              runs: sourceRuns,
+              attempts: [],
+              turnItems: sourceItems,
+            }) as never,
+      ),
+  };
+  const items = yield* ContextHandoffService.readForkHistoryItems(
+    store as never,
+    { thread: sourceThread, runs: sourceRuns, attempts: [] } as never,
+    sourceRuns.at(-1)!,
+    fork,
+  );
+  return items.map((item) => (item.type === "user_message" ? item.text : ""));
+});
+
+it.effect("portable fork history stops at /clear (freshContext) and drops ancestor history", () =>
+  Effect.gen(function* () {
+    const before = RunId.make("run:source-1");
+    const clear = RunId.make("run:source-2-clear");
+    const texts = yield* readClearFork(
+      [clearRun(before, clearSourceId, 1), clearRun(clear, clearSourceId, 2, true)],
+      [
+        clearUserItem("old", clearSourceId, before, "before clear", 1),
+        clearUserItem("new", clearSourceId, clear, "after clear", 2),
+      ],
+    );
+    assert.deepEqual(texts, ["after clear"]);
+  }),
 );

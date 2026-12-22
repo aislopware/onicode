@@ -8,15 +8,17 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as References from "effect/References";
-import * as Tracer from "effect/Tracer";
+import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import {
   HttpBody,
   HttpClient,
@@ -26,16 +28,6 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
-import { CLIENT_VERSION_HEADER } from "@onicode/contracts";
-import packageJson from "../package.json" with { type: "json" };
-import { ASSET_ROUTE_PREFIX } from "./assets/AssetAccess.ts";
-import * as AssetSigner from "./assets/AssetSigner.ts";
-import {
-  ATTACHMENT_UPLOAD_ROUTE_PREFIX,
-  issueAttachmentUploadUrl,
-} from "./assets/AttachmentUpload.ts";
-import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
-import * as DocumentText from "./provider/DocumentText.ts";
 
 import {
   injectMcpAppCsp,
@@ -50,10 +42,11 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@onicode/shared/desktopReadinessProof";
-import { FILE_PREVIEW_SCROLL_SCRIPT, injectHtmlRenderBootstrap } from "@onicode/shared/htmlRender";
+import { FILE_PREVIEW_SCROLL_SCRIPT } from "@onicode/shared/htmlRender";
 
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
@@ -122,46 +115,6 @@ describe("MCP app asset responses", () => {
         }
       }).pipe(Effect.provide(layerFileResponse)),
   );
-
-  it.effect("serves snapshots under the current CSP with the domains they declared", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "oni-mcp-csp-" });
-      const file = path.join(directory, "app.html");
-      const page = "<!DOCTYPE html><html><body>app</body></html>";
-      const ownPolicy = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="script-src 'none'; connect-src https://api.example.com"><body>app</body>`;
-      const csp = {
-        connectDomains: ["https://api.example.com"],
-        resourceDomains: ["https://cdn.example.com", "https://*.fonts.example.com"],
-        frameDomains: ["https://embed.example.com"],
-        baseUriDomains: ["https://example.com"],
-      };
-      // Snapshots captured before blob: frames were allowed.
-      const old = (html: string) =>
-        html
-          .replace("frame-src blob: ", "frame-src ")
-          .replace("frame-src blob:", "frame-src 'none'");
-      for (const [stored, current] of [
-        [old(injectMcpAppCsp(page, csp)), injectMcpAppCsp(page, csp)],
-        [old(injectMcpAppCsp(page, undefined)), injectMcpAppCsp(page, undefined)],
-        // A capture without a stored policy, or with one Onicode did not write, gets the strictest
-        // one ahead of its own.
-        [page, injectMcpAppCsp(page, undefined)],
-        [ownPolicy, injectMcpAppCsp(ownPolicy, undefined)],
-      ] as const) {
-        yield* fs.writeFileString(file, stored);
-        const response = HttpServerResponse.toWeb(
-          yield* assetFileResponse({ path: file, mimeType: "text/html", renderIntent: "mcp-app" }),
-        );
-        expect(yield* Effect.promise(() => response.text())).toBe(
-          injectMcpAppDocumentBootstrap(
-            injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(current)),
-          ),
-        );
-      }
-    }).pipe(Effect.provide(layerFileResponse)),
-  );
 });
 
 describe("workspace page preview responses", () => {
@@ -197,63 +150,15 @@ describe("workspace page preview responses", () => {
   );
 });
 
-describe("HTML render responses", () => {
-  it.effect("serve a render published with an older bootstrap with the current one", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "oni-html-render-" });
-      const file = path.join(directory, "render.html");
-      const read = (
-        asset: Parameters<typeof assetFileResponse>[0],
-        range?: string,
-        method: "GET" | "HEAD" = "GET",
-      ) =>
-        assetFileResponse(asset, range, undefined, method).pipe(
-          Effect.map(HttpServerResponse.toWeb),
-          Effect.flatMap((response) =>
-            Effect.promise(async () => ({ response, body: await response.text() })),
-          ),
-        );
-      const render = { path: file, mimeType: "text/html", renderIntent: "html-render" } as const;
-      // The longer page outgrows the scanned head, so its tail streams from the file.
-      for (const content of ["☃", "☃".repeat(600_000)]) {
-        const current = injectHtmlRenderBootstrap(
-          `<!-- ☃ --><html><head><title>Ünïcode</title></head><body>${content}</body></html>`,
-        );
-        for (const id of ["oni-theme", "t3-theme"]) {
-          const stored = current.replace(
-            /<style id="oni-theme">[\s\S]*?<\/script>/,
-            `<style id="${id}">:root{}</style><script>(function(){var s=document.getElementById("${id}"),n=0;})();</script>`,
-          );
-          expect(stored).not.toBe(current);
-          yield* fs.writeFileString(file, stored);
-          for (const method of ["GET", "HEAD"] as const) {
-            const { response, body } = yield* read(render, undefined, method);
-            expect(body).toBe(method === "HEAD" ? "" : current);
-            expect(response.headers.get("content-length")).toBe(
-              String(new TextEncoder().encode(current).byteLength),
-            );
-          }
-          expect((yield* read(render, "bytes=0-1")).response.status).toBe(200);
-          expect((yield* read({ path: file, mimeType: "text/html" })).body).toBe(stored);
-        }
-        yield* fs.writeFileString(file, current);
-        expect((yield* read(render, "bytes=0-1")).response.status).toBe(206);
-      }
-    }).pipe(Effect.provide(layerFileResponse)),
-  );
-});
-
-describe("API CORS", () => {
-  it("accepts protocol negotiation with bearer headers from any origin", async () => {
+describe("browser API CORS", () => {
+  it("accepts protocol negotiation with authenticated browser headers", async () => {
     const layerRoute = Layer.effectDiscard(
       Effect.gen(function* () {
         const router = yield* HttpRouter.HttpRouter;
         yield* router.add("GET", "/api/environment", HttpServerResponse.empty());
       }),
     );
-    const layerApp = Layer.merge(layerRoute, ServerHttp.layerApiCors).pipe(
+    const layerApp = Layer.merge(layerRoute, ServerHttp.layerBrowserApiCors).pipe(
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "http-cors-test-" })),
       Layer.provide(NodeServices.layer),
     );
@@ -264,12 +169,12 @@ describe("API CORS", () => {
         new Request("https://backend.example/api/environment", {
           method: "OPTIONS",
           headers: {
-            origin: "https://client.example",
+            origin: "https://app.t3.codes",
             "access-control-request-method": "GET",
             "access-control-request-headers": [
               ORCHESTRATION_PROTOCOL_HEADER,
               "authorization",
-              "range",
+              "dpop",
             ].join(", "),
           },
         }),
@@ -284,171 +189,84 @@ describe("API CORS", () => {
       );
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
-      expect(allowedHeaders.has("range")).toBe(true);
       expect(allowedHeaders.has("content-encoding")).toBe(true);
+      expect(allowedHeaders.has("dpop")).toBe(true);
       expect(allowedHeaders.has("if-none-match")).toBe(true);
       expect(allowedHeaders.has("if-modified-since")).toBe(true);
 
-      const get = await handler(
+      const getResponse = await handler(
         new Request("https://backend.example/api/environment", {
           method: "GET",
-          headers: { origin: "https://client.example" },
+          headers: { origin: "https://app.t3.codes" },
         }),
       );
-      const exposedHeaders = new Set(
-        (get.headers.get("access-control-expose-headers") ?? "")
-          .split(",")
-          .map((header) => header.trim().toLowerCase()),
+      expect(getResponse.headers.get("access-control-expose-headers")?.toLowerCase()).toContain(
+        "etag",
       );
-      expect(exposedHeaders.has("accept-ranges")).toBe(true);
-      expect(exposedHeaders.has("content-range")).toBe(true);
-      expect(exposedHeaders.has("etag")).toBe(true);
-
-      // Desktop strips its Origin on requests to remote servers.
-      for (const method of ["GET", "OPTIONS"]) {
-        const originless = await handler(
-          new Request("https://backend.example/api/environment", { method }),
-        );
-        expect(originless.headers.get("access-control-allow-origin")).toBe("*");
-        expect(originless.headers.get("access-control-allow-credentials")).toBeNull();
-      }
     } finally {
       await dispose();
     }
   });
-});
 
-describe("signed routes", () => {
-  it.live("serve a token only after the prefix's slash", () =>
-    Effect.gen(function* () {
-      const { relativeUrl } = yield* issueAttachmentUploadUrl({
-        name: "screenshot.png",
-        mimeType: "image/png",
-        sizeBytes: 6,
-      });
-      const post = (url: string) =>
-        HttpClient.execute(
-          HttpClientRequest.post(url).pipe(
-            HttpClientRequest.bodyUint8Array(new Uint8Array(6), "image/png"),
-          ),
-        ).pipe(Effect.map((response) => response.status));
-      const token = relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
-      expect(yield* post(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX};${token}`)).toBe(404);
-      expect(yield* post(relativeUrl)).not.toBe(404);
-    }).pipe(
-      Effect.provide(
-        HttpRouter.serve(ServerHttp.layerAttachmentUploadRoute, {
-          disableListenLog: true,
-          disableLogger: true,
-        }).pipe(
-          Layer.provideMerge(NodeHttpServer.layerTest),
-          Layer.provideMerge(AssetSigner.layer),
-          Layer.provideMerge(ServerSecretStore.layer),
-          Layer.provideMerge(
-            ServerConfig.layerTest(process.cwd(), { prefix: "oni-signed-routes-" }),
-          ),
-          Layer.provideMerge(DocumentText.layer),
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        ),
-      ),
-    ),
-  );
-});
+  it("allows originless desktop requests in dev mode while still rejecting disallowed browser origins", async () => {
+    const layerRoute = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const router = yield* HttpRouter.HttpRouter;
+        yield* router.add(
+          "GET",
+          "/api/environment",
+          HttpServerResponse.empty({ headers: { vary: "Accept-Encoding" } }),
+        );
+      }),
+    );
+    const layerDevConfig = Layer.effect(
+      ServerConfig.ServerConfig,
+      Effect.map(ServerConfig.ServerConfig, (config) => ({
+        ...config,
+        devUrl: new URL("http://127.0.0.1:5733"),
+      })),
+    ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "http-dev-cors-test-" })));
+    const layerApp = Layer.merge(layerRoute, ServerHttp.layerBrowserApiCors).pipe(
+      Layer.provide(layerDevConfig),
+      Layer.provide(NodeServices.layer),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
 
-describe("untraced requests", () => {
-  it.effect("keeps signed URLs out of HTTP server spans and request logs", () =>
-    Effect.gen(function* () {
-      const serverSpans: Array<string> = [];
-      const loggedUrls: Array<unknown> = [];
-      const layerTracer = Layer.succeed(
-        Tracer.Tracer,
-        Tracer.make({
-          span: (options) => {
-            if (options.kind === "server") serverSpans.push(options.name);
-            return new Tracer.NativeSpan(options);
-          },
+    try {
+      const originless = await handler(
+        new Request("https://dev.example/api/environment", { method: "GET" }),
+      );
+      expect(originless.headers.get("access-control-allow-origin")).toBe("*");
+      expect(originless.headers.get("access-control-allow-credentials")).toBeNull();
+      expect(originless.headers.get("vary")).toBe("Accept-Encoding, Origin");
+
+      const originlessPreflight = await handler(
+        new Request("https://dev.example/api/environment", { method: "OPTIONS" }),
+      );
+      expect(originlessPreflight.status).toBe(204);
+      expect(originlessPreflight.headers.get("access-control-allow-origin")).toBe("*");
+      expect(originlessPreflight.headers.get("vary")).toBe("Origin");
+
+      const allowed = await handler(
+        new Request("https://dev.example/api/environment", {
+          method: "GET",
+          headers: { origin: "http://127.0.0.1:5733" },
         }),
       );
-      const layerLogger = Logger.layer(
-        [
-          Logger.make(({ fiber }) => {
-            const url = fiber.getRef(References.CurrentLogAnnotations)["http.url"];
-            if (url !== undefined) loggedUrls.push(url);
-          }),
-        ],
-        { mergeWithExisting: false },
-      );
-      const layerRoutes = Layer.effectDiscard(
-        Effect.gen(function* () {
-          const router = yield* HttpRouter.HttpRouter;
-          yield* router.add("GET", `${ASSET_ROUTE_PREFIX}/*`, HttpServerResponse.empty());
-          yield* router.add(
-            "POST",
-            `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
-            HttpServerResponse.empty(),
-          );
-          yield* router.add("GET", "/api/environment", HttpServerResponse.empty());
-          yield* router.add("POST", "/api/hooks/:hookId/:token", HttpServerResponse.empty());
+      expect(allowed.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5733");
+      expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
+
+      const disallowed = await handler(
+        new Request("https://dev.example/api/environment", {
+          method: "GET",
+          headers: { origin: "https://evil.example" },
         }),
-      ).pipe(Layer.provide(ServerHttp.layerUnloggedSignedRequests));
-      const services = yield* Layer.build(
-        HttpRouter.serve(layerRoutes, { disableListenLog: true }).pipe(
-          ServerHttp.withUntracedRequests,
-          Layer.provideMerge(NodeHttpServer.layerTest),
-          Layer.provide(layerTracer),
-          Layer.provide(layerLogger),
-        ),
       );
-      const client = Context.get(services, HttpClient.HttpClient);
-
-      // Each URL is a bearer credential: url.full, url.path and http.url would carry it.
-      for (const request of [
-        HttpClientRequest.get(`${ASSET_ROUTE_PREFIX}/payload.signature/image.png`),
-        HttpClientRequest.get(`${ASSET_ROUTE_PREFIX}/payload.signature/image.png?v=1`),
-        HttpClientRequest.post(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/payload.signature`),
-        HttpClientRequest.post(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/payload.signature?v=1`),
-        HttpClientRequest.head(`${ASSET_ROUTE_PREFIX}/payload.signature/image.png`),
-        // Spellings the router still matches: repeated slashes, other case, encoded letters.
-        HttpClientRequest.get("/api//assets/payload.signature/image.png"),
-        HttpClientRequest.get("/API/Assets/payload.signature/image.png"),
-        HttpClientRequest.get("/api/%61ssets/payload.signature/image.png"),
-        // The router ends the path at `;`, so a malformed escape after it still matches.
-        HttpClientRequest.get("/api/%61ssets/payload.signature/image.png;%ZZ"),
-        // `;` ends the path, so the bare prefix's fallback route takes these.
-        HttpClientRequest.get(`${ASSET_ROUTE_PREFIX};payload.signature/image.png`),
-        HttpClientRequest.post(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX};payload.signature`),
-        // The router decodes UTF-8 before lowering case, and the Kelvin sign lowers to `k`.
-        HttpClientRequest.post("/api/hoo%E2%84%AAs/hook/token"),
-      ]) {
-        expect((yield* client.execute(request)).status).toBe(204);
-      }
-      expect(serverSpans).toEqual([]);
-      expect(loggedUrls).toEqual([]);
-      // Absolute-form targets Node could not parse reach the router as written; it drops the origin.
-      for (const url of [
-        "http://:1/api/hooks/hook/token",
-        "http://bad:99999/api/hooks/hook/token",
-      ]) {
-        const request = HttpServerRequest.fromWeb(new Request("http://box.example/")).modify({
-          url,
-        });
-        expect(ServerHttp.isUntracedRequest(request)).toBe(true);
-      }
-
-      expect((yield* client.execute(HttpClientRequest.get("/api/environment"))).status).toBe(204);
-      expect(serverSpans).toEqual(["GET"]);
-      expect(loggedUrls).toEqual(["/api/environment"]);
-
-      for (const path of [
-        `${ASSET_ROUTE_PREFIX}-other/file`,
-        `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}-other/token`,
-      ]) {
-        expect((yield* client.execute(HttpClientRequest.get(path))).status).toBe(404);
-      }
-      expect(serverSpans).toEqual(["GET", "GET", "GET"]);
-      expect(loggedUrls).toHaveLength(3);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
+      expect(disallowed.headers.get("access-control-allow-origin")).toBeNull();
+    } finally {
+      await dispose();
+    }
+  });
 });
 
 const layerBrowserTraceAuth = EnvironmentAuth.layer.pipe(
@@ -495,16 +313,12 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
         }).pipe(Layer.provide(routeDeps), Layer.provideMerge(NodeHttpServer.layerTest)),
       );
       const client = Context.get(services, HttpClient.HttpClient);
-      const post = (
-        body: string | Uint8Array<ArrayBuffer>,
-        clientVersion: string | null = packageJson.version,
-      ) =>
+      const post = (body: string | Uint8Array<ArrayBuffer>) =>
         client.execute(
           HttpClientRequest.post("/api/observability/v1/traces", {
             headers: {
               authorization: `Bearer ${session.token}`,
               "content-type": "application/json",
-              ...(clientVersion === null ? {} : { [CLIENT_VERSION_HEADER]: clientVersion }),
               ...(typeof body === "string" ? {} : { "content-encoding": "gzip" }),
             },
             body:
@@ -525,8 +339,6 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
         ],
       });
 
-      expect((yield* post(json, null)).status).toBe(426);
-      expect((yield* post(json, "0.0.1")).status).toBe(426);
       expect((yield* post(json)).status).toBe(204);
       expect((yield* post(NodeZlib.gzipSync(json))).status).toBe(204);
       expect(
@@ -556,7 +368,6 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
               headers: {
                 authorization: `Bearer ${session.token}`,
                 "content-type": "application/json",
-                [CLIENT_VERSION_HEADER]: packageJson.version,
               },
               body: JSON.stringify({ resourceSpans: [] }),
             }),
@@ -654,6 +465,259 @@ const layerFileResponse = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layerDigest,
 );
+
+const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (staticDir: string) {
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const layerApp = Layer.merge(
+    ServerHttp.layerStaticAndDevRoute,
+    ServerHttp.layerHttpCompression,
+  ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
+  // HttpRouter.serve prefers outer services; inject the test FileSystem between it and NodeHttpServer.layerTest.
+  const services = yield* Layer.build(
+    HttpRouter.serve(layerApp, { disableListenLog: true }).pipe(
+      Layer.provideMerge(ServerConfig.layer({ ...config, staticDir })),
+      Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, fileSystem)),
+      Layer.provideMerge(NodeHttpServer.layerTest),
+    ),
+  );
+  const client = Context.get(services, HttpClient.HttpClient);
+  return (resource: string, options?: HttpClientRequest.Options) =>
+    client.execute(HttpClientRequest.make(options?.method ?? "GET")(resource, options));
+});
+
+it.layer(
+  ServerConfig.layerTest(process.cwd(), { prefix: "oni-static-http-test-" }).pipe(
+    Layer.provideMerge(NodeServices.layer),
+  ),
+)("static HTTP responses", (it) => {
+  it.effect("revalidates non-HTML files and returns changed contents", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-static-cache-" });
+      const assetPath = path.join(staticDir, "app.js");
+      yield* fs.writeFileString(assetPath, 'export const build = "first";');
+      const request = yield* makeStaticRequest(staticDir);
+
+      const initial = yield* request("/app.js");
+      expect(initial.status).toBe(200);
+      expect(yield* initial.text).toContain("first");
+      const etag = initial.headers["etag"]!;
+      const lastModified = initial.headers["last-modified"]!;
+      expect(etag).toBeTruthy();
+      expect(lastModified).toBeTruthy();
+      for (const headers of [
+        { "if-none-match": etag },
+        { "if-none-match": etag.replace(/^W\//, "") },
+        { "if-none-match": `"other", ${etag}` },
+        { "if-none-match": "*" },
+        { "if-modified-since": lastModified },
+      ]) {
+        const response = yield* request("/app.js", { headers });
+        expect(response.status).toBe(304);
+        expect(response.headers["etag"]).toBe(etag);
+        expect(response.headers["cache-control"]).toBe("no-cache");
+        expect(yield* response.text).toBe("");
+      }
+      const mismatched = yield* request("/app.js", {
+        headers: { "if-none-match": '"another-build"', "if-modified-since": lastModified },
+      });
+      expect(mismatched.status).toBe(200);
+      expect(yield* mismatched.text).toContain("first");
+
+      yield* fs.writeFileString(assetPath, 'export const build = "the next build";');
+      const changed = yield* request("/app.js", { headers: { "if-none-match": etag } });
+      expect(changed.status).toBe(200);
+      expect(changed.headers["etag"]).not.toBe(etag);
+      expect(yield* changed.text).toContain("next build");
+    }),
+  );
+
+  it.effect("serves static files without handles and skips fallback reads for HEAD and 304", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-static-no-open-" });
+      const filePath = path.join(staticDir, "app.txt");
+      const body = "packaged asset";
+      yield* fs.writeFileString(filePath, body);
+      let reads = 0;
+      // Electron asar files can be statted and read even when opening a handle fails.
+      const fileSystem = FileSystem.FileSystem.of({
+        ...fs,
+        open: (candidate, options) =>
+          candidate === filePath
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "FileSystem",
+                  method: "open",
+                  pathOrDescriptor: candidate,
+                }),
+              )
+            : fs.open(candidate, options),
+        readFile: (candidate) =>
+          Effect.gen(function* () {
+            if (candidate === filePath) reads += 1;
+            return yield* fs.readFile(candidate);
+          }),
+      });
+      const request = yield* makeStaticRequest(staticDir).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+      );
+
+      const get = yield* request("/app.txt");
+      expect(get.status).toBe(200);
+      expect(yield* get.text).toBe(body);
+      expect(reads).toBeGreaterThan(0);
+      const readsAfterGet = reads;
+      const head = yield* request("/app.txt", { method: "HEAD" });
+      expect(head.status).toBe(200);
+      expect(yield* head.text).toBe("");
+      expect(reads).toBe(readsAfterGet);
+      const unchanged = yield* request("/app.txt", {
+        headers: { "if-none-match": get.headers["etag"]! },
+      });
+      expect(unchanged.status).toBe(304);
+      expect(yield* unchanged.text).toBe("");
+      expect(reads).toBe(readsAfterGet);
+    }),
+  );
+
+  it.effect("serves changed HTML when deployments preserve its size and timestamp", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-static-html-" });
+      const indexPath = path.join(staticDir, "index.html");
+      const modifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("1985-10-26T08:15:00.000Z"));
+      yield* fs.writeFileString(indexPath, "<html>old build</html>");
+      yield* fs.utimes(indexPath, modifiedAt, modifiedAt);
+      const request = yield* makeStaticRequest(staticDir);
+      const initial = yield* request("/");
+      expect(yield* initial.text).toBe("<html>old build</html>");
+      const previousEtag = initial.headers["etag"] ?? '"previous-html"';
+      const nextHtml = "<html>new build</html>";
+      yield* fs.writeFileString(indexPath, nextHtml);
+      yield* fs.utimes(indexPath, modifiedAt, modifiedAt);
+
+      for (const [resource, headers] of [
+        ["/", { "if-none-match": previousEtag }],
+        ["/threads/example", { "if-modified-since": modifiedAt.toUTCString() }],
+        ["/", { "if-none-match": "*" }],
+      ] as const) {
+        const response = yield* request(resource, { headers });
+        expect(response.status).toBe(200);
+        expect(yield* response.text).toBe(nextHtml);
+        expect(response.headers["cache-control"]).toBe("no-cache");
+        expect(response.headers["content-security-policy"]).toBe("frame-ancestors 'none'");
+        expect(response.headers["x-frame-options"]).toBe("DENY");
+        expect(response.headers["etag"]).toBeUndefined();
+        expect(response.headers["last-modified"]).toBeUndefined();
+      }
+      const head = yield* request("/", {
+        method: "HEAD",
+        headers: { "if-none-match": previousEtag, "accept-encoding": "identity" },
+      });
+      expect(head.status).toBe(200);
+      expect(head.headers["content-length"]).toBe(String(Buffer.byteLength(nextHtml)));
+      expect(yield* head.text).toBe("");
+    }),
+  );
+
+  it.effect("closes static descriptors after GET, HEAD, 304, and request cancellation", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-static-close-" });
+      const filePath = path.join(staticDir, "app.txt");
+      const body = "file content\n".repeat(1024);
+      yield* fs.writeFileString(filePath, body);
+      const closed = yield* Queue.unbounded<FileSystem.File>();
+      const blocked = yield* Deferred.make<void>();
+      const active = new Set<FileSystem.File>();
+      let blockAfterOpen = false;
+      let bodyReads = 0;
+      const trackedFileSystem = FileSystem.FileSystem.of({
+        ...fs,
+        open: (candidate, options) =>
+          Effect.gen(function* () {
+            if (candidate !== filePath) return yield* fs.open(candidate, options);
+            let opened: FileSystem.File | undefined;
+            yield* Effect.addFinalizer(() =>
+              Effect.gen(function* () {
+                if (opened === undefined) return;
+                active.delete(opened);
+                yield* Queue.offer(closed, opened);
+              }),
+            );
+            const file = yield* fs.open(candidate, options);
+            opened = file;
+            active.add(file);
+            if (blockAfterOpen) {
+              yield* Deferred.succeed(blocked, undefined);
+              return yield* Effect.never;
+            }
+            const trackedFile: FileSystem.File = {
+              [FileSystem.FileTypeId]: FileSystem.FileTypeId,
+              get stat() {
+                return file.stat;
+              },
+              seek: (offset, from) => file.seek(offset, from),
+              get sync() {
+                return file.sync;
+              },
+              read: (buffer, readOptions) => file.read(buffer, readOptions),
+              readAlloc: (size, readOptions) => {
+                bodyReads += 1;
+                return file.readAlloc(size, readOptions);
+              },
+              truncate: (length) => file.truncate(length),
+              write: (buffer) => file.write(buffer),
+              writeAll: (buffer) => file.writeAll(buffer),
+            };
+            return trackedFile;
+          }),
+      });
+      const request = yield* makeStaticRequest(staticDir).pipe(
+        Effect.provideService(FileSystem.FileSystem, trackedFileSystem),
+      );
+
+      const get = yield* request("/app.txt");
+      expect(yield* get.text).toBe(body);
+      yield* Queue.take(closed);
+      expect(active.size).toBe(0);
+      expect(bodyReads).toBeGreaterThan(0);
+      const readsAfterGet = bodyReads;
+      const head = yield* request("/app.txt", {
+        method: "HEAD",
+        headers: { "accept-encoding": "gzip" },
+      });
+      expect(head.status).toBe(200);
+      expect(head.headers["content-encoding"]).toBe("gzip");
+      expect(yield* head.text).toBe("");
+      yield* Queue.take(closed);
+      expect(active.size).toBe(0);
+      expect(bodyReads).toBe(readsAfterGet);
+      const unchanged = yield* request("/app.txt", {
+        headers: { "if-none-match": get.headers["etag"]! },
+      });
+      expect(unchanged.status).toBe(304);
+      yield* Queue.take(closed);
+      expect(active.size).toBe(0);
+      expect(bodyReads).toBe(readsAfterGet);
+
+      blockAfterOpen = true;
+      const cancelled = yield* request("/app.txt").pipe(Effect.forkChild);
+      yield* Deferred.await(blocked);
+      expect(active.size).toBe(1);
+      yield* Fiber.interrupt(cancelled);
+      yield* Queue.take(closed);
+      expect(active.size).toBe(0);
+    }),
+  );
+});
 
 describe("video asset byte ranges", () => {
   it.effect("streams exactly the requested bytes and leaves full downloads intact", () =>

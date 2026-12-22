@@ -6,9 +6,7 @@
         "name": "@effect/language-service",
         "diagnostics": false,
         "namespaceImportPackages": ["@effect/platform-node", "effect"],
-        "effectFn": ["span", "inferred-span", "suggested-span"],
-        // Tagged classes are already nominal through their _tag, so only untagged kinds need a brand.
-        "brandedSchemaClasses": ["Class", "Opaque"]
+        "effectFn": ["span", "inferred-span", "suggested-span"]
       }
     ]
   }

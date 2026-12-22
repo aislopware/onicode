@@ -146,22 +146,24 @@ const runCapture = Effect.fn("mobileAudit.capture")(function* (input: {
   yield* fs.makeDirectory(platformDir, { recursive: true });
 
   const pngPath = path.join(platformDir, `${input.screen}.png`);
-  // Without it agent-device uses whichever session is selected, whatever its platform.
-  const deviceArgs = ["--platform", input.platform, ...input.agentDeviceArgs];
   const screenshotArgs =
     input.platform === "ios"
-      ? ["screenshot", "--pixel-density", "3", pngPath, ...deviceArgs]
-      : ["screenshot", pngPath, ...deviceArgs];
+      ? ["screenshot", "--pixel-density", "3", pngPath, ...input.agentDeviceArgs]
+      : ["screenshot", pngPath, ...input.agentDeviceArgs];
   yield* execAgentDevice(input.agentDevice, screenshotArgs);
 
-  const auditRaw = yield* execAgentDevice(input.agentDevice, ["audit", "--json", ...deviceArgs]);
+  const auditRaw = yield* execAgentDevice(input.agentDevice, [
+    "audit",
+    "--json",
+    ...input.agentDeviceArgs,
+  ]);
   const auditData = yield* decodeAuditJson(auditRaw, "agent-device audit");
 
   const snapRaw = yield* execAgentDevice(input.agentDevice, [
     "snapshot",
     "--raw",
     "--json",
-    ...deviceArgs,
+    ...input.agentDeviceArgs,
   ]);
   const snapData = yield* decodeRawSnapshotJson(snapRaw, "agent-device snapshot");
 
@@ -244,7 +246,7 @@ const readCaptureSet = Effect.fn("mobileAudit.readCaptureSet")(function* (
   };
 });
 
-export const runCompare: (input: {
+export const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
   readonly before: string;
   readonly after: string;
   readonly out: string;
@@ -252,9 +254,7 @@ export const runCompare: (input: {
   readonly afterLabel: string;
   readonly all: boolean;
   readonly failOnRegression: boolean;
-}) => Effect.Effect<void, Error, FileSystem.FileSystem | Path.Path> = Effect.fn(
-  "mobileAudit.compare",
-)(function* (input) {
+}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cwd = yield* HostProcess.WorkingDirectory;

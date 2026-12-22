@@ -36,7 +36,6 @@ const lucideIcons = [
   "bot",
   "circle-dashed",
   "film",
-  "folder",
   "git-merge",
   "git-pull-request-arrow",
   "git-pull-request-closed",
@@ -51,9 +50,9 @@ const lucideIcons = [
 
 async function lucideSvg(name) {
   const module = await import(
-    NodeURL.pathToFileURL(NodePath.join(lucideIconsDirectory, `${name}.mjs`)).href
+    NodeURL.pathToFileURL(NodePath.join(lucideIconsDirectory, `${name}.js`)).href
   );
-  const body = module.__iconData.node
+  const body = module.__iconNode
     .map(([tag, { key: _key, ...attributes }]) => {
       const attributeText = Object.entries(attributes)
         .map(([attribute, value]) => `${attribute}="${value}"`)
@@ -101,7 +100,7 @@ function bundledPath(viewBox) {
   return path;
 }
 const packageClients = await Promise.all(
-  ["command-code", "cursor", "fx", "kiro", "muse", "opencode", "pi"].map(async (name) => {
+  ["cursor", "fx", "kiro", "muse", "opencode", "pi"].map(async (name) => {
     const module = await import(
       NodeURL.pathToFileURL(
         NodePath.join(repositoryRoot, `packages/provider-${name}/src/client.ts`),

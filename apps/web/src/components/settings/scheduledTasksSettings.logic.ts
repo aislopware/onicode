@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@onicode/contracts";
 import {
   EnvironmentId,
+  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
@@ -16,8 +17,8 @@ import {
   type ProviderInteractionMode,
   type ServerSettings,
 } from "@onicode/contracts";
-import { rebaseScheduledTaskDestination } from "@onicode/client-runtime/scheduled-task-draft";
 import {
+  parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookDedupeDraft,
   webhookDedupeDraftChanged,
@@ -29,13 +30,12 @@ import {
 import { scheduleTimeZoneLabel } from "@onicode/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel as sharedWeekdayShortLabel } from "@onicode/client-runtime/weekday-label";
 import type { TimestampFormat } from "@onicode/contracts/settings";
-import { type M, mSource, msg, type Msg } from "gt-react";
+import { type M, mSource, getLocale, msg, type Msg } from "gt-react";
 
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@onicode/shared/projectSettings";
-import { getFormattingLocale } from "../../i18n/runtime";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
@@ -47,10 +47,7 @@ import {
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 /** Abbreviated weekday name, 0 = Sunday. */
-export function weekdayShortLabel(
-  day: number,
-  locale: string | undefined = getFormattingLocale(),
-): string {
+export function weekdayShortLabel(day: number, locale: string = getLocale()): string {
   return sharedWeekdayShortLabel(day, locale);
 }
 
@@ -60,7 +57,7 @@ export function scheduleLabel(
   timeZone?: string,
   runAt?: string | null,
   resolve: MessageResolver = mSource,
-  locale: string | undefined = getFormattingLocale(),
+  locale: string = getLocale(),
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
   if (schedule.type === "once") {
@@ -164,11 +161,10 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly signaturePrefix: string;
   /** Write-only: empty keeps the secret already stored on the server. */
   readonly signatureSecret: string;
+  readonly maxDeliveryAgeMinutes: string;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-  /** The task as the form loaded it, so a save is refused once another client changed it. */
-  readonly saved: ScheduledTask | null;
 }
 
 export const WEBHOOK_SIGNATURE_DEFAULTS = {
@@ -187,19 +183,26 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   const invalidRunTime = (description: string) => [
     { title: resolve(msg("Invalid run time")), description },
   ];
+  if (draft.scheduleMode === "once") {
+    const runAt = new Date(draft.runAt);
+    if (Number.isNaN(runAt.getTime())) return invalidRunTime(resolve(msg("Pick a date and time.")));
+    // A time skipped by a daylight saving change parses to a different clock time.
+    if (toDateTimeLocalValue(runAt) !== draft.runAt)
+      return invalidRunTime(resolve(msg("That time does not exist in your time zone.")));
+    return [];
+  }
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
-  if (draft.scheduleMode === "webhook") return webhookDraftErrors(draft, resolve);
-  if (draft.scheduleMode !== "once") return [];
-  const runAt = new Date(draft.runAt);
-  if (Number.isNaN(runAt.getTime())) return invalidRunTime(resolve(msg("Pick a date and time.")));
-  // A time skipped by a daylight saving change parses to a different clock time.
-  if (toDateTimeLocalValue(runAt) !== draft.runAt)
-    return invalidRunTime(resolve(msg("That time does not exist in your time zone.")));
-  return [];
-}
-
-function webhookDraftErrors(draft: DraftState, resolve: MessageResolver) {
+  if (draft.scheduleMode !== "webhook") return [];
+  if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
+    return [
+      {
+        title: resolve(msg("Invalid age limit")),
+        description: resolve(
+          msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
+        ),
+      },
+    ];
   const errors: Array<{ title: string; description: string }> = [];
   for (const [description, value] of [
     [msg("Duplicate request key must contain a valid request placeholder."), draft.replayKey],
@@ -228,6 +231,7 @@ const WEBHOOK_DELIVERY_LABELS: Record<string, string | Msg> = {
   rejected_signature: msg("Bad signature"),
   disabled: msg("Task paused"),
   rate_limited: msg("Rate limited"),
+  expired: msg("Too old"),
 };
 
 export function webhookDeliveryLabel(
@@ -270,11 +274,13 @@ export function scheduleFromDraft(
     };
   }
   if (draft.scheduleMode === "webhook") {
+    const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
     const replayKey = draft.replayKey.trim();
     const coalesceKey = draft.coalesceKey.trim();
     const coalesceWindowSeconds = draft.coalesceWindowSeconds.trim()
       ? Number(draft.coalesceWindowSeconds)
       : undefined;
+    if (maxDeliveryAgeMinutes === undefined) return null;
     const parsedFilters = parseWebhookFilterDrafts(draft.filters);
     if (!("filters" in parsedFilters)) return null;
     const secret = draft.signatureSecret.trim();
@@ -288,6 +294,7 @@ export function scheduleFromDraft(
             ...(secret ? { secret } : {}),
           }
         : null,
+      maxDeliveryAgeMinutes,
       ...(webhookDedupeDraftChanged(draft)
         ? {
             dedupe: {
@@ -364,209 +371,13 @@ export function taskToDraft(task: ScheduledTask): DraftState {
       : { signatureEnabled: false, ...WEBHOOK_SIGNATURE_DEFAULTS }),
     signatureSecret: "",
     ...webhookDedupeDraft(schedule.type === "webhook" ? schedule.dedupe : undefined),
+    maxDeliveryAgeMinutes:
+      schedule.type === "webhook" && schedule.maxDeliveryAgeMinutes != null
+        ? String(schedule.maxDeliveryAgeMinutes)
+        : "",
     filters,
     savedFilters: filters,
-    saved: task,
   };
-}
-
-// Fields a mode leaves behind when the user switches away and back are not edits.
-function scheduleSettingsSignature(draft: DraftState): string {
-  const mode = draft.scheduleMode;
-  const webhook = mode === "webhook";
-  const signed = webhook && draft.signatureEnabled;
-  return JSON.stringify([
-    mode,
-    mode === "interval" ? draft.intervalMinutes : null,
-    mode === "fixed" ? [draft.timeOfDay, [...draft.weekdays].toSorted((a, b) => a - b)] : null,
-    mode === "once" ? [draft.runAt, draft.savedRunAt] : null,
-    webhook ? draft.signatureEnabled : null,
-    signed
-      ? [
-          draft.signatureHeader,
-          draft.signatureEncoding,
-          draft.signaturePrefix,
-          draft.signatureSecret,
-        ]
-      : null,
-    webhook ? [draft.replayKey, draft.coalesceKey, draft.coalesceWindowSeconds] : null,
-  ]);
-}
-
-const WORKSPACE_FIELDS = [
-  "workspaceMode",
-  "baseRef",
-  "startFromOrigin",
-  "existingWorktreePath",
-] as const;
-
-const sameValue = (left: unknown, right: unknown) =>
-  left instanceof Set && right instanceof Set
-    ? left.size === right.size && [...left].every((value) => right.has(value))
-    : left === right;
-
-/**
- * After a save another client's change refused: fields the user left alone take the task's
- * current values, the user's edits stay, and the next save checks against what is stored now.
- */
-export function rebaseDraft(draft: DraftState, current: ScheduledTask): DraftState {
-  if (draft.saved === null) return draft;
-  const loaded = taskToDraft(draft.saved);
-  const now = taskToDraft(current);
-  const destination = rebaseScheduledTaskDestination(
-    { ...draft, threadId: draft.threadId || null },
-    draft.saved,
-    current,
-  );
-  const untouched = (key: keyof DraftState) => sameValue(draft[key], loaded[key]);
-  // Filters a trip through the webhook mode left behind are no edit.
-  const filtersEdited =
-    draft.scheduleMode === "webhook" &&
-    webhookFilterDraftsChanged(draft.savedFilters, draft.filters);
-  // A gate script left behind by a trip through a timed mode is no edit on a webhook.
-  const gateScriptEdited = draft.scheduleMode !== "webhook" && !untouched("gateScript");
-  // Edited filters keep a webhook trigger; an edited gate script keeps a timed trigger.
-  const takeStoredSchedule =
-    scheduleSettingsSignature(draft) === scheduleSettingsSignature(loaded) &&
-    !(filtersEdited && now.scheduleMode !== "webhook") &&
-    !(gateScriptEdited && now.scheduleMode === "webhook");
-  // A webhook the user kept over a stored timer keeps its filters too.
-  const keepFilters =
-    filtersEdited ||
-    (!takeStoredSchedule && draft.scheduleMode === "webhook" && now.scheduleMode !== "webhook");
-  // A timed schedule the user kept over a stored webhook keeps its gate script too.
-  const keepGateScript =
-    gateScriptEdited ||
-    (!takeStoredSchedule && draft.scheduleMode !== "webhook" && now.scheduleMode === "webhook");
-  return {
-    ...draft,
-    ...(untouched("title") ? { title: now.title } : {}),
-    ...(untouched("prompt") ? { prompt: now.prompt } : {}),
-    ...(untouched("enabled") ? { enabled: now.enabled } : {}),
-    ...(takeStoredSchedule
-      ? {
-          scheduleMode: now.scheduleMode,
-          intervalMinutes: now.intervalMinutes,
-          timeOfDay: now.timeOfDay,
-          runAt: now.runAt,
-          savedRunAt: now.savedRunAt,
-          weekdays: now.weekdays,
-          signatureEnabled: now.signatureEnabled,
-          signatureHeader: now.signatureHeader,
-          signatureEncoding: now.signatureEncoding,
-          signaturePrefix: now.signaturePrefix,
-          signatureSecret: now.signatureSecret,
-          replayKey: now.replayKey,
-          coalesceKey: now.coalesceKey,
-          coalesceWindowSeconds: now.coalesceWindowSeconds,
-        }
-      : {}),
-    projectId: destination.projectId,
-    threadId: destination.threadId ?? "",
-    threadMode: destination.threadMode,
-    savedThreadId: now.savedThreadId,
-    ...(WORKSPACE_FIELDS.every(untouched)
-      ? {
-          workspaceMode: now.workspaceMode,
-          baseRef: now.baseRef,
-          startFromOrigin: now.startFromOrigin,
-          existingWorktreePath: now.existingWorktreePath,
-        }
-      : {}),
-    ...(draft.modelSelection === null ||
-    modelSelectionKey(draft.modelSelection) === modelSelectionKey(draft.saved.modelSelection)
-      ? { modelSelection: now.modelSelection }
-      : {}),
-    ...(untouched("runtimeMode") ? { runtimeMode: now.runtimeMode } : {}),
-    ...(untouched("interactionMode") ? { interactionMode: now.interactionMode } : {}),
-    ...(keepGateScript ? {} : { gateScript: now.gateScript }),
-    // Edited filter rows stay; untouched ones take what is stored now.
-    ...(keepFilters ? {} : { filters: now.filters }),
-    savedFilters: now.savedFilters,
-    saved: now.saved,
-  };
-}
-
-/** Identity of a model selection, its options included, for change detection. */
-export function modelSelectionKey(selection: ModelSelection): string {
-  const options = (selection.options ?? [])
-    .map((option) => [option.id, option.value] as const)
-    .toSorted(([left], [right]) => left.localeCompare(right));
-  return `${selection.instanceId}:${selection.model}:${JSON.stringify(options)}`;
-}
-
-// Fields a mode leaves behind when the user switches away and back are not edits.
-function relevantDraftFields(draft: DraftState, defaultModelKey: string) {
-  const {
-    weekdays: _weekdays,
-    saved: _saved,
-    filters: _filters,
-    savedFilters: _savedFilters,
-    ...fields
-  } = draft;
-  const webhook = draft.scheduleMode === "webhook";
-  const signed = webhook && draft.signatureEnabled;
-  return {
-    ...fields,
-    modelSelection: draft.modelSelection
-      ? modelSelectionKey(draft.modelSelection)
-      : defaultModelKey,
-    intervalMinutes: draft.scheduleMode === "interval" ? draft.intervalMinutes : "",
-    timeOfDay: draft.scheduleMode === "fixed" ? draft.timeOfDay : "",
-    runAt: draft.scheduleMode === "once" ? draft.runAt : "",
-    savedRunAt: draft.scheduleMode === "once" ? draft.savedRunAt : "",
-    signatureEnabled: signed,
-    signatureHeader: signed ? draft.signatureHeader : "",
-    signatureEncoding: signed ? draft.signatureEncoding : "",
-    signaturePrefix: signed ? draft.signaturePrefix : "",
-    signatureSecret: signed ? draft.signatureSecret : "",
-    replayKey: webhook ? draft.replayKey : "",
-    coalesceKey: webhook ? draft.coalesceKey : "",
-    coalesceWindowSeconds: webhook ? draft.coalesceWindowSeconds : "",
-    baseRef: draft.workspaceMode === "worktree" ? draft.baseRef : "",
-    startFromOrigin: draft.workspaceMode === "worktree" ? draft.startFromOrigin : false,
-    existingWorktreePath:
-      draft.workspaceMode === "existing_worktree" ? draft.existingWorktreePath : "",
-    gateScript: webhook ? "" : draft.gateScript,
-  };
-}
-
-export type EditorLeaveDecision = "allow" | "block" | "wait-for-save" | "ask";
-
-/** What a navigation does to an open editor; one that keeps the editor mounted needs no answer. */
-export function editorLeaveDecision(input: {
-  readonly closing: boolean;
-  readonly unmountsEditor: boolean;
-  readonly asking: boolean;
-  readonly saving: boolean;
-}): EditorLeaveDecision {
-  if (input.closing || !input.unmountsEditor) return "allow";
-  if (input.asking) return "block";
-  // Leaving cannot cancel an upsert already sent.
-  if (input.saving) return "wait-for-save";
-  return "ask";
-}
-
-/** `defaultModelKey` is the model the picker shows while the draft names none. */
-export function hasDraftChanges(
-  initial: DraftState,
-  current: DraftState,
-  defaultModelKey: string,
-): boolean {
-  const before = relevantDraftFields(initial, defaultModelKey);
-  const after = relevantDraftFields(current, defaultModelKey);
-  const weekdaysChanged =
-    current.scheduleMode === "fixed" &&
-    (initial.weekdays.size !== current.weekdays.size ||
-      [...initial.weekdays].some((day) => !current.weekdays.has(day)));
-  const filtersChanged =
-    current.scheduleMode === "webhook" &&
-    webhookFilterDraftsChanged(initial.filters, current.filters);
-  return (
-    weekdaysChanged ||
-    filtersChanged ||
-    (Object.keys(before) as Array<keyof typeof before>).some((key) => before[key] !== after[key])
-  );
 }
 
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */

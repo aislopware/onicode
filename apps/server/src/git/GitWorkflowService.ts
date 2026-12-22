@@ -2,7 +2,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 
 import {
   GitManagerError,
@@ -26,21 +25,15 @@ import {
   type GitRunStackedActionResult,
   type VcsStatusInput,
   type VcsStatusLocalResult,
+  type VcsStatusRemoteResult,
   type VcsStatusResult,
 } from "@onicode/contracts";
 
 import { trimAsciiWhitespace } from "@onicode/contracts";
 import * as GitManager from "./GitManager.ts";
-import * as SharedCheckoutGuard from "./sharedCheckoutGuard.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import {
-  withCheckoutSwitchReservation,
-  withCheckoutSwitchReservationOrElse,
-  withGitActionLease,
-  withGitCheckoutLease,
-  withWorkspaceLeaseOrElse,
-} from "../workspace/workspaceLease.ts";
+import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspaceLease.ts";
 
 export class GitWorkflowService extends Context.Service<
   GitWorkflowService,
@@ -74,7 +67,7 @@ export class GitWorkflowService extends Context.Service<
     readonly remoteStatus: (
       input: VcsStatusInput,
       options?: GitManager.GitRemoteStatusOptions,
-    ) => Effect.Effect<GitManager.GitRemoteStatusRead | null, GitManagerServiceError>;
+    ) => Effect.Effect<VcsStatusRemoteResult | null, GitManagerServiceError>;
     readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly readStatusRefreshRefs: GitVcsDriver.GitVcsDriver["Service"]["readStatusRefreshRefs"];
@@ -84,23 +77,11 @@ export class GitWorkflowService extends Context.Service<
     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
-    /**
-     * For automatic pulls: returns a skip reason without pulling while the checkout is busy or no
-     * longer a clean, behind default `branch` without local commits.
-     */
-    readonly pullCurrentBranchWhenIdle: (
+    readonly autoPullDefaultBranch: (
       cwd: string,
-      branch: string,
-      options?: {
-        /** Runs right before `git.pullCurrentBranch` so callers can tell pre-pull failures from post-mutation ones. */
-        readonly onPullStart?: () => void;
-      },
+      expectedBranch: string,
     ) => Effect.Effect<
-      | VcsPullResult
-      | "checkout-busy"
-      | "checkout-changed"
-      | "not-on-default-branch"
-      | "working-tree-changes",
+      VcsPullResult | "checkout-changed" | "not-on-default-branch" | "working-tree-changes",
       GitCommandError
     >;
     readonly runStackedAction: (
@@ -116,7 +97,6 @@ export class GitWorkflowService extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
-    readonly checkWorktreeSource: GitVcsDriver.GitVcsDriver["Service"]["checkWorktreeSource"];
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
@@ -170,7 +150,6 @@ export class GitWorkflowService extends Context.Service<
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
     }) => Effect.Effect<void, GitCommandError>;
-    readonly settleIndexRefresh: GitVcsDriver.GitVcsDriver["Service"]["settleIndexRefresh"];
     readonly deleteLocalBranch: (
       input: GitVcsDriver.GitDeleteLocalBranchInput,
     ) => Effect.Effect<void, GitCommandError>;
@@ -248,94 +227,13 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
 ) {
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const checkoutGuard = yield* SharedCheckoutGuard.SharedCheckoutGuard;
   const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
+  const checkoutRoot = (rootPath: string) =>
+    fileSystem.realPath(rootPath).pipe(Effect.orElseSucceed(() => rootPath));
   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
-    withGitCheckoutLease(fileSystem, path, rootPath, effect);
-
-  const headRef = (cwd: string) =>
-    git
-      .execute({
-        operation: "GitWorkflowService.headRef",
-        cwd,
-        args: ["symbolic-ref", "--quiet", "HEAD"],
-        allowNonZeroExit: true,
-        timeoutMs: 5_000,
-      })
-      .pipe(
-        Effect.map((result) => (result.exitCode === 0 ? result.stdout.replace(/\n$/, "") : null)),
-        Effect.orElseSucceed(() => null),
-      );
-
-  // Turn starts in the checkout wait on the reservation, so none can start between the
-  // check and the checkout.
-  const switchingCheckout = <A, E, R>(
-    input: { readonly operation: string; readonly cwd: string; readonly rootPath: string },
-    effect: Effect.Effect<A, E, R>,
-  ) =>
-    withCheckoutSwitchReservation(
-      fileSystem,
-      path,
-      input.rootPath,
-      withCheckoutLease(
-        input.rootPath,
-        checkoutGuard
-          .assertIdle({ operation: input.operation, cwd: input.cwd, root: input.rootPath })
-          .pipe(Effect.andThen(effect)),
-      ),
-    );
-
-  const busyCheckout = (operation: string, cwd: string, detail: string) =>
-    new GitCommandError({ operation, command: "git checkout", cwd, detail });
-
-  // A step of a longer Git action that holds `leasedRoot`'s lease reserves only for itself,
-  // and without waiting: waiting would deadlock with a restore, which reserves before leasing.
-  // Without a lease held, the step takes both as a ref switch does.
-  const guardCheckoutMove =
-    (operation: string, options: { readonly leasedRoot?: string }): GitManager.CheckoutMoveGuard =>
-    (checkout, effect) => {
-      const leasedRoot = options.leasedRoot;
-      if (leasedRoot === undefined) {
-        return registry.detect({ cwd: checkout }).pipe(
-          Effect.map((handle) => handle?.repository.rootPath ?? checkout),
-          Effect.orElseSucceed(() => checkout),
-          Effect.flatMap((rootPath) =>
-            switchingCheckout({ operation, cwd: checkout, rootPath }, effect),
-          ),
-        );
-      }
-      const idle = checkoutGuard.assertIdle({ operation, cwd: checkout, root: leasedRoot });
-      return withCheckoutSwitchReservationOrElse(
-        fileSystem,
-        path,
-        leasedRoot,
-        idle.pipe(Effect.andThen(effect)),
-        (held) =>
-          held === "checkout-switch"
-            ? Effect.fail(
-                busyCheckout(
-                  operation,
-                  checkout,
-                  "Another branch change is in progress in this checkout. Try again when it finishes.",
-                ),
-              )
-            : // A turn starting or a restore; the guard names a run it can already see.
-              idle.pipe(
-                Effect.andThen(
-                  Effect.fail(
-                    busyCheckout(
-                      operation,
-                      checkout,
-                      "A thread is starting or restoring files in this checkout. Wait for it to finish, or use a worktree for a separate branch.",
-                    ),
-                  ),
-                ),
-              ),
-      );
-    };
+    checkoutRoot(rootPath).pipe(Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)));
 
   const ensureGit = Effect.fn("GitWorkflowService.ensureGit")(function* (
     operation: string,
@@ -379,6 +277,11 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     );
     return handle;
   });
+
+  const withPullCheckoutLease = <A, E>(operation: string, cwd: string, pull: Effect.Effect<A, E>) =>
+    ensureGitCommand(operation, cwd).pipe(
+      Effect.flatMap(({ repository }) => withCheckoutLease(repository.rootPath, pull)),
+    );
 
   const detectGitRepositoryForStatus = Effect.fn("GitWorkflowService.detectGitRepositoryForStatus")(
     function* (operation: string, cwd: string) {
@@ -521,7 +424,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     }),
     upstreamDivergence: Effect.fn("GitWorkflowService.upstreamDivergence")(function* (cwd) {
       const details = yield* git.statusDetailsRemote(cwd, { refreshUpstream: false });
-      return details.hasUpstream && details.branch !== null && details.divergenceUnknown !== true
+      return details.hasUpstream && details.branch !== null
         ? {
             refName: details.branch,
             aheadCount: details.aheadCount,
@@ -559,93 +462,40 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         );
     }),
     pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(function (cwd) {
-      return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
-        Effect.flatMap((handle) =>
-          switchingCheckout(
-            {
-              operation: "GitWorkflowService.pullCurrentBranch",
-              cwd,
-              rootPath: handle.repository.rootPath,
-            },
-            git.pullCurrentBranch(cwd),
-          ),
-        ),
+      return withPullCheckoutLease(
+        "GitWorkflowService.pullCurrentBranch",
+        cwd,
+        git.pullCurrentBranch(cwd),
       );
     }),
-    pullCurrentBranchWhenIdle: Effect.fn("GitWorkflowService.pullCurrentBranchWhenIdle")(
-      function (cwd, branch, options) {
-        // The caller checked before taking the checkout, and another Git action may have moved it since.
-        const pullIfEligible = Effect.gen(function* () {
-          const local = yield* git.statusDetailsLocal(cwd, { includeNumstat: false });
-          if (
-            !local.isRepo ||
-            local.branch !== branch ||
-            !local.hasUpstream ||
-            local.aheadCount > 0 ||
-            local.behindCount <= 0
-          )
-            return "checkout-changed" as const;
-          if (!local.isDefaultBranch) return "not-on-default-branch" as const;
-          if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
-          options?.onPullStart?.();
-          return yield* git.pullCurrentBranch(cwd);
-        });
-        return ensureGitCommand("GitWorkflowService.pullCurrentBranchWhenIdle", cwd).pipe(
-          Effect.flatMap((handle) => {
-            const rootPath = handle.repository.rootPath;
-            // Skips instead of waiting on another Git action, which would stall a status refresh.
-            return withWorkspaceLeaseOrElse(
-              fileSystem,
-              path,
-              rootPath,
-              withCheckoutSwitchReservationOrElse(
-                fileSystem,
-                path,
-                rootPath,
-                // Busy skips this pull; a check that could not run fails, so the caller logs it
-                // instead of skipping quietly forever.
-                Effect.gen(function* () {
-                  const busy = yield* checkoutGuard.busyThreads({
-                    operation: "GitWorkflowService.pullCurrentBranchWhenIdle",
-                    cwd,
-                    root: rootPath,
-                  });
-                  if (busy.length > 0) return "checkout-busy" as const;
-                  return yield* pullIfEligible;
-                }),
-                () => Effect.succeed("checkout-busy" as const),
-              ),
-              () => Effect.succeed("checkout-busy" as const),
-            );
+    autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
+      function (cwd, expectedBranch) {
+        return withPullCheckoutLease(
+          "GitWorkflowService.autoPullDefaultBranch",
+          cwd,
+          Effect.gen(function* () {
+            const local = yield* git.statusDetailsLocal(cwd, { includeNumstat: false });
+            if (
+              !local.isRepo ||
+              local.branch !== expectedBranch ||
+              !local.hasUpstream ||
+              local.aheadCount > 0 ||
+              local.behindCount <= 0
+            )
+              return "checkout-changed" as const;
+            if (!local.isDefaultBranch) return "not-on-default-branch" as const;
+            if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+            return yield* git.pullCurrentBranch(cwd);
           }),
         );
       },
     ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
-        Effect.flatMap((handle) =>
-          // A feature branch is refused before its name is generated, and again when it is made.
-          withGitActionLease(fileSystem, path, handle.repository.rootPath, (withLocalChanges) =>
-            input.featureBranch
-              ? checkoutGuard
-                  .assertIdle({
-                    operation: "GitWorkflowService.runStackedAction",
-                    cwd: input.cwd,
-                    root: handle.repository.rootPath,
-                  })
-                  .pipe(
-                    Effect.andThen(
-                      gitManager.runStackedAction(input, {
-                        ...options,
-                        withLocalChanges,
-                        guardCheckoutMove: guardCheckoutMove(
-                          "GitWorkflowService.runStackedAction",
-                          { leasedRoot: handle.repository.rootPath },
-                        ),
-                      }),
-                    ),
-                  )
-              : gitManager.runStackedAction(input, { ...options, withLocalChanges }),
+        Effect.flatMap((handle) => checkoutRoot(handle.repository.rootPath)),
+        Effect.flatMap((cwd) =>
+          withGitActionLease(cwd, (withLocalChanges) =>
+            gitManager.runStackedAction(input, { ...options, withLocalChanges }),
           ),
         ),
       );
@@ -659,20 +509,11 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         return ensureGit("GitWorkflowService.preparePullRequestThread", input.cwd).pipe(
           Effect.flatMap((handle) =>
             input.mode === "local"
-              ? switchingCheckout(
-                  {
-                    operation: "GitWorkflowService.preparePullRequestThread",
-                    cwd: input.cwd,
-                    rootPath: handle.repository.rootPath,
-                  },
+              ? withCheckoutLease(
+                  handle.repository.rootPath,
                   gitManager.preparePullRequestThread(input),
                 )
-              : gitManager.preparePullRequestThread(input, {
-                  guardCheckoutMove: guardCheckoutMove(
-                    "GitWorkflowService.preparePullRequestThread",
-                    {},
-                  ),
-                }),
+              : gitManager.preparePullRequestThread(input),
           ),
         );
       },
@@ -682,11 +523,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.flatMap((isGitRepository) =>
           isGitRepository ? git.listRefs(input) : Effect.succeed(nonRepositoryListRefs()),
         ),
-      );
-    }),
-    checkWorktreeSource: Effect.fn("GitWorkflowService.checkWorktreeSource")(function (input) {
-      return ensureGitCommand("GitWorkflowService.checkWorktreeSource", input.cwd).pipe(
-        Effect.andThen(git.checkWorktreeSource(input)),
       );
     }),
     createWorktree: Effect.fn("GitWorkflowService.createWorktree")(function (input, options) {
@@ -770,7 +606,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.andThen(git.pruneWorktrees(input)),
       );
     }),
-    settleIndexRefresh: git.settleIndexRefresh,
     deleteLocalBranch: Effect.fn("GitWorkflowService.deleteLocalBranch")(function (input) {
       return ensureGitCommand("GitWorkflowService.deleteLocalBranch", input.cwd).pipe(
         Effect.andThen(git.deleteLocalBranch(input)),
@@ -780,14 +615,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       return ensureGitCommand("GitWorkflowService.createRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
           input.switchRef
-            ? switchingCheckout(
-                {
-                  operation: "GitWorkflowService.createRef",
-                  cwd: input.cwd,
-                  rootPath: handle.repository.rootPath,
-                },
-                git.createRef(input),
-              )
+            ? withCheckoutLease(handle.repository.rootPath, git.createRef(input))
             : git.createRef(input),
         ),
       );
@@ -795,27 +623,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     switchRef: Effect.fn("GitWorkflowService.switchRef")(function (input) {
       return ensureGitCommand("GitWorkflowService.switchRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
-          withCheckoutSwitchReservation(
-            fileSystem,
-            path,
-            handle.repository.rootPath,
-            withCheckoutLease(
-              handle.repository.rootPath,
-              Effect.gen(function* () {
-                // Checking out the current branch again moves nothing, so it is neither
-                // guarded nor run, and its post-checkout hook stays quiet.
-                if ((yield* headRef(input.cwd)) === `refs/heads/${input.refName}`) {
-                  return { refName: input.refName };
-                }
-                yield* checkoutGuard.assertIdle({
-                  operation: "GitWorkflowService.switchRef",
-                  cwd: input.cwd,
-                  root: handle.repository.rootPath,
-                });
-                return yield* Effect.scoped(git.switchRef(input));
-              }),
-            ),
-          ),
+          withCheckoutLease(handle.repository.rootPath, Effect.scoped(git.switchRef(input))),
         ),
       );
     }),
@@ -858,4 +666,4 @@ export const layerGitOnly = Layer.effect(
       updateWorktreeSubmodules: (input) => git.updateWorktreeSubmodules(input.worktreePath),
     });
   }),
-).pipe(Layer.provide(SharedCheckoutGuard.layerAllowAll));
+);

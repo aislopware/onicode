@@ -1,6 +1,6 @@
-import { sha256 } from "@noble/hashes/sha2.js";
+import { sha256 } from "@noble/hashes/sha2";
+import JSZip from "jszip";
 import { parse, type ParseError } from "jsonc-parser";
-import { readZipDirectory, type ZipEntry } from "@onicode/client-runtime/zip/directory";
 import { getMessages, msg } from "gt-react";
 
 import { translatableError, type Marked } from "@onicode/client-runtime/errors";
@@ -429,7 +429,15 @@ function contributionType(uiTheme: unknown): string | null {
   return null;
 }
 
-type ZipPackage = Map<string, ZipEntry>;
+type ZipEntrySizes = {
+  uncompressedSize?: unknown;
+};
+
+type InspectableZipObject = JSZip.JSZipObject & {
+  _data?: ZipEntrySizes;
+  unsafeOriginalName?: string;
+  internalStream?: (type: "uint8array") => JSZip.JSZipStreamHelper<Uint8Array>;
+};
 
 const extensionPackageErrors = new WeakSet<Error>();
 
@@ -499,52 +507,91 @@ function inspectZipDirectory(bytes: Uint8Array): Uint8Array {
   const commentLength = view.getUint16(endOffset + 20, true);
   if (commentLength === 0) return bytes;
 
-  // The ZIP reader rejects EOCD-like comment bytes, so drop the comment once the real record is found.
+  // Strip ZIP comments; JSZip can mistake EOCD-like comment bytes for the real record.
   const withoutComment = bytes.slice(0, endOffset + 22);
   withoutComment[endOffset + 20] = 0;
   withoutComment[endOffset + 21] = 0;
   return withoutComment;
 }
 
-function inspectZip(zip: ZipPackage): void {
-  if (zip.size > MAX_ZIP_ENTRIES)
+function inspectZip(zip: JSZip): void {
+  const entries = Object.values(zip.files) as InspectableZipObject[];
+  if (entries.length > MAX_ZIP_ENTRIES)
     throw extensionPackageError(msg("That extension package has too many files."));
 
-  for (const entry of zip.values()) {
-    if (!entry.directory && entry.originalName) normalizePackagePath(entry.originalName);
+  for (const entry of entries) {
+    if (entry.unsafeOriginalName) normalizePackagePath(entry.unsafeOriginalName);
   }
 }
 
 async function readZipText(
-  zip: ZipPackage,
+  zip: JSZip,
   path: string,
   description: string,
   signal?: AbortSignal,
 ): Promise<string> {
   signal?.throwIfAborted();
-  const file = zip.get(path);
-  if (!file || file.directory)
+  const file = zip.file(path) as InspectableZipObject | null;
+  if (!file)
     throw translatableError(msg`${{ description }} is missing from the extension package.`);
-  const tooLarge = () => translatableError(msg`${{ description }} is too large.`);
-  if (file.size > MAX_THEME_BYTES) throw tooLarge();
+  if (typeof file._data?.uncompressedSize !== "number" || !file.internalStream) {
+    throw translatableError(msg`${{ description }} has unreadable size metadata.`);
+  }
+  if (file._data.uncompressedSize > MAX_THEME_BYTES) {
+    throw translatableError(msg`${{ description }} is too large.`);
+  }
 
-  const decoder = new TextDecoder();
-  let text = "";
-  let byteLength = 0;
-  await file.read(
-    (chunk) => {
-      signal?.throwIfAborted();
-      byteLength += chunk.byteLength;
-      if (byteLength > MAX_THEME_BYTES) throw tooLarge();
-      text += decoder.decode(chunk, { stream: true });
-    },
-    signal ? { signal } : undefined,
-  );
-  return text + decoder.decode();
+  return new Promise((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let byteLength = 0;
+    let settled = false;
+    const stream = file.internalStream!("uint8array");
+    const cleanup = () => signal?.removeEventListener("abort", handleAbort);
+    const handleAbort = () => {
+      if (settled) return;
+      settled = true;
+      stream.pause();
+      cleanup();
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", handleAbort, { once: true });
+    stream
+      .on("data", (chunk) => {
+        if (settled) return;
+        byteLength += chunk.byteLength;
+        if (byteLength > MAX_THEME_BYTES) {
+          settled = true;
+          stream.pause();
+          cleanup();
+          reject(translatableError(msg`${{ description }} is too large.`));
+          return;
+        }
+        chunks.push(chunk);
+      })
+      .on("error", (cause) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(cause);
+      })
+      .on("end", () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const bytes = new Uint8Array(byteLength);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        resolve(new TextDecoder().decode(bytes));
+      })
+      .resume();
+  });
 }
 
 async function loadThemeObject(
-  zip: ZipPackage,
+  zip: JSZip,
   path: string,
   cache: Map<string, Record<string, unknown>>,
   textMateCache: Map<string, unknown[]>,
@@ -728,9 +775,11 @@ export async function importOpenVsxThemeExtension(
     throw translatableError(msg("That Open VSX theme failed its integrity check."));
   }
   signal?.throwIfAborted();
-  let zip: ZipPackage;
+  let zip: JSZip;
   try {
-    zip = readZipDirectory(inspectZipDirectory(packageBytes), MAX_ZIP_ENTRIES);
+    const inspectedPackageBytes = inspectZipDirectory(packageBytes);
+    zip = await JSZip.loadAsync(inspectedPackageBytes);
+    signal?.throwIfAborted();
     inspectZip(zip);
   } catch (cause) {
     if (signal?.aborted) signal.throwIfAborted();

@@ -75,7 +75,7 @@ const TRANSIENT =
 /** Failures that say the pool could not serve the pose, not that the app misbehaved. */
 export const poolError = (message: string) =>
   TRANSIENT.test(message) ||
-  /Daemon connection closed|Failed to read daemon response|WORKER_UNREACHABLE|AGENT_OFFLINE|PREPARE_FAILED|LEASE_ENDED|xcrun timed out/i.test(
+  /Daemon connection closed|Failed to read daemon response|WORKER_UNREACHABLE|xcrun timed out|refused by simlock|is not available on this simlock/i.test(
     message,
   );
 
@@ -180,7 +180,6 @@ export class Device {
     await this.agent(
       [
         "open",
-        "--no-snapshot",
         BUNDLE_ID,
         `onicode-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
         // A real keyboard, so the layout under it is what people see.
@@ -208,7 +207,7 @@ export class Device {
   }
 
   async openUrl(url: string) {
-    await this.agent(["open", "--no-snapshot", BUNDLE_ID, url]);
+    await this.agent(["open", BUNDLE_ID, url]);
     await this.acceptOpenPrompt();
   }
 

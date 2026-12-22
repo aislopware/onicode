@@ -18,7 +18,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { m } from "../i18n/messages.ts";
 import { BACKEND_QUIT_STOP_TIMEOUT } from "./DesktopBackendManager.ts";
 
-// The fields of the server's `server-runtime.json` that identify the owner of an Onicode home.
+// The fields of the server's `server-runtime.json` that identify the owner of a Onicode home.
 const HomeOwnerRuntimeState = Schema.Struct({
   pid: Schema.Int,
   port: Schema.Int,
@@ -114,7 +114,7 @@ const isSshLaunchedServe = (pid: number) =>
   );
 
 /**
- * A server that an Onicode app on another machine launched over SSH, recorded as `managed`
+ * A server that a Onicode app on another machine launched over SSH, recorded as `managed`
  * under `<home>/ssh-launch/<key>/`. A newer one may have migrated the database past this app.
  */
 const isYieldingSshServer = Effect.fn("DesktopHomeOwner.isYieldingSshServer")(function* (
@@ -183,10 +183,7 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
       return false;
     }
 
-    yield* Effect.logInfo(
-      "stopping a server launched over SSH to use this Onicode home",
-      owner.value,
-    );
+    yield* Effect.logInfo("stopping a server launched over SSH to use this Onicode home", owner.value);
     yield* Effect.try({
       try: () => process.kill(owner.value.pid, "SIGTERM"),
       catch: () => undefined,
@@ -217,7 +214,7 @@ export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable
     (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
   while (yield* isHomeOwnershipLocked()) {
     if (yield* reclaimHomeFromSshServer()) return true;
-    if ((yield* Clock.currentTimeMillis) >= deadline) return !(yield* isHomeOwnershipLocked());
+    if ((yield* Clock.currentTimeMillis) >= deadline) return false;
     yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
   }
   return true;
@@ -244,24 +241,26 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: strin
   return Option.match(owner, {
     onNone: () => unknownHomeOwnerMessage(baseDir),
     onSome: (owner) => {
-      const pid = String(owner.pid);
-      const port = String(owner.port);
-      const version = owner.serverVersion ?? "";
+      const variables = {
+        pid: String(owner.pid),
+        port: String(owner.port),
+        version: owner.serverVersion ?? "",
+      };
       if (owner.serviceManaged) {
         return owner.serverVersion
           ? m(
-              msg`The Onicode background service is using this Onicode home (PID ${{ pid }}, port ${{ port }}, version ${{ version }}). Stop it with \`${{ command: uninstallCommand }}\` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
+              msg`The Onicode background service is using this Onicode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop it with \`${{ command: uninstallCommand }}\` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
             )
           : m(
-              msg`The Onicode background service is using this Onicode home (PID ${{ pid }}, port ${{ port }}). Stop it with \`${{ command: uninstallCommand }}\` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
+              msg`The Onicode background service is using this Onicode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop it with \`${{ command: uninstallCommand }}\` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
             );
       }
       return owner.serverVersion
         ? m(
-            msg`Another Onicode server (for example \`onicode serve\`, or one started over SSH) is using this Onicode home (PID ${{ pid }}, port ${{ port }}, version ${{ version }}). If an Onicode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
+            msg`Another Onicode server (for example \`onicode serve\`, or one started over SSH) is using this Onicode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If a Onicode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
           )
         : m(
-            msg`Another Onicode server (for example \`onicode serve\`, or one started over SSH) is using this Onicode home (PID ${{ pid }}, port ${{ port }}). If an Onicode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
+            msg`Another Onicode server (for example \`onicode serve\`, or one started over SSH) is using this Onicode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If a Onicode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
           );
     },
   });

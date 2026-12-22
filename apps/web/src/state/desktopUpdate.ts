@@ -1,4 +1,3 @@
-import { markedTextEnglish, type MarkedText } from "@onicode/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopBridge, DesktopUpdateState } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
@@ -9,7 +8,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
-import { appAtomRegistry } from "../rpc/atomRegistry";
+import { markedTextEnglish, type MarkedText } from "@onicode/client-runtime/errors";
 
 type DesktopUpdateBridge = Pick<DesktopBridge, "getUpdateState" | "onUpdateState">;
 
@@ -93,14 +92,4 @@ export const desktopUpdateStateAtom = createDesktopUpdateStateAtom(getDesktopUpd
 
 export function useDesktopUpdateState(): DesktopUpdateState | null {
   return AsyncResult.getOrElse(useAtomValue(desktopUpdateStateAtom), () => null);
-}
-
-/** The version this app already asked the desktop to install; the app quits into it moments later. */
-export const desktopUpdateRestartingVersionAtom = Atom.make<string | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("desktop:update-restarting-version"),
-);
-
-export function markDesktopUpdateRestarting(version: string | null): void {
-  appAtomRegistry.set(desktopUpdateRestartingVersionAtom, version);
 }

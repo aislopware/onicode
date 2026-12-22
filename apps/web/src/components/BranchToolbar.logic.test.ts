@@ -9,12 +9,9 @@ import {
   resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
   resolveLocalCheckoutBranchMismatch,
-  resolveNewBranchName,
-  hasBranchNamed,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
-  beginDraftBranchPick,
 } from "./BranchToolbar.logic";
 
 describe("resolveDraftEnvModeAfterBranchChange", () => {
@@ -55,9 +52,7 @@ describe("resolveEnvironmentSelectionAfterBranchChange", () => {
 describe("resolveBranchToolbarValue", () => {
   it.each([
     ["the checkout's branch", "local", null, "feature", "feature"],
-    ["no branch on a detached HEAD", "local", null, null, null],
     ["the thread's branch until status loads", "local", null, undefined, "main"],
-    ["no branch on a detached worktree", "worktree", "/repo-wt", null, null],
     ["the new worktree's base, not the checkout's", "worktree", null, null, "main"],
   ] as const)("shows %s", (_label, envMode, activeWorktreePath, currentGitBranch, expected) => {
     expect(
@@ -91,10 +86,6 @@ describe("dedupeRemoteBranchesWithLocalMatches", () => {
   it.each([
     ["feature/demo", "origin/feature/demo", true],
     ["feature/demo", "feature/demo", false],
-    ["demo", "demo", true],
-    ["origin/", "origin/", true],
-    ["/demo", "/demo", true],
-    ["", "", false],
   ])("filters origin ref %s / %s (hidden: %s)", (localName, remoteName, hidden) => {
     const input: VcsRef[] = [
       {
@@ -223,7 +214,6 @@ describe("isWorktreeChangeBlocked", () => {
   it.each([
     ["preparing", "/repo/wt-a", null, true],
     ["running", "/repo/wt-a", "/repo/wt-b", true],
-    ["running", null, "/repo/wt-b", true],
     ["running", "/repo/wt-a", "/repo/wt-a", false],
     ["completed", "/repo/wt-a", null, false],
   ] as const)(
@@ -281,35 +271,6 @@ describe("sanitizeNewRefName", () => {
   });
 });
 
-describe("hasBranchNamed", () => {
-  const ref = (name: string): VcsRef => ({
-    name,
-    current: false,
-    isDefault: false,
-    worktreePath: null,
-  });
-  it.each([
-    ["fix", ["fix-a", "fix"], true],
-    ["Fix", ["fix"], true],
-    ["fix", ["fix-a", "prefix"], false],
-  ] as const)("%j against %j is %j", (name, names, expected) => {
-    expect(hasBranchNamed(names.map(ref), name)).toBe(expected);
-  });
-});
-
-describe("resolveNewBranchName", () => {
-  it.each([
-    ["new branch", "new-branch"],
-    ["fix\u3000", "fix"],
-    ["\u00a0fix\u00a0", "fix"],
-    [" new\u3000branch\t", "new\u3000branch"],
-    ["\u3000", ""],
-    ["\u00a0 \u2009", ""],
-  ])("creates %j as %j", (query, name) => {
-    expect(resolveNewBranchName(query)).toBe(name);
-  });
-});
-
 describe("resolveConfirmedSelectedRef", () => {
   const listed: VcsRef = {
     name: "previous",
@@ -325,56 +286,11 @@ describe("resolveConfirmedSelectedRef", () => {
       [{ ...listed, current: true }],
       "/worktree-b",
     ],
-    ["the claimed worktree has moved to another branch", [], null],
     ["the claimed worktree lists it but not as current", [{ ...listed, worktreePath: null }], null],
     ["the claimed worktree is detached while rebasing it", [listed], "/worktree-b"],
-    ["the read failed", null, null],
   ] as const)("%s", (_label, refs, expected) => {
     expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
       expected,
     );
-  });
-});
-
-describe("beginDraftBranchPick", () => {
-  const draftStore = (draft: { worktreePath: string | null }) => {
-    let state = { draft };
-    const listeners = new Set<(next: typeof state) => void>();
-    return {
-      getState: () => state,
-      subscribe: (listener: (next: typeof state) => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      set: (next: { worktreePath: string | null }) => {
-        state = { ...state, draft: next };
-        for (const listener of listeners) listener(state);
-      },
-      listeners,
-    };
-  };
-  const readDraft = (state: { draft: { worktreePath: string | null } }) => state.draft;
-
-  it("stops watching the draft once the pick settles", () => {
-    const store = draftStore({ worktreePath: null });
-    const pick = beginDraftBranchPick(new Map(), "draft", store, readDraft);
-    expect(store.listeners.size).toBe(1);
-    pick.settle();
-    expect(store.listeners.size).toBe(0);
-    expect(pick.isCurrent()).toBe(false);
-  });
-
-  it("goes stale on a workspace change or a later pick, leaving one watcher", () => {
-    const picks = new Map();
-    const store = draftStore({ worktreePath: null });
-    const moved = beginDraftBranchPick(picks, "draft", store, readDraft);
-    store.set({ worktreePath: "/repo/wt" });
-    expect([moved.isCurrent(), store.listeners.size]).toEqual([false, 0]);
-
-    const first = beginDraftBranchPick(picks, "draft", store, readDraft);
-    const second = beginDraftBranchPick(picks, "draft", store, readDraft);
-    expect([first.isCurrent(), second.isCurrent(), store.listeners.size]).toEqual([false, true, 1]);
-    first.settle();
-    expect([second.isCurrent(), store.listeners.size]).toEqual([true, 1]);
   });
 });

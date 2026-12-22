@@ -2,15 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
 
 describe("provider auth return destinations", () => {
-  it.each(["onicode://app/", "onicode-dev://app/"])("returns to %s", (url) =>
-    expect(providerAuthReturnUrl(url)).toBe(url),
-  );
+  it.each(["onicode"])("returns to %s Welcome and the selected settings instance", (scheme) => {
+    expect(providerAuthReturnUrl(`${scheme}://app/welcome?code=secret#agents:machine-id`)).toBe(
+      `${scheme}://app/welcome#agents:machine-id`,
+    );
+    expect(
+      providerAuthReturnUrl(`${scheme}://app/settings/providers?instanceId=work&code=secret`),
+    ).toBe(`${scheme}://app/settings/providers?instanceId=work`);
+  });
   it.each([
-    "onicode://attacker/",
-    "onicode://user@app/",
-    "onicode://app/#/settings/providers?code=secret",
-    "onicode-dev://app/auth/callback?code=secret",
-    "https://attacker.example/",
-    "http://localhost:3773/",
+    "onicode://attacker/welcome",
+    "onicode://app/welcome/../evil",
+    "https://attacker.example/welcome",
   ])("rejects %s", (url) => expect(providerAuthReturnUrl(url)).toBeUndefined());
 });

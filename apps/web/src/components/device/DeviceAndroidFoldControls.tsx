@@ -78,7 +78,7 @@ export function DeviceAndroidFoldControls(props: {
 
   return (
     <div aria-label={gt`Android fold controls`} className="flex flex-col items-center gap-2">
-      <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1 rounded-full bg-popover p-1 shadow-raised">
+      <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1 rounded-full border border-border/50 bg-background/80 p-1 shadow-sm">
         <SharedTooltipTrigger
           render={
             <Button
@@ -90,7 +90,11 @@ export function DeviceAndroidFoldControls(props: {
               onClick={() => change("closed")}
             />
           }
-          label={<T>Fold device</T>}
+          label={
+            <>
+              <T>Fold device</T>
+            </>
+          }
           side="left"
         >
           <DeviceDuoGlyph pose="closed" />
@@ -106,7 +110,11 @@ export function DeviceAndroidFoldControls(props: {
               onClick={() => change("opened")}
             />
           }
-          label={<T>Unfold device</T>}
+          label={
+            <>
+              <T>Unfold device</T>
+            </>
+          }
           side="left"
         >
           <DeviceDuoGlyph pose="open" />

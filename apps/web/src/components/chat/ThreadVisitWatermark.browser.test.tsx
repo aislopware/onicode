@@ -27,23 +27,13 @@ vi.mock(import("../../state/threads"), async (original) => {
   };
 });
 
-vi.mock(import("../../lib/userPresence"), async () => {
-  const { Atom } = await import("effect/reactivity");
-  return { userPresentAtom: Atom.make(true).pipe(Atom.keepAlive) as never };
-});
-
-import { userPresentAtom } from "../../lib/userPresence";
 import { ThreadVisitWatermark } from "./ThreadVisitWatermark";
-
-// The mock above swaps the window's own state for one a test sets.
-const presentAtom = userPresentAtom as unknown as Atom.Writable<boolean>;
 
 // Kept alive so a shell set before its tracker mounts is still there when it does.
 const shellAtom = Atom.family((_key: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
 
 const NOW = Date.parse("2026-01-04T00:00:00.000Z");
 const ENVIRONMENT = EnvironmentId.make("environment-visit-watermark");
-const threadC: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("c") };
 
 function setShell(ref: ScopedThreadRef, updatedAt: string) {
   appAtomRegistry.set(shellAtom(shellKey(ref)), {
@@ -61,26 +51,33 @@ function visitedThreadIds() {
   );
 }
 
-it("records no visit while nobody is at the window", async () => {
+it("does not mark a run that finishes in a background window as seen", async () => {
   mocks.visitRun.mockReset();
   mocks.visitRun.mockReturnValue(Effect.void);
-  appAtomRegistry.set(presentAtom, false);
+  const threadC: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("c") };
   setShell(threadC, "2026-01-02T00:00:00.000Z");
+  let focused = true;
+  let visibility: DocumentVisibilityState = "visible";
+  using _focus = vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+  using _visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockImplementation(() => visibility);
+  using _timers = fakeTimers();
+  vi.setSystemTime(NOW);
 
   await using _screen = await render(
     <AppAtomRegistryProvider>
       <ThreadVisitWatermark threadRef={threadC} />
     </AppAtomRegistryProvider>,
   );
-  using _timers = fakeTimers();
-  vi.setSystemTime(NOW);
-  expect(visitedThreadIds()).toEqual([]);
-
-  appAtomRegistry.set(presentAtom, true);
   expect(visitedThreadIds()).toEqual(["c"]);
 
-  // A run that finishes after the user walked away stays unread until they are back.
-  appAtomRegistry.set(presentAtom, false);
+  // The user switches to another app while the run is still working.
+  focused = false;
+  visibility = "hidden";
+  window.dispatchEvent(new Event("blur"));
+  document.dispatchEvent(new Event("visibilitychange"));
+
   const completedAt = "2026-01-03T00:00:00.000Z";
   appAtomRegistry.set(shellAtom(shellKey(threadC)), {
     environmentId: threadC.environmentId,
@@ -90,8 +87,13 @@ it("records no visit while nobody is at the window", async () => {
     latestRun: { completedAt },
   });
   vi.advanceTimersByTime(60_000);
+
   expect(visitedThreadIds()).toEqual(["c"]);
 
-  appAtomRegistry.set(presentAtom, true);
+  focused = true;
+  visibility = "visible";
+  document.dispatchEvent(new Event("visibilitychange"));
+  window.dispatchEvent(new Event("focus"));
+
   expect(visitedThreadIds()).toEqual(["c", "c"]);
 });

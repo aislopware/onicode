@@ -1,4 +1,4 @@
-import { errorDisplayMessage, translatableError } from "@onicode/client-runtime/errors";
+import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import {
   editHeldPullRequestListEntries,
   pullRequestHostAnswer,
@@ -15,7 +15,7 @@ import type { EnvironmentId, PullRequestDiffStat, PullRequestListInput } from "@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { msg, useMessages } from "gt-react-native";
+import { type M, getMessages, msg, useMessages } from "gt-react-native";
 import { use, useMemo, useState } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import {
@@ -96,6 +96,7 @@ async function loadNextPages(
   retry: boolean,
   signal: AbortSignal,
 ) {
+  const m = await getMessages();
   const responses = await Promise.allSettled(
     continuations(registry, targets).map(async ({ target, pages, input }) => {
       const response = await executeAtomQuery(
@@ -125,10 +126,10 @@ async function loadNextPages(
       }
       registry.set(pagesAtom, next);
       if (input.cursors && Object.keys(next.nextCursors).length && sameAsSent)
-        throw translatableError(msg("Couldn't advance the list. Try again."));
+        throw new Error((await getMessages())(msg("Couldn't advance the list. Try again.")));
     }),
   );
-  return requestErrors(responses);
+  return requestErrors(responses, m);
 }
 
 async function refreshHeads(
@@ -136,6 +137,7 @@ async function refreshHeads(
   targets: readonly ListTarget[],
   signal: AbortSignal,
 ) {
+  const m = await getMessages();
   const responses = await Promise.allSettled(
     targets.map(async (target) => {
       await runAtomCommand(
@@ -162,7 +164,7 @@ async function refreshHeads(
       );
     }),
   );
-  return requestErrors(responses);
+  return requestErrors(responses, m);
 }
 
 // One load of each kind per list scope. The atoms are not kept alive, so leaving a scope (a
@@ -189,7 +191,7 @@ const sessionsFamily = Atom.family((scopeKey: string) =>
   ),
 );
 
-const settledError = (result: AsyncResult.AsyncResult<ReadonlyArray<unknown> | null, never>) =>
+const settledError = (result: AsyncResult.AsyncResult<string | null, never>) =>
   AsyncResult.isSuccess(result) && !result.waiting ? result.value : null;
 
 export function usePullRequestList(targets: readonly ListTarget[]) {
@@ -389,26 +391,27 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
     updateEntry,
     refreshing: refresh.waiting,
     loadingMore: page.waiting,
-    loadMoreError:
-      loadError
-        ?.map((reason) =>
-          reason instanceof Error
-            ? (errorDisplayMessage(reason, messages) ?? reason.message)
-            : messages(msg("Couldn't load pull requests.")),
-        )
-        .join("\n") || null,
+    loadMoreError: loadError,
     hasMore: sources.some(
       ({ pages, target }) => pages && nextPullRequestListInput(pages, target.input),
     ),
   };
 }
 
-/** The failures, kept raw so the list words them in the current language. */
-function requestErrors(results: readonly PromiseSettledResult<unknown>[]) {
-  const reasons = results.flatMap((result): unknown[] =>
-    result.status === "rejected" ? [result.reason] : [],
+function requestErrors(results: readonly PromiseSettledResult<unknown>[], m: M) {
+  return (
+    results
+      .flatMap((result) =>
+        result.status === "rejected"
+          ? [
+              result.reason instanceof Error
+                ? (errorDisplayMessage(result.reason, m) ?? result.reason.message)
+                : m(msg("Couldn't load pull requests.")),
+            ]
+          : [],
+      )
+      .join("\n") || null
   );
-  return reasons.length > 0 ? reasons : null;
 }
 
 type StatsAnswer = {

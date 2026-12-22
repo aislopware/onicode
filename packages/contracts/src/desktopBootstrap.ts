@@ -11,6 +11,7 @@ export const SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE = 76;
 
 export const DesktopBackendBootstrap = Schema.Struct({
   mode: Schema.Literal("desktop"),
+  noBrowser: Schema.Boolean,
   port: PortSchema,
   // Omit in WSL to use the Linux home instead of the mapped Windows directory.
   oniHome: Schema.optional(Schema.String),
@@ -24,8 +25,6 @@ export const DesktopBackendBootstrap = Schema.Struct({
   shellEnvironmentPrepared: Schema.optionalKey(Schema.Boolean),
   tailscaleServeEnabled: Schema.Boolean,
   tailscaleServePort: PortSchema,
-  /** Serve only loopback and tailnet connections on the wildcard bind. */
-  tailnetOnly: Schema.optionalKey(Schema.Boolean),
   otlpTracesUrl: Schema.optional(Schema.String),
   otlpMetricsUrl: Schema.optional(Schema.String),
   otlpLogsUrl: Schema.optional(Schema.String),
@@ -36,13 +35,12 @@ export const DesktopBackendBootstrap = Schema.Struct({
   desktopBrowserFd: Schema.optionalKey(PositiveInt),
   desktopBrowserControlFd: Schema.optionalKey(PositiveInt),
   resourceMonitorPath: Schema.optionalKey(TrimmedNonEmptyString),
-  secretBrokerPath: Schema.optionalKey(TrimmedNonEmptyString),
-  secretShimPath: Schema.optionalKey(TrimmedNonEmptyString),
-  secretApproverPath: Schema.optionalKey(TrimmedNonEmptyString),
 });
 
 export type DesktopBackendBootstrap = typeof DesktopBackendBootstrap.Type;
 
-/** In `<oniHome>/runtime` while an update restarts the backend; SSH launchers wait on it. */
+/** Written to `<oniHome>/runtime` before update shutdown so the backend retains its managed tunnel. */
+export const DESKTOP_UPDATE_RESTART_MARKER_FILE = "desktop-update-restart";
+
 export const DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE = "desktop-update-in-progress";
 export const DESKTOP_UPDATE_IN_PROGRESS_TTL_MS = 60_000;

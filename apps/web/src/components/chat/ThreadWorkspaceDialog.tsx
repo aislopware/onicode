@@ -5,11 +5,10 @@ import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime"
 import type { ProjectId, ScopedThreadRef } from "@onicode/contracts";
 import { foldSearchText } from "@onicode/shared/path";
 import { useMessages, T, useGT } from "gt-react";
-import { FolderXIcon, SearchIcon } from "~/icons";
+import { FolderXIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
 
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
@@ -206,7 +205,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                 onKeyDown={(event) => {
                   if (event.key !== "Escape" || event.defaultPrevented) return;
                   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                  const composing = isImeKeyDown(event.nativeEvent);
+                  const composing = event.nativeEvent.isComposing || event.keyCode === 229;
                   if (!composing && !search && !event.repeat) return;
                   event.stopPropagation();
                   if (composing) return;

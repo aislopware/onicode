@@ -5,14 +5,9 @@ import {
 } from "@onicode/client-runtime/state/subagentRuntime";
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import type {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@onicode/contracts";
+import type { ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@onicode/contracts";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
-import { ChevronDownIcon, SquareIcon } from "~/icons";
+import { ChevronDownIcon, SquareIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
@@ -68,7 +63,6 @@ function phaseStatusLabel(phase: SubagentWorkflowGroup["phases"][number]) {
 }
 
 function WorkflowMemberRow({
-  environmentId,
   member,
   providerInstanceId,
   provider,
@@ -77,7 +71,6 @@ function WorkflowMemberRow({
   driver,
   onOpen,
 }: {
-  environmentId: EnvironmentId;
   member: RuntimeSubagent;
   providerInstanceId: ProviderInstanceId;
   provider: ServerProvider | undefined;
@@ -116,7 +109,7 @@ function WorkflowMemberRow({
           <span className="sr-only">{member.status}</span>
           {member.cached || member.startedAt ? (
             <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
-              <WorkflowMemberElapsed environmentId={environmentId} member={member} />
+              <WorkflowMemberElapsed member={member} />
             </span>
           ) : null}
         </TooltipTrigger>
@@ -130,7 +123,7 @@ function WorkflowMemberRow({
             provider={provider}
             providers={providers}
             driver={driver}
-            elapsed={<WorkflowMemberElapsed environmentId={environmentId} member={member} />}
+            elapsed={<WorkflowMemberElapsed member={member} />}
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}
@@ -142,7 +135,6 @@ function WorkflowMemberRow({
 }
 
 export function ThreadLineageWorkflowRow({
-  environmentId,
   group,
   header,
   providerInstanceId,
@@ -155,7 +147,6 @@ export function ThreadLineageWorkflowRow({
   stopping,
   stopDisabled,
 }: {
-  readonly environmentId: EnvironmentId;
   readonly group: SubagentWorkflowGroup;
   readonly header: ReactNode;
   readonly providerInstanceId: ProviderInstanceId;
@@ -250,10 +241,16 @@ export function ThreadLineageWorkflowRow({
                         </SectionHeaderStatus>
                       ) : null}
                       <span className="shrink-0 text-2xs font-normal tabular-nums">
-                        {gt`${plural({ count: phase.members.length }, { one: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agent`, other: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agents` })}`}
+                        {gt`${plural(
+                          { count: phase.members.length },
+                          {
+                            one: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agent`,
+                            other: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agents`,
+                          },
+                        )}`}
                       </span>
                       <span className="shrink-0 text-2xs font-normal tabular-nums empty:hidden">
-                        <AgentElapsed environmentId={environmentId} agent={phaseElapsed(phase)} />
+                        <AgentElapsed agent={phaseElapsed(phase)} />
                       </span>
                     </>
                   }
@@ -264,7 +261,6 @@ export function ThreadLineageWorkflowRow({
                   <ul className="m-0 list-none p-0">
                     {phase.members.map((member) => (
                       <WorkflowMemberRow
-                        environmentId={environmentId}
                         key={member.id}
                         member={member}
                         providerInstanceId={providerInstanceId}
@@ -282,7 +278,6 @@ export function ThreadLineageWorkflowRow({
           })}
           {group.unphasedMembers.map((member) => (
             <WorkflowMemberRow
-              environmentId={environmentId}
               key={member.id}
               member={member}
               providerInstanceId={providerInstanceId}
@@ -294,7 +289,7 @@ export function ThreadLineageWorkflowRow({
             />
           ))}
           {phases.length === 0 && group.unphasedMembers.length === 0 ? (
-            <li className="px-2.5 py-1.5 text-2xs text-muted-foreground">
+            <li className="px-2.5 py-1.5 text-2xs text-muted-foreground/70">
               <T>No agents yet</T>
             </li>
           ) : null}

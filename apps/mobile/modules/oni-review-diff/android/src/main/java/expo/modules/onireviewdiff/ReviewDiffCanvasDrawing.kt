@@ -79,17 +79,10 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     )
   }
 
-  fun fileHeaderCountsRight(top: Int, bottom: Int, width: Int, style: DiffStyle): Float =
-    fileHeaderCheckboxRect(top, bottom, width, style).left - 10f * density
-
-  // The Viewed target stops where the counts end, so a tap on a count still collapses.
-  fun fileHeaderCheckboxHitRect(top: Int, bottom: Int, width: Int, style: DiffStyle): RectF =
-    RectF(
-      fileHeaderCountsRight(top, bottom, width, style),
-      top.toFloat(),
-      width.toFloat(),
-      bottom.toFloat()
-    )
+  fun fileHeaderCheckboxHitRect(top: Int, bottom: Int, width: Int, style: DiffStyle): RectF {
+    val checkbox = fileHeaderCheckboxRect(top, bottom, width, style)
+    return RectF(checkbox.left - 14f * density, top.toFloat(), width.toFloat(), bottom.toFloat())
+  }
 
   fun drawDisclosureChevron(
     canvas: Canvas,
@@ -432,13 +425,6 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     }
   }
 
-  // drawText orders right-to-left runs by direction, which the left-to-right edges would mirror.
-  private fun drawsWordDiffs(row: DiffRow, lines: CodeLines): Boolean =
-    lines.nativeLayout == null &&
-      row.wordDiffRanges.isNotEmpty() &&
-      (row.change == "add" || row.change == "delete") &&
-      !row.needsBidi
-
   /** Highlights word diffs; [top]..[bottom] is the row's first visual line. */
   @Suppress("LongParameterList")
   fun drawWordDiffRanges(
@@ -451,7 +437,8 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     lines: CodeLines,
     style: DiffStyle
   ) {
-    if (!drawsWordDiffs(row, lines)) return
+    val changed = row.change == "add" || row.change == "delete"
+    if (lines.nativeLayout != null || row.wordDiffRanges.isEmpty() || !changed) return
     val color = if (row.change == "add") theme.addBar else theme.deleteBar
     backgroundPaint.color = withAlpha(color, 71)
     configureCodePaint(theme.text, 0, style)

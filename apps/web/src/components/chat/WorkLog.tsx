@@ -4,13 +4,10 @@ import {
   useId,
   useLayoutEffect,
   useRef,
-  useState,
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { observeResize } from "~/lib/observeResize";
 import { cn } from "../../lib/utils";
-import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 
 const GroupedRows = createContext(false);
 
@@ -54,7 +51,8 @@ type RowContent = {
   wrapLabel?: boolean;
 };
 
-const focusRingClassName = "rounded-md outline-none focus-visible:outline-ring-inset";
+const focusRingClassName =
+  "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 
 type LineProps = Omit<ComponentProps<"div">, "className" | "style" | "children">;
 
@@ -91,14 +89,12 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
   );
 }
 
-const interactionClassName = "cursor-pointer hover:[&_.text-secondary-label]:text-foreground";
-
 function useRowClassName(interactive: boolean, focusable = interactive) {
   const grouped = use(GroupedRows);
   return cn(
     "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",
     grouped ? "py-0" : "py-0.5",
-    interactive && interactionClassName,
+    interactive && "cursor-pointer",
     focusable && focusRingClassName,
   );
 }
@@ -154,80 +150,41 @@ export function WorkLogRow({
 
 const LIVE_EDGE_PX = 4;
 
-function computeScrollFades(el: HTMLDivElement) {
-  return {
-    top: el.scrollTop > 1,
-    bottom: el.scrollHeight - el.clientHeight - el.scrollTop > 1,
-  };
-}
-
 export function WorkLogDetails({
   children,
   kind = "text",
   followLive = false,
 }: {
   children: ReactNode;
-  kind?: "text" | "reasoning" | "panel" | "compact-panel" | "media";
+  kind?: "text" | "panel" | "compact-panel" | "media";
 
   followLive?: boolean;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const atLiveEdgeRef = useRef(true);
-  const trackFades = kind === "reasoning";
-  const [fades, setFades] = useState({ top: false, bottom: false });
-
-  const syncFades = (el: HTMLDivElement | null) => {
-    if (!trackFades || !el) return;
-    const next = computeScrollFades(el);
-    setFades((prev) => (prev.top === next.top && prev.bottom === next.bottom ? prev : next));
-  };
-
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- observes container resize to update reasoning scroll fades without re-subscribing on every streaming commit
-  useLayoutEffect(() => {
-    if (!trackFades) return;
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    return observeResize(scroller, () => {
-      const next = computeScrollFades(scroller);
-      setFades((prev) => (prev.top === next.top && prev.bottom === next.bottom ? prev : next));
-    });
-  }, [trackFades]);
-
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output and updates scroll fades
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
-    if (!scroller) return;
-    if (followLive && atLiveEdgeRef.current) {
+    if (followLive && atLiveEdgeRef.current && scroller) {
       scroller.scrollTop = scroller.scrollHeight;
     }
-    if (!trackFades) return;
-    const next = computeScrollFades(scroller);
-    setFades((prev) => (prev.top === next.top && prev.bottom === next.bottom ? prev : next));
   });
-
   return (
     <div
       ref={scrollerRef}
       onScroll={(event) => {
-        const el = event.currentTarget;
-        const { scrollHeight, scrollTop, clientHeight } = el;
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
         atLiveEdgeRef.current = scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX;
-        syncFades(el);
       }}
       className={cn(
         "cursor-auto",
         kind === "text"
           ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
-          : kind === "reasoning"
-            ? cn(
-                "flex max-h-96 flex-col gap-3 overflow-auto pe-7 py-0.5 select-text",
-                getVirtualizedScrollFadeClassName(fades),
-              )
-            : kind === "panel"
-              ? "ms-1 mt-0.5 mb-1.5 pb-2"
-              : kind === "compact-panel"
-                ? "ms-1 my-0.5"
-                : "ms-1 mt-1",
+          : kind === "panel"
+            ? "ms-1 mt-0.5 mb-1.5 pb-2"
+            : kind === "compact-panel"
+              ? "ms-1 my-0.5"
+              : "ms-1 mt-1",
       )}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}

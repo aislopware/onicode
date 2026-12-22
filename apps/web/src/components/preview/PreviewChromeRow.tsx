@@ -1,12 +1,12 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
-  ArrowLeftIcon as ArrowLeft,
-  ArrowRightIcon as ArrowRight,
-  CameraIcon as Camera,
-  ExternalLinkIcon as ExternalLink,
-  MousePointerClickIcon as MousePointerClick,
-  PictureInPicture2Icon as PictureInPicture2,
-} from "~/icons";
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  ExternalLink,
+  MousePointerClick,
+  PictureInPicture2,
+} from "lucide-react";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -21,8 +21,6 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
 
 interface Props {
@@ -51,8 +49,6 @@ interface Props {
   pickDisabled?: boolean | undefined;
   pickDisabledReason?: string | undefined;
   trailingActions?: ReactNode;
-  /** Receives the slot where a streamed page puts its control toggle. */
-  controlSlotRef?: (slot: HTMLElement | null) => void;
   leadingActions?: ReactNode;
 }
 
@@ -83,7 +79,6 @@ export function PreviewChromeRow({
   pickDisabled,
   pickDisabledReason,
   trailingActions,
-  controlSlotRef,
   leadingActions,
 }: Props) {
   const gt = useGT();
@@ -102,7 +97,7 @@ export function PreviewChromeRow({
     <div className="relative">
       <form
         onSubmit={submit}
-        className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border bg-background px-2 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent"
+        className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent"
         data-surface-subheader
       >
         <div className="flex items-center gap-0.5" role="group" aria-label={gt`Navigation`}>
@@ -163,7 +158,7 @@ export function PreviewChromeRow({
 
         {leadingActions}
 
-        <InputGroup variant="ghost" className="group/address h-7 flex-1 sm:h-7">
+        <InputGroup variant="ghost" className="group/address h-7 flex-1">
           <Tooltip>
             <TooltipTrigger
               render={
@@ -180,7 +175,7 @@ export function PreviewChromeRow({
                     setInputFocused(false);
                   }}
                   onKeyDown={(event) => {
-                    if (isImeKeyDown(event.nativeEvent)) {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) {
                       // A trusted Enter would still submit the form implicitly.
                       if (event.key === "Enter") event.preventDefault();
                       return;
@@ -230,15 +225,14 @@ export function PreviewChromeRow({
           ) : null}
         </InputGroup>
 
-        {controlSlotRef ? <span ref={controlSlotRef} className="contents" /> : null}
         {onPickElement ? (
           <SharedTooltipTrigger
             render={
               <Button
                 variant={pickActive ? "secondary" : "ghost"}
                 size="icon-xs"
-                onClick={pickDisabled ? undefined : onPickElement}
-                aria-disabled={pickDisabled || undefined}
+                onClick={onPickElement}
+                disabled={pickDisabled}
                 aria-label={pickActive ? gt`Cancel annotation` : gt`Annotate preview`}
                 aria-pressed={pickActive ? "true" : "false"}
                 type="button"
@@ -248,10 +242,9 @@ export function PreviewChromeRow({
               pickDisabled && pickDisabledReason
                 ? pickDisabledReason
                 : pickActive
-                  ? gt`Cancel annotation`
+                  ? gt`Cancel annotation (Esc)`
                   : gt`Annotate elements, regions, and drawings`
             }
-            shortcut={pickActive && !(pickDisabled && pickDisabledReason) ? "Esc" : undefined}
           >
             <MousePointerClick className={cn(pickActive && "text-primary")} />
           </SharedTooltipTrigger>
@@ -273,10 +266,7 @@ export function PreviewChromeRow({
           >
             <Camera className={cn(recording && "text-destructive")} />
             {recording ? (
-              <span
-                ref={observeVisibleAnimation}
-                className="absolute right-0.5 top-0.5 size-1.5 motion-safe:visible-animate-status-pulse rounded-full bg-destructive"
-              />
+              <span className="absolute right-0.5 top-0.5 size-1.5 motion-safe:animate-status-pulse rounded-full bg-destructive" />
             ) : null}
           </SharedTooltipTrigger>
         ) : null}

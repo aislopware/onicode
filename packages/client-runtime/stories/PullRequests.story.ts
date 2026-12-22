@@ -1367,7 +1367,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         ]),
         PullRequests.awaitStreamSubscription(ORIGIN_HOST, "refresh", 1),
         PullRequests.expectHostStats(ORIGIN_HOST, {
-          refreshSubscribedInputs: [{}],
+          refreshSubscribedInputs: [{ scoped: true }],
           detailByNumber: { 1: 1, 2: 1 },
           activity: 1,
           listByProject: { [p1]: 1, [p2]: 1 },
@@ -1685,6 +1685,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         const origin = Story.Host.define("environment-1", {
           label: "Origin",
           httpBaseUrl: "https://origin.example.test",
+          capabilities: { repositoryIdentity: true, linkedThreadRefreshes: true },
         });
 
         return Story.make({
@@ -1699,7 +1700,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           }),
           Story.Client.registerBearer(origin),
           Story.Client.awaitConnected(origin),
-          PullRequests.openClient(),
+          PullRequests.openClient({ awaitCapability: [origin, "linkedThreadRefreshes"] }),
           PullRequests.mount(
             origin,
             [

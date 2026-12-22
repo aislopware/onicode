@@ -60672,15 +60672,17 @@ export type V2TurnSteerParams = {
   readonly input: ReadonlyArray<V2TurnSteerParams__UserInput>;
   readonly threadId: string;
 };
-export const V2TurnSteerParams = Schema.Struct({
-  clientUserMessageId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-  expectedTurnId: Schema.String.annotate({
-    description:
-      "Required active turn id precondition. The request fails when it does not match the currently active turn.",
-  }),
-  input: Schema.Array(V2TurnSteerParams__UserInput),
-  threadId: Schema.String,
-}).annotate({ title: "TurnSteerParams" });
+export const V2TurnSteerParams = Schema.suspend(() =>
+  Schema.Struct({
+    clientUserMessageId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    expectedTurnId: Schema.String.annotate({
+      description:
+        "Required active turn id precondition. The request fails when it does not match the currently active turn.",
+    }),
+    input: Schema.Array(V2TurnSteerParams__UserInput),
+    threadId: Schema.String,
+  }).annotate({ title: "TurnSteerParams" }),
+);
 
 export type V2TurnSteerParams__AdditionalContextEntry = {
   readonly kind: V2TurnSteerParams__AdditionalContextKind;

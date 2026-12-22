@@ -16,7 +16,7 @@ import {
   getAppliedThemeSyntax,
   notifyThemeSyntaxListeners,
   subscribeToThemeSyntax,
-} from "../themeSyntaxState";
+} from "../themePalette";
 import { READABLE_LIGHT_THEME_NAME } from "./readableSyntaxTheme";
 
 // Light mode uses a darker pierre-light so syntax stays readable on every code surface.

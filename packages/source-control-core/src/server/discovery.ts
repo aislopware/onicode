@@ -9,11 +9,9 @@ import {
   type SourceControlProviderKind,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
@@ -116,9 +114,6 @@ export function firstNonEmptyLine(text: string): Option.Option<string> {
 }
 
 export function detailFromCause(cause: unknown): Option.Option<string> {
-  if (isVcsProcessSpawnError(cause) && MacOsKeychain.isMacOsKeychainBlockedError(cause.cause)) {
-    return Option.some(cause.cause.message);
-  }
   if (cause instanceof Error && cause.message.trim().length > 0) {
     return Option.some(cause.message.trim());
   }
@@ -207,57 +202,12 @@ function isCliRemoteRefinementSpec(
 const isVcsProcessTimeoutError = Schema.is(VcsProcessTimeoutError);
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 
-function resolvePosixPath(base: string, relative: string): string {
-  const parts: string[] = [];
-  for (const segment of `${base}/${relative}`.split("/")) {
-    if (segment === "" || segment === ".") continue;
-    if (segment === "..") {
-      parts.pop();
-    } else {
-      parts.push(segment);
-    }
-  }
-  return base.startsWith("/") ? `/${parts.join("/")}` : parts.join("/") || ".";
-}
-
-function hasRelativePosixPathEntry(pathValue: string | undefined): boolean {
-  if (pathValue === undefined || pathValue === "") return false;
-  return pathValue.split(":").some((entry) => !entry.startsWith("/"));
-}
-
-function resolveRelativeEnvPath(env: NodeJS.ProcessEnv, cwd: string): NodeJS.ProcessEnv {
-  const pathValue = env.PATH;
-  if (pathValue === undefined || pathValue === "") return env;
-  const entries = pathValue.split(":");
-  let changed = false;
-  const resolved = entries.map((entry) => {
-    const normalized = entry === "" ? "." : entry;
-    if (normalized.startsWith("/")) return entry;
-    changed = true;
-    return resolvePosixPath(cwd, normalized);
-  });
-  return changed ? { ...env, PATH: resolved.join(":") } : env;
-}
-
 /** Checked before a probe spawns, so a CLI that is not installed records no failed process span. */
-export const isExecutableOnPath = Effect.fnUntraced(function* (
-  executable: string,
-  options?: { readonly cwd?: string },
-) {
+export const isExecutableOnPath = Effect.fnUntraced(function* (executable: string) {
   const resolveExecutable = yield* SpawnExecutableResolution;
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
-  let effectiveEnv = env;
-  if (options?.cwd !== undefined && platform !== "win32" && hasRelativePosixPathEntry(env.PATH)) {
-    const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
-    const physicalCwd = Option.isSome(fs)
-      ? yield* fs.value.realPath(options.cwd).pipe(Effect.orElseSucceed(() => options.cwd!))
-      : options.cwd;
-    effectiveEnv = resolveRelativeEnvPath(env, physicalCwd);
-  }
-  const path = yield* Effect.promise(async () =>
-    resolveExecutable(executable, platform, effectiveEnv),
-  );
+  const path = yield* Effect.promise(async () => resolveExecutable(executable, platform, env));
   return path !== undefined;
 });
 
@@ -374,7 +324,7 @@ export function probeSourceControlProvider(input: {
   // A CLI that is not installed is never spawned. Version and auth run together because a slow
   // version command would otherwise hold the whole answer. A `gt` on PATH may be Graphite, so
   // its auth waits until the version probe says which CLI it is.
-  return isExecutableOnPath(spec.executable, { cwd: input.cwd }).pipe(
+  return isExecutableOnPath(spec.executable).pipe(
     Effect.flatMap((found): Effect.Effect<SourceControlProviderDiscoveryItem> => {
       if (!found) {
         return Effect.succeed(
@@ -520,7 +470,7 @@ function refineWithSpec(input: {
         ? Effect.fail(new UnknownRemoteUnanswered())
         : Effect.succeed(provider);
     }),
-    Effect.when(isExecutableOnPath(spec.executable, { cwd: input.cwd })),
+    Effect.when(isExecutableOnPath(spec.executable)),
     Effect.map(Option.getOrNull),
   );
 }

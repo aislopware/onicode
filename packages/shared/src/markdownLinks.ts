@@ -17,6 +17,8 @@ import {
   splitFilePathPosition,
 } from "./fileLinks.ts";
 
+export { decodeString as decodeMarkdownString };
+
 const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
 // Escaped currency (`\$0.50`, `~\$235/mo`), not a rooted or home path.
 const ESCAPED_CURRENCY_PATTERN = /^~?\\\$\d/;
@@ -199,6 +201,7 @@ export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
   if (!/\s/.test(code) || inlineCodeFilePathCandidate(code) === null) return false;
   return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
 }
+
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 
 const GENERIC_HOSTNAME_TLDS = new Set([
@@ -312,7 +315,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     if (/[&',!#%?]/.test(decodedPath)) return null;
     const firstSegment = withoutPosition.split("/", 1)[0] ?? withoutPosition;
     if (looksLikeHostname(firstSegment, hasPosition)) return null;
-    const path = stripTrailingPathSeparators(withoutPosition);
+    const path = withoutPosition.replace(/[/\\]+$/, "");
     const basename = path.slice(nameStart(path, true));
     if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
     if (!FILE_EXTENSION_PATTERN.test(basename)) {
@@ -328,14 +331,6 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     }
   }
   return candidate;
-}
-
-function stripTrailingPathSeparators(value: string): string {
-  let end = value.length;
-  while (end > 0 && (value[end - 1] === "/" || value[end - 1] === "\\")) {
-    end -= 1;
-  }
-  return end === value.length ? value : value.slice(0, end);
 }
 
 export function safeDecodeURIComponent(value: string): string {
@@ -658,8 +653,6 @@ const SETEXT_UNDERLINE_PATTERN = /^(?:=+|-+) *$/;
 // What ends a paragraph, so a line starting with one is never its lazy continuation.
 const PARAGRAPH_INTERRUPTION_PATTERN =
   /^(?:>|`{3,}(?![^`]*`)|~{3,}|(?:[-+*]|\d{1,9}[.)])(?: |$)|#{1,6}(?: |$)|([-*_]) *(?:\1 *){2,}$)/;
-// Inside a paragraph only a non-empty item, numbered 1 if ordered, starts a list.
-const LIST_INTERRUPTION_PATTERN = /^(?:[-+*]|0{0,8}1[.)]) +\S/;
 
 const FOOTNOTE_DEFINITION_PATTERN = /^\[\^(?:\\[\\[\]]|\\(?![\\[\]])|[^ \t\r\n\\[\]]){1,999}\]: */;
 const TABLE_DELIMITER_PATTERN = /^\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
@@ -749,10 +742,9 @@ function recoveredListStartsWithParagraph(
     if (!content || indent < 4) break;
     if (indent >= 8) continue;
     if (SETEXT_UNDERLINE_PATTERN.test(content)) return false;
-    const interruption = LIST_MARKER_PATTERN.test(content)
-      ? LIST_INTERRUPTION_PATTERN
-      : PARAGRAPH_INTERRUPTION_PATTERN;
-    if (interruption.test(content) || FOOTNOTE_DEFINITION_PATTERN.test(content)) break;
+    if (PARAGRAPH_INTERRUPTION_PATTERN.test(content) || FOOTNOTE_DEFINITION_PATTERN.test(content)) {
+      break;
+    }
     if (next === index + 1 && isTableDelimiter(`x ${header}`, content)) return false;
   }
   return true;
@@ -760,7 +752,7 @@ function recoveredListStartsWithParagraph(
 
 // Normalize lone CR without changing offsets or splitting CRLF into two line endings.
 function normalizeLoneCarriageReturns(text: string): string {
-  return text.includes("\r") ? text.replace(/\r(?!\n)/g, "\n") : text;
+  return text.replace(/\r(?!\n)/g, "\n");
 }
 
 export function extractInlineCodeSpans(text: string): string[] {
@@ -798,14 +790,21 @@ export function extractInlineCodeSpans(text: string): string[] {
  */
 export function visitMarkdownLines(
   text: string,
-  /** `block`: a text line that starts a block, so no code span or label reaches back past it. */
-  visit: (line: string, start: number, code: boolean, block?: boolean, heading?: boolean) => void,
+  visit: (
+    line: string,
+    start: number,
+    code: boolean,
+    boundary?: "start" | "around",
+    containerLine?: number,
+  ) => void,
 ) {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
   let fence: { marker: string; indented: boolean } | null = null;
-  // Whether the previous line left a paragraph open, which only some list items interrupt.
+  // Whether the previous line left a paragraph open, and whether indented code is still open:
+  // micromark lets neither be interrupted by an empty list item or one not numbered 1.
   let paragraph = false;
+  let indentedCode = false;
   // A table has a header candidate until its delimiter row opens the body.
   let table: { depth: number; header?: string } | undefined;
   // Depth of an item that has only its marker so far; a blank line next ends it.
@@ -862,12 +861,15 @@ export function visitMarkdownLines(
           (!PARAGRAPH_INTERRUPTION_PATTERN.test(content) &&
             !FOOTNOTE_DEFINITION_PATTERN.test(content)))
       ) {
-        visit(line, start, false);
+        visit(line, start, false, undefined, index);
         continue;
       }
       containers.length = matched;
       paragraph = false;
+      indentedCode = false;
     }
+    // micromark decides this once per line, and not at all on a line that closed a container.
+    const interrupts = paragraph || indentedCode;
     const closedContainer = matched < containerCount;
 
     for (;;) {
@@ -877,6 +879,7 @@ export function visitMarkdownLines(
       }
       const opener = FENCE_OPENER_PATTERN.exec(content)?.[1];
       if (indent >= 4) {
+        if (!paragraph && !closedContainer) indentedCode = true;
         // Inside a paragraph, indented backticks are inline delimiters, not a fence.
         if (opener && !paragraph) {
           fence = { marker: opener, indented: true };
@@ -886,6 +889,7 @@ export function visitMarkdownLines(
         }
         break;
       }
+      indentedCode = false;
       if (opener) {
         fence = { marker: opener, indented: false };
         visit(line, start, true);
@@ -915,7 +919,10 @@ export function visitMarkdownLines(
       const item = LIST_MARKER_PATTERN.exec(content);
       const emptyItem = item?.[0].length === content.length;
       // Only a non-empty item, numbered 1 if ordered, starts a list in the middle of a block.
-      if (item && !(paragraph && (emptyItem || (item[1] !== undefined && Number(item[1]) !== 1)))) {
+      if (
+        item &&
+        !(interrupts && (emptyItem || (item[1] !== undefined && Number(item[1]) !== 1)))
+      ) {
         const padding = item[2]!.length;
         const width = item[0].length - padding + (emptyItem || padding > 4 ? 1 : padding);
         containers.push(indent + width);
@@ -930,7 +937,7 @@ export function visitMarkdownLines(
           recoveredListStartsWithParagraph(lines, index, content, containers)
         ) {
           containers.push(RECOVERED_LIST_CODE);
-          visit(line, start, false, true);
+          visit(line, start, false, "start");
           paragraph = true;
           break;
         }
@@ -938,7 +945,13 @@ export function visitMarkdownLines(
       }
       const heading =
         ATX_HEADING_PATTERN.test(content) || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content));
-      visit(line, start, false, !paragraph || heading, heading);
+      visit(
+        line,
+        start,
+        false,
+        heading ? "around" : paragraph ? undefined : "start",
+        containers.length > 0 ? index : undefined,
+      );
       if (heading) {
         paragraph = false;
       } else if (
@@ -965,38 +978,20 @@ function markdownRunEndFinder(markdown: string, delimiter: RegExp) {
     delimiter.lastIndex = start;
     runStart = start;
     let match = delimiter.exec(markdown);
-    // A two-character match starting with a backslash is an escape, not the delimiter.
-    while (match && match[0].length === 2 && match[0][0] === "\\") match = delimiter.exec(markdown);
+    while (match?.[0].length === 2 && match[0][0] === "\\") match = delimiter.exec(markdown);
     runEnd = match?.index ?? markdown.length;
     return runEnd;
   };
 }
 
-// A blank line, or one holding only blockquote markers, ends the paragraph and any link tail in it.
-const PARAGRAPH_END = String.raw`\n(?:[ \t\r]*| {0,3}>[ \t\r>]*)\n`;
-const ESCAPE = String.raw`\\[!-/:-@[-\`{-~]`;
-
 function markdownLinkTailScanner(markdown: string) {
-  const whitespaceEnd = markdownRunEndFinder(
-    markdown,
-    new RegExp(`[^ \\t\\r\\n\\f\\v]|${PARAGRAPH_END}`, "g"),
-  );
-  const doubleQuoteEnd = markdownRunEndFinder(
-    markdown,
-    new RegExp(`${ESCAPE}|"|${PARAGRAPH_END}`, "g"),
-  );
-  const singleQuoteEnd = markdownRunEndFinder(
-    markdown,
-    new RegExp(`${ESCAPE}|'|${PARAGRAPH_END}`, "g"),
-  );
-  const parenthesisEnd = markdownRunEndFinder(
-    markdown,
-    new RegExp(`${ESCAPE}|[()]|${PARAGRAPH_END}`, "g"),
-  );
-  const titleWhitespaceEnd = markdownRunEndFinder(
-    markdown,
-    new RegExp(`[^ \\t\\r\\n\\f\\v]|${PARAGRAPH_END}`, "g"),
-  );
+  // A blank line ends the paragraph, so no part of a link's tail runs past one.
+  const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
+  // Escape pairs (`\"`, `\\`) match so the finder can skip them.
+  const doubleQuoteEnd = markdownRunEndFinder(markdown, /\\[\\"]|"|\n[ \t\r]*\n/g);
+  const singleQuoteEnd = markdownRunEndFinder(markdown, /\\[\\']|'|\n[ \t\r]*\n/g);
+  const parenthesisEnd = markdownRunEndFinder(markdown, /\\[\\()]|[()]|\n[ \t\r]*\n/g);
+  const titleWhitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
   return (start: number) => {
     const end = whitespaceEnd(start);
     const quote = markdown[end];
@@ -1037,10 +1032,7 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
 }
 
 export function markdownLinkDestinationScanner(markdown: string) {
-  const whitespaceEnd = markdownRunEndFinder(
-    markdown,
-    new RegExp(`[^ \\t\\r\\n\\f\\v]|${PARAGRAPH_END}`, "g"),
-  );
+  const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
   const angleTail = markdownLinkTailScanner(markdown);
@@ -1065,15 +1057,15 @@ export function markdownLinkDestinationScanner(markdown: string) {
 const LINK_SCAN_BLOCK_PATTERN =
   / {4}|\t|```|~~~|#|>|\||:-|-:|[-*_=] *(?:[\r\n]|$)|(?:^|\n) {0,3}(?:[-+*]|\d{1,9}[.)])(?: |[\r\n]|$)|\[\^/;
 
-// Code block lines become spaces, keeping every offset; `boundaries` holds block starts and heading ends.
-function linkScanSource(text: string): { markdown: string; boundaries: number[] } {
+// Code blocks keep their offsets; block boundaries end inline labels and code spans.
+function linkScanSource(text: string) {
   const boundaries: number[] = [];
   if (!LINK_SCAN_BLOCK_PATTERN.test(text)) return { markdown: text, boundaries };
   let blanked = "";
   let copied = 0;
-  visitMarkdownLines(text, (line, start, code, block, heading) => {
-    if (block) boundaries.push(start);
-    if (heading) boundaries.push(start + line.length);
+  visitMarkdownLines(text, (line, start, code, boundary) => {
+    if (boundary === "around") boundaries.push(start, start + line.length);
+    else if (boundary === "start") boundaries.push(start);
     if (!code) return;
     const mask = line.includes("\r") ? line.replace(/[^\r]/g, " ") : " ".repeat(line.length);
     blanked += text.slice(copied, start) + mask;
@@ -1083,15 +1075,15 @@ function linkScanSource(text: string): { markdown: string; boundaries: number[] 
 }
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
-// (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A paragraph or block boundary closes its labels.
+// (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visitCode?: (start: number, end: number) => void,
 ) {
-  if (!text.includes("](")) return;
   const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
-  const paragraphEnd = markdownRunEndFinder(markdown, new RegExp(PARAGRAPH_END, "g"));
+  const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
   const closersByLength = new Map<number, { ends: number[]; next: number }>();
   for (const run of markdown.matchAll(/`+/g)) {
@@ -1099,14 +1091,15 @@ function visitLinkTails(
     closers.ends.push(run.index + run[0].length);
     closersByLength.set(run[0].length, closers);
   }
-  const bracket = new RegExp(String.raw`${ESCAPE}|!\[|[[\]]|\`+|${PARAGRAPH_END}`, "g");
+  // Only punctuation forms an escape pair. A newline still starts a paragraph break.
+  const bracket = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/g;
   const openers: Array<{ start: number; generation?: number }> = [];
   let generation = 0;
   let boundaryIndex = 0;
   for (let match = bracket.exec(markdown); match; match = bracket.exec(markdown)) {
     while ((boundaries[boundaryIndex] ?? Infinity) <= match.index) {
       openers.length = 0;
-      boundaryIndex += 1;
+      boundaryIndex++;
     }
     const nextBoundary = boundaries[boundaryIndex] ?? markdown.length;
     if (match[0].startsWith("\\")) continue;
@@ -1120,6 +1113,7 @@ function visitLinkTails(
         end <= nextBoundary &&
         end - length <= paragraphEnd(bracket.lastIndex)
       ) {
+        visitCode?.(match.index, end);
         bracket.lastIndex = end;
       }
     } else if (match[0].startsWith("\n")) {
@@ -1136,9 +1130,23 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
+}
+
+/** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
+export function maskMultilineCodeSpans(text: string): string {
+  if (!text.includes("`") || !text.includes("\n")) return text;
+  let masked = "";
+  let cursor = 0;
+  visitLinkTails(text, undefined, (start, end) => {
+    const span = text.slice(start, end);
+    if (!span.includes("\n")) return;
+    masked += text.slice(cursor, start) + span.replace(/[^> \t\r\n]/g, "x");
+    cursor = end;
+  });
+  return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
 // Words and remark can pair a dollar in a filename with one in the destination or later text.
@@ -1201,8 +1209,8 @@ export function escapeFileLinkDollars(
   };
   return { source: source + text.slice(cursor), toOriginal };
 }
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
-  // Runs on every streamed chunk; without `](` no inline destination can start.
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {

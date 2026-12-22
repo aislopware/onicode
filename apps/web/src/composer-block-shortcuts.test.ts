@@ -87,7 +87,6 @@ function press(value: string, spec: string, caret?: number) {
     handled,
     changed: !editor.state.doc.eq(before),
     value: serializeEditorDoc(editor.state.doc).value,
-    selection: editor.state.selection.toJSON(),
   };
 }
 
@@ -99,23 +98,10 @@ describe("modified Backspace in a list", () => {
   });
 });
 
-describe("modified Delete in a list", () => {
-  // The caret is at the end of the first line's text.
-
-  it("leaves Delete and Mod-Delete before a rule to the default, which removes or selects it", () => {
-    for (const key of ["Delete", "Mod-Delete"]) {
-      expect(press("a\n---\n```\nb\n```", key, 2).value).toBe("a\n```\nb\n```");
-      expect(press("- a\n---\n```\nb\n```", key, 4).selection).toMatchObject({ type: "node" });
-    }
-  });
-});
-
 describe("composer list normalization", () => {
   it.each([
     ["- a\nb\n- c", "- "],
-    ["* a\nb", "* "],
     ["1. a\nb", "2. "],
-    ["- [ ] a\nb", "- [ ] "],
   ])("joins the converted line into the neighbouring list in %j", (value, marker) => {
     const editor = createEditor(value);
     let paragraph = 0;
@@ -127,21 +113,18 @@ describe("composer list normalization", () => {
     expectViewMatchesMarkdown(editor);
   });
 
-  it.each(["- ", "* ", "+ ", "3) ", "4. ", "- [ ] ", "- [x] "])(
-    "converts %j inserted in front of existing text",
-    (marker) => {
-      const editor = createEditor("existing text");
-      editor.view.dispatch(editor.state.tr.insertText(marker, 1));
-      const list = editor.state.doc.firstChild!;
-      expect(list.type.name).toBe(
-        marker.includes("[") ? "taskList" : /^\d/.test(marker) ? "orderedList" : "bulletList",
-      );
-      expect(list.firstChild?.textContent).toBe("existing text");
-      expect(serializeEditorDoc(editor.state.doc).value).toBe(`${marker}existing text`);
-    },
-  );
+  it.each(["- ", "4. ", "- [ ] "])("converts %j inserted in front of existing text", (marker) => {
+    const editor = createEditor("existing text");
+    editor.view.dispatch(editor.state.tr.insertText(marker, 1));
+    const list = editor.state.doc.firstChild!;
+    expect(list.type.name).toBe(
+      marker.includes("[") ? "taskList" : /^\d/.test(marker) ? "orderedList" : "bulletList",
+    );
+    expect(list.firstChild?.textContent).toBe("existing text");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${marker}existing text`);
+  });
 
-  it.each(["a - b", "-x", "-"])("leaves %j as a paragraph", (text) => {
+  it.each(["a - b", "-x"])("leaves %j as a paragraph", (text) => {
     const editor = createEditor("");
     editor.view.dispatch(editor.state.tr.insertText(text));
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
@@ -159,27 +142,24 @@ describe("composer list normalization", () => {
     expect(editor.state.doc.firstChild?.firstChild?.attrs.checked).toBe(true);
   });
 
-  it.each(["```\ncode\n```", "- outer\n  - inner", "> quoted"])(
-    "does not convert paragraphs inside %j",
-    (value) => {
-      const editor = createEditor(value);
-      let position = 0;
-      editor.state.doc.descendants((node, pos) => {
-        if (node.isText) position = pos;
-      });
-      const before: string[] = [];
-      editor.state.doc.descendants((node) => {
-        before.push(node.type.name);
-      });
-      editor.view.dispatch(editor.state.tr.insertText("- ", position));
-      const after: string[] = [];
-      editor.state.doc.descendants((node) => {
-        after.push(node.type.name);
-      });
-      expect(after).toEqual(before);
-      expect(editor.state.doc.textContent).toContain("- ");
-    },
-  );
+  it.each(["```\ncode\n```", "> quoted"])("does not convert paragraphs inside %j", (value) => {
+    const editor = createEditor(value);
+    let position = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText) position = pos;
+    });
+    const before: string[] = [];
+    editor.state.doc.descendants((node) => {
+      before.push(node.type.name);
+    });
+    editor.view.dispatch(editor.state.tr.insertText("- ", position));
+    const after: string[] = [];
+    editor.state.doc.descendants((node) => {
+      after.push(node.type.name);
+    });
+    expect(after).toEqual(before);
+    expect(editor.state.doc.textContent).toContain("- ");
+  });
 
   it("waits for a non-composition transaction before changing paragraph structure", () => {
     const editor = createEditor("");
@@ -211,7 +191,6 @@ describe("composer list normalization", () => {
 
   it.each([
     ["+ ", "bulletList"],
-    ["* ", "bulletList"],
     ["1. ", "orderedList"],
   ])("keeps the typed %j when Backspace follows its list shortcut", (marker, list) => {
     const editor = createEditor("");

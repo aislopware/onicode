@@ -85,7 +85,6 @@ async function renderPhotoLoop(
         sizeBytes = new File(saved.uri).size ?? 0;
       }
       if (sizeBytes <= 0) {
-        await discardRenderedImage(saved.uri);
         throw new Error("The rendered photo has no bytes.");
       }
       // PNG ignores compress, so a resampled PNG can encode larger than its original.
@@ -93,21 +92,16 @@ async function renderPhotoLoop(
       if (size === null) {
         return { base64: saved.base64, sizeBytes, uri: saved.uri };
       }
-      await discardRenderedImage(saved.uri);
+      try {
+        const { File } = await import("expo-file-system");
+        const discarded = new File(saved.uri);
+        if (discarded.exists) discarded.delete();
+      } catch (error) {
+        console.warn("[composer-images] could not remove discarded render", error);
+      }
     }
   } finally {
     image.release();
-  }
-}
-
-/** Deletes a cache file `renderPhoto` or `fitComposerImage` wrote, once its bytes are stored or rejected. */
-export async function discardRenderedImage(uri: string): Promise<void> {
-  try {
-    const { File } = await import("expo-file-system");
-    const rendered = new File(uri);
-    if (rendered.exists) rendered.delete();
-  } catch (error) {
-    console.warn("[composer-images] could not remove a rendered image", error);
   }
 }
 

@@ -1,5 +1,5 @@
 import { RunId, type OrchestrationV2Run } from "@onicode/contracts";
-import * as DateTime from "effect/DateTime";
+import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

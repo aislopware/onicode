@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  boundedPullRequestHostSearch,
   debouncedPullRequestCompletionSearch,
   detectPullRequestComposerTrigger,
   insertPullRequestCompletion,
@@ -54,13 +53,6 @@ describe("insertPullRequestCompletion", () => {
       text: `thanks @julius ${suffix}`,
       cursor: "thanks @julius ".length,
     });
-  });
-});
-
-describe("boundedPullRequestHostSearch", () => {
-  it("keeps label and author searches from ending on half a surrogate pair", () => {
-    expect(boundedPullRequestHostSearch(`${"界".repeat(99)}😀`)).toBe("界".repeat(99));
-    expect(boundedPullRequestHostSearch("a".repeat(120))).toBe("a".repeat(100));
   });
 });
 

@@ -1,6 +1,6 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { CheckIcon, CircleArrowUpIcon, DownloadIcon, RotateCwIcon } from "~/icons";
-import type { AnimationEventHandler, CSSProperties, ReactNode } from "react";
+import { CheckIcon, CircleArrowUpIcon, DownloadIcon, RotateCwIcon } from "lucide-react";
+import type { AnimationEventHandler } from "react";
 
 const DOWNLOAD_PROGRESS_RADIUS = 14;
 const DOWNLOAD_PROGRESS_CIRCUMFERENCE = 2 * Math.PI * DOWNLOAD_PROGRESS_RADIUS;
@@ -52,20 +52,9 @@ function DesktopUpdateAvailableIcon() {
   );
 }
 
-/**
- * A 32px ring around a 16px glyph. `drainMs` empties the ring from `fraction` over that long,
- * for a countdown; without it the arc follows `fraction`.
- */
-export function UpdateProgressRing({
-  fraction,
-  drainMs,
-  children,
-}: {
-  readonly fraction: number;
-  readonly drainMs?: number | undefined;
-  readonly children: ReactNode;
-}) {
-  const offset = DOWNLOAD_PROGRESS_CIRCUMFERENCE * (1 - Math.min(1, Math.max(0, fraction)));
+function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number | null }) {
+  const normalizedPercent = normalizeDesktopUpdateDownloadPercent(percent);
+  const progressOffset = DOWNLOAD_PROGRESS_CIRCUMFERENCE * (1 - normalizedPercent / 100);
 
   return (
     <span className="relative grid size-8 place-items-center">
@@ -89,44 +78,24 @@ export function UpdateProgressRing({
           fill="none"
           stroke="currentColor"
           strokeDasharray={DOWNLOAD_PROGRESS_CIRCUMFERENCE}
+          strokeDashoffset={progressOffset}
           strokeLinecap="round"
           strokeWidth="1.5"
-          className={
-            drainMs === undefined
-              ? "[stroke-dashoffset:var(--ring-offset)] transition-[stroke-dashoffset] duration-300 ease-linear motion-reduce:transition-none"
-              : "[stroke-dashoffset:var(--ring-empty)] transition-[stroke-dashoffset] duration-(--ring-drain-ms) ease-linear starting:[stroke-dashoffset:var(--ring-offset)]"
-          }
-          style={
-            {
-              "--ring-offset": offset,
-              "--ring-empty": DOWNLOAD_PROGRESS_CIRCUMFERENCE,
-              "--ring-drain-ms": `${drainMs ?? 0}ms`,
-              // A round cap paints a dot at zero length.
-              opacity: fraction > 0 ? 1 : 0,
-            } as CSSProperties
-          }
+          className="transition-[stroke-dashoffset] duration-300 ease-out motion-reduce:transition-none"
         />
       </svg>
-      {children}
-    </span>
-  );
-}
-
-function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number | null }) {
-  return (
-    <UpdateProgressRing fraction={normalizeDesktopUpdateDownloadPercent(percent) / 100}>
       <DownloadIcon className="size-4" />
-    </UpdateProgressRing>
+    </span>
   );
 }
 
 function DesktopUpdateDownloadedIcon() {
   return (
     <span className="relative grid size-4 place-items-center">
-      {/* Start the arc (Hugeicons Refresh01's first path) 12 units in, past the stretch that runs
-          under the badge, so it ends in its own round cap about 2px from the badge. Covering it
-          with a ring instead left its tip peeking out and painted the ring over the button surface. */}
-      <RotateCwIcon className="size-4 [&>path:first-child]:[stroke-dasharray:100] [&>path:first-child]:[stroke-dashoffset:-12]" />
+      {/* Start the arc (lucide's first path) 15 units in, past the stretch that runs under the
+          badge, so it ends in its own round cap about 2px from the badge. Covering it with a
+          ring instead left its tip peeking out and painted the ring over the button surface. */}
+      <RotateCwIcon className="size-4 [&>path:first-child]:[stroke-dasharray:100] [&>path:first-child]:[stroke-dashoffset:-15]" />
       <span className="absolute -right-1 -bottom-1 grid size-2.5 place-items-center rounded-full bg-foreground text-background">
         <CheckIcon className="size-2" strokeWidth={3} />
       </span>

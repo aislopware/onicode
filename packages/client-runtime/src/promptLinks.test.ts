@@ -257,25 +257,6 @@ describe("findPromptLinkProjects", () => {
       "ssh",
     ]);
   });
-
-  it("keeps open copies with explicit null archivedAt in recency order and excludes archived ones", () => {
-    const projects = [
-      {
-        id: "archived",
-        archivedAt: "2026-01-02T00:00:00.000Z",
-        repositoryIdentity: identity("github.com/aislopware/onicode"),
-      },
-      { id: "recent", repositoryIdentity: identity("github.com/aislopware/onicode") },
-      {
-        id: "older",
-        archivedAt: null,
-        repositoryIdentity: identity("github.com/aislopware/onicode"),
-      },
-    ];
-    expect(
-      findPromptLinkProjects(projects, github("aislopware/onicode")).map((project) => project.id),
-    ).toEqual(["recent", "older"]);
-  });
 });
 
 describe("findPromptLinkPullRequestThread", () => {
@@ -354,23 +335,16 @@ describe("resolvePromptLinkModelSelection", () => {
       { slug: "small", name: "Small" },
       { slug: "big", name: "Big", aliases: ["opus"], isDefault: true },
     ],
-    modelsRetained?: boolean,
   ) => ({
     instanceId: ProviderInstanceId.make(instanceId),
     driver: ProviderDriverKind.make(driver),
     enabled: true,
-    installed: true,
-    auth: { status: "authenticated" as const },
     status,
-    ...(modelsRetained === undefined ? {} : { modelsRetained }),
     models,
   });
 
   it("maps the requested provider and model onto a usable instance", () => {
-    const providers = [
-      provider("broken", "claudeAgent", "error", undefined, true),
-      provider("work", "claudeAgent"),
-    ];
+    const providers = [provider("broken", "claudeAgent", "error"), provider("work", "claudeAgent")];
     expect(
       resolvePromptLinkModelSelection(providers, { provider: "claude", model: "small" }),
     ).toEqual({
@@ -396,35 +370,5 @@ describe("resolvePromptLinkModelSelection", () => {
     expect(
       resolvePromptLinkModelSelection(providers, { provider: "cursor", model: null }),
     ).toBeNull();
-    // An instance that lists no models yet leaves the default to the next one.
-    expect(
-      resolvePromptLinkModelSelection([provider("empty", "codex", "ready", []), ...providers], {
-        provider: "codex",
-        model: null,
-      }),
-    ).toEqual({ selection: { instanceId: "codex", model: "big" }, exact: true });
-  });
-
-  it("uses an instance that kept its models after a failed check, as the pickers do", () => {
-    const providers = [provider("codex", "codex", "error", undefined, true)];
-    expect(
-      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "small" }),
-    ).toEqual({ selection: { instanceId: "codex", model: "small" }, exact: true });
-    expect(
-      resolvePromptLinkModelSelection([...providers, provider("work", "codex", "warning")], {
-        provider: "codex",
-        model: "small",
-      })?.selection.instanceId,
-    ).toBe("work");
-    const signedOut = {
-      ...provider("signed-out", "codex", "warning"),
-      auth: { status: "unauthenticated" as const },
-    };
-    expect(
-      resolvePromptLinkModelSelection([signedOut, ...providers], {
-        provider: "codex",
-        model: "small",
-      })?.selection.instanceId,
-    ).toBe("codex");
   });
 });

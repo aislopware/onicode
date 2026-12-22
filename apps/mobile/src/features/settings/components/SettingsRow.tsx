@@ -1,12 +1,12 @@
-import { CommonActions, useNavigation, useRoute } from "@react-navigation/native";
-import { use, type ComponentProps, type ReactNode } from "react";
+import { useNavigation, useRoute } from "@react-navigation/native";
+import { use, type ComponentProps } from "react";
 import { Platform } from "react-native";
 
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { RowPressable } from "../../../components/ui/RowPressable";
 import { cn } from "../../../lib/cn";
-import type { SettingsPageTarget } from "./settings-page-targets";
+import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
 import { openSettings } from "../settings-navigation";
 
@@ -16,8 +16,8 @@ export function SettingsRow(props: {
   readonly label: string;
   readonly value?: string;
   readonly valuePosition?: "below" | "trailing";
-  readonly badge?: ReactNode;
   readonly target?: SettingsPageTarget;
+  readonly fullScreenTarget?: SettingsLegalDocumentTarget;
   readonly onPress?: () => void;
 }) {
   const navigation = useNavigation();
@@ -37,8 +37,9 @@ export function SettingsRow(props: {
   const onPress = () => {
     if (props.target) {
       if (inList) openSettings(navigation, props.target);
-      // Every target takes no params; a typed navigate stops relating unions past 25 routes.
-      else navigation.dispatch(CommonActions.navigate(props.target));
+      else navigation.navigate(props.target);
+    } else if (props.fullScreenTarget) {
+      navigation.navigate(props.fullScreenTarget);
     } else {
       props.onPress?.();
     }
@@ -54,9 +55,9 @@ export function SettingsRow(props: {
         onPress={onPress}
         className={cn("rounded-2xl", selected && "bg-thread-selected")}
       >
-        <ListRowLayout {...content} accessory={props.badge} />
+        <ListRowLayout {...content} />
       </RowPressable>
     );
   }
-  return <ListRow {...content} badge={props.badge} onPress={onPress} />;
+  return <ListRow {...content} onPress={onPress} />;
 }

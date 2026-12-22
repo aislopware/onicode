@@ -11,17 +11,15 @@ import {
   mergeToolActivityData,
 } from "@onicode/shared/toolActivity";
 import { ONICODE_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
-import { graphemeFloor } from "@onicode/shared/String";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
   type AcpChangedPaths,
 } from "./clientPolicy.ts";
-import {
-  type OrchestrationV2ProviderThreadNativeMetadata,
-  type ThreadTokenUsageSnapshot,
-  type ToolLifecycleItemType,
-  RUN_CODE_TOOL_NAME,
+import type {
+  OrchestrationV2ProviderThreadNativeMetadata,
+  ThreadTokenUsageSnapshot,
+  ToolLifecycleItemType,
 } from "@onicode/contracts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -226,13 +224,7 @@ export type AcpPlanUpdate =
       readonly explanation?: string | null;
       readonly plan: ReadonlyArray<{
         readonly step: string;
-        readonly status:
-          | "pending"
-          | "inProgress"
-          | "completed"
-          | "cancelled"
-          | "skipped"
-          | "failed";
+        readonly status: "pending" | "inProgress" | "completed" | "cancelled";
       }>;
     }
   | { readonly nativePlanId: string; readonly kind: "markdown"; readonly markdown: string }
@@ -314,16 +306,12 @@ export type AcpParsedSessionEvent =
       readonly rawPayload: unknown;
     };
 
-function headOf(text: string, limit: number): string {
-  return text.slice(0, graphemeFloor(text, limit));
-}
-
 const boundedContentMetadata = (value: string | null | undefined, maximumLength: number): string =>
-  value === null || value === undefined ? "" : headOf(value.trim(), maximumLength);
+  value?.trim().slice(0, maximumLength) ?? "";
 
 const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
 
-const boundedContentText = (value: string): string => headOf(value, MAX_ACP_CONTENT_TEXT_LENGTH);
+const boundedContentText = (value: string): string => value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
 
 const boundedContentUri = (value: string | null | undefined): string => {
   const uri = boundedContentMetadata(value, 4_096);
@@ -457,16 +445,12 @@ export function collectSessionConfigOptionValues(
 
 function normalizePlanStepStatus(
   raw: unknown,
-): "pending" | "inProgress" | "completed" | "cancelled" | "skipped" | "failed" {
+): "pending" | "inProgress" | "completed" | "cancelled" {
   switch (raw) {
     case "completed":
       return "completed";
     case "cancelled":
       return "cancelled";
-    case "skipped":
-      return "skipped";
-    case "failed":
-      return "failed";
     case "in_progress":
     case "inProgress":
       return "inProgress";
@@ -593,16 +577,8 @@ function locationsFromToolCallInput(input: {
   }
   if (input.content) {
     for (const entry of input.content) {
-      if (entry.type === "diff") {
-        if ("path" in entry) {
-          pushPath(entry.path);
-        } else {
-          for (const change of entry.changes) {
-            if ("path" in change) {
-              pushPath(change.path);
-            }
-          }
-        }
+      if (entry.type === "diff" && "path" in entry) {
+        pushPath(entry.path);
       }
     }
   }
@@ -617,10 +593,7 @@ function locationsFromToolCallInput(input: {
     pushPath(input.rawOutput.file_path);
   }
 
-  if (locations.length > 0) {
-    return locations;
-  }
-  return input.locations !== undefined ? [] : undefined;
+  return locations.length > 0 ? locations : undefined;
 }
 
 // Agents resend cumulative output; bound it to avoid flooding event ingestion.
@@ -1078,78 +1051,8 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const SHELL_ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const ACP_MCP_FALLBACK_CANDIDATE = /acp-mcp-call|ONICODE_ACP_MCP_CALL/i;
-const MAX_SHELL_NESTING_DEPTH = 4;
-const ACP_MCP_CALL_WORD = /(?:^|[\\/])acp-mcp-call(?:\.(?:cmd|bat|exe|sh))?$/i;
-const ACP_MCP_CALL_ENV_REF =
-  /^(?:\$\{?ONICODE_ACP_MCP_CALL(?::[-+?][^}]*)?\}?|\$env:ONICODE_ACP_MCP_CALL|%ONICODE_ACP_MCP_CALL%)$/i;
-const ACP_MCP_LAUNCHER_BASENAME =
-  /^(?:node|nodejs|bun|deno|electron|onicode(?:[-_ ]?dev)?)(?:\.(?:exe|cmd|bat))?$/i;
-const ACP_MCP_NODE_ENV_REF =
-  /ONICODE_ACP_MCP_NODE|^(?:\$\{?[A-Za-z_][A-Za-z0-9_]*(?:[:#%/][^}]*)?\}?|\$env:[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%)$/i;
-const SHELL_INTERPRETER_BASENAME = /^(?:sh|bash|zsh|dash|ash|ksh|mksh|fish)(?:\.exe)?$/i;
-const WINDOWS_CMD_BASENAME = /^cmd(?:\.exe)?$/i;
-const POWERSHELL_BASENAME = /^(?:pwsh|powershell)(?:\.exe)?$/i;
-const SHELL_CONTROL_PREFIXES = new Set([
-  "if",
-  "then",
-  "elif",
-  "else",
-  "do",
-  "while",
-  "until",
-  "{",
-  "!",
-]);
-const SUDO_VALUE_FLAGS = new Set([
-  "-u",
-  "-g",
-  "-C",
-  "-D",
-  "-h",
-  "-p",
-  "-r",
-  "-t",
-  "-T",
-  "-U",
-  "--user",
-  "--group",
-  "--chdir",
-  "--close-from",
-  "--host",
-  "--prompt",
-  "--role",
-  "--type",
-  "--command-timeout",
-  "--other-user",
-]);
-const TIMEOUT_VALUE_FLAGS = new Set(["-k", "-s", "--kill-after", "--signal"]);
-const LAUNCHER_VALUE_FLAGS = new Set([
-  "-r",
-  "--require",
-  "--import",
-  "--loader",
-  "--env-file",
-  "--conditions",
-  "-C",
-  "--config",
-  "--cwd",
-  "--preload",
-  "--inspect-port",
-]);
-const LAUNCHER_NON_EXEC_FLAGS = new Set([
-  "-e",
-  "--eval",
-  "-p",
-  "--print",
-  "-c",
-  "--check",
-  "-h",
-  "--help",
-  "-v",
-  "--version",
-]);
+const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?!\S)/gu;
+const SHELL_HEREDOC_START = /(?<![<'"])<<-?\s*['"\\]?([^\s'"\\<>;&|()]+)/u;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
@@ -1170,17 +1073,14 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
   return undefined;
 }
 
-/** Onicode's server, also as agy names it when it comes from Onicode's profile plugin. */
-const ONICODE_SERVER_NAME = /^(?:onicode(?:_onicode)?|oni[-_ ]?code)$/i;
-
 // Known Onicode inventory gates matches, so server-name separators can stay loose. Kiro titles "@onicode/<tool>".
 const ONICODE_MCP_TITLE_CALL =
-  /^(?:@|mcp[-_]{1,2})?(?:onicode(?:_onicode)?|oni[-_ ]?code)[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
+  /^(?:@|mcp[-_]{1,2})?onicode[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
 const ONICODE_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
 const ONICODE_MCP_TITLE_SUFFIX_CALL =
-  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \((?:onicode(?:_onicode)?|oni[-_ ]?code) MCP Server\)(?::|$)|[-_.](?:onicode(?:_onicode)?|oni[-_ ]?code)$)/i;
+  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(onicode[-_ ]?code MCP Server\)(?::|$)|[-_.]onicode[-_ ]?code$)/i;
 
 /**
  * glm and Kimi use bare names. Kimi appends streamed JSON arguments. Require a
@@ -1192,34 +1092,38 @@ const ONICODE_MCP_BARE_TITLE_CALL = /^(?<tool>[A-Za-z0-9_]+)(?::\s*\{|$)/;
 // Antigravity titles calls "Running <tool>" or, from agy 1.5.8, "Run mcp_<server>_<tool>"; prompts end in "?".
 const ANTIGRAVITY_TOOL_TITLE = /^Run(?:ning)? (?<name>[^\s?]+)\??$/;
 
-// Antigravity's call_mcp_tool; a directly called tool's arguments may carry the same field names.
-const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
+const ONICODE_MCP_TOOL_CALL_PROXY = "tool_call";
 
-/**
- * A permission request for Onicode's own `run_code`, read from the tracked call when the agent sent
- * one: Onicode judges the script at entry and asks on its own card.
- */
-export function isOnicodeRunCodeRequest(
-  params: EffectAcpSchema.RequestPermissionRequest,
-  tracked: AcpToolCallState | undefined,
-): boolean {
-  // A sparse `tool_call` notice can leave the MCP identity to the permission request itself.
-  const incoming = makeToolCallState({
-    toolCallId: params.toolCall.toolCallId,
-    title: params.toolCall.title,
-    kind: params.toolCall.kind,
-    rawInput: params.toolCall.rawInput,
-    _meta: params.toolCall._meta,
-  });
-  const toolCall = incoming === undefined ? tracked : mergeToolCallState(tracked, incoming);
-  // Auto-allowed, so only what the agent states counts: never a tool's arguments or a command.
-  const identity =
-    toolCall === undefined ? undefined : extractMcpToolCallIdentity(toolCall, { strict: true });
-  return (
-    identity !== undefined &&
-    ONICODE_SERVER_NAME.test(identity.server) &&
-    identity.tool === RUN_CODE_TOOL_NAME
-  );
+function unwrapOniToolCallProxy(
+  identity: AcpMcpToolCallIdentity,
+  rawInput: Record<string, unknown> | undefined,
+): AcpMcpToolCallIdentity {
+  if (!/^onicode[-_ ]?code$/i.test(identity.server) || identity.tool !== ONICODE_MCP_TOOL_CALL_PROXY) {
+    return identity;
+  }
+  // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under `arguments`.
+  const innerRaw =
+    typeof rawInput?.name === "string"
+      ? rawInput
+      : isRecord(rawInput?.arguments)
+        ? rawInput.arguments
+        : isRecord(rawInput?.tool_input)
+          ? rawInput.tool_input
+          : undefined;
+  const delegated = typeof innerRaw?.name === "string" ? innerRaw.name.trim() : "";
+  if (
+    delegated.length === 0 ||
+    delegated === ONICODE_MCP_TOOL_CALL_PROXY ||
+    delegated === "tool_search"
+  ) {
+    return identity;
+  }
+  const delegatedInput = isRecord(innerRaw?.arguments) ? innerRaw.arguments : {};
+  return {
+    server: "onicode",
+    tool: delegated,
+    input: delegatedInput,
+  };
 }
 
 /** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
@@ -1227,34 +1131,25 @@ export function extractMcpToolCallIdentity(
   toolCall: AcpToolCallState,
   options?: {
     readonly embeddedTerminalCommands?: ReadonlyArray<string>;
-    /**
-     * Reads only metadata and titles that name the server: never a shell command or a shell
-     * call's title, a bare tool name, or call_mcp_tool's fields under another title.
-     */
-    readonly strict?: boolean;
   },
 ): AcpMcpToolCallIdentity | undefined {
-  const strict = options?.strict === true;
-  const commandFallbacks = !strict;
   const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
   const meta = isRecord(toolCall.data.meta) ? toolCall.data.meta : undefined;
   const server = typeof rawInput?.server === "string" ? rawInput.server.trim() : "";
   const tool = typeof rawInput?.tool === "string" ? rawInput.tool.trim() : "";
   if (meta?.is_mcp_tool_call === true && server.length > 0 && tool.length > 0) {
-    return { server, tool };
+    return unwrapOniToolCallProxy({ server, tool }, rawInput);
   }
   // Antigravity reaches MCP tools its context budget left out through call_mcp_tool, an execute
   // call titled "MCP Tool <tool>" whose rawInput names the server, tool, and arguments.
   const proxiedServer = typeof rawInput?.ServerName === "string" ? rawInput.ServerName.trim() : "";
   const proxiedTool = typeof rawInput?.ToolName === "string" ? rawInput.ToolName.trim() : "";
-  const title = typeof toolCall.data.title === "string" ? toolCall.data.title : "";
-  if (
-    proxiedServer.length > 0 &&
-    proxiedTool.length > 0 &&
-    (!strict || ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool === proxiedTool)
-  ) {
+  if (proxiedServer.length > 0 && proxiedTool.length > 0) {
     const input = isRecord(rawInput?.Arguments) ? rawInput.Arguments : undefined;
-    return { server: proxiedServer, tool: proxiedTool, ...(input === undefined ? {} : { input }) };
+    return unwrapOniToolCallProxy(
+      { server: proxiedServer, tool: proxiedTool, ...(input === undefined ? {} : { input }) },
+      input,
+    );
   }
   // Kiro names the server in `_meta.kiro.serverName` and the call in `rawInput.tool_id`
   // ("<server>::<tool>"), with the tool's own input under `rawInput.arguments`.
@@ -1276,7 +1171,14 @@ export function extractMcpToolCallIdentity(
     : undefined;
   const metaServerId = typeof meta?.serverId === "string" ? meta.serverId.trim() : "";
   const metaToolName = typeof meta?.toolName === "string" ? meta.toolName.trim() : "";
-  if (ONICODE_SERVER_NAME.test(metaServerId) && metaToolName.length > 0) {
+  if (/^onicode[-_ ]?code$/i.test(metaServerId) && metaToolName.length > 0) {
+    if (
+      metaToolName === ONICODE_MCP_TOOL_CALL_PROXY ||
+      metaToolName.endsWith(`_${ONICODE_MCP_TOOL_CALL_PROXY}`) ||
+      metaToolName.endsWith(`.${ONICODE_MCP_TOOL_CALL_PROXY}`)
+    ) {
+      return unwrapOniToolCallProxy({ server: "onicode", tool: ONICODE_MCP_TOOL_CALL_PROXY }, rawInput);
+    }
     for (const knownTool of ONICODE_MCP_TOOL_NAMES) {
       const boundary = metaToolName.length - knownTool.length - 1;
       if (
@@ -1292,8 +1194,8 @@ export function extractMcpToolCallIdentity(
   const gooseExtension =
     typeof gooseToolCall?.extensionName === "string" ? gooseToolCall.extensionName.trim() : "";
   const assertsForeignOrigin =
-    (metaServerId.length > 0 && !ONICODE_SERVER_NAME.test(metaServerId)) ||
-    (gooseExtension.length > 0 && !ONICODE_SERVER_NAME.test(gooseExtension));
+    (metaServerId.length > 0 && !/^onicode[-_ ]?code$/i.test(metaServerId)) ||
+    (gooseExtension.length > 0 && !/^onicode[-_ ]?code$/i.test(gooseExtension));
   // goose metadata also tags built-ins; retain their command/file projections instead of classifying as MCP.
   if (assertsForeignOrigin) {
     if (metaServerId.length === 0 || metaToolName.length === 0) return undefined;
@@ -1315,32 +1217,22 @@ export function extractMcpToolCallIdentity(
   }
   // Agents may expose MCP tools as shell commands named after the tool (`mcp__onicode_<tool> args`);
   // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
-  const commandCall = commandFallbacks
-    ? ONICODE_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups
-    : undefined;
+  const commandCall = ONICODE_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
     const commandTool = ONICODE_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
     if (commandTool !== undefined && ONICODE_MCP_TOOL_NAMES.has(commandTool)) {
       return { server: "onicode", tool: commandTool };
     }
   }
-  // pi-acp titles a shell call with its command line.
-  const shellCall = toolCall.command !== undefined || toolCall.kind === "execute";
-  const candidates: ReadonlyArray<{ readonly value: string; readonly allowBare: boolean }> = [
-    ...(typeof toolCall.data.name === "string"
-      ? [{ value: toolCall.data.name, allowBare: false }]
-      : []),
-    ...[
-      meta?.toolName,
-      claudeCode?.toolName,
-      gooseToolCall?.toolName,
-      ...(commandFallbacks || !shellCall ? [toolCall.data.title] : []),
-    ]
-      .filter((value): value is string => typeof value === "string")
-      .map((value) => ({ value, allowBare: !strict })),
-  ];
+  const candidates = [
+    toolCall.data.name,
+    meta?.toolName,
+    claudeCode?.toolName,
+    gooseToolCall?.toolName,
+    toolCall.data.title,
+  ].filter((value): value is string => typeof value === "string");
   for (const candidate of candidates) {
-    const trimmed = candidate.value.trim();
+    const trimmed = candidate.trim();
     const qualified = /^mcp__(.+?)__(.+)$/i.exec(trimmed);
     // Hermes renames client MCP servers to editor_<sanitized name>_<8 hex of a per-session hash>.
     if (
@@ -1351,20 +1243,19 @@ export function extractMcpToolCallIdentity(
     ) {
       return { server: "onicode", tool: qualified[2] };
     }
-    if (qualified?.[1] && qualified[2] && !ONICODE_SERVER_NAME.test(qualified[1]))
+    if (qualified?.[1] && qualified[2] && !/^onicode[-_ ]?code$/i.test(qualified[1]))
       return { server: qualified[1], tool: qualified[2] };
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
-    const qualifiedMatch =
-      ONICODE_MCP_TITLE_CALL.exec(name) ?? ONICODE_MCP_TITLE_SUFFIX_CALL.exec(name);
-    // A bare name may be another server's tool of the same name.
-    const match =
-      qualifiedMatch ?? (candidate.allowBare ? ONICODE_MCP_BARE_TITLE_CALL.exec(name) : null);
+    const qualifiedMatch = ONICODE_MCP_TITLE_CALL.exec(name) ?? ONICODE_MCP_TITLE_SUFFIX_CALL.exec(name);
+    if (qualifiedMatch?.groups?.tool === ONICODE_MCP_TOOL_CALL_PROXY) {
+      return unwrapOniToolCallProxy({ server: "onicode", tool: ONICODE_MCP_TOOL_CALL_PROXY }, rawInput);
+    }
+    const match = qualifiedMatch ?? ONICODE_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && ONICODE_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "onicode", tool: candidateTool };
     }
   }
-  if (!commandFallbacks) return undefined;
   const commands = [
     ...(toolCall.command === undefined ? [] : [toolCall.command]),
     // pi-acp reports the exec command line only as the verbatim title.
@@ -1373,781 +1264,43 @@ export function extractMcpToolCallIdentity(
   ];
   for (const command of commands) {
     const identity = acpMcpFallbackCall(command);
-    if (identity !== undefined) return identity;
+    if (identity !== undefined) return unwrapOniToolCallProxy(identity, identity.input);
   }
   return undefined;
 }
 
-interface ShellWord {
-  readonly start: number;
-  readonly end: number;
-  readonly raw: string;
-  readonly value: string;
-}
-
-type ShellStdinSource =
-  | { readonly kind: "heredoc"; body: string }
-  | { readonly kind: "hereString"; readonly body: string }
-  | { readonly kind: "other" };
-
-interface ShellSimpleCommand {
-  readonly words: Array<ShellWord>;
-  stdin: ShellStdinSource | undefined;
-  readonly substitutions: Array<string>;
-}
-
-interface PendingShellHeredoc {
-  readonly delimiter: string;
-  readonly stripTabs: boolean;
-  readonly target: { readonly kind: "heredoc"; body: string } | undefined;
-}
-
-function isShellWordBreak(ch: string): boolean {
-  return (
-    ch === " " ||
-    ch === "\t" ||
-    ch === "\r" ||
-    ch === "\n" ||
-    ch === ";" ||
-    ch === "&" ||
-    ch === "|" ||
-    ch === "<" ||
-    ch === ">" ||
-    ch === "(" ||
-    ch === ")"
-  );
-}
-
-/** Finds the matching `)` for a `$(`, `$((`, `<(`, or `>(` group, skipping quotes and heredocs. */
-function findCommandSubstitutionEnd(command: string, openParen: number): number {
-  const stack: Array<"paren" | "dquote"> = ["paren"];
-  const pendingHeredocs: Array<{ readonly delimiter: string; readonly stripTabs: boolean }> = [];
-  let i = openParen + 1;
-  while (i < command.length && stack.length > 0) {
-    const ch = command[i]!;
-    if (stack.at(-1) === "dquote") {
-      if (ch === "\\" && i + 1 < command.length) {
-        i += 2;
+// The first `acp-mcp-call <Onicode tool>` in a command. Heredoc bodies and comment lines are text the shell
+// does not run, and other names (`grep "acp-mcp-call" notes.txt`) are mentions, not Onicode calls.
+function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined {
+  let heredocEnd: string | undefined;
+  let lineStart = 0;
+  for (const line of command.split("\n")) {
+    const offset = lineStart;
+    lineStart += line.length + 1;
+    if (heredocEnd !== undefined) {
+      if (line.trim() === heredocEnd) heredocEnd = undefined;
+      continue;
+    }
+    if (line.trimStart().startsWith("#")) continue;
+    heredocEnd = SHELL_HEREDOC_START.exec(line)?.[1];
+    for (const match of line.matchAll(ACP_MCP_FALLBACK_CALL)) {
+      const tool = match[1];
+      if (tool === undefined || !(ONICODE_MCP_TOOL_NAMES.has(tool) || tool === ONICODE_MCP_TOOL_CALL_PROXY)) {
         continue;
       }
-      if (ch === '"') {
-        stack.pop();
-        i += 1;
-        continue;
-      }
-      if (ch === "$" && command[i + 1] === "(") {
-        stack.push("paren");
-        i += 2;
-        continue;
-      }
-      i += 1;
-      continue;
-    }
-    if (ch === "#" && (i === openParen + 1 || isShellWordBreak(command[i - 1]!))) {
-      while (i < command.length && command[i] !== "\n") i += 1;
-      continue;
-    }
-    if (ch === "\n") {
-      i += 1;
-      while (pendingHeredocs.length > 0 && i <= command.length) {
-        const heredoc = pendingHeredocs.shift()!;
-        while (i < command.length) {
-          const nl = command.indexOf("\n", i);
-          const rawLine = nl === -1 ? command.slice(i) : command.slice(i, nl);
-          i = nl === -1 ? command.length : nl + 1;
-          const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-          const comparable = heredoc.stripTabs ? line.replace(/^\t+/, "") : line;
-          if (comparable === heredoc.delimiter) break;
-        }
-      }
-      continue;
-    }
-    if (ch === "<" && command[i + 1] === "<" && command[i + 2] !== "<") {
-      const stripTabs = command[i + 2] === "-";
-      i = skipShellHorizontalSpace(command, i + (stripTabs ? 3 : 2));
-      if (i < command.length && !isShellWordBreak(command[i]!)) {
-        const delimStart = i;
-        let delimiter = "";
-        while (i < command.length && !isShellWordBreak(command[i]!)) {
-          const dch = command[i]!;
-          if (dch === "'") {
-            i += 1;
-            const litStart = i;
-            while (i < command.length && command[i] !== "'") i += 1;
-            delimiter += command.slice(litStart, i);
-            if (i < command.length) i += 1;
-          } else if (dch === '"') {
-            i += 1;
-            while (i < command.length && command[i] !== '"') {
-              if (command[i] === "\\" && i + 1 < command.length) {
-                delimiter += command[i + 1]!;
-                i += 2;
-              } else {
-                delimiter += command[i]!;
-                i += 1;
-              }
-            }
-            if (i < command.length) i += 1;
-          } else if (dch === "\\" && i + 1 < command.length) {
-            delimiter += command[i + 1]!;
-            i += 2;
-          } else {
-            delimiter += dch;
-            i += 1;
-          }
-        }
-        if (i > delimStart) {
-          pendingHeredocs.push({ delimiter, stripTabs });
-        }
-      }
-      continue;
-    }
-    if (ch === "'") {
-      i += 1;
-      while (i < command.length && command[i] !== "'") i += 1;
-      if (i < command.length) i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      stack.push("dquote");
-      i += 1;
-      continue;
-    }
-    if (ch === "\\" && i + 1 < command.length) {
-      i += 2;
-      continue;
-    }
-    if (ch === "(") {
-      stack.push("paren");
-      i += 1;
-      continue;
-    }
-    if (ch === ")") {
-      stack.pop();
-      if (stack.length === 0) return i;
-      i += 1;
-      continue;
-    }
-    i += 1;
-  }
-  return command.length;
-}
-
-function readShellWord(
-  command: string,
-  start: number,
-  substitutions: Array<string>,
-): { readonly word: ShellWord; readonly next: number } {
-  let i = start;
-  let value = "";
-  while (i < command.length) {
-    const ch = command[i]!;
-    if (ch === "'") {
-      i += 1;
-      const litStart = i;
-      while (i < command.length && command[i] !== "'") i += 1;
-      value += command.slice(litStart, i);
-      if (i < command.length) i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      i += 1;
-      while (i < command.length && command[i] !== '"') {
-        const inner = command[i]!;
-        if (inner === "\\" && i + 1 < command.length) {
-          const next = command[i + 1]!;
-          if (next === "\n") {
-            i += 2;
-            continue;
-          }
-          if (next === "\r" && command[i + 2] === "\n") {
-            i += 3;
-            continue;
-          }
-          if (next === '"' || next === "\\" || next === "$" || next === "`") {
-            value += next;
-            i += 2;
-            continue;
-          }
-        }
-        if (inner === "$" && command[i + 1] === "(") {
-          const closeParen = findCommandSubstitutionEnd(command, i + 1);
-          if (command[i + 2] !== "(") {
-            substitutions.push(command.slice(i + 2, closeParen));
-          }
-          const after = Math.min(closeParen + 1, command.length);
-          value += command.slice(i, after);
-          i = after;
-          continue;
-        }
-        value += inner;
-        i += 1;
-      }
-      if (i < command.length) i += 1;
-      continue;
-    }
-    if (ch === "\\") {
-      if (i + 1 < command.length) {
-        const next = command[i + 1]!;
-        if (next === "\n") {
-          i += 2;
-          continue;
-        }
-        if (next === "\r" && command[i + 2] === "\n") {
-          i += 3;
-          continue;
-        }
-        value += next;
-        i += 2;
-        continue;
-      }
-      i += 1;
-      continue;
-    }
-    if (ch === "$" && command[i + 1] === "(") {
-      const closeParen = findCommandSubstitutionEnd(command, i + 1);
-      if (command[i + 2] !== "(") {
-        substitutions.push(command.slice(i + 2, closeParen));
-      }
-      const after = Math.min(closeParen + 1, command.length);
-      value += command.slice(i, after);
-      i = after;
-      continue;
-    }
-    if (isShellWordBreak(ch)) break;
-    value += ch;
-    i += 1;
-  }
-  return {
-    word: { start, end: i, raw: command.slice(start, i), value },
-    next: i,
-  };
-}
-
-function skipShellHorizontalSpace(command: string, index: number): number {
-  let i = index;
-  while (i < command.length) {
-    const ch = command[i]!;
-    if (ch === " " || ch === "\t" || ch === "\r") {
-      i += 1;
-    } else if (ch === "\\" && command[i + 1] === "\n") {
-      i += 2;
-    } else if (ch === "\\" && command[i + 1] === "\r" && command[i + 2] === "\n") {
-      i += 3;
-    } else {
-      break;
-    }
-  }
-  return i;
-}
-
-function extractPipedCatStdin(command: ShellSimpleCommand): ShellStdinSource | undefined {
-  if (command.stdin === undefined || command.stdin.kind === "other") return undefined;
-  const pos = skipShellCommandPrefixes(command.words);
-  const head = command.words[pos];
-  if (head === undefined || wordBasename(head.value) !== "cat") return undefined;
-  const rest = command.words.slice(pos + 1);
-  if (rest.length === 0 || (rest.length === 1 && rest[0]!.value === "-")) {
-    return command.stdin;
-  }
-  return undefined;
-}
-
-function parseShellSimpleCommands(command: string): ReadonlyArray<ShellSimpleCommand> {
-  const commands: Array<ShellSimpleCommand> = [];
-  const pendingHeredocs: Array<PendingShellHeredoc> = [];
-  let current: ShellSimpleCommand = { words: [], stdin: undefined, substitutions: [] };
-  let expectRedirectTarget = false;
-
-  const finishCommand = () => {
-    if (
-      current.words.length > 0 ||
-      current.stdin !== undefined ||
-      current.substitutions.length > 0
-    ) {
-      commands.push(current);
-      current = { words: [], stdin: undefined, substitutions: [] };
-    }
-    expectRedirectTarget = false;
-  };
-
-  let i = 0;
-  while (i < command.length) {
-    i = skipShellHorizontalSpace(command, i);
-    if (i >= command.length) break;
-    const ch = command[i]!;
-
-    if (ch === "#") {
-      while (i < command.length && command[i] !== "\n") i += 1;
-      continue;
-    }
-
-    if (ch === "\n") {
-      finishCommand();
-      i += 1;
-      while (pendingHeredocs.length > 0 && i <= command.length) {
-        const heredoc = pendingHeredocs.shift()!;
-        const bodyLines: Array<string> = [];
-        while (i < command.length) {
-          const nl = command.indexOf("\n", i);
-          const rawLine = nl === -1 ? command.slice(i) : command.slice(i, nl);
-          i = nl === -1 ? command.length : nl + 1;
-          const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-          const comparable = heredoc.stripTabs ? line.replace(/^\t+/, "") : line;
-          if (comparable === heredoc.delimiter) break;
-          bodyLines.push(line);
-        }
-        if (heredoc.target !== undefined) {
-          heredoc.target.body = bodyLines.join("\n");
-        }
-      }
-      continue;
-    }
-
-    // Shell command separators.
-    if (ch === ";" || ch === "(" || ch === ")") {
-      finishCommand();
-      i += 1;
-      continue;
-    }
-    if (ch === "|") {
-      const isLogicalOr = command[i + 1] === "|";
-      const pipedSource = !isLogicalOr ? extractPipedCatStdin(current) : undefined;
-      finishCommand();
-      if (pipedSource !== undefined) {
-        current.stdin = pipedSource;
-      }
-      i += isLogicalOr || command[i + 1] === "&" ? 2 : 1;
-      continue;
-    }
-    if (ch === "&") {
-      if (command[i + 1] === ">") {
-        i += command[i + 2] === ">" ? 3 : 2;
-        expectRedirectTarget = true;
-        continue;
-      }
-      finishCommand();
-      i += command[i + 1] === "&" ? 2 : 1;
-      continue;
-    }
-
-    // Process substitution `<(...)` / `>(...)` expands to a path argument, not a redirection.
-    if ((ch === "<" || ch === ">") && command[i + 1] === "(") {
-      const closeParen = findCommandSubstitutionEnd(command, i + 1);
-      current.substitutions.push(command.slice(i + 2, closeParen));
-      const after = Math.min(closeParen + 1, command.length);
-      if (expectRedirectTarget) {
-        expectRedirectTarget = false;
-      } else {
-        const raw = command.slice(i, after);
-        current.words.push({ start: i, end: after, raw, value: raw });
-      }
-      i = after;
-      continue;
-    }
-
-    // Optional file-descriptor prefix immediately before `<` or `>` (e.g. `2>&1`, `3<<EOF`, `0>&3`).
-    let fdEnd = i;
-    while (fdEnd < command.length && command[fdEnd]! >= "0" && command[fdEnd]! <= "9") {
-      fdEnd += 1;
-    }
-    const hasExplicitFd = fdEnd > i && (command[fdEnd] === "<" || command[fdEnd] === ">");
-    const redirAt = hasExplicitFd ? fdEnd : i;
-    const redirCh = command[redirAt];
-    if (redirCh === "<" || redirCh === ">") {
-      const fd = hasExplicitFd ? Number(command.slice(i, fdEnd)) : undefined;
-      const isStdin = fd === 0 || (redirCh === "<" && fd === undefined);
-      if (redirCh === "<" && command[redirAt + 1] === "<") {
-        if (command[redirAt + 2] === "<") {
-          // Here-string `<<< word`
-          i = skipShellHorizontalSpace(command, redirAt + 3);
-          if (i < command.length && !isShellWordBreak(command[i]!)) {
-            const { word, next } = readShellWord(command, i, current.substitutions);
-            if (isStdin) {
-              current.stdin = { kind: "hereString", body: word.value };
-            }
-            i = next;
-          }
-          expectRedirectTarget = false;
-          continue;
-        }
-        // Heredoc `<<` or `<<-`
-        const stripTabs = command[redirAt + 2] === "-";
-        i = skipShellHorizontalSpace(command, redirAt + (stripTabs ? 3 : 2));
-        if (i < command.length && !isShellWordBreak(command[i]!)) {
-          const { word, next } = readShellWord(command, i, current.substitutions);
-          if (word.raw.length > 0) {
-            const target: { readonly kind: "heredoc"; body: string } | undefined = isStdin
-              ? { kind: "heredoc", body: "" }
-              : undefined;
-            if (target !== undefined) current.stdin = target;
-            pendingHeredocs.push({ delimiter: word.value, stripTabs, target });
-          }
-          i = next;
-        }
-        expectRedirectTarget = false;
-        continue;
-      }
-      if (isStdin) {
-        current.stdin = { kind: "other" };
-      }
-      const nextCh = command[redirAt + 1];
-      i = redirAt + (nextCh === ">" || nextCh === "<" || nextCh === "&" || nextCh === "|" ? 2 : 1);
-      expectRedirectTarget = true;
-      continue;
-    }
-
-    const { word, next } = readShellWord(command, i, current.substitutions);
-    i = next;
-    if (expectRedirectTarget) {
-      expectRedirectTarget = false;
-      continue;
-    }
-    current.words.push(word);
-  }
-  finishCommand();
-  return commands;
-}
-
-function stripOuterShellQuotes(raw: string): string {
-  if (raw.length >= 2) {
-    const first = raw[0];
-    const last = raw.at(-1);
-    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
-      return raw.slice(1, -1);
-    }
-  }
-  return raw;
-}
-
-function wordBasename(text: string): string {
-  const slash = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"));
-  return slash === -1 ? text : text.slice(slash + 1);
-}
-
-function wordTextCandidates(word: ShellWord): ReadonlyArray<string> {
-  if (!word.raw.includes("\\")) return [word.value];
-  const rawUnquoted = stripOuterShellQuotes(word.raw);
-  return rawUnquoted === word.value ? [word.value] : [word.value, rawUnquoted];
-}
-
-function isAcpMcpCallWord(word: ShellWord): boolean {
-  return wordTextCandidates(word).some(
-    (text) => ACP_MCP_CALL_WORD.test(text) || ACP_MCP_CALL_ENV_REF.test(text),
-  );
-}
-
-function isAcpMcpLauncherWord(word: ShellWord): boolean {
-  return wordTextCandidates(word).some(
-    (text) => ACP_MCP_NODE_ENV_REF.test(text) || ACP_MCP_LAUNCHER_BASENAME.test(wordBasename(text)),
-  );
-}
-
-function findShellWrapperCommandPos(
-  words: ReadonlyArray<ShellWord>,
-  pos: number,
-): number | undefined {
-  const head = words[pos];
-  if (head === undefined) return undefined;
-  const bases = wordTextCandidates(head).map(wordBasename);
-  if (bases.some((base) => SHELL_INTERPRETER_BASENAME.test(base))) {
-    let i = pos + 1;
-    let hasCommandFlag = false;
-    while (i < words.length) {
-      const flag = words[i]!;
-      if (flag.value === "--") {
-        i += 1;
-        break;
-      }
-      if (flag.value === "-o" || flag.value === "+o") {
-        i += 2;
-        continue;
-      }
-      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(flag.value)) {
-        hasCommandFlag = true;
-        i += 1;
-        continue;
-      }
-      if (flag.value.startsWith("-") || flag.value.startsWith("+")) {
-        i += 1;
-        continue;
-      }
-      break;
-    }
-    return hasCommandFlag && i < words.length ? i : undefined;
-  }
-  if (bases.some((base) => WINDOWS_CMD_BASENAME.test(base))) {
-    let i = pos + 1;
-    while (i < words.length) {
-      const flag = words[i]!.value.toLowerCase();
-      if (flag === "/c" || flag === "/k") {
-        return i + 1 < words.length ? i + 1 : undefined;
-      }
-      if (/^\/[a-z]/.test(flag)) {
-        i += 1;
-        continue;
-      }
-      break;
-    }
-    return undefined;
-  }
-  if (bases.some((base) => POWERSHELL_BASENAME.test(base))) {
-    let i = pos + 1;
-    while (i < words.length) {
-      const flag = words[i]!.value.toLowerCase();
-      if (flag === "-c" || flag === "-command") {
-        return i + 1 < words.length ? i + 1 : undefined;
-      }
-      if (flag === "-executionpolicy" || flag === "-ep" || flag === "-workingdirectory") {
-        i += 2;
-        continue;
-      }
-      if (flag.startsWith("-")) {
-        i += 1;
-        continue;
-      }
-      break;
-    }
-    return undefined;
-  }
-  return undefined;
-}
-
-function skipShellCommandPrefixes(words: ReadonlyArray<ShellWord>, start = 0): number {
-  let pos = start;
-  while (pos < words.length) {
-    const word = words[pos]!;
-    if (SHELL_ENV_ASSIGNMENT.test(word.raw)) {
-      pos += 1;
-      continue;
-    }
-    if (word.raw === word.value && SHELL_CONTROL_PREFIXES.has(word.value)) {
-      pos += 1;
-      continue;
-    }
-    const base = wordBasename(word.value);
-    if (base === "env") {
-      pos += 1;
-      while (pos < words.length) {
-        const flag = words[pos]!;
-        if (flag.value === "--") {
-          pos += 1;
-          break;
-        }
-        if (flag.value === "-u" || flag.value === "-C" || flag.value === "-S") {
-          pos += 2;
-          continue;
-        }
-        if (flag.value.startsWith("-") || SHELL_ENV_ASSIGNMENT.test(flag.raw)) {
-          pos += 1;
-          continue;
-        }
-        break;
-      }
-      continue;
-    }
-    if (word.value === "command" || word.value === "exec") {
-      const isExec = word.value === "exec";
-      let nextPos = pos + 1;
-      let isLookup = false;
-      while (nextPos < words.length) {
-        const flag = words[nextPos]!;
-        if (flag.value === "--") {
-          nextPos += 1;
-          break;
-        }
-        if (!isExec && /^-[A-Za-z]*[vV][A-Za-z]*$/.test(flag.value)) {
-          isLookup = true;
-          break;
-        }
-        if (isExec && flag.value === "-a") {
-          nextPos += 2;
-          continue;
-        }
-        if (flag.value.startsWith("-")) {
-          nextPos += 1;
-          continue;
-        }
-        break;
-      }
-      if (isLookup) break;
-      pos = nextPos;
-      continue;
-    }
-    if (base === "sudo") {
-      pos += 1;
-      while (pos < words.length) {
-        const flag = words[pos]!;
-        if (flag.value === "--") {
-          pos += 1;
-          break;
-        }
-        if (SUDO_VALUE_FLAGS.has(flag.value)) {
-          pos += 2;
-          continue;
-        }
-        if (flag.value.startsWith("-") || SHELL_ENV_ASSIGNMENT.test(flag.raw)) {
-          pos += 1;
-          continue;
-        }
-        break;
-      }
-      continue;
-    }
-    if (base === "timeout") {
-      pos += 1;
-      while (pos < words.length) {
-        const flag = words[pos]!;
-        if (flag.value === "--") {
-          pos += 1;
-          break;
-        }
-        if (TIMEOUT_VALUE_FLAGS.has(flag.value)) {
-          pos += 2;
-          continue;
-        }
-        if (flag.value.startsWith("-")) {
-          pos += 1;
-          continue;
-        }
-        break;
-      }
-      // Consume the timeout duration argument (e.g. `60`, `30s`).
-      if (pos < words.length) pos += 1;
-      continue;
-    }
-    if (base === "nohup" || word.value === "time" || base === "nice") {
-      const isNice = base === "nice";
-      pos += 1;
-      if (isNice && words[pos]?.value === "-n") pos += 2;
-      else if (isNice && words[pos]?.value.startsWith("-")) pos += 1;
-      else if (words[pos]?.value === "-p") pos += 1;
-      continue;
-    }
-    break;
-  }
-  return pos;
-}
-
-function findLauncherCallIndex(
-  words: ReadonlyArray<ShellWord>,
-  headPos: number,
-): number | undefined {
-  const head = words[headPos]!;
-  let argPos = headPos + 1;
-  while (argPos < words.length) {
-    const flag = words[argPos]!;
-    if (flag.value === "--") {
-      argPos += 1;
-      break;
-    }
-    if (LAUNCHER_NON_EXEC_FLAGS.has(flag.value)) {
-      return undefined;
-    }
-    if (LAUNCHER_VALUE_FLAGS.has(flag.value)) {
-      argPos += 2;
-      continue;
-    }
-    if (flag.value.startsWith("-")) {
-      argPos += 1;
-      continue;
-    }
-    break;
-  }
-  const isBunOrDeno = wordTextCandidates(head).some((text) =>
-    /^(?:bun|deno)(?:\.exe)?$/i.test(wordBasename(text)),
-  );
-  if (isBunOrDeno && words[argPos]?.value === "run") {
-    argPos += 1;
-    while (argPos < words.length) {
-      const flag = words[argPos]!;
-      if (flag.value === "--") {
-        argPos += 1;
-        break;
-      }
-      if (LAUNCHER_NON_EXEC_FLAGS.has(flag.value)) return undefined;
-      if (LAUNCHER_VALUE_FLAGS.has(flag.value)) {
-        argPos += 2;
-        continue;
-      }
-      if (flag.value.startsWith("-")) {
-        argPos += 1;
-        continue;
-      }
-      break;
-    }
-  }
-  const first = words[argPos];
-  if (first === undefined) return undefined;
-  if (isAcpMcpCallWord(first)) return argPos;
-  const second = words[argPos + 1];
-  if (!first.value.startsWith("-") && second !== undefined && isAcpMcpCallWord(second)) {
-    return argPos + 1;
-  }
-  return undefined;
-}
-
-// The first `acp-mcp-call <Onicode tool>` in command position. Quoted text, heredoc bodies,
-// comments, and arguments to other programs (`grep "acp-mcp-call" notes.txt`, `echo ...`) are not
-// Onicode calls, and each command's JSON argument is isolated from trailing commands/redirections.
-function acpMcpFallbackCall(command: string, depth = 0): AcpMcpToolCallIdentity | undefined {
-  if (depth > MAX_SHELL_NESTING_DEPTH || !ACP_MCP_FALLBACK_CANDIDATE.test(command)) {
-    return undefined;
-  }
-  for (const simple of parseShellSimpleCommands(command)) {
-    let pos = 0;
-    let callIndex: number | undefined;
-    for (let unwrap = 0; unwrap <= MAX_SHELL_NESTING_DEPTH; unwrap += 1) {
-      pos = skipShellCommandPrefixes(simple.words, pos);
-      const head = simple.words[pos];
-      if (head === undefined) break;
-
-      const wrapperScriptPos = findShellWrapperCommandPos(simple.words, pos);
-      if (wrapperScriptPos !== undefined) {
-        const scriptWord = simple.words[wrapperScriptPos]!;
-        const nested = acpMcpFallbackCall(scriptWord.value, depth + 1);
-        if (nested !== undefined) return nested;
-        if (simple.words.length > wrapperScriptPos + 1) {
-          pos = wrapperScriptPos;
-          continue;
-        }
-        break;
-      }
-
-      if (isAcpMcpCallWord(head)) {
-        callIndex = pos;
-      } else if (isAcpMcpLauncherWord(head)) {
-        callIndex = findLauncherCallIndex(simple.words, pos);
-      }
-      break;
-    }
-
-    if (callIndex !== undefined) {
-      const tool = simple.words[callIndex + 1]?.value;
-      if (tool !== undefined && ONICODE_MCP_TOOL_NAMES.has(tool)) {
-        const argWords = simple.words.slice(callIndex + 2);
-        const firstArg = argWords[0];
-        let input: Record<string, unknown> | undefined;
-        if (firstArg?.value === "-") {
-          input =
-            simple.stdin !== undefined && simple.stdin.kind !== "other"
-              ? acpMcpFallbackInput(simple.stdin.body)
-              : undefined;
-        } else if (firstArg !== undefined) {
-          input =
-            acpMcpFallbackInput(firstArg.value) ??
-            acpMcpFallbackInput(firstArg.raw) ??
-            (argWords.length > 1
-              ? acpMcpFallbackInput(command.slice(firstArg.start, argWords.at(-1)!.end))
-              : undefined);
-        }
-        return { server: "onicode", tool, ...(input === undefined ? {} : { input }) };
-      }
-    }
-
-    for (const sub of simple.substitutions) {
-      const nested = acpMcpFallbackCall(sub, depth + 1);
-      if (nested !== undefined) return nested;
+      // Arguments may span lines (multi-line JSON), end at the line (a following command), or come
+      // from a heredoc on stdin (`acp-mcp-call <tool> - <<'EOF'`).
+      const args = command.slice(offset + match.index + match[0].length);
+      const stdin =
+        heredocEnd === undefined || !/^\s+-(?!\S)/.test(args)
+          ? []
+          : command.slice(lineStart).split("\n");
+      const stdinEnd = stdin.findIndex((stdinLine) => stdinLine.trim() === heredocEnd);
+      const input =
+        acpMcpFallbackInput(args) ??
+        acpMcpFallbackInput(args.split("\n", 1)[0]) ??
+        acpMcpFallbackInput(stdin.slice(0, stdinEnd === -1 ? undefined : stdinEnd).join("\n"));
+      return { server: "onicode", tool, ...(input === undefined ? {} : { input }) };
     }
   }
   return undefined;
@@ -2171,26 +1324,6 @@ function isEmptyRecord(value: unknown): boolean {
   return isRecord(value) && Object.keys(value).length === 0;
 }
 
-function isAcpToolCallLocation(value: unknown): value is EffectAcpSchema.ToolCallLocation {
-  return isRecord(value) && typeof value.path === "string" && value.path.trim().length > 0;
-}
-
-function isAcpToolCallContent(value: unknown): value is EffectAcpSchema.ToolCallContent {
-  if (!isRecord(value)) return false;
-  switch (value.type) {
-    case "diff":
-      return typeof value.path === "string" || Array.isArray(value.changes);
-    case "content":
-      return isRecord(value.content) && typeof value.content.type === "string";
-    case "terminal":
-      return typeof value.terminalId === "string";
-    case "_oni_unknown":
-      return typeof value.originalType === "string";
-    default:
-      return false;
-  }
-}
-
 /** ACP lets a permission request name its tool call by ID only; omitted (not null) fields come from the tracked call. */
 export function withTrackedPermissionToolCall(
   params: EffectAcpSchema.RequestPermissionRequest,
@@ -2207,20 +1340,14 @@ export function withTrackedPermissionToolCall(
     kind === undefined &&
     tracked.kind !== undefined &&
     (params.subject?.type !== "command" || tracked.kind === "execute");
-  const inheritedLocations =
-    locations === undefined && Array.isArray(tracked.data.locations)
-      ? tracked.data.locations.filter(isAcpToolCallLocation)
-      : [];
   // Omit synthetic path-less diffs added by normalizers unless the tracked call itself was unknown.
   const inheritedContent =
     content === undefined && Array.isArray(tracked.data.content)
-      ? tracked.data.content
-          .filter(isAcpToolCallContent)
-          .filter(
-            (entry) =>
-              tracked.changedPaths === "unknown" ||
-              acpChangedPathsOfToolCall({ content: [entry] }) !== "unknown",
-          )
+      ? tracked.data.content.filter(
+          (entry) =>
+            tracked.changedPaths === "unknown" ||
+            acpChangedPathsOfToolCall({ content: [entry] }) !== "unknown",
+        )
       : [];
   return {
     ...params,
@@ -2233,8 +1360,14 @@ export function withTrackedPermissionToolCall(
       ...(missingRawInput && tracked.data.rawInput !== undefined
         ? { rawInput: tracked.data.rawInput }
         : {}),
-      ...(inheritedLocations.length > 0 ? { locations: inheritedLocations } : {}),
-      ...(inheritedContent.length > 0 ? { content: inheritedContent } : {}),
+      ...(locations === undefined &&
+      Array.isArray(tracked.data.locations) &&
+      tracked.data.locations.length > 0
+        ? { locations: tracked.data.locations as ReadonlyArray<EffectAcpSchema.ToolCallLocation> }
+        : {}),
+      ...(inheritedContent.length > 0
+        ? { content: inheritedContent as ReadonlyArray<EffectAcpSchema.ToolCallContent> }
+        : {}),
     },
   };
 }
@@ -2462,15 +1595,6 @@ export function extractPermissionFilePaths(
   return entries;
 }
 
-const MAX_PERMISSION_LOCATION_LINES = 20;
-
-export function joinPermissionPaths(paths: ReadonlyArray<string>, prefix = ""): string {
-  const lines = paths.slice(0, MAX_PERMISSION_LOCATION_LINES).map((path) => `${prefix}${path}`);
-  const remaining = paths.length - lines.length;
-  if (remaining > 0) lines.push(`+${remaining} more`);
-  return lines.join("\n");
-}
-
 export function parsePermissionRequest(
   params: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionRequest {
@@ -2515,7 +1639,7 @@ export function parsePermissionRequest(
     titleNamesReadPath(sentTitle, readPaths[0]!)
       ? sentTitle
       : readPaths.length > 0
-        ? joinPermissionPaths(readPaths, "Read ")
+        ? readPaths.map((path) => `Read ${path}`).join("\n")
         : undefined;
   const specificPresentationTitle =
     toolCall?.title !== undefined && !GENERIC_TOOL_SUMMARIES.has(toolCall.title)
@@ -2529,7 +1653,7 @@ export function parsePermissionRequest(
       ? undefined
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
         toolCall.command)) ??
-    (fileChangePaths.length > 0 ? joinPermissionPaths(fileChangePaths) : undefined) ??
+    (fileChangePaths.length > 0 ? fileChangePaths.join("\n") : undefined) ??
     readDetail ??
     specificPresentationTitle ??
     sentTitle ??
@@ -2649,14 +1773,6 @@ function boundToolCallRawPayload(
       ...(rawOutputBounded ? { rawOutput: boundedRawOutput } : {}),
     },
   };
-}
-
-function safeAcpTokenCount(value: unknown): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    return undefined;
-  }
-  const count = Math.round(value);
-  return Number.isSafeInteger(count) ? count : undefined;
 }
 
 export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotification): {
@@ -2874,29 +1990,21 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       break;
     }
     case "usage_update": {
-      // Zero-token frames (usage limits, errors) carry no context reading and must not reset it.
-      const usedTokens = safeAcpTokenCount(upd.used);
-      if (usedTokens === undefined || usedTokens <= 0) {
-        break;
-      }
-      const maxTokens = safeAcpTokenCount(upd.size);
-      const currency = boundedContentMetadata(upd.cost?.currency, 32);
+      const currency = upd.cost?.currency.trim().slice(0, 32);
       events.push({
         _tag: "UsageUpdated",
         usage: {
-          usedTokens,
-          ...(maxTokens !== undefined && maxTokens > 0 ? { maxTokens } : {}),
-          ...(upd.cost && Number.isFinite(upd.cost.amount) && currency
-            ? { cost: { amount: upd.cost.amount, currency } }
-            : {}),
+          usedTokens: upd.used,
+          ...(upd.size > 0 ? { maxTokens: upd.size } : {}),
+          ...(upd.cost && currency ? { cost: { amount: upd.cost.amount, currency } } : {}),
         },
         rawPayload: params,
       });
       break;
     }
     case "session_info_update": {
-      const title = boundedContentMetadata(upd.title, 1_024);
-      const updatedAt = boundedContentMetadata(upd.updatedAt, 128);
+      const title = upd.title?.trim().slice(0, 1_024);
+      const updatedAt = upd.updatedAt?.trim().slice(0, 128);
       events.push({
         _tag: "SessionInfoUpdated",
         metadata: {
@@ -2908,8 +2016,8 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       break;
     }
     case "notice": {
-      const title = boundedContentMetadata(upd.title, 1_024);
-      const description = boundedContentMetadata(upd.description, 4_096);
+      const title = upd.title.trim().slice(0, 1_024);
+      const description = upd.description?.trim().slice(0, 4_096);
       if (title.length === 0) break;
       events.push({
         _tag: "NoticeReceived",

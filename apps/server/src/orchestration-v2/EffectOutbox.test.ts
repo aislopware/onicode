@@ -4,14 +4,12 @@ import {
   CheckpointScopeId,
   CommandId,
   EventId,
-  MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  RuntimeRequestId,
   ThreadId,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
@@ -1286,111 +1284,6 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         assert.equal(reclaimed.request.type, "terminal.cleanup");
         assert.equal(reclaimed.attemptCount, 2);
         yield* outbox.succeed({ effectId: reclaimed.id, workerId: "recovery-worker" });
-      }),
-  );
-
-  it.effect("lists a message's steers while they are pending or running", () =>
-    Effect.gen(function* () {
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const threadId = ThreadId.make("thread:outbox-steers-in-flight");
-      const messageId = MessageId.make("message:outbox-steers-in-flight");
-      const effectId = "effect:outbox-steers-in-flight";
-      const steer = (id: string, steered: MessageId) => ({
-        id,
-        commandId: CommandId.make(`command:${id}`),
-        threadId,
-        request: {
-          type: "provider-turn.steer" as const,
-          providerSessionId: ProviderSessionId.make("provider-session:outbox-steers"),
-          providerThreadId: ProviderThreadId.make("provider-thread:outbox-steers"),
-          providerTurnId: ProviderTurnId.make("provider-turn:outbox-steers"),
-          messageId: steered,
-        },
-      });
-      yield* outbox.enqueue([
-        steer(effectId, messageId),
-        steer(`${effectId}:other`, MessageId.make("message:outbox-steers-other")),
-      ]);
-      const inFlight = outbox.steersInFlight({ threadId, messageId });
-      assert.deepEqual(yield* inFlight, [effectId]);
-
-      const claimed = yield* outbox.claimNext({ workerId: "steer-worker" });
-      assert.equal(Option.getOrThrow(claimed).id, effectId);
-      assert.deepEqual(yield* inFlight, [effectId]);
-
-      yield* outbox.succeed({ effectId, workerId: "steer-worker" });
-      assert.deepEqual(yield* inFlight, []);
-      // Later tests share this outbox.
-      yield* outbox.claimNext({ workerId: "steer-worker" });
-      yield* outbox.succeed({ effectId: `${effectId}:other`, workerId: "steer-worker" });
-    }),
-  );
-
-  it.effect(
-    "lets runtime-request.respond and provider-turn.interrupt overtake running steers",
-    () =>
-      Effect.gen(function* () {
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const threadId = ThreadId.make("thread:outbox-steer-overtake");
-        const providerSessionId = ProviderSessionId.make("provider-session:outbox-overtake");
-        const providerThreadId = ProviderThreadId.make("provider-thread:outbox-overtake");
-        const providerTurnId = ProviderTurnId.make("provider-turn:outbox-overtake");
-        const steerId = "effect:outbox-steer-overtake:steer";
-        const respondId = "effect:outbox-steer-overtake:respond";
-        const interruptId = "effect:outbox-steer-overtake:interrupt";
-
-        yield* outbox.enqueue([
-          {
-            id: steerId,
-            commandId: CommandId.make("command:outbox-overtake:steer"),
-            threadId,
-            request: {
-              type: "provider-turn.steer" as const,
-              providerSessionId,
-              providerThreadId,
-              providerTurnId,
-              messageId: MessageId.make("message:outbox-overtake"),
-            },
-          },
-        ]);
-
-        const claimedSteer = yield* outbox.claimNext({ workerId: "overtake-worker-1" });
-        assert.equal(Option.getOrThrow(claimedSteer).id, steerId);
-
-        yield* outbox.enqueue([
-          {
-            id: respondId,
-            commandId: CommandId.make("command:outbox-overtake:respond"),
-            threadId,
-            request: {
-              type: "runtime-request.respond" as const,
-              providerSessionId,
-              requestId: RuntimeRequestId.make("request:outbox-overtake"),
-              decision: "accept" as const,
-            },
-          },
-          {
-            id: interruptId,
-            commandId: CommandId.make("command:outbox-overtake:interrupt"),
-            threadId,
-            request: {
-              type: "provider-turn.interrupt" as const,
-              providerSessionId,
-              providerThreadId,
-              providerTurnId,
-            },
-          },
-        ]);
-
-        // Both user answer and Stop must be claimable while steer is running.
-        const claimedRespond = yield* outbox.claimNext({ workerId: "overtake-worker-2" });
-        assert.equal(Option.getOrThrow(claimedRespond).id, respondId);
-        yield* outbox.succeed({ effectId: respondId, workerId: "overtake-worker-2" });
-
-        const claimedInterrupt = yield* outbox.claimNext({ workerId: "overtake-worker-3" });
-        assert.equal(Option.getOrThrow(claimedInterrupt).id, interruptId);
-        yield* outbox.succeed({ effectId: interruptId, workerId: "overtake-worker-3" });
-        yield* outbox.succeed({ effectId: steerId, workerId: "overtake-worker-1" });
       }),
   );
 });

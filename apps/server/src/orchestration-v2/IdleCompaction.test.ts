@@ -14,7 +14,6 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
-  TurnItemId,
   type OrchestrationV2DomainEvent,
   type ScheduledTask,
 } from "@onicode/contracts";
@@ -228,7 +227,6 @@ function seedEventsFromRecords(
 function makeIdleCompactionRuntime(input: {
   readonly settings: Partial<Parameters<typeof ServerSettings.layerTest>[0]>;
   readonly tasks?: ReadonlyMap<ScheduledTaskId, ScheduledTask>;
-  readonly findSettled?: ScheduledTaskService.ScheduledTaskService["Service"]["findSettled"];
   readonly onHistoryRead?: () => void;
   readonly onDispatch?: (commandId: CommandId) => void;
 }) {
@@ -252,7 +250,7 @@ function makeIdleCompactionRuntime(input: {
             return ProjectionStore.ProjectionStoreV2.of({
               ...store,
               getThreadRecords: (targetThreadId, fields, options) => {
-                if ((fields as ReadonlyArray<string>).includes("runs")) input.onHistoryRead?.();
+                input.onHistoryRead?.();
                 return store.getThreadRecords(targetThreadId, fields, options);
               },
             });
@@ -275,20 +273,10 @@ function makeIdleCompactionRuntime(input: {
             });
           }),
         ).pipe(Layer.provide(baseRuntime));
-  const scheduledTasksLayer =
-    input.findSettled === undefined
-      ? scheduledTaskLookupLayer(input.tasks ?? new Map())
-      : Layer.effect(
-          ScheduledTaskService.ScheduledTaskService,
-          Effect.gen(function* () {
-            const base = yield* ScheduledTaskService.ScheduledTaskService;
-            return { ...base, findSettled: input.findSettled! };
-          }),
-        ).pipe(Layer.provide(scheduledTaskLookupLayer(input.tasks ?? new Map())));
   return Layer.mergeAll(
     baseRuntime,
     ServerSettings.layerTest(input.settings),
-    scheduledTasksLayer,
+    scheduledTaskLookupLayer(input.tasks ?? new Map()),
     layerProjectionStore,
     layerOrchestrator,
   );
@@ -307,42 +295,9 @@ describe("idleCompactionWindow", () => {
     const switched = records(cache);
     switched.thread = { ...switched.thread, providerInstanceId: ProviderInstanceId.make("codex") };
     expect(idleCompactionWindow(switched, NOW_MS)).toBeNull();
-    const modelSwitched = records(cache);
-    modelSwitched.thread = {
-      ...modelSwitched.thread,
-      modelSelection: { instanceId, model: "claude-sonnet-4-6" },
-    };
-    expect(idleCompactionWindow(modelSwitched, NOW_MS)).toBeNull();
     const compacted = records(cache);
     compacted.messages = [{ ...compacted.messages[0]!, text: "/compact" }];
     expect(idleCompactionWindow(compacted, NOW_MS)).toBeNull();
-    const compactedWithArgs = records(cache);
-    compactedWithArgs.messages = [
-      { ...compactedWithArgs.messages[0]!, text: "/compact keep the API schema" },
-    ];
-    expect(idleCompactionWindow(compactedWithArgs, NOW_MS)).toBeNull();
-    // Claude compacted on its own after the last usage report, and reported no new count.
-    const autoCompacted = records(cache);
-    const compaction = {
-      id: TurnItemId.make("compaction"),
-      threadId,
-      runId,
-      nodeId: NodeId.make("root-node"),
-      providerThreadId,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 5,
-      status: "completed",
-      title: "Context compacted",
-      startedAt: at(1),
-      completedAt: at(1),
-      updatedAt: at(1),
-      type: "compaction",
-      driver: ProviderDriverKind.make("claudeAgent"),
-    } as const;
-    autoCompacted.turnItems = [compaction];
-    expect(idleCompactionWindow(autoCompacted, NOW_MS)).toBeNull();
     const steered = records(cache);
     steered.runs = [
       ...steered.runs,
@@ -359,34 +314,6 @@ describe("idleCompactionWindow", () => {
     // A turn Claude itself reported as cancelled did run, so it stays the latest.
     steered.runs = steered.runs.map((run) => ({ ...run, startedAt: at(-MINUTE_MS) }));
     expect(idleCompactionWindow(steered, NOW_MS)).toBeNull();
-    // A held message resumed after a later run ended: the run that ended last is the latest.
-    const resumed = records(cache);
-    resumed.runs = [
-      ...resumed.runs,
-      {
-        ...resumed.runs[0]!,
-        id: RunId.make("run-2"),
-        ordinal: 2,
-        userMessageId: MessageId.make("message-2"),
-        status: "interrupted",
-        startedAt: at(-2 * MINUTE_MS),
-        completedAt: at(-MINUTE_MS),
-      },
-    ];
-    expect(idleCompactionWindow(resumed, NOW_MS)?.runId).toBe(runId);
-    resumed.runs = [
-      ...resumed.runs,
-      {
-        ...resumed.runs[0]!,
-        id: RunId.make("run-3"),
-        ordinal: 3,
-        userMessageId: MessageId.make("message-3"),
-        status: "queued",
-        startedAt: null,
-        completedAt: null,
-      },
-    ];
-    expect(idleCompactionWindow(resumed, NOW_MS)).toBeNull();
     const archived = records(cache);
     archived.thread = { ...archived.thread, archivedAt: at() };
     expect(idleCompactionWindow(archived, NOW_MS)).toBeNull();
@@ -466,10 +393,7 @@ describe("IdleCompactionService", () => {
                 : {
                     [selectedInstance]: {
                       driver,
-                      enabled:
-                        "enabled" in test && typeof test.enabled === "boolean"
-                          ? test.enabled
-                          : true,
+                      enabled: true,
                       config: { idleCompaction: test.override },
                     },
                   },
@@ -514,10 +438,7 @@ describe("IdleCompactionService", () => {
     },
   );
 
-  it.effect.each([
-    { case: "keeps the latest run's compaction when an earlier run reports completed again" },
-    { case: "compacts an earlier run resumed after a later one was interrupted", resumed: true },
-  ])("$case", ({ resumed }) =>
+  it.effect("keeps the latest run's compaction when an earlier run reports completed again", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const base = records({ cacheExpiresInMs: 10 * MINUTE_MS });
@@ -529,7 +450,6 @@ describe("IdleCompactionService", () => {
         id: laterRunId,
         ordinal: 2,
         userMessageId: laterMessageId,
-        ...(resumed ? { status: "interrupted" as const, completedAt: at(-MINUTE_MS) } : {}),
       };
       const cancelledRun = {
         ...earlierRun,
@@ -582,7 +502,7 @@ describe("IdleCompactionService", () => {
         yield* TestClock.adjust(9 * MINUTE_MS);
         yield* Deferred.await(dispatchedSignal);
       }).pipe(Effect.provide(runtimeLayer));
-      expect(dispatched).toEqual([`server:idle-compact:idle-thread:run-${resumed ? 1 : 2}`]);
+      expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-2"]);
     }),
   );
 
@@ -703,140 +623,5 @@ describe("IdleCompactionService", () => {
       }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
       expect(dispatches).toBe(test.dispatches);
     }),
-  );
-
-  it.effect(
-    "keeps a scheduled run's compaction under onReturn when an older run completes during findSettled and honors Never changes during that wait",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(NOW_MS);
-        const taskId = ScheduledTaskId.make("task-1");
-        const base = records({ cacheExpiresInMs: 60 * MINUTE_MS });
-        const earlierRun = base.runs[0]!;
-        const scheduledRunId = RunId.make("run-2");
-        const scheduledMessageId = MessageId.make("message-2");
-        const scheduledRun = {
-          ...earlierRun,
-          id: scheduledRunId,
-          ordinal: 2,
-          userMessageId: scheduledMessageId,
-        };
-        const data: IdleCompactionRecords = {
-          ...base,
-          runs: [earlierRun, scheduledRun],
-          messages: [
-            base.messages[0]!,
-            {
-              ...base.messages[0]!,
-              id: scheduledMessageId,
-              runId: scheduledRunId,
-              scheduledTaskId: taskId,
-            },
-          ],
-          providerThreads: [{ ...base.providerThreads[0]!, lastRunOrdinal: 2 }],
-        };
-        const task: ScheduledTask = {
-          id: taskId,
-          title: "Daily check",
-          prompt: "Check the build",
-          enabled: true,
-          schedule: { type: "interval" as const, everyMs: 2 * 60 * MINUTE_MS },
-          projectId: data.thread.projectId,
-          threadId,
-          threadMode: "continue" as const,
-          sendMode: "queue" as const,
-          workspaceStrategy: { type: "root" as const },
-          modelSelection,
-          runtimeMode: "full-access" as const,
-          interactionMode: "default" as const,
-          createdBy: "user" as const,
-          creationSource: "web" as const,
-          createdAt: DateTime.formatIso(at(-MINUTE_MS)),
-          updatedAt: DateTime.formatIso(at()),
-          lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
-          nextRunAt: DateTime.formatIso(at(2 * 60 * MINUTE_MS)),
-          lastRunStatus: "succeeded" as const,
-          lastRunError: null,
-          runCount: 1,
-        };
-
-        const runScenario = (changeToOffDuringWait: boolean) =>
-          Effect.gen(function* () {
-            const dispatched: Array<string> = [];
-            const waitingInFindSettled = yield* Deferred.make<void>();
-            const releaseFindSettled = yield* Deferred.make<void>();
-            const done = yield* Deferred.make<void>();
-            const tracer = Tracer.make({
-              span(options) {
-                const span = new Tracer.NativeSpan(options);
-                const end = span.end.bind(span);
-                span.end = (...args) => {
-                  end(...args);
-                  if (span.name === "IdleCompactionService.compactWhenDue") {
-                    Deferred.doneUnsafe(done, Effect.void);
-                  }
-                };
-                return span;
-              },
-            });
-            const runtimeLayer = makeIdleCompactionRuntime({
-              settings: { idleCompaction: "onReturn" },
-              findSettled: () =>
-                Effect.gen(function* () {
-                  yield* Deferred.succeed(waitingInFindSettled, undefined);
-                  yield* Deferred.await(releaseFindSettled);
-                  return task;
-                }),
-              onDispatch: (commandId) => {
-                dispatched.push(commandId);
-              },
-            });
-            yield* Effect.gen(function* () {
-              const sink = yield* EventSink.EventSinkV2;
-              const serverSettings = yield* ServerSettings.ServerSettingsService;
-              yield* sink.write({ events: seedEventsFromRecords(data, "scheduled-wait") });
-              const service = yield* IdleCompactionService.make;
-              yield* service.start();
-              yield* Effect.yieldNow;
-              yield* sink.write({
-                events: [
-                  {
-                    id: EventId.make("scheduled-completed"),
-                    type: "run.updated",
-                    threadId,
-                    runId: scheduledRunId,
-                    occurredAt: at(),
-                    payload: scheduledRun,
-                  },
-                ],
-              });
-              yield* Deferred.await(waitingInFindSettled);
-              // An older non-scheduled run updates late while the scheduled run waits.
-              yield* sink.write({
-                events: [
-                  {
-                    id: EventId.make("earlier-completed"),
-                    type: "run.updated",
-                    threadId,
-                    runId: earlierRun.id,
-                    occurredAt: at(),
-                    payload: earlierRun,
-                  },
-                ],
-              });
-              if (changeToOffDuringWait) {
-                yield* serverSettings.updateSettings({ idleCompaction: "off" });
-              }
-              yield* Deferred.succeed(releaseFindSettled, undefined);
-              yield* Deferred.await(done);
-            }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
-            return dispatched;
-          });
-
-        expect(yield* runScenario(false)).toEqual([
-          `server:idle-compact:${threadId}:${scheduledRunId}`,
-        ]);
-        expect(yield* runScenario(true)).toEqual([]);
-      }),
   );
 });

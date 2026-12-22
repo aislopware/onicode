@@ -1,38 +1,24 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  StackActions,
-  useFocusEffect,
-  useNavigation,
-  type StaticScreenProps,
-} from "@react-navigation/native";
-import {
-  issueEventSentence,
-  linksChangeRequestsOnItsHost,
-} from "@onicode/client-runtime/issue-presentation";
-import { scopeProjectRef } from "@onicode/client-runtime/environment";
-import { withProjectIssueHost } from "@onicode/client-runtime/issue-links";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { issueEventSentence } from "@onicode/client-runtime/issue-presentation";
+import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@onicode/client-runtime/state/issues";
-import { threadTitleText } from "@onicode/client-runtime/operations";
-import {
-  EnvironmentId,
-  ProjectId,
-  type IssueComment,
-  type IssueCommentAudience,
-  type IssueDetail,
-  type IssueEvent,
-  type IssueEventReference,
-  type IssueLinkedPullRequest,
-  type IssueReaction,
-  type IssueState,
-  type IssueSummary,
+import { visibleLinkedThreads } from "@onicode/client-runtime/state/threads";
+import type {
+  IssueComment,
+  IssueCommentAudience,
+  IssueEvent,
+  IssueEventReference,
+  IssueLinkedPullRequest,
+  IssueReaction,
+  IssueState,
+  IssueSummary,
 } from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
-import { shareContent } from "../../lib/shareContent";
+import { Platform, Pressable, Share, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -56,10 +42,10 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useEnvironmentServerConfig, useProject } from "../../state/entities";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
-import { useLinkedThreads } from "../../state/use-linked-threads";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { usePullToRefresh } from "../../state/use-pull-to-refresh";
 import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
@@ -149,12 +135,7 @@ function IssueStateControl(props: {
       <Menu
         title={gt`Issue state`}
         // The name is the id: unique within a workflow, and a NUL separator would end the native string.
-        // Menus open from a disabled trigger, so the choices carry the busy state themselves.
-        actions={moves.map((move) => ({
-          id: move.name,
-          title: move.name,
-          attributes: { disabled: props.busy },
-        }))}
+        actions={moves.map((move) => ({ id: move.name, title: move.name }))}
         onPressAction={({ nativeEvent }) => {
           if (moves.some((move) => move.name === nativeEvent.event))
             props.onMove(nativeEvent.event);
@@ -267,15 +248,13 @@ function IssueIdentity(props: {
 
 function LinkedPullRequests(props: {
   readonly params: IssueParams;
-  readonly issue: Pick<IssueDetail, "tracker" | "host">;
   readonly links: ReadonlyArray<IssueLinkedPullRequest>;
 }) {
   const m = useMessages();
   const gt = useGT();
   const navigation = useNavigation();
-  const navigateToPullRequest = useNavigateToPullRequest();
-  // Another tracker's links open by their URL, as their host may not be the issue's.
-  const inApp = linksChangeRequestsOnItsHost(props.issue);
+  // Only a git host's tracker shares its host with the change request it links.
+  const sameHost = sourceControlClients.find(props.params.tracker) !== undefined;
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>
@@ -289,17 +268,17 @@ function LinkedPullRequests(props: {
             accessibilityRole="button"
             accessibilityLabel={gt`${{ status: status.label }} pull request ${{ number: String(link.number) }}, ${{ title: link.title }}`}
             onPress={() =>
-              inApp
+              sameHost
                 ? navigation.dispatch(
                     StackActions.push("PullRequest", {
                       environmentId: props.params.environmentId,
                       projectId: props.params.projectId,
                       repository: link.repository,
                       number: link.number,
-                      host: props.issue.host,
+                      ...(props.params.host ? { host: props.params.host } : {}),
                     }),
                   )
-                : void navigateToPullRequest(link.url, props.params)
+                : void tryOpenExternalUrl(link.url)
             }
             className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
           >
@@ -324,45 +303,40 @@ function LinkedPullRequests(props: {
 }
 
 /** The threads this issue is linked to, most recently active first; hidden while there are none. */
-function LinkedThreads(props: {
-  readonly params: IssueParams;
-  readonly host: string;
-  readonly url: string;
-}) {
+function LinkedThreads(props: { readonly params: IssueParams; readonly host: string }) {
   const gt = useGT();
-  const messages = useMessages();
   const openThread = useOpenThread();
   const { environmentId, input } = issueTarget(props.params);
-  const listsThreads = useEnvironmentServerConfig(environmentId) != null;
-  const key = {
-    tracker: input.tracker,
-    host: props.host,
-    scope: input.scope,
-    key: input.key,
-    url: props.url,
-  };
-  const { threads, error, refresh } = useLinkedThreads(
-    environmentId,
-    listsThreads ? issueEnvironment.linkedThreads({ environmentId, input: key }) : null,
-    JSON.stringify({ environmentId, key }),
+  const listsThreads =
+    useEnvironmentServerConfig(environmentId)?.environment.capabilities.issueLinkedThreads === true;
+  const relations = useEnvironmentQuery(
+    listsThreads
+      ? issueEnvironment.linkedThreads({
+          environmentId,
+          input: { tracker: input.tracker, host: props.host, scope: input.scope, key: input.key },
+        })
+      : null,
   );
-  if (threads.length === 0 && error === null) return null;
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
+  const loadedThreadRefs = useAtomValue(
+    environmentThreadShells.environmentThreadRefsAtom(environmentId),
+  );
+  const threads = visibleLinkedThreads(
+    relations.data?.threads ?? [],
+    environmentId,
+    loadedThreadRefs,
+    hiddenKeys,
+    hidingAnywhere,
+  );
+  if (threads.length === 0) return null;
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>
         <T>Linked threads</T>
       </PullRequestSectionHeading>
-      {error !== null ? (
-        <View className="items-start gap-2 rounded-2xl bg-grouped-card p-3">
-          <Text className="text-sm">
-            <T>Couldn't load linked threads</T>
-          </Text>
-          <Text className="text-xs text-foreground-muted">{error}</Text>
-          <Button label={gt`Retry`} size="compact" onPress={refresh} />
-        </View>
-      ) : null}
       {threads.map((thread) => {
-        const title = threadTitleText(thread.title, messages);
+        const title = thread.title || gt`Untitled thread`;
         return (
           <Pressable
             key={thread.id}
@@ -409,7 +383,7 @@ function IssueCommentCard(props: {
       }
     >
       <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-        <PullRequestAvatar actor={comment.author} size={22} decorative />
+        <PullRequestAvatar actor={comment.author} size={22} />
         <Text className="min-w-0 flex-1 text-sm font-oni-medium" numberOfLines={1}>
           {comment.author?.login ?? gt`Unknown author`}
         </Text>
@@ -437,45 +411,44 @@ function IssueCommentCard(props: {
 
 function IssueEventRow({
   params,
-  issue,
   event,
 }: {
   readonly params: IssueParams;
-  readonly issue: Pick<IssueDetail, "tracker" | "host">;
   readonly event: IssueEvent;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
-  const navigateToPullRequest = useNavigateToPullRequest();
   const sentence = issueEventSentence(event, messages);
   const source = event.reference;
   const at = event.detail === null ? -1 : sentence.indexOf(event.detail);
-  const inApp = linksChangeRequestsOnItsHost(issue);
+  // Only a git host's tracker shares its host with the change request it links.
+  const sameHost = sourceControlClients.find(params.tracker) !== undefined;
   const openSource = (target: IssueEventReference) => {
+    const host = params.host ? { host: params.host } : {};
     if (target.kind === "issue") {
       navigation.dispatch(
         StackActions.push("Issue", {
           environmentId: params.environmentId,
           projectId: params.projectId,
           tracker: params.tracker,
-          host: params.host ?? issue.host,
+          ...host,
           scope: target.repository,
           issueKey: String(target.number),
         }),
       );
-    } else if (inApp) {
+    } else if (sameHost) {
       navigation.dispatch(
         StackActions.push("PullRequest", {
           environmentId: params.environmentId,
           projectId: params.projectId,
           repository: target.repository,
           number: target.number,
-          host: issue.host,
+          ...host,
         }),
       );
     } else {
-      void navigateToPullRequest(target.url, params);
+      void tryOpenExternalUrl(target.url);
     }
   };
   return (
@@ -539,26 +512,7 @@ function IssueLoadingBody() {
 
 // Selecting another issue reuses this route, so the draft, older comments and errors are keyed.
 export function IssueRouteScreen({ route }: StaticScreenProps<IssueParams>) {
-  const navigation = useNavigation();
-  const project = useProject(
-    scopeProjectRef(
-      EnvironmentId.make(route.params.environmentId),
-      ProjectId.make(route.params.projectId),
-    ),
-  );
-  // A link that left the host out is the issue a row or a link with the host opens.
-  const params = withProjectIssueHost(route.params, project);
-  const resolvedHost = params.host;
-  const routeHost = route.params.host;
-  // The Issues list marks its row from the route. Only while focused: a placeholder screen
-  // throws on any navigation action.
-  useFocusEffect(() => {
-    if (resolvedHost !== undefined && routeHost === undefined)
-      navigation.setParams({ host: resolvedHost });
-  });
-  // Another workspace's issue under the same key is another issue, with its own comments.
-  const key = `${issueParamsKey(params)}\u0000${params.workspace ?? ""}`;
-  return <IssueRoute key={key} params={params} />;
+  return <IssueRoute key={issueParamsKey(route.params)} params={route.params} />;
 }
 
 function IssueRoute({ params }: { readonly params: IssueParams }) {
@@ -610,7 +564,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
         ...detail.events.map((event) => ({
           key: `e:${event.id}`,
           at: event.createdAt,
-          content: <IssueEventRow params={params} issue={detail} event={event} />,
+          content: <IssueEventRow params={params} event={event} />,
         })),
       ].sort((left, right) => Date.parse(left.at) - Date.parse(right.at))
     : [];
@@ -710,7 +664,11 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                         id: "share",
                         title: gt`Share…`,
                         icon: "square.and.arrow.up",
-                        onPress: () => void shareContent({ url }).catch(() => undefined),
+                        onPress: () =>
+                          // Android ignores `url`; iOS shows a `message` URL as plain text.
+                          void Share.share(
+                            Platform.OS === "ios" ? { url } : { message: url },
+                          ).catch(() => undefined),
                       },
                     ]
                   : []),
@@ -761,7 +719,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                 <IssueIdentity
                   issue={issue}
                   access={access}
-                  busy={busy !== null || loadingOlder}
+                  busy={busy === "state"}
                   onMove={moveTo}
                   onEditLabels={() => navigation.navigate("IssueLabels", identity)}
                   onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
@@ -796,13 +754,9 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                       }
                     />
                     {detail.linkedPullRequests.length > 0 ? (
-                      <LinkedPullRequests
-                        params={params}
-                        issue={detail}
-                        links={detail.linkedPullRequests}
-                      />
+                      <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
                     ) : null}
-                    <LinkedThreads params={params} host={detail.host} url={detail.url} />
+                    <LinkedThreads params={params} host={detail.host} />
                     <WorkflowRunsAbout
                       item={{
                         subject: detail.url,
@@ -815,7 +769,13 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                     <View className="gap-3">
                       <PullRequestSectionHeading>
                         {detail.commentCount > 0
-                          ? gt`${plural({ count: detail.commentCount }, { one: part`Activity · ${{ count: detail.commentCount }} comment`, other: part`Activity · ${{ count: detail.commentCount }} comments` })}`
+                          ? gt`${plural(
+                              { count: detail.commentCount },
+                              {
+                                one: part`Activity · ${{ count: detail.commentCount }} comment`,
+                                other: part`Activity · ${{ count: detail.commentCount }} comments`,
+                              },
+                            )}`
                           : gt`Activity`}
                       </PullRequestSectionHeading>
                       {nextCursor !== null ? (

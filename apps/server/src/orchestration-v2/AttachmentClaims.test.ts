@@ -81,11 +81,10 @@ describe("AttachmentClaims", () => {
         NodeFS.mkdirSync(attachmentsDir, { recursive: true });
         NodeFS.writeFileSync(path, source);
         NodeFS.writeFileSync(`${path}.txt`, "¦§ 49 ¤");
-        NodeFS.writeFileSync(`${path}.v44.txt`, "ії 49 ¤");
-        NodeFS.writeFileSync(`${path}.v45.txt`, "ії 49 €");
-        NodeFS.writeFileSync(`${path}.v46.txt`, "ії 49 €");
-        NodeFS.writeFileSync(`${path}.v47.txt`, "ії 49 €");
-        NodeFS.writeFileSync(`${path}.v49.txt`, "stale\tcolumn");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v2.txt`), "ії 49 ¤");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v3.txt`), "ії 49 € ");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v4.txt`), "ії 49 € ");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v5.txt`), "stale\tcolumn");
 
         const claimed = yield* claimPendingAttachments({
           threadId: "thread-claims-rtf",

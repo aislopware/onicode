@@ -24,7 +24,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -35,9 +35,7 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { terminalInputWriter, terminalInputWriterKey } from "../terminalInputWriter.ts";
 import {
-  abortTerminalPlainWrite,
   createTerminalEnvironmentAtoms,
   createTerminalSession,
   INITIAL_TERMINAL_LIFECYCLE,
@@ -285,60 +283,6 @@ it("splits launch input longer than one write into framed writes", async () => {
   expect(writes.map((write) => write.data).join("")).toBe(command);
 });
 
-it("serializes launch input with interactive terminal writes and lets Ctrl+C cancel it", async () => {
-  const command = `printf '%s\\n' '${"a".repeat(70_000)}'\r`;
-  const firstChunkStarted = Promise.withResolvers<void>();
-  const releaseFirstChunk = Promise.withResolvers<void>();
-  const launchAborted = Promise.withResolvers<void>();
-  const interactiveSent: string[] = [];
-  const target = { environmentId, threadId, terminalId: "term-1" };
-
-  const { session, attached, emit, mount, of } = setup({
-    initialInput: command,
-    beforeCommand: async (name, input) => {
-      if (name === "write" && "plainWrite" in input && input.plainWrite === "start") {
-        firstChunkStarted.resolve();
-        await releaseFirstChunk.promise;
-      }
-      if (name === "write" && "plainWrite" in input && input.plainWrite === "abort") {
-        launchAborted.resolve();
-      }
-    },
-  });
-  session.reportGridSize({ cols: 120, rows: 40 });
-  mount(attached);
-  emit({ status: "running", version: 1 });
-  await firstChunkStarted.promise;
-
-  // Regular interactive input waits behind the in-flight split launch script.
-  const write = terminalInputWriter(terminalInputWriterKey(target));
-  const queued = write("echo hi\r", async (chunk) => {
-    interactiveSent.push(chunk);
-    return true;
-  });
-  expect(interactiveSent).toEqual([]);
-
-  // Ctrl+C skips the queue immediately and cancels both the launch script and queued input before it.
-  await write("\x03", async (chunk) => {
-    interactiveSent.push(chunk);
-    return true;
-  });
-  expect(interactiveSent).toEqual(["\x03"]);
-
-  const afterInterrupt = write("next\r", async (chunk) => {
-    interactiveSent.push(chunk);
-    return true;
-  });
-
-  releaseFirstChunk.resolve();
-  await launchAborted.promise;
-  await Promise.all([queued, afterInterrupt]);
-
-  const launchWrites = of("write") as TerminalWriteInput[];
-  expect(launchWrites.map((entry) => entry.plainWrite)).toEqual(["start", "abort"]);
-  expect(interactiveSent).toEqual(["\x03", "next\r"]);
-});
-
 it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(
   "keeps launch input pending after a %s until a running shell is successfully resized",
   async (scenario) => {
@@ -415,29 +359,6 @@ it("reopens instead of closing a shell that ended while detached", () => {
   expect(exits).toEqual([]);
   expect(of("open")).toHaveLength(1);
 });
-it("releases a split write's hold without reporting an older server's decode defect", async () => {
-  using error = vi.spyOn(console, "error").mockImplementation(() => {});
-  using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const inputs: Array<TerminalWriteInput> = [];
-  const write = {
-    label: "write",
-    run: (_registry: AtomRegistry.AtomRegistry, value: { readonly input: TerminalWriteInput }) => {
-      inputs.push(value.input);
-      return Effect.die('Expected a value with a length of at least 1, got ""');
-    },
-  };
-  const result = await abortTerminalPlainWrite(AtomRegistry.make(), write, {
-    environmentId,
-    input: { threadId, terminalId: "term-1", expectedPid: 42 },
-  });
-  expect(inputs).toEqual([
-    { threadId, terminalId: "term-1", expectedPid: 42, data: "", plainWrite: "abort" },
-  ]);
-  expect(result._tag).toBe("Failure");
-  expect(error).not.toHaveBeenCalled();
-  expect(warn).not.toHaveBeenCalled();
-});
-
 it("forwards stopOnSettle and providerInstanceId when reopening an ended shell", () => {
   const providerInstanceId = ProviderInstanceId.make("claude-default");
   const { emit, mount, of } = setup();
@@ -553,7 +474,6 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
-    closed: Effect.never,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
     Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
@@ -600,6 +520,7 @@ function makeSnapshot(overrides: Partial<TerminalSessionSnapshot> = {}): Termina
     worktreePath: null,
     status: "running",
     pid: 123,
+    supportsConditionalWrites: true,
     history: "",
     exitCode: null,
     exitSignal: null,
@@ -675,6 +596,7 @@ effectIt.effect(
       const sent = {
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       };
       const atom = harness.atoms.attach({ environmentId, input });
 
@@ -837,6 +759,7 @@ effectIt.effect(
       expect(yield* Queue.take(harness.observeInputs)).toEqual({
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -874,6 +797,7 @@ effectIt.effect(
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         sessionGeneration: "gen-obs",
         afterSequence: 5,
+        supportsSnapshotSequenceState: true,
       });
       expect(AsyncResult.isInitial(secondRegistry.get(atom))).toBe(true);
 
@@ -920,6 +844,7 @@ effectIt.effect(
         sessionGeneration: "gen-obs",
         afterSequence: 6,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -959,6 +884,7 @@ effectIt.effect(
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         sessionGeneration: "gen-obs",
         afterSequence: 7,
+        supportsSnapshotSequenceState: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -988,6 +914,7 @@ effectIt.effect(
         sessionGeneration: "gen-obs",
         afterSequence: 8,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       });
     }),
 );
@@ -1086,6 +1013,7 @@ effectIt.effect(
         sessionGeneration: "gen-race",
         afterSequence: 2,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       });
 
       yield* Queue.offer(harness.events, {
@@ -1140,6 +1068,7 @@ effectIt.effect(
       expect(yield* Queue.take(harness.attachInputs)).toEqual({
         ...baseInput,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -1169,6 +1098,7 @@ effectIt.effect(
       const scriptSent = {
         ...scriptInput,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       };
       const scriptAtom = harness.atoms.attach({ environmentId, input: scriptInput });
 
@@ -1245,6 +1175,7 @@ effectIt.effect(
         sessionGeneration: "gen-1",
         afterSequence: 3,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       });
     }),
 );
@@ -1264,6 +1195,7 @@ effectIt.effect(
       const sent = {
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       };
       const atom = harness.atoms.attach({ environmentId, input });
 

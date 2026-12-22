@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs one scenario with `e2e run` on a base and a head commit and says whether it fails on
-// base and passes on head. See docs/operations/scenarios.md.
+// base and passes on head. See docs/internals/15_testing.md#scenarios.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -237,28 +237,6 @@ const runSide = Effect.fn("prove.runSide")(function* (
   const path = yield* Path.Path;
   const { scripts } = yield* roots;
   const sha = yield* git(["rev-parse", "--verify", `${rev}^{commit}`]);
-  if (target === "desktop") {
-    // Without the profile override the commit's app would open the Chromium profile every dev
-    // app shares, then fail to start anyway for want of the inspector.
-    yield* git([
-      "grep",
-      "--quiet",
-      "ONICODE_DESKTOP_APP_DATA_DIR",
-      sha,
-      "--",
-      "apps/desktop/src/app/DesktopConfig.ts",
-    ]).pipe(
-      Effect.tapError((cause) =>
-        Effect.logDebug("prove_scenario.desktop_target_check_failed", { sha, cause }),
-      ),
-      Effect.mapError(
-        () =>
-          new ScenarioError({
-            message: `${short(sha)} predates the desktop target: its dev app has no ONICODE_DESKTOP_APP_DATA_DIR.`,
-          }),
-      ),
-    );
-  }
   const outDir = path.join(scripts, ".e2e/prove", side);
   yield* fs.remove(outDir, { recursive: true, force: true });
   const environment = yield* HostProcess.Environment;
@@ -291,11 +269,11 @@ const runSide = Effect.fn("prove.runSide")(function* (
   return result;
 });
 
-/** The one target a scenario runs on: iOS when it imports `oni-mobile.ts`, else desktop. */
+/** The one target a scenario runs on: an iOS scenario imports `oni-mobile.ts`, a web one does not. */
 const targetOf = Effect.fn("prove.targetOf")(function* (scenarioPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const source = yield* fs.readFileString(scenarioPath).pipe(Effect.orElseSucceed(() => ""));
-  return source.includes("oni-mobile") ? "ios" : "desktop";
+  return source.includes("oni-mobile") ? "ios" : "web";
 });
 
 /** Uploads the captures and maps each to its URL; a failed upload leaves the map empty. */
@@ -337,7 +315,7 @@ const prove = Effect.fn("prove")(function* (input: {
   // A proof left by an earlier run must not be read as this one's.
   yield* fs.remove(proveDir, { recursive: true, force: true });
   yield* fs.makeDirectory(proveDir, { recursive: true });
-  // Only that target's app starts: a desktop scenario needs no Metro and no device.
+  // Only that target's app starts: a web scenario needs no Metro and no device.
   const target = Option.getOrElse(input.target, () => "") || (yield* targetOf(scenarioPath));
   const base = yield* runSide("base", input.base, scenarioPath, target);
   const head = yield* runSide("head", input.head, scenarioPath, target);
@@ -379,7 +357,7 @@ const command = Command.make(
     ),
     target: Flag.String("target").pipe(
       Flag.withDescription(
-        "Target to run on: desktop or ios. Default: ios when the scenario imports oni-mobile.ts, else desktop.",
+        "Target to run on: web or ios. Default: ios when the scenario imports oni-mobile.ts, else web.",
       ),
       Flag.optional,
     ),

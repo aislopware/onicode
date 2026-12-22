@@ -3,39 +3,43 @@ import * as Schema from "effect/Schema";
 
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
-import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceEnvironment,
+  ProviderInstanceId,
+} from "./providerInstance.ts";
 import {
   ClientSettingsSchema,
   ClaudeSettings,
-  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
-  DEFAULT_UNIFIED_SETTINGS,
-  LegacyClientSettings,
   requiredScopesForProjectMutation,
-  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
-  StorageCleanupReport,
+  resolveReportedProviderEnabled,
   ServerSettings,
   ServerSettingsPatch,
-  splitStoredClientSettings,
-  StoredClientSettingsSchema,
+  withIdleCompaction,
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
-const decodeLegacyClientSettings = Schema.decodeUnknownSync(LegacyClientSettings);
-const decodeStoredClientSettings = Schema.decodeUnknownSync(StoredClientSettingsSchema);
-const encodeStoredClientSettings = Schema.encodeSync(StoredClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
+const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
+const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);
+// The environment variable shape builds released before secret references decode.
+const decodeStringOnlyEnvironment = Schema.decodeUnknownSync(
+  Schema.Array(
+    Schema.Struct({ name: Schema.String, value: Schema.String, sensitive: Schema.Boolean }),
+  ),
+);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 describe("storage cleanup settings", () => {
-  it("enables safe retention defaults while keeping worktree deletion disabled", () => {
+  it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
     expect(decodeServerSettings({}).storageCleanup).toEqual({
       worktreeAfterDays: null,
@@ -44,95 +48,9 @@ describe("storage cleanup settings", () => {
       worktreeOnDelete: false,
       worktreeUnchanged: false,
       worktreeKeepWhen: "uncommitted-changes",
-      browserArtifactsAfterDays: 30,
-      logsAfterDays: 7,
-      codeModeArtifactsAfterDays: 7,
-      coldPayloadsAfterDays: 7,
-      providerSessionsAfterDays: 14,
+      browserArtifactsAfterDays: null,
+      logsAfterDays: null,
     });
-  });
-
-  it("allows null (off) and 1..3650 but rejects 0 for storage retention day keys", () => {
-    const retentionKeys = [
-      "browserArtifactsAfterDays",
-      "logsAfterDays",
-      "codeModeArtifactsAfterDays",
-      "coldPayloadsAfterDays",
-      "providerSessionsAfterDays",
-    ] as const;
-    for (const key of retentionKeys) {
-      expect(decodeServerSettingsPatch({ storageCleanup: { [key]: null } })).toEqual({
-        storageCleanup: { [key]: null },
-      });
-      expect(decodeServerSettingsPatch({ storageCleanup: { [key]: 1 } })).toEqual({
-        storageCleanup: { [key]: 1 },
-      });
-      expect(decodeServerSettingsPatch({ storageCleanup: { [key]: 3650 } })).toEqual({
-        storageCleanup: { [key]: 3650 },
-      });
-      expect(() => decodeServerSettingsPatch({ storageCleanup: { [key]: 0 } })).toThrow();
-      expect(() => decodeServerSettingsPatch({ storageCleanup: { [key]: 3651 } })).toThrow();
-    }
-  });
-
-  it("decodes optional grace window, notice flag, and closed report entry kinds cleanly", () => {
-    const withNotice = decodeServerSettings({
-      storageCleanup: {
-        defaultsGraceUntil: "2026-07-01T00:00:00.000Z",
-        defaultsNoticeDismissed: true,
-      },
-    });
-    expect(withNotice.storageCleanup.defaultsGraceUntil).toBe("2026-07-01T00:00:00.000Z");
-    expect(withNotice.storageCleanup.defaultsNoticeDismissed).toBe(true);
-
-    const decodeReport = Schema.decodeUnknownSync(StorageCleanupReport);
-    const report = decodeReport({
-      trigger: "automatic",
-      startedAt: "2026-06-10T12:00:00.000Z",
-      finishedAt: "2026-06-10T12:00:01.000Z",
-      entries: [],
-      counts: { removed: 0, kept: 0, failed: 0 },
-      omittedCount: 0,
-      bytesFreed: 128,
-      codeModeArtifacts: { bytes: 64, threads: 1, files: 2, blobs: 1 },
-      providerSessions: {
-        bytes: 64,
-        familiesRemoved: 1,
-        familiesSkipped: 2,
-        keptUserBytes: 512,
-      },
-      antigravityKeptUserBytes: 512,
-      graceDelayed: true,
-      graceUntil: "2026-06-17T12:00:00.000Z",
-    });
-    expect(report.codeModeArtifacts).toEqual({ bytes: 64, threads: 1, files: 2, blobs: 1 });
-    expect(report.providerSessions).toEqual({
-      bytes: 64,
-      familiesRemoved: 1,
-      familiesSkipped: 2,
-      keptUserBytes: 512,
-    });
-    expect(report.antigravityKeptUserBytes).toBe(512);
-    expect(report.graceDelayed).toBe(true);
-    expect(() =>
-      decodeReport({
-        trigger: "automatic",
-        startedAt: "2026-06-10T12:00:00.000Z",
-        finishedAt: "2026-06-10T12:00:01.000Z",
-        entries: [
-          {
-            kind: "provider-sessions",
-            outcome: "removed",
-            reason: "bad kind",
-            path: null,
-            threadId: null,
-            threadTitle: null,
-          },
-        ],
-        counts: { removed: 1, kept: 0, failed: 0 },
-        omittedCount: 0,
-      }),
-    ).toThrow();
   });
 
   it("decodes older custom rules with the default local-file policy", () => {
@@ -159,27 +77,46 @@ describe("storage cleanup settings", () => {
   });
 });
 
-it("drops an MCP server it cannot read and keeps the other servers and settings", () => {
-  const projectId = ProjectId.make("project-a");
-  const docs = { transport: { type: "stdio", command: "docs-mcp" } };
-  const settings = decodeServerSettings({
-    worktreesDirectory: "/work",
-    mcpServers: {
-      docs,
-      // Tool names `mcp__onicode__x__…` and `mcp__onicode___…` would pass as Onicode's own.
-      onicode__x: docs,
-      onicode_: docs,
-      onicode: docs,
-      broken: { transport: { type: "ws" } },
-    },
-    projectSettingsOverrides: {
-      [projectId]: { mcpServers: { docs: { enabled: false }, onicode__x: { enabled: true } } },
-    },
-  });
-  expect(settings.worktreesDirectory).toBe("/work");
-  expect(Object.keys(settings.mcpServers)).toEqual(["docs"]);
-  expect(settings.projectSettingsOverrides[projectId]?.mcpServers).toEqual({
-    docs: { enabled: false },
+describe("ServerSettings secret providers", () => {
+  it("stores a provider environment secret reference in a layout older builds still decode", () => {
+    const providerInstances = (secret: unknown) => ({
+      codex: {
+        driver: "codex",
+        environment: [
+          { name: "OPENAI_API_KEY", sensitive: true, value: "", secret },
+          { name: "BASE_URL", value: "https://example.test" },
+        ],
+      },
+    });
+    const secret = { provider: "personal", reference: "op://Private/OpenAI/credential" };
+    const environment = decodeServerSettings({ providerInstances: providerInstances(secret) })
+      .providerInstances[ProviderInstanceId.make("codex")]?.environment;
+    expect(environment).toEqual([
+      { name: "OPENAI_API_KEY", value: secret, sensitive: true },
+      { name: "BASE_URL", value: "https://example.test", sensitive: false },
+    ]);
+
+    const encoded = encodeProviderInstanceEnvironment(environment ?? []);
+    expect(encoded).toEqual([
+      { name: "OPENAI_API_KEY", value: "", sensitive: true, secret },
+      { name: "BASE_URL", value: "https://example.test", sensitive: false },
+    ]);
+    expect(decodeProviderInstanceEnvironment(encoded)).toEqual(environment);
+    expect(decodeStringOnlyEnvironment(encoded)).toEqual([
+      { name: "OPENAI_API_KEY", value: "", sensitive: true },
+      { name: "BASE_URL", value: "https://example.test", sensitive: false },
+    ]);
+
+    for (const invalid of [
+      { provider: "My Vault", reference: "op://a/b/c" },
+      { provider: "personal", reference: " " },
+      { provider: "personal", reference: "op://Private/OpenAI\n/credential" },
+      { provider: "personal", reference: "x".repeat(1025) },
+    ]) {
+      expect(() =>
+        decodeServerSettings({ providerInstances: providerInstances(invalid) }),
+      ).toThrow();
+    }
   });
 });
 
@@ -220,6 +157,18 @@ describe("resolveIdleCompaction", () => {
     );
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claude_personal"))).toBe("off");
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claudeAgent"))).toBe("off");
+  });
+
+  it("keeps the legacy switch a boolean, as shipped clients decode it", () => {
+    const encode = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
+    for (const mode of ["onReturn", "beforeCacheExpires", "off"] as const) {
+      const encoded = encode(withIdleCompaction(DEFAULT_SERVER_SETTINGS, mode)) as {
+        readonly compactIdleThreads: unknown;
+        readonly idleCompaction: unknown;
+      };
+      expect(encoded.compactIdleThreads).toBe(mode === "beforeCacheExpires");
+      expect(encoded.idleCompaction).toBe(mode);
+    }
   });
 });
 
@@ -265,7 +214,6 @@ describe("provider enabled defaults", () => {
 describe("ServerSettings.sourceControlWritingStyle", () => {
   it.each([
     { legacy: "", mode: "repo_conventions", customInstructions: "" },
-    { legacy: " \t\n ", mode: "repo_conventions", customInstructions: "" },
     {
       legacy: "  Prefer concise wording.\nKeep issue references.  ",
       mode: "custom",
@@ -289,8 +237,6 @@ describe("ServerSettings.sourceControlWritingStyle", () => {
 });
 
 const decodeDeviceHostSettings = Schema.decodeSync(ServerSettings);
-
-// `deviceHosts` as it was decoded before Expo hosts existed: an SSH host needs a target.
 
 it("validates remote device hosts and rejects ambiguous host ids", () => {
   const host = { id: "mini", label: "Mac mini", target: "user@mini", port: 2222 };
@@ -324,6 +270,67 @@ describe("ServerSettings project overrides across versions", () => {
       defaultAutoPull: false,
       addedByNewerServer: { mode: "kept" },
     });
+  });
+});
+
+describe("resolveReportedProviderEnabled", () => {
+  const instanceId = ProviderInstanceId.make("grok");
+  const projectId = ProjectId.make("project-a");
+  const grok = { driver: ProviderDriverKind.make("grok"), enabled: true };
+  const settings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: { [instanceId]: grok },
+  };
+  // Older servers omit `availability`.
+  const live = {
+    instanceId,
+    driver: "grok",
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+  };
+
+  it("keeps a legacy Grok an older server still runs selectable", () => {
+    expect(resolveReportedProviderEnabled(settings, null, live)).toBe(true);
+    expect(
+      resolveReportedProviderEnabled(settings, null, { ...live, auth: { status: "unknown" } }),
+    ).toBe(true);
+    expect(
+      resolveReportedProviderEnabled(settings, null, {
+        ...live,
+        auth: { status: "unauthenticated" },
+      }),
+    ).toBe(false);
+    expect(
+      resolveReportedProviderEnabled(settings, null, {
+        ...live,
+        installed: false,
+        availability: "unavailable",
+      }),
+    ).toBe(false);
+  });
+
+  it("still honors every off switch for a live legacy Grok", () => {
+    const off = (instance: ServerSettings["providerInstances"][ProviderInstanceId]) =>
+      resolveReportedProviderEnabled(
+        { ...settings, providerInstances: { [instanceId]: instance } },
+        null,
+        live,
+      );
+    expect(off({ ...grok, enabled: false })).toBe(false);
+    expect(off({ driver: grok.driver, config: { enabled: false } })).toBe(false);
+    expect(
+      resolveReportedProviderEnabled(
+        {
+          ...settings,
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+          },
+        },
+        projectId,
+        live,
+      ),
+    ).toBe(false);
   });
 });
 
@@ -375,22 +382,6 @@ describe("server model preferences", () => {
   });
 });
 
-describe("requiredScopesForServerSettingsPatch", () => {
-  it.each([
-    { patch: {}, scopes: ["settings:write"] },
-    { patch: { enablePreviewTunnel: false }, scopes: ["access:write"] },
-    { patch: { tailnetSignIn: true }, scopes: ["settings:write", "access:write"] },
-    { patch: { publicWebhooksEnabled: true }, scopes: ["access:write"] },
-    { patch: { publicAgentsEnabled: false }, scopes: ["access:write"] },
-    {
-      patch: { enablePreviewTunnel: false, keepAwakeWhileAgentsWork: true },
-      scopes: ["settings:write", "access:write"],
-    },
-  ] as const)("$patch needs $scopes", ({ patch, scopes }) => {
-    expect(requiredScopesForServerSettingsPatch(patch)).toEqual(scopes);
-  });
-});
-
 it.each(["chatgpt", "openai"])(
   "disables retired %s read aloud without resetting other preferences",
   (provider) => {
@@ -412,85 +403,3 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
-
-describe("zero-overlap unified settings and legacy client keys", () => {
-  it("keeps ServerSettings and ClientSettings schemas and patches strictly disjoint", () => {
-    const serverKeys = new Set(Object.keys(ServerSettings.fields));
-    const clientKeys = Object.keys(ClientSettingsSchema.fields);
-    const serverPatchKeys = new Set(Object.keys(ServerSettingsPatch.fields));
-
-    expect(clientKeys.filter((key) => serverKeys.has(key))).toEqual([]);
-    expect(clientKeys.filter((key) => serverPatchKeys.has(key))).toEqual([]);
-    expect(Object.hasOwn(DEFAULT_CLIENT_SETTINGS, "favorites")).toBe(false);
-    expect(Object.hasOwn(DEFAULT_CLIENT_SETTINGS, "githubStarPromptDismissed")).toBe(false);
-    expect(Object.hasOwn(DEFAULT_CLIENT_SETTINGS, "providerModelPreferences")).toBe(false);
-  });
-
-  it("builds DEFAULT_UNIFIED_SETTINGS server-last with resolved non-null model preferences", () => {
-    expect(DEFAULT_UNIFIED_SETTINGS.favorites).toEqual([]);
-    expect(DEFAULT_UNIFIED_SETTINGS.providerModelPreferences).toEqual({});
-    expect(DEFAULT_UNIFIED_SETTINGS.githubStarPromptDismissed).toBe(false);
-    expect(DEFAULT_UNIFIED_SETTINGS.wordWrap).toBe(DEFAULT_CLIENT_SETTINGS.wordWrap);
-    expect(DEFAULT_UNIFIED_SETTINGS.defaultRuntimeMode).toBe(
-      DEFAULT_SERVER_SETTINGS.defaultRuntimeMode,
-    );
-  });
-
-  it("decodes retired server-owned keys via LegacyClientSettings and preserves them in StoredClientSettingsSchema", () => {
-    const provider = ProviderInstanceId.make("codex_work");
-    const raw = {
-      wordWrap: false,
-      favorites: [{ provider, model: "gpt-5.6" }],
-      githubStarPromptDismissed: true,
-      providerModelPreferences: { [provider]: { hiddenModels: ["old"], modelOrder: ["gpt-5.6"] } },
-    };
-
-    const legacy = decodeLegacyClientSettings(raw);
-    expect(legacy).toEqual({
-      favorites: [{ provider, model: "gpt-5.6" }],
-      githubStarPromptDismissed: true,
-      providerModelPreferences: { [provider]: { hiddenModels: ["old"], modelOrder: ["gpt-5.6"] } },
-    });
-
-    const pureClient = decodeClientSettings(raw);
-    expect(pureClient.wordWrap).toBe(false);
-    expect(Object.hasOwn(pureClient, "favorites")).toBe(false);
-    expect(Object.hasOwn(pureClient, "githubStarPromptDismissed")).toBe(false);
-    expect(Object.hasOwn(pureClient, "providerModelPreferences")).toBe(false);
-
-    const stored = decodeStoredClientSettings(raw);
-    expect(encodeStoredClientSettings(stored)).toMatchObject(raw);
-    const split = splitStoredClientSettings(stored);
-    expect(split.settings).toEqual(pureClient);
-    expect(split.legacy).toEqual(legacy);
-    expect(split.unknown).toEqual({});
-  });
-
-  it("preserves unknown top-level keys across StoredClientSettings decode, update, and encode", () => {
-    const provider = ProviderInstanceId.make("codex_work");
-    const raw = {
-      wordWrap: false,
-      favorites: [{ provider, model: "gpt-5.6" }],
-      futureClientFeature: { enabled: true, threshold: 3 },
-      retiredExperimentalFlag: "kept",
-    };
-
-    const decoded = decodeStoredClientSettings(raw);
-    const updated = { ...decoded, wordWrap: true };
-    const encoded = encodeStoredClientSettings(updated) as Record<string, unknown>;
-
-    expect(encoded.wordWrap).toBe(true);
-    expect(encoded.favorites).toEqual([{ provider, model: "gpt-5.6" }]);
-    expect(encoded.futureClientFeature).toEqual({ enabled: true, threshold: 3 });
-    expect(encoded.retiredExperimentalFlag).toBe("kept");
-
-    const split = splitStoredClientSettings(decoded);
-    expect(Object.hasOwn(split.settings, "futureClientFeature")).toBe(false);
-    expect(Object.hasOwn(split.settings, "retiredExperimentalFlag")).toBe(false);
-    expect(split.legacy).toEqual({ favorites: [{ provider, model: "gpt-5.6" }] });
-    expect(split.unknown).toEqual({
-      futureClientFeature: { enabled: true, threshold: 3 },
-      retiredExperimentalFlag: "kept",
-    });
-  });
-});

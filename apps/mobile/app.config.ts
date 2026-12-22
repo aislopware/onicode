@@ -1,12 +1,9 @@
 import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
-import { loadRepoEnv, resolveMobileIdentity } from "../../scripts/lib/public-config.ts";
-import serverPackageJson from "../server/package.json";
+import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
-type AppVariant = "development" | "production";
-
-const BETTER_UPDATE_PROJECT_ID = "59625ece-aea5-49b4-8978-1f045f907d92";
+type AppVariant = "development" | "preview" | "production";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -14,27 +11,22 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
-const identity = resolveMobileIdentity(repoEnv);
 const isIosPersonalTeamBuild = repoEnv.ONICODE_IOS_PERSONAL_TEAM === "1";
-// Skip costly fingerprinting on dev launches; production OTAs require matching native projects.
-const runtimeVersionPolicy = APP_VARIANT === "development" ? "appVersion" : "fingerprint";
-
-// Desktop, server and mobile share one version. Store builds need a build number that only grows,
-// so it follows the version: 0.4.0 is 400, and every store build is a new version.
-const appVersion = serverPackageJson.version;
-const [major = 0, minor = 0, patch = 0] = appVersion.split(/[.-]/u).map(Number);
-const storeBuildNumber = major * 10_000 + minor * 100 + patch;
+const runtimeVersionPolicy =
+  process.env.MOBILE_VERSION_POLICY ??
+  (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
 
 const personalTeamBundleIdentifier = repoEnv.ONICODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
+// Compiled into the native project. Without a relay, Observe's native side could dispatch to
+// Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
+const observeEndpointUrl = repoEnv.ONICODE_RELAY_URL?.trim()
+  ? new URL("/v1/mobile/observe", repoEnv.ONICODE_RELAY_URL.trim()).toString()
+  : "https://observe.invalid";
+
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
-// The icon's scene, with the bleed Android masks; the colour only shows if the image fails to load.
-const androidAdaptiveBackgroundImage = "./assets/android-icon-background.png";
-const ICON_SKY = "#E55D7E";
-// `ONI_SPLASH_COLORS.hidden`, which the in-app splash blooms out of.
-const SPLASH_BACKDROP = "#C6375C";
 
 if (
   isIosPersonalTeamBuild &&
@@ -50,19 +42,30 @@ const DEVELOPMENT_ASSETS = {
   appIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIosIconPng),
   iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIconComposerProject),
   androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: ICON_SKY,
-  androidAdaptiveBackgroundImage,
+  androidAdaptiveBackgroundColor: "#347FF8",
+  androidAdaptiveBackgroundImage: "./assets/android-icon-background-dev.png",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#00639B",
+} as const;
+
+const PREVIEW_ASSETS = {
+  appIcon: fromRepoRoot(BRAND_ASSET_PATHS.nightlyIosIconPng),
+  iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.nightlyIconComposerProject),
+  androidAdaptiveForeground,
+  androidAdaptiveBackgroundColor: "#111533",
+  androidAdaptiveBackgroundImage: "./assets/android-icon-background-nightly.png",
+  androidMonochromeIcon: "./assets/android-icon-mark.png",
+  androidNotificationIcon: "./assets/android-notification-icon.png",
+  androidNotificationColor: "#7565C7",
 } as const;
 
 const RELEASE_ASSETS = {
   appIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIosIconPng),
   iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIconComposerProject),
   androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: ICON_SKY,
-  androidAdaptiveBackgroundImage,
+  androidAdaptiveBackgroundColor: "#000000",
+  androidAdaptiveBackgroundImage: undefined,
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#FFFFFF",
@@ -74,13 +77,23 @@ const VARIANT_CONFIG = {
     scheme: "onicode-dev",
     iosBundleIdentifier: "dev.aislopware.onicode.dev",
     androidPackage: "dev.aislopware.onicode.dev",
+    relyingParty: "clerk.t3.codes",
     assets: DEVELOPMENT_ASSETS,
+  },
+  preview: {
+    appName: "Onicode Preview",
+    scheme: "onicode-preview",
+    iosBundleIdentifier: "dev.aislopware.onicode.preview",
+    androidPackage: "dev.aislopware.onicode.preview",
+    relyingParty: "clerk.t3.codes",
+    assets: PREVIEW_ASSETS,
   },
   production: {
     appName: "Onicode",
     scheme: "onicode",
-    iosBundleIdentifier: identity.appId,
-    androidPackage: identity.appId,
+    iosBundleIdentifier: "dev.aislopware.onicode",
+    androidPackage: "dev.aislopware.onicode",
+    relyingParty: "clerk.t3.codes",
     assets: RELEASE_ASSETS,
   },
 } as const;
@@ -88,58 +101,22 @@ const VARIANT_CONFIG = {
 function resolveAppVariant(value: string | undefined): AppVariant {
   switch (value) {
     case "development":
+    case "preview":
     case "production":
       return value;
     case undefined:
       return "production";
     default:
-      throw new Error("APP_VARIANT must be development or production.");
+      throw new Error("APP_VARIANT must be development, preview, or production.");
   }
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
+// Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
+const HOSTED_APP_HOST = "app.t3.codes";
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
-// App Attest and APNs must name the same environment, or the gateway seals tokens for the wrong one.
-const appleServicesEnvironment = APP_VARIANT === "development" ? "development" : "production";
-// Another app would only pull the maintainers' updates, so it names its own feed or has none.
-const updatesUrl =
-  repoEnv.ONICODE_MOBILE_UPDATES_URL?.trim() ||
-  (identity.own ? undefined : `https://updates.jmango360.dev/manifest/${BETTER_UPDATE_PROJECT_ID}`);
-// A store binary asks these feeds for a newer one and for the oldest supported version; another
-// app names its own or has none.
-const updateFeedsUrl =
-  repoEnv.ONICODE_MOBILE_FEEDS_URL?.trim() ||
-  (identity.own ? undefined : `https://updates.jmango360.dev/feeds/${BETTER_UPDATE_PROJECT_ID}`);
-// Builds without a DSN never load Sentry and keep their native projects free of its build steps.
-// Development builds report only when ONICODE_SENTRY_DEV=1, so local work stays out of Sentry.
-const sentryInDevelopment = repoEnv.ONICODE_SENTRY_DEV === "1";
-const sentryDsn =
-  APP_VARIANT === "production" || sentryInDevelopment
-    ? repoEnv.ONICODE_SENTRY_MOBILE_DSN?.trim() || undefined
-    : undefined;
-// Without a token, server and org the native builds skip source map, dSYM and ProGuard uploads
-// instead of failing. Their presence is part of the plugin props, so of the native fingerprint.
-const sentryUrl = repoEnv.SENTRY_URL?.trim() || undefined;
-const sentryOrg = repoEnv.SENTRY_ORG?.trim() || undefined;
-const sentryPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
-  "@sentry/react-native/expo",
-  {
-    ...(sentryUrl === undefined ? {} : { url: sentryUrl }),
-    ...(sentryOrg === undefined ? {} : { organization: sentryOrg }),
-    project: "onicode-mobile",
-    disableAutoUpload:
-      !repoEnv.SENTRY_AUTH_TOKEN?.trim() || sentryUrl === undefined || sentryOrg === undefined,
-  },
-];
-// iOS ships through TestFlight; the Android listing follows from the package.
-const iosStoreUrl =
-  repoEnv.ONICODE_MOBILE_IOS_STORE_URL?.trim() ||
-  (identity.own ? undefined : "itms-beta://beta.itunes.apple.com/v1/app/6832999338");
-// Push and App Attest need capabilities on the App ID, which another app with no gateway can skip.
-const iosPushEntitlements =
-  !isIosPersonalTeamBuild && (!identity.own || identity.pushGatewayUrl !== undefined);
 
 const dmSansFonts = {
   regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
@@ -150,11 +127,6 @@ const dmSansFonts = {
 const mesloFonts = {
   regular: "./assets/fonts/MesloLGS-NF-Regular.ttf",
   bold: "./assets/fonts/MesloLGS-NF-Bold.ttf",
-} as const;
-
-const terminalFonts = {
-  regular: "./assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf",
-  bold: "./assets/fonts/JetBrainsMonoNerdFontMono-Bold.ttf",
 } as const;
 
 const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
@@ -224,7 +196,12 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
         displayName: "Agent Activity",
         description: "Shows the current state of active Onicode agents.",
         android: null,
-        ios: { supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"] },
+        ios: {
+          supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"],
+          // Embeds the layout so the gallery preview and a new widget render
+          // before the app has run once; the app replaces it on publish.
+          initialLayout: "./src/widgets/AgentActivityWidget.tsx",
+        },
       },
     ],
   },
@@ -264,16 +241,17 @@ const config: ExpoConfig = {
   slug: "onicode",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: appVersion,
+  version: repoEnv.ONICODE_MOBILE_VERSION ?? "2.6.2",
   runtimeVersion: {
+    // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
   },
   orientation: "portrait",
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
-    enabled: updatesUrl !== undefined && repoEnv.ONICODE_MOBILE_UPDATES_ENABLED !== "0",
-    ...(updatesUrl === undefined ? {} : { url: updatesUrl }),
+    enabled: repoEnv.ONICODE_MOBILE_UPDATES_ENABLED !== "0",
+    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
   },
@@ -282,18 +260,15 @@ const config: ExpoConfig = {
     supportsTablet: true,
     requireFullScreen: process.env.ONICODE_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
-    buildNumber: String(storeBuildNumber),
-    // Avoid Personal Team fallback: it cannot sign App Groups.
-    ...(identity.appleTeamId === undefined ? {} : { appleTeamId: identity.appleTeamId }),
+    // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
+    appleTeamId: "ARK85ZXQ4Z",
+    associatedDomains: [
+      `applinks:${variant.relyingParty}`,
+      `webcredentials:${variant.relyingParty}`,
+      `applinks:${HOSTED_APP_HOST}`,
+    ],
     entitlements: {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
-      // Personal Teams cannot sign push or App Attest; such builds report push unavailable.
-      ...(iosPushEntitlements
-        ? {
-            "aps-environment": appleServicesEnvironment,
-            "com.apple.developer.devicecheck.appattest-environment": appleServicesEnvironment,
-          }
-        : {}),
     },
     infoPlist: {
       UISupportedInterfaceOrientations: [
@@ -306,8 +281,6 @@ const config: ExpoConfig = {
       },
       NSLocalNetworkUsageDescription:
         "Allow Onicode to connect to Onicode servers on your local network or tailnet.",
-      NSFaceIDUsageDescription:
-        "Allow Onicode to verify your identity with Face ID before granting zero-exposure Bitwarden secret leases.",
       // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
       UIViewControllerBasedStatusBarAppearance: true,
       NSPhotoLibraryAddUsageDescription:
@@ -331,13 +304,14 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(identity.androidGoogleServicesFile === undefined
-      ? {}
-      : { googleServicesFile: identity.androidGoogleServicesFile }),
-    versionCode: storeBuildNumber,
+    ...(repoEnv.ONICODE_ANDROID_GOOGLE_SERVICES_FILE
+      ? { googleServicesFile: repoEnv.ONICODE_ANDROID_GOOGLE_SERVICES_FILE }
+      : {}),
     adaptiveIcon: {
       backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-      backgroundImage: variant.assets.androidAdaptiveBackgroundImage,
+      ...(variant.assets.androidAdaptiveBackgroundImage
+        ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
+        : {}),
       foregroundImage: variant.assets.androidAdaptiveForeground,
       monochromeImage: variant.assets.androidMonochromeIcon,
     },
@@ -345,6 +319,14 @@ const config: ExpoConfig = {
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
+    intentFilters: [
+      {
+        action: "VIEW",
+        autoVerify: true,
+        data: [{ scheme: "https", host: HOSTED_APP_HOST, pathPrefix: "/threads/" }],
+        category: ["BROWSABLE", "DEFAULT"],
+      },
+    ],
   },
   web: {
     favicon: variant.assets.appIcon,
@@ -361,8 +343,6 @@ const config: ExpoConfig = {
             dmSansFonts.bold,
             mesloFonts.regular,
             mesloFonts.bold,
-            terminalFonts.regular,
-            terminalFonts.bold,
           ],
         },
         android: {
@@ -392,30 +372,26 @@ const config: ExpoConfig = {
                 { path: mesloFonts.bold, weight: 700 },
               ],
             },
-            {
-              fontFamily: "JetBrainsMonoNFM-Regular",
-              fontDefinitions: [
-                { path: terminalFonts.regular, weight: 400 },
-                { path: terminalFonts.bold, weight: 700 },
-              ],
-            },
           ],
         },
       },
     ],
     "expo-secure-store",
     "expo-sqlite",
+    ...(isIosPersonalTeamBuild
+      ? [sharingPlugin]
+      : ["./plugins/withShareExtensionDisplayName.cjs", sharingPlugin]),
     [
       "expo-notifications",
       {
         icon: variant.assets.androidNotificationIcon,
         color: variant.assets.androidNotificationColor,
-        mode: appleServicesEnvironment,
+        mode: APP_VARIANT === "development" ? "development" : "production",
       },
     ],
-    ...(isIosPersonalTeamBuild
-      ? [sharingPlugin]
-      : ["./plugins/withShareExtensionDisplayName.cjs", sharingPlugin]),
+    // Gate Clerk here: withoutIosPersonalTeamCapabilities runs too early to strip its entitlement.
+    ["@clerk/expo", { theme: "./clerk-theme.json", appleSignIn: !isIosPersonalTeamBuild }],
+    "expo-web-browser",
     [
       "expo-quick-actions",
       {
@@ -423,7 +399,9 @@ const config: ExpoConfig = {
           shortcut_icon: {
             foregroundImage: variant.assets.androidAdaptiveForeground,
             backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-            backgroundImage: variant.assets.androidAdaptiveBackgroundImage,
+            ...(variant.assets.androidAdaptiveBackgroundImage
+              ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
+              : {}),
           },
         },
       },
@@ -458,12 +436,21 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        // The oni on the splash's wine backdrop in both appearances, which is the first frame of the in-app splash
-        // (LaunchSplash). 288 matches Android 12+'s splash icon canvas; the oni fills a third of it.
-        image: "./assets/splash-icon.png",
-        resizeMode: "contain",
-        backgroundColor: SPLASH_BACKDROP,
-        imageWidth: 288,
+        backgroundColor: "#ffffff",
+        dark: {
+          backgroundColor: "#0a0a0a",
+        },
+        // The welcome animation starts from this exact frame (WelcomeIntro). The legacy
+        // full-screen mode is the only way to fit it to the screen width.
+        ios: {
+          image: "./assets/splash/welcome-light.png",
+          resizeMode: "contain",
+          enableFullScreenImage_legacy: true,
+          dark: {
+            image: "./assets/splash/welcome-dark.png",
+            backgroundColor: "#000000",
+          },
+        },
       },
     ],
     [
@@ -479,8 +466,6 @@ const config: ExpoConfig = {
         },
         ios: {
           deploymentTarget: "18.0",
-          // A no-op unless ccache is installed; release builds keep its cache between runs.
-          ccacheEnabled: true,
           // AppCheckCore 11.3+ includes Swift and needs module maps for these Objective-C dependencies.
           extraPods: [
             { name: "GoogleUtilities", modular_headers: true },
@@ -496,7 +481,6 @@ const config: ExpoConfig = {
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
-    "./plugins/withAndroidSkipReleaseLint.cjs",
     "./plugins/withAndroidInputBackground.cjs",
     "./plugins/withAndroidModernPopupMenu.cjs",
     "./plugins/withAndroidModernAlertDialog.cjs",
@@ -506,23 +490,33 @@ const config: ExpoConfig = {
     "./plugins/withAndroidTabletOrientation.cjs",
     "./plugins/withAndroidFreshLaunchIntent.cjs",
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
-    ...(sentryDsn === undefined ? [] : [sentryPlugin]),
   ],
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
-    pushGatewayUrl: identity.pushGatewayUrl ?? null,
-    sentryDsn: sentryDsn ?? null,
-    sentryInDevelopment,
-    betterUpdate: {
-      projectId: BETTER_UPDATE_PROJECT_ID,
+    relay: {
+      url: repoEnv.ONICODE_RELAY_URL ?? null,
     },
-    storeUpdate: {
-      feedsUrl: updateFeedsUrl ?? null,
-      iosUrl: iosStoreUrl ?? null,
-      androidUrl: `https://play.google.com/store/apps/details?id=${variant.androidPackage}`,
+    clerk: {
+      publishableKey: repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
+      jwtTemplate: repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE ?? null,
+    },
+    // Clerk reads these exact names at prebuild. Omit unset values: manifest null becomes truthy {}.
+    EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID,
+    EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID,
+    EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
+    EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
+    observability: {
+      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? "https://api.axiom.co/v1/traces",
+      tracesDataset: repoEnv.EXPO_PUBLIC_OTLP_TRACES_DATASET ?? null,
+      tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
+    },
+    eas: {
+      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+      observe: { endpointUrl: observeEndpointUrl },
     },
   },
+  owner: "aislopware",
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

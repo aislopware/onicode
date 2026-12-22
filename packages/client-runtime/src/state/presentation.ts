@@ -3,11 +3,8 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentMachineKind,
   type EnvironmentId,
-  HOST_PRESSURE_KINDS,
-  type HostPressure,
   type ServerConfig,
   type ServerProvider,
-  type VersionMismatchDetails,
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -22,8 +19,8 @@ import {
   type EnvironmentPresentation,
   type EnvironmentServerConfig,
 } from "../connection/presentation.ts";
-import { reportedHostPressure } from "../hostHardware.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
+import { hasRelayRoute } from "../connection/routes.ts";
 
 function mapsEqual<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boolean {
   if (left.size !== right.size) {
@@ -80,17 +77,7 @@ function sameConnection(
   left: EnvironmentConnectionPresentation,
   right: EnvironmentConnectionPresentation,
 ): boolean {
-  return (
-    left.phase === right.phase &&
-    left.error === right.error &&
-    left.traceId === right.traceId &&
-    left.versionMismatch?.reason === right.versionMismatch?.reason &&
-    left.versionMismatch?.serverVersion === right.versionMismatch?.serverVersion &&
-    left.versionMismatch?.clientVersion === right.versionMismatch?.clientVersion &&
-    left.versionMismatch?.minClientVersion === right.versionMismatch?.minClientVersion &&
-    left.versionMismatch?.outdatedSide === right.versionMismatch?.outdatedSide &&
-    left.versionMismatch?.action === right.versionMismatch?.action
-  );
+  return left.phase === right.phase && left.error === right.error && left.traceId === right.traceId;
 }
 
 function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
@@ -143,14 +130,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
       // The supervisor never publishes this placeholder; an enabled one starts out connecting.
       const connection: EnvironmentConnectionPresentation =
         entry.unsupportedReason !== undefined
-          ? {
-              phase: "unsupported",
-              error: entry.unsupportedReason,
-              traceId: null,
-              ...(entry.versionMismatch !== undefined
-                ? { versionMismatch: entry.versionMismatch }
-                : {}),
-            }
+          ? { phase: "unsupported", error: entry.unsupportedReason, traceId: null }
           : state === AVAILABLE_CONNECTION_STATE && entry.enabled
             ? { phase: "connecting", error: null, traceId: null }
             : presentConnectionState(state);
@@ -270,6 +250,7 @@ export interface EnvironmentConnectionSummary {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly displayUrl: string;
+  readonly isRelayManaged: boolean;
   readonly isEnabled: boolean;
   readonly isPinned: boolean;
   readonly connectionState: EnvironmentConnectionPhase;
@@ -277,7 +258,6 @@ export interface EnvironmentConnectionSummary {
   /** `connectionError` as marked text; display sites resolve it with `resolveMarkedText`. */
   readonly i18nConnectionError?: MarkedText;
   readonly connectionErrorTraceId: string | null;
-  readonly versionMismatch?: VersionMismatchDetails;
   /**
    * A machine that is often offline (`alwaysOn: false`) does not answer. That is its normal
    * state, so a workspace does not wait for it or report it.
@@ -293,6 +273,7 @@ export function projectEnvironmentConnectionSummary(
     environmentId,
     environmentLabel: environment.entry.target.label,
     displayUrl: connectionCatalogDisplayUrl(environment.entry) ?? "",
+    isRelayManaged: hasRelayRoute(environment.entry),
     isEnabled: environment.entry.enabled,
     isPinned: environment.entry.pinned === true,
     connectionState: environment.connection.phase,
@@ -301,9 +282,6 @@ export function projectEnvironmentConnectionSummary(
       ? {}
       : { i18nConnectionError: environment.connection.i18nError }),
     connectionErrorTraceId: environment.connection.traceId,
-    ...(environment.connection.versionMismatch === undefined
-      ? {}
-      : { versionMismatch: environment.connection.versionMismatch }),
     isExpectedOffline: isExpectedOffline(environment),
   };
 }
@@ -312,7 +290,8 @@ function isExpectedOffline(environment: EnvironmentPresentation): boolean {
   return (
     environment.serverConfig?.environment.alwaysOn === false &&
     (environment.connection.phase === "connecting" ||
-      environment.connection.phase === "reconnecting")
+      (environment.connection.phase === "reconnecting" &&
+        environment.connection.awaitingApproval !== true))
   );
 }
 
@@ -364,15 +343,12 @@ export function createEnvironmentSummaryAtoms(input: {
         previous.environmentId === next.environmentId &&
         previous.environmentLabel === next.environmentLabel &&
         previous.displayUrl === next.displayUrl &&
+        previous.isRelayManaged === next.isRelayManaged &&
         previous.isEnabled === next.isEnabled &&
         previous.isPinned === next.isPinned &&
         previous.connectionState === next.connectionState &&
         previous.connectionError === next.connectionError &&
         previous.connectionErrorTraceId === next.connectionErrorTraceId &&
-        previous.versionMismatch?.reason === next.versionMismatch?.reason &&
-        previous.versionMismatch?.serverVersion === next.versionMismatch?.serverVersion &&
-        previous.versionMismatch?.clientVersion === next.versionMismatch?.clientVersion &&
-        previous.versionMismatch?.minClientVersion === next.versionMismatch?.minClientVersion &&
         previous.isExpectedOffline === next.isExpectedOffline
       )
         return previous;
@@ -429,7 +405,8 @@ export function createEnvironmentSummaryAtoms(input: {
   const issuesSupportedAtom = Atom.make((get) =>
     get(environmentIdsAtom).some(
       (environmentId) =>
-        (get(input.presentationAtom(environmentId))?.serverConfig ?? null) !== null,
+        get(input.presentationAtom(environmentId))?.serverConfig?.environment.capabilities
+          .issues === true,
     ),
   );
   return {
@@ -441,43 +418,4 @@ export function createEnvironmentSummaryAtoms(input: {
     pullRequestsSupportedAtom,
     issuesSupportedAtom,
   };
-}
-
-const sameSevereSince = (left: HostPressure["severeSince"], right: HostPressure["severeSince"]) =>
-  HOST_PRESSURE_KINDS.every((kind) => left?.[kind] === right?.[kind]);
-
-const sameHostPressure = (left: HostPressure, right: HostPressure) =>
-  left === right ||
-  (left.memory === right.memory &&
-    left.cpu === right.cpu &&
-    left.io === right.io &&
-    left.disk === right.disk &&
-    left.diskFreeBytes === right.diskFreeBytes &&
-    sameSevereSince(left.severeSince, right.severeSince) &&
-    left.heaviestAgents.length === 0 &&
-    right.heaviestAgents.length === 0);
-
-/** Each connected machine's server-reported host pressure. */
-export function createHostPressuresAtom(input: {
-  readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentServerConfig>>;
-  readonly presentationAtom: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<EnvironmentPresentation | null>;
-}) {
-  return Atom.make((get) => {
-    const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, HostPressure>>());
-    const next = new Map<EnvironmentId, HostPressure>();
-    for (const [environmentId, config] of get(input.serverConfigsAtom)) {
-      // A disconnected machine's last sample is stale, not a current warning.
-      if (get(input.presentationAtom(environmentId))?.connection.phase !== "connected") continue;
-      const pressure = reportedHostPressure(config);
-      if (pressure === null) continue;
-      const prior = previous?.get(environmentId);
-      next.set(
-        environmentId,
-        prior !== undefined && sameHostPressure(prior, pressure) ? prior : pressure,
-      );
-    }
-    return previous !== null && mapsEqual(previous, next) ? previous : next;
-  }).pipe(Atom.withLabel("host-pressures"));
 }

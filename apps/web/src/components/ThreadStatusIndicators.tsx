@@ -29,11 +29,10 @@ import {
   type VcsStatusResult,
 } from "@onicode/contracts";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
-import { FolderGit2Icon, TerminalIcon } from "~/icons";
+import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import type { MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { HOVER_CARD_COLLISION } from "./ThreadHoverCard";
 import { useProject } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
@@ -83,7 +82,6 @@ import {
 
 import type { SidebarThreadSummary } from "../types";
 import { formatWorktreePathForDisplay } from "../worktreeCleanup";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import {
   PULL_REQUEST_STATE_PRESENTATION,
@@ -93,7 +91,7 @@ import {
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "./issue/issuePresentation";
-import { useSidebarLinkedIssue } from "../state/issues";
+import { useSidebarLinkedIssueState } from "../state/issues";
 import type { ThreadIssueLink } from "@onicode/contracts";
 
 export interface PrStatusIndicator {
@@ -671,7 +669,7 @@ function PullRequestBadge({
 
 type ThreadLinkBadgeSide = "top" | "right";
 
-export function ThreadLinkBadge({
+function ThreadLinkBadge({
   control,
   Icon,
   toneClassName,
@@ -695,7 +693,6 @@ export function ThreadLinkBadge({
       render={control}
       side={side}
       {...(side === "right" ? { align: "start" as const } : {})}
-      collisionAvoidance={HOVER_CARD_COLLISION}
       sideOffset={0}
       holdPositionOnExit={side === "right"}
       variant="glass"
@@ -780,14 +777,13 @@ export function ThreadLinkedIssueBadgeControl({
   const gt = useGT();
   const firstIssue = issues[0];
   const issueCount = issues.length;
-  const linkedIssue = useSidebarLinkedIssue(environmentId, liveStatus ? issues : undefined);
-  const issueStatus = linkedIssue === null ? null : issueStatePresentation(linkedIssue.state);
-  const issueTitle = (issueCount === 1 ? linkedIssue?.title : undefined) ?? firstIssue?.title;
+  const issueState = useSidebarLinkedIssueState(environmentId, liveStatus ? issues : undefined);
+  const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
   const issueLabel =
     issueCount === 1 && firstIssue
       ? issueStatus
-        ? gt`Issue ${{ key: firstIssue.displayKey }}: ${{ title: issueTitle }}, ${{ state: issueStatus.label }}`
-        : gt`Issue ${{ key: firstIssue.displayKey }}: ${{ title: issueTitle }}`
+        ? gt`Issue ${{ key: firstIssue.displayKey }}: ${{ title: firstIssue.title }}, ${{ state: issueStatus.label }}`
+        : gt`Issue ${{ key: firstIssue.displayKey }}: ${{ title: firstIssue.title }}`
       : gt`${plural(
           { count: issueCount },
           {
@@ -975,7 +971,7 @@ function ThreadPullRequestMiniListItem({
         className={cn("size-3 shrink-0", presentation?.toneClassName ?? "stroke-muted-foreground")}
       />
       <span className="shrink-0 font-mono tabular-nums">#{number}</span>
-      <span className="min-w-0 truncate text-foreground/80" dir={textDirection(title)}>
+      <span className="min-w-0 truncate text-foreground/75" dir={textDirection(title)}>
         {title}
       </span>
     </>
@@ -1044,7 +1040,7 @@ function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
   return (
     <span className="flex max-w-[min(34rem,calc(100vw-2rem))] items-stretch overflow-hidden whitespace-nowrap">
       <span className="shrink-0 pr-2 font-medium">{status.tooltipLead}</span>
-      <span className="min-h-4 shrink-0 border-border border-l" aria-hidden="true" />
+      <span className="min-h-4 shrink-0 border-border/70 border-l" aria-hidden="true" />
       <span className="min-w-0 truncate pl-2" dir={textDirection(status.tooltipTitle)}>
         {status.tooltipTitle}
       </span>
@@ -1110,17 +1106,9 @@ export function terminalStatusFromRunningIds(
 function synchronizeTerminalPulse(event: AnimationEvent<SVGSVGElement>) {
   if (event.animationName !== "status-pulse") return;
 
-  // Align running pulses to the shared document timeline via currentTime rather than startTime:
-  // setting startTime overrides CSS animation-play-state in Chromium and defeats offscreen/hidden pausing.
-  const timelineNow = event.currentTarget.ownerDocument.timeline.currentTime;
-  if (timelineNow === null) return;
   for (const animation of event.currentTarget.getAnimations()) {
-    if (
-      "animationName" in animation &&
-      animation.animationName === "status-pulse" &&
-      animation.playState === "running"
-    ) {
-      animation.currentTime = timelineNow;
+    if ("animationName" in animation && animation.animationName === "status-pulse") {
+      animation.startTime = 0;
     }
   }
 }
@@ -1155,7 +1143,6 @@ export function ThreadTerminalStatusButton({
           data-testid={`sidebar-terminal-status-${threadRef.threadId}`}
           className={cn(
             "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            // oxlint-disable-next-line shadcn/require-static-classes -- status colors come from data; the class lands on the rendered element
             status?.colorClass,
           )}
           onPointerEnter={preloadThreadTerminalDrawer}
@@ -1173,8 +1160,7 @@ export function ThreadTerminalStatusButton({
       label={label}
     >
       <TerminalIcon
-        ref={observeVisibleAnimation}
-        className="size-3.5 motion-safe:visible-animate-status-pulse"
+        className="size-3.5 motion-safe:animate-status-pulse"
         onAnimationStart={synchronizeTerminalPulse}
       />
     </SharedTooltipTrigger>
@@ -1231,16 +1217,14 @@ function ThreadStatusLabel({
           <span
             role="img"
             aria-label={label}
-            // oxlint-disable-next-line shadcn/require-static-classes -- status colors come from data; the class lands on the rendered element
             className={`inline-flex size-3.5 shrink-0 items-center justify-center ${status.colorClass}`}
           />
         }
         label={label}
       >
         <span
-          ref={status.pulse ? observeVisibleAnimation : undefined}
           className={`size-[9px] rounded-full ${status.dotClass} ${
-            status.pulse ? "motion-safe:visible-animate-status-pulse" : ""
+            status.pulse ? "motion-safe:animate-status-pulse" : ""
           }`}
         />
       </SharedTooltipTrigger>
@@ -1253,16 +1237,14 @@ function ThreadStatusLabel({
         <span
           role="img"
           aria-label={label}
-          // oxlint-disable-next-line shadcn/require-static-classes -- status colors come from data; the class lands on the rendered element
           className={`inline-flex items-center gap-1 text-3xs ${status.colorClass}`}
         />
       }
       label={label}
     >
       <span
-        ref={status.pulse ? observeVisibleAnimation : undefined}
         className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
-          status.pulse ? "motion-safe:visible-animate-status-pulse" : ""
+          status.pulse ? "motion-safe:animate-status-pulse" : ""
         }`}
       />
       <span className="hidden md:inline">{label}</span>
@@ -1353,11 +1335,14 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
           render={
             <span
               aria-label={prStatus.tooltip}
-              // oxlint-disable-next-line shadcn/require-static-classes -- status colors come from data; the class lands on the rendered element
               className={`inline-flex items-center justify-center ${prStatus.colorClass}`}
             />
           }
-          label={<PrStatusTooltipContent status={prStatus} />}
+          label={
+            <>
+              <PrStatusTooltipContent status={prStatus} />
+            </>
+          }
         >
           <ChangeRequestStatusIcon state={pr.state} isDraft={pr.isDraft} className="size-3" />
         </SharedTooltipTrigger>
@@ -1409,15 +1394,13 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
             <span
               role="img"
               aria-label={terminalStatus.label}
-              // oxlint-disable-next-line shadcn/require-static-classes -- status colors come from data; the class lands on the rendered element
               className={`inline-flex items-center justify-center ${terminalStatus.colorClass}`}
             />
           }
           label={terminalStatus.label}
         >
           <TerminalIcon
-            ref={terminalStatus.pulse ? observeVisibleAnimation : undefined}
-            className={`size-3 ${terminalStatus.pulse ? "motion-safe:visible-animate-status-pulse" : ""}`}
+            className={`size-3 ${terminalStatus.pulse ? "motion-safe:animate-status-pulse" : ""}`}
             onAnimationStart={synchronizeTerminalPulse}
           />
         </SharedTooltipTrigger>
@@ -1432,7 +1415,10 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
           }
           label={threadEnvironmentLabel}
         >
-          <EnvironmentMachineIcon kind={remoteMachine} className="size-3 text-muted-foreground" />
+          <EnvironmentMachineIcon
+            kind={remoteMachine}
+            className="size-3 text-muted-foreground/60"
+          />
         </SharedTooltipTrigger>
       ) : null}
     </span>

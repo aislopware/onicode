@@ -18,7 +18,7 @@ export interface ThreadNotificationObservation {
   readonly backgroundWake: boolean;
 }
 
-/** A final wake can start right after a progress wake, so a wake's completion waits this long to notify. */
+/** Matches the push relay's completion confirmation: a final wake can start right after a progress wake. */
 export const RELEASED_COMPLETION_GRACE_MS = 5_000;
 
 /**

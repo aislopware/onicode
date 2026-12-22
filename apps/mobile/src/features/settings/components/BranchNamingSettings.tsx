@@ -20,7 +20,7 @@ const MODES = {
     label: msg("Custom instructions"),
     description: msg("Generate the complete name with no added prefix or suffix."),
   },
-} satisfies Record<BranchNamingMode, { label: string | Msg; description: string | Msg }>;
+} satisfies Record<BranchNamingMode, { label: string; description: string | Msg }>;
 
 export function BranchNamingSettings(props: {
   mode: BranchNamingMode | null;
@@ -113,7 +113,7 @@ export function BranchNamingSettings(props: {
             placeholder={
               props.instructions === null
                 ? gt`Mixed. Enter instructions for all selected targets.`
-                : gt`Use ${{ prefix: "alice/" }} followed by the issue ID and a short description.`
+                : gt`Use ${{ prefix: "julius/" }} followed by the issue ID and a short description.`
             }
             editable={!props.disabled.instructions}
             multiline

@@ -104,26 +104,9 @@ function retainRepositoryIdentity(
     previous?.repositoryIdentity != null &&
     previous.workspaceRoot === next.workspaceRoot
   ) {
-    const { repositoryIdentityPending: _, ...project } = next;
-    return { ...project, repositoryIdentity: previous.repositoryIdentity };
+    return { ...next, repositoryIdentity: previous.repositoryIdentity };
   }
   return next;
-}
-
-/** An enrichment's identity and pending state for one project; the same object when unchanged. */
-function withRepositoryIdentity(
-  project: OrchestrationProjectShell,
-  repositoryIdentity: OrchestrationProjectShell["repositoryIdentity"],
-  pending: boolean,
-): OrchestrationProjectShell {
-  if (
-    (project.repositoryIdentityPending === true) === pending &&
-    sameData(project.repositoryIdentity, repositoryIdentity)
-  ) {
-    return project;
-  }
-  const { repositoryIdentityPending: _, ...rest } = project;
-  return { ...rest, repositoryIdentity, ...(pending ? { repositoryIdentityPending: true } : {}) };
 }
 
 export interface MergeShellSnapshotOptions {
@@ -157,47 +140,19 @@ export function mergeShellSnapshotProjects(
       if (resolvedRootSet?.has(project.workspaceRoot) === true) {
         // Refreshes re-resolve every root; an unchanged identity keeps the project's identity
         // so every subscriber (each pull request row, the sidebar) skips re-rendering.
-        return withRepositoryIdentity(project, candidate.repositoryIdentity, false);
+        if (sameData(project.repositoryIdentity, candidate.repositoryIdentity)) {
+          return project;
+        }
+        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
       }
-      if (project.repositoryIdentity == null) {
-        return withRepositoryIdentity(
-          project,
-          candidate.repositoryIdentity ?? project.repositoryIdentity,
-          candidate.repositoryIdentity == null && candidate.repositoryIdentityPending === true,
-        );
+      if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
+        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
       }
       return project;
     });
-    const projectsUnchanged = projects.every(
-      (project, index) => project === previous.projects[index],
-    );
-    let threads = previous.threads;
-    if (next.projects.length === 0 && resolvedRootSet?.size === 0 && next.threads.length > 0) {
-      const nextThreadById = new Map(next.threads.map((thread) => [thread.id, thread] as const));
-      const updatedThreads = previous.threads.map((thread) => {
-        const candidate = nextThreadById.get(thread.id);
-        if (
-          candidate === undefined ||
-          thread.activeRunId === null ||
-          candidate.activeRunId !== thread.activeRunId
-        ) {
-          return thread;
-        }
-        const nextBlocked = candidate.blockedOnThreadWait === true;
-        if ((thread.blockedOnThreadWait === true) === nextBlocked) return thread;
-        return { ...thread, blockedOnThreadWait: nextBlocked };
-      });
-      if (updatedThreads.some((thread, index) => thread !== previous.threads[index])) {
-        threads = updatedThreads;
-      }
-    }
-    return projectsUnchanged && threads === previous.threads
+    return projects.every((project, index) => project === previous.projects[index])
       ? previous
-      : {
-          ...previous,
-          ...(projectsUnchanged ? {} : { projects }),
-          ...(threads === previous.threads ? {} : { threads }),
-        };
+      : { ...previous, projects };
   }
 
   const previousById = new Map(previous.projects.map((project) => [project.id, project] as const));

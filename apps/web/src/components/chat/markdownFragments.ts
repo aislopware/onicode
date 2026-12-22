@@ -1,4 +1,3 @@
-import { githubHeadingSlug } from "@onicode/shared/markdownChunks";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 export const SANITIZED_FRAGMENT_PREFIX = "user-content-";
@@ -28,13 +27,11 @@ export function renderedMarkdownFragmentId(id: string): string {
 
 function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HTMLElement | null {
   const decodedId = decodeMarkdownFragmentId(href);
-  if (!decodedId) return null;
   // Add the sanitizer prefix without stripping prefixes that belong to the authored slug.
   const sanitizedId = `${SANITIZED_FRAGMENT_PREFIX}${decodedId}`;
   const normalizedId = legacyMarkdownFragmentId(decodedId);
   const matchesFragment = (element: HTMLElement) =>
-    element.id === decodedId ||
-    (normalizedId !== "" && legacyMarkdownFragmentId(element.id) === normalizedId);
+    element.id === decodedId || legacyMarkdownFragmentId(element.id) === normalizedId;
   const markdownRoot = anchor.closest<HTMLElement>(".chat-markdown");
   if (markdownRoot) {
     const localTargets = Array.from(markdownRoot.querySelectorAll<HTMLElement>("[id]"));
@@ -81,6 +78,15 @@ type HeadingHastNode = {
   children?: HeadingHastNode[];
 };
 
+// GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
+export function githubHeadingSlug(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, "")
+    .replace(/ /g, "-");
+}
+
 // Math counts as its TeX source, as on GitHub, not as the glyphs its SVG draws.
 function headingText(node: HeadingHastNode): string {
   if (node.properties?.dataMarkdownMath !== undefined) {
@@ -90,7 +96,7 @@ function headingText(node: HeadingHastNode): string {
   return node.children?.map(headingText).join("") ?? "";
 }
 
-function markdownHeadingSlug(node: HeadingHastNode): string {
+export function markdownHeadingSlug(node: HeadingHastNode): string {
   return githubHeadingSlug(headingText(node));
 }
 

@@ -26,7 +26,6 @@ import * as HttpBody from "../http/HttpBody.ts"
 import * as HttpClient from "../http/HttpClient.ts"
 import { HttpClientErrorSchema } from "../http/HttpClientError.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
-import * as HttpClientResponse from "../http/HttpClientResponse.ts"
 import * as InternalRecord from "../internal/record.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
@@ -258,7 +257,6 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any, E, const Flatten extend
   }
 ) {
   const spanPrefix = options.spanPrefix
-  const groupTracing = Context.get(group.annotations, RpcTracing.GroupTracing)
   const supportsAck = options?.supportsAck ?? true
   const disableTracing = options?.disableTracing ?? false
   const generateRequestId = options?.generateRequestId ?? (() => requestIdCounter++ as RequestId)
@@ -338,10 +336,9 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any, E, const Flatten extend
             opts?.discard ?? false
           )
         if (!createSpan) return onRequest(undefined)
-        const method = RpcTracing.methodName(groupTracing, rpc._tag)
         return Effect.useSpan(
-          RpcTracing.spanName(spanPrefix, method),
-          { kind: "client", attributes: RpcTracing.spanAttributes(groupTracing, method, options.spanAttributes) },
+          RpcTracing.spanName(spanPrefix, rpc._tag),
+          { kind: "client", attributes: RpcTracing.spanAttributes(rpc._tag, options.spanAttributes) },
           onRequest
         )
       }
@@ -453,14 +450,10 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any, E, const Flatten extend
       return yield* Effect.interrupt
     }
 
-    let span: Tracer.Span | undefined
-    if (createSpan) {
-      const method = RpcTracing.methodName(groupTracing, rpc._tag)
-      span = yield* Effect.makeSpanScoped(
-        RpcTracing.spanName(spanPrefix, method),
-        { kind: "client", attributes: RpcTracing.spanAttributes(groupTracing, method, options.spanAttributes) }
-      )
-    }
+    const span = !createSpan ? undefined : yield* Effect.makeSpanScoped(
+      RpcTracing.spanName(spanPrefix, rpc._tag),
+      { kind: "client", attributes: RpcTracing.spanAttributes(rpc._tag, options.spanAttributes) }
+    )
     const fiber = Fiber.getCurrent()!
     const id = generateRequestId()
 
@@ -991,16 +984,10 @@ const makeProtocolHttpUnbatched = (client: HttpClient.HttpClient) =>
     const serialization = yield* RpcSerialization.RpcSerialization
     const exchange = makeHttpExchange(client, serialization, writeResponse)
     return {
-      send: (clientId, request) => {
-        if (request._tag !== "Request") return Effect.void
-        return Effect.flatMap(
-          exchange.send(clientId, [request]),
-          (pending) =>
-            exchange.isNotification(request)
-              ? exchange.acknowledge(clientId, request)
-              : exchange.requestExit(request, pending)
-        )
-      },
+      send: (clientId, request) =>
+        request._tag === "Request"
+          ? Effect.flatMap(exchange.send(clientId, [request]), (pending) => exchange.requestExit(request, pending))
+          : Effect.void,
       supportsAck: false,
       supportsTransferables: false,
       codecFor: serialization.codecFor
@@ -1055,7 +1042,6 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
     interface Batch {
       readonly requests: Array<RequestEncoded>
       readonly full: Latch.Latch
-      readonly accepted: Deferred.Deferred<void, RpcClientError>
       readonly done: Deferred.Deferred<ReadonlySet<string> | undefined, RpcClientError>
     }
     const batches = new Map<number, Batch>()
@@ -1070,23 +1056,17 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
       Effect.raceFirst(Effect.sleep(window), batch.full.await).pipe(
         Effect.andThen(Effect.suspend(() => {
           closeBatch(clientId, batch)
-          return withBatchSpan(exchange.send(clientId, batch.requests, batch.accepted), batch.requests)
+          return withBatchSpan(exchange.send(clientId, batch.requests), batch.requests)
         })),
         Effect.onExit((exit) => {
           closeBatch(clientId, batch)
-          Deferred.doneUnsafe(batch.accepted, Exit.asVoid(exit))
           return Deferred.done(batch.done, exit)
         })
       )
     const send = Effect.fnUntraced(function*(clientId: number, request: RequestEncoded) {
       let batch = batches.get(clientId)
       if (batch === undefined) {
-        batch = {
-          requests: [request],
-          full: Latch.makeUnsafe(),
-          accepted: Deferred.makeUnsafe(),
-          done: Deferred.makeUnsafe()
-        }
+        batch = { requests: [request], full: Latch.makeUnsafe(), done: Deferred.makeUnsafe() }
         batches.set(clientId, batch)
         let scope = scopes.get(clientId)
         if (scope === undefined) {
@@ -1100,11 +1080,6 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
       if (batch.requests.length === maxSize) {
         closeBatch(clientId, batch)
         batch.full.openUnsafe()
-      }
-      // Notifications complete on HTTP acceptance, independently of other replies.
-      if (exchange.isNotification(request)) {
-        yield* Deferred.await(batch.accepted)
-        return yield* exchange.acknowledge(clientId, request)
       }
       return yield* exchange.requestExit(request, yield* Deferred.await(batch.done))
     })
@@ -1131,10 +1106,6 @@ const makeHttpExchange = (
   writeResponse: (clientId: number, response: FromServerEncoded) => Effect.Effect<void>
 ) => {
   const isFramed = serialization.includesFraming
-  // Closing the scope aborts the unread notification response body.
-  const scopedClient = HttpClient.withScope(client)
-  const isNotification = (request: RequestEncoded) =>
-    request.discard === true && serialization.supportsControlMessages === false
   const httpClientError = (cause: any) =>
     new RpcClientError({
       reason: HttpClientErrorSchema.fromHttpClientError(cause)
@@ -1149,8 +1120,7 @@ const makeHttpExchange = (
   // responses.
   const send = Effect.fnUntraced(function*(
     clientId: number,
-    requests: ReadonlyArray<RequestEncoded>,
-    accepted?: Deferred.Deferred<void, RpcClientError>
+    requests: ReadonlyArray<RequestEncoded>
   ) {
     const parser = serialization.makeUnsafe()
 
@@ -1159,21 +1129,7 @@ const makeHttpExchange = (
       HttpBody.text(encoded, serialization.contentType) :
       HttpBody.uint8Array(encoded, serialization.contentType)
 
-    // Finish on the status and release the body without reading it.
-    if (requests.every(isNotification)) {
-      yield* Effect.scoped(Effect.flatMap(scopedClient.post("", { body }), HttpClientResponse.filterStatusOk)).pipe(
-        Effect.mapError(httpClientError)
-      )
-      return new Set<string>()
-    }
-
     const response = yield* client.post("", { body }).pipe(Effect.mapError(httpClientError))
-    if (accepted !== undefined) {
-      yield* Deferred.into(
-        Effect.asVoid(Effect.mapError(HttpClientResponse.filterStatusOk(response), httpClientError)),
-        accepted
-      )
-    }
 
     const pending = new Set<string>()
     for (let i = 0; i < requests.length; i++) {
@@ -1242,9 +1198,7 @@ const makeHttpExchange = (
     return Exit.void
   }
 
-  const acknowledge = (clientId: number, request: RequestEncoded) => writeResponse(clientId, discardAck(request.id))
-
-  return { send, requestExit, isNotification, acknowledge } as const
+  return { send, requestExit } as const
 }
 
 /**
@@ -1293,8 +1247,6 @@ export const layerProtocolHttp = (options: {
  * `pingInterval` defaults to 5 seconds. `pingTimeout` defaults to the interval
  * and measures time since the last decoded server frame, not the last pong.
  * The timeout is checked on each ping tick; any decoded frame counts as liveness.
- * No pings are sent when the `RpcSerialization` does not support control
- * messages, such as strict JSON-RPC.
  *
  * @stability unstable
  * @category protocols
@@ -1335,11 +1287,8 @@ export const makeProtocolSocket = (options?: {
 
     let parser = serialization.makeUnsafe()
 
-    const supportsControlMessages = serialization.supportsControlMessages !== false
     // Encode each ping with the current connection's parser.
-    const pinger = supportsControlMessages
-      ? yield* makePinger(Effect.suspend(() => writer.write(parser.encode(constPing)!)), options)
-      : { timeout: Effect.never, reset: constVoid, onFrame: constVoid }
+    const pinger = yield* makePinger(Effect.suspend(() => writer.write(parser.encode(constPing)!)), options)
     const onPingTimeout = Effect.ignoreCause(options?.onPingTimeout ?? Effect.void, {
       log: true,
       message: "RpcClient onPingTimeout hook failed"
@@ -1482,9 +1431,6 @@ export const makeProtocolSocket = (options?: {
         }
         if (request._tag === "Interrupt") requestClientMap.delete(request.requestId)
         if (request._tag !== "Request") return write(request)
-        if (request.discard === true && !supportsControlMessages) {
-          return Effect.andThen(write(request), () => writeResponse(clientId, discardAck(request.id)))
-        }
         requestClientMap.set(request.id, clientId)
         return Effect.onError(write(request), () => Effect.sync(() => requestClientMap.delete(request.id)))
       },
@@ -1493,12 +1439,6 @@ export const makeProtocolSocket = (options?: {
       codecFor: serialization.codecFor
     }
   }))
-
-const discardAck = (requestId: string | number): FromServerEncoded => ({
-  _tag: "Exit",
-  requestId,
-  exit: { _tag: "Success", value: undefined }
-})
 
 const defaultRetryPolicy = Schedule.min([
   Schedule.exponential(500, 1.5),
@@ -1548,8 +1488,6 @@ const makePinger = Effect.fnUntraced(function*<A, E, R>(writePing: Effect.Effect
  * `pingInterval` defaults to 5 seconds. `pingTimeout` defaults to the interval
  * and measures time since the last decoded server frame, not the last pong.
  * The timeout is checked on each ping tick; any decoded frame counts as liveness.
- * No pings are sent when the `RpcSerialization` does not support control
- * messages, such as strict JSON-RPC.
  * `retryPolicy` configures retries after socket errors.
  *
  * @stability unstable

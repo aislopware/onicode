@@ -41,8 +41,8 @@ export const EasDeviceHostConfig = Schema.Struct({
   /** Expo project that sessions run under, when the project's app config does not name one. */
   appId: Schema.optional(TrimmedNonEmptyString),
   /**
-   * Expo access token, kept in the secret store. When empty the server uses
-   * EXPO_TOKEN, then the `eas login` session.
+   * Expo access token, kept in the secret store, or the secret provider to read
+   * it from. When empty the server uses EXPO_TOKEN, then the `eas login` session.
    * This is `secretSetting` from settings.ts, which imports this module.
    */
   accessToken: SettingsSecretValue.pipe(
@@ -69,44 +69,35 @@ export const EasDeviceHostConfig = Schema.Struct({
 );
 export type EasDeviceHostConfig = typeof EasDeviceHostConfig.Type;
 
-export const FarmIosMode = Schema.Literals(["slim", "full"]);
-export type FarmIosMode = typeof FarmIosMode.Type;
-
 /**
- * Devices leased from a Device Farm hub (https://github.com/aislopware/devicefarm).
- * Supports Tailscale WhoIs (empty token) or bearer token authentication.
+ * Alpha: devices leased from a Simlock gateway (https://incubator.callstack.com/simlock).
+ * Onicode never installs Simlock; the gateway and its workers are the user's own.
  */
-export const FarmDeviceHostConfig = Schema.Struct({
-  kind: Schema.Literal("farm"),
+export const SimlockDeviceHostConfig = Schema.Struct({
+  kind: Schema.Literal("simlock"),
   id: ConfiguredDeviceHostId,
   label: TrimmedNonEmptyString,
-  /** The hub's origin, such as https://devicefarm.ts.example.dev or http://127.0.0.1:57380. */
-  hubUrl: TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^\s/]+\/?$/)),
+  /** The gateway's origin, such as https://gateway.example.ts.net:4700. */
+  gatewayUrl: TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^\s/]+\/?$/)),
   /**
-   * Optional bearer token, kept in the secret store. Leave empty when the hub
-   * authenticates over Tailscale WhoIs or when the server's farm CLI config provides the token.
+   * Leases, drives, watches, and takes input on its own leases. Kept in the secret store, or the
+   * secret provider to read it from.
    */
-  token: SettingsSecretValue.pipe(
+  agentToken: SettingsSecretValue.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("")),
     Schema.annotateKey({ settingsSecret: true }),
   ),
-  /** Prefer re-leasing the same device across sessions when available. */
-  sticky: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
-  /** Shut down virtual simulators, emulators, and virtual iPhones when returned to the farm. */
-  stopOnRelease: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-  /** iOS simulator boot mode: slim skips heavy daemons; full boots full SpringBoard. */
-  iosMode: FarmIosMode.pipe(Schema.withDecodingDefaultKey(Effect.succeed("slim" as const))),
-  maxLeases: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })).pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(4)),
+  maxLeases: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(2)),
   ),
-  /** Maximum lease duration in minutes; Onicode renews active leases up to this cap. */
-  maxLeaseMinutes: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 1440 })).pipe(
+  /** A lease the Device panel keeps alive ends this long after it started. */
+  maxLeaseMinutes: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 240 })).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(60)),
   ),
 });
-export type FarmDeviceHostConfig = typeof FarmDeviceHostConfig.Type;
+export type SimlockDeviceHostConfig = typeof SimlockDeviceHostConfig.Type;
 
-export type DeviceHostConfig = SshDeviceHostConfig | EasDeviceHostConfig | FarmDeviceHostConfig;
+export type DeviceHostConfig = SshDeviceHostConfig | EasDeviceHostConfig | SimlockDeviceHostConfig;
 
 const uniqueHostIds = Schema.makeFilter(
   (hosts: ReadonlyArray<{ readonly id: string }>) =>
@@ -124,7 +115,7 @@ export const SshDeviceHostConfigs = Schema.Array(SshDeviceHostConfig).check(uniq
 export const EasDeviceHostConfigs = Schema.Array(EasDeviceHostConfig).check(uniqueHostIds);
 
 /** Kept apart from the other host lists for the same reason as Expo hosts. */
-export const FarmDeviceHostConfigs = Schema.Array(FarmDeviceHostConfig).check(uniqueHostIds);
+export const SimlockDeviceHostConfigs = Schema.Array(SimlockDeviceHostConfig).check(uniqueHostIds);
 
 export const DeviceEasAccountInput = Schema.Struct({
   /** A saved Expo host whose stored token is checked when no new token is given. */
@@ -140,73 +131,32 @@ export const DeviceEasAccount = Schema.Struct({
 });
 export type DeviceEasAccount = typeof DeviceEasAccount.Type;
 
-export const DeviceFarmIdentityInput = Schema.Struct({
-  /** Hub URL to probe. When omitted, uses the server's configured farm CLI default hub. */
-  hubUrl: Schema.optional(TrimmedString),
-  /** A saved Device Farm host whose stored token is checked when no new token is given. */
+export const DeviceSimlockIdentityInput = Schema.Struct({
+  /** Without one, the gateway this machine's agent-device points at. */
+  gatewayUrl: Schema.optional(TrimmedString),
+  /** A saved Simlock host whose stored token is checked when no new token is given. */
   hostId: Schema.optional(DeviceHostId),
-  token: Schema.optional(SettingsSecretValue),
+  agentToken: Schema.optional(SettingsSecretValue),
 });
-export type DeviceFarmIdentityInput = typeof DeviceFarmIdentityInput.Type;
+export type DeviceSimlockIdentityInput = typeof DeviceSimlockIdentityInput.Type;
 
-export const DeviceFarmLimits = Schema.Struct({
-  defaultLeaseMinutes: Schema.optional(Schema.Int),
-  maxLeaseMinutes: Schema.optional(Schema.Int),
-  maxConcurrentLeases: Schema.optional(Schema.Int),
-});
-export type DeviceFarmLimits = typeof DeviceFarmLimits.Type;
-
-export const DeviceFarmAgentSummary = Schema.Struct({
-  id: Schema.String,
-  online: Schema.Boolean,
-  draining: Schema.optional(Schema.Boolean),
-  deviceCount: Schema.Int,
-  onlineDeviceCount: Schema.Int,
-});
-export type DeviceFarmAgentSummary = typeof DeviceFarmAgentSummary.Type;
-
-export const DeviceFarmIdentity = Schema.Struct({
-  hubUrl: Schema.String,
-  /** The principal the hub identified for this request (user, token name, or tailnet login). */
+export const DeviceSimlockIdentity = Schema.Struct({
+  gatewayUrl: Schema.String,
+  /** The label the gateway gave the token. */
   signedInAs: Schema.String,
-  role: Schema.optional(Schema.String),
-  authMethod: Schema.optional(Schema.String),
-  /** Where the credential came from; `none` means Tailscale WhoIs or open local daemon. */
-  tokenSource: Schema.Literals(["entered", "settings", "env", "config", "local", "none"]),
-  hubVersion: Schema.optional(Schema.String),
-  deviceCount: Schema.optional(Schema.Int),
-  onlineDeviceCount: Schema.optional(Schema.Int),
-  agentCount: Schema.optional(Schema.Int),
-  onlineAgentCount: Schema.optional(Schema.Int),
-  limits: Schema.optional(DeviceFarmLimits),
+  /** `env`: this machine's AGENT_DEVICE_DAEMON_AUTH_TOKEN, used because it targets this gateway. */
+  tokenSource: Schema.Literals(["entered", "settings", "env"]),
 });
-export type DeviceFarmIdentity = typeof DeviceFarmIdentity.Type;
+export type DeviceSimlockIdentity = typeof DeviceSimlockIdentity.Type;
 
-export class DeviceFarmIdentityError extends Schema.TaggedError<DeviceFarmIdentityError>()(
-  "DeviceFarmIdentityError",
+export class DeviceSimlockIdentityError extends Schema.TaggedError<DeviceSimlockIdentityError>()(
+  "DeviceSimlockIdentityError",
   { reason: Schema.String },
 ) {
   override get message(): string {
     return this.reason;
   }
 }
-
-export const DeviceFarmDiscoveredHub = Schema.Struct({
-  name: Schema.String,
-  hubUrl: Schema.String,
-  source: Schema.Literals(["env", "config", "local"]),
-  hasToken: Schema.Boolean,
-  isDefault: Schema.Boolean,
-  reachable: Schema.optional(Schema.Boolean),
-  hubVersion: Schema.optional(Schema.String),
-  deviceCount: Schema.optional(Schema.Int),
-});
-export type DeviceFarmDiscoveredHub = typeof DeviceFarmDiscoveredHub.Type;
-
-export const DeviceFarmDiscoverResult = Schema.Struct({
-  hubs: Schema.Array(DeviceFarmDiscoveredHub),
-});
-export type DeviceFarmDiscoverResult = typeof DeviceFarmDiscoverResult.Type;
 
 /** Checking an Expo credential failed; no device host is involved yet. */
 export class DeviceEasAccountError extends Schema.TaggedError<DeviceEasAccountError>()(
@@ -222,22 +172,6 @@ export class DeviceEasAccountError extends Schema.TaggedError<DeviceEasAccountEr
 export const DeviceId = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 export type DeviceId = typeof DeviceId.Type;
 
-export const DeviceFarmMetadata = Schema.Struct({
-  /** Underlying farm device ID when `DeviceSummary.id` is an active lease ID. */
-  deviceId: Schema.optional(Schema.String),
-  driver: Schema.optional(Schema.String),
-  agentId: Schema.optional(Schema.String),
-  model: Schema.optional(Schema.String),
-  state: Schema.optional(Schema.String),
-  leaseId: Schema.optional(Schema.String),
-  leaseExpiresAt: Schema.optional(Schema.String),
-  agentDevice: Schema.optional(Schema.Boolean),
-  stream: Schema.optional(Schema.Boolean),
-  mjpeg: Schema.optional(Schema.Boolean),
-  screenshot: Schema.optional(Schema.Boolean),
-});
-export type DeviceFarmMetadata = typeof DeviceFarmMetadata.Type;
-
 export const DeviceSummary = Schema.Struct({
   hostId: DeviceHostId,
   id: DeviceId,
@@ -246,7 +180,6 @@ export const DeviceSummary = Schema.Struct({
   version: Schema.String,
   booted: Schema.Boolean,
   physical: Schema.Boolean,
-  farm: Schema.optional(DeviceFarmMetadata),
 });
 export type DeviceSummary = typeof DeviceSummary.Type;
 
@@ -287,18 +220,14 @@ const EasDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
   kind: Schema.Literal("eas"),
 });
-const FarmDeviceHostSummary = Schema.Struct({
+const SimlockDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
-  kind: Schema.Literal("farm"),
-  hubUrl: Schema.optional(Schema.String),
-  hubVersion: Schema.optional(Schema.String),
-  queueWaiting: Schema.optional(Schema.Int),
-  agents: Schema.optional(Schema.Array(DeviceFarmAgentSummary)),
+  kind: Schema.Literal("simlock"),
 });
 export const DeviceHostSummary = Schema.Union([
   MachineDeviceHostSummary,
   EasDeviceHostSummary,
-  FarmDeviceHostSummary,
+  SimlockDeviceHostSummary,
 ]);
 export type DeviceHostSummary = typeof DeviceHostSummary.Type;
 
@@ -339,8 +268,8 @@ const deviceServiceStateFields = {
   supportsToolInspection: Schema.optional(Schema.Boolean),
   /** Servers from before Expo hosts ignore `easDeviceHosts`, so clients offer them only when set. */
   supportsEasHosts: Schema.optional(Schema.Boolean),
-  /** Servers from before Device Farm hosts ignore `farmDeviceHosts`. */
-  supportsFarmHosts: Schema.optional(Schema.Boolean),
+  /** Servers from before Simlock hosts ignore `simlockDeviceHosts`. */
+  supportsSimlockHosts: Schema.optional(Schema.Boolean),
   hostStatus: DeviceHostStatus,
   hostStatusDetail: Schema.optional(Schema.String),
   hostStatuses: DeviceHostStatuses,
@@ -364,7 +293,7 @@ const DeviceServiceStateWire = Schema.Struct({
   ...deviceServiceStateFields,
   hosts: Schema.Array(MachineDeviceHostSummary),
   easHosts: Schema.optional(Schema.Array(EasDeviceHostSummary)),
-  farmHosts: Schema.optional(Schema.Array(FarmDeviceHostSummary)),
+  simlockHosts: Schema.optional(Schema.Array(SimlockDeviceHostSummary)),
 });
 const DeviceServiceStateDecoded = Schema.Struct({
   ...deviceServiceStateFields,
@@ -378,9 +307,9 @@ export const DeviceServiceState = DeviceServiceStateWire.pipe(
       typeof DeviceServiceStateDecoded.Type,
       typeof DeviceServiceStateWire.Type
     >({
-      decode: ({ easHosts, farmHosts, ...state }) => ({
+      decode: ({ easHosts, simlockHosts, ...state }) => ({
         ...state,
-        hosts: [...state.hosts, ...(easHosts ?? []), ...(farmHosts ?? [])],
+        hosts: [...state.hosts, ...(easHosts ?? []), ...(simlockHosts ?? [])],
       }),
       encode: (state) => ({
         ...state,
@@ -391,8 +320,8 @@ export const DeviceServiceState = DeviceServiceStateWire.pipe(
         easHosts: state.hosts.filter(
           (host): host is typeof EasDeviceHostSummary.Type => host.kind === "eas",
         ),
-        farmHosts: state.hosts.filter(
-          (host): host is typeof FarmDeviceHostSummary.Type => host.kind === "farm",
+        simlockHosts: state.hosts.filter(
+          (host): host is typeof SimlockDeviceHostSummary.Type => host.kind === "simlock",
         ),
       }),
     }),
@@ -661,22 +590,21 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       "invalid_payload",
       "settings_failed",
       "hub_rejected",
+      "package_manager_missing",
     ]),
     exitCode: Schema.optional(Schema.Number),
-    // A flag, not a reason: older clients reject reasons they do not know and still read command_failed.
-    packageManagerMissing: Schema.optional(Schema.Boolean),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
     const explanation = {
-      command_failed: this.packageManagerMissing
-        ? "Device support needs npm, which is not on the Onicode server's PATH. Install npm (it comes with Node.js from nodejs.org), restart Onicode, then retry."
-        : `The device command failed${this.exitCode === undefined ? "" : ` (exit code ${this.exitCode})`}.`,
+      command_failed: `The device command failed${this.exitCode === undefined ? "" : ` (exit code ${this.exitCode})`}.`,
       request_failed: "Could not communicate with device support. Try refreshing devices.",
       invalid_payload: "The device request could not be encoded.",
       settings_failed: "Could not read or save device settings.",
       hub_rejected: "The device hub could not complete the request.",
+      package_manager_missing:
+        "Device support needs npm, which is not on the Onicode server's PATH. Install npm (it comes with Node.js from nodejs.org), restart Onicode, then retry.",
     }[this.reason];
     return `Device ${this.operation} failed: ${explanation}`;
   }
@@ -717,19 +645,18 @@ export type DeviceToolListResult = typeof DeviceToolListResult.Type;
 
 export const DeviceToolOpenInput = Schema.Struct({
   deviceId: Schema.optional(
-    DeviceId.pipe(
-      Schema.annotateEncoded({
-        description: "Device id from `device_list`. Default: the booted or last used device.",
-      }),
-    ),
+    DeviceId.annotate({
+      description: "Device id from `device_list`. Default: the booted or last used device.",
+    }),
   ),
   platform: Schema.optional(
     DevicePlatform.annotate({
       description: "Needed with no `deviceId` when both platforms exist.",
     }),
   ),
-  // No description: agents copied a host's label into hostId once one appeared (eval DEL-02).
-  hostId: Schema.optional(DeviceHostId),
+  hostId: Schema.optional(
+    DeviceHostId.annotate({ description: "Host from `device_list`. Default local." }),
+  ),
 });
 export type DeviceToolOpenInput = typeof DeviceToolOpenInput.Type;
 
@@ -746,9 +673,9 @@ export type DeviceToolOpenResult = typeof DeviceToolOpenResult.Type;
 
 export const DeviceToolTargetInput = Schema.Struct({
   deviceId: Schema.optional(
-    DeviceId.pipe(
-      Schema.annotateEncoded({ description: "Device. Default: the last one opened here." }),
-    ),
+    DeviceId.annotate({
+      description: "Device. Default: the last one opened here.",
+    }),
   ),
   hostId: Schema.optional(DeviceHostId),
 });
@@ -767,9 +694,9 @@ export type DeviceToolScreenshotResult = typeof DeviceToolScreenshotResult.Type;
 
 export const DeviceToolCloseInput = Schema.Struct({
   deviceId: Schema.optional(
-    DeviceId.pipe(
-      Schema.annotateEncoded({ description: "Device to close. None: close all here." }),
-    ),
+    DeviceId.annotate({
+      description: "Device to close. None: close all here.",
+    }),
   ),
   hostId: Schema.optional(DeviceHostId),
   shutdown: Schema.optional(

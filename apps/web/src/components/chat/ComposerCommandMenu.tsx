@@ -22,8 +22,8 @@ import {
   PackageIcon,
   SettingsIcon,
   UserRoundIcon,
-  type IconComponent,
-} from "~/icons";
+  type LucideIcon,
+} from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -31,13 +31,12 @@ import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../compo
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
+import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
-import { noteHoveredRow, revealHighlightedRow } from "~/lib/highlightedRow";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
@@ -46,15 +45,6 @@ export type ComposerCommandItem =
       type: "path";
       path: string;
       pathKind: ProjectEntry["kind"];
-      searchTarget: ComposerPathSearchTarget;
-      label: string;
-      description: string;
-    }
-  | {
-      id: string;
-      // A host folder outside the workspace, from zoxide.
-      type: "folder";
-      path: string;
       searchTarget: ComposerPathSearchTarget;
       label: string;
       description: string;
@@ -117,8 +107,6 @@ export type ComposerCommandItem =
       description: string;
     };
 
-const itemRow = (list: HTMLElement, itemId: string) =>
-  list.querySelector(`[data-composer-item-id="${CSS.escape(itemId)}"]`);
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
 
 function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget | null) {
@@ -143,6 +131,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const m = useMessages();
   const listRef = useRef<HTMLDivElement>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
+  const pointerHighlightedItemIdRef = useRef<string | null>(null);
   const previousActiveItemIdRef = useRef(props.activeItemId);
   const previousListIdRef = useRef<string | null>(null);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
@@ -152,13 +141,25 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     setDescriptionDismissed(false);
   }
 
+  const { onHighlightedItemChange } = props;
+  const onPointerHighlight = (itemId: string) => {
+    pointerHighlightedItemIdRef.current = itemId;
+    onHighlightedItemChange(itemId);
+  };
+
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
   useLayoutEffect(() => {
+    const pointerHighlightedItemId = pointerHighlightedItemIdRef.current;
+    pointerHighlightedItemIdRef.current = null;
     if (!props.activeItemId || !listRef.current) return;
-    const row = itemRow(listRef.current, props.activeItemId);
-    revealHighlightedRow(row);
+    const el = listRef.current.querySelector<HTMLElement>(
+      `[data-composer-item-id="${CSS.escape(props.activeItemId)}"]`,
+    );
+    if (pointerHighlightedItemId !== props.activeItemId) {
+      el?.scrollIntoView({ block: "nearest" });
+    }
     highlightScrollTopRef.current =
-      row?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
+      el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
   }, [props.activeItemId]);
 
   // Passive so the editor has published aria-controls for the new highlight in its own layout effect.
@@ -210,11 +211,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     <Command
       autoHighlight={false}
       mode="none"
-      onItemHighlighted={(highlightedValue, details) => {
+      onItemHighlighted={(highlightedValue, { reason }) => {
         const itemId = typeof highlightedValue === "string" ? highlightedValue : null;
-        if (details.reason === "pointer" && itemId !== null && listRef.current) {
-          noteHoveredRow(itemRow(listRef.current, itemId));
+        if (reason === "pointer" && itemId !== null && itemId !== props.activeItemId) {
+          onPointerHighlight(itemId);
+          return;
         }
+        pointerHighlightedItemIdRef.current = null;
         props.onHighlightedItemChange(itemId);
       }}
     >
@@ -242,35 +245,32 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            {groupComposerCommandItems(props.items).map((group) => (
-              <CommandGroup key={group.label ?? ""}>
-                {group.label ? <CommandGroupLabel>{group.label}</CommandGroupLabel> : null}
-                {group.items.map((item) => (
-                  <ComposerCommandMenuItem
-                    key={item.id}
-                    optionId={composerSuggestionOptionId(props.listId, item.id)}
-                    item={item}
-                    triggerKind={props.triggerKind}
-                    resolvedTheme={props.resolvedTheme}
-                    isActive={props.activeItemId === item.id}
-                    descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                    onDescriptionDismissedChange={setDescriptionDismissed}
-                    onHighlight={props.onHighlightedItemChange}
-                    onSelect={props.onSelect}
-                  />
-                ))}
-              </CommandGroup>
-            ))}
+            <CommandGroup>
+              {props.items.map((item) => (
+                <ComposerCommandMenuItem
+                  key={item.id}
+                  optionId={composerSuggestionOptionId(props.listId, item.id)}
+                  item={item}
+                  triggerKind={props.triggerKind}
+                  resolvedTheme={props.resolvedTheme}
+                  isActive={props.activeItemId === item.id}
+                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+                  onDescriptionDismissedChange={setDescriptionDismissed}
+                  onPointerHighlight={onPointerHighlight}
+                  onSelect={props.onSelect}
+                />
+              ))}
+            </CommandGroup>
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">
             <p className="text-secondary-label text-xs">
               {props.isLoading
                 ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
-                  ? gt`Searching workspace skills…`
+                  ? gt`Searching workspace skills...`
                   : props.triggerKind === "pull-request"
-                    ? gt`Finding pull request…`
-                    : gt`Searching workspace files…`
+                    ? gt`Finding pull request...`
+                    : gt`Searching workspace files...`
                 : (props.emptyStateText ??
                   (props.triggerKind === "skill"
                     ? gt`No skills found. Try / to browse provider commands.`
@@ -285,17 +285,6 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   );
 });
 
-// Folders come last in `items`, so splitting them off keeps keyboard order.
-function groupComposerCommandItems(items: ReadonlyArray<ComposerCommandItem>) {
-  const folders = items.filter((item) => item.type === "folder");
-  if (folders.length === 0) return [{ label: null, items }];
-  const rest = items.filter((item) => item.type !== "folder");
-  return [
-    ...(rest.length > 0 ? [{ label: null, items: rest }] : []),
-    { label: "Folders", items: folders },
-  ];
-}
-
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   optionId: string;
   item: ComposerCommandItem;
@@ -304,7 +293,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   isActive: boolean;
   descriptionDismissed: boolean;
   onDescriptionDismissedChange: (dismissed: boolean) => void;
-  onHighlight: (itemId: string | null) => void;
+  onPointerHighlight: (itemId: string) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const m = useMessages();
@@ -336,9 +325,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       value={props.item.id}
       data-composer-item-id={props.item.id}
       active={props.isActive}
-      onMouseMove={(event) => {
-        noteHoveredRow(event.currentTarget);
-        if (!props.isActive) props.onHighlight(props.item.id);
+      onMouseMove={() => {
+        if (!props.isActive) props.onPointerHighlight(props.item.id);
       }}
       onMouseEnter={() => {
         if (props.isActive) props.onDescriptionDismissedChange(false);
@@ -359,9 +347,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           kind={props.item.pathKind}
           theme={props.resolvedTheme}
         />
-      ) : null}
-      {props.item.type === "folder" ? (
-        <PierreEntryIcon pathValue={props.item.path} kind="directory" theme={props.resolvedTheme} />
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
@@ -438,7 +423,7 @@ const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   skill: msg("Skills"),
 };
 
-const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, IconComponent> = {
+const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, LucideIcon> = {
   app: BlocksIcon,
   repo: FolderIcon,
   project: FolderIcon,

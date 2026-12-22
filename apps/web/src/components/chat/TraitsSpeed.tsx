@@ -2,7 +2,7 @@ import { serviceTierSpeed } from "@onicode/client-runtime/model-traits";
 import type { ProviderDriverKind, ProviderOptionDescriptor } from "@onicode/contracts";
 import { getProviderOptionCurrentValue } from "@onicode/shared/model";
 import { mSource, msg, T } from "gt-react";
-import { ZapIcon } from "~/icons";
+import { ZapIcon } from "lucide-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { UltrafastIcon } from "../Icons";
 import { cn } from "~/lib/utils";

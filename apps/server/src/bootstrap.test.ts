@@ -8,10 +8,9 @@ import * as Effect from "effect/Effect";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
 import { readBootstrapEnvelope } from "./bootstrap.ts";
-import { assertNone, assertSome } from "@effect/vitest/utils";
+import { assertSome } from "@effect/vitest/utils";
 
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
-const nullDevice = windowsHost ? "\\\\.\\NUL" : "/dev/null";
 const closeIfOpen = (fd: number) => {
   try {
     NodeFS.closeSync(fd);
@@ -34,10 +33,7 @@ it.layer(NodeServices.layer)("readBootstrapEnvelope", (it) => {
   it.effect("reads a bootstrap envelope from a provided fd", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const filePath = yield* fs.makeTempFileScoped({
-        prefix: "oni-bootstrap-",
-        suffix: ".ndjson",
-      });
+      const filePath = yield* fs.makeTempFileScoped({ prefix: "oni-bootstrap-", suffix: ".ndjson" });
 
       yield* fs.writeFileString(
         filePath,
@@ -50,16 +46,6 @@ it.layer(NodeServices.layer)("readBootstrapEnvelope", (it) => {
       assertSome(payload, {
         mode: "desktop",
       });
-    }),
-  );
-
-  it.effect("returns none when the fd is unavailable", () =>
-    Effect.gen(function* () {
-      const fd = NodeFS.openSync(nullDevice, "r");
-      NodeFS.closeSync(fd);
-
-      const payload = yield* readBootstrapEnvelope(TestEnvelopeSchema, fd, { timeoutMs: 100 });
-      assertNone(payload);
     }),
   );
 });

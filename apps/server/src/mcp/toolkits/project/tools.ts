@@ -13,7 +13,6 @@ import {
   OrchestrationV2RunStatus,
   RuntimeMode,
   ProviderInteractionMode,
-  ProviderPoolId,
   Project,
   ProjectCreatePayload,
   ProjectUpdatePayload,
@@ -26,10 +25,8 @@ import {
   SourceControlCloneRepositoryResult,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
-  ThreadAccountRouting,
 } from "@onicode/contracts";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -78,7 +75,7 @@ const ProjectListTool = Tool.make("oni_project_list", {
   .annotate(Tool.Destructive, false);
 const ProjectReadTool = Tool.make("oni_project_read", {
   ...shared,
-  description: "Read one project: workspace and its scripts.",
+  description: "Read one project: workspace and saved scripts.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
@@ -97,13 +94,7 @@ const ProjectCreateTool = Tool.make("oni_project_create", {
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
   success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
-  dependencies: [
-    ...shared.dependencies,
-    ManagedProjectFolders.ManagedProjectFolders,
-    ProviderRegistry.ProviderRegistry,
-    FileSystem.FileSystem,
-    Path.Path,
-  ],
+  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
 }).annotate(Tool.Destructive, true);
 const ProjectUpdateTool = Tool.make("oni_project_update", {
   ...shared,
@@ -114,12 +105,6 @@ const ProjectUpdateTool = Tool.make("oni_project_update", {
     ...ProjectUpdatePayload.fields,
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
-  dependencies: [
-    ...shared.dependencies,
-    ProviderRegistry.ProviderRegistry,
-    FileSystem.FileSystem,
-    Path.Path,
-  ],
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("oni_project_delete", {
   ...shared,
@@ -191,21 +176,12 @@ const ThreadLaunchTool = Tool.make("oni_thread_launch", {
     title: TrimmedNonEmptyString,
     generateTitle: Schema.optional(Schema.Boolean),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
-    poolId: Schema.optional(
-      ProviderPoolId.pipe(
-        Schema.annotateEncoded({
-          description:
-            "Provider pool id from `orchestrator_capabilities` `pools`. Routes automatically across accounts in the pool.",
-        }),
-      ),
-    ),
-    accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     workspaceStrategy: Schema.optional(
       ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "'worktree': new checkout from `baseRef` (omit for project default branch). Honor a requested base. Otherwise, independent work uses `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, local default. Unpublished or stacked work: local base, `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied. A worktree you make in the shell is not bound; set this instead of checkout steps in `message`.",
+          "'worktree': new checkout from `baseRef` (omit for project default branch). Honor a requested base. Otherwise, independent work uses `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, local default. Unpublished or stacked work: local base, `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied.",
       }),
     ),
     message: Schema.optional(

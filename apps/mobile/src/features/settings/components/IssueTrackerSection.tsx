@@ -32,7 +32,7 @@ import { useProjects } from "../../../state/entities";
 import { issueTrackerEnvironment } from "../../../state/issueTrackers";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import { ConnectionFormField, LabeledConnectionField } from "../../connection/ConnectionFormField";
+import { ConnectionFormField } from "../../connection/ConnectionFormField";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsRow } from "./SettingsRow";
@@ -62,17 +62,19 @@ export function IssueTrackerSection(props: { readonly environments: readonly Set
   const gt = useGT();
   return (
     <>
-      {props.environments.map((environment) => (
-        <EnvironmentTrackers
-          key={environment.environmentId}
-          environment={environment}
-          title={
-            props.environments.length > 1
-              ? gt`Issue trackers · ${{ environment: environment.label }}`
-              : gt`Issue trackers`
-          }
-        />
-      ))}
+      {props.environments.map((environment) =>
+        environment.serverConfig.environment.capabilities.issues === true ? (
+          <EnvironmentTrackers
+            key={environment.environmentId}
+            environment={environment}
+            title={
+              props.environments.length > 1
+                ? gt`Issue trackers · ${{ environment: environment.label }}`
+                : gt`Issue trackers`
+            }
+          />
+        ) : null,
+      )}
     </>
   );
 }
@@ -152,7 +154,6 @@ export function IssueTrackerCredentialForm(props: {
   readonly disabled: boolean;
   /** Saves the credential as a new account instead of replacing this one's. */
   readonly addAccount?: boolean;
-  readonly onDisconnected?: () => void;
 }) {
   const gt = useGT();
   const { environmentId, tracker } = props;
@@ -188,7 +189,6 @@ export function IssueTrackerCredentialForm(props: {
     if (!AsyncResult.isFailure(result)) {
       setDraft("");
       if (props.addAccount) setDrafts({});
-      if (token === null) props.onDisconnected?.();
       return;
     }
     const error = squashAtomCommandFailure(result);
@@ -197,20 +197,6 @@ export function IssueTrackerCredentialForm(props: {
   const helpUrl = tracker.credential.helpUrl;
   const locked = props.disabled || busy;
   const replacing = tracker.connected && !props.addAccount;
-  const tokenInput = (
-    <SecretTextInput
-      accessibilityLabel={tracker.credential.label}
-      placeholder={
-        replacing ? gt`Saved. Enter a new value to replace it` : tracker.credential.label
-      }
-      value={draft}
-      onChangeText={setDraft}
-      onSubmitEditing={(value) => {
-        if (value.trim()) void submit(value.trim());
-      }}
-      editable={!locked}
-    />
-  );
   return (
     <View className="gap-3 p-4">
       {fields.map((field) => (
@@ -225,14 +211,18 @@ export function IssueTrackerCredentialForm(props: {
           onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
         />
       ))}
-      {/* Alone under its own section title, the token needs no label; "Another account" is not one. */}
-      {fields.length === 0 && !props.addAccount ? (
-        tokenInput
-      ) : (
-        <LabeledConnectionField label={tracker.credential.label}>
-          {tokenInput}
-        </LabeledConnectionField>
-      )}
+      <SecretTextInput
+        accessibilityLabel={tracker.credential.label}
+        placeholder={
+          replacing ? gt`Saved. Enter a new value to replace it` : tracker.credential.label
+        }
+        value={draft}
+        onChangeText={setDraft}
+        onSubmitEditing={(value) => {
+          if (value.trim()) void submit(value.trim());
+        }}
+        editable={!locked}
+      />
       {failure ? (
         <Text selectable className="text-xs text-danger-foreground">
           {failure}
@@ -306,7 +296,7 @@ export function IssueTrackerProjectRows(props: {
     }));
     const result = await bind({
       environmentId,
-      input: issueTrackerBindInput(projectId, tracker, binding, props.bindings[projectId]),
+      input: issueTrackerBindInput(projectId, tracker, binding),
     });
     if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);

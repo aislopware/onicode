@@ -86,7 +86,7 @@ describe("effectiveSnoozed", () => {
     expect(effectiveSnoozed({ ...shell, pendingUserInputAt: "invalid" }, { now: NOW })).toBe(false);
   });
 
-  it.each([false, true])(
+  it.each([false])(
     "snoozes existing source questions with blocking=%s and wakes for newer ones",
     (blocking) => {
       const shell: ThreadSnoozeShell = {
@@ -135,34 +135,10 @@ describe("effectiveSnoozed", () => {
       wokeAt: null,
     },
     {
-      reason: "failure without a completion timestamp",
-      completedAt: null,
-      pending: undefined,
-      wokeAt: null,
-    },
-    {
-      reason: "approval without a failure completion timestamp",
-      completedAt: null,
-      pending: "approval",
-      wokeAt: "2026-04-10T11:00:00.000Z",
-    },
-    {
       reason: "fresh failure",
       completedAt: "2026-04-10T10:00:00.000Z",
       pending: undefined,
       wokeAt: "2026-04-10T10:00:00.000Z",
-    },
-    {
-      reason: "approval after a stale failure",
-      completedAt: "2026-04-10T08:00:00.000Z",
-      pending: "approval",
-      wokeAt: "2026-04-10T11:00:00.000Z",
-    },
-    {
-      reason: "input after a stale failure",
-      completedAt: "2026-04-10T08:00:00.000Z",
-      pending: "user-input",
-      wokeAt: "2026-04-10T11:00:00.000Z",
     },
   ] as const)(
     "uses the wake event time for $reason despite newer metadata",
@@ -236,18 +212,6 @@ describe("canSnooze", () => {
         { ...makeShell({}), latestUserMessageAt: null, pendingSubagentRequest: "approval" },
         { now: NOW },
       ),
-    ).toBe(false);
-  });
-
-  it("follows the server's report, so a queued scheduled task does not block it", () => {
-    const queued = {
-      ...makeShell({}),
-      latestUserMessageAt: "2026-04-10T11:59:30.000Z",
-      runtime: { status: "queued", updatedAt: NOW },
-    };
-    expect(canSnooze({ ...queued, queuedUserRun: false }, { now: NOW })).toBe(true);
-    expect(
-      canSnooze({ ...makeShell({}), latestUserMessageAt: null, queuedUserRun: true }, { now: NOW }),
     ).toBe(false);
   });
 });

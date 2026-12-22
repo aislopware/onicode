@@ -1,7 +1,7 @@
 import type { ProviderDriverKind, ServerProvider } from "@onicode/contracts";
-import { msg, mSource } from "gt-react";
-import { BotIcon, type IconComponent } from "~/icons";
-import { type MessageResolver } from "../../i18n/messages";
+import { mSource, msg } from "gt-react";
+import { BotIcon, type LucideIcon } from "lucide-react";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import {
   hasInstanceBadge,
@@ -66,7 +66,7 @@ export function ThreadRelationshipIcon({
   /** For rows that can't take `providerEntries` but sit in the same list as rows that do. */
   anyInstanceBadge?: boolean;
   status: string | null;
-  fallbackIcon?: IconComponent;
+  fallbackIcon?: LucideIcon;
 }) {
   const iconClassName = "size-4 shrink-0 text-muted-foreground";
   const entry = driver

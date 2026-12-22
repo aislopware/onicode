@@ -8,12 +8,13 @@ import { OtlpExporter, OtlpSerialization } from "effect/observability";
 import { settleAsyncResult, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { safeErrorLogAttributes } from "@onicode/client-runtime/errors";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary";
-import { releaseResourceAttributes } from "@onicode/shared/releaseResource";
+import { releaseChannelOf, releaseResourceAttributes } from "@onicode/shared/releaseResource";
 import { browserTraceUploadAtom } from "../state/browserTraceUpload";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { makeBrowserTraceExporter } from "./browserTraceExporter";
 import * as ClientTracer from "./clientTracer";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
+import { isElectron } from "../env";
 import { APP_VERSION } from "~/branding";
 
 const DEFAULT_EXPORT_INTERVAL_MS = 1_000;
@@ -43,15 +44,21 @@ const browserResourceAttributes = (): Record<string, unknown> => {
   };
 };
 
+// PR previews can't mark themselves in APP_VERSION without breaking the version-skew check against the server.
 const RELEASE_CHANNEL =
-  import.meta.env.DEV || import.meta.env.VITE_RELEASE_CHANNEL === "dev" ? "dev" : "stable";
+  import.meta.env.DEV || import.meta.env.VITE_RELEASE_CHANNEL === "dev"
+    ? "dev"
+    : import.meta.env.VITE_RELEASE_CHANNEL === "preview"
+      ? "preview"
+      : releaseChannelOf(APP_VERSION);
 const CLIENT_TRACING_RESOURCE = {
-  serviceName: "onicode-renderer",
+  serviceName: "onicode-web",
   attributes: {
     "service.namespace": "onicode",
     "service.instance.id": ClientTracer.serviceInstanceId,
     ...releaseResourceAttributes(RELEASE_CHANNEL),
-    "service.runtime": "oni-renderer",
+    "service.runtime": "oni-web",
+    "onicode.client.surface": isElectron ? "desktop" : "web",
     "service.version": APP_VERSION,
     ...browserResourceAttributes(),
   },
@@ -110,9 +117,7 @@ async function applyClientTracingConfig(): Promise<void> {
             appAtomRegistry.subscribe(browserTraceUploadAtom, update, { immediate: true }),
           subscribePageHidden: (update) => {
             const hide = () => update(true);
-            const show = (event: PageTransitionEvent) => {
-              if (event.persisted) update(false);
-            };
+            const show = () => update(false);
             window.addEventListener("pagehide", hide);
             window.addEventListener("pageshow", show);
             return () => {

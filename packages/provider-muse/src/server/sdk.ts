@@ -2,8 +2,6 @@
 // The SDK owns process shutdown; native deadlines cover initialize before an Effect resource exists.
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.realPath is Node's JS realpath; museCanonicalPath needs the native one.
 import * as NodeFSP from "node:fs/promises";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- the SDK's spawnFn seam replaces child_process.spawn itself.
-import * as NodeChildProcess from "node:child_process";
 
 import {
   spawnMspConnection,
@@ -15,7 +13,6 @@ import type { RuntimeMode } from "@onicode/contracts";
 import { envTrampoline, supportsEnvChdir } from "@onicode/shared/envTrampoline";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
-import { windowsEnvironmentValue, windowsSystem32Path } from "@onicode/shared/windowsSystem";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -96,6 +93,13 @@ export const museWorkspaceRoot = Effect.fn("museWorkspaceRoot")(function* (path:
   return museVerbatimPath(canonical);
 });
 
+function windowsEnvironmentValue(environment: NodeJS.ProcessEnv, name: string) {
+  const key = Object.keys(environment).find(
+    (candidate) => candidate.toUpperCase() === name.toUpperCase(),
+  );
+  return key === undefined ? undefined : environment[key];
+}
+
 /** Resolve Windows launchers with PATHEXT and run .cmd/.bat under cmd.exe; SDK spawn has no shell. */
 export const museLaunch = Effect.fn("museLaunch")(function* (
   binaryPath: string,
@@ -107,8 +111,11 @@ export const museLaunch = Effect.fn("museLaunch")(function* (
   const resolved =
     (yield* Effect.promise(async () => resolveExecutable(binaryPath, "win32", env))) ?? binaryPath;
   if (!/\.(?:cmd|bat)$/i.test(resolved)) return { command: resolved, args: [] };
+  const systemRoot = windowsEnvironmentValue(env, "SystemRoot");
   return {
-    command: windowsEnvironmentValue(env, "ComSpec") ?? windowsSystem32Path(env, "cmd.exe"),
+    command:
+      windowsEnvironmentValue(env, "ComSpec") ??
+      (systemRoot ? `${systemRoot}\\System32\\cmd.exe` : "cmd.exe"),
     // /d prevents AutoRun stdout; bare @ preserves quoted paths that cmd /c would unquote.
     args: [
       "/d",
@@ -149,28 +156,6 @@ export function museInitializeParams(readOnly = false) {
   };
 }
 
-// The SDK settles `exited` on the child's "close", which waits for descendants holding its stdio.
-const spawnObservingProcess = (
-  onProcessExit: ((exit: ProcessExit) => void) | undefined,
-  onProcessSpawn: ((pid: number) => void) | undefined,
-) => {
-  const spawnChild = (
-    command: string,
-    args: ReadonlyArray<string>,
-    spawnOptions: NodeChildProcess.SpawnOptionsWithoutStdio,
-  ) => {
-    const child = NodeChildProcess.spawn(command, args, spawnOptions);
-    if (onProcessExit) child.once("exit", (code, signal) => onProcessExit({ code, signal }));
-    if (onProcessSpawn) {
-      if (child.pid !== undefined) onProcessSpawn(child.pid);
-      else child.once("spawn", () => child.pid !== undefined && onProcessSpawn(child.pid));
-    }
-    return child;
-  };
-  // The SDK calls its spawnFn with exactly this overload.
-  return spawnChild as typeof NodeChildProcess.spawn;
-};
-
 /** Owns cleanup before the handshake, even if initialize never replies. */
 export async function createMuseSdkHost(
   options: MuseSdkHostOptions,
@@ -184,10 +169,8 @@ export async function createMuseSdkHost(
     ...(options.cwd ? { cwd: options.cwd } : {}),
     env: options.environment ?? makeMuseEnvironment(),
     shutdownTimeoutMs: 10_000,
-    refuseDeclaredBreakingSchema: true,
-    ...(options.onProcessExit || options.onProcessSpawn
-      ? { spawnFn: spawnObservingProcess(options.onProcessExit, options.onProcessSpawn) }
-      : {}),
+    ...(options.onProcessExit ? { onProcessExit: options.onProcessExit } : {}),
+    ...(options.onProcessSpawn ? { onProcessSpawn: options.onProcessSpawn } : {}),
   });
   let closePromise: Promise<void> | undefined;
   const close = () => {
@@ -217,8 +200,7 @@ export async function createMuseSdkHost(
     if (host.initializeResult.schema?.version !== 1) {
       throw new Error("Muse SDK returned an unsupported protocol envelope version.");
     }
-    // A host that declares a breaking schema epoch is refused above; other fingerprint
-    // differences are additive, so a successful initialization proves readiness.
+    // Fingerprint warnings permit additive schema changes; successful initialization proves readiness.
     return {
       connection: host.connection,
       initializeResult: host.initializeResult,

@@ -1,11 +1,10 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { moveChartBarFocus } from "./chartBarFocus";
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { AuthEnvironmentMaintainScope } from "@onicode/contracts";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
   ActivityIcon,
-  TriangleAlertIcon as AlertTriangleIcon,
+  AlertTriangleIcon,
   BatteryIcon,
   CpuIcon,
   DatabaseIcon,
@@ -14,7 +13,7 @@ import {
   MemoryStickIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-} from "~/icons";
+} from "lucide-react";
 import type {
   BackgroundBooleanState,
   EnvironmentId,
@@ -37,16 +36,15 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var, plural, part, mSource } from "gt-react";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { type MessageResolver } from "../../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 import {
   useResourceTelemetry,
   useResourceTelemetryHistory,
 } from "../../lib/resourceTelemetryState";
 import { cn } from "../../lib/utils";
-import { formatBytes } from "@onicode/client-runtime/byteSize";
+import { formatBytes } from "../../lib/formatBytes";
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -79,8 +77,8 @@ const HISTORY_WINDOWS = [
   { windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
 ] as const;
 
-function formatRate(value: number, locale: string | undefined, messages: MessageResolver): string {
-  return `${formatBytes(value, locale, messages)}/s`;
+function formatRate(value: number): string {
+  return `${formatBytes(value)}/s`;
 }
 
 function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "name">): string {
@@ -175,8 +173,8 @@ function SourceStatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-3xs font-semibold uppercase tracking-wider",
-        tone === "neutral" && "border-border text-muted-foreground",
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-3xs font-semibold uppercase tracking-widest",
+        tone === "neutral" && "border-border/70 bg-muted/45 text-muted-foreground",
         tone === "default" && "border-success/25 bg-success/10 text-success-foreground",
         tone === "warning" && "border-warning/30 bg-warning/10 text-warning-foreground",
         tone === "danger" && "border-destructive/30 bg-destructive/10 text-destructive",
@@ -200,13 +198,13 @@ function LastSampleLabel({ sampledAt }: { sampledAt: DateTime.Utc | null }) {
   const relative = useRelativeTimeState(sampledAt ? DateTime.formatIso(sampledAt) : null);
   if (relative.status !== "relative") {
     return (
-      <span className="text-2xs text-muted-foreground">
+      <span className="text-2xs text-muted-foreground/55">
         <T>Waiting for sample</T>
       </span>
     );
   }
   return (
-    <span className="text-2xs text-muted-foreground">
+    <span className="text-2xs text-muted-foreground/60">
       {relative.suffix ? (
         <T context="the time is an elapsed time such as 5m">
           Updated{" "}
@@ -242,8 +240,8 @@ function IconStat({
 }) {
   return (
     <div className="group min-w-0 px-4 py-4 sm:px-5">
-      <div className="flex items-center gap-2 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
-        <span className="text-muted-foreground transition-colors group-hover:text-foreground/80">
+      <div className="flex items-center gap-2 text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70">
+        <span className="text-muted-foreground/55 transition-colors group-hover:text-foreground/65">
           {icon}
         </span>
         <span className="truncate">{label}</span>
@@ -258,7 +256,7 @@ function IconStat({
         {value}
       </div>
       {detail ? (
-        <div className="mt-1.5 truncate text-3xs text-muted-foreground">{detail}</div>
+        <div className="mt-1.5 truncate text-3xs text-muted-foreground/60">{detail}</div>
       ) : null}
     </div>
   );
@@ -274,36 +272,28 @@ function AggregateCard({
   aggregate: ResourceTelemetryAggregate;
 }) {
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
   return (
-    <div className="relative overflow-hidden border-t border-border px-4 py-4 first:border-t-0 md:border-t-0 md:border-l md:first:border-l-0 sm:px-5">
+    <div className="relative overflow-hidden border-t border-border/60 px-4 py-4 first:border-t-0 md:border-t-0 md:border-l md:first:border-l-0 sm:px-5">
       <span className={cn("absolute inset-x-5 top-0 h-0.5 rounded-full opacity-75", accentClass)} />
       <div className="flex items-center justify-between gap-3">
-        <div className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <div className="text-3xs font-semibold uppercase tracking-widest text-muted-foreground/75">
           {label}
         </div>
-        <div className="rounded-md bg-muted/55 px-1.5 py-0.5 font-mono text-3xs tabular-nums text-muted-foreground">
-          {gt`${plural({ count: aggregate.processCount }, { one: part`${{ count: aggregate.processCount }} process`, other: part`${{ count: aggregate.processCount }} processes` })}`}
+        <div className="rounded-md bg-muted/55 px-1.5 py-0.5 font-mono text-3xs tabular-nums text-muted-foreground/70">
+          {gt`${plural(
+            { count: aggregate.processCount },
+            {
+              one: part`${{ count: aggregate.processCount }} process`,
+              other: part`${{ count: aggregate.processCount }} processes`,
+            },
+          )}`}
         </div>
       </div>
       <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
-        <MetricPair
-          label={gt`CPU`}
-          value={`${formatCpuPercent(aggregate.currentCpuPercent, locale)}%`}
-        />
-        <MetricPair
-          label={gt`Memory`}
-          value={formatBytes(aggregate.currentRssBytes, locale, messages)}
-        />
-        <MetricPair
-          label={gt`Read`}
-          value={formatRate(aggregate.ioReadBytesPerSecond, locale, messages)}
-        />
-        <MetricPair
-          label={gt`Write`}
-          value={formatRate(aggregate.ioWriteBytesPerSecond, locale, messages)}
-        />
+        <MetricPair label={gt`CPU`} value={`${formatCpuPercent(aggregate.currentCpuPercent)}%`} />
+        <MetricPair label={gt`Memory`} value={formatBytes(aggregate.currentRssBytes)} />
+        <MetricPair label={gt`Read`} value={formatRate(aggregate.ioReadBytesPerSecond)} />
+        <MetricPair label={gt`Write`} value={formatRate(aggregate.ioWriteBytesPerSecond)} />
       </div>
     </div>
   );
@@ -312,10 +302,10 @@ function AggregateCard({
 function MetricPair({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <div className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="text-3xs font-semibold uppercase tracking-widest text-muted-foreground/45">
         {label}
       </div>
-      <div className="truncate font-mono text-xs font-medium tabular-nums text-foreground">
+      <div className="truncate font-mono text-xs font-medium tabular-nums text-foreground/90">
         {value}
       </div>
     </div>
@@ -328,10 +318,10 @@ function HealthSource({ label, health }: { label: string; health: ResourceTeleme
     health.status === "unavailable" &&
     Option.exists(health.lastError, (error) => error.includes("'web' mode"));
   return (
-    <div className="flex items-start justify-between gap-4 border-t border-border py-3 first:border-t-0">
+    <div className="flex items-start justify-between gap-4 border-t border-border/50 py-3 first:border-t-0">
       <div className="min-w-0">
         <div className="text-sm font-medium text-foreground">{label}</div>
-        <div className="mt-1 text-2xs leading-relaxed text-muted-foreground">
+        <div className="mt-1 text-2xs leading-relaxed text-muted-foreground/65">
           {expectedInBrowser
             ? gt`Available when this page runs inside the desktop app.`
             : Option.match(health.lastError, {
@@ -366,11 +356,11 @@ function DetailRow({
   valueClassName?: string | undefined;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-t border-border py-2.5 first:border-t-0">
-      <span className="text-2xs text-muted-foreground">{label}</span>
+    <div className="flex items-center justify-between gap-4 border-t border-border/50 py-2.5 first:border-t-0">
+      <span className="text-2xs text-muted-foreground/75">{label}</span>
       <span
         className={cn(
-          "min-w-0 truncate text-right font-mono text-2xs tabular-nums text-foreground",
+          "min-w-0 truncate text-right font-mono text-2xs tabular-nums text-foreground/85",
           valueClassName,
         )}
       >
@@ -414,14 +404,12 @@ function ResourceHistoryChart({
   buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>;
 }) {
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
   const maxCpu = resourceHistoryCpuScaleMax(buckets);
   const maxIo = Math.max(1, ...buckets.map((bucket) => bucket.ioReadBytes + bucket.ioWriteBytes));
 
   return (
-    <div className="border-t border-border px-4 py-4 sm:px-5">
-      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-3xs text-muted-foreground">
+    <div className="border-t border-border/60 px-4 py-4 sm:px-5">
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-3xs text-muted-foreground/65">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-1.5 w-3 rounded-full bg-foreground/70" /> <T>CPU average</T>
         </span>
@@ -432,17 +420,8 @@ function ResourceHistoryChart({
           <span className="h-1.5 w-3 rounded-full bg-warning/80" /> <T>I/O writes</T>
         </span>
       </div>
-      <div
-        className="flex h-32 items-end gap-1 overflow-hidden rounded-lg border border-border px-2 pt-3 pb-2"
-        onKeyDown={moveChartBarFocus}
-      >
-        {buckets.map((bucket, index) => {
-          const readings = [
-            gt`CPU avg ${{ percent: formatCpuPercent(bucket.avgCpuPercent, locale) }}%`,
-            gt`CPU peak ${{ percent: formatCpuPercent(bucket.maxCpuPercent, locale) }}%`,
-            gt`Read ${{ bytes: formatBytes(bucket.ioReadBytes, locale, messages) }}`,
-            gt`Write ${{ bytes: formatBytes(bucket.ioWriteBytes, locale, messages) }}`,
-          ];
+      <div className="flex h-32 items-end gap-1 overflow-hidden rounded-lg border border-border/40 bg-muted/8 px-2 pt-3 pb-2">
+        {buckets.map((bucket) => {
           const cpuHeight = resourceHistoryBarHeight({
             value: bucket.avgCpuPercent,
             max: maxCpu,
@@ -462,12 +441,7 @@ function ResourceHistoryChart({
             <SharedTooltipTrigger
               key={DateTime.formatIso(bucket.startedAt)}
               render={
-                <div
-                  role="img"
-                  aria-label={readings.join(", ")}
-                  tabIndex={index === 0 ? 0 : -1}
-                  className="grid h-full min-w-1 flex-1 grid-cols-3 items-end gap-px rounded-sm outline-none focus-visible:outline-ring-inset"
-                >
+                <div className="grid h-full min-w-1 flex-1 grid-cols-3 items-end gap-px">
                   <span
                     className="block rounded-t-sm bg-foreground/65"
                     style={{ height: `${cpuHeight}%` }}
@@ -483,11 +457,14 @@ function ResourceHistoryChart({
                 </div>
               }
               label={
-                <div className="space-y-0.5">
-                  {readings.map((reading) => (
-                    <div key={reading}>{reading}</div>
-                  ))}
-                </div>
+                <>
+                  <div className="space-y-0.5">
+                    <div>{gt`CPU avg ${{ percent: formatCpuPercent(bucket.avgCpuPercent) }}%`}</div>
+                    <div>{gt`CPU peak ${{ percent: formatCpuPercent(bucket.maxCpuPercent) }}%`}</div>
+                    <div>{gt`Read ${{ bytes: formatBytes(bucket.ioReadBytes) }}`}</div>
+                    <div>{gt`Write ${{ bytes: formatBytes(bucket.ioWriteBytes) }}`}</div>
+                  </div>
+                </>
               }
               className="text-left"
             />
@@ -561,7 +538,7 @@ function ProcessActions({
   onSignal: (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => void;
 }) {
   if (!canSignalProcess(process)) {
-    return <span className="text-3xs text-muted-foreground">-</span>;
+    return <span className="text-3xs text-muted-foreground/35">-</span>;
   }
   const isSignaling = signalingKeys.has(processIdentityKey(process));
   return (
@@ -584,7 +561,6 @@ function ProcessTable({
   onSignal: (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => void;
 }) {
   const messages = useMessages();
-  const locale = useFormattingLocale();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const visible = visibleResourceTelemetryProcesses(processes, collapsed);
   const toggle = (process: ResourceTelemetryProcess) => {
@@ -601,7 +577,7 @@ function ProcessTable({
   };
 
   return (
-    <div className="border-t border-border">
+    <div className="border-t border-border/60">
       <ScrollArea
         chainVerticalScroll
         scrollFade
@@ -622,7 +598,7 @@ function ProcessTable({
             <col className="w-[6%]" />
             <col className="w-[4%]" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border bg-card text-3xs uppercase tracking-wider text-muted-foreground">
+          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-3xs uppercase tracking-widest text-muted-foreground/65">
             <tr>
               <th className="px-4 py-2 font-semibold sm:pl-5">
                 <T>Process</T>
@@ -659,7 +635,7 @@ function ProcessTable({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border">
+          <tbody className="divide-y divide-border/50">
             {visible.length === 0 ? (
               <tr>
                 <td colSpan={11} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
@@ -668,7 +644,7 @@ function ProcessTable({
               </tr>
             ) : null}
             {visible.map((process) => (
-              <tr key={processIdentityKey(process)} className="hover:bg-accent/60">
+              <tr key={processIdentityKey(process)} className="hover:bg-muted/20">
                 <td className="px-4 py-2 sm:pl-5">
                   <ProcessTreeName
                     process={process}
@@ -680,26 +656,26 @@ function ProcessTable({
                   {categoryLabel(process.category, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {formatCpuPercent(process.cpuPercent, locale)}%
+                  {formatCpuPercent(process.cpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {formatBytes(process.residentBytes, locale, messages)}
+                  {formatBytes(process.residentBytes)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
-                  {formatRate(process.ioReadBytesPerSecond, locale, messages)}
+                  {formatRate(process.ioReadBytesPerSecond)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
-                  {formatRate(process.ioWriteBytesPerSecond, locale, messages)}
+                  {formatRate(process.ioWriteBytesPerSecond)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground">
-                  {formatBytes(process.ioReadBytes, locale, messages)}
+                  {formatBytes(process.ioReadBytes)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground">
                   <SharedTooltipTrigger
-                    render={<span>{formatBytes(process.ioWriteBytes, locale, messages)}</span>}
+                    render={<span>{formatBytes(process.ioWriteBytes)}</span>}
                     label={ioSemanticsLabel(process.ioSemantics, messages)}
                   />
                 </td>
@@ -729,9 +705,8 @@ function HistoryProcessTable({
   processes: ReadonlyArray<ResourceTelemetryProcessSummary>;
 }) {
   const messages = useMessages();
-  const locale = useFormattingLocale();
   return (
-    <div className="border-t border-border">
+    <div className="border-t border-border/60">
       <ScrollArea
         chainVerticalScroll
         scrollFade
@@ -750,7 +725,7 @@ function HistoryProcessTable({
             <col className="w-[7%]" />
             <col className="w-[5%]" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border bg-card text-3xs uppercase tracking-wider text-muted-foreground">
+          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-3xs uppercase tracking-widest text-muted-foreground/65">
             <tr>
               <th className="px-4 py-2 font-semibold sm:pl-5">
                 <T>Process</T>
@@ -781,7 +756,7 @@ function HistoryProcessTable({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border">
+          <tbody className="divide-y divide-border/50">
             {processes.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
@@ -790,7 +765,7 @@ function HistoryProcessTable({
               </tr>
             ) : null}
             {processes.map((process) => (
-              <tr key={processIdentityKey(process)} className="hover:bg-accent/60">
+              <tr key={processIdentityKey(process)} className="hover:bg-muted/20">
                 <td className="px-4 py-2 sm:pl-5">
                   <SharedTooltipTrigger
                     render={
@@ -809,16 +784,16 @@ function HistoryProcessTable({
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {formatCpuPercent(process.maxCpuPercent, locale)}%
+                  {formatCpuPercent(process.maxCpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {formatBytes(process.peakRssBytes, locale, messages)}
+                  {formatBytes(process.peakRssBytes)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
-                  {formatBytes(process.ioReadBytes, locale, messages)}
+                  {formatBytes(process.ioReadBytes)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
-                  {formatBytes(process.ioWriteBytes, locale, messages)}
+                  {formatBytes(process.ioWriteBytes)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground">
                   {process.sampleCount}
@@ -836,10 +811,8 @@ function HistoryProcessTable({
 }
 
 function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttributionEntry> }) {
-  const messages = useMessages();
-  const locale = useFormattingLocale();
   return (
-    <div className="overflow-x-auto border-t border-border">
+    <div className="overflow-x-auto border-t border-border/60">
       <table className="w-full min-w-[720px] table-fixed text-left text-xs">
         <colgroup>
           <col className="w-[22%]" />
@@ -849,7 +822,7 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
           <col className="w-[10%]" />
           <col className="w-[12%]" />
         </colgroup>
-        <thead className="border-b border-border text-3xs uppercase tracking-wider text-muted-foreground">
+        <thead className="border-b border-border/60 text-3xs uppercase tracking-widest text-muted-foreground/65">
           <tr>
             <th className="px-4 py-2 font-semibold sm:pl-5">
               <T>Component</T>
@@ -871,7 +844,7 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border">
+        <tbody className="divide-y divide-border/50">
           {entries.length === 0 ? (
             <tr>
               <td colSpan={6} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
@@ -880,20 +853,20 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
             </tr>
           ) : null}
           {entries.map((entry) => (
-            <tr key={`${entry.component}:${entry.operation}`} className="hover:bg-accent/60">
+            <tr key={`${entry.component}:${entry.operation}`} className="hover:bg-muted/20">
               <td className="truncate px-4 py-2 font-medium text-foreground sm:pl-5">
                 {entry.component}
               </td>
               <td className="truncate px-3 py-2 text-muted-foreground">{entry.operation}</td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
-                {formatBytes(entry.logicalReadBytes, locale, messages)}
+                {formatBytes(entry.logicalReadBytes)}
               </td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
-                {formatBytes(entry.logicalWriteBytes, locale, messages)}
+                {formatBytes(entry.logicalWriteBytes)}
               </td>
               <td className="px-3 py-2 text-right font-mono tabular-nums">{entry.count}</td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground sm:pr-5">
-                {formatDurationSeconds(entry.durationMs / 1_000, locale)}s
+                {formatDurationSeconds(entry.durationMs / 1_000)}s
               </td>
             </tr>
           ))}
@@ -921,7 +894,6 @@ function ResourceTelemetryDiagnosticsBody({
 }) {
   const messages = useMessages();
   const gt = useGT();
-  const locale = useFormattingLocale();
   const registry = useContext(RegistryContext);
   const [windowMs, setWindowMs] = useState(15 * 60_000);
   const selectedWindow =
@@ -1111,9 +1083,9 @@ function ResourceTelemetryDiagnosticsBody({
         }
       >
         <div className="overflow-hidden rounded-[inherit]">
-          <div className="flex flex-col gap-3 border-b border-border bg-linear-to-r from-muted/45 via-muted/20 to-transparent px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="flex flex-col gap-3 border-b border-border/60 bg-linear-to-r from-muted/45 via-muted/20 to-transparent px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div>
-              <div className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70">
                 <T>Onicode system footprint</T>
               </div>
               <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted-foreground">
@@ -1123,7 +1095,7 @@ function ResourceTelemetryDiagnosticsBody({
                 </T>
               </p>
             </div>
-            <div className="flex items-center gap-2 text-3xs text-muted-foreground">
+            <div className="flex items-center gap-2 text-3xs text-muted-foreground/65">
               <span
                 className={cn(
                   "size-1.5 rounded-full",
@@ -1133,15 +1105,15 @@ function ResourceTelemetryDiagnosticsBody({
                 )}
               />
               {snapshot
-                ? formatSamplingStatus(snapshot.sampleIntervalMs, locale, messages)
-                : gt`Sampling every …`}
+                ? formatSamplingStatus(snapshot.sampleIntervalMs, messages)
+                : gt`Sampling every ...`}
             </div>
           </div>
-          <div className="grid grid-cols-2 divide-x divide-y divide-border md:grid-cols-3">
+          <div className="grid grid-cols-2 divide-x divide-y divide-border/55 md:grid-cols-3">
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
-              value={allOni ? `${formatCpuPercent(allOni.currentCpuPercent, locale)}%` : "..."}
+              value={allOni ? `${formatCpuPercent(allOni.currentCpuPercent)}%` : "..."}
               detail={
                 allOni
                   ? gt`${{ time: formatCpuTime(allOni.cpuTimeMs / 1_000, messages) }} observed CPU time`
@@ -1151,10 +1123,10 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<MemoryStickIcon className="size-3.5" />}
               label={gt`Resident memory`}
-              value={allOni ? formatBytes(allOni.currentRssBytes, locale, messages) : "..."}
+              value={allOni ? formatBytes(allOni.currentRssBytes) : "..."}
               detail={
                 allOni
-                  ? gt`${{ bytes: formatBytes(allOni.peakRssBytes, locale, messages) }} combined process peaks`
+                  ? gt`${{ bytes: formatBytes(allOni.peakRssBytes) }} combined process peaks`
                   : undefined
               }
             />
@@ -1164,28 +1136,34 @@ function ResourceTelemetryDiagnosticsBody({
               value={allOni ? String(allOni.processCount) : "..."}
               detail={
                 allOni
-                  ? gt`${plural({ processStarts: allOni.processStarts }, { one: part`${{ processStarts: allOni.processStarts }} start`, other: part`${{ processStarts: allOni.processStarts }} starts` })} · ${plural({ processExits: allOni.processExits }, { one: part`${{ processExits: allOni.processExits }} exit`, other: part`${{ processExits: allOni.processExits }} exits` })}`
+                  ? gt`${plural(
+                      { processStarts: allOni.processStarts },
+                      {
+                        one: part`${{ processStarts: allOni.processStarts }} start`,
+                        other: part`${{ processStarts: allOni.processStarts }} starts`,
+                      },
+                    )} · ${plural(
+                      { processExits: allOni.processExits },
+                      {
+                        one: part`${{ processExits: allOni.processExits }} exit`,
+                        other: part`${{ processExits: allOni.processExits }} exits`,
+                      },
+                    )}`
                   : undefined
               }
             />
             <IconStat
               icon={<HardDriveIcon className="size-3.5" />}
               label={gt`Read throughput`}
-              value={allOni ? formatRate(allOni.ioReadBytesPerSecond, locale, messages) : "..."}
-              detail={
-                allOni
-                  ? gt`${{ bytes: formatBytes(allOni.ioReadBytes, locale, messages) }} observed`
-                  : undefined
-              }
+              value={allOni ? formatRate(allOni.ioReadBytesPerSecond) : "..."}
+              detail={allOni ? gt`${{ bytes: formatBytes(allOni.ioReadBytes) }} observed` : undefined}
             />
             <IconStat
               icon={<DatabaseIcon className="size-3.5" />}
               label={gt`Write throughput`}
-              value={allOni ? formatRate(allOni.ioWriteBytesPerSecond, locale, messages) : "..."}
+              value={allOni ? formatRate(allOni.ioWriteBytesPerSecond) : "..."}
               detail={
-                allOni
-                  ? gt`${{ bytes: formatBytes(allOni.ioWriteBytes, locale, messages) }} observed`
-                  : undefined
+                allOni ? gt`${{ bytes: formatBytes(allOni.ioWriteBytes) }} observed` : undefined
               }
               tone={
                 allOni && allOni.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024
@@ -1216,7 +1194,7 @@ function ResourceTelemetryDiagnosticsBody({
             </div>
           ) : null}
           {snapshot ? (
-            <div className="grid border-t border-border bg-muted md:grid-cols-3">
+            <div className="grid border-t border-border/60 bg-muted/10 md:grid-cols-3">
               <AggregateCard
                 label={gt`Backend + agents`}
                 accentClass="bg-success/80"
@@ -1249,9 +1227,9 @@ function ResourceTelemetryDiagnosticsBody({
           ) : null
         }
       >
-        <div className="grid overflow-hidden rounded-[inherit] md:grid-cols-2 md:divide-x md:divide-border">
+        <div className="grid overflow-hidden rounded-[inherit] md:grid-cols-2 md:divide-x md:divide-border/60">
           <div className="px-4 py-4 sm:px-5">
-            <div className="mb-3 flex items-center gap-2 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-3 flex items-center gap-2 text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70">
               <span className="flex size-6 items-center justify-center rounded-md bg-muted/60">
                 <BatteryIcon className="size-3.5" />
               </span>
@@ -1314,11 +1292,11 @@ function ResourceTelemetryDiagnosticsBody({
                 />
               </>
             ) : (
-              <div className="rounded-xl border border-dashed border-border px-4 py-5">
+              <div className="rounded-xl border border-dashed border-border/70 bg-muted/20 px-4 py-5">
                 <div className="text-sm font-medium text-foreground">
                   <T>Desktop host signals not connected</T>
                 </div>
-                <p className="mt-1.5 max-w-sm text-2xs leading-relaxed text-muted-foreground">
+                <p className="mt-1.5 max-w-sm text-2xs leading-relaxed text-muted-foreground/70">
                   <T>
                     Power, idle, lock, and thermal state are supplied by the desktop host. Process
                     telemetry remains fully active in this browser session.
@@ -1327,8 +1305,8 @@ function ResourceTelemetryDiagnosticsBody({
               </div>
             )}
           </div>
-          <div className="border-t border-border px-4 py-4 md:border-t-0 sm:px-5">
-            <div className="mb-3 flex items-center gap-2 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="border-t border-border/60 px-4 py-4 md:border-t-0 sm:px-5">
+            <div className="mb-3 flex items-center gap-2 text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70">
               <span className="flex size-6 items-center justify-center rounded-md bg-muted/60">
                 <GaugeIcon className="size-3.5" />
               </span>
@@ -1340,7 +1318,7 @@ function ResourceTelemetryDiagnosticsBody({
                 <HealthSource label={gt`Electron main process`} health={snapshot.health.desktop} />
                 <DetailRow
                   label={gt`Collection time`}
-                  value={formatDurationMicros(snapshot.health.collectionDurationMicros, locale)}
+                  value={formatDurationMicros(snapshot.health.collectionDurationMicros)}
                 />
                 <DetailRow
                   label={gt`Process scan`}
@@ -1412,7 +1390,7 @@ function ResourceTelemetryDiagnosticsBody({
         icon={<CpuIcon className="size-4 text-muted-foreground" />}
         headerAction={
           snapshot ? (
-            <span className="text-3xs text-muted-foreground">
+            <span className="text-3xs text-muted-foreground/55">
               <T>
                 Identity: <span className="font-mono">PID + start time</span>
               </T>
@@ -1434,13 +1412,13 @@ function ResourceTelemetryDiagnosticsBody({
         title={gt`Instrumented application I/O`}
         icon={<DatabaseIcon className="size-4 text-muted-foreground" />}
         headerAction={
-          <span className="text-3xs text-muted-foreground">
+          <span className="text-3xs text-muted-foreground/55">
             <T>Logical bytes by operation</T>
           </span>
         }
       >
         <div className="overflow-hidden rounded-[inherit]">
-          <div className="bg-muted px-4 py-3 text-2xs leading-relaxed text-muted-foreground sm:px-5">
+          <div className="bg-muted/15 px-4 py-3 text-2xs leading-relaxed text-muted-foreground sm:px-5">
             <T>
               Native counters identify which process is reading or writing. These application-level
               counters identify known Onicode operations so process spikes can be correlated with

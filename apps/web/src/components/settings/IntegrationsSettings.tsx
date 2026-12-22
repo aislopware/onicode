@@ -4,8 +4,6 @@ import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
-import { BrowserUseSettings } from "./BrowserUseSettings";
-import { ComputerAccessSettings } from "./ComputerAccessSettings";
 import {
   AuthSettingsWriteScope,
   BrowserImportFailureReason,
@@ -41,14 +39,13 @@ import {
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@onicode/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@onicode/shared/previewViewport";
-import { MoreVerticalIcon as MoreVertical, PlusIcon, ScreenRotationIcon } from "~/icons";
+import { MoreVertical, Plus as PlusIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
 import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { type MessageResolver } from "../../i18n/messages";
 
-import { previewTunnelLoopbackAtom } from "~/browser/previewWebviewConfigState";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
 import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { cn, randomUUID } from "~/lib/utils";
@@ -65,6 +62,7 @@ import {
   DeviceHubSetupStatus,
   deviceHubReadiness,
 } from "~/components/device/DeviceSetup";
+import { isElectron } from "../../env";
 
 import { Badge } from "../ui/badge";
 import {
@@ -110,6 +108,7 @@ import {
 } from "~/hooks/useSettings";
 
 import {
+  SettingsUnavailableGroup,
   SettingResetButton,
   SettingsPageContainer,
   SettingsRow,
@@ -222,7 +221,6 @@ async function importBrowserCookiesIntoTarget(
       sourceId: source.id,
       sourceProfileDirectory: input.sourceProfileDirectory,
       targetProfileId: input.target.profileId,
-      tunnelLoopback: appAtomRegistry.get(previewTunnelLoopbackAtom(environmentId)) === true,
     });
     if (
       input.target.kind === "existing" &&
@@ -331,7 +329,7 @@ const rotateViewport = (
   height: viewport.width,
 });
 
-function BrowserViewportSetting() {
+function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
@@ -386,7 +384,7 @@ function BrowserViewportSetting() {
       devicePreference
       description={gt`Tab size for you and agents. Fill fits the panel; other sizes show the device toolbar.`}
       resetAction={
-        viewport._tag !== DEFAULT_BROWSER_VIEWPORT._tag ? (
+        !disabled && viewport._tag !== DEFAULT_BROWSER_VIEWPORT._tag ? (
           <SettingResetButton
             ariaLabel={gt`Reset default browser viewport to default`}
             onClick={() => updateSettings({ browserDefaultViewport: DEFAULT_BROWSER_VIEWPORT })}
@@ -395,7 +393,11 @@ function BrowserViewportSetting() {
       }
       control={
         <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
-          <Select value={viewportSelectValue(viewport)} onValueChange={selectViewport}>
+          <Select
+            value={viewportSelectValue(viewport)}
+            onValueChange={selectViewport}
+            disabled={disabled}
+          >
             <SelectTrigger
               size="sm"
               className="w-full min-w-0 sm:w-44"
@@ -434,6 +436,7 @@ function BrowserViewportSetting() {
                 value={presentedSize.width}
                 min={PREVIEW_VIEWPORT_MIN_DIMENSION}
                 max={PREVIEW_VIEWPORT_MAX_DIMENSION}
+                disabled={disabled}
                 format={NO_GROUPING}
                 size="sm"
                 className="w-20"
@@ -451,6 +454,7 @@ function BrowserViewportSetting() {
                 value={presentedSize.height}
                 min={PREVIEW_VIEWPORT_MIN_DIMENSION}
                 max={PREVIEW_VIEWPORT_MAX_DIMENSION}
+                disabled={disabled}
                 format={NO_GROUPING}
                 size="sm"
                 className="w-20"
@@ -468,6 +472,7 @@ function BrowserViewportSetting() {
                   <Button
                     size="icon-sm"
                     variant="ghost-muted"
+                    disabled={disabled}
                     aria-label={
                       presentedSize.height >= presentedSize.width
                         ? gt`Rotate to landscape`
@@ -480,7 +485,11 @@ function BrowserViewportSetting() {
                     <ScreenRotationIcon />
                   </Button>
                 }
-                label={<T>Rotate</T>}
+                label={
+                  <>
+                    <T>Rotate</T>
+                  </>
+                }
               />
             </div>
           ) : null}
@@ -490,7 +499,7 @@ function BrowserViewportSetting() {
   );
 }
 
-function BrowserZoomSetting() {
+function BrowserZoomSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const zoomFactor = useClientSettings((settings) => settings.browserDefaultZoomFactor);
@@ -502,7 +511,7 @@ function BrowserZoomSetting() {
       devicePreference
       description={gt`Page zoom applied to new browser tabs.`}
       resetAction={
-        zoomFactor !== DEFAULT_PREVIEW_ZOOM_FACTOR ? (
+        !disabled && zoomFactor !== DEFAULT_PREVIEW_ZOOM_FACTOR ? (
           <SettingResetButton
             ariaLabel={gt`Reset default browser zoom to default`}
             onClick={() =>
@@ -513,6 +522,7 @@ function BrowserZoomSetting() {
       }
       control={
         <Select
+          disabled={disabled}
           value={String(zoomFactor)}
           onValueChange={(value) => {
             const next = PREVIEW_ZOOM_LEVELS.find((level) => String(level) === value);
@@ -535,7 +545,7 @@ function BrowserZoomSetting() {
   );
 }
 
-function BrowserAppearanceSetting() {
+function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
@@ -548,7 +558,7 @@ function BrowserAppearanceSetting() {
       devicePreference
       description={gt`The color scheme pages are told to prefer. System follows your OS setting.`}
       resetAction={
-        appearance !== DEFAULT_PREVIEW_APPEARANCE ? (
+        !disabled && appearance !== DEFAULT_PREVIEW_APPEARANCE ? (
           <SettingResetButton
             ariaLabel={gt`Reset default browser appearance to default`}
             onClick={() => updateSettings({ browserDefaultAppearance: DEFAULT_PREVIEW_APPEARANCE })}
@@ -557,6 +567,7 @@ function BrowserAppearanceSetting() {
       }
       control={
         <Select
+          disabled={disabled}
           value={appearance}
           onValueChange={(value) => {
             if (value === "system" || value === "light" || value === "dark") {
@@ -584,7 +595,7 @@ function BrowserAppearanceSetting() {
   );
 }
 
-function BrowserRecordingInputSettings() {
+function BrowserRecordingInputSettings({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const showKeys = useClientSettings((settings) => settings.browserRecordingShowKeyPresses);
@@ -598,6 +609,7 @@ function BrowserRecordingInputSettings() {
         description={gt`Show pressed keys and shortcuts in new recordings. Password fields are excluded.`}
         control={
           <Switch
+            disabled={disabled}
             checked={showKeys}
             aria-label={gt`Show key presses in recordings`}
             onCheckedChange={(checked) =>
@@ -612,6 +624,7 @@ function BrowserRecordingInputSettings() {
         description={gt`Highlight mouse presses and held buttons in new recordings.`}
         control={
           <Switch
+            disabled={disabled}
             checked={showMouse}
             aria-label={gt`Show mouse presses in recordings`}
             onCheckedChange={(checked) =>
@@ -624,7 +637,7 @@ function BrowserRecordingInputSettings() {
   );
 }
 
-function BrowserRecordingFrameRateSetting() {
+function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const frameRate = useClientSettings((settings) => settings.browserRecordingFrameRate);
@@ -636,7 +649,7 @@ function BrowserRecordingFrameRateSetting() {
       devicePreference
       description={gt`Maximum recording rate. 30 fps saves CPU and storage; 60 fps is smoother.`}
       resetAction={
-        frameRate !== DEFAULT_BROWSER_RECORDING_FRAME_RATE ? (
+        !disabled && frameRate !== DEFAULT_BROWSER_RECORDING_FRAME_RATE ? (
           <SettingResetButton
             ariaLabel={gt`Reset browser recording frame rate to default`}
             onClick={() =>
@@ -647,6 +660,7 @@ function BrowserRecordingFrameRateSetting() {
       }
       control={
         <Select
+          disabled={disabled}
           value={String(frameRate)}
           onValueChange={(value) => {
             const next = BROWSER_RECORDING_FRAME_RATES.find((rate) => String(rate) === value);
@@ -680,7 +694,7 @@ const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
   app: "Onicode",
 };
 
-function BrowserLinkTargetSetting() {
+function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
@@ -693,7 +707,7 @@ function BrowserLinkTargetSetting() {
       devicePreference
       description={gt`Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.`}
       resetAction={
-        linkTarget !== DEFAULT_BROWSER_LINK_TARGET ? (
+        !disabled && linkTarget !== DEFAULT_BROWSER_LINK_TARGET ? (
           <SettingResetButton
             ariaLabel={gt`Reset link target to default`}
             onClick={() => updateSettings({ browserLinkTarget: DEFAULT_BROWSER_LINK_TARGET })}
@@ -702,6 +716,7 @@ function BrowserLinkTargetSetting() {
       }
       control={
         <Select
+          disabled={disabled}
           value={linkTarget}
           onValueChange={(value) => {
             if (value === "system" || value === "app") {
@@ -871,7 +886,7 @@ function DeviceIntegrationSettings() {
       </SettingsSection>
       <DeviceSourcesSettings
         supportsEas={state.supportsEasHosts === true}
-        supportsFarm={state.supportsFarmHosts === true}
+        supportsSimlock={state.supportsSimlockHosts === true}
       />
     </>
   );
@@ -1125,7 +1140,7 @@ function AgentBrowserAccessSetting() {
   );
 }
 
-function BrowserAutoShowFloatingPreviewSetting() {
+function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const autoShow = useClientSettings((settings) => settings.browserAutoShowFloatingPreview);
@@ -1137,7 +1152,7 @@ function BrowserAutoShowFloatingPreviewSetting() {
       devicePreference
       description={gt`Show the floating preview when an agent opens a browser or device unless the agent says otherwise, and when you close the right panel.`}
       resetAction={
-        autoShow !== DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW ? (
+        !disabled && autoShow !== DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW ? (
           <SettingResetButton
             ariaLabel={gt`Reset auto-show floating preview to default`}
             onClick={() =>
@@ -1150,6 +1165,7 @@ function BrowserAutoShowFloatingPreviewSetting() {
       }
       control={
         <Switch
+          disabled={disabled}
           checked={autoShow}
           onCheckedChange={(checked) =>
             updateSettings({ browserAutoShowFloatingPreview: Boolean(checked) })
@@ -1161,7 +1177,7 @@ function BrowserAutoShowFloatingPreviewSetting() {
   );
 }
 
-function BrowserProfilesSetting() {
+function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const userProfiles = useClientSettings((settings) => settings.browserProfiles);
@@ -1199,7 +1215,10 @@ function BrowserProfilesSetting() {
   const serverProfileData: ServerProfileData = {
     environmentIds: environments
       .map((environment) => environment.environmentId)
-      .filter((environmentId) => serverConfigs.has(environmentId)),
+      .filter(
+        (environmentId) =>
+          serverConfigs.get(environmentId)?.environment.capabilities.serverBrowser === true,
+      ),
     clear: async (environmentId, profileId) => {
       const result = await runClearServerProfile({ environmentId, input: { profileId } });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
@@ -1213,7 +1232,7 @@ function BrowserProfilesSetting() {
   );
   const importInFlightRef = useRef(false);
   const [importInFlight, setImportInFlight] = useState(false);
-  const profileWritesDisabled = !settingsHydrated;
+  const profileWritesDisabled = disabled || !settingsHydrated;
 
   const profiles = resolveBrowserProfiles(userProfiles);
   const listedProfiles = profiles.filter((profile) => profile.kind !== "incognito");
@@ -1440,7 +1459,7 @@ function BrowserProfilesSetting() {
         </Menu>
       }
     >
-      <div className="mt-2 mb-2 overflow-hidden rounded-lg border border-border">
+      <div className="mt-2 mb-2 overflow-hidden rounded-lg border border-border/60">
         {listedProfiles.map((profile, index) => {
           const builtIn = isBuiltInBrowserProfileId(profile.id);
           const isDefault = profile.id === resolvedDefaultId;
@@ -1449,7 +1468,7 @@ function BrowserProfilesSetting() {
               key={profile.id}
               className={cn(
                 "flex items-center gap-3 px-3 py-2",
-                index > 0 && "border-t border-border",
+                index > 0 && "border-t border-border/60",
               )}
             >
               <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -1457,7 +1476,7 @@ function BrowserProfilesSetting() {
                   <span
                     className={cn(
                       "truncate text-sm text-foreground",
-                      profileWritesDisabled && "opacity-55",
+                      profileWritesDisabled && "opacity-64",
                     )}
                   >
                     {profile.name}
@@ -1476,7 +1495,7 @@ function BrowserProfilesSetting() {
                   />
                 )}
                 {isDefault ? (
-                  <span className={cn("flex", profileWritesDisabled && "opacity-55")}>
+                  <span className={cn("flex", profileWritesDisabled && "opacity-64")}>
                     <Badge>{gt({ context: "default browser profile badge" })`Default`}</Badge>
                   </span>
                 ) : null}
@@ -1668,17 +1687,21 @@ function BrowserProfilesSetting() {
 export function BrowserSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const desktopOnly = !isElectron;
+  const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
 
   return (
     <SettingsPageContainer>
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
-        <BrowserUseSettings />
       </SettingsSection>
       <SettingsSection id="browser" title={gt`Browsing`}>
-        <BrowserProfilesSetting />
-        <BrowserLinkTargetSetting />
-        <BrowserAutoShowFloatingPreviewSetting />
+        <SettingsUnavailableGroup message={desktopOnlyMessage}>
+          <BrowserProfilesSetting disabled={desktopOnly} />
+          <BrowserLinkTargetSetting disabled={desktopOnly} />
+          <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
+        </SettingsUnavailableGroup>
+        {/* Not desktop-only: web clients search from server-run browser tabs too. */}
         <BrowserSearchEngineSetting />
         <AdvancedSettings
           targetIds={[
@@ -1687,14 +1710,18 @@ export function BrowserSettingsPanel() {
             searchableSetting("browser-default-appearance").id,
           ]}
         >
-          <BrowserViewportSetting />
-          <BrowserZoomSetting />
-          <BrowserAppearanceSetting />
+          <SettingsUnavailableGroup message={desktopOnlyMessage}>
+            <BrowserViewportSetting disabled={desktopOnly} />
+            <BrowserZoomSetting disabled={desktopOnly} />
+            <BrowserAppearanceSetting disabled={desktopOnly} />
+          </SettingsUnavailableGroup>
         </AdvancedSettings>
       </SettingsSection>
       <SettingsSection id="browser-recordings" title={gt`Recordings`}>
-        <BrowserRecordingFrameRateSetting />
-        <BrowserRecordingInputSettings />
+        <SettingsUnavailableGroup message={desktopOnlyMessage}>
+          <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
+          <BrowserRecordingInputSettings disabled={desktopOnly} />
+        </SettingsUnavailableGroup>
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -1704,7 +1731,6 @@ export function DevicesSettingsPanel() {
   return (
     <SettingsPageContainer>
       <DeviceIntegrationSettings />
-      <ComputerAccessSettings />
     </SettingsPageContainer>
   );
 }

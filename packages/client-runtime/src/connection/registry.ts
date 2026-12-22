@@ -53,8 +53,10 @@ import {
   entryWithRoutes,
   findRouteToSameAddress,
   hasSavedBearerRoute,
+  isRelayLearnedRoute,
   mergeLearnedRoutes,
   routesAfterRemoving,
+  routesAfterSignOut,
   routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
@@ -64,13 +66,12 @@ const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
 function unsupportedState(
   entry: ConnectionCatalogEntry,
-): Pick<ConnectionCatalogEntry, "unsupportedReason" | "serverUpdateRequired" | "versionMismatch"> {
+): Pick<ConnectionCatalogEntry, "unsupportedReason" | "serverUpdateRequired"> {
   return {
     ...(entry.unsupportedReason === undefined
       ? {}
       : { unsupportedReason: entry.unsupportedReason }),
     ...(entry.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
-    ...(entry.versionMismatch === undefined ? {} : { versionMismatch: entry.versionMismatch }),
   };
 }
 
@@ -96,6 +97,13 @@ export class PlatformEnvironmentRemovalError extends Schema.TaggedError<Platform
   }
 }
 
+interface RegistrationOptions {
+  readonly knownAddressOnly?: boolean;
+  readonly sshTunnelClaim?: string;
+  readonly adopt?: number;
+  readonly directPairing?: { readonly generation: number; readonly routeId: string };
+}
+
 export class EnvironmentRegistry extends Context.Service<
   EnvironmentRegistry,
   {
@@ -105,17 +113,17 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Changes nothing (`false`) for a platform-managed environment. `knownAddressOnly` fails like
-     * `assertKnownAddress`, under the lease. Every route takes the registration's label, the name
-     * its server reported.
+     * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
+     * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
+     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
+     * route takes the registration's label, the name its server reported.
      */
     readonly register: (
       registration: ConnectionRegistration,
-      options?: {
-        readonly knownAddressOnly?: boolean;
-        readonly sshTunnelClaim?: string;
-      },
+      options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
+    /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
+    readonly relayGeneration: Effect.Effect<number>;
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
      * not target an environment checks this, because the server reports its own environment id.
@@ -166,6 +174,12 @@ export class EnvironmentRegistry extends Context.Service<
     ) => Effect.Effect<
       Option.Option<ConnectionCatalogEntry>,
       Persistence.ConnectionPersistenceError
+    >;
+    readonly removeRelayEnvironments: () => Effect.Effect<
+      void,
+      | Persistence.ConnectionPersistenceError
+      | ConnectionAttemptError
+      | PlatformEnvironmentRemovalError
     >;
     readonly retryNow: (environmentId: EnvironmentId) => Effect.Effect<void>;
     readonly setEnabled: (
@@ -536,7 +550,7 @@ export const make = Effect.gen(function* () {
           (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
         ),
         Stream.switchMap((current) => {
-          if (hadSupervisor && Option.isNone(current)) needsReset = true;
+          if (hadSupervisor) needsReset = true;
           hadSupervisor = Option.isSome(current);
           const reset =
             needsReset && options?.onRemoved !== undefined
@@ -636,12 +650,7 @@ export const make = Effect.gen(function* () {
     if (pullRequestRoutingConnectionKey(previous) === pullRequestRoutingConnectionKey(next)) {
       return { entry: next, addressesChanged: false };
     }
-    const {
-      unsupportedReason: _reason,
-      serverUpdateRequired: _update,
-      versionMismatch: _mismatch,
-      ...rest
-    } = next;
+    const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = next;
     return { entry: rest, addressesChanged: true };
   };
 
@@ -664,19 +673,20 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // A sign-out cleanup waits for an adoption save in flight, then ends that listing's generation.
+  const relayGeneration = yield* Ref.make(0);
+  const relayAdoptionLock = yield* Semaphore.make(1);
+
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
-    options?: {
-      readonly knownAddressOnly?: boolean;
-      readonly sshTunnelClaim?: string;
-    },
+    options?: RegistrationOptions,
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
     // A registration's label is the name the server reported.
     const reported = registered.target.label;
-    return yield* withLeaseLock(
+    const save = withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
@@ -686,11 +696,33 @@ export const make = Effect.gen(function* () {
           yield* assertKnownAddress(incoming);
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (
+          options?.adopt !== undefined &&
+          (options.adopt !== (yield* Ref.get(relayGeneration)) ||
+            previous !== undefined ||
+            (yield* storage.listRemoved).includes(environmentId))
+        ) {
+          return false;
+        }
+        const existing = previous === undefined ? [] : connectionRoutes(previous);
+        const sameAddress = findRouteToSameAddress(existing, incoming);
+        const pairing = options?.directPairing;
+        if (pairing !== undefined) {
+          if (pairing.generation !== (yield* Ref.get(relayGeneration))) return false;
+          if (
+            sameAddress === undefined ||
+            connectionRouteId(sameAddress.target) !== pairing.routeId ||
+            !isRelayLearnedRoute(sameAddress)
+          ) {
+            return yield* new ConnectionBlockedError({
+              reason: "configuration",
+              ...translatableDetail(msg("This route changed or was removed while pairing.")),
+            });
+          }
+        }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
         if (previous !== undefined) {
-          const existing = connectionRoutes(previous);
-          const sameAddress = findRouteToSameAddress(existing, incoming);
           const routes = existing.filter(
             (existing) =>
               existing !== sameAddress ||
@@ -715,6 +747,9 @@ export const make = Effect.gen(function* () {
         return true;
       }),
     );
+    return yield* options?.adopt === undefined && options?.directPairing === undefined
+      ? save
+      : relayAdoptionLock.withPermits(1)(save);
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (
@@ -848,7 +883,11 @@ export const make = Effect.gen(function* () {
 
           yield* installEntryLocked(entry, { retainEquivalentRuntime: true });
 
-          if (bearerReplaced && registration._tag === "BearerConnectionRegistration") {
+          if (
+            bearerReplaced &&
+            registration._tag === "BearerConnectionRegistration" &&
+            registration.credential._tag === "BearerConnectionCredential"
+          ) {
             const scope = (yield* SubscriptionRef.get(serviceScopes)).get(target.environmentId);
             if (scope !== undefined) {
               const state = yield* SubscriptionRef.get(scope.supervisor.state);
@@ -867,6 +906,7 @@ export const make = Effect.gen(function* () {
                   current.value.target._tag === "BearerConnectionTarget" &&
                   credentialConnectionId(current.value.target.connectionId) ===
                     registration.target.connectionId &&
+                  current.value.httpAuthorization?._tag === "Bearer" &&
                   current.value.httpAuthorization.token !== token
                     ? Option.some(
                         Option.some({
@@ -909,12 +949,12 @@ export const make = Effect.gen(function* () {
             next.delete(environmentId);
             return next;
           });
+          yield* closeServiceScope(environmentId);
           yield* SubscriptionRef.update(entries, (current) => {
             const next = new Map(current);
             next.delete(environmentId);
             return next;
           });
-          yield* closeServiceScope(environmentId);
           if (entry !== undefined && entry.target._tag === "BearerConnectionTarget") {
             yield* credentials.remove(entry.target.connectionId).pipe(
               Effect.catch((error) =>
@@ -1201,18 +1241,41 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
+    function* () {
+      yield* Ref.update(relayGeneration, (current) => current + 1);
+      const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
+        .filter((entry) => {
+          const routes = connectionRoutes(entry);
+          return routesAfterSignOut(routes).length !== routes.length;
+        })
+        .map((entry) => entry.target.environmentId);
+
+      yield* Effect.forEach(
+        relayEnvironmentIds,
+        (environmentId) =>
+          withLeaseLock(
+            environmentId,
+            Effect.gen(function* () {
+              const entry = yield* userEntry(environmentId);
+              const remaining = routesAfterSignOut(connectionRoutes(entry));
+              if (remaining.length === 0) return yield* removeLocked(environmentId);
+              yield* replaceRoutesLocked(entry, remaining);
+            }),
+          ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),
+        {
+          concurrency: "unbounded",
+          discard: true,
+        },
+      );
+      // The next sign-in adds every account environment again, removed ones included.
+      if ((yield* storage.listRemoved).length > 0) yield* registrations.forgetRemoved;
+    },
+    (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
+  );
+
   const retryNow = (environmentId: EnvironmentId) =>
-    SubscriptionRef.get(entries).pipe(
-      Effect.flatMap((current) => {
-        const entry = current.get(environmentId);
-        // `setCompatibility` pauses the supervisor (`desired = false`) when blocked on an
-        // unsupported version. Clear the cached compatibility block before kicking the
-        // supervisor so manual Retry buttons actually reconnect and re-probe the host.
-        return entry !== undefined && entry.unsupportedReason !== undefined && entry.enabled
-          ? setCompatibility(environmentId, null)
-          : Effect.void;
-      }),
-      Effect.andThen(acquireSupervisor(environmentId)),
+    acquireSupervisor(environmentId).pipe(
       Effect.flatMap((supervisor) => supervisor.retryNow),
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),
@@ -1230,10 +1293,6 @@ export const make = Effect.gen(function* () {
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
             detail: entry.unsupportedReason,
-            ...(entry.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
-            ...(entry.versionMismatch === undefined
-              ? {}
-              : { versionMismatch: entry.versionMismatch }),
           });
         }
         if (entry.enabled === enabled && !retryUnsupported) {
@@ -1243,12 +1302,7 @@ export const make = Effect.gen(function* () {
           yield* registrations.setEnabled(environmentId, enabled);
         }
         // A cached rejection can outlive a server update.
-        const {
-          unsupportedReason: _reason,
-          serverUpdateRequired: _update,
-          versionMismatch: _mismatch,
-          ...rest
-        } = entry;
+        const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = entry;
         const next: ConnectionCatalogEntry = { ...(retryUnsupported ? rest : entry), enabled };
         // Update the lease in place so the supervisor keeps its generation and
         // durable streams; `installEntryLocked` would tear it down instead.
@@ -1363,24 +1417,15 @@ export const make = Effect.gen(function* () {
       environmentId,
       Effect.gen(function* () {
         const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
-        if (entry === undefined) return;
-        const sameMismatch =
-          entry.versionMismatch?.reason === error?.versionMismatch?.reason &&
-          entry.versionMismatch?.serverVersion === error?.versionMismatch?.serverVersion &&
-          entry.versionMismatch?.clientVersion === error?.versionMismatch?.clientVersion &&
-          entry.versionMismatch?.minClientVersion === error?.versionMismatch?.minClientVersion &&
-          entry.versionMismatch?.outdatedSide === error?.versionMismatch?.outdatedSide &&
-          entry.versionMismatch?.action === error?.versionMismatch?.action;
         if (
-          entry.unsupportedReason === (error?.message ?? undefined) &&
-          entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined) &&
-          sameMismatch
+          entry === undefined ||
+          (entry.unsupportedReason === (error?.message ?? undefined) &&
+            entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined))
         )
           return;
         const {
           unsupportedReason: _previousReason,
           serverUpdateRequired: _previousUpdateRequired,
-          versionMismatch: _previousVersionMismatch,
           ...rest
         } = entry;
         // Compatibility pauses connections without changing the user's saved on/off choice.
@@ -1391,9 +1436,6 @@ export const make = Effect.gen(function* () {
                 ...rest,
                 unsupportedReason: error.message,
                 ...(error.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
-                ...(error.versionMismatch === undefined
-                  ? {}
-                  : { versionMismatch: error.versionMismatch }),
               };
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
         if (lease !== undefined) {
@@ -1415,12 +1457,14 @@ export const make = Effect.gen(function* () {
     networkStatus,
     start,
     register,
+    relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
     reconcilePlatform,
     remove,
     removeRoute,
     reorderRoutes,
     followServerLabel,
+    removeRelayEnvironments,
     retryNow,
     setEnabled,
     setPinned,

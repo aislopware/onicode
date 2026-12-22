@@ -10,9 +10,7 @@ import {
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import {
   deriveLogicalProjectKeyFromSettings,
-  isPickableProjectMember,
   selectProjectGroupingSettings,
-  selectRepositoryCounterpart,
 } from "@onicode/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
@@ -62,20 +60,12 @@ export function useLogicalProjectEnvironments(
     }
   } else {
     const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
-    const membersByEnvironment = new Map<EnvironmentId, EnvironmentProject[]>();
+    const seen = new Set<string>();
     for (const p of allProjects) {
+      if (seen.has(p.environmentId)) continue;
       if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
-      const members = membersByEnvironment.get(p.environmentId);
-      if (members) members.push(p);
-      else membersByEnvironment.set(p.environmentId, [p]);
-    }
-    for (const [environmentId, members] of membersByEnvironment) {
-      const open = members.filter(isPickableProjectMember);
-      const project =
-        environmentId === activeProject.environmentId
-          ? activeProject
-          : selectRepositoryCounterpart(activeProject, open.length > 0 ? open : members);
-      pushEnvironment(environmentId, project?.id ?? null);
+      seen.add(p.environmentId);
+      pushEnvironment(p.environmentId, p.id);
     }
   }
   envs.sort((a, b) => {

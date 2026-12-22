@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
-import { graphemeFloor } from "@onicode/shared/String";
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import {
   BrowserProfile,
   BrowserProfileId,
@@ -148,9 +148,6 @@ const RECORDING_DOWNLOAD_TIMEOUT_MS = 5_000;
 const decodeViewportSetting = Schema.decodeUnknownSync(PreviewViewportSettingSchema);
 const AGENT_CURSOR_MOVE_MS = 160;
 const AGENT_CURSOR_CLICK_LEAD_MS = 40;
-/** How long a driver's pointer rests before the page is told where it stopped. */
-const DRIVER_POINTER_REST_MS = 40;
-const DRIVER_SIZING_TIMEOUT_MS = 5_000;
 /** A dialog blocks page script, so a desktop size read gives up after this. */
 const DESKTOP_VIEWPORT_READ_TIMEOUT = "1 second";
 /**
@@ -413,20 +410,6 @@ export interface ServerBrowserViewer {
 
 export type ProfileReporter = (input: PreviewReportProfilesInput) => Effect.Effect<void>;
 
-export interface ServerBrowserDriverTab {
-  readonly tabId: string;
-  readonly url: string;
-  readonly title: string;
-  readonly own: boolean;
-}
-
-export interface ServerBrowserDriverSession {
-  /** Rejects with `BrowserControlInterrupted` while a human controls the tab. */
-  readonly send: (method: string, params: unknown) => Promise<unknown>;
-  /** Settles when the tab is gone. */
-  readonly closed: Promise<void>;
-}
-
 export class ServerBrowser extends Context.Service<
   ServerBrowser,
   {
@@ -465,29 +448,6 @@ export class ServerBrowser extends Context.Service<
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
   }
 >()("onicode/preview/ServerBrowser") {}
-
-/** What an agent's own browser driver needs from the tabs `ServerBrowser` holds. */
-export class ServerBrowserDrivers extends Context.Service<
-  ServerBrowserDrivers,
-  {
-    /** The thread's live tabs this agent session may act on, its own first, newest first. */
-    readonly tabs: (input: {
-      readonly threadId: string;
-      readonly agentSessionId: string;
-    }) => Effect.Effect<ReadonlyArray<ServerBrowserDriverTab>>;
-    /** A page-level CDP session beside Playwright's. */
-    readonly attach: (input: {
-      readonly threadId: string;
-      readonly tabId: string;
-      readonly agentSessionId: string;
-      readonly onEvent: (method: string, params: unknown) => void;
-    }) => Effect.Effect<
-      ServerBrowserDriverSession,
-      ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
-      Scope.Scope
-    >;
-  }
->()("onicode/preview/ServerBrowser/ServerBrowserDrivers") {}
 
 interface ViewerState {
   readonly id: string;
@@ -572,8 +532,6 @@ interface ServerTab {
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
-  /** Ends the driver sessions attached to this tab when it is dropped. */
-  readonly driverClosers: Set<() => void>;
   agentOperating: boolean;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
@@ -630,7 +588,6 @@ interface ServerTab {
   /** The reported title a watch in the main document's isolated world waits to change from. */
   titleWatch: { readonly contextId: number; readonly title: string } | null;
   lastReport: PreviewReportStatusInput | null;
-  lastTitleReportAt: number;
 
   abortedNavigation: {
     readonly url: string;
@@ -671,8 +628,15 @@ const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
 // Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
 // provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
-const cutText = (text: string, limit: number) =>
-  text.length <= limit ? text : text.slice(0, graphemeFloor(text, limit));
+const cutText = (text: string, limit: number) => {
+  if (text.length <= limit) return text;
+  let kept = "";
+  for (const { segment } of graphemeSegmenter().segment(text)) {
+    if (kept.length + segment.length > limit) break;
+    kept += segment;
+  }
+  return kept;
+};
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
@@ -726,39 +690,14 @@ const editingCommand = (key: string, modifiers: number) => {
   return command ? { commands: [command] } : null;
 };
 
-// Every title report is a snapshot sent to each client, so a ticking title must not stream them.
-const TITLE_REPORT_INTERVAL_MS = 1_000;
 const TITLE_WORLD = "oni-preview-title";
 const TITLE_BINDING = "__oniPreviewTitleChanged";
 // Observe root replacement without subscribing to body subtree mutations.
-// Keep `truncate` in sync with `truncatePreviewTitle` in packages/contracts/src/preview.ts.
 const titleChange = (reported: string) => `void new Promise((resolve) => {
-  const limit = ${PREVIEW_TITLE_MAX_LENGTH};
-  let seg;
   const truncate = (title) => {
-    if (title.length <= limit) return title;
-    const before = title.charCodeAt(limit - 1);
-    const after = title.charCodeAt(limit);
-    if (before < 0x300 && after < 0x300 && !(before === 13 && after === 10)) {
-      return title.slice(0, limit);
-    }
-    seg ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-    let probeEnd = Math.min(title.length, limit + 64);
-    if (probeEnd < title.length && title.charCodeAt(probeEnd) >= 0xdc00 && title.charCodeAt(probeEnd) <= 0xdfff) {
-      probeEnd++;
-    }
-    const segments = seg.segment(title.slice(0, probeEnd));
-    let cut = segments.containing(limit)?.index ?? limit;
-    while (cut > 0 && /\\p{M}/u.test(String.fromCodePoint(title.codePointAt(cut) ?? 0))) {
-      const prevIdx = cut > 1
-        && title.charCodeAt(cut - 1) >= 0xdc00 && title.charCodeAt(cut - 1) <= 0xdfff
-        && title.charCodeAt(cut - 2) >= 0xd800 && title.charCodeAt(cut - 2) <= 0xdbff
-        ? cut - 2 : cut - 1;
-      const prev = segments.containing(prevIdx)?.index ?? prevIdx;
-      if (prev >= cut) break;
-      cut = prev;
-    }
-    return title.slice(0, cut);
+    const cut = title.slice(0, ${PREVIEW_TITLE_MAX_LENGTH}).replace(/[\\uD800-\\uDBFF]$/u, '');
+    const indicators = /\\p{RI}+$/u.exec(cut)?.[0].length ?? 0;
+    return indicators % 4 === 2 && /^\\p{RI}/u.test(title.slice(cut.length)) ? cut.slice(0, -2) : cut;
   };
   const changed = () => truncate(document.title) !== ${JSON.stringify(reported)};
   if (changed()) return resolve();
@@ -877,10 +816,9 @@ const make = Effect.gen(function* () {
   const contextsProvider = yield* ServerBrowserContextsProvider;
   const contexts = contextsProvider.create({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
-    browserProfilesDir: NodePath.join(config.stateDir, "server-browser", "browser-profiles"),
     idleBrowserMs: 5 * 60_000,
     executable: () => runPromise(previewBrowser.executable),
-    platform: host.platform,
+    chrome: { version: PreviewBrowser.VERSION, platform: host.platform },
     // An agent scope keeps Chrome out of the server's memory protection and OOM score.
     launcher: async (executable) => {
       const launch = await runPromise(
@@ -1159,11 +1097,8 @@ const make = Effect.gen(function* () {
   const titleChanged = async (tab: ServerTab, contextId: number) => {
     if (tab.titleWatch?.contextId !== contextId) return;
     tab.titleWatch = null;
-    await sleepUntil(tab.lastTitleReportAt + TITLE_REPORT_INTERVAL_MS);
     // A dropped tab's page can still change its title while it unloads.
-    if (tab.closing || tab.loadError) return;
-    tab.lastTitleReportAt = Date.now();
-    await reportLoaded(tab);
+    if (!tab.closing && !tab.loadError) await reportLoaded(tab);
   };
 
   const reportLiveTabs = () => {
@@ -1391,7 +1326,6 @@ const make = Effect.gen(function* () {
     const end =
       (tab.desktop || reopening) && !closeSession && sessionOpen(tab) ? "reconnect" : "gone";
     for (const viewer of tab.viewers) viewer.push({ _tag: end });
-    for (const close of tab.driverClosers) close();
     void tab.control.close().catch(constVoid);
     if (tab.desktop) void tab.desktop.close().catch(constVoid);
     else {
@@ -1479,25 +1413,11 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
-    let desktop =
+    const desktop =
       adopted === undefined && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
-    let desktopCdp = desktop ? await desktop.page.context().newCDPSession(desktop.page) : null;
-    // An agent captures its tab with nobody at the desktop. A window that is hidden or covered
-    // paints no frame for it, so the server runs such a tab itself, as it does with no desktop.
-    if (
-      desktop &&
-      desktopCdp &&
-      snapshot.automationOwner !== undefined &&
-      !(await ServerBrowserPage.paints(desktopCdp))
-    ) {
-      opened.pop();
-      await desktop.close().catch(constVoid);
-      desktop = null;
-      desktopCdp = null;
-    }
     // Attaching over CDP emulates a light scheme; a tab on System follows the desktop's.
     if (desktop) await desktop.page.emulateMedia({ colorScheme: null });
     // Otherwise a desktop that attaches late, or has no channel to draw it, shows its own page.
@@ -1525,7 +1445,7 @@ const make = Effect.gen(function* () {
     if (!desktop) await prepareContext(context);
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
     if (!desktop) opened.push(() => page.close());
-    const cdp = desktopCdp ?? (await context.newCDPSession(page));
+    const cdp = await context.newCDPSession(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
     const control = new SessionControl(snapshot.automationOwner ?? null, () =>
@@ -1548,7 +1468,6 @@ const make = Effect.gen(function* () {
       networkEntries: [],
       actionTimeline: [],
       control,
-      driverClosers: new Set(),
       agentOperating: false,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
@@ -1598,7 +1517,6 @@ const make = Effect.gen(function* () {
       stoppedGeneration: null,
       titleWatch: null,
       lastReport: null,
-      lastTitleReportAt: 0,
       abortedNavigation: null,
       captureLock: Promise.resolve(),
       capturing: 0,
@@ -2545,19 +2463,6 @@ const make = Effect.gen(function* () {
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
-  const runningThreadTabs = (threadId: string, agentSessionId: string | undefined) =>
-    [...tabs.values()]
-      .filter((candidate) => candidate.threadId === threadId)
-      .map((candidate) => ({
-        tabId: candidate.tabId,
-        url: statusUrlOf(candidate),
-        ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
-        owner: tabOwner(candidate),
-        ownedByCaller: candidate.control.agentId === agentSessionId,
-        visible: isVisible(candidate),
-        ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
-      }));
-
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
@@ -2609,7 +2514,17 @@ const make = Effect.gen(function* () {
         : null,
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
-      tabs: runningThreadTabs(tab.threadId, agentSessionId),
+      tabs: [...tabs.values()]
+        .filter((candidate) => candidate.threadId === tab.threadId)
+        .map((candidate) => ({
+          tabId: candidate.tabId,
+          url: statusUrlOf(candidate),
+          ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
+          owner: tabOwner(candidate),
+          ownedByCaller: candidate.control.agentId === agentSessionId,
+          visible: isVisible(candidate),
+          ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
+        })),
       ...profileStatus(),
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
         fileName,
@@ -3088,84 +3003,6 @@ const make = Effect.gen(function* () {
     return tab;
   };
 
-  const requestedTabMissing = (desktop: boolean) =>
-    new ServerBrowserPage.ServerBrowserOperationError({
-      tag: desktop ? "PreviewAutomationExecutionError" : "PreviewAutomationTabNotFoundError",
-      message: desktop
-        ? "This tab belongs to the desktop runtime. This environment's server browser cannot control desktop tabs. Omit tabId to use a server tab instead."
-        : "The requested server preview tab does not exist. Omit tabId to use this thread's server tabs.",
-    });
-
-  // An explicit tabId may name a tab kept only in the manager; a desktop tab gets its own error.
-  const findRequestedTab = async (request: PreviewAutomationRequest, tabId: string) => {
-    const found = await runPromise(
-      findTab(request.threadId, tabId).pipe(
-        Effect.catchTags({ ServerBrowserTabNotFoundError: () => Effect.undefined }),
-      ),
-    );
-    if (found || !request.tabIdExplicit) return found;
-    const { sessions } = await runPromise(
-      manager.list({ threadId: ThreadId.make(request.threadId) }),
-    );
-    throw requestedTabMissing(
-      sessions.some((session) => session.tabId === tabId && session.runtime !== "server"),
-    );
-  };
-
-  // Restoring a tab kept only in the manager would launch its page, so status reads its snapshot.
-  const requestedTabStatus = async (
-    request: PreviewAutomationRequest,
-    tabId: string,
-  ): Promise<PreviewAutomationStatus> => {
-    const running = tabs.get(tabKey(request.threadId, tabId));
-    if (running) return statusWithTitle(running, request.agentSessionId);
-    const { sessions } = await runPromise(
-      manager.list({ threadId: ThreadId.make(request.threadId) }),
-    );
-    const snapshot = sessions.find((session) => session.tabId === tabId);
-    if (snapshot?.runtime !== "server") {
-      if (!request.tabIdExplicit) return statusWithTitle(undefined, request.agentSessionId);
-      throw requestedTabMissing(snapshot !== undefined);
-    }
-    const keptTab = (session: PreviewSessionSnapshot) => ({
-      tabId: session.tabId,
-      url:
-        session.navStatus._tag === "Idle"
-          ? null
-          : ServerBrowserPage.withoutDataPayload(session.navStatus.url),
-      owner: session.automationOwner === undefined ? ("unclaimed" as const) : ("agent" as const),
-      ownedByCaller:
-        session.automationOwner !== undefined && session.automationOwner === request.agentSessionId,
-      visible: false,
-      ...(session.profileId === undefined ? {} : { profileId: session.profileId }),
-    });
-    const nav = snapshot.navStatus;
-    const { url, owner, ownedByCaller } = keptTab(snapshot);
-    return {
-      available: true,
-      visible: false,
-      tabId: snapshot.tabId,
-      url,
-      title: nav._tag === "Idle" ? null : nav.title || null,
-      loading: pendingTabs.has(tabKey(request.threadId, tabId)),
-      ...(nav._tag === "LoadFailed" && url !== null
-        ? { loadError: { url, code: nav.code, description: nav.description } }
-        : {}),
-      control: { owner, ownedByCaller, generation: 0 },
-      ...(snapshot.viewport ? { viewportSetting: snapshot.viewport } : {}),
-      tabs: [
-        ...runningThreadTabs(request.threadId, request.agentSessionId),
-        ...sessions
-          .filter(
-            (session) =>
-              session.runtime === "server" && !tabs.has(tabKey(request.threadId, session.tabId)),
-          )
-          .map(keptTab),
-      ],
-      ...profileStatus(),
-    };
-  };
-
   const markUsed = (request: PreviewAutomationRequest) => {
     const now = Date.now();
     for (const tab of tabs.values()) {
@@ -3184,12 +3021,12 @@ const make = Effect.gen(function* () {
     const input = request.input;
     switch (request.operation) {
       case "status":
-        return request.tabId === undefined
-          ? statusWithTitle(
-              latestThreadTab(request.threadId, request.agentSessionId),
-              request.agentSessionId,
-            )
-          : requestedTabStatus(request, request.tabId);
+        return statusWithTitle(
+          request.tabId === undefined
+            ? latestThreadTab(request.threadId, request.agentSessionId)
+            : tabs.get(tabKey(request.threadId, request.tabId)),
+          request.agentSessionId,
+        );
       case "open": {
         if (!request.agentSessionId)
           throw new BrowserControlInterrupted({
@@ -3213,8 +3050,28 @@ const make = Effect.gen(function* () {
 
         const found =
           reuse && request.tabId !== undefined
-            ? await findRequestedTab(request, request.tabId)
+            ? await runPromise(
+                findTab(request.threadId, request.tabId).pipe(
+                  Effect.catchTags({
+                    ServerBrowserTabNotFoundError: () => Effect.void,
+                  }),
+                ),
+              )
             : undefined;
+        if (reuse && request.tabIdExplicit && !found) {
+          const { sessions } = await runPromise(
+            manager.list({ threadId: ThreadId.make(request.threadId) }),
+          );
+          const desktop = sessions.some(
+            (session) => session.tabId === request.tabId && session.runtime !== "server",
+          );
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: desktop ? "PreviewAutomationExecutionError" : "PreviewAutomationTabNotFoundError",
+            message: desktop
+              ? "This tab belongs to the desktop runtime. This environment's server browser cannot control desktop tabs. Omit tabId to open a server tab instead."
+              : "The requested server preview tab does not exist.",
+          });
+        }
         // Reusing another session's tab requires explicit tabId; reading it grants no implicit takeover.
         const existing =
           found && (request.tabIdExplicit || found.control.agentId === request.agentSessionId)
@@ -4007,14 +3864,12 @@ const make = Effect.gen(function* () {
       });
       return screencastParams;
     };
-    let frameSent = false;
     const pushFrame = (data: Buffer, ack: Effect.Effect<void>) => {
       if (isDuplicateFrame(data)) {
         runFork(ack);
         return "duplicate" as const;
       }
       if (Queue.offerUnsafe(output, { _tag: "frame", data, ack })) {
-        frameSent = true;
         if (data.byteLength > 0) lastFrameData = data;
         return "queued" as const;
       }
@@ -4167,20 +4022,6 @@ const make = Effect.gen(function* () {
     }
     broadcastControl(tab);
     pushFileChooser(tab);
-    // A viewer that attaches while the initial navigation is still committing can miss
-    // its first still; retry once load settles if no frame has arrived yet.
-    const onLoad = () => {
-      if (!viewerClosed && !streamPaused && !frameSent) void pushStill(false);
-    };
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        tab.page.on("load", onLoad);
-      }),
-      () =>
-        Effect.sync(() => {
-          tab.page.off("load", onLoad);
-        }),
-    );
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         viewerClosed = true;
@@ -4195,7 +4036,6 @@ const make = Effect.gen(function* () {
           .catch(constVoid);
         return;
       }
-      frameSent = true;
       const hadInFlight = framesInFlight > 0;
       framesInFlight += 1;
       const data = Buffer.from(frame.data, "base64");
@@ -4337,19 +4177,14 @@ const make = Effect.gen(function* () {
               tab.control.controller === viewer.id &&
               typeof message.accept === "boolean"
             ) {
-              // Builds before the sign-in dialog dismiss it without its id.
-              const authChallengeId =
-                typeof message.authChallengeId === "string"
-                  ? message.authChallengeId
-                  : message.accept
-                    ? undefined
-                    : tab.dialog?.authChallengeId;
               await resolveDialog(tab, {
                 accept: message.accept,
                 ...(typeof message.promptText === "string"
                   ? { promptText: message.promptText }
                   : {}),
-                ...(authChallengeId === undefined ? {} : { authChallengeId }),
+                ...(typeof message.authChallengeId === "string"
+                  ? { authChallengeId: message.authChallengeId }
+                  : {}),
                 ...(typeof message.username === "string" ? { username: message.username } : {}),
                 ...(typeof message.password === "string" ? { password: message.password } : {}),
               });
@@ -4396,8 +4231,10 @@ const make = Effect.gen(function* () {
     } satisfies ServerBrowserViewer;
   });
 
-  // Subscribe before the fork starts, so a tab opened right after the layer builds is not missed.
-  yield* Stream.fromSubscription(yield* manager.subscribeEvents).pipe(
+  // Subscribe before forking: a forked stream subscribes only once it runs, so a tab opened
+  // right after startup would publish its `opened` event to no one and never load.
+  const managerEvents = yield* manager.subscribeEvents;
+  yield* Stream.fromSubscription(managerEvents).pipe(
     Stream.runForEach(mirrorManagerEvent),
     Effect.forkScoped,
   );
@@ -4487,280 +4324,13 @@ const make = Effect.gen(function* () {
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
-  const driverTabs: ServerBrowserDrivers["Service"]["tabs"] = Effect.fn("ServerBrowser.driverTabs")(
-    function* (input) {
-      const live = [...tabs.values()]
-        .filter(
-          (tab) => tab.threadId === input.threadId && tab.control.agentMayAct(input.agentSessionId),
-        )
-        .map((tab) => ({ tab, own: tab.control.agentId === input.agentSessionId }))
-        .sort(
-          (left, right) =>
-            Number(right.own) - Number(left.own) || right.tab.createdAt - left.tab.createdAt,
-        );
-      return yield* Effect.forEach(
-        live,
-        ({ tab, own }) =>
-          Effect.promise(async () => ({
-            tabId: tab.tabId,
-            url: tab.page.url(),
-            // A page blocked by a dialog never answers.
-            title: await withinStatusDeadline(
-              tab.page.title().catch(() => ""),
-              () => "",
-            ),
-            own,
-          })),
-        { concurrency: "unbounded" },
-      );
-    },
-  );
-
-  const attachDriver: ServerBrowserDrivers["Service"]["attach"] = Effect.fn(
-    "ServerBrowser.attachDriver",
-  )(function* (input) {
-    const tab = yield* findTab(input.threadId, input.tabId);
-    let beforeDetach: () => Promise<unknown> = () => Promise.resolve();
-    const session = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () => tab.page.context().newCDPSession(tab.page),
-        catch: (cause) => new ServerBrowserLaunchError({ cause }),
-      }),
-      // Not awaited: at shutdown the browser stops answering before a driver's socket closes,
-      // and waiting on a detach it never answers would keep the server from exiting.
-      (session) =>
-        Effect.sync(
-          () =>
-            void beforeDetach()
-              .catch(constVoid)
-              .then(() => session.detach())
-              .catch(constVoid),
-        ),
-    );
-    // Playwright subscribes to CDP events by name; a driver needs every one its session enabled.
-    const emitter = session as unknown as {
-      emit: (event: string | symbol, ...args: Array<unknown>) => boolean;
-    };
-    const emit = emitter.emit.bind(session);
-    emitter.emit = (event, ...args) => {
-      if (typeof event === "string" && event.includes(".")) input.onEvent(event, args[0]);
-      return emit(event, ...args);
-    };
-    const closed = Promise.withResolvers<void>();
-    const close = () => closed.resolve();
-    tab.driverClosers.add(close);
-    yield* Effect.addFinalizer(() => Effect.sync(() => tab.driverClosers.delete(close)));
-    if (tab.closing) close();
-    // A page that never answers must not hold the commands behind this one, or the detach.
-    const answered = <A>(change: Promise<A>, what = "a size change") => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`The page did not answer ${what} in time.`)),
-          DRIVER_SIZING_TIMEOUT_MS,
-        );
-      });
-      return Promise.race([change, late]).finally(() => clearTimeout(timer));
-    };
-    const pointer = pointerFor(tab);
-    // A driver walks the pointer to its target in many small moves, and Chromium answers each
-    // on the page's next frame. A tab nobody watches paints a few frames a second, so the walk
-    // alone outlasts the driver's deadline: the page hears only where the pointer came to rest.
-    let travel: { readonly params: unknown; readonly rest: ReturnType<typeof setTimeout> } | null =
-      null;
-    let arrived: Promise<void> = Promise.resolve();
-    let buttonsDown = 0;
-    const dropTravel = () => {
-      if (travel !== null) clearTimeout(travel.rest);
-      travel = null;
-    };
-    const arrive = () => {
-      if (travel === null) return arrived;
-      const { params } = travel;
-      dropTravel();
-      // The page may be gone by now; the command that needed the pointer there reports that.
-      arrived = arrived
-        .then(() =>
-          answered(session.send("Input.dispatchMouseEvent", params as never), "a pointer move"),
-        )
-        .then(constVoid, constVoid);
-      return arrived;
-    };
-    yield* Effect.addFinalizer(() => Effect.sync(dropTravel));
-    // A driver sizes the page for one capture with a metrics override, then clears it. The
-    // panel's own viewport setting stays as it was, so nothing the user chose changes.
-    let override: { readonly params: unknown } | null = null;
-    let stale = false;
-    let painted: { readonly width: number; readonly height: number } | null = null;
-    // One at a time: a driver pipelines, so a clear can arrive while its set still measures or
-    // while a capture is partway through its tiles.
-    let sizing: Promise<unknown> = Promise.resolve();
-    const inTurn = <A>(change: () => Promise<A>) => {
-      const turn = sizing.then(change);
-      sizing = turn.catch(constVoid);
-      return turn;
-    };
-    // Captures that missed their deadline and are not answered yet. Chromium puts back the size
-    // such a capture began at when it answers, which leaves the page's size `stale` until the
-    // driver's own is applied again. No other capture is taken in either state.
-    let unanswered = 0;
-    let repaired: Promise<void> = Promise.resolve();
-    const repairAfter = (answer: Promise<void>) => {
-      unanswered += 1;
-      repaired = answer.then(() =>
-        inTurn(async () => {
-          unanswered -= 1;
-          stale = true;
-          await answered<unknown>(
-            override === null
-              ? session.send("Emulation.clearDeviceMetricsOverride")
-              : session.send("Emulation.setDeviceMetricsOverride", override.params as never),
-          );
-          if (override === null) painted = null;
-          stale = false;
-        }),
-      );
-      repaired.catch(constVoid);
-    };
-    const restoreViewport = async () => {
-      const left = await inTurn(async () => {
-        // Chromium forgets the size to go back to when a clear arrives partway through a
-        // capture, so the clear is left to that capture's repair.
-        if (unanswered > 0) {
-          override = null;
-          return { repaired };
-        }
-        if (override === null && !stale) return null;
-        // Playwright holds a headless page's viewport; a desktop page takes its webview's size.
-        await answered<unknown>(
-          tab.desktop
-            ? session.send("Emulation.clearDeviceMetricsOverride")
-            : applySetting(tab, tab.setting),
-        );
-        // Only now: a clear that failed is tried again by the next one, or on detach.
-        override = null;
-        painted = null;
-        stale = false;
-        return null;
-      });
-      // Outside the turn, which the repair needs. A capture that never answers leaves the page
-      // sized, and the driver is told so.
-      if (left !== null) await answered(left.repaired);
-    };
-    // The session detaches behind it: a clear sent after the detach reaches no page.
-    beforeDetach = restoreViewport;
-    const refusal = () =>
-      !tab.control.agentMayAct(input.agentSessionId)
-        ? new BrowserControlInterrupted({
-            message: "This tab belongs to another agent session. Open your own tab to act.",
-            reason: "agentMismatch",
-          })
-        : tab.control.controller !== null
-          ? new BrowserControlInterrupted({
-              message: "A human controls this tab.",
-              reason: "humanControl",
-            })
-          : null;
-    return {
-      closed: closed.promise,
-      // Unqueued: a driver pipelines commands, and one that waits on the page must not hold
-      // back the input that page waits for. Control is checked per command instead.
-      send: async (method, params) => {
-        // Giving the page its size back is no action on it, so a human's hold does not stop it.
-        if (method === "Emulation.clearDeviceMetricsOverride") {
-          await restoreViewport();
-          return {};
-        }
-        const refused = refusal();
-        if (refused !== null) {
-          dropTravel();
-          throw refused;
-        }
-        // Before anything this awaits, so a set keeps its place ahead of the clear behind it.
-        if (method === "Emulation.setDeviceMetricsOverride") {
-          const size = asRecord(params);
-          tab.usedAt = Date.now();
-          return inTurn(async () => {
-            // Read before the override: under it a plain capture is as large as the emulated page.
-            if (tab.desktop && painted === null) {
-              painted = await ServerBrowserPage.paintedSize(session);
-            }
-            // A human may have taken the tab while this waited its turn.
-            const taken = refusal();
-            if (taken !== null) throw taken;
-            override = { params };
-            if (tab.desktop) {
-              const sized = await answered(session.send(method, params as never));
-              stale = false;
-              return sized;
-            }
-            // Playwright holds a headless page's metrics and would not notice another session's,
-            // so the page takes the size the way the panel's own resize gives it one.
-            await answered(
-              tab.page.setViewportSize({ width: num(size?.width), height: num(size?.height) }),
-            );
-            return {};
-          });
-        }
-        // In turn as well, and before anything this awaits: a clear behind a capture must not
-        // resize the page under it or between two of its tiles.
-        if (method === "Page.captureScreenshot" && tab.desktop) {
-          tab.usedAt = Date.now();
-          return inTurn(async () => {
-            await arrive();
-            const taken = refusal();
-            if (taken !== null) throw taken;
-            if (unanswered > 0 || stale) throw ServerBrowserPage.noFrames();
-            const measured = painted;
-            return ServerBrowserPage.carried(
-              await ServerBrowserPage.captureDesktopPage(
-                session,
-                asRecord(params) ?? {},
-                async () => measured ?? ServerBrowserPage.paintedSize(session),
-                repairAfter,
-              ),
-            );
-          });
-        }
-        const mouse = method === "Input.dispatchMouseEvent" ? asRecord(params) : null;
-        // A drag's path is the gesture itself, so moves with a button down all reach the page.
-        if (mouse?.type === "mouseMoved" && buttonsDown === 0) {
-          dropTravel();
-          travel = { params, rest: setTimeout(() => void arrive(), DRIVER_POINTER_REST_MS) };
-          return {};
-        }
-        // Not for the move above: a driver fidgets the pointer while its agent is away.
-        tab.usedAt = Date.now();
-        await arrive();
-        if (mouse?.type === "mousePressed") {
-          buttonsDown += 1;
-          await pointer({ x: num(mouse.x), y: num(mouse.y) }, "click");
-        } else if (mouse?.type === "mouseReleased") {
-          buttonsDown = Math.max(0, buttonsDown - 1);
-        }
-        if (method === "Page.captureScreenshot") {
-          return ServerBrowserPage.carried(await session.send(method, params as never));
-        }
-        return session.send(method as never, params as never);
-      },
-    };
+  return ServerBrowser.of({
+    attachViewer,
+    clearProfile,
+    profileReporter,
+    openDownload,
+    answerFileChooser,
   });
-
-  return Context.make(
-    ServerBrowser,
-    ServerBrowser.of({
-      attachViewer,
-      clearProfile,
-      profileReporter,
-      openDownload,
-      answerFileChooser,
-    }),
-  ).pipe(
-    Context.add(
-      ServerBrowserDrivers,
-      ServerBrowserDrivers.of({ tabs: driverTabs, attach: attachDriver }),
-    ),
-  );
 });
 
-export const layer = Layer.effectContext(make);
+export const layer = Layer.effect(ServerBrowser, make);

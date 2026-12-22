@@ -7,7 +7,7 @@ import {
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
 } from "@onicode/contracts";
-import { mergeAppImageFreeEnv } from "@onicode/shared/appImageRuntimeEnv";
+import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import * as Cause from "effect/Cause";
@@ -76,11 +76,6 @@ export interface ProviderMaintenanceRunnerShape {
             | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
-  /** Stops the instance's queued or running update; a no-op when none is. */
-  readonly cancelProviderUpdate: (target: {
-    readonly provider: ProviderDriverKind;
-    readonly instanceId?: ProviderInstanceId | undefined;
-  }) => Effect.Effect<ServerProviderUpdatedPayload>;
 }
 
 export class ProviderMaintenanceRunner extends Context.Service<
@@ -128,10 +123,11 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
   }) {
     const collectCommandResult = Effect.fn("ProviderMaintenanceRunner.collectCommandResult")(
       function* () {
-        // Native updaters pass no env or a single variable, and callers may forward a host PATH,
-        // so the server's AppImage runtime is removed from both host and overlay here.
-        const environment: NodeJS.ProcessEnv = {
-          ...mergeAppImageFreeEnv(yield* HostProcess.Environment, input.env),
+        // Native updaters pass no env or a single variable, so the server's AppImage runtime is
+        // removed here rather than trusted to the caller.
+        const environment = {
+          ...stripAppImageRuntimeEnv(yield* HostProcess.Environment),
+          ...input.env,
         };
         if (input.homebrew && environment.HOMEBREW_CURLRC === undefined) {
           // Let curl fail a stalled fetch while Homebrew still owns the install and its locks.
@@ -175,6 +171,7 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
                 }),
             ),
           );
+        yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
 
         const pendingProgress = yield* Ref.make<string | null>(null);
         const onProgress = input.onProgress;
@@ -447,51 +444,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         reason: "An update is already running for this provider.",
       }),
   });
-  const activeTargetKeyByInstanceRef = yield* Ref.make<
-    ReadonlyMap<ProviderInstanceId, ReadonlyArray<{ readonly targetKey: string }>>
-  >(new Map());
-  const bindActiveTargetKey = (
-    instanceIds: ReadonlyArray<ProviderInstanceId>,
-    owner: { readonly targetKey: string },
-  ) =>
-    Ref.update(activeTargetKeyByInstanceRef, (active) => {
-      const next = new Map(active);
-      for (const id of instanceIds) {
-        const existing = next.get(id);
-        if (existing === undefined) {
-          next.set(id, [owner]);
-        } else if (!existing.includes(owner)) {
-          next.set(id, [...existing, owner]);
-        }
-      }
-      return next;
-    });
-  const unbindActiveTargetKey = (
-    instanceIds: ReadonlyArray<ProviderInstanceId>,
-    owner: { readonly targetKey: string },
-  ) =>
-    Ref.update(activeTargetKeyByInstanceRef, (active) => {
-      let changed = false;
-      for (const id of instanceIds) {
-        if (active.get(id)?.includes(owner)) {
-          changed = true;
-          break;
-        }
-      }
-      if (!changed) return active;
-      const next = new Map(active);
-      for (const id of instanceIds) {
-        const existing = next.get(id);
-        if (existing === undefined || !existing.includes(owner)) continue;
-        const remaining = existing.filter((entry) => entry !== owner);
-        if (remaining.length === 0) {
-          next.delete(id);
-        } else {
-          next.set(id, remaining);
-        }
-      }
-      return next;
-    });
 
   const verifyFromRefresh = (
     refresh: Effect.Effect<ReadonlyArray<ServerProvider>>,
@@ -582,7 +534,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         { enabledOnly: true },
       );
     const stateRecipientsRef = yield* Ref.make(yield* siblingsOnInstallation(targetKey));
-    const activeOwner = { targetKey };
     const previousUpdateState =
       (yield* providerRegistry.getProviders).find(
         (candidate) => candidate.instanceId === instanceId,
@@ -658,53 +609,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             if (freshTargetKey !== null && freshTargetKey !== targetKey) {
               const previous = yield* Ref.get(stateRecipientsRef);
               const next = yield* siblingsOnInstallation(freshTargetKey);
-              const removed = previous.filter((id) => !next.includes(id));
-              const added = next.filter((id) => !previous.includes(id));
-              const { adopted } = yield* Effect.uninterruptible(
-                Ref.modify(activeTargetKeyByInstanceRef, (active) => {
-                  const updated = new Map(active);
-                  const clear: Array<ProviderInstanceId> = [];
-                  for (const id of removed) {
-                    const remaining = (updated.get(id) ?? []).filter(
-                      (entry) => entry !== activeOwner,
-                    );
-                    if (remaining.length === 0) {
-                      updated.delete(id);
-                      clear.push(id);
-                    } else {
-                      updated.set(id, remaining);
-                    }
-                  }
-                  // Do not mirror onto a sibling that already owns a queued or running update.
-                  const adoptedIds: Array<ProviderInstanceId> = [];
-                  for (const id of added) {
-                    const existing = updated.get(id);
-                    if (existing !== undefined && existing.length > 0) continue;
-                    adoptedIds.push(id);
-                    updated.set(id, [activeOwner]);
-                  }
-                  return [{ adopted: adoptedIds, removedToClear: clear }, updated] as const;
-                }).pipe(
-                  Effect.tap(({ adopted, removedToClear }) =>
-                    Effect.gen(function* () {
-                      yield* Ref.set(stateRecipientsRef, [
-                        ...previous.filter((id) => next.includes(id)),
-                        ...adopted,
-                      ]);
-                      if (removedToClear.length > 0) {
-                        yield* providerRegistry.setProviderMaintenanceActionState({
-                          instanceIds: removedToClear,
-                          action: "update",
-                          state: null,
-                        });
-                      }
-                    }),
-                  ),
-                ),
-              );
-              if (adopted.length > 0) {
-                yield* setRunningMessage("Checking for the latest version");
-              }
+              yield* providerRegistry.setProviderMaintenanceActionState({
+                instanceIds: previous.filter((id) => !next.includes(id)),
+                action: "update",
+                state: null,
+              });
+              yield* Ref.set(stateRecipientsRef, next);
+              yield* setRunningMessage("Checking for the latest version");
             }
 
             const resolveCandidate = Effect.gen(function* () {
@@ -918,10 +829,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               instanceId,
               "post-update",
             );
-            // A signed-out provider that reports its version still starts.
-            const cannotStart = (verifiedProvider: ServerProvider) =>
-              verifiedProvider.status === "error" &&
-              (verifiedProvider.auth.status !== "unauthenticated" || !verifiedProvider.version);
             // Cursor about probes can fail transiently; missing versions alone do not imply failure.
             const couldNotVerify =
               verifiedProviders.length === 0 ||
@@ -932,14 +839,16 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                     : verifiedProvider.version;
                 return (
                   !isStillInstalled(verifiedProvider) ||
-                  cannotStart(verifiedProvider) ||
+                  (verifiedProvider.status === "error" &&
+                    (verifiedProvider.auth.status !== "unauthenticated" ||
+                      !verifiedProvider.version)) ||
                   (targetVersion !== undefined &&
                     installedVersion?.replace(/^v/, "") !== targetVersion)
                 );
               });
             const startupFailure = verifiedProviders.find(
               (verifiedProvider) =>
-                cannotStart(verifiedProvider) && verifiedProvider.message?.trim(),
+                verifiedProvider.status === "error" && verifiedProvider.message?.trim(),
             )?.message;
             const stillOutdated =
               targetVersion === undefined &&
@@ -984,48 +893,33 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       },
     );
 
-    let cancelled = false;
-    const markUpdateInterrupted = Effect.fn("ProviderMaintenanceRunner.markUpdateInterrupted")(
-      function* (wasCancelled: boolean) {
-        cancelled = wasCancelled;
-        // A finished state stays, even if shutdown or cancel lands while it is being written.
-        if (yield* Ref.get(settled)) return;
-        yield* setUpdateState(
-          makeUpdateState({
-            status: "failed",
-            startedAt: yield* Ref.get(startedAtRef),
-            finishedAt: yield* nowIso,
-            message: wasCancelled ? "Update cancelled." : "Update stopped before it finished.",
-          }),
-        );
-      },
-    );
     // Installers cannot be safely killed mid-install, so the update outlives a disconnecting caller.
     const updateFiber = yield* commandCoordinator
       .withCommandLock({
         targetKey,
         lockKey,
-        onQueued: Ref.get(stateRecipientsRef).pipe(
-          Effect.flatMap((ids) => bindActiveTargetKey(ids, activeOwner)),
-          Effect.andThen(setQueuedState),
-        ),
-        // Server shutdown or cancel interrupts the update; a "running" state would spin until restart.
-        onInterrupt: (wasCancelled) => markUpdateInterrupted(wasCancelled).pipe(Effect.ignore),
+        onQueued: setQueuedState,
         run: runProviderUpdate(),
       })
       .pipe(
-        Effect.ensuring(
-          Ref.get(stateRecipientsRef).pipe(
-            Effect.flatMap((ids) => unbindActiveTargetKey(ids, activeOwner)),
-          ),
+        // Server shutdown interrupts the update; a "running" state would spin until restart.
+        Effect.onInterrupt(() =>
+          Effect.gen(function* () {
+            // A finished state stays, even if shutdown lands while it is being written.
+            if (yield* Ref.get(settled)) return;
+            yield* setUpdateState(
+              makeUpdateState({
+                status: "failed",
+                startedAt: yield* Ref.get(startedAtRef),
+                finishedAt: yield* nowIso,
+                message: "Update stopped before it finished.",
+              }),
+            );
+          }).pipe(Effect.ignore),
         ),
         Effect.forkIn(serviceScope),
       );
     return yield* Fiber.join(updateFiber).pipe(
-      Effect.catchCauseIf(
-        (cause) => cancelled && Cause.hasInterruptsOnly(cause),
-        () => Effect.map(providerRegistry.getProviders, (providers) => ({ providers })),
-      ),
       Effect.mapError((error) =>
         isServerProviderUpdateError(error)
           ? new ServerProviderUpdateError({
@@ -1037,25 +931,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     );
   });
 
-  // Closing the command scope signals the installer (SIGTERM without escalation on POSIX;
-  // `taskkill /T /F` on Windows) and waits for exit, so locks release only once nothing writes.
-  const cancelProviderUpdate: ProviderMaintenanceRunnerShape["cancelProviderUpdate"] = Effect.fn(
-    "ProviderMaintenanceRunner.cancelProviderUpdate",
-  )(function* ({ provider, instanceId }) {
-    const resolvedId = instanceId ?? defaultInstanceIdForDriver(provider);
-    const active = (yield* Ref.get(activeTargetKeyByInstanceRef)).get(resolvedId);
-    if (active !== undefined && active.length > 0) {
-      const targetKeys = [...new Set(active.map((entry) => entry.targetKey))];
-      yield* Effect.forEach(targetKeys, (targetKey) => commandCoordinator.cancel(targetKey), {
-        concurrency: "unbounded",
-      });
-    }
-    return { providers: yield* providerRegistry.getProviders };
-  });
-
   return ProviderMaintenanceRunner.of({
     updateProvider,
-    cancelProviderUpdate,
   });
 });
 

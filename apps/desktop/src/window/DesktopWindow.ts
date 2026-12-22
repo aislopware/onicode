@@ -17,9 +17,9 @@ import {
   type DesktopSnapShotEvent,
   DEFAULT_CLIENT_SETTINGS,
 } from "@onicode/contracts";
-import { routineSpan } from "@onicode/shared/routineSpan";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
+import * as DesktopClerk from "../app/DesktopClerk.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
@@ -31,7 +31,6 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
-  LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -54,7 +53,6 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
-import { remoteDesktopCapturesKeyboard } from "../ipc/methods/remoteDesktop.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
@@ -158,7 +156,6 @@ export class DesktopWindow extends Context.Service<
     readonly dispatchSnapShotEvent: (
       event: DesktopSnapShotEvent,
     ) => Effect.Effect<void, DesktopWindowError>;
-    readonly dispatchLocalEnvironmentBootstrapsChanged: Effect.Effect<void>;
     // Electron zoom roles target focused guests; zoomMain must always target the app.
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
@@ -187,7 +184,7 @@ function getIconOption(
 }
 
 function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
-  return shouldUseDarkColors ? "#121213" : "#ffffff";
+  return shouldUseDarkColors ? "#000000" : "#ffffff";
 }
 
 type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
@@ -534,10 +531,6 @@ export const make = Effect.gen(function* () {
         nodeIntegration: false,
         sandbox: true,
         webviewTag: true,
-        // Electron turns the macOS rubber band off unless asked. Other platforms ignore this.
-        scrollBounce: true,
-        // Bundled assets change only on update, so cache compiled code from the first load.
-        v8CacheOptions: "bypassHeatCheck",
         // Guest fullscreen propagates to the embedder; both must opt out to keep it inside the webview.
         // The app's own fullscreen elements reach OS fullscreen through syncHtmlFullscreen.
         disableHtmlFullscreenWindowResize: true,
@@ -985,20 +978,15 @@ export const make = Effect.gen(function* () {
       });
     }
     window.webContents.on("before-input-event", (event, input) => {
-      // A focused remote desktop viewer sends Cmd+Q to the machine it drives.
-      const remoteKeyboard =
-        !window.isDestroyed() && remoteDesktopCapturesKeyboard(window.webContents);
-      if (!remoteKeyboard) quitShortcutHandler(event, input);
+      quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
-      if (remoteKeyboard) altMenuTap?.reset();
-      else altMenuTap?.onKey(input);
+      altMenuTap?.onKey(input);
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
       window.webContents.setIgnoreMenuShortcuts(
-        remoteKeyboard ||
-          ((environment.platform === "darwin" ? input.meta : input.control) &&
-            !input.alt &&
-            !input.shift &&
-            input.key.toLowerCase() === "w"),
+        (environment.platform === "darwin" ? input.meta : input.control) &&
+          !input.alt &&
+          !input.shift &&
+          input.key.toLowerCase() === "w",
       );
       // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
       if (input.type !== "keyDown" || !input.isAutoRepeat) return;
@@ -1056,7 +1044,6 @@ export const make = Effect.gen(function* () {
     let developmentLoadRetryIndex = 0;
     let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
     let rendererRecoveryTimestamps: number[] = [];
-    let rendererRecoveryFiber: Fiber.Fiber<void, never> | undefined;
     const clearDevelopmentLoadRetry = () => {
       if (developmentLoadRetryFiber === undefined) {
         return;
@@ -1109,11 +1096,6 @@ export const make = Effect.gen(function* () {
       }
       clearDevelopmentLoadRetry();
       developmentLoadRetryIndex = 0;
-      // A renderer a reload already brought back must not be reloaded by a pending recovery.
-      if (rendererRecoveryFiber !== undefined) {
-        runFork(Fiber.interrupt(rendererRecoveryFiber));
-        rendererRecoveryFiber = undefined;
-      }
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
     });
     window.webContents.on(
@@ -1150,7 +1132,7 @@ export const make = Effect.gen(function* () {
         details.reason === "killed" ||
         details.reason === "abnormal-exit";
 
-      rendererRecoveryFiber = runFork(
+      runFork(
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(
@@ -1206,7 +1188,7 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
-      holdBackgroundThrottlingOff(window.webContents, "startup", false);
+      window.webContents.setBackgroundThrottling(true);
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
@@ -1225,6 +1207,7 @@ export const make = Effect.gen(function* () {
       {
         desktopOrigin: getDesktopOrigin(environment.isDevelopment),
         mainWebContentsId: window.webContents.id,
+        clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
         devServerOrigin: Option.getOrUndefined(
           Option.map(environment.devServerUrl, (url) => url.origin),
         ),
@@ -1365,38 +1348,23 @@ export const make = Effect.gen(function* () {
   const dispatchRendererEvent = Effect.fn("desktop.window.dispatchRendererEvent")(function* (
     channel: string,
     payload: unknown,
-    {
-      reveal = true,
-      deferUntilLoaded = true,
-    }: { readonly reveal?: boolean; readonly deferUntilLoaded?: boolean } = {},
+    { reveal = true }: { readonly reveal?: boolean } = {},
   ) {
     if (yield* Ref.get(desktopState.quitting)) return;
     // Only the main renderer loads the app preload that listens on these channels.
     const existingWindow = yield* electronWindow.main;
     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
     const window = Option.isSome(existingWindow) ? existingWindow : yield* ensureMain;
-    if (
-      Option.isNone(window) ||
-      window.value.isDestroyed() ||
-      window.value.webContents.isDestroyed()
-    ) {
-      return;
-    }
+    if (Option.isNone(window) || window.value.isDestroyed()) return;
     const targetWindow = window.value;
     const send = Effect.sync(() => {
-      if (!targetWindow.isDestroyed() && !targetWindow.webContents.isDestroyed()) {
-        if (payload === undefined) {
-          targetWindow.webContents.send(channel);
-        } else {
-          targetWindow.webContents.send(channel, payload);
-        }
-      }
+      if (!targetWindow.isDestroyed()) targetWindow.webContents.send(channel, payload);
     });
     // Send before best-effort reveal; another process may refuse to yield foreground focus.
     const dispatch = reveal
       ? send.pipe(Effect.andThen(revealMain(targetWindow).pipe(Effect.ignoreCause)))
       : send;
-    if (deferUntilLoaded && targetWindow.webContents.isLoadingMainFrame()) {
+    if (targetWindow.webContents.isLoadingMainFrame()) {
       targetWindow.webContents.once("did-finish-load", () => void runPromise(dispatch));
       return;
     }
@@ -1466,19 +1434,6 @@ export const make = Effect.gen(function* () {
         reveal: event.type === "started",
       });
     }),
-    // Send immediately without waiting for did-finish-load: if the preload has not run yet there
-    // is no cache to clear, and if it already cached an early read before load completes, deferring
-    // would leave a stale snapshot cached.
-    dispatchLocalEnvironmentBootstrapsChanged: dispatchRendererEvent(
-      LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
-      undefined,
-      { reveal: false, deferUntilLoaded: false },
-    ).pipe(
-      Effect.ignore,
-      Effect.withSpan("desktop.window.dispatchLocalEnvironmentBootstrapsChanged", {
-        attributes: routineSpan,
-      }),
-    ),
     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
       yield* Effect.annotateCurrentSpan({ direction });
       const window = yield* electronWindow.main;

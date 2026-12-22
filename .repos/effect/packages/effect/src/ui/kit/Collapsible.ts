@@ -126,7 +126,7 @@
  * }
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -162,7 +162,7 @@ import { buildOwn } from "./internal/tree.ts"
  *   `false` once that animation ends, and the panel closes and the collapsible
  *   emits `Settled`.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -179,7 +179,7 @@ export const CollapsibleProps = Schema.Struct({
 /**
  * The props of a `Collapsible`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -189,7 +189,7 @@ export type CollapsibleProps = typeof CollapsibleProps.Type
  * Why a collapsible asks to open or close: a press on its trigger, or a
  * find-in-page match in its hidden panel.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -201,7 +201,7 @@ export const CollapsibleToggleReason = Schema.Literals([
 /**
  * Why a collapsible asks to open or close.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -212,7 +212,7 @@ export type CollapsibleToggleReason = typeof CollapsibleToggleReason.Type
  * back as the `open` prop. `Settled` reports that the transitions and
  * animations of an open or a close finished.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -224,7 +224,7 @@ export const CollapsibleEvents = UiSchema.TaggedEnum({
 /**
  * What a `Collapsible` emits.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -234,7 +234,7 @@ export type CollapsibleEvents = typeof CollapsibleEvents.Type
  * Where a panel is in its open or close transition: `starting` for the first
  * frame after it opens, `ending` while it closes, and `null` otherwise.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -300,15 +300,12 @@ const measure = (panel: HTMLElement): Size => {
 const TrackPanelArgs = {
   open: Schema.Boolean,
   mounted: Schema.Boolean,
-  sized: Schema.Boolean,
   started: Schema.Boolean,
   holdExit: Schema.Boolean,
   hiddenUntilFound: Schema.Boolean
 }
 
 type TrackPanelArgs = Schema.Struct<typeof TrackPanelArgs>["Type"]
-
-const closedAtSize = (args: TrackPanelArgs): boolean => !args.open && args.sized
 
 const TrackPanel = Mount.makeStream(
   "TrackPanel",
@@ -335,6 +332,12 @@ const TrackPanel = Mount.makeStream(
           if (current.open && !current.started) {
             send(CollapsibleMessage.RenderedFirstFrame())
           }
+        })
+      }
+      const closed = () => {
+        send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
+        twoFrames(() => {
+          if (!current.open) send(CollapsibleMessage.RenderedSize())
         })
       }
 
@@ -375,13 +378,7 @@ const TrackPanel = Mount.makeStream(
         current = next
         if (next.open) cancelReveal()
         if (!previous.open && next.open) opened()
-        else if (previous.open && !next.open) send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
-        // Wait for the committed size to paint so the transition starts from pixels, not `auto`.
-        if (closedAtSize(next) && !closedAtSize(previous)) {
-          twoFrames(() => {
-            if (!current.open) send(CollapsibleMessage.RenderedSize())
-          })
-        }
+        else if (previous.open && !next.open) closed()
         transition.follow(previous, next)
       }
 
@@ -440,7 +437,7 @@ const TrackPanel = Mount.makeStream(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability experimental
+ * @stability unstable
  * @category components
  * @since 4.2.0
  */
@@ -595,7 +592,6 @@ export const Collapsible = Html.component({
           TrackPanel({
             open,
             mounted: model.ending,
-            sized: model.size !== null,
             started: model.started,
             holdExit: props.holdExit === true,
             hiddenUntilFound

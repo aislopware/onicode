@@ -35,13 +35,11 @@ import Animated, {
   Extrapolation,
   ReduceMotion,
   interpolate,
-  makeMutable,
   runOnJS,
   runOnUI,
   type SharedValue,
   useAnimatedReaction,
   useAnimatedStyle,
-  useDerivedValue,
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
@@ -49,7 +47,6 @@ import Animated, {
 import { AppText as Text } from "../../components/ui/AppText";
 import type { MessageResolver } from "../../i18n/messages";
 import { setListScrolling } from "../../lib/list-scroll-activity";
-import { createSwipeableScrollGateController } from "./swipeable-scroll-gate.logic";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { SwipeRowActivationContext, type SwipeRowActivation } from "./swipe-row-activation";
 import { registerThreadDismissal } from "./thread-dismissal";
@@ -142,44 +139,19 @@ function resolveSecondaryAction(input: {
   };
 }
 
-/**
- * Rows read the gate on the UI thread, so scroll start and end re-render neither the list
- * nor its rows, and the gesture config updates without waiting on JS.
- */
-function createSwipeableScrollGate() {
-  let enabled = true;
-  const shared = makeMutable(true);
-  const listeners = new Set<() => void>();
-  return {
-    shared,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
-    },
-    isEnabled: () => enabled,
-    setEnabled(next: boolean) {
-      if (enabled === next) return;
-      enabled = next;
-      shared.set(next);
-      for (const listener of listeners) listener();
-    },
-  };
-}
-
-export type SwipeableScrollGate = ReturnType<typeof createSwipeableScrollGate>;
-
-const SwipeableScrollGateContext = createContext<SwipeableScrollGate>(createSwipeableScrollGate());
+/** Keep the scroll gate in context so scroll start cannot re-render every row and its subscriptions. */
+const SwipeableScrollGateContext = createContext(true);
 // Swipeable rebuilds its native pan gesture whenever its config changes identity, so the props
 // that feed it stay stable across row re-renders such as selection.
 const FAIL_OFFSET_Y: [number, number] = [-10, 10];
 
 export function SwipeableScrollGateProvider(props: {
-  readonly gate: SwipeableScrollGate;
+  readonly enabled: boolean;
   readonly activation?: SwipeRowActivation;
   readonly children: ReactNode;
 }) {
   return (
-    <SwipeableScrollGateContext.Provider value={props.gate}>
+    <SwipeableScrollGateContext.Provider value={props.enabled}>
       <SwipeRowActivationContext value={props.activation ?? null}>
         {props.children}
       </SwipeRowActivationContext>
@@ -192,46 +164,93 @@ export function useSwipeableScrollGate(options?: {
   readonly onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   readonly onScrollBeginDrag?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
 }) {
-  const [gate] = useState(createSwipeableScrollGate);
-  const [controller] = useState(() =>
-    createSwipeableScrollGateController({
-      isGateEnabled: gate.isEnabled,
-      setGateEnabled: gate.setEnabled,
-      setListScrolling,
-    }),
-  );
+  const [gateActive, setGateActive] = useState(false);
+  const gateActiveRef = useRef(false);
+  const draggingRef = useRef(false);
+  const momentumRef = useRef(false);
+  const dragStartYRef = useRef(0);
+  const scrollOwnerRef = useRef({});
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const externalOnScroll = options?.onScroll;
   const externalOnScrollBeginDrag = options?.onScrollBeginDrag;
 
+  const update = useCallback((next: boolean) => {
+    if (gateActiveRef.current !== next) {
+      gateActiveRef.current = next;
+      setGateActive(next);
+    }
+  }, []);
+  const clearSettle = useCallback(() => {
+    if (settleTimerRef.current !== null) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  }, []);
+  const settleScroll = useCallback(() => {
+    clearSettle();
+    momentumRef.current = false;
+    update(false);
+    setListScrolling(false, scrollOwnerRef.current);
+  }, [clearSettle, update]);
+  const scheduleSettle = useCallback(
+    (delayMs: number) => {
+      clearSettle();
+      settleTimerRef.current = setTimeout(settleScroll, delayMs);
+    },
+    [clearSettle, settleScroll],
+  );
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- clears the scroll settle timer and active scroll gate on unmount
-  useEffect(() => () => controller.dispose(), [controller]);
+  useEffect(
+    () => () => {
+      clearSettle();
+      setListScrolling(false, scrollOwnerRef.current);
+    },
+    [clearSettle],
+  );
 
   const onScrollBeginDrag = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      controller.onScrollBeginDrag(event.nativeEvent.contentOffset.y);
+      draggingRef.current = true;
+      momentumRef.current = false;
+      dragStartYRef.current = event.nativeEvent.contentOffset.y;
+      clearSettle();
+      setListScrolling(true, scrollOwnerRef.current);
       externalOnScrollBeginDrag?.(event);
     },
-    [controller, externalOnScrollBeginDrag],
+    [clearSettle, externalOnScrollBeginDrag],
   );
   const onScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      controller.onScroll(event.nativeEvent.contentOffset.y);
+      if (
+        draggingRef.current &&
+        !gateActiveRef.current &&
+        Math.abs(event.nativeEvent.contentOffset.y - dragStartYRef.current) > 4
+      ) {
+        update(true);
+      }
+      if (momentumRef.current) {
+        // Guard against platforms dropping onMomentumScrollEnd after overscroll or list updates.
+        scheduleSettle(400);
+      }
       externalOnScroll?.(event);
     },
-    [controller, externalOnScroll],
+    [externalOnScroll, scheduleSettle, update],
   );
   const onScrollEndDrag = useCallback(() => {
-    controller.onScrollEndDrag();
-  }, [controller]);
+    draggingRef.current = false;
+    scheduleSettle(160);
+  }, [scheduleSettle]);
   const onMomentumScrollBegin = useCallback(() => {
-    controller.onMomentumScrollBegin();
-  }, [controller]);
+    momentumRef.current = true;
+    setListScrolling(true, scrollOwnerRef.current);
+    scheduleSettle(400);
+  }, [scheduleSettle]);
   const onMomentumScrollEnd = useCallback(() => {
-    controller.onMomentumScrollEnd();
-  }, [controller]);
+    settleScroll();
+  }, [settleScroll]);
 
   return {
-    gate,
+    swipeEnabled: !gateActive,
     scrollGateHandlers: {
       onScroll,
       onScrollBeginDrag,
@@ -278,7 +297,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const fullSwipeAction =
     props.fullSwipeAction ?? (props.secondaryAction === undefined ? "delete" : "primary");
   const close = useCallback(() => swipeableRef.current?.close(), []);
-  const gate = use(SwipeableScrollGateContext);
+  const gateEnabled = !props.dormant && use(SwipeableScrollGateContext);
   const mountedRef = useRef(true);
   const dismissalRef = useRef<{ finished: Promise<void>; restore: () => void } | null>(null);
   const pendingDismissRef = useRef<{ id: number; resolve: () => void } | null>(null);
@@ -542,9 +561,6 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       </View>
     );
   };
-  const rowSwipeEnabled = !props.dormant && !isDismissing && props.enabled !== false;
-  const gateEnabled = gate.shared;
-  const swipeEnabled = useDerivedValue(() => rowSwipeEnabled && gateEnabled.get());
   const childrenContainerStyle = useMemo(() => ({ backgroundColor }), [backgroundColor]);
   const swipeableContainerStyle = useMemo(
     () => [{ backgroundColor }, containerStyle],
@@ -561,7 +577,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             childrenContainerStyle={childrenContainerStyle}
             containerStyle={swipeableContainerStyle}
             dragOffsetFromRight={-8}
-            enabled={swipeEnabled}
+            enabled={gateEnabled && !isDismissing && props.enabled !== false}
             enableTrackpadTwoFingerGesture={props.enableTrackpadSwipe ?? true}
             // Reject vertical pans via patched RNGH failOffsetY; simultaneous trackpad scrolls otherwise open rows on horizontal drift.
             failOffsetY={FAIL_OFFSET_Y}
@@ -866,6 +882,7 @@ function ThreadSwipeActions(props: {
         runOnJS(onFullSwipeArmedChange)(armed);
       }
     },
+    [fullSwipeThreshold, onFullSwipeArmedChange, translation],
   );
 
   return (

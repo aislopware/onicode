@@ -2,10 +2,10 @@ import type { ProviderInstanceId } from "@onicode/contracts";
 import type { ProviderMaintenanceCapabilities } from "@onicode/provider-core/server/maintenanceResolver";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Scope from "effect/Scope";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
-import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import { fileInstallingMarker } from "./providerMaintenanceCommandCoordinator.ts";
@@ -136,16 +136,14 @@ export const make = (marker: InstallingMarker) => {
     }
     const gate = yield* gateFor(instanceId);
     yield* gate.turnstile.withPermits(1)(Effect.void);
-    return yield* gate.room.withPermits(1)(
+    return yield* gate.room.withPermit(
       session === undefined
         ? effect
         : Effect.gen(function* () {
             gate.sessions.add(session);
             yield* Scope.addFinalizer(
               session.scope,
-              Effect.sync(() => {
-                gate.sessions.delete(session);
-              }),
+              Effect.sync(() => gate.sessions.delete(session)),
             );
             return yield* effect;
           }),
@@ -168,12 +166,9 @@ export const make = (marker: InstallingMarker) => {
     // check before waiting, so a busy session doesn't delay teardown of its siblings.
     const drainSessions = Effect.gen(function* () {
       const sessions = instanceGates.flatMap((gate) => [...gate.sessions]);
-      for (const session of sessions) {
+      for (const session of sessions)
         yield* Deferred.succeed(session.requestIdleRelease, undefined);
-      }
-      for (const session of sessions) {
-        yield* Deferred.await(session.closed);
-      }
+      for (const session of sessions) yield* Deferred.await(session.closed);
     });
     const drained = instanceGates.reduceRight(
       (inner, gate) => gate.room.withPermits(ROOM_PERMITS)(inner),

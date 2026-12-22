@@ -15,7 +15,7 @@ import {
   Trash2Icon,
   CircleCheckIcon,
   CircleIcon,
-} from "~/icons";
+} from "lucide-react";
 import { type M, msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
@@ -48,7 +48,6 @@ import {
   PullRequestMarkdownTextarea,
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface UnsentReply {
@@ -75,7 +74,7 @@ const keepUnsentReply = (key: string, change: Partial<UnsentReply>) => {
 };
 
 const CARD_CLASS =
-  "mx-3 my-2 rounded-xl border border-(--card-hairline) bg-card p-3 text-sm shadow-card";
+  "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
 
 function submitKeys(input: {
   readonly value: string;
@@ -86,7 +85,7 @@ function submitKeys(input: {
 }) {
   return (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Unclaimed, an IME Escape would reach the pull requests page and leave it.
-    if (isImeKeyDown(event.nativeEvent)) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
       event.stopPropagation();
       return;
     }
@@ -140,7 +139,7 @@ export function PendingReviewCommentCard({
   const gt = useGT();
   return (
     <div
-      className={cn(CARD_CLASS, "border-dashed border-border shadow-none")}
+      className={cn(CARD_CLASS, "border-dashed")}
       contentEditable={false}
       onPointerDown={(event) => event.stopPropagation()}
     >
@@ -191,7 +190,13 @@ export function InlineReviewThreads({
     authors.set(comment.author?.login ?? "ghost", comment.author);
   }
   if (authors.size === 0) authors.set("ghost", null);
-  const label = gt`${plural({ count: resolved.length }, { "=1": "Resolved conversation", other: part`${{ count: resolved.length }} resolved conversations` })}`;
+  const label = gt`${plural(
+    { count: resolved.length },
+    {
+      "=1": "Resolved conversation",
+      other: part`${{ count: resolved.length }} resolved conversations`,
+    },
+  )}`;
   return (
     <>
       {resolved.length > 0 ? (
@@ -387,7 +392,13 @@ export function ReviewThreadCard({
             ? gt({ context: "review thread state" })`Resolved`
             : gt({ context: "review thread state" })`Open`}{" "}
           ·{" "}
-          {gt`${plural({ count: commentCount }, { one: part`${{ count: commentCount }} comment`, other: part`${{ count: commentCount }} comments` })}`}
+          {gt`${plural(
+            { count: commentCount },
+            {
+              one: part`${{ count: commentCount }} comment`,
+              other: part`${{ count: commentCount }} comments`,
+            },
+          )}`}
         </button>
         {thread.isOutdated ? (
           <span>
@@ -403,7 +414,7 @@ export function ReviewThreadCard({
             onClick={onFix}
           >
             <HammerIcon className="size-3" />
-            {fixPending ? gt`Preparing…` : (fixLabel ?? gt`Fix in a thread`)}
+            {fixPending ? gt`Preparing...` : (fixLabel ?? gt`Fix in a thread`)}
           </Button>
         ) : null}
         {onAddToChat && comments.some((comment) => visibleBody(comment.body) !== null) ? (
@@ -436,12 +447,10 @@ export function ReviewThreadCard({
             {comments.map((comment) => (
               <article key={comment.id} className="group min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <h3 className="flex min-w-0 flex-wrap items-center gap-2">
-                    <PullRequestActorLabel actor={comment.author} />
-                    <span>
-                      <RelativeTime timestamp={comment.createdAt} />
-                    </span>
-                  </h3>
+                  <PullRequestActorLabel actor={comment.author} />
+                  <span>
+                    <RelativeTime timestamp={comment.createdAt} />
+                  </span>
                   <PullRequestReactionBar
                     className="ml-auto justify-end"
                     reactions={comment.reactions ?? []}
@@ -492,7 +501,7 @@ export function ReviewThreadCard({
                 disabled={loadingMore}
                 onClick={() => void loadMore()}
               >
-                {loadingMore ? gt`Loading…` : gt`Load more comments`}
+                {loadingMore ? gt`Loading...` : gt`Load more comments`}
               </Button>
             </div>
           ) : null}

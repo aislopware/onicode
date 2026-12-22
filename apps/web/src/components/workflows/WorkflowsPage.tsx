@@ -3,9 +3,10 @@ import { workflowReferenceThreadId } from "@onicode/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@onicode/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { FileCode2Icon } from "~/icons";
+import { FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
+import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
@@ -163,12 +164,11 @@ export function WorkflowsPage() {
       filePath: search.file,
       workspaceRoot: directory,
     };
-    const position = { x: event.clientX, y: event.clientY };
-    void fileMenu
-      .buildItems(target)
-      .then((items) =>
-        api.contextMenu.show([{ id: COPY_PATH, label: gt`Copy path` }, ...items], position),
-      )
+    void api.contextMenu
+      .show([{ id: COPY_PATH, label: gt`Copy path` }, ...fileMenu.buildItems(target)], {
+        x: event.clientX,
+        y: event.clientY,
+      })
       .then((picked) => {
         if (picked === null) return;
         if (picked === COPY_PATH) {
@@ -219,7 +219,7 @@ export function WorkflowsPage() {
     >
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader className="border-b">
+          <WorkspacePageHeader electron={isElectron} className="border-b">
             <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
@@ -288,7 +288,7 @@ export function WorkflowsPage() {
                 <SelectTrigger
                   size="sm"
                   className="w-auto max-w-72"
-                  aria-label={gt({ context: "an Onicode server to pick" })`Environment`}
+                  aria-label={gt({ context: "a Onicode server to pick" })`Environment`}
                 >
                   <SelectValue>
                     {away ??

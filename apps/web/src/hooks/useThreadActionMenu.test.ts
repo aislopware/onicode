@@ -22,9 +22,6 @@ const state = vi.hoisted(() => ({
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
-  listed: true,
-  landed: deferred<boolean>(),
-  cleanups: [] as Array<() => void>,
   show: vi.fn<
     (
       items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -54,11 +51,6 @@ vi.mock("../components/ThreadGroupDialog", () => ({
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
-  useRef: <T>(current: T) => ({ current }),
-  useEffect: (effect: () => (() => void) | void) => {
-    const cleanup = effect();
-    if (cleanup) state.cleanups.push(cleanup);
-  },
 }));
 vi.mock("../threadPopoutActions", () => ({ popOutThread: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
@@ -72,19 +64,17 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
-  waitForThreadShell: () => state.landed.promise,
-  readThreadShell: () =>
-    state.listed && {
-      id: "thread",
-      environmentId: "secondary",
-      projectId: "project",
-      title: "Thread",
-      branch: "main",
-      worktreePath: null,
-      lineage: { relationshipToParent: null },
-      runtime: null,
-      latestRun: state.latestRun,
-    },
+  readThreadShell: () => ({
+    id: "thread",
+    environmentId: "secondary",
+    projectId: "project",
+    title: "Thread",
+    branch: "main",
+    worktreePath: null,
+    lineage: { relationshipToParent: null },
+    runtime: null,
+    latestRun: state.latestRun,
+  }),
   readProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
 vi.mock("../state/threadWorkspace", () => ({
@@ -192,6 +182,7 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
     projectCwd: "/project",
     onStartRename: () => recordEffect("rename"),
     onFind: options.onFind,
+    canShareWithGuest: false,
   });
 
 beforeEach(() => {
@@ -199,9 +190,6 @@ beforeEach(() => {
   state.effects = [];
   state.latestRun = null;
   state.completed = deferred<void>();
-  state.listed = true;
-  state.landed = deferred<boolean>();
-  state.cleanups = [];
   state.show.mockReset().mockResolvedValue(null);
 });
 
@@ -215,25 +203,6 @@ describe("thread menu permissions", () => {
     choice.resolve(action);
     await state.completed.promise;
     expect(state.effects).toEqual([]);
-  });
-});
-
-describe("thread menu before its row lands", () => {
-  it("opens once when the row lands, dropping a repeat open and one whose view went away", async () => {
-    state.granted.add("secondary");
-    state.listed = false;
-    state.show.mockResolvedValue("rename");
-    const abandoned = createMenu();
-    abandoned.openMenu(position);
-    for (const cleanup of state.cleanups) cleanup();
-    const menu = createMenu();
-    menu.openMenu(position);
-    menu.openMenu(position);
-    state.listed = true;
-    state.landed.resolve(true);
-    await state.completed.promise;
-    expect(state.show).toHaveBeenCalledOnce();
-    expect(state.effects).toEqual(["rename"]);
   });
 });
 

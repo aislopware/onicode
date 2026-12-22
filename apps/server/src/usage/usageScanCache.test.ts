@@ -1,9 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  decodeCachedFilePayload,
   decodeScanCache,
-  encodeCachedFilePayload,
   makeScanCacheWriter,
   type CachedFile,
   type ScanCache,
@@ -185,7 +183,7 @@ describe("scan cache round trip", () => {
     expect(reparsed.malformedRecords).toEqual([]);
   });
 
-  it.each([5, 6, 7, 8, 10, 11, 12, 13])(
+  it.each([5, 12, 13])(
     "retains v%s history and compatible positions but invalidates obsolete state",
     (version) => {
       const original = cacheWith([["/gone.jsonl", 100, [record({ speed: "fast" })]]]);
@@ -269,7 +267,7 @@ describe("scan cache round trip", () => {
     },
   );
 
-  it("re-parses v14 Codex entries with and without skipped records", () => {
+  it("re-parses a v14 Codex entry that skipped records and restarts a clean one when it grows", () => {
     const codex = (malformedRecords: readonly number[]): CachedFile => ({
       size: 10,
       mtimeMs: 100,
@@ -293,9 +291,9 @@ describe("scan cache round trip", () => {
       size: -1,
       position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
     });
+    // Served while unchanged, but its state predates the latest snapshot time, so it cannot resume.
     expect(restored.get("/clean-codex.jsonl")).toEqual({
       ...codex([]),
-      size: -1,
       position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
     });
     // The migrated entries persist without a state and load again under the current version.
@@ -304,109 +302,25 @@ describe("scan cache round trip", () => {
     );
   });
 
-  it("re-parses a Codex entry whose totals a v15 reducer could have billed twice", () => {
-    const request = {
-      input_tokens: 100,
-      cached_input_tokens: 0,
-      cache_write_input_tokens: 0,
-      output_tokens: 20,
-      reasoning_output_tokens: 0,
-      total_tokens: 120,
-    };
-    const entry: CachedFile = {
-      size: 10,
-      mtimeMs: 100,
-      provider: "codex",
-      records: [record({ provider: "codex", model: "gpt-6-astra", dedupeKey: null })],
-      tailRecords: [],
-      malformedRecords: [],
-      position: position({
-        state: {
-          ...initialCodexScanState(),
-          model: "gpt-6-astra",
-          lastCumulativeUsage: request,
-          latestCumulativeAtMs: 1_786_000_000_000,
-        },
-      }),
-    };
-    const current = parse(makeScanCacheWriter()(new Map([["/codex.jsonl", entry]]), {}));
-
-    const reset = { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null };
-    const stale = { ...entry, position: reset };
-    // v16 and v17 kept unchanged v15 entries, without their state, instead of re-parsing them.
-    const carried = parse(makeScanCacheWriter()(new Map([["/codex.jsonl", stale]]), {}));
-    for (const [document, version] of [
-      [current, 15],
-      [carried, 17],
-    ] as const) {
-      expect(
-        decodeScanCache({ ...document, version }, TEST_FORMAT_MAP).get("/codex.jsonl"),
-      ).toEqual({
-        ...entry,
-        size: -1,
-        position: reset,
-      });
-    }
-    // A v16 or v17 parse saved its state, so its totals stay served.
-    expect(
-      decodeScanCache({ ...current, version: 17 }, TEST_FORMAT_MAP).get("/codex.jsonl"),
-    ).toEqual(entry);
-    expect(decodeScanCache(current, TEST_FORMAT_MAP).get("/codex.jsonl")).toEqual(entry);
-  });
-
-  it("saves the skipped-record dates a Codex scan state holds once", () => {
-    const entry: CachedFile = {
-      size: 10,
-      mtimeMs: 100,
-      provider: "codex",
-      records: [record({ provider: "codex", model: "gpt-6-astra", dedupeKey: null })],
-      tailRecords: [],
-      // The last date is the unterminated tail's, which the saved state does not hold.
-      malformedRecords: [5, 6, 7],
-      position: position({
-        state: {
-          ...initialCodexScanState(),
-          model: "gpt-6-astra",
-          malformedRecords: 2,
-          malformedRecordTimestamps: [5, 6],
-        },
-      }),
-    };
-    const document = parse(
-      makeScanCacheWriter(TEST_FORMAT_MAP)(new Map([["/codex.jsonl", entry]]), {}),
-    );
-
-    const saved = document.files["/codex.jsonl"]!;
-    expect([saved.mt, saved.mx, saved.cs.malformedRecordTimestamps]).toEqual([
-      undefined,
-      [7],
-      [5, 6],
+  it.each(["s:p:grok-4.5"])("re-parses v16 Grok transcripts with key %s", (dedupeKey) => {
+    const original = cacheWith([
+      ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
     ]);
-    expect(decodeScanCache(document, TEST_FORMAT_MAP).get("/codex.jsonl")).toEqual(entry);
+    original.set("/grok/updates.jsonl", {
+      ...original.get("/grok/updates.jsonl")!,
+      provider: "grok",
+    });
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
+    expect(restored.get("/grok/updates.jsonl")).toEqual({
+      ...original.get("/grok/updates.jsonl"),
+      size: -1,
+      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      records: [
+        record({ provider: "grok", model: "grok-4.5", dedupeKey: "s:p:1786000000000:grok-4.5" }),
+      ],
+    });
   });
-
-  it.each(["s:p:grok-4.5", "s:p:1786000000000:grok-4.5"])(
-    "re-parses v16 Grok transcripts with key %s",
-    (dedupeKey) => {
-      const original = cacheWith([
-        ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
-      ]);
-      original.set("/grok/updates.jsonl", {
-        ...original.get("/grok/updates.jsonl")!,
-        provider: "grok",
-      });
-      const encoded = parse(makeScanCacheWriter()(original, {}));
-      const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
-      expect(restored.get("/grok/updates.jsonl")).toEqual({
-        ...original.get("/grok/updates.jsonl"),
-        size: -1,
-        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-        records: [
-          record({ provider: "grok", model: "grok-4.5", dedupeKey: "s:p:1786000000000:grok-4.5" }),
-        ],
-      });
-    },
-  );
 
   it("re-parses v20 Grok transcripts and keeps their saved usage", () => {
     const original = cacheWith([
@@ -459,38 +373,5 @@ describe("scan cache round trip", () => {
     expect(
       decodeScanCache({ version: 999, models: [], sessions: [], files: {} }, TEST_FORMAT_MAP).size,
     ).toBe(0);
-  });
-
-  it("round-trips individual file payloads losslessly and rejects corrupt or mismatched payloads", () => {
-    const entry: CachedFile = {
-      size: 512,
-      mtimeMs: 1_786_000_000_000,
-      provider: "claude",
-      records: [
-        record({
-          model: "claude-opus-5-5",
-          rateModel: "claude-opus-5",
-          speed: "fast",
-          cacheCreation1hTokens: 8,
-          reportedCostUsd: 0.123,
-          modelCalls: 3,
-          dedupeKey: "msg_a:req_a",
-        }),
-      ],
-      tailRecords: [record({ dedupeKey: "msg_tail:req_tail" })],
-      malformedRecords: [1_786_000_000_123],
-      position: position({ fileId: "99:42", resumeOffset: 500, guardLength: 64, guardHash: 77 }),
-    };
-
-    const payload = encodeCachedFilePayload(entry, TEST_FORMAT_MAP);
-    expect(decodeCachedFilePayload(payload, TEST_FORMAT_MAP, "claude")).toEqual(entry);
-    expect(decodeCachedFilePayload(payload, TEST_FORMAT_MAP, "codex")).toBeNull();
-    expect(decodeCachedFilePayload("{broken", TEST_FORMAT_MAP, "claude")).toBeNull();
-    expect(
-      decodeCachedFilePayload(
-        JSON.stringify({ version: 999, models: [], sessions: [], file: {} }),
-        TEST_FORMAT_MAP,
-      ),
-    ).toBeNull();
   });
 });

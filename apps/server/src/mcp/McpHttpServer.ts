@@ -1,5 +1,6 @@
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -9,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -17,13 +19,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import {
-  HttpBody,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerRespondable,
-  HttpServerResponse,
-} from "effect/http";
+import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
   DeviceToolError,
@@ -31,25 +27,17 @@ import {
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
+  type RunId,
   RuntimeMode,
   OrchestrationV2LinkedSender,
-  RUN_CODE_TOOL_NAME,
-  decodeRunCodeInput,
-  RunCodeInput,
-  type ThreadId,
+  ThreadId,
 } from "@onicode/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { validateImageBytes } from "@onicode/shared/imageValidation";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
-import * as ForgeRetryKeys from "../codeMode/ForgeRetryKeys.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
-import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
-import * as CodeModeService from "../codeMode/CodeModeService.ts";
 import * as ServerConfig from "../config.ts";
-import * as ServerVersionPolicy from "../versionPolicy.ts";
-import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
@@ -57,41 +45,50 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import {
+  type AgentThread,
+  agentToolProperties,
+  handoffSettings,
+  MAX_REPORTED_DEPTH,
+  toolOutcome,
+} from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
+import * as ToolFailures from "./ToolFailures.ts";
+import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@onicode/shared/htmlRender";
-import { resolveOniMcpToolId, type OniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import {
   compactOniMcpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
 } from "@onicode/shared/toolOutput";
+import { resolveOniMcpToolId, type OniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
-import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import {
-  AGY_PLUGIN_BRIDGE,
-  MCP_BRIDGE_GENERATION_HEADER,
-  MCP_BRIDGE_HEADER,
+  CODEX_DIRECT_ONLY_ONI_TOOL_SET,
+  MCP_DIRECT_TOOLS_HEADER,
+  MCP_TOOL_EXPOSURE_HEADER,
+  parseMcpToolExposureMode,
 } from "@onicode/provider-core/server/mcpSession";
-import { cutText, decodeAsAdvertised } from "./builtInToolkits.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import { PreviewScreenshotSaveError, saveScreenshot } from "./screenshotResults.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
+import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
+import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
+import * as Feedback from "../feedback/FeedbackService.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
-import { SkillsToolkit } from "./toolkits/skills/tools.ts";
-import * as SkillsHandlers from "./toolkits/skills/handlers.ts";
-import { SyncToolkit } from "./toolkits/sync/tools.ts";
-import * as SyncHandlers from "./toolkits/sync/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
+import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
+import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -101,7 +98,6 @@ import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
-import * as McpBridgeReadiness from "./McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
@@ -116,6 +112,8 @@ import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
+import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
+import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
@@ -127,32 +125,25 @@ import {
 } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
-import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
-import { MemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
-import { IsPublicRequest } from "../publicAccess/publicRequest.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
+import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@onicode/shared/observability";
-import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
-import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 
-/**
- * Points an outside agent at the OAuth sign-in (RFC 9728), on whichever host it called. Launched
- * agents cannot open a browser, and OAuth would mint them credentials outliving their session.
- */
+const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
+  requestUrl(request).pipe(
+    Option.map((url) => `${url.origin}/.well-known/oauth-protected-resource/mcp`),
+  );
+
+/** Launched agents cannot open OAuth browsers; OAuth would mint credentials outliving their session. */
 const unauthorized = (input: {
   readonly request: HttpServerRequest.HttpServerRequest;
   readonly presentedToken: boolean;
   readonly offerOAuth: boolean;
 }) => {
   const metadataUrl = input.offerOAuth
-    ? Option.getOrUndefined(
-        Option.map(
-          requestUrl(input.request),
-          (url) => `${url.origin}/.well-known/oauth-protected-resource/mcp`,
-        ),
-      )
+    ? Option.getOrUndefined(mcpResourceMetadataUrl(input.request))
     : undefined;
   const challenge = [
     "Bearer",
@@ -217,14 +208,6 @@ const normalizeMcpHttpResponse = (
 const mcpProtocols = [McpProtocol.v2025_06_18, McpProtocol.v2026_07_28] as const;
 
 /**
- * Whether a streaming response may outlive its session's revocation. Only the stateless protocol
- * checks `Mcp-Method` against the body; on 2025-06-18 any call could claim `events/stream`.
- */
-export const streamsPastRevocation = (headers: Readonly<Record<string, string | undefined>>) =>
-  headers["mcp-protocol-version"] === McpProtocol.v2026_07_28.protocolVersion &&
-  headers["mcp-method"] === "events/stream";
-
-/**
  * Effect answers 400 to a notification a sessionless protocol does not define, because it requires
  * `_meta` before it checks the method. The Go MCP SDK still sends `notifications/roots/list_changed`
  * there and closes its connection on that 400. Remove once Effect ignores undefined notifications.
@@ -255,60 +238,8 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
 
 const isInputRequired = Schema.is(McpSchema.InputRequired);
 
-const isSuccessStatus = (status: number) => status >= 200 && status < 300;
-
-/** A `tools/list` request from agy's plugin bridge, whose answer means that process has the tools. */
-const bridgeListing = Effect.fnUntraced(function* (
-  request: HttpServerRequest.HttpServerRequest,
-  scope: McpInvocationContext.McpInvocationScope,
-) {
-  const generation = request.headers[MCP_BRIDGE_GENERATION_HEADER];
-  if (scope.toolList !== "stable" || scope.thread === undefined || !generation) return undefined;
-  const message = yield* Effect.orElseSucceed(request.json, () => undefined);
-  return Predicate.isReadonlyObject(message) &&
-    message.method === "tools/list" &&
-    Predicate.hasProperty(message, "id")
-    ? { threadId: scope.thread.threadId, generation }
-    : undefined;
-});
-
-/** A thread's `tools/list` request, whose answer is the tool list its agent carries every turn. */
-const isThreadToolListing = Effect.fnUntraced(function* (
-  request: HttpServerRequest.HttpServerRequest,
-  scope: McpInvocationContext.McpInvocationScope,
-) {
-  if (scope.thread === undefined || request.method !== "POST") return false;
-  const message = yield* Effect.orElseSucceed(request.json, () => undefined);
-  return Predicate.isReadonlyObject(message) && message.method === "tools/list";
-});
-
-/** Counts the bytes of a tool list as the client receives them, JSON or SSE. */
-const measureToolList = (
-  response: HttpServerResponse.HttpServerResponse,
-  record: (bytes: number) => Effect.Effect<void>,
-): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
-  const body = response.body;
-  if (body._tag === "Uint8Array") return record(body.body.byteLength).pipe(Effect.as(response));
-  if (body._tag !== "Stream") return Effect.succeed(response);
-  let bytes = 0;
-  return Effect.succeed(
-    HttpServerResponse.setBody(
-      response,
-      HttpBody.stream(
-        body.stream.pipe(
-          Stream.tap((chunk) =>
-            Effect.sync(() => {
-              bytes += chunk.byteLength;
-            }),
-          ),
-          Stream.onEnd(Effect.suspend(() => record(bytes))),
-        ),
-        body.contentType,
-        body.contentLength,
-      ),
-    ),
-  );
-};
+// Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
+const looksLikeProviderToken = (token: string) => token.length > 0 && !token.includes(".");
 
 const decodeModeLimit = Schema.decodeUnknownOption(
   Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
@@ -388,15 +319,11 @@ const withLinkLabel = (
     : { ...invocation, client: { ...invocation.client, label } };
 };
 
-// Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
-const looksLikeProviderToken = (token: string) => token.length > 0 && !token.includes(".");
-
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
-  const providers = yield* Effect.serviceOption(ProviderInstanceRegistry);
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
@@ -408,19 +335,19 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const settingsFlags = serverSettings.getSettings.pipe(
     Effect.map((settings) => ({
+      agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
       threadGroups: settings.threadGroupsEnabled,
     })),
     Effect.orElseSucceed(() => ({
+      agentFeedback: "off" as const,
       workflows: false,
       threadGroups: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
-  const profileSync = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
-  const readiness = yield* Effect.serviceOption(McpBridgeReadiness.McpBridgeReadiness);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -431,7 +358,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   ) => {
     const body = response.body;
     if (client === undefined || Option.isNone(sessions) || body._tag !== "Stream") return response;
-    if (streamsPastRevocation(request.headers)) return response;
+    if (request.headers["mcp-method"] === "events/stream") return response;
     const invalidated = sessions.value
       .awaitInvalidation(AuthSessionId.make(client.sessionId))
       .pipe(Effect.ignore);
@@ -461,41 +388,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
-  // One waiter per thread keeps a lookup alive past the requests that stop waiting for it, and
-  // once a lookup outlives a request's wait, the thread's requests stop waiting until it answers.
-  const forgeLookups = new Map<
-    ThreadId,
-    { readonly fiber: Fiber.Fiber<boolean | undefined>; stalled: boolean }
-  >();
-  const forgeOf = Effect.fn("McpHttpServer.forgeOf")(function* (threadId: ThreadId) {
-    const cached = yield* Cache.getSuccess(forgeOfThread, threadId);
-    if (Option.isSome(cached)) return cached.value;
-    let lookup = forgeLookups.get(threadId);
-    if (lookup === undefined) {
-      const entry = {
-        fiber: yield* Cache.get(forgeOfThread, threadId).pipe(Effect.forkIn(lookupScope)),
-        stalled: false,
-      };
-      forgeLookups.set(threadId, entry);
-      entry.fiber.addObserver(() => {
-        if (forgeLookups.get(threadId) === entry) forgeLookups.delete(threadId);
-      });
-      lookup = entry;
-    }
-    if (lookup.stalled) return undefined;
-    const forge = yield* Fiber.join(lookup.fiber).pipe(Effect.timeoutOption(FORGE_LOOKUP_WAIT));
-    if (Option.isNone(forge)) lookup.stalled = true;
-    return Option.getOrUndefined(forge);
-  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
     const authorization = request.headers.authorization;
     const token = parseBearerToken(request) ?? "";
-    // Internal agent tokens never work through Funnel, only signed-in agents' do.
-    const publicRequest = yield* IsPublicRequest;
     const invocation =
-      (publicRequest ? undefined : yield* registry.resolve(token)) ??
+      (yield* registry.resolve(token)) ??
       (Option.isSome(clients) && token.length > 0
         ? yield* clients.value.authenticate(request)
         : undefined);
@@ -516,54 +415,29 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
-    // Capture the authenticated paired session label BEFORE untrusted request headers
-    // (`Onicode-Sender-Thread`, `Onicode-Link-Label`) decorate the invocation, so a linked peer
-    // cannot spoof another member's identity to bypass directional `member_exec_trust` clamping.
-    const authenticatedPeerLabel =
-      invocation.client?.linked === true ? invocation.client.label : undefined;
     const asked = withModeLimit(
       withLinkLabel(withSenderThread(invocation, request), request),
       request,
     );
     if (asked === undefined) return invalidModeLimit;
-    const limitedBase = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const peerTrustCeiling =
-      Option.isSome(profileSync) &&
-      limitedBase.client?.linked === true &&
-      limitedBase.client.access === "full-access"
-        ? yield* profileSync.value.resolvePeerLinkRuntimeModeCeiling({
-            label: authenticatedPeerLabel,
-          })
-        : undefined;
-    const limited = McpInvocationContext.withClientRuntimeModeCeiling(
-      limitedBase,
-      peerTrustCeiling,
-    );
-    const { workflows, threadGroups } = yield* settingsFlags;
+    const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
+    const { agentFeedback, workflows, threadGroups } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
-    }
-    if (limited.client?.linked === true) {
-      const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
-      const versionChecked = yield* versionPolicy
-        .checkClientRequest({ request, surface: "peer_in", mode: "normal" })
-        .pipe(
-          Effect.as<HttpServerResponse.HttpServerResponse | undefined>(undefined),
-          Effect.catchTags({
-            EnvironmentVersionIncompatibleError: (error) => HttpServerRespondable.toResponse(error),
-          }),
-        );
-      if (versionChecked !== undefined) {
-        return versionChecked;
-      }
     }
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
     // abandoned wait must not interrupt the lookup, or every retry starts it over.
     const forge =
-      limited.thread === undefined ? undefined : yield* forgeOf(limited.thread.threadId);
-    const stableList =
-      limited.thread !== undefined && request.headers[MCP_BRIDGE_HEADER] === AGY_PLUGIN_BRIDGE;
+      limited.thread === undefined
+        ? undefined
+        : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
+            Effect.forkIn(lookupScope),
+            Effect.flatMap(Fiber.join),
+            Effect.timeoutOption(FORGE_LOOKUP_WAIT),
+            Effect.map(Option.getOrUndefined),
+          );
+    const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
       questionCursor:
@@ -571,12 +445,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
           : undefined,
       linkedEnvironments: linksDisabled === undefined,
+      agentFeedback,
       workflows,
       threadGroups,
       origin,
-      ...(publicRequest ? { publicRequest } : {}),
       ...(forge === undefined ? {} : { forge }),
-      ...(stableList ? { toolList: "stable" as const } : {}),
+      ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
@@ -588,9 +462,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
-    const listing = yield* bridgeListing(request, admitted);
-    const toolListing = yield* isThreadToolListing(request, admitted);
-    const response = yield* httpEffect.pipe(
+    return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
@@ -603,20 +475,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
               DateTime.formatIso(linkExpiresAt),
             ),
       ),
-    );
-    // Here, not in McpServer middleware, which runs once per tool on a list request.
-    if (listing !== undefined && Option.isSome(readiness) && isSuccessStatus(response.status)) {
-      yield* readiness.value.markListed(listing.threadId, listing.generation);
-    }
-    if (!toolListing || admitted.thread === undefined || !isSuccessStatus(response.status)) {
-      return response;
-    }
-    const instance = Option.isSome(providers)
-      ? yield* providers.value.getInstance(admitted.thread.providerInstanceId)
-      : undefined;
-    const provider = FeatureMetrics.providerKind(instance?.driverKind);
-    return yield* measureToolList(response, (bytes) =>
-      FeatureMetrics.sample(FeatureMetrics.contextBytes, bytes, { provider, part: "tool_list" }),
     );
   }) satisfies McpAuthMiddleware;
 }).pipe(Effect.withSpan("McpHttpServer.makeAuthMiddleware"));
@@ -636,6 +494,12 @@ const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
+const cutText = (text: string, max: number) => {
+  if (text.length <= max) return text;
+  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
+  const last = text.charCodeAt(max - 1);
+  return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)}…`;
+};
 
 const cutEntryStrings = <A>(entry: A): A =>
   typeof entry === "object" && entry !== null
@@ -761,6 +625,89 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
   return { value: value(), text, omitted };
 };
 
+export class PreviewScreenshotSaveError extends Schema.TaggedError<PreviewScreenshotSaveError>()(
+  "PreviewScreenshotSaveError",
+  { screenshotPath: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Could not save preview screenshot to ${this.screenshotPath}.`;
+  }
+}
+
+const MAX_SCREENSHOT_SITE_SLUG_LENGTH = 40;
+
+const screenshotSiteSlug = (rawUrl: string): string => {
+  try {
+    const slug = new URL(rawUrl).hostname
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, MAX_SCREENSHOT_SITE_SLUG_LENGTH)
+      .replace(/-+$/g, "");
+    return slug || "site";
+  } catch {
+    return "site";
+  }
+};
+
+const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
+  pageUrl: string,
+  data: Uint8Array,
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const millis = yield* Clock.currentTimeMillis;
+  const random = yield* SecureRandom.SecureRandom;
+  const unique = (yield* random.uuidV4()).slice(0, 8);
+  const fileName = `browser-screenshot-${screenshotSiteSlug(pageUrl)}-${millis.toString(36)}-${unique}.png`;
+  const screenshotPath = path.join(config.browserArtifactsDir, fileName);
+  yield* fileSystem.makeDirectory(config.browserArtifactsDir, { recursive: true }).pipe(
+    Effect.andThen(fileSystem.writeFile(screenshotPath, data)),
+    Effect.mapError((cause) => new PreviewScreenshotSaveError({ screenshotPath, cause })),
+  );
+  return screenshotPath;
+});
+
+const MAX_NAMED_ARGUMENTS = 5;
+const MAX_ARGUMENT_NAME_CHARS = 64;
+
+/**
+ * Rejects top-level arguments the advertised schema does not list, naming them. Nested objects stay lenient:
+ * the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
+ */
+const advertisedArgumentsOnly = (tool: Tool.Any) => {
+  const { properties } = advertisedJsonSchema(tool);
+  const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
+  const acceptedText = [...accepted].join(", ") || "none";
+  return Schema.Record(Schema.String, Schema.Unknown).check(
+    Schema.makeFilter((input) => {
+      const unknown = Object.keys(input).filter((key) => !accepted.has(key));
+      if (unknown.length === 0) return undefined;
+      const named = unknown
+        .slice(0, MAX_NAMED_ARGUMENTS)
+        .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
+      const more =
+        unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
+      return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
+    }),
+  );
+};
+
+/** Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects. */
+const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
+  toolkit: Toolkit.Toolkit<Tools>,
+): Toolkit.Toolkit<Tools> =>
+  Toolkit.make(
+    ...Object.values(toolkit.tools).map((tool) =>
+      tool.setParameters(
+        advertisedArgumentsOnly(tool).pipe(
+          Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
+        ),
+      ),
+    ),
+  ) as unknown as Toolkit.Toolkit<Tools>;
+
 const parameterValidationMessage = (error: unknown) =>
   AiError.isAiError(error) && error.reason._tag === "ToolParameterValidationError"
     ? error.reason.message
@@ -875,41 +822,14 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                 needsPixels && screenshot.data
                   ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
                   : undefined;
-              const savedBytes =
-                payload?.save === true
-                  ? fullScreenshot
-                    ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
-                    : png
-                  : undefined;
-              // Untraced: inside the MCP preview_snapshot tool request span.
-              const validatePreviewPng = Effect.fnUntraced(function* (imageBytes: Uint8Array) {
-                const validated = validateImageBytes(imageBytes, {
-                  declaredMimeType: "image/png",
-                });
-                if (!validated.ok || validated.mimeType !== "image/png") {
-                  const detail = validated.ok
-                    ? `expected image/png, got ${validated.mimeType}`
-                    : validated.detail;
-                  yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
-                    stage: "code_mode",
-                    format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? "image/png"),
-                  });
-                  return yield* new OrchestratorMcpFailure({
-                    code: "invalid_request",
-                    message: `Preview snapshot produced an invalid image (${imageBytes.byteLength} bytes: ${detail}).`,
-                  });
-                }
-              });
-              const validatedInline = includeImage && png !== undefined;
-              if (validatedInline) {
-                yield* validatePreviewPng(png);
-              }
-              if (savedBytes !== undefined && (!validatedInline || savedBytes !== png)) {
-                yield* validatePreviewPng(savedBytes);
-              }
               const screenshotPath =
-                savedBytes !== undefined
-                  ? yield* saveScreenshot(snapshot.url, savedBytes)
+                payload?.save === true && png
+                  ? yield* saveScreenshot(
+                      snapshot.url,
+                      fullScreenshot
+                        ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
+                        : png,
+                    )
                   : undefined;
               // Providers replay images on later requests, and some reject them; include images only when requested.
               if (screenshotPath !== undefined && !includeImage) {
@@ -1028,8 +948,8 @@ const imageToolFailure =
   };
 
 /**
- * A screenshot result is image content plus its metadata. `McpServer.toolkit`'s `content` mapper
- * can return the image, but drops `structuredContent` and sends failures past the text below.
+ * `McpServer.toolkit` serializes every result as JSON text, which is the wrong
+ * shape for a screenshot: the model needs image content.
  */
 const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function* <
   T extends Tool.Any,
@@ -1076,51 +996,31 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.matchCauseEffect({
             onFailure: imageToolFailure(tool.name, operation, failureText),
-            // Untraced: inside the MCP image tool request span.
-            onSuccess: Effect.fnUntraced(function* ({ encodedResult }) {
+            onSuccess: ({ encodedResult }) => {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
-              const imageBytes = new Uint8Array(Buffer.from(screenshot.data, "base64"));
-              const validated = validateImageBytes(imageBytes, {
-                declaredMimeType: screenshot.mimeType,
-              });
-              if (!validated.ok) {
-                yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
-                  stage: "code_mode",
-                  format: FeatureMetrics.imageFormatLabel(
-                    validated.mimeType ?? screenshot.mimeType,
-                  ),
-                });
-                return new McpSchema.CallToolResult({
-                  isError: true,
-                  content: [
-                    {
-                      type: "text",
-                      text: `${tool.name} produced an invalid image (${imageBytes.byteLength} bytes: ${validated.detail}).`,
-                    },
-                  ],
-                });
-              }
               const metadata = {
                 ...rest,
                 screenshot: {
-                  mimeType: validated.mimeType,
+                  mimeType: screenshot.mimeType,
                   width: screenshot.width,
                   height: screenshot.height,
                 },
               };
-              return new McpSchema.CallToolResult({
-                isError: false,
-                structuredContent: metadata,
-                content: [
-                  { type: "text", text: encodeJsonText(metadata) },
-                  {
-                    type: "image" as const,
-                    data: imageBytes,
-                    mimeType: validated.mimeType,
-                  },
-                ],
-              });
-            }),
+              return Effect.succeed(
+                new McpSchema.CallToolResult({
+                  isError: false,
+                  structuredContent: metadata,
+                  content: [
+                    { type: "text", text: JSON.stringify(metadata) },
+                    {
+                      type: "image" as const,
+                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
+                      mimeType: screenshot.mimeType,
+                    },
+                  ],
+                }),
+              );
+            },
           }),
         );
       }),
@@ -1183,6 +1083,238 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
   );
 });
 
+/**
+ * Tools that hand work to another thread's agent: they create it, message it,
+ * steer it, or move context into it. Their events name the receiving agent too.
+ */
+const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
+  "delegate_task",
+  "create_threads",
+  "oni_thread_launch",
+  "oni_thread_send",
+  "oni_thread_send_attachments",
+  "schedule_task",
+  "run_scheduled_task_now",
+]);
+
+/** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
+const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  oni_queue: new Set(["edit", "promote_to_steer"]),
+  oni_pending_request: new Set(["respond"]),
+};
+
+/** Tool actions that hand work over and name the receiving thread in their result. */
+const RESULT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  oni_thread_transfer: new Set(["fork", "merge_back"]),
+};
+
+const hasAction = (
+  actions: Readonly<Record<string, ReadonlySet<string>>>,
+  tool: string,
+  args: unknown,
+) =>
+  actions[tool]?.has(String((args as { readonly action?: unknown } | null | undefined)?.action)) ===
+  true;
+
+const isInputTargetHandoff = (tool: string, args: unknown) =>
+  hasAction(INPUT_TARGET_ACTIONS, tool, args);
+
+const resultThreadKeys = ["childThreadId", "targetThreadId", "boundThreadId", "threadId"] as const;
+
+/** Thread ids a handoff tool result names: the thread that received the work. */
+const resultThreadIds = (content: unknown): ReadonlyArray<string> => {
+  if (typeof content !== "object" || content === null) return [];
+  const record = content as Readonly<Record<string, unknown>>;
+  if (Array.isArray(record.threads)) return record.threads.flatMap(resultThreadIds);
+  const key = resultThreadKeys.find((candidate) => typeof record[candidate] === "string");
+  return key === undefined ? [] : [record[key] as string];
+};
+
+/**
+ * Thread ids that received a handoff. The input's `threadId` is used only after
+ * the call succeeded, so it is one the handler already resolved and authorized.
+ */
+const handoffTargetIds = (
+  tool: string,
+  args: unknown,
+  result: McpSchema.CallToolResult | undefined,
+): ReadonlyArray<string> => {
+  if (!isInputTargetHandoff(tool, args)) return resultThreadIds(result?.structuredContent);
+  if (result === undefined || toolOutcome(result).outcome !== "ok") return [];
+  const threadId = (args as { readonly threadId?: unknown } | null | undefined)?.threadId;
+  return typeof threadId === "string" ? [threadId] : [];
+};
+
+const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
+
+const exitFailureCode = (cause: Cause.Cause<unknown>): string | undefined => {
+  if (Cause.hasInterruptsOnly(cause)) return "cancelled";
+  if (
+    cause.reasons.some((reason) => Cause.isFailReason(reason) && isMcpInvalidParams(reason.error))
+  ) {
+    return "invalid_params";
+  }
+  return undefined;
+};
+
+/** Tool analytics must never include IDs, prompts or free text. */
+const withToolAnalytics =
+  /* Request instrumentation already owns the span; keep this helper in that context. */
+  Effect.fnUntraced(function* <A, E, R>(registration: Effect.Effect<A, E, R>) {
+    const server = yield* McpServer.McpServer;
+    const analytics = yield* Effect.serviceOption(AnalyticsService.AnalyticsService);
+    if (Option.isNone(analytics)) return yield* registration;
+    const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+    const failures = yield* ToolFailures.ToolFailures;
+    const shellOf = (threadId: string) =>
+      Option.isNone(threads)
+        ? Effect.succeed(null)
+        : threads.value
+            .getThreadShell(ThreadId.make(threadId))
+            .pipe(Effect.orElseSucceed(() => null));
+    // Delegation depth: parents walked from the caller, capped.
+    const depthOf =
+      /* Request instrumentation already owns the span; keep this helper in that context. */
+      Effect.fnUntraced(function* (thread: AgentThread) {
+        let depth = 0;
+        let parentId =
+          thread.lineage.relationshipToParent === "subagent" ? thread.lineage.parentThreadId : null;
+        while (parentId !== null && depth < MAX_REPORTED_DEPTH) {
+          depth += 1;
+          const parent = yield* shellOf(parentId);
+          parentId =
+            parent?.lineage.relationshipToParent === "subagent"
+              ? parent.lineage.parentThreadId
+              : null;
+        }
+        return depth;
+      });
+    // Whether the caller's active run was started by a scheduled task.
+    const scheduledRunOf = (threadId: string, runId: RunId | null) =>
+      Option.isNone(threads) || runId === null
+        ? Effect.succeed(false)
+        : Effect.gen(function* () {
+            const id = ThreadId.make(threadId);
+            const { runs } = yield* threads.value.getThreadRecords(id, ["runs"], {
+              runIds: [runId],
+            });
+            const run = runs.find((candidate) => candidate.id === runId);
+            if (run === undefined) return false;
+            const messages = yield* threads.value.getMessagesById(id, [run.userMessageId]);
+            return messages.get(run.userMessageId)?.scheduledTaskId !== undefined;
+          }).pipe(Effect.orElseSucceed(() => false));
+    const record =
+      /* Request instrumentation already owns the span; keep this helper in that context. */
+      Effect.fnUntraced(
+        function* (
+          tool: string,
+          args: unknown,
+          result: McpSchema.CallToolResult | undefined,
+          durationMs: number,
+          declared: string | undefined,
+        ) {
+          const handoff =
+            HANDOFF_TOOLS.has(tool) ||
+            isInputTargetHandoff(tool, args) ||
+            hasAction(RESULT_TARGET_ACTIONS, tool, args);
+          const outcome = toolOutcome(result, declared);
+          // Client credentials (no calling thread) report an unknown caller.
+          const invocation = Option.getOrUndefined(
+            yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+          )?.thread;
+          if (
+            invocation !== undefined &&
+            "errorCode" in outcome &&
+            outcome.errorCode !== "cancelled"
+          ) {
+            failures.note(
+              invocation.threadId,
+              tool,
+              outcome.errorCode,
+              yield* Clock.currentTimeMillis,
+            );
+          }
+          // Agents call status, read, and preview tools in tight loops, so an
+          // event per successful call floods analytics. Only failures count there.
+          if (!handoff && outcome.outcome === "ok") return;
+          const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
+          // Only handoff tools pay for thread lookups; the rest report the
+          // caller's provider from the credential.
+          const caller =
+            handoff && invocation !== undefined
+              ? ((yield* shellOf(invocation.threadId)) ?? undefined)
+              : undefined;
+          const targetIds = handoff
+            ? [...new Set(handoffTargetIds(tool, args, result))].filter(
+                (threadId) => threadId !== invocation?.threadId,
+              )
+            : [];
+          const targets = yield* Effect.forEach(targetIds, shellOf);
+          for (const properties of agentToolProperties({
+            tool,
+            providers,
+            caller,
+            ...(invocation === undefined
+              ? {}
+              : { callerProviderInstanceId: invocation.providerInstanceId }),
+            ...(caller === undefined || invocation === undefined
+              ? {}
+              : {
+                  callerDepth: yield* depthOf(caller),
+                  callerScheduledRun: yield* scheduledRunOf(
+                    invocation.threadId,
+                    caller.activeRunId,
+                  ),
+                }),
+            targets: targets.filter((thread) => thread !== null),
+            outcome,
+            ...(handoff
+              ? { settings: handoffSettings(tool, args, result?.structuredContent) }
+              : {}),
+            durationMs,
+          })) {
+            yield* analytics.value.record("mcp.tool.invoked", properties);
+          }
+        },
+        (effect, _tool, _args, _result, _durationMs, _declared) => effect.pipe(Effect.ignoreCause),
+      );
+    const recordingServer = McpServer.McpServer.of({
+      ...server,
+      addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+        return server.addTool({
+          ...options,
+          handle:
+            /* Request instrumentation already owns the span; keep this helper in that context. */
+            Effect.fnUntraced(function* (payload) {
+              const startedAt = yield* Clock.currentTimeMillis;
+              const failure: { code?: string } = {};
+              return yield* options.handle(payload).pipe(
+                Effect.provideService(ToolFailures.ToolCallFailure, failure),
+                Effect.onExit((exit) => {
+                  const result = exit._tag === "Success" ? exit.value : undefined;
+                  // A call that asks for input is retried with it, and that call is the one counted.
+                  if (isInputRequired(result)) return Effect.void;
+                  const declared =
+                    failure.code ??
+                    (exit._tag === "Failure" ? exitFailureCode(exit.cause) : undefined);
+                  // Handoff tools look up threads to record; the response must not wait on them.
+                  return Clock.currentTimeMillis.pipe(
+                    Effect.flatMap((endedAt) =>
+                      record(options.tool.name, payload, result, endedAt - startedAt, declared),
+                    ),
+                    Effect.forkDetach,
+                    Effect.asVoid,
+                  );
+                }),
+              );
+            }),
+        });
+      }),
+    });
+    return yield* registration.pipe(Effect.provideService(McpServer.McpServer, recordingServer));
+  });
+
 const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
@@ -1228,14 +1360,8 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const toolName = options.tool.name;
-      // html_render and run_code keep their own results (HtmlRender, recordRunCodeResult), and
-      // adapters only take back the tools this resolves.
-      const resolved = resolveOniMcpToolId(toolName);
-      if (
-        resolved === null ||
-        resolved === HTML_RENDER_TOOL_NAME ||
-        resolved === RUN_CODE_TOOL_NAME
-      ) {
+      // html_render tracks its own path/hash recovery with publish cleanup in HtmlRender.
+      if (toolName === HTML_RENDER_TOOL_NAME) {
         return server.addTool(options);
       }
       return server.addTool({
@@ -1250,9 +1376,6 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
             thread === undefined
               ? undefined
               : yield* mcpSessions.value.toolResultEpoch(thread.threadId);
-          if (thread === undefined || epoch === undefined) {
-            return yield* options.handle(payload);
-          }
           return yield* options.handle(payload).pipe(
             Effect.onExit(
               Effect.fnUntraced(function* (exit) {
@@ -1265,7 +1388,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                 }
                 const screenshot =
                   exit._tag === "Success" &&
-                  SCREENSHOT_TOOLS.has(resolved) &&
+                  SCREENSHOT_TOOLS.has(resolveOniMcpToolId(toolName) ?? toolName) &&
                   (yield* mcpSessions.value.areToolResultImagesRecovered(thread.providerInstanceId))
                     ? screenshotToolOutput(exit.value)
                     : undefined;
@@ -1404,10 +1527,12 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
   Layer.effectDiscard(
-    withToolResultCapture(
-      withToolSpans(
-        withClientInput(
-          withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+    withToolAnalytics(
+      withToolResultCapture(
+        withToolSpans(
+          withClientInput(
+            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+          ),
         ),
       ),
     ),
@@ -1436,7 +1561,7 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
   register: Effect.Effect<A, E, R>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX> & RequirePresentation<Tools>,
 ) =>
-  Layer.effectDiscard(withToolResultCapture(withToolSpans(register))).pipe(
+  Layer.effectDiscard(withToolAnalytics(withToolResultCapture(withToolSpans(register)))).pipe(
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
@@ -1470,8 +1595,6 @@ const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, Workflow
 
 export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
-const layerMemoryToolkit = servedToolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
-
 const layerWorktreeToolkitRegistration = servedToolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
@@ -1482,22 +1605,41 @@ const layerPreviewControlsRegistration = servedToolkitRegistration(
   PreviewControlsHandlers.layer,
 );
 
-export const layerEnvironmentToolkit = servedToolkitRegistration(
+const layerEnvironmentToolkit = servedToolkitRegistration(
   EnvironmentToolkit,
   EnvironmentHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
-
-const layerSkillsToolkit = servedToolkitRegistration(SkillsToolkit, SkillsHandlers.layer);
-
-const layerSyncToolkit = servedToolkitRegistration(SyncToolkit, SyncHandlers.layer);
 
 const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
+// Only the unreleased Nitro app can place these widgets, so agents see the tools behind a flag.
+const layerHomeWidgetToolkit = Layer.unwrap(
+  Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
+    Option.exists(flags, ({ homeWidgets }) => homeWidgets)
+      ? servedToolkitRegistration(HomeWidgetToolkit, HomeWidgetHandlers.layer)
+      : Layer.empty,
+  ),
+);
+
 export const layerProjectRegistration = servedToolkitRegistration(
   ProjectToolkit,
   ProjectHandlers.layer,
+);
+
+// Reports may name any tool this server advertises, read when a report arrives.
+const layerFeedbackToolkit = servedToolkitRegistration(
+  FeedbackToolkit,
+  FeedbackHandlers.layer,
+).pipe(
+  Layer.provide(
+    Layer.unwrap(
+      Effect.map(McpServer.McpServer, (server) =>
+        Feedback.layer(() => server.tools.map(({ tool }) => tool.name)),
+      ),
+    ),
+  ),
 );
 
 export const layerAttachmentToolkit = servedToolkitRegistration(
@@ -1508,11 +1650,9 @@ export const layerAttachmentToolkit = servedToolkitRegistration(
 export const layerPullRequestsToolkit = servedToolkitRegistration(
   PullRequestsToolkit,
   PullRequestsHandlers.layer,
-).pipe(Layer.provide(PullRequestWatchService.layer), Layer.provide(ForgeRetryKeys.layer));
+).pipe(Layer.provide(PullRequestWatchService.layer));
 
-const layerIssuesToolkit = servedToolkitRegistration(IssuesToolkit, IssuesHandlers.layer).pipe(
-  Layer.provide(ForgeRetryKeys.layer),
-);
+const layerIssuesToolkit = servedToolkitRegistration(IssuesToolkit, IssuesHandlers.layer);
 
 const layerDeviceStandardToolkitRegistration = servedToolkitRegistration(
   DeviceStandardToolkit,
@@ -1566,10 +1706,10 @@ export const layerTools = Layer.mergeAll(
   layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,
+  layerFeedbackToolkit,
   layerEnvironmentToolkit,
-  layerSkillsToolkit,
-  layerSyncToolkit,
   layerThemeToolkit,
+  layerHomeWidgetToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
@@ -1577,7 +1717,6 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
-  layerMemoryToolkit,
 );
 
 const enabledWhenFallbackClient = {
@@ -1600,141 +1739,208 @@ const isToolRegistrationEnabled = (
   return enabledWhen(client?.initializePayload ?? enabledWhenFallbackClient);
 };
 
+const layerToolExposure = Layer.effect(
+  McpToolExposure.McpToolExposure,
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    return McpToolExposure.make(
+      () =>
+        server.tools.map(({ tool, annotations }) => ({
+          name: tool.name,
+          description: tool.description ?? "",
+          inputSchema: tool.inputSchema,
+          isEnabled: () => isToolRegistrationEnabled(annotations),
+        })),
+      () => server.notifications["notifications/tools/list_changed"]({}),
+    );
+  }),
+);
+
+const isMcpInternalError = Schema.is(McpSchema.InternalError);
+
 /**
- * Registered with `addTool`, not as a toolkit: `registerToolkit` sets `structuredContent` on every
- * success and cannot mix text and image blocks, and code mode needs neither to change.
+ * agy requires a display-only `toolSummary` on every MCP call and models copy it into the
+ * proxied arguments, where the target tool's strict argument check would reject the call.
  */
-const registerRunCode = Effect.fn("McpHttpServer.registerRunCode")(function* () {
+const withoutUndeclaredToolSummary = (
+  args: Record<string, unknown>,
+  inputSchema: unknown,
+): Record<string, unknown> => {
+  if (!("toolSummary" in args)) return args;
+  const properties = Predicate.isObject(inputSchema)
+    ? (inputSchema as { readonly properties?: unknown }).properties
+    : undefined;
+  if (Predicate.isObject(properties) && "toolSummary" in properties) return args;
+  const { toolSummary: _toolSummary, ...rest } = args;
+  return rest;
+};
+
+/**
+ * Runs a deferred Onicode MCP tool by name for ACP harnesses that freeze their tool list
+ * per turn. Registered directly on `McpServer` so image results pass through intact.
+ */
+const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* () {
   const server = yield* McpServer.McpServer;
-  const codeMode = yield* CodeModeService.CodeModeService;
-  const { index } = yield* CodeModeDocs.CodeModeDocs.use((docs) => docs.ensure());
+  const annotations = Context.make(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  );
   yield* server.addTool({
     tool: new McpSchema.Tool({
-      name: RUN_CODE_TOOL_NAME,
-      description: index,
-      inputSchema: Tool.getJsonSchemaFromSchema(RunCodeInput),
-      annotations: { readOnlyHint: false, openWorldHint: false },
-      _meta: {
-        "anthropic/alwaysLoad": true,
-        "antigravity/alwaysLoad": true,
-        "anthropic/maxResultSizeChars": 65_536,
+      name: McpToolExposure.TOOL_CALL,
+      description:
+        "Invoke any Onicode MCP tool by exact name (find schemas with tool_search first).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Exact Onicode MCP tool name." },
+          arguments: { type: "object", description: "Arguments object for that tool." },
+        },
+        required: ["name"],
+      },
+      annotations: {
+        readOnlyHint: false,
+        openWorldHint: false,
       },
     }),
-    annotations: Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutCodeMode),
+    annotations,
     handle: (payload) =>
       Effect.withFiber((fiber) => {
-        const scope = Context.getOrUndefined(
+        const invocation = Context.getOrUndefined(
           fiber.context,
           McpInvocationContext.McpInvocationContext,
         );
-        if (scope?.thread === undefined) {
+        if (invocation?.thread === undefined) {
           return Effect.fail(
-            new McpSchema.InvalidParams({ message: "run_code needs an Onicode thread session." }),
+            new McpSchema.InvalidParams({
+              message: "tool_call requires an active Onicode thread session.",
+            }),
           );
         }
-        const threadScope: McpInvocationContext.McpThreadInvocationScope = {
-          ...scope,
-          thread: scope.thread,
-        };
-        // A stateful session's request context holds the `initialize` _meta; the call's own is
-        // on McpServerClient. A stateless request has no client, and its context holds the call's.
-        const client = Context.getOrUndefined(fiber.context, McpSchema.McpServerClient);
-        const metadata =
-          client !== undefined
-            ? client.requestMetadata
-            : Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext)?.requestMetadata;
-        const toolUseId = (metadata as Readonly<Record<string, unknown>> | undefined)?.[
-          "claudecode/toolUseId"
-        ];
-        return decodeRunCodeInput(payload).pipe(
-          Effect.mapError(
-            (error) => new McpSchema.InvalidParams({ message: `run_code: ${error.message}` }),
-          ),
-          Effect.flatMap((input) =>
-            codeMode.run(input, threadScope, {
-              toolUseId: typeof toolUseId === "string" ? toolUseId : undefined,
-            }),
-          ),
-        );
+        const record =
+          typeof payload === "object" && payload !== null && !Array.isArray(payload)
+            ? (payload as Record<string, unknown>)
+            : undefined;
+        const name = typeof record?.name === "string" ? record.name.trim() : "";
+        if (name.length === 0) {
+          return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
+        }
+        if (name === McpToolExposure.TOOL_CALL || name === McpToolExposure.TOOL_SEARCH) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
+          );
+        }
+        const rawArgs = record?.arguments;
+        if (
+          rawArgs !== undefined &&
+          (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))
+        ) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({ message: "arguments must be a JSON object." }),
+          );
+        }
+        const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
+        const client =
+          Context.getOrUndefined(fiber.context, McpSchema.McpServerClient) ??
+          McpSchema.McpServerClient.of({
+            clientId: 0,
+            clientCapabilities: requestContext?.clientCapabilities ?? {},
+            clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
+            protocolVersion: enabledWhenFallbackClient.protocolVersion,
+            initializePayload: {
+              protocolVersion: enabledWhenFallbackClient.protocolVersion,
+              capabilities: requestContext?.clientCapabilities ?? {},
+              clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
+            },
+            getClient: Effect.die("Stateless MCP requests do not expose a client RPC handle."),
+          });
+        return server
+          .callTool({
+            name,
+            arguments: withoutUndeclaredToolSummary(
+              (rawArgs as Record<string, unknown> | undefined) ?? {},
+              server.tools.find((candidate) => candidate.tool.name === name)?.tool.inputSchema,
+            ),
+          })
+          .pipe(
+            Effect.provideService(McpSchema.McpServerClient, client),
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.catch(
+              (
+                error,
+              ): Effect.Effect<
+                McpSchema.CallToolResult,
+                McpSchema.InternalError | McpSchema.InvalidParams
+              > => {
+                if (isMcpInvalidParams(error)) {
+                  const entry = server.tools.find(
+                    (candidate) =>
+                      candidate.tool.name === name &&
+                      isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
+                  );
+                  if (entry !== undefined) {
+                    return Effect.succeed(
+                      new McpSchema.CallToolResult({
+                        isError: true,
+                        content: [
+                          {
+                            type: "text",
+                            text: `${error.message}\nExpected inputSchema: ${encodeJsonText(entry.tool.inputSchema)}`,
+                          },
+                        ],
+                      }),
+                    );
+                  }
+                  return Effect.fail(error);
+                }
+                return Effect.fail(
+                  isMcpInternalError(error)
+                    ? error
+                    : new McpSchema.InternalError({ message: error.message }),
+                );
+              },
+            ),
+          );
       }),
   });
 });
 
-/** Beside `layerTools`: the code-mode services it needs are built only for the server. */
-export const layerRunCode = Layer.effectDiscard(
-  withToolResultCapture(withToolSpans(withClientInput(registerRunCode()))),
-);
-
 /**
- * A tool `isWithheld` from a session is not listed, except on a stable list, where `layerScopeGate`
- * refuses it at call.
+ * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
+ * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
+ * Calls are never gated, and every other client lists everything except `tool_search`/`tool_call`.
  */
-const layerWithheldListing = McpServer.visibility(
-  Effect.succeed(
+const layerDeferredListing = McpServer.visibility(
+  Effect.gen(function* () {
+    const exposure = yield* McpToolExposure.McpToolExposure;
     // Untraced: it runs once per tool on every list request.
-    Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
+    return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      if (Option.isNone(scope)) return true;
-      const withheld =
-        scope.value.toolList === "stable"
-          ? McpToolExposure.isWithheldForCodeMode
-          : McpToolExposure.isWithheld;
-      return !withheld(scope.value.capabilities, target);
-    }),
-  ),
-  { global: true },
-);
-
-const notAvailableHere = (tool: string) =>
-  new McpSchema.InvalidParams({ message: `${tool} is not available in this thread.` });
-
-/**
- * Refuses a call the thread may not make, whatever it listed: a withheld tool can still be named,
- * and a stable list shows every thread the tools only some threads may call.
- */
-const layerScopeGate = McpServer.middleware(
-  Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    // Toolkits register after this layer is built, so the index follows the registered count.
-    let annotationsByTool = new Map<string, Context.Context<never>>();
-    let indexed = 0;
-    const annotationsOf = (tool: string) => {
-      if (indexed !== server.tools.length) {
-        annotationsByTool = new Map(
-          server.tools.map(({ tool: registered, annotations }) => [registered.name, annotations]),
-        );
-        indexed = server.tools.length;
+      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      if (
+        providerSessionId !== undefined &&
+        headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
+        !CODEX_DIRECT_ONLY_ONI_TOOL_SET.has(target)
+      ) {
+        return false;
       }
-      return annotationsByTool.get(tool);
-    };
-    // Untraced: the tool call's own span covers it.
-    return Effect.fnUntraced(function* (
-      effect: Effect.Effect<McpServer.MiddlewareSuccess, McpSchema.McpErrorBase>,
-      { method, target }: McpServer.MiddlewareOptions,
-    ) {
-      if (method !== "tools/call") return yield* effect;
-      const scope = Option.getOrUndefined(
-        yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
-      );
-      if (scope === undefined) return yield* effect;
-      if (McpToolExposure.isWithheld(scope.capabilities, target)) {
-        return yield* notAvailableHere(target);
+      const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
+      if (mode === undefined || providerSessionId === undefined) {
+        return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
-      const annotations = scope.toolList === "stable" ? annotationsOf(target) : undefined;
-      if (annotations !== undefined) {
-        const enabled = yield* Effect.sync(() => isToolRegistrationEnabled(annotations)).pipe(
-          Effect.provideService(McpInvocationContext.ScopeGateStrict, true),
-        );
-        if (!enabled) return yield* notAvailableHere(target);
-      }
-      return yield* effect;
+      return exposure.isListed(providerSessionId, target, mode);
     });
   }),
   { global: true },
 );
 
-export const layerToolVisibility = Layer.mergeAll(layerWithheldListing, layerScopeGate);
+/** Outside layerTools: the clients its budget measures never list `tool_search` or `tool_call`. */
+export const layerToolSearch = Layer.mergeAll(
+  servedToolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
+  Layer.effectDiscard(registerToolCall()),
+  layerDeferredListing,
+).pipe(Layer.provide(layerToolExposure));
 
 /**
  * A webhook subscription belongs to the outside client's session. Its id is the same for the
@@ -1754,7 +1960,7 @@ const webhookPrincipal = Effect.serviceOption(McpInvocationContext.McpInvocation
   }),
 );
 
-/** Webhooks reach public https, private/LAN and Tailscale addresses through a DNS-checked client. */
+/** Webhooks reach public addresses only, through a client pinned to the address it checked. */
 const layerWebhookTransport = Layer.unwrap(
   Effect.gen(function* () {
     const transport = McpWebhookTransport.make(yield* McpWebhookTransport.allowedHosts);
@@ -1798,5 +2004,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolVisibility, layerMilestoneEvents, layerRunCode),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+    Layer.provide(ToolFailures.layer),
+  ),
 );

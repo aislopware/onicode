@@ -32,19 +32,17 @@ const snapshot: ServerProvider = {
 };
 
 const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
-  install: "native" | "xdgNative" | "npm" | "wrapper" | "homebrew" = "native",
+  install: "native" | "xdgNative" | "npm" | "wrapper" = "native",
   platform: NodeJS.Platform = "linux",
   programFiles?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+  const directory = yield* fs.makeTempDirectoryScoped();
   const binaryPath =
     install === "npm"
       ? path.join(directory, "lib/node_modules/@anthropic-ai/claude-code/cli.js")
-      : install === "homebrew"
-        ? path.join(directory, "Caskroom/claude-code/2.1.314/claude")
-        : path.join(directory, ".local/bin", platform === "win32" ? "claude.exe" : "claude");
+      : path.join(directory, ".local/bin", platform === "win32" ? "claude.exe" : "claude");
   // Unix native installs link the launcher to a versioned binary; Windows places a real .exe.
   const realBinaryPath =
     install === "native" && platform !== "win32"
@@ -70,16 +68,10 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
         ? "/Library/Application Support/ClaudeCode"
         : "/etc/claude-code";
   const npmPath = path.join(directory, "bin/npm");
-  const brewPath = path.join(directory, "bin/brew");
   if (install === "npm") {
     yield* fs.makeDirectory(path.dirname(npmPath), { recursive: true });
     yield* fs.writeFileString(npmPath, "#!/bin/sh\n");
     yield* fs.chmod(npmPath, 0o755);
-  }
-  if (install === "homebrew") {
-    yield* fs.makeDirectory(path.dirname(brewPath), { recursive: true });
-    yield* fs.writeFileString(brewPath, "#!/bin/sh\n");
-    yield* fs.chmod(brewPath, 0o755);
   }
   const npmProbes: Array<ReadonlyArray<string>> = [];
   let installationReads = 0;
@@ -119,35 +111,6 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
         ChildProcessSpawner.make((command) => {
-          if (
-            install === "homebrew" &&
-            ChildProcess.isStandardCommand(command) &&
-            command.command === brewPath
-          ) {
-            const output =
-              command.args[0] === "--prefix"
-                ? `${directory}\n`
-                : JSON.stringify({ formulae: [], casks: [{ version: "2.1.316" }] });
-            return Effect.succeed(
-              ChildProcessSpawner.makeHandle({
-                pid: ChildProcessSpawner.ProcessId(1),
-                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-                exitStatus: Effect.succeed({
-                  _tag: "Exited",
-                  code: ChildProcessSpawner.ExitCode(0),
-                }),
-                isRunning: Effect.succeed(false),
-                kill: () => Effect.void,
-                unref: Effect.succeed(Effect.void),
-                stdin: Sink.drain,
-                stdout: Stream.encodeText(Stream.make(output)),
-                stderr: Stream.empty,
-                all: Stream.empty,
-                getInputFd: () => Sink.drain,
-                getOutputFd: () => Stream.empty,
-              }),
-            );
-          }
           if (!ChildProcess.isStandardCommand(command) || command.command !== npmPath) {
             return Effect.die("version checks may only ask npm");
           }
@@ -235,36 +198,10 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       advisory: "behind_latest",
       npm: true,
     },
-    {
-      name: "updater turned off by server-managed settings",
-      settings: '{"env":{"DISABLE_AUTOUPDATER":"1"}}',
-      settingsFile: "remote-settings.json",
-      channel: null,
-      body: "2.1.315",
-      status: 200,
-      expected: null,
-      advisory: "unknown",
-      npm: false,
-    },
-    {
-      name: "npm install with the updater turned off",
-      settings: '{"env":{"DISABLE_AUTOUPDATER":true}}',
-      channel: null,
-      body: "",
-      status: 200,
-      expected: null,
-      advisory: "unknown",
-      npm: true,
-    },
   ])("advertises the installable version for $name", (row) =>
     Effect.gen(function* () {
       const f = yield* fixture(row.npm ? "npm" : "native");
-      if (row.settings) {
-        yield* f.fs.writeFileString(
-          f.settingsPath.replace(/settings\.json$/, row.settingsFile ?? "settings.json"),
-          row.settings,
-        );
-      }
+      if (row.settings) yield* f.fs.writeFileString(f.settingsPath, row.settings);
       const requests: string[] = [];
       const client = HttpClient.make((request) => {
         requests.push(request.url);
@@ -292,16 +229,15 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       });
       // npm installs ask `npm outdated`, which applies npm's release-age settings.
       const lookups = row.npm ? f.npmProbes : requests;
-      const expectedLookups = row.channel === null ? 0 : 1;
-      expect(lookups).toHaveLength(expectedLookups);
+      expect(lookups).toHaveLength(1);
       if (row.npm) {
         expect(requests).toEqual([]);
-        if (expectedLookups > 0) expect(f.npmProbes[0]?.[0]).toBe("outdated");
-      } else if (expectedLookups > 0) {
+        expect(f.npmProbes[0]?.[0]).toBe("outdated");
+      } else {
         expect(requests[0]).toMatch(new RegExp(`claude-code-releases/${row.channel}$`));
       }
       yield* enrich;
-      expect(lookups).toHaveLength(expectedLookups);
+      expect(lookups).toHaveLength(1);
     }),
   );
 
@@ -333,27 +269,5 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       expect((yield* Fiber.join(pending)).versionAdvisory?.status).toBe("unknown");
       expect(requests).toBe(1);
     }),
-  );
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "strips Homebrew refreshLatestVersionSource when DISABLE_AUTOUPDATER is set",
-    () =>
-      Effect.gen(function* () {
-        const f = yield* fixture("homebrew", "darwin");
-        const client = HttpClient.make(() => Effect.die("unexpected HTTP request"));
-        const resolve = yield* f.makeResolution.pipe(
-          Effect.provideService(HttpClient.HttpClient, client),
-        );
-
-        const enabled = yield* resolve();
-        expect(enabled.lookupLatestVersion).toBeDefined();
-        expect(enabled.refreshLatestVersionSource).toBeDefined();
-
-        yield* f.fs.writeFileString(f.settingsPath, '{"env":{"DISABLE_AUTOUPDATER":"1"}}');
-        const disabled = yield* resolve();
-        expect(disabled.latestVersion).toBeNull();
-        expect(disabled.lookupLatestVersion).toBeUndefined();
-        expect(disabled.refreshLatestVersionSource).toBeUndefined();
-      }),
   );
 });

@@ -15,16 +15,15 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import packageJson from "../../package.json" with { type: "json" };
-import * as BootService from "../service/bootService.ts";
-import { SERVICE_LAUNCHER_PROTOCOL } from "../service/serviceProtocol.ts";
+import * as BootService from "../cloud/bootService.ts";
+import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
 import {
   pinnedRuntimePaths,
   posixLauncherScript,
   prunePinnedRuntimes,
   readPosixLauncherTarget,
   resolveLauncherPath,
-} from "../service/pinnedRuntime.ts";
+} from "../cloud/pinnedRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -97,7 +96,7 @@ const unusedProcessRunnerLayer = Layer.succeed(
   }),
 );
 
-it.effect("authenticates each release page until a release is found", () =>
+it.effect("authenticates each release page until the requested channel is found", () =>
   Effect.gen(function* () {
     const pages: string[] = [];
     const httpClient = HttpClient.make((request) => {
@@ -108,10 +107,10 @@ it.effect("authenticates each release page until a release is found", () =>
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
       pages.push(`${page}/${url.searchParams.get("per_page")}`);
-      const tag_name = page === "1" ? "v1.2.4-beta.1" : "v1.2.3";
+      const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
       return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
     });
-    const version = yield* resolveNewestVersion().pipe(
+    const version = yield* resolveNewestVersion("stable").pipe(
       Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
@@ -127,8 +126,13 @@ it.effect("reads the newest version from the update feed file a mirror publishes
       organization: "Example Corp",
       feedUrl: "https://updates.example.com/onicode/?token=abc",
     };
-    const resolve = (platform: NodeJS.Platform, arch: string, feed: string) =>
-      resolveMirrorVersion(mirror).pipe(
+    const resolve = (
+      channel: "stable" | "nightly" | "preview",
+      platform: NodeJS.Platform,
+      arch: string,
+      feed: string,
+    ) =>
+      resolveMirrorVersion(mirror, channel).pipe(
         Effect.map((version): string => version),
         Effect.catchTags({ CliUpdateError: (error) => Effect.succeed(`error: ${error.reason}`) }),
         Effect.provideService(HostProcess.Platform, platform),
@@ -142,25 +146,36 @@ it.effect("reads the newest version from the update feed file a mirror publishes
         ),
       );
 
-    assert.equal(yield* resolve("darwin", "arm64", "version: 1.4.0\nfiles: []\n"), "1.4.0");
-    assert.equal(yield* resolve("linux", "arm64", "version: '1.5.0'\n"), "1.5.0");
-    assert.equal(yield* resolve("win32", "x64", "'version': '1.4.0'\nfiles: []\n"), "1.4.0");
+    assert.equal(
+      yield* resolve("stable", "darwin", "arm64", "version: 1.4.0\nfiles: []\n"),
+      "1.4.0",
+    );
+    assert.equal(
+      yield* resolve("nightly", "linux", "arm64", "version: '1.5.0-nightly.20261101.2'\n"),
+      "1.5.0-nightly.20261101.2",
+    );
+    assert.equal(
+      yield* resolve("stable", "win32", "x64", "'version': '1.4.0'\nfiles: []\n"),
+      "1.4.0",
+    );
     assert.deepStrictEqual(requested, [
       "https://updates.example.com/onicode/latest-mac.yml?token=abc",
-      "https://updates.example.com/onicode/latest-linux-arm64.yml?token=abc",
+      "https://updates.example.com/onicode/nightly-linux-arm64.yml?token=abc",
       "https://updates.example.com/onicode/latest.yml?token=abc",
     ]);
+    // A feed for the wrong track is not trusted to mean the requested one.
     assert.include(
-      yield* resolve("win32", "x64", "version: not-a-version\n"),
+      yield* resolve("stable", "win32", "x64", "version: 1.5.0-nightly.20261101.2\n"),
       "Could not read latest.yml from Example Corp's update mirror.",
     );
+    assert.include(yield* resolve("preview", "win32", "x64", ""), "has no preview builds");
   }),
 );
 
 it.layer(NodeServices.layer)("onicode update under a managed policy", (it) => {
   const runWithPolicy = (
     updates: ManagedUpdatesPolicy,
-    input: { readonly requestedVersion?: string } = {},
+    input: { readonly channel?: "stable" | "nightly"; readonly requestedVersion?: string } = {},
     httpClient = HttpClient.make(() => Effect.die("unexpected release lookup")),
   ) =>
     runUpdate({
@@ -168,6 +183,7 @@ it.layer(NodeServices.layer)("onicode update under a managed policy", (it) => {
       logsDir: "/unused",
       databasePath: "/unused",
       serverRuntimeStatePath: "/unused",
+      channel: input.channel,
       requestedVersion: input.requestedVersion,
       allowDowngrade: false,
       assumeYes: true,
@@ -195,12 +211,31 @@ it.layer(NodeServices.layer)("onicode update under a managed policy", (it) => {
     }),
   );
 
+  it.effect("refuses nightly releases when the policy disallows them", () =>
+    Effect.gen(function* () {
+      const byChannel = yield* runWithPolicy(
+        { mode: "auto", allowNightly: false },
+        { channel: "nightly" },
+      );
+      const byVersion = yield* runWithPolicy(
+        { mode: "auto", allowNightly: false },
+        { channel: "stable", requestedVersion: "1.2.0-nightly.20261028.1" },
+      );
+      for (const error of [byChannel, byVersion]) {
+        assert.equal(
+          error.message,
+          "Example Corp manages Onicode updates. Only stable releases can be installed.",
+        );
+      }
+    }),
+  );
+
   it.effect("looks for updates on the policy's mirror, never the public releases", () =>
     Effect.gen(function* () {
       const requested: string[] = [];
       const error = yield* runWithPolicy(
         { mode: "auto", feedUrl: "https://updates.example.com/onicode" },
-        {},
+        { channel: "stable" },
         HttpClient.make((request) => {
           requested.push(new URL(request.url).origin);
           return Effect.succeed(
@@ -307,13 +342,7 @@ it.layer(NodeServices.layer)("onicode update launcher", (it) => {
         yield* fs.makeDirectory(physicalVersions, { recursive: true });
         yield* fs.symlink(physicalHome, linkedHome);
         const launchedAs = path.join(physicalVersions, "1.0.0", "onicode.exe");
-        const targetEntryPath = path.join(
-          linkedHome,
-          "runtime",
-          "versions",
-          "2.0.0",
-          "onicode.exe",
-        );
+        const targetEntryPath = path.join(linkedHome, "runtime", "versions", "2.0.0", "onicode.exe");
         const shim = path.join(root, "bin", "onicode.cmd");
         yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
         yield* fs.writeFileString(shim, `@echo off\r\n"${launchedAs}" %*`);
@@ -330,104 +359,32 @@ it.layer(NodeServices.layer)("onicode update launcher", (it) => {
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "repoints a Windows launcher written through a junction when baseDir is the physical home or another junction",
+    "repoints a Windows launcher that names the home through a link",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
         const physicalHome = path.join(root, "physical");
-        const linkedHomeA = path.join(root, "linked-a");
-        const linkedHomeB = path.join(root, "linked-b");
-        const otherPhysical = path.join(root, "other-physical");
-        const otherLinked = path.join(root, "other-linked");
-        yield* fs.makeDirectory(path.join(physicalHome, "runtime", "versions"), {
-          recursive: true,
-        });
-        yield* fs.makeDirectory(path.join(otherPhysical, "runtime", "versions"), {
-          recursive: true,
-        });
-        yield* fs.symlink(physicalHome, linkedHomeA);
-        yield* fs.symlink(physicalHome, linkedHomeB);
-        yield* fs.symlink(otherPhysical, otherLinked);
+        const linkedHome = path.join(root, "linked");
+        const physicalVersions = path.join(physicalHome, "runtime", "versions");
+        yield* fs.makeDirectory(path.join(physicalVersions, "1.0.0"), { recursive: true });
+        yield* fs.writeFileString(path.join(physicalVersions, "1.0.0", "onicode.exe"), "");
+        yield* fs.symlink(physicalHome, linkedHome);
+        const launchedAs = path.join(linkedHome, "runtime", "versions", "1.0.0", "onicode.exe");
+        const targetEntryPath = path.join(physicalVersions, "2.0.0", "onicode.exe");
+        const shim = path.join(root, "bin", "onicode.cmd");
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.writeFileString(shim, `@echo off\r\n"${launchedAs}" %*`);
 
-        // Case 1: shim points through junction linkedHomeA, baseDir is physicalHome.
-        const launchedViaLinkA = path.join(
-          linkedHomeA,
-          "runtime",
-          "versions",
-          "1.0.0",
-          "onicode.exe",
-        );
-        const targetPhysical = path.join(
-          physicalHome,
-          "runtime",
-          "versions",
-          "2.0.0",
-          "onicode.exe",
-        );
-        const shimPhysical = path.join(root, "bin-physical", "onicode.cmd");
-        yield* fs.makeDirectory(path.dirname(shimPhysical), { recursive: true });
-        yield* fs.writeFileString(shimPhysical, `@echo off\r\n"${launchedViaLinkA}" %*`);
-
-        const repointedPhysical = yield* repointLauncher({
-          launchedAs: launchedViaLinkA,
+        const repointed = yield* repointLauncher({
+          launchedAs,
           baseDir: physicalHome,
-          targetEntryPath: targetPhysical,
-        }).pipe(
-          Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shimPhysical) }),
-        );
+          targetEntryPath,
+        }).pipe(Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shim) }));
 
-        assert.equal(Option.getOrUndefined(repointedPhysical), shimPhysical);
-        assert.equal(yield* fs.readFileString(shimPhysical), `@echo off\r\n"${targetPhysical}" %*`);
-
-        // Case 2: shim points through linkedHomeA, launchedAs is physicalHome, baseDir is linkedHomeB.
-        const launchedPhysical = path.join(
-          physicalHome,
-          "runtime",
-          "versions",
-          "1.0.0",
-          "onicode.exe",
-        );
-        const targetViaLinkB = path.join(
-          linkedHomeB,
-          "runtime",
-          "versions",
-          "2.0.0",
-          "onicode.exe",
-        );
-        const shimTwoLinks = path.join(root, "bin-two-links", "onicode.cmd");
-        yield* fs.makeDirectory(path.dirname(shimTwoLinks), { recursive: true });
-        yield* fs.writeFileString(shimTwoLinks, `@echo off\r\n"${launchedViaLinkA}" %*`);
-
-        const repointedTwoLinks = yield* repointLauncher({
-          launchedAs: launchedPhysical,
-          baseDir: linkedHomeB,
-          targetEntryPath: targetViaLinkB,
-        }).pipe(
-          Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shimTwoLinks) }),
-        );
-
-        assert.equal(Option.getOrUndefined(repointedTwoLinks), shimTwoLinks);
-        assert.equal(yield* fs.readFileString(shimTwoLinks), `@echo off\r\n"${targetViaLinkB}" %*`);
-
-        // Case 3: foreign junction pointing to another home must never be repointed.
-        const foreignTarget = path.join(otherLinked, "runtime", "versions", "1.0.0", "onicode.exe");
-        const foreignShim = path.join(root, "bin-foreign", "onicode.cmd");
-        const foreignContents = `@echo off\r\n"${foreignTarget}" %*`;
-        yield* fs.makeDirectory(path.dirname(foreignShim), { recursive: true });
-        yield* fs.writeFileString(foreignShim, foreignContents);
-
-        const repointedForeign = yield* repointLauncher({
-          launchedAs: foreignTarget,
-          baseDir: physicalHome,
-          targetEntryPath: targetPhysical,
-        }).pipe(
-          Effect.provideService(HostProcess.Environment, { PATH: path.dirname(foreignShim) }),
-        );
-
-        assert.equal(repointedForeign._tag, "None");
-        assert.equal(yield* fs.readFileString(foreignShim), foreignContents);
+        assert.equal(Option.getOrUndefined(repointed), shim);
+        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
       }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 
@@ -576,91 +533,6 @@ it.layer(NodeServices.layer)("onicode update launcher", (it) => {
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  const launcherFixture = Effect.fnUntraced(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-update-" });
-    const oldExe = path.join(root, "runtime/versions/1.0.0/onicode");
-    const newExe = path.join(root, "runtime/versions/2.0.0/onicode");
-    const launcher = path.join(root, "onicode");
-    for (const file of [oldExe, newExe]) {
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-      yield* fs.writeFileString(file, "");
-    }
-    yield* fs.symlink(oldExe, launcher);
-    return { root, oldExe, newExe, launcher, launchersFile: path.join(root, "runtime/launchers") };
-  });
-
-  it.effect("records a relative launcher path as absolute", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, newExe, launcher, launchersFile } = yield* launcherFixture();
-
-      yield* repointLauncher({
-        launchedAs: path.relative(path.resolve("."), launcher),
-        baseDir: root,
-        targetEntryPath: newExe,
-      });
-
-      assert.equal(yield* fs.readFileString(launchersFile), `\n${launcher}\n`);
-    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  it.effect("fails instead of repointing a launcher it cannot record", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { root, oldExe, newExe, launcher, launchersFile } = yield* launcherFixture();
-      // Appending to a directory fails the way a read-only or full disk would.
-      yield* fs.makeDirectory(launchersFile);
-
-      const result = yield* repointLauncher({
-        launchedAs: launcher,
-        baseDir: root,
-        targetEntryPath: newExe,
-      }).pipe(Effect.exit);
-
-      assert.isTrue(Exit.isFailure(result));
-      assert.equal(yield* fs.readLink(launcher), oldExe);
-    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  it.effect.each(["recording", "repointing"] as const)(
-    "never leaves a repointed launcher unrecorded when onicode update dies while %s",
-    (step) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const { root, newExe, launcher, launchersFile } = yield* launcherFixture();
-
-        yield* repointLauncher({
-          launchedAs: launcher,
-          baseDir: root,
-          targetEntryPath: newExe,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            writeFileString: (path, data, options) =>
-              step === "recording" && path === launchersFile
-                ? Effect.die("onicode update was killed")
-                : fs.writeFileString(path, data, options),
-            rename: (from, to) =>
-              step === "repointing" && to === launcher
-                ? Effect.die("onicode update was killed")
-                : fs.rename(from, to),
-          }),
-          Effect.exit,
-        );
-
-        const repointed = (yield* readPosixLauncherTarget(launcher)) === newExe;
-        const recorded = (yield* fs
-          .readFileString(launchersFile)
-          .pipe(Effect.orElseSucceed(() => "")))
-          .split("\n")
-          .includes(launcher);
-        assert.isFalse(repointed && !recorded);
-      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
   it.effect("leaves a plain copy or a foreign symlink alone", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -729,245 +601,6 @@ it.layer(NodeServices.layer)("onicode update launcher", (it) => {
   );
 });
 
-// Without terminals, update skips its restart prompt whatever runs the test.
-const withoutTerminals = Effect.acquireRelease(
-  Effect.sync(() =>
-    [process.stdin, process.stdout].map((stream) => {
-      const descriptor = Object.getOwnPropertyDescriptor(stream, "isTTY");
-      Object.defineProperty(stream, "isTTY", { configurable: true, value: false });
-      return { stream, descriptor };
-    }),
-  ),
-  (saved) =>
-    Effect.sync(() => {
-      for (const { stream, descriptor } of saved) {
-        if (descriptor === undefined) Reflect.deleteProperty(stream, "isTTY");
-        else Object.defineProperty(stream, "isTTY", descriptor);
-      }
-    }),
-);
-
-it.layer(NodeServices.layer)("onicode update with a background service", (it) => {
-  it.effect("names the version a service with a pending restart still runs", () =>
-    Effect.gen(function* () {
-      yield* withoutTerminals;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "onicode update " });
-      const version = packageJson.version;
-      const runtime = pinnedRuntimePaths(path, baseDir, version, "linux");
-      yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
-      yield* fs.writeFileString(runtime.entryPath, "");
-      yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
-      const unitPath = path.join(baseDir, "onicode.service");
-      const logPath = path.join(baseDir, "boot-service.log");
-      // An earlier `onicode update` pointed the service at this version without restarting it.
-      const service = Layer.effect(
-        BootService.BootService,
-        Effect.map(BootService.BootService, (real) =>
-          BootService.BootService.of({
-            ...real,
-            status: Effect.succeed<BootService.BootServiceStatus>({
-              supported: true,
-              installed: true,
-              current: false,
-              installedVersion: version,
-              installedBaseDir: baseDir,
-              problems: ["restart-pending"],
-              unitPath,
-              logPath,
-            }),
-            install: () =>
-              Effect.succeed({ program: [runtime.entryPath], baseDir, unitPath, logPath }),
-          }),
-        ),
-      ).pipe(Layer.provide(emptyBootServiceLayer({ baseDir, logsDir: baseDir })));
-      const runner = ProcessRunner.ProcessRunner.of({
-        run: (input) => {
-          if (input.command === "busctl") {
-            return Effect.succeed({
-              stdout: "",
-              stderr: "",
-              code: ChildProcessSpawner.ExitCode(1),
-              timedOut: false,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-              stdoutInvalidUtf8: false,
-              stderrInvalidUtf8: false,
-            });
-          }
-          if (input.command === "loginctl") {
-            return Effect.succeed({
-              stdout: "yes\n",
-              stderr: "",
-              code: ChildProcessSpawner.ExitCode(0),
-              timedOut: false,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-              stdoutInvalidUtf8: false,
-              stderrInvalidUtf8: false,
-            });
-          }
-          if (input.command === "systemctl") {
-            return Effect.succeed({
-              stdout: "",
-              stderr: "",
-              code: ChildProcessSpawner.ExitCode(0),
-              timedOut: false,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-              stdoutInvalidUtf8: false,
-              stderrInvalidUtf8: false,
-            });
-          }
-          return input.args?.includes("__service-preflight") === true
-            ? unrelatedLsof.run(input).pipe(
-                Effect.map((result) => ({
-                  ...result,
-                  stdout: JSON.stringify({
-                    status: "ready",
-                    version,
-                    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-                  }),
-                })),
-              )
-            : unrelatedLsof.run(input);
-        },
-      });
-
-      const output = yield* runUpdate({
-        baseDir,
-        logsDir: baseDir,
-        databasePath: path.join(baseDir, "statev2.sqlite"),
-        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
-        requestedVersion: version,
-        allowDowngrade: false,
-        assumeYes: false,
-      }).pipe(
-        Effect.andThen(TestConsole.logLines),
-        Effect.map((lines) => lines.join("\n")),
-        Effect.provideService(HostProcess.Environment, { PATH: "", XDG_CONFIG_HOME: baseDir }),
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({
-                env: { HOME: baseDir, PATH: "", XDG_CONFIG_HOME: baseDir },
-              }),
-            ),
-            service,
-            Layer.succeed(ProcessRunner.ProcessRunner, runner),
-            ManagedPolicy.layerTest(),
-            Layer.succeed(HostProcess.HomeDirectory, baseDir),
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: baseDir } })),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make(() => Effect.die("unexpected release lookup")),
-            ),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-
-      assert.include(
-        output,
-        `Background service still running the version before ${version}. Run \`onicode service restart\` when you are ready to switch it to ${version}.`,
-      );
-      // The home holds a space, so the printed command is quoted to paste into a shell.
-      assert.include(output, `  Run '${runtime.entryPath}'`);
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
-  );
-});
-
-it.layer(NodeServices.layer)("onicode update with a service whose home it cannot read", (it) => {
-  it.effect.each([
-    { name: "while updating", targetVersion: "99.0.0" },
-    { name: "when onicode is already current", targetVersion: packageJson.version },
-  ])(
-    "says the service's home could not be determined, not that it serves another, $name",
-    ({ targetVersion }) =>
-      Effect.gen(function* () {
-        yield* withoutTerminals;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-update-" });
-        const runtime = pinnedRuntimePaths(path, baseDir, targetVersion, "linux");
-        yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
-        yield* fs.writeFileString(runtime.entryPath, "");
-        yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
-        const unitPath = path.join(baseDir, "onicode.service");
-        // A unit that names no home Onicode can read, such as one set only through a drop-in.
-        const service = Layer.effect(
-          BootService.BootService,
-          Effect.map(BootService.BootService, (real) =>
-            BootService.BootService.of({
-              ...real,
-              status: Effect.succeed<BootService.BootServiceStatus>({
-                supported: true,
-                installed: true,
-                current: false,
-                problems: [],
-                unitPath,
-                logPath: path.join(baseDir, "boot-service.log"),
-              }),
-            }),
-          ),
-        ).pipe(Layer.provide(emptyBootServiceLayer({ baseDir, logsDir: baseDir })));
-        const runner = ProcessRunner.ProcessRunner.of({
-          run: (input) =>
-            input.args?.includes("__service-preflight") === true
-              ? unrelatedLsof.run(input).pipe(
-                  Effect.map((result) => ({
-                    ...result,
-                    stdout: JSON.stringify({
-                      status: "ready",
-                      version: targetVersion,
-                      launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-                    }),
-                  })),
-                )
-              : unrelatedLsof.run(input),
-        });
-
-        const output = yield* runUpdate({
-          baseDir,
-          logsDir: baseDir,
-          databasePath: path.join(baseDir, "statev2.sqlite"),
-          serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
-          requestedVersion: targetVersion,
-          allowDowngrade: false,
-          assumeYes: true,
-        }).pipe(
-          Effect.andThen(TestConsole.logLines),
-          Effect.map((lines) => lines.join("\n")),
-          Effect.provide(
-            Layer.mergeAll(
-              service,
-              Layer.succeed(ProcessRunner.ProcessRunner, runner),
-              ManagedPolicy.layerTest(),
-              Layer.succeed(
-                HttpClient.HttpClient,
-                HttpClient.make(() => Effect.die("unexpected release lookup")),
-              ),
-              Layer.fresh(TestConsole.layer),
-            ),
-          ),
-        );
-
-        assert.notInclude(output, "another Onicode home");
-        assert.include(
-          output,
-          `A background service definition was found, but its Onicode home could not be determined, so it was left unchanged. Check ${unitPath}.`,
-        );
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HostProcess.Environment, { PATH: "" }),
-      ),
-  );
-});
-
 it.layer(NodeServices.layer)("onicode update checks the database before switching", (it) => {
   const preflightOutput = (stdout: string, code = 0) => ({
     stdout,
@@ -979,8 +612,7 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
     stdoutInvalidUtf8: false,
     stderrInvalidUtf8: false,
   });
-  const blockedReason =
-    "This database has migrations that onicode@0.1.8 does not know: 79_example.";
+  const blockedReason = "This database has migrations that onicode@0.1.8 does not know: 79_example.";
 
   it.effect.each([
     {
@@ -1008,19 +640,6 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
       preflight: preflightOutput("", 1),
       failure:
         "onicode@0.1.8 could not confirm it supports this database (its check exited with code 1), so onicode did not switch to it.",
-    },
-    {
-      name: "checks 0.8.0, which accepts only protocol 4, with protocol 4",
-      targetVersion: "0.8.0",
-      launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-      preflight: preflightOutput(
-        JSON.stringify({
-          status: "ready",
-          version: "0.8.0",
-          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-        }),
-      ),
-      failure: undefined,
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.
@@ -1066,24 +685,17 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
         logsDir: baseDir,
         databasePath,
         serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+        channel: undefined,
         requestedVersion: targetVersion,
         allowDowngrade: true,
         assumeYes: true,
       }).pipe(
         Effect.exit,
-        Effect.provideService(HostProcess.Environment, { PATH: "", XDG_CONFIG_HOME: baseDir }),
         Effect.provide(
           Layer.mergeAll(
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({
-                env: { HOME: baseDir, PATH: "", XDG_CONFIG_HOME: baseDir },
-              }),
-            ),
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),
-            Layer.succeed(HostProcess.HomeDirectory, baseDir),
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: baseDir } })),
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make(() => Effect.die("unexpected release lookup")),
@@ -1110,6 +722,7 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
     ),
   );
+
   it.effect("does not blame GH_TOKEN when a custom release base URL answers 401", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1122,6 +735,7 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
         logsDir: baseDir,
         databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
         serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+        channel: undefined,
         requestedVersion: "99.0.0",
         allowDowngrade: false,
         assumeYes: true,

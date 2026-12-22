@@ -8,13 +8,12 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ModelSelection,
-  type ThreadAccountRouting,
   type ThreadId,
 } from "@onicode/contracts";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
-import { getMessages, msg } from "gt-react-native";
+import { type M, msg } from "gt-react-native";
 import { appAtomRegistry } from "./atom-registry";
 import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from "./queued-run-edit";
 import { readEnvironmentScope } from "./session";
@@ -32,7 +31,7 @@ export function selectThreadModel(
     readonly draftKey?: string;
   },
   value: ModelSelection,
-  accountRouting?: ThreadAccountRouting | null,
+  m: M,
 ): void {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   // Its own object, so an older reply for an equal pick cannot release this one.
@@ -43,10 +42,7 @@ export function selectThreadModel(
     getQueuedRunEdit(threadKey),
   );
   if (draftKey !== threadKey && isQueuedRunEditSaving(threadKey)) return;
-  updateComposerDraftSettings(draftKey, {
-    modelSelection,
-    ...(accountRouting !== undefined ? { accountRouting } : {}),
-  });
+  updateComposerDraftSettings(draftKey, { modelSelection });
   if (draftKey !== threadKey) return;
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   // Another instance replaces the live session, which may hold an open question; that pick
@@ -60,21 +56,13 @@ export function selectThreadModel(
   void runAtomCommand(
     appAtomRegistry,
     threadEnvironment.setModelSelection,
-    {
-      environmentId: ref.environmentId,
-      input: {
-        threadId: ref.threadId,
-        modelSelection,
-        ...(accountRouting !== undefined ? { accountRouting } : {}),
-      },
-    },
+    { environmentId: ref.environmentId, input: { threadId: ref.threadId, modelSelection } },
     { label: "change model", reportFailure: true, reportDefect: true },
-  ).then(async (result) => {
+  ).then((result) => {
     // Released on the reply, so a later change from another client shows.
     if (result._tag === "Success") {
       releaseComposerDraftModelSelection(threadKey, modelSelection);
     } else if (!isAtomCommandInterrupted(result)) {
-      const m = await getMessages();
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         m(msg("Could not apply model selection")),

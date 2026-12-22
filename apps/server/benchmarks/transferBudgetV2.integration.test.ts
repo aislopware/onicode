@@ -114,7 +114,6 @@ const CLIENT_BOUNDED_OPT_INS = {
   pruneOffWindowMessages: "1",
   deferWork: "1",
   deferTurns: "1",
-  historyGaps: "1",
   historyGap: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
@@ -146,8 +145,6 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptTextDeltas: true,
   acceptCompactItemBodies: true,
   acceptPrunedOffWindowMessages: true,
-  acceptCodeModeProgress: true,
-  acceptHistoryGaps: true,
   acceptHistoryGap: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
@@ -260,6 +257,7 @@ const layerAuth = Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
     Effect.provideService(EnvironmentAuthenticatedPrincipal, {
       sessionId: AuthSessionId.make("transfer-session"),
       subject: "transfer-test",
+      method: "browser-session-cookie",
       scopes: new Set([AuthOrchestrationReadScope]),
     }),
   ),

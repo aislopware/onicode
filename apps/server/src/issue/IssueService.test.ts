@@ -3,12 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Scheduler from "effect/Scheduler";
-import * as TestClock from "effect/testing/TestClock";
 import {
   EventId,
   IssueTrackerAccountId,
@@ -31,9 +27,9 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
-import IssueTrackerBindingsMigration from "../persistence/Migrations/102_IssueTrackerBindings.ts";
-import IssueTrackerAdditionalScopesMigration from "../persistence/Migrations/108_IssueTrackerAdditionalScopes.ts";
-import IssueTrackerAccountsMigration from "../persistence/Migrations/113_IssueTrackerAccounts.ts";
+import IssueTrackerBindingsMigration from "../persistence/Migrations/097_IssueTrackerBindings.ts";
+import IssueTrackerAdditionalScopesMigration from "../persistence/Migrations/103_IssueTrackerAdditionalScopes.ts";
+import IssueTrackerAccountsMigration from "../persistence/Migrations/109_IssueTrackerAccounts.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { normalizeGitRemoteUrl } from "@onicode/shared/git";
 
@@ -56,24 +52,13 @@ function fakeStandaloneTracker(
   return {
     ...fakeTracker({
       getViewer: () => Effect.succeed("usr_julius"),
-      // As Linear does: the connected workspace, or a key it was renamed from.
       getIssue: (input) =>
-        input.workspace === undefined ||
-        ["acme", "acme-old"].includes(input.workspace.toLowerCase())
-          ? Effect.succeed({
-              ...issue(input.key),
-              url: `https://linear.app/acme/issue/${input.key}/canonical-title`,
-              displayKey: input.key,
-              viewer: "usr_julius",
-            })
-          : Effect.fail(
-              new IssueTrackerError({
-                tracker: LINEAR,
-                operation: "getIssue",
-                reason: "not-found",
-                detail: "This issue link names another Linear workspace than the connected one.",
-              }),
-            ),
+        Effect.succeed({
+          ...issue(input.key),
+          url: `https://linear.app/acme/issue/${input.key}/canonical-title`,
+          displayKey: input.key,
+          viewer: "usr_julius",
+        }),
       ...overrides,
     }),
     kind: LINEAR,
@@ -90,8 +75,6 @@ function fakeStandaloneTracker(
         ["https://linear.app/acme/issue/ENG-1/issue-title", "acme"],
         ["https://linear.app/acme/issue/ENG-1/canonical-title", "acme"],
         ["https://linear.app/other-workspace/issue/ENG-1/old-title", "other-workspace"],
-        ["https://linear.app/Acme/issue/ENG-1/old-title", "Acme"],
-        ["https://linear.app/acme-old/issue/ENG-1/old-title", "acme-old"],
         ["https://linear.app/other-workspace/issue/ENG-1/canonical-title", "other-workspace"],
       ]);
       const workspace = links.get(url.href);
@@ -267,11 +250,6 @@ function makeService(input: {
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
   readonly unreadableBindings?: boolean;
-  /** Accounts added beside each tracker's first. */
-  readonly accounts?: ReadonlyArray<{
-    readonly tracker: IssueTrackerKind;
-    readonly accountId: IssueTrackerAccountId;
-  }>;
 }) {
   return Effect.gen(function* () {
     const bindingsLayer = Layer.effect(
@@ -283,13 +261,6 @@ function makeService(input: {
           yield* IssueTrackerAccountsMigration;
         }
         const repo = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
-        for (const account of input.accounts ?? []) {
-          yield* repo.addAccount({
-            tracker: account.tracker,
-            accountId: account.accountId,
-            createdAt: "2026-07-01T00:00:00Z",
-          });
-        }
         for (const [id, binding] of Object.entries(input.bindings ?? {})) {
           yield* repo.set({
             projectId: id as ProjectId,
@@ -408,26 +379,6 @@ describe("IssueService", () => {
         key: "7",
       });
 
-      // A project's host whose tracker is not offered here, as TanStack Source with its flag off,
-      // whether the host is public or vouched for by the project alone.
-      const unoffered = yield* makeService({
-        projects: [
-          project({ id: "lab", repository: "acme/web", provider: "gitlab", host: "gitlab.com" }),
-          project({ id: "own", repository: "acme/web", provider: "gitlab", host: "git.acme.test" }),
-        ],
-        trackers: [fakeTracker()],
-      });
-      for (const url of [
-        "https://gitlab.com/acme/web/-/issues/3",
-        "https://git.acme.test/acme/web/-/issues/3",
-      ]) {
-        expect(yield* Effect.flip(unoffered.resolveUrl(url))).toMatchObject({
-          _tag: "IssueUnavailableError",
-          reason: "tracker-unsupported",
-          tracker: "gitlab",
-        });
-      }
-
       // A fork lists its upstream's issues and its own, counted once, and may write to both.
       const fork = project({ id: "fork", repository: "acme/web" });
       const forked = yield* makeService({
@@ -471,72 +422,6 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "reads a summary without the conversation, trimming a tracker that has no summary",
-    () =>
-      Effect.gen(function* () {
-        const reads: string[] = [];
-        const conversation = {
-          ...issue("4"),
-          body: "A long body",
-          comments: [
-            { id: "c1", author: null, body: "hi", createdAt: issue("4").createdAt, url: null },
-          ],
-        };
-        const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "4" };
-        const expected = {
-          tracker: "github",
-          host: "github.com",
-          scope: "acme/web",
-          key: "4",
-          displayKey: "#4",
-          title: "Issue 4",
-          commentCount: 0,
-        };
-        const projects = [project({ id: "web", repository: "acme/web" })];
-
-        const withSummary = yield* makeService({
-          projects,
-          trackers: [
-            fakeTracker({
-              getIssue: () => Effect.sync(() => (reads.push("detail"), conversation)),
-              getIssueSummary: () => Effect.sync(() => (reads.push("summary"), conversation)),
-            }),
-          ],
-        });
-        const summary = yield* withSummary.summary(ref);
-        expect(summary).toMatchObject(expected);
-        expect(reads).toEqual(["summary"]);
-
-        const withoutSummary = yield* makeService({
-          projects,
-          trackers: [fakeTracker({ getIssue: () => Effect.succeed(conversation) })],
-        });
-        const trimmed = yield* withoutSummary.summary(ref);
-        expect(trimmed).toMatchObject(expected);
-        expect(Object.keys(summary).sort()).toEqual(Object.keys(trimmed).sort());
-        expect(trimmed).not.toHaveProperty("body");
-        expect(trimmed).not.toHaveProperty("comments");
-      }),
-  );
-
-  it.effect("names the host when no project is on a GitHub issue URL's host", () =>
-    Effect.gen(function* () {
-      const service = yield* makeService({
-        projects: [project({ id: "folder" })],
-        trackers: [fakeTracker()],
-      });
-      const failure = yield* Effect.flip(
-        service.resolveUrl("https://github.com/acme/web/issues/1", "folder" as ProjectId),
-      );
-      expect(failure).toMatchObject({
-        _tag: "IssueOperationError",
-        operation: "resolveUrl",
-        detail: expect.stringContaining("github.com"),
-      });
-    }),
-  );
-
   it.effect("reads an unowned repository's issue URL through a same-host project, read-only", () =>
     Effect.gen(function* () {
       // `web` tracks acme/web; `group` is a plain folder with no repository identity of its own.
@@ -557,7 +442,6 @@ describe("IssueService", () => {
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;
-      let summaryReads = 0;
       const service = yield* makeService({
         projects: [
           project({ id: "web", repository: "acme/web" }),
@@ -566,7 +450,6 @@ describe("IssueService", () => {
         trackers: [
           fakeTracker({
             getIssue: (input) => Effect.sync(() => (reads++, issue(input.key))),
-            getIssueSummary: (input) => Effect.sync(() => (summaryReads++, issue(input.key))),
           }),
         ],
       });
@@ -584,27 +467,15 @@ describe("IssueService", () => {
       expect(reads).toBe(1);
       yield* service.detail({ ...ref, key: "43" });
       expect(reads).toBe(2);
-      // Another workspace's issue with the same key is another issue.
-      yield* service.detail({ ...ref, workspace: "other" });
-      expect(reads).toBe(3);
-      // Linked rows poll the summary, which shares its reads the same way.
-      yield* Effect.all([service.summary(ref), service.summary(ref)], {
-        concurrency: "unbounded",
-      });
-      expect(summaryReads).toBe(1);
 
       yield* service.comment({ ...ref, body: "Repro attached." });
       yield* service.detail(ref);
-      yield* service.summary(ref);
-      expect(reads).toBe(4);
-      expect(summaryReads).toBe(2);
+      expect(reads).toBe(3);
 
       // An explicit refresh sees what changed on the tracker itself.
       yield* service.detail({ ...ref, refresh: true });
       yield* service.detail(ref);
-      yield* service.summary(ref);
-      expect(reads).toBe(5);
-      expect(summaryReads).toBe(3);
+      expect(reads).toBe(4);
     }).pipe(Effect.scoped),
   );
 
@@ -754,20 +625,6 @@ describe("IssueService with a standalone tracker", () => {
             },
           },
         });
-      // As Linear does, each account refuses an issue outside its own workspace.
-      const inOwnWorkspace = (workspace: string | undefined) =>
-        Effect.flatMap(asWhom, (account) => {
-          const own = account === "first" ? "acme" : "other-workspace";
-          return workspace !== undefined && workspace.toLowerCase() !== own
-            ? Effect.fail(fail("not-found"))
-            : Effect.succeed({ account, workspace: own });
-        });
-      const readInOwnWorkspace: IssueTrackerApi["getIssue"] = (input) =>
-        Effect.map(inOwnWorkspace(input.workspace), ({ account, workspace }) => ({
-          ...issue(input.key),
-          title: account,
-          url: `https://linear.app/${workspace}/issue/${input.key}/canonical-title`,
-        }));
       const calls: string[] = [];
       const service = yield* twoAccounts({
         getViewer: () => Effect.map(asWhom, (account) => `viewer-${account}`),
@@ -776,7 +633,12 @@ describe("IssueService with a standalone tracker", () => {
             calls.push(`${account} ${input.cursor ?? ""}`);
             return { items: [issue("ENG-1")], nextCursor: `${account}-next` };
           }),
-        getIssue: readInOwnWorkspace,
+        getIssue: (input) =>
+          Effect.map(asWhom, (account) => ({
+            ...issue(input.key),
+            title: account,
+            url: `https://linear.app/${account === "first" ? "acme" : "other-workspace"}/issue/${input.key}/canonical-title`,
+          })),
       });
 
       // The same team key on two accounts is two scopes, each with its own cursor and viewer.
@@ -799,118 +661,6 @@ describe("IssueService with a standalone tracker", () => {
           "work" as ProjectId,
         ),
       ).toMatchObject({ projectId: "home", issue: { title: "second" } });
-
-      // Unbound, a link reads and writes as whichever connected account reaches its workspace.
-      const commentedAs: string[] = [];
-      const unbound = yield* makeService({
-        projects: [project({ id: "notes" })],
-        trackers: [
-          fakeStandaloneTracker({
-            getIssue: readInOwnWorkspace,
-            comment: (input) =>
-              Effect.map(inOwnWorkspace(input.workspace), ({ account }) => {
-                commentedAs.push(account);
-              }),
-            listCandidates: (input) =>
-              Effect.map(inOwnWorkspace(input.workspace), ({ account }) => ({
-                labels: [{ name: account, color: null, description: null }],
-                assignees: [],
-                truncated: false,
-              })),
-          }),
-        ],
-        accounts: [{ tracker: LINEAR, accountId: IssueTrackerAccountId.make("second") }],
-      });
-      const unboundLink = yield* unbound.resolveUrl(
-        "https://linear.app/other-workspace/issue/ENG-1/old-title",
-        "notes" as ProjectId,
-      );
-      expect(unboundLink).toMatchObject({
-        projectId: "notes",
-        writable: true,
-        workspace: "other-workspace",
-        issue: { title: "second" },
-      });
-      yield* unbound.comment({ ...unboundLink, body: "Follow-up" });
-      expect(commentedAs).toEqual(["second"]);
-      // Its pickers read the same account's team, not the first account's team of the same key.
-      expect(yield* unbound.candidates(unboundLink)).toMatchObject({
-        labels: [{ name: "second" }],
-      });
-
-      // A refusal on the exact team's account is why the link failed; a miss tries only the rest.
-      const reads: string[] = [];
-      const exactTeam = (failure: (account: string) => IssueTrackerError | null) =>
-        makeService({
-          projects: [project({ id: "notes" }), project({ id: "home" })],
-          trackers: [
-            fakeStandaloneTracker({
-              getIssue: (input) =>
-                Effect.flatMap(asWhom, (account) => {
-                  reads.push(account);
-                  const refused = failure(account);
-                  return refused === null ? readInOwnWorkspace(input) : Effect.fail(refused);
-                }),
-            }),
-          ],
-          bindings: {
-            home: {
-              tracker: LINEAR,
-              accountId: IssueTrackerAccountId.make("second"),
-              scope: "ENG",
-            },
-          },
-          accounts: [{ tracker: LINEAR, accountId: IssueTrackerAccountId.make("second") }],
-        });
-      const otherLink = "https://linear.app/other-workspace/issue/ENG-1/old-title";
-      const rateLimited = yield* exactTeam((account) =>
-        account === "second" ? fail("rate-limited", 60) : null,
-      );
-      expect(
-        yield* Effect.flip(rateLimited.resolveUrl(otherLink, "notes" as ProjectId)),
-      ).toMatchObject({ reason: "rate-limited", retryAt: 60 });
-      expect(reads).toEqual(["second"]);
-      reads.length = 0;
-      const missing = yield* exactTeam(() => fail("not-found"));
-      const missed = yield* Effect.flip(missing.resolveUrl(otherLink, "notes" as ProjectId));
-      expect(missed).toMatchObject({ reason: "not-found" });
-      expect(reads).toEqual(["second", "first"]);
-      // A signed-out account does not hide that a connected one lacks the issue.
-      const signedOut = yield* exactTeam((account) =>
-        fail(account === "first" ? "unauthenticated" : "not-found"),
-      );
-      expect(
-        yield* Effect.flip(signedOut.resolveUrl(otherLink, "notes" as ProjectId)),
-      ).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
-      // With every account tried, why they failed stands: a reconnect prompt, or a rate limit.
-      const bothTeams = (failure: (account: string) => IssueTrackerError) =>
-        makeService({
-          projects: [project({ id: "notes" }), project({ id: "work" }), project({ id: "home" })],
-          trackers: [
-            fakeStandaloneTracker({
-              getIssue: () => Effect.flatMap(asWhom, (account) => Effect.fail(failure(account))),
-            }),
-          ],
-          bindings: {
-            work: { tracker: LINEAR, scope: "ENG" },
-            home: {
-              tracker: LINEAR,
-              accountId: IssueTrackerAccountId.make("second"),
-              scope: "ENG",
-            },
-          },
-          accounts: [{ tracker: LINEAR, accountId: IssueTrackerAccountId.make("second") }],
-        });
-      const allSignedOut = yield* bothTeams(() => fail("unauthenticated"));
-      expect(
-        yield* Effect.flip(allSignedOut.resolveUrl(otherLink, "notes" as ProjectId)),
-      ).toMatchObject({ _tag: "IssueUnavailableError", reason: "unauthenticated" });
-      const limitedAfterSignOut = yield* bothTeams((account) =>
-        account === "first" ? fail("unauthenticated") : fail("rate-limited", 60),
-      );
-      expect(
-        yield* Effect.flip(limitedAfterSignOut.resolveUrl(otherLink, "notes" as ProjectId)),
-      ).toMatchObject({ reason: "rate-limited", retryAt: 60 });
 
       // One refused key leaves the group usable, even on a continuation that skips the other.
       const refusing = (refused: ReadonlyArray<string>) =>
@@ -1053,19 +803,6 @@ describe("IssueService with a standalone tracker", () => {
       });
       expect((yield* bound.projectScope("web" as ProjectId)).scope).toBe("ENG");
       expect((yield* bound.projectScope("web" as ProjectId, { key: "ops-12" })).scope).toBe("OPS");
-      expect(
-        (yield* bound.projectScope("web" as ProjectId, { key: "OPS-12", scope: "ENG" })).scope,
-      ).toBe("OPS");
-      expect(
-        (yield* bound.projectScope("web" as ProjectId, { key: "OPS-12", scope: "acme/web" })).scope,
-      ).toBe("acme/web");
-      expect((yield* bound.projectScope("web" as ProjectId, { scope: "linear:ops" })).scope).toBe(
-        "OPS",
-      );
-      // The tracker prefix narrows the match, so another tracker's scope is not found.
-      expect(
-        yield* bound.projectScope("web" as ProjectId, { scope: "github:OPS" }).pipe(Effect.flip),
-      ).toMatchObject({ reason: "not-found" });
       expect(yield* bound.projectScope("web" as ProjectId, { scope: "ACME/Web" })).toMatchObject({
         tracker: GITHUB,
         host: "github.com",
@@ -1108,12 +845,6 @@ describe("IssueService with a standalone tracker", () => {
         host: "linear.app",
         writable: true,
       });
-      expect(
-        yield* Effect.flip(unbound.resolveUrl("https://linear.app/acme/issue/ENG-1/issue-title")),
-      ).toMatchObject({
-        _tag: "IssueOperationError",
-        detail: expect.stringContaining("Connect a Linear account in Settings and bind a project"),
-      });
       yield* unbound.comment({ ...noProjectRef, body: "Follow-up" });
       yield* unbound.setState({ ...noProjectRef, state: "Done" });
       expect(
@@ -1125,18 +856,6 @@ describe("IssueService with a standalone tracker", () => {
       expect(
         yield* Effect.flip(unbound.detail({ ...noProjectRef, host: "linear.example" })),
       ).toMatchObject({ _tag: "IssueUnavailableError", reason: "tracker-unsupported" });
-      // Another project's team does not make a No project link read-only through that project.
-      const boundElsewhere = yield* makeService({
-        projects,
-        trackers,
-        bindings: { ["web" as ProjectId]: { tracker: LINEAR, scope: "OPS" } },
-      });
-      const elsewhereLink = yield* boundElsewhere.resolveUrl(
-        "https://linear.app/acme/issue/ENG-1/issue-title",
-        "notes" as ProjectId,
-      );
-      expect(elsewhereLink).toMatchObject({ projectId: "notes", scope: "ENG", writable: true });
-      yield* boundElsewhere.comment({ ...elsewhereLink, body: "Follow-up" });
 
       // A project with no remote at all can still be bound, and then has only the standalone one.
       const standaloneOnly = yield* makeService({
@@ -1160,335 +879,5 @@ describe("IssueService with a standalone tracker", () => {
         operation: "listProjects",
       });
     }).pipe(Effect.scoped),
-  );
-
-  it.effect("batches tracker summaries when supported and rejects unsupported trackers", () =>
-    Effect.gen(function* () {
-      const GITLAB = IssueTrackerKind.make("gitlab");
-      const calls: Array<ReadonlyArray<string>> = [];
-      const service = yield* makeService({
-        projects: [
-          project({ id: "gl", repository: "acme/gl", provider: "gitlab", host: "gitlab.com" }),
-          project({ id: "gh", repository: "acme/gh" }),
-        ],
-        trackers: [
-          fakeTracker({
-            kind: GITLAB,
-            getIssueSummaries: (input) =>
-              Effect.sync(() => {
-                calls.push(input.keys);
-                return input.keys.map((key) => issue(key));
-              }),
-          }),
-          fakeTracker({ kind: GITHUB }),
-        ],
-      });
-
-      const batch = yield* service.summaries({
-        projectId: "gl" as ProjectId,
-        tracker: GITLAB,
-        host: "gitlab.com",
-        scope: "acme/gl",
-        keys: ["10", "11"],
-      });
-      expect(calls).toEqual([["10", "11"]]);
-      expect(batch.map((item) => [item.tracker, item.host, item.scope, item.key])).toEqual([
-        [GITLAB, "gitlab.com", "acme/gl", "10"],
-        [GITLAB, "gitlab.com", "acme/gl", "11"],
-      ]);
-
-      const unsupported = yield* Effect.flip(
-        service.summaries({
-          projectId: "gh" as ProjectId,
-          tracker: GITHUB,
-          host: "github.com",
-          scope: "acme/gh",
-          keys: ["1"],
-        }),
-      );
-      expect(unsupported).toMatchObject({
-        _tag: "IssueOperationError",
-        operation: "summaries",
-      });
-    }),
-  );
-
-  it.effect("invalidates a cached summary when a fresh detail read misses the detail cache", () =>
-    Effect.gen(function* () {
-      let version = 1;
-      let summaryReads = 0;
-      const service = yield* makeService({
-        projects: [project({ id: "web", repository: "acme/web" })],
-        trackers: [
-          fakeTracker({
-            getIssueSummary: (input) =>
-              Effect.sync(() => {
-                summaryReads += 1;
-                return {
-                  ...issue(input.key),
-                  updatedAt: `2026-04-0${version}T00:00:00.000Z`,
-                };
-              }),
-            getIssue: (input) =>
-              Effect.sync(() => ({
-                ...issue(input.key),
-                updatedAt: `2026-04-0${version}T00:00:00.000Z`,
-              })),
-          }),
-        ],
-      });
-      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
-      // Sidebar warms summaryCache at version 1; then the issue updates externally before detail opens.
-      expect((yield* service.summary(ref)).updatedAt).toBe("2026-04-01T00:00:00.000Z");
-      version = 2;
-      expect((yield* service.detail(ref)).updatedAt).toBe("2026-04-02T00:00:00.000Z");
-      // Follow-up summary refresh triggered by detail.onAnswer must not read stale version 1 back.
-      expect((yield* service.summary(ref)).updatedAt).toBe("2026-04-02T00:00:00.000Z");
-      expect(summaryReads).toBe(2);
-    }),
-  );
-
-  it.effect(
-    "shares summaryCache across summaries and summary, coalesces concurrent misses, and guards against stale writes during invalidation",
-    () =>
-      Effect.gen(function* () {
-        const GITLAB = IssueTrackerKind.make("gitlab");
-        const batchCalls: Array<ReadonlyArray<string>> = [];
-        let singleCalls = 0;
-        let version = 1;
-        let failNextBatch = false;
-        const omittedKeys = new Set<string>(["99"]);
-        const gates: Array<{
-          readonly entered: Deferred.Deferred<void>;
-          readonly release?: Deferred.Deferred<void>;
-        }> = [];
-
-        const service = yield* makeService({
-          projects: [
-            project({ id: "gl", repository: "acme/gl", provider: "gitlab", host: "gitlab.com" }),
-          ],
-          trackers: [
-            fakeTracker({
-              kind: GITLAB,
-              getIssueSummary: (input) =>
-                Effect.sync(() => {
-                  singleCalls += 1;
-                  return {
-                    ...issue(input.key),
-                    updatedAt: `2026-04-0${version}T00:00:00.000Z`,
-                  };
-                }),
-              getIssueSummaries: (input) =>
-                Effect.gen(function* () {
-                  batchCalls.push([...input.keys]);
-                  const capturedVersion = version;
-                  const shouldFail = failNextBatch;
-                  failNextBatch = false;
-                  const nextGate = gates.shift();
-                  if (nextGate !== undefined) {
-                    yield* Deferred.succeed(nextGate.entered, undefined);
-                    if (nextGate.release !== undefined) yield* Deferred.await(nextGate.release);
-                  }
-                  if (shouldFail) {
-                    return yield* new IssueTrackerError({
-                      tracker: GITLAB,
-                      operation: "getIssueSummaries",
-                      reason: "rate-limited",
-                      detail: "GitLab rate limited",
-                    });
-                  }
-                  return input.keys
-                    .filter((key) => !omittedKeys.has(key))
-                    .map((key) => ({
-                      ...issue(key),
-                      updatedAt: `2026-04-0${capturedVersion}T00:00:00.000Z`,
-                    }));
-                }),
-              getIssue: (input) =>
-                Effect.sync(() => ({
-                  ...issue(input.key),
-                  updatedAt: `2026-04-0${version}T00:00:00.000Z`,
-                })),
-            }),
-          ],
-        });
-
-        const base = {
-          projectId: "gl" as ProjectId,
-          tracker: GITLAB,
-          host: "gitlab.com",
-          scope: "acme/gl",
-        };
-
-        // Warm key "10" via single summary, then batch ["10", "11"]: only miss "11" is fetched.
-        expect((yield* service.summary({ ...base, key: "10" })).key).toBe("10");
-        const firstBatch = yield* service.summaries({ ...base, keys: ["10", "11"] });
-        expect(firstBatch.map((item) => item.key)).toEqual(["10", "11"]);
-        expect(batchCalls).toEqual([["11"]]);
-
-        // Key "11" populated by summaries is now served from summaryCache for both summary and summaries.
-        expect((yield* service.summary({ ...base, key: "11" })).key).toBe("11");
-        expect(singleCalls).toBe(1);
-        const secondBatch = yield* service.summaries({ ...base, keys: ["10", "11"] });
-        expect(secondBatch.map((item) => item.key)).toEqual(["10", "11"]);
-        expect(batchCalls).toEqual([["11"]]);
-
-        // Case-insensitive duplicates within one batch deduplicate without self-deadlocking.
-        const deduped = yield* service.summaries({ ...base, keys: ["abc", "ABC"] });
-        expect(deduped.map((item) => item.key)).toEqual(["abc"]);
-        expect(batchCalls).toEqual([["11"], ["abc"]]);
-
-        // Concurrent overlapping batches coalesce misses so key "12" is only fetched once.
-        const overlapGate1 = yield* Deferred.make<void>();
-        const overlapEntered1 = yield* Deferred.make<void>();
-        const overlapEntered2 = yield* Deferred.make<void>();
-        gates.push(
-          { entered: overlapEntered1, release: overlapGate1 },
-          { entered: overlapEntered2 },
-        );
-        const fiber1 = yield* Effect.forkChild(service.summaries({ ...base, keys: ["12", "13"] }));
-        yield* Deferred.await(overlapEntered1);
-        const fiber2 = yield* Effect.forkChild(service.summaries({ ...base, keys: ["12", "14"] }));
-        yield* Deferred.await(overlapEntered2);
-        expect(batchCalls).toEqual([["11"], ["abc"], ["12", "13"], ["14"]]);
-        yield* Deferred.succeed(overlapGate1, undefined);
-        expect((yield* Fiber.join(fiber1)).map((item) => item.key)).toEqual(["12", "13"]);
-        expect((yield* Fiber.join(fiber2)).map((item) => item.key)).toEqual(["12", "14"]);
-
-        // An invalidation while summaries is in flight prevents stale results from poisoning summaryCache.
-        const staleGate = yield* Deferred.make<void>();
-        const staleEntered = yield* Deferred.make<void>();
-        gates.push({ entered: staleEntered, release: staleGate });
-        const staleFiber = yield* Effect.forkChild(service.summaries({ ...base, keys: ["20"] }));
-        yield* Deferred.await(staleEntered);
-        version = 2;
-        expect((yield* service.detail({ ...base, key: "20" })).updatedAt).toBe(
-          "2026-04-02T00:00:00.000Z",
-        );
-        yield* Deferred.succeed(staleGate, undefined);
-        expect((yield* Fiber.join(staleFiber))[0]?.updatedAt).toBe("2026-04-01T00:00:00.000Z");
-        // Next summaries read must miss cache and return fresh version 2 instead of stale version 1.
-        const fresh = yield* service.summaries({ ...base, keys: ["20"] });
-        expect(fresh[0]?.updatedAt).toBe("2026-04-02T00:00:00.000Z");
-
-        // If the lead batch fiber is interrupted, a waiting fiber retries and still resolves its key.
-        const interruptGate = yield* Deferred.make<void>();
-        const interruptEntered = yield* Deferred.make<void>();
-        const waiterEntered = yield* Deferred.make<void>();
-        gates.push({ entered: interruptEntered, release: interruptGate });
-        const leadFiber = yield* Effect.forkChild(service.summaries({ ...base, keys: ["30"] }));
-        yield* Deferred.await(interruptEntered);
-        gates.push({ entered: waiterEntered });
-        const waiterFiber = yield* Effect.forkChild(
-          service.summaries({ ...base, keys: ["30", "31"] }),
-        );
-        yield* Deferred.await(waiterEntered);
-        yield* Fiber.interrupt(leadFiber);
-        expect((yield* Fiber.join(waiterFiber)).map((item) => item.key)).toEqual(["30", "31"]);
-
-        // A lead-fiber non-interrupt failure propagates to coalesced waiters and clears inFlightSummaries.
-        const errorGate = yield* Deferred.make<void>();
-        const errorEntered = yield* Deferred.make<void>();
-        const errorWaiterEntered = yield* Deferred.make<void>();
-        failNextBatch = true;
-        gates.push({ entered: errorEntered, release: errorGate }, { entered: errorWaiterEntered });
-        const failLead = yield* Effect.forkChild(service.summaries({ ...base, keys: ["40"] }));
-        yield* Deferred.await(errorEntered);
-        const failWaiter = yield* Effect.forkChild(
-          service.summaries({ ...base, keys: ["40", "41"] }),
-        );
-        yield* Deferred.await(errorWaiterEntered);
-        yield* Deferred.succeed(errorGate, undefined);
-        const leadErr = yield* Effect.flip(Fiber.join(failLead));
-        const waiterErr = yield* Effect.flip(Fiber.join(failWaiter));
-        expect(leadErr).toMatchObject({ _tag: "IssueOperationError", reason: "rate-limited" });
-        expect(waiterErr).toMatchObject({ _tag: "IssueOperationError", reason: "rate-limited" });
-        // Retry after the error succeeds cleanly without hanging on stale inFlightSummaries.
-        expect((yield* service.summaries({ ...base, keys: ["40"] })).map((i) => i.key)).toEqual([
-          "40",
-        ]);
-
-        // Omitted keys (e.g. oversized GitLab issues) wake coalesced waiters cleanly.
-        const omitGate = yield* Deferred.make<void>();
-        const omitEntered = yield* Deferred.make<void>();
-        const omitWaiterEntered = yield* Deferred.make<void>();
-        gates.push({ entered: omitEntered, release: omitGate }, { entered: omitWaiterEntered });
-        const omitLead = yield* Effect.forkChild(service.summaries({ ...base, keys: ["99"] }));
-        yield* Deferred.await(omitEntered);
-        const omitWaiter = yield* Effect.forkChild(
-          service.summaries({ ...base, keys: ["99", "50"] }),
-        );
-        yield* Deferred.await(omitWaiterEntered);
-        yield* Deferred.succeed(omitGate, undefined);
-        expect(yield* Fiber.join(omitLead)).toEqual([]);
-        expect((yield* Fiber.join(omitWaiter)).map((item) => item.key)).toEqual(["50"]);
-
-        // An older in-flight batch must not overwrite a newer single-summary read in summaryCache.
-        version = 1;
-        const raceGate = yield* Deferred.make<void>();
-        const raceEntered = yield* Deferred.make<void>();
-        gates.push({ entered: raceEntered, release: raceGate });
-        const slowBatch = yield* Effect.forkChild(service.summaries({ ...base, keys: ["60"] }));
-        yield* Deferred.await(raceEntered);
-        version = 2;
-        expect((yield* service.summary({ ...base, key: "60" })).updatedAt).toBe(
-          "2026-04-02T00:00:00.000Z",
-        );
-        yield* Deferred.succeed(raceGate, undefined);
-        expect((yield* Fiber.join(slowBatch))[0]?.updatedAt).toBe("2026-04-01T00:00:00.000Z");
-        expect((yield* service.summary({ ...base, key: "60" })).updatedAt).toBe(
-          "2026-04-02T00:00:00.000Z",
-        );
-        expect((yield* service.summaries({ ...base, keys: ["60"] }))[0]?.updatedAt).toBe(
-          "2026-04-02T00:00:00.000Z",
-        );
-
-        // Even after the newer single-summary cache entry expires, activeSummaryReads marking
-        // prevents the older in-flight batch from repopulating stale version 1 into summaryCache.
-        version = 1;
-        const expiredGate = yield* Deferred.make<void>();
-        const expiredEntered = yield* Deferred.make<void>();
-        gates.push({ entered: expiredEntered, release: expiredGate });
-        const expiredBatch = yield* Effect.forkChild(service.summaries({ ...base, keys: ["61"] }));
-        yield* Deferred.await(expiredEntered);
-        version = 2;
-        expect((yield* service.summary({ ...base, key: "61" })).updatedAt).toBe(
-          "2026-04-02T00:00:00.000Z",
-        );
-        yield* TestClock.adjust("31 seconds");
-        yield* Deferred.succeed(expiredGate, undefined);
-        expect((yield* Fiber.join(expiredBatch))[0]?.updatedAt).toBe("2026-04-01T00:00:00.000Z");
-        version = 3;
-        expect((yield* service.summary({ ...base, key: "61" })).updatedAt).toBe(
-          "2026-04-03T00:00:00.000Z",
-        );
-
-        // Even under MaxOpsBeforeYield = 1, a concurrent detail invalidation cannot land between
-        // the batch's invalidation/Cache.has check and Cache.set to leave stale v1 cached.
-        const raceKeys = Array.from({ length: 12 }, (_, idx) => `${70 + idx}`);
-        version = 1;
-        const yieldGate = yield* Deferred.make<void>();
-        const yieldEntered = yield* Deferred.make<void>();
-        gates.push({ entered: yieldEntered, release: yieldGate });
-        const yieldBatch = yield* service
-          .summaries({ ...base, keys: raceKeys })
-          .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1), Effect.forkChild);
-        yield* Deferred.await(yieldEntered);
-        version = 2;
-        const detailFibers = yield* Effect.forEach(raceKeys, (key) =>
-          service
-            .detail({ ...base, key })
-            .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1), Effect.forkChild),
-        );
-        yield* Deferred.succeed(yieldGate, undefined);
-        yield* Fiber.join(yieldBatch);
-        yield* Effect.forEach(detailFibers, Fiber.join);
-        version = 3;
-        for (const key of raceKeys) {
-          expect((yield* service.summary({ ...base, key })).updatedAt).toBe(
-            "2026-04-03T00:00:00.000Z",
-          );
-        }
-      }),
   );
 });

@@ -9,7 +9,6 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
-    scan: null as ((event: { readonly data: string }) => void) | null,
     isFocused: true,
     navigation: {
       canGoBack: () => true,
@@ -23,6 +22,7 @@ const { Children, harness } = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+  ActivityIndicator: () => null,
   View: Children,
   Pressable: Children,
   Linking: { openSettings: vi.fn() },
@@ -43,17 +43,16 @@ vi.mock("@react-navigation/native", () => ({
   useRoute: () => ({ name: "ConnectionsNew" }),
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
+vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
-  CameraView: (props: { onBarcodeScanned: (event: { readonly data: string }) => void }) => {
-    harness.scan = props.onBarcodeScanned;
-    return null;
-  },
-  useCameraPermissions: () => [{ granted: true }, vi.fn()],
+  CameraView: () => null,
+  useCameraPermissions: () => [null, vi.fn()],
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
   NotificationFeedbackType: { Success: "success", Error: "error" },
 }));
+vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -105,11 +104,16 @@ vi.mock("../settings/settings-navigation", () => ({
 vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => false,
 }));
-vi.mock("./TailnetDevicesSection", () => ({ TailnetDevicesSection: () => null }));
-vi.mock("./ProfileDiscoveredPeersSection", () => ({ ProfileDiscoveredPeersSection: () => null }));
+vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
+vi.mock("../layout/account-presentation", () => ({ openAccount: vi.fn() }));
+vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
+vi.mock("./environmentSections", () => ({
+  splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),
+}));
 vi.mock("./devAutoConnect", () => ({
   autoConnectReport: () => ({ connecting: false, error: null }),
   devAutoConnectAttemptAtom: {},
+  pairingLinksAllowed: () => __DEV__,
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   setPendingConnectionError: (message: string | null) => {
@@ -127,27 +131,6 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 }));
 
 import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
-
-it("pairs as soon as a pairing QR code is scanned", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  harness.pendingConnectionError = null;
-  harness.connectPress.mockResolvedValue({ ok: false, error: null });
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-
-  await act(async () =>
-    harness.scan?.({
-      data: "onicode://pair?pairingUrl=http%3A%2F%2F100.64.0.2%3A3773%2Fpair%23token%3Dabc",
-    }),
-  );
-  expect(harness.connectPress).toHaveBeenCalledWith(
-    "http://100.64.0.2:3773/pair#token=abc",
-    undefined,
-  );
-
-  act(() => root.unmount());
-});
 
 it("splits a pasted pairing link and preserves the code during address edits", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

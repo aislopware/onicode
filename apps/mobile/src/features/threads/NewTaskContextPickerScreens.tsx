@@ -20,7 +20,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
+
 import { useRef, useState, type ReactNode } from "react";
 import { sanitizeNewRefName } from "@onicode/shared/git";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -37,8 +37,6 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
 import { useRefreshBranchesOnFocus } from "./use-refresh-branches-on-focus";
-import { hourCycleOption } from "./messageTimestamp";
-import { useSystem24HourClock } from "./useMessageTimeFormatter";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { branchBadgeLabel, useNewTaskFlow } from "./new-task-flow-provider";
@@ -70,8 +68,6 @@ function EnvironmentPickerRow(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const is24Hour = useSystem24HourClock();
-  const locale = useFormattingLocale();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
@@ -80,9 +76,6 @@ function EnvironmentPickerRow(props: {
   const status =
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
-  const retryTime = state.retryAt
-    ? new Date(state.retryAt).toLocaleTimeString(locale, hourCycleOption(is24Hour))
-    : null;
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
@@ -154,10 +147,10 @@ function EnvironmentPickerRow(props: {
           ) : (
             <Text className="text-sm text-foreground-muted">{status}</Text>
           )}
-          {retryTime ? (
+          {state.retryAt ? (
             <Text className="text-sm text-foreground-muted">
               <T>
-                Next reconnect at <Var>{retryTime}</Var>
+                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>
               </T>
             </Text>
           ) : null}
@@ -619,7 +612,6 @@ export function BranchPickerScreen(props: {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={branchListContentStyle}
         data={props.branches}
-        recycleItems={false}
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         keyboardShouldPersistTaps="handled"
         keyExtractor={(branch) =>

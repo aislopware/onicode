@@ -16,9 +16,46 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
-import * as BootService from "../service/bootService.ts";
+import * as BootService from "../cloud/bootService.ts";
 import { upsertServiceEnv } from "./service.ts";
-import { statusCommand, upCommand } from "./up.ts";
+import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
+
+const none = Option.none<boolean>();
+
+it.each([
+  {
+    label: "a new machine starts from T3 Connect and asks",
+    setup: { installed: false, connect: false, lan: false },
+    flags: { connect: none, lan: none },
+    expected: { routes: { connect: true, lan: false }, ask: ["connect", "lan"] },
+  },
+  {
+    label: "a build without T3 Connect never offers it",
+    setup: { installed: false, connect: null, lan: false },
+    flags: { connect: none, lan: none },
+    expected: { routes: { connect: false, lan: false }, ask: ["lan"] },
+  },
+  {
+    label: "a rerun starts from the current setup",
+    setup: { installed: true, connect: false, lan: true },
+    flags: { connect: none, lan: none },
+    expected: { routes: { connect: false, lan: true }, ask: ["connect", "lan"] },
+  },
+  {
+    label: "a route flag on a new machine turns on only that route",
+    setup: { installed: false, connect: false, lan: false },
+    flags: { connect: none, lan: Option.some(true) },
+    expected: { routes: { connect: false, lan: true }, ask: [] },
+  },
+  {
+    label: "a route flag asks nothing and keeps the other route",
+    setup: { installed: true, connect: true, lan: true },
+    flags: { connect: none, lan: Option.some(false) },
+    expected: { routes: { connect: true, lan: false }, ask: [] },
+  },
+])("$label", ({ setup, flags, expected }) => {
+  expect(planRoutes(setup, flags)).toEqual(expected);
+});
 
 const SERVICE = {
   supported: true,
@@ -27,6 +64,43 @@ const SERVICE = {
   unitPath: "/home/me/.config/systemd/user/onicode.service",
   logPath: "/home/me/.onicode/userdata/logs/boot-service.log",
 } as const;
+
+it.each([
+  {
+    label: "a CLI managed link",
+    cliDesired: true,
+    cliMode: "managed",
+    managedTunnel: false,
+    revoked: false,
+    on: true,
+  },
+  {
+    label: "a link the app made",
+    cliDesired: false,
+    cliMode: "managed",
+    managedTunnel: true,
+    revoked: false,
+    on: true,
+  },
+  {
+    label: "a publish-only link with an old tunnel config",
+    cliDesired: true,
+    cliMode: "publish_only",
+    managedTunnel: true,
+    revoked: false,
+    on: false,
+  },
+  {
+    label: "a revoked link",
+    cliDesired: true,
+    cliMode: "managed",
+    managedTunnel: true,
+    revoked: true,
+    on: false,
+  },
+] as const)("T3 Connect is on for $label: $on", ({ label: _, on, ...link }) => {
+  expect(connectEnabled(link)).toBe(on);
+});
 
 // Prompts run only when both streams are terminals.
 const asTerminal = Effect.acquireRelease(
@@ -106,24 +180,6 @@ it.layer(
       envAfter: "ONICODE_LAN=true\n",
     },
     {
-      label: "the local network closes to all but the tailnet",
-      installed: true,
-      env: "ONICODE_LAN=true\n",
-      args: ["--tailnet-only"],
-      installs: 0,
-      restarts: 1,
-      envAfter: "ONICODE_LAN=false\nONICODE_TAILNET_ONLY=true\n",
-    },
-    {
-      label: "tailnet only opens to the local network",
-      installed: true,
-      env: "ONICODE_LAN=false\nONICODE_TAILNET_ONLY=true\n",
-      args: ["--lan"],
-      installs: 0,
-      restarts: 1,
-      envAfter: "ONICODE_LAN=true\n",
-    },
-    {
       label: "a new service starts with its settings",
       installed: false,
       env: "",
@@ -131,26 +187,6 @@ it.layer(
       installs: 1,
       restarts: 0,
       envAfter: "ONICODE_LAN=true\n",
-    },
-    {
-      label: "a route turns off with no service to run",
-      prints: ["Run `onicode --base-dir <baseDir>` to use Onicode here."],
-      installed: false,
-      env: "ONICODE_LAN=true\n",
-      args: ["--no-lan"],
-      installs: 0,
-      restarts: 0,
-      envAfter: "ONICODE_LAN=false\n",
-    },
-    {
-      label: "a stopped newer service starts as it is",
-      installed: true,
-      status: { current: false, installedVersion: "999.0.0", problems: ["service-stopped"] },
-      env: "ONICODE_LAN=false\n",
-      args: ["--yes"],
-      installs: 0,
-      restarts: 1,
-      envAfter: "ONICODE_LAN=false\n",
     },
     {
       label: "preserves multiline values under keys with punctuation",
@@ -195,59 +231,6 @@ it.layer(
       installs: 0,
       restarts: 0,
       envAfter: "ONICODE_LAN=false\n",
-    },
-    {
-      label: "a service for another home is refused without a restart",
-      installed: true,
-      status: { current: false, otherBaseDir: "/srv/onicode home" },
-      fails: true,
-      answer: "y",
-      env: "ONICODE_LAN=false\n",
-      args: ["--lan"],
-      installs: 0,
-      restarts: 0,
-      envAfter: "ONICODE_LAN=false\n",
-    },
-    {
-      label: "another home's service supplies no local network default",
-      installed: true,
-      status: { current: false, otherBaseDir: "/srv/onicode home" },
-      reportStatus: true,
-      json: {
-        service: { otherBaseDir: "/srv/onicode home" },
-        lan: { enabled: false, inheritedDefault: false },
-      },
-      env: "",
-      args: ["--json"],
-      installs: 0,
-      restarts: 0,
-      envAfter: "",
-    },
-    {
-      label: "status hints keep the caller's --base-dir",
-      installed: true,
-      reportStatus: true,
-      prints: [
-        "Turn it off: `onicode up --base-dir <baseDir> --no-lan`.",
-        "Change access: `onicode up --base-dir <baseDir>`.",
-      ],
-      env: "",
-      args: [],
-      installs: 0,
-      restarts: 0,
-      envAfter: "",
-    },
-    {
-      label: "a host override gets no --no-lan hint it would ignore",
-      installed: true,
-      reportStatus: true,
-      prints: ["overridden · ONICODE_HOST=0.0.0.0"],
-      omits: "--no-lan",
-      env: "ONICODE_HOST=0.0.0.0\n",
-      args: [],
-      installs: 0,
-      restarts: 0,
-      envAfter: "ONICODE_HOST=0.0.0.0\n",
     },
     {
       label: "no service manager still records the choice",
@@ -359,16 +342,10 @@ it.layer(
 });
 
 it("rewrites only the named service.env keys and keeps the user's lines", () => {
-  const before = [
-    "# my settings",
-    "ONICODE_PORT=4000",
-    "export ONICODE_LAN=0",
-    "ONICODE_LAN=1",
-    "",
-  ];
-  expect(
-    upsertServiceEnv(before.join("\n"), { ONICODE_LAN: "true", ONICODE_HOST: undefined }),
-  ).toBe(["# my settings", "ONICODE_PORT=4000", "ONICODE_LAN=true", ""].join("\n"));
+  const before = ["# my settings", "ONICODE_PORT=4000", "export ONICODE_LAN=0", "ONICODE_LAN=1", ""];
+  expect(upsertServiceEnv(before.join("\n"), { ONICODE_LAN: "true", ONICODE_HOST: undefined })).toBe(
+    ["# my settings", "ONICODE_PORT=4000", "ONICODE_LAN=true", ""].join("\n"),
+  );
   expect(upsertServiceEnv("", { ONICODE_LAN: "false" })).toBe("ONICODE_LAN=false\n");
   expect(
     upsertServiceEnv('ONICODE_LAN="a\nb"\nCUSTOM="x\nONICODE_LAN=y"\nONICODE_LAN=true\n', {

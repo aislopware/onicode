@@ -4,7 +4,6 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
-  EventId,
   ExecutionEnvironmentDescriptor,
   MessageId,
   OrchestrationV2DispatchCommandError,
@@ -14,7 +13,6 @@ import {
   ProviderInstanceId,
   RunId,
   ServerConfig,
-  ServerConfigStreamEvent,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -43,7 +41,6 @@ import type {
 import type { WsRpcProtocolClient } from "@onicode/client-runtime/rpc";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@onicode/shared/keybindings";
 import { APP_VERSION } from "~/branding";
-import type { PrimaryEnvironmentTarget } from "~/environments/primary/target";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -52,8 +49,6 @@ import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { RpcSchema } from "effect/rpc";
-
-import { asyncDisposeWithTest, disposeWithTest } from "./render";
 
 export const ENVIRONMENT_ID = EnvironmentId.make("environment-render");
 export const PROJECT_ID = ProjectId.make("project-render");
@@ -76,11 +71,14 @@ const descriptor = {
     freshContext: true,
     worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
+    threadStop: true,
   },
 };
 const auth = {
-  policy: "loopback",
+  policy: "loopback-browser",
   bootstrapMethods: ["one-time-token"],
+  sessionMethods: ["browser-session-cookie"],
+  sessionCookieName: "oni_session",
 };
 
 const readyProvider = (
@@ -113,18 +111,13 @@ const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
-  issueSummaries = supportsIssues,
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: {
-        ...descriptor.capabilities,
-        issues: supportsIssues,
-        issueSummaries,
-      },
+      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
     },
     auth,
     cwd: "/workspace/render",
@@ -141,11 +134,18 @@ const makeServerConfig = (
       otlpMetricsEnabled: false,
     },
     settings,
+    threadSnapshotPagination: true,
+    threadResumeCompletionMarker: true,
+    shellResumeCompletionMarker: true,
   }),
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
 });
 let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
-const serverConfig = (): ServerConfig => baseServerConfig;
+// A server only leaves threads out of the shell when it serves their families.
+const serverConfig = (): ServerConfig =>
+  threads.some((thread) => thread.olderSettled)
+    ? { ...baseServerConfig, shellThreadFamilies: true }
+    : baseServerConfig;
 
 const project: OrchestrationProjectShell = {
   id: PROJECT_ID,
@@ -188,7 +188,7 @@ function userItem(threadId: ThreadId, runId: RunId, id: string, ordinal: number,
   } satisfies OrchestrationV2TurnItem;
 }
 
-export function assistantItem(
+function assistantItem(
   threadId: ThreadId,
   runId: RunId,
   id: string,
@@ -336,7 +336,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   };
 }
 
-export function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
+function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
   const shell = shellOf(thread);
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = thread.items.map(
     (item, position) => ({
@@ -410,33 +410,11 @@ let pendingDispatches: Array<{
   readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
 }> = [];
 let sequence = 1;
-let configGate: Deferred.Deferred<void> | null = null;
-const awaitConfig = Effect.suspend(() =>
-  configGate === null ? Effect.void : Deferred.await(configGate),
-);
-let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
-// The client keeps one connection across a file's tests, so a test's config must reach it live.
-const serverConfigSubscribers = new Set<Queue.Queue<ServerConfigStreamEvent>>();
-const serverConfigSnapshot = (): ServerConfigStreamEvent => ({
-  version: 1,
-  type: "snapshot",
+const configSnapshot = () => ({
+  version: 1 as const,
+  type: "snapshot" as const,
   config: serverConfig(),
 });
-const subscribeServerConfig = () =>
-  Stream.unwrap(
-    awaitConfig.pipe(
-      Effect.map(() =>
-        subscribe([serverConfigSnapshot()], (queue) => {
-          serverConfigSubscribers.add(queue);
-          return () => serverConfigSubscribers.delete(queue);
-        }),
-      ),
-    ),
-  );
-const publishServerConfig = () => {
-  if (configGate !== null) return;
-  for (const queue of serverConfigSubscribers) Queue.offerUnsafe(queue, serverConfigSnapshot());
-};
 const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
   kind: "snapshot",
   snapshot: {
@@ -448,12 +426,23 @@ const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
   },
 });
 const publishSnapshots = () => {
-  publishServerConfig();
+  for (const subscriber of configSubscribers) {
+    Effect.runSync(Queue.offer(subscriber, configSnapshot()));
+  }
   if (shellSubscriber !== null) {
     sequence += 1;
     Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
   }
 };
+const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
+const subscribeConfig = () =>
+  subscribe([configSnapshot()], (queue) => {
+    configSubscribers.add(queue);
+    return () => {
+      configSubscribers.delete(queue);
+    };
+  });
+let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
   Stream.unwrap(
@@ -468,7 +457,7 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
     }),
   );
 
-const handlers: Record<string, RpcHandler> = {
+const handlers: Record<string, (input: never) => unknown> = {
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
   // later command on its thread. Accepted commands' events never arrive.
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -532,8 +521,16 @@ const handlers: Record<string, RpcHandler> = {
       },
     );
   },
-  [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) =>
-    Effect.sync(() => threadFamily(input.threadId)),
+  [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
+    const rootOf = (thread: FakeThread) => parentOf(thread) ?? thread.id;
+    const requested = threads.find((candidate) => candidate.id === input.threadId);
+    return Effect.succeed({
+      snapshotSequence: sequence,
+      threads: requested
+        ? threads.filter((thread) => rootOf(thread) === rootOf(requested)).map(shellOf)
+        : [],
+    });
+  },
   [WS_METHODS.subscribeVcsStatus]: () =>
     subscribe<VcsStatusStreamEvent>([], (queue) => {
       vcsStatusSubscriber = queue;
@@ -541,79 +538,50 @@ const handlers: Record<string, RpcHandler> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
-  [WS_METHODS.subscribeServerConfig]: () => subscribeServerConfig(),
+  [WS_METHODS.subscribeServerConfig]: subscribeConfig,
 };
-
-type RpcHandler = (input: never) => unknown;
-
-// Each method's active `answerRpc` handlers, newest last, so each disposes only its own.
-const answers = new Map<string, Array<{ readonly handler: RpcHandler }>>();
-
-// Ends calls still unanswered when an environment is disposed: the app's query cache outlives the
-// test, and a read it left pending would never be asked again in the next one.
-let unanswered = Deferred.makeUnsafe<never>();
 
 // Unanswered calls stay pending, like a server that has not replied yet.
 const client = new Proxy(handlers, {
-  get: (target, method: string) => {
-    const rpc = WsRpcGroup.requests.get(method);
-    const streams = rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema);
-    const handler =
-      answers.get(method)?.at(-1)?.handler ??
-      target[method] ??
-      (() => (streams ? Stream.never : Effect.never));
-    return (input: never) =>
-      streams
-        ? handler(input)
-        : Effect.raceFirst(handler(input) as Effect.Effect<unknown>, Deferred.await(unanswered));
-  },
+  get: (target, method: string) =>
+    target[method] ??
+    (() => {
+      const rpc = WsRpcGroup.requests.get(method);
+      return rpc && RpcSchema.isStreamSchema(rpc.successSchema) ? Stream.never : Effect.never;
+    }),
 });
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: awaitConfig.pipe(Effect.map(serverConfig)),
-  subscribeServerConfig: () => subscribeServerConfig(),
-  ready: awaitConfig,
+  initialConfig: Effect.sync(serverConfig),
+  subscribeServerConfig: subscribeConfig,
+  ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
-  requestUnanswered: () => Effect.never,
+  awaitingReply: Effect.succeed(false),
   closed: Effect.never,
 };
-
-// Set by `dropConnection`: how the live connection ends, and what its next attempt meets.
-let connectionLost: Deferred.Deferred<never, ConnectionAttemptError> | null = null;
-let reconnectRefusal: ConnectionAttemptError | null = null;
-let markReconnected = () => {};
 
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
 export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
-    Effect.gen(function* () {
-      const refusal = reconnectRefusal;
-      if (refusal !== null) {
-        reconnectRefusal = null;
-        return yield* refusal;
-      }
-      // Like the real driver, a connection is not up until its session is ready.
-      yield* session.ready;
-      const lost = yield* Deferred.make<never, ConnectionAttemptError>();
-      connectionLost = lost;
-      markReconnected();
-      return {
+    // Like the real driver, a connection is not up until its session is ready.
+    session.ready.pipe(
+      Effect.as({
         prepared: {
           environmentId: ENVIRONMENT_ID,
           label: descriptor.label,
           httpBaseUrl: window.location.origin,
           socketUrl: window.location.origin.replace(/^http/, "ws"),
-          httpAuthorization: { _tag: "Bearer" as const, token: "test-token" },
+          httpAuthorization: null,
           target: entry.target,
         },
-        session: { ...session, closed: Deferred.await(lost) },
+        session,
         refusedRouteIds: [],
-      };
-    }),
+      }),
+    ),
   preflight: () => Effect.succeed(true),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
@@ -633,14 +601,6 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
   Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
 );
 
-/** Stands in for the desktop bridge's local-server lookup; the fetch stub serves this origin. */
-export function fakePrimaryEnvironmentTarget(): PrimaryEnvironmentTarget {
-  return {
-    httpBaseUrl: `${window.location.origin}/`,
-    wsBaseUrl: `${window.location.origin.replace(/^http/, "ws")}/`,
-  };
-}
-
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
@@ -651,19 +611,15 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
-    /** False for a server from before `issues.summary`. */
-    readonly issueSummaries?: boolean;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
   },
 ): Disposable {
-  unanswered = Deferred.makeUnsafe<never>();
   threads = fixtures;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
-      options?.issueSummaries,
       options?.settings,
       options?.scratchWorkspaceRoot,
     ),
@@ -690,6 +646,7 @@ export function installFakeEnvironment(
         authenticated: true,
         auth,
         scopes: AuthStandardClientScopes,
+        sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
     }
@@ -698,39 +655,19 @@ export function installFakeEnvironment(
     return realFetch(input, init);
   };
   releaseFirstDiscovery();
-  return disposeWithTest(() => {
-    globalThis.fetch = realFetch;
-    // Stays done until the next install, so a call made in between ends at once too.
-    Deferred.doneUnsafe(unanswered, Effect.die("The test that made this call ended"));
-    threads = [];
-    configGate = null;
-    baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
-    dispatched = [];
-    acceptCommands = false;
-    projects = [project];
-    holdCommand = () => false;
-    pendingDispatches = [];
-    reconnectRefusal = null;
-    publishSnapshots();
-  });
-}
-
-/**
- * Ends the live connection with `lost` and refuses the reconnect with `refusal`, which stops the
- * client retrying. `reconnected` settles once a later retry connects again.
- */
-export async function dropConnection(input: {
-  readonly lost: ConnectionAttemptError;
-  readonly refusal: ConnectionAttemptError;
-}): Promise<{ readonly reconnected: Promise<void> }> {
-  const live = connectionLost;
-  if (live === null) throw new Error("No live connection");
-  reconnectRefusal = input.refusal;
-  const reconnected = new Promise<void>((resolve) => {
-    markReconnected = resolve;
-  });
-  await Effect.runPromise(Deferred.fail(live, input.lost));
-  return { reconnected };
+  return {
+    [Symbol.dispose]: () => {
+      globalThis.fetch = realFetch;
+      threads = [];
+      baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+      dispatched = [];
+      acceptCommands = false;
+      projects = [project];
+      holdCommand = () => false;
+      pendingDispatches = [];
+      publishSnapshots();
+    },
+  };
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */
@@ -754,129 +691,14 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
 }
 
-type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
-
 /** Answers one RPC method with `handler` until disposed. */
-export function answerRpc(
-  method: string,
-  handler: (input: never) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>,
-): Disposable {
-  const entry = { handler };
-  const active = answers.get(method) ?? [];
-  answers.set(method, [...active, entry]);
-  return disposeWithTest(() => {
-    const remaining = (answers.get(method) ?? []).filter((candidate) => candidate !== entry);
-    if (remaining.length > 0) answers.set(method, remaining);
-    else answers.delete(method);
-  });
-}
-
-/** The family read's answer for `threadId`, for a test that holds the read and answers it later. */
-export function threadFamily(threadId: ThreadId) {
-  const rootOf = (thread: FakeThread) => parentOf(thread) ?? thread.id;
-  const requested = threads.find((candidate) => candidate.id === threadId && !candidate.deleted);
+export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
+  const previous = handlers[method];
+  handlers[method] = handler;
   return {
-    snapshotSequence: sequence,
-    threads: requested
-      ? threads
-          .filter((thread) => !thread.deleted && rootOf(thread) === rootOf(requested))
-          .map(shellOf)
-      : [],
+    [Symbol.dispose]: () => {
+      if (previous) handlers[method] = previous;
+      else delete handlers[method];
+    },
   };
-}
-
-/** Lists an installed thread on a shell subscribed in an earlier test, whose snapshot lacks it. */
-export async function emitShellThread(threadId: ThreadId): Promise<void> {
-  const thread = threads.find((candidate) => candidate.id === threadId);
-  if (!thread) throw new Error(`${threadId} is not installed`);
-  if (shellSubscriber === null) return;
-  sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(shellSubscriber, {
-      kind: "thread.updated",
-      sequence,
-      location: "active",
-      thread: shellOf(thread),
-    }),
-  );
-}
-
-async function offerProjectRepositoryIdentity(
-  repositoryIdentity: OrchestrationProjectShell["repositoryIdentity"],
-): Promise<void> {
-  projects = projects.map((entry) =>
-    entry.id === PROJECT_ID ? { ...entry, repositoryIdentity } : entry,
-  );
-  if (shellSubscriber === null) throw new Error("No live shell subscription");
-  await Effect.runPromise(
-    Queue.offer(shellSubscriber, {
-      kind: "snapshot",
-      snapshot: {
-        schemaVersion: 1,
-        snapshotSequence: sequence,
-        projects,
-        threads: [],
-        archivedThreads: [],
-      },
-      resolvedRepositoryIdentityRoots: [project.workspaceRoot],
-    }),
-  );
-}
-
-// Offers the identity change, then waits until the client's project shows it.
-async function offerAndAwaitRepositoryIdentity(
-  repositoryIdentity: OrchestrationProjectShell["repositoryIdentity"] | null,
-): Promise<void> {
-  // Imported here: at module load it would pull the app's state into every fake environment.
-  const { readProjects, subscribeProjects } = await import("~/state/entities");
-  const want = repositoryIdentity !== null;
-  // A test that ended before subscribing only needs the next fake environment to start clean.
-  if (shellSubscriber === null && !want) {
-    projects = projects.map((entry) =>
-      entry.id === PROJECT_ID ? { ...entry, repositoryIdentity: null } : entry,
-    );
-    return;
-  }
-  const settled = (list: ReadonlyArray<{ id: string; repositoryIdentity?: unknown }>) =>
-    list.some((entry) => entry.id === PROJECT_ID && Boolean(entry.repositoryIdentity) === want);
-  let unsubscribe = () => {};
-  const reached = new Promise<void>((resolve) => {
-    unsubscribe = subscribeProjects((list) => {
-      if (settled(list)) resolve();
-    });
-  });
-  try {
-    await offerProjectRepositoryIdentity(repositoryIdentity);
-    if (!settled(readProjects())) await reached;
-  } finally {
-    unsubscribe();
-  }
-}
-
-/**
- * Sends the project's repository identity as the server's enrichment refresh does, after the
- * snapshot. Disposing clears it again: the client keeps a learned identity across snapshots.
- */
-export async function emitProjectRepositoryIdentity(
-  repositoryIdentity: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>,
-): Promise<AsyncDisposable> {
-  await offerAndAwaitRepositoryIdentity(repositoryIdentity);
-  return asyncDisposeWithTest(() => offerAndAwaitRepositoryIdentity(null));
-}
-
-/** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
-export async function emitThreadEvent(
-  threadId: ThreadId,
-  event: Pick<ThreadEvent, "type" | "payload">,
-): Promise<void> {
-  const queue = threadSubscribers.get(threadId);
-  if (!queue) throw new Error(`No live subscription for ${threadId}`);
-  sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(queue, {
-      kind: "event",
-      sequence,
-      event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
-    } as OrchestrationV2ThreadStreamItem),
-  );
 }

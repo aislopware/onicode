@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from "react";
 
+import { isElectron } from "~/env";
+
 import { isMacPlatform, isWindowsPlatform } from "./utils";
 
 const WCO_CLASS_NAME = "wco";
 const ELECTRON_CLASS_NAME = "electron";
 const ELECTRON_WINDOWS_CLASS_NAME = "electron-windows";
-// The desktop app asks macOS for overlay scrollbars, so the page must not draw its own lane.
-const ELECTRON_MAC_CLASS_NAME = "electron-mac";
 // macOS has no overlay API; traffic lights stay inside this topbar at every zoom level.
 const MACOS_TITLEBAR_HEIGHT = 52;
 
@@ -21,16 +21,22 @@ interface NavigatorWithWindowControlsOverlay extends Navigator {
   readonly windowControlsOverlay?: WindowControlsOverlayLike;
 }
 
-function getWindowControlsOverlay(): WindowControlsOverlayLike | null {
-  if (typeof navigator === "undefined") {
-    return null;
-  }
-
-  return (navigator as NavigatorWithWindowControlsOverlay).windowControlsOverlay ?? null;
+function getWindowControlsOverlay(view?: Window): WindowControlsOverlayLike | null {
+  const nav = view?.navigator ?? (typeof navigator === "undefined" ? undefined : navigator);
+  return (nav as NavigatorWithWindowControlsOverlay | undefined)?.windowControlsOverlay ?? null;
 }
 
-function onWindowControlsOverlayGeometryChange(listener: () => void): () => void {
-  const overlay = getWindowControlsOverlay();
+/** Height of the native caption strip drawn over the page, or 0 when the window has none. */
+export function windowControlsOverlayHeight(view?: Window): number {
+  const overlay = getWindowControlsOverlay(view);
+  return overlay?.visible ? overlay.getTitlebarAreaRect().height : 0;
+}
+
+export function onWindowControlsOverlayGeometryChange(
+  listener: () => void,
+  view?: Window,
+): () => void {
+  const overlay = getWindowControlsOverlay(view);
   if (!overlay) {
     return () => {};
   }
@@ -62,7 +68,7 @@ function subscribeTitlebarArea(listener: () => void): () => void {
 }
 
 function getNativeTitlebarHeight(): number {
-  if (isMacPlatform(navigator.platform)) return MACOS_TITLEBAR_HEIGHT;
+  if (isElectron && isMacPlatform(navigator.platform)) return MACOS_TITLEBAR_HEIGHT;
   const overlay = getWindowControlsOverlay();
   return overlay?.visible ? overlay.getTitlebarAreaRect().bottom : 0;
 }
@@ -71,10 +77,14 @@ export function useNativeTitlebarHeight(): number {
   return useSyncExternalStore(subscribeTitlebarArea, getNativeTitlebarHeight, () => 0);
 }
 
-function getElectronPlatformClassNames(platform: string): ReadonlyArray<string> {
-  if (isWindowsPlatform(platform)) return [ELECTRON_CLASS_NAME, ELECTRON_WINDOWS_CLASS_NAME];
-  if (isMacPlatform(platform)) return [ELECTRON_CLASS_NAME, ELECTRON_MAC_CLASS_NAME];
-  return [ELECTRON_CLASS_NAME];
+function getElectronPlatformClassNames(
+  platform: string,
+):
+  | readonly [typeof ELECTRON_CLASS_NAME]
+  | readonly [typeof ELECTRON_CLASS_NAME, typeof ELECTRON_WINDOWS_CLASS_NAME] {
+  return isWindowsPlatform(platform)
+    ? [ELECTRON_CLASS_NAME, ELECTRON_WINDOWS_CLASS_NAME]
+    : [ELECTRON_CLASS_NAME];
 }
 
 export function syncDocumentElectronPlatformClasses(platform: string): () => void {

@@ -1,6 +1,5 @@
 import type { ProviderDriverKind, ProviderReplayTranscript } from "@onicode/contracts";
 
-import { opensWithSlashCommand } from "@onicode/provider-core/server/ProviderAdapter";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 
 export function materializeReplayTranscriptRuntimeInstructions(
@@ -282,7 +281,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
         const prompt: ReadonlyArray<unknown> = frame.params.prompt;
         const firstText = promptPartText(prompt[0])?.trim();
         // Like the adapter, native slash commands go out without instructions.
-        if (firstText !== undefined && opensWithSlashCommand(firstText)) {
+        if (firstText?.startsWith("/") === true) {
           pendingPrompt = {
             sessionId: promptSessionId,
             notes: undefined,

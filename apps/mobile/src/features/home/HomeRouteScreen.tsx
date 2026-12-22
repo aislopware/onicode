@@ -48,7 +48,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
-import { openEnvironmentSettings, openSettings } from "../settings/settings-navigation";
+import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
@@ -204,7 +204,7 @@ export function HomeRouteScreen() {
     <>
       <WorkspaceListHeader
         accessibilityLabel={gt`Onicode, Threads`}
-        onOpenEnvironments={(environmentId) => openEnvironmentSettings(navigation, environmentId)}
+        onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
         search={{
           value: searchQuery,
           onChangeText: setSearchQuery,
@@ -250,6 +250,7 @@ export function HomeRouteScreen() {
         onEnvironmentChange={setSelectedEnvironmentId}
         onProjectChange={setSelectedProjectKey}
         onOpenSettings={() => selectTab("settings")}
+        onOpenThread={selectThreadRoute}
         onSearchQueryChange={setSearchQuery}
         onSelectThread={handleSelectThread}
         onSelectPendingTask={openPendingTask}

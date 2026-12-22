@@ -49,7 +49,7 @@ const layer = (() => {
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
   ).pipe(Layer.provide(database));
   const git = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "ingest-plan-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ingest-plan-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   return ProviderEventIngestor.layer.pipe(
@@ -128,51 +128,5 @@ describe("ProviderEventIngestor plan updates", () => {
       assert.equal(yield* reportedBy(laterRunId), laterRunId);
       assert.equal(yield* reportedBy(originRunId), originRunId);
     }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect(
-    "applies thread_model_selection.updated only when modelChange.from matches current model",
-    () =>
-      Effect.gen(function* () {
-        yield* createThread;
-        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-        const mismatched = yield* ingestor.normalize({
-          providerSessionId: ProviderSessionId.make("provider-session:ingest-model"),
-          providerInstanceId: instanceId,
-          threadId,
-          runId: originRunId,
-          event: {
-            type: "thread_model_selection.updated",
-            driver: ProviderDriverKind.make("claudeAgent"),
-            threadId,
-            instanceId,
-            modelChange: { from: "claude-opus-5-5", to: "claude-opus-4-8" },
-            changes: [],
-          },
-        });
-        assert.deepEqual(mismatched, []);
-
-        const matched = yield* ingestor.normalize({
-          providerSessionId: ProviderSessionId.make("provider-session:ingest-model"),
-          providerInstanceId: instanceId,
-          threadId,
-          runId: originRunId,
-          event: {
-            type: "thread_model_selection.updated",
-            driver: ProviderDriverKind.make("claudeAgent"),
-            threadId,
-            instanceId,
-            modelChange: { from: "test", to: "claude-opus-4-8" },
-            changes: [],
-          },
-        });
-        assert.equal(matched.length, 1);
-        assert.equal(
-          matched[0]?.type === "thread.model-selection-updated"
-            ? matched[0].payload.modelSelection.model
-            : undefined,
-          "claude-opus-4-8",
-        );
-      }).pipe(Effect.provide(layer)),
   );
 });

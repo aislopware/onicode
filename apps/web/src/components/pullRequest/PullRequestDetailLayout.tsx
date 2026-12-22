@@ -1,11 +1,11 @@
 import { useGT } from "gt-react";
-import { ArrowLeftIcon, FileDiffIcon, LockIcon } from "~/icons";
+import { ArrowLeftIcon, FileDiffIcon, LockIcon } from "lucide-react";
 import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../ui/badge";
-import { Tabs, TabsList, TabsTab } from "../ui/tabs";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestMetaLine } from "./pullRequestPresentation";
 
@@ -63,7 +63,7 @@ export function PullRequestDetailHeaderBody({
         {checkout}
       </div>
       <div className="mt-4 flex min-h-5 min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-xs text-muted-foreground">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-xs text-muted-foreground/70">
           {base}
           <ArrowLeftIcon
             aria-label={gt({
@@ -92,20 +92,11 @@ export function PullRequestDetailTitleRow({ className, ...props }: ComponentProp
   );
 }
 
-export function pullRequestTabId(panels: string, tab: string): string {
-  return `${panels}-tab-${tab}`;
-}
-
-export function pullRequestTabPanelId(panels: string, tab: string): string {
-  return `${panels}-panel-${tab}`;
-}
-
 export function PullRequestDetailTabBar<Tab extends string>({
   tabs,
   value,
   onValueChange,
   onTabIntent,
-  panels,
   inert,
   children,
 }: {
@@ -113,8 +104,6 @@ export function PullRequestDetailTabBar<Tab extends string>({
   value: Tab;
   onValueChange?: (tab: Tab) => void;
   onTabIntent?: (tab: Tab) => void;
-  /** Id prefix shared with the tab panels, so each tab names the panel it shows. */
-  panels?: string;
   inert?: boolean;
   children?: ReactNode;
 }) {
@@ -125,43 +114,40 @@ export function PullRequestDetailTabBar<Tab extends string>({
   useEffect(() => () => clearTimeout(pointerIntent.current), []);
   return (
     <nav
-      // Reversed wrap: actions that do not fit move above the tabs, and `items-start` is the bottom edge.
-      className="col-span-2 flex min-w-0 flex-wrap-reverse items-start gap-x-4 border-t border-border px-4"
+      className="col-span-2 flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2"
       aria-label={gt`Pull request tabs`}
       inert={inert}
     >
-      <Tabs
+      <ToggleGroup
         className="shrink-0"
-        value={value}
+        size="segmented"
+        variant="segmented"
+        value={[value]}
         onValueChange={(next) => {
-          const nextTab = tabs.find((item) => item.value === next)?.value;
+          const nextTab = tabs.find((item) => item.value === next[0])?.value;
           if (nextTab) onValueChange?.(nextTab);
         }}
       >
-        <TabsList>
-          {tabs.map((tab) => (
-            <TabsTab
-              key={tab.value}
-              value={tab.value}
-              id={panels ? pullRequestTabId(panels, tab.value) : undefined}
-              aria-controls={panels ? pullRequestTabPanelId(panels, tab.value) : undefined}
-              onPointerEnter={
-                onTabIntent
-                  ? () => {
-                      clearTimeout(pointerIntent.current);
-                      pointerIntent.current = setTimeout(() => onTabIntent(tab.value), 150);
-                    }
-                  : undefined
-              }
-              onPointerLeave={onTabIntent ? () => clearTimeout(pointerIntent.current) : undefined}
-              onFocus={onTabIntent ? () => onTabIntent(tab.value) : undefined}
-            >
-              {tab.label}
-            </TabsTab>
-          ))}
-        </TabsList>
-      </Tabs>
-      <div className="flex min-h-9 grow flex-wrap items-center gap-2 py-1.5">{children}</div>
+        {tabs.map((tab) => (
+          <Toggle
+            key={tab.value}
+            value={tab.value}
+            onPointerEnter={
+              onTabIntent
+                ? () => {
+                    clearTimeout(pointerIntent.current);
+                    pointerIntent.current = setTimeout(() => onTabIntent(tab.value), 150);
+                  }
+                : undefined
+            }
+            onPointerLeave={onTabIntent ? () => clearTimeout(pointerIntent.current) : undefined}
+            onFocus={onTabIntent ? () => onTabIntent(tab.value) : undefined}
+          >
+            {tab.label}
+          </Toggle>
+        ))}
+      </ToggleGroup>
+      {children}
     </nav>
   );
 }

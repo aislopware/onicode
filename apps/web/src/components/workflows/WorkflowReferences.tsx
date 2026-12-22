@@ -6,8 +6,9 @@ import {
 import type { EnvironmentId, WorkflowRunReference, WorkflowRunSubject } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "~/icons";
+import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "lucide-react";
 
+import { isElectron } from "~/env";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { cn } from "../../lib/utils";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../../rightPanelStore";
@@ -92,6 +93,8 @@ const shortcutContext = () => ({
   terminalOpen: false,
   previewFocus: false,
   previewOpen: false,
+  isWeb: !isElectron,
+  isDesktop: isElectron,
 });
 
 /** Opens the reference on its own page, where it has the whole window. Null for a kind with none. */

@@ -1,22 +1,30 @@
 import { createElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import JSZip from "jszip";
 import "~/index.css";
 import { act, render } from "../../../../test/render";
 import Spreadsheet from "./Spreadsheet";
-import { zipFixture } from "../../../../test/zip";
 
 it("only a plain click inside the cells follows a hyperlink", async () => {
-  const archive: Record<string, string> = {};
-  archive["xl/workbook.xml"] =
-    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets></workbook>';
-  archive["xl/_rels/workbook.xml.rels"] =
-    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>';
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+  );
   // A1 holds no text: a frame with text waits on fetching its font, which can outlast `vi.waitFor`.
-  archive["xl/worksheets/sheet1.xml"] =
-    '<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"/></row></sheetData><hyperlinks><hyperlink ref="A1:Z60" r:id="rId1"/></hyperlinks></worksheet>';
-  archive["xl/worksheets/_rels/sheet1.xml.rels"] =
-    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/></Relationships>';
-  const bytes = zipFixture(archive).buffer;
+  archive.file(
+    "xl/worksheets/sheet1.xml",
+    '<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"/></row></sheetData><hyperlinks><hyperlink ref="A1:Z60" r:id="rId1"/></hyperlinks></worksheet>',
+  );
+  archive.file(
+    "xl/worksheets/_rels/sheet1.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/></Relationships>',
+  );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
   const container = document.createElement("div");
   Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
   await using screen = await render(

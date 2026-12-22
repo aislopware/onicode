@@ -15,19 +15,14 @@ import {
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { InfoIcon, Trash2Icon } from "~/icons";
+import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import {
-  closeUnreachableDraftThreadTerminals,
-  releaseProjectDrafts,
-} from "../../lib/composerDraftUploads";
-import { carryFanoutSelections } from "../chat/draftFanoutSelections";
+import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
-import { useProjectIconFallbacks } from "../../hooks/useProjectIconFallbacks";
 import {
   derivePhysicalProjectKey,
   SCRATCH_PROJECT_TITLE,
@@ -75,7 +70,6 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentShell } from "../../state/shell";
 import { shellSnapshotSequence } from "@onicode/client-runtime/state/shell";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
 
@@ -283,7 +277,6 @@ function ProjectDetail({
 }) {
   const resolveMessage = useMessages();
   const gt = useGT();
-  const iconFallbacks = useProjectIconFallbacks(group);
   const navigate = useNavigate({ from: "/settings" });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -430,7 +423,7 @@ function ProjectDetail({
       }
       const projectRef = scopeProjectRef(member.environmentId, member.id);
       await waitForProjectRemoval(projectRef);
-      const draftThreads = releaseProjectDrafts(
+      releaseProjectDraftUploads(
         projectRef,
         memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
       );
@@ -442,7 +435,6 @@ function ProjectDetail({
             continue;
           }
           if (draft.promotedTo) continue;
-          carryFanoutSelections(draft, remainingMember.environmentId);
           draftStore.setDraftThreadContext(DraftId.make(draftId), {
             projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
             environmentSelection: "manual",
@@ -451,7 +443,6 @@ function ProjectDetail({
         }
       }
       draftStore.clearProjectDraftThreadId(projectRef);
-      closeUnreachableDraftThreadTerminals(draftThreads);
     }
 
     if (isWholeGroup && !hasOtherMembers) {
@@ -547,7 +538,7 @@ function ProjectDetail({
                   >
                     <SharedTooltipTrigger
                       render={
-                        <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground" />
+                        <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground/80" />
                       }
                       label={<TooltipPath>{member.workspaceRoot}</TooltipPath>}
                     >
@@ -619,7 +610,7 @@ function ProjectDetail({
                   void renameGroup(event.currentTarget, wasEdited);
                 }}
                 onKeyDown={(event) => {
-                  if (isImeKeyDown(event.nativeEvent)) return;
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === "Enter") event.currentTarget.blur();
                 }}
               />
@@ -647,11 +638,7 @@ function ProjectDetail({
             }
             control={
               <div className="flex items-center gap-2">
-                <ProjectFavicon
-                  project={group}
-                  className="size-6"
-                  fallbackProjects={iconFallbacks}
-                />
+                <ProjectFavicon project={group} className="size-6" />
                 <Button
                   size="sm"
                   variant="outline"

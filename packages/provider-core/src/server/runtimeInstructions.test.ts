@@ -2,32 +2,16 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   buildRuntimeInstructions,
-  CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
-  it("says when to link and watch PRs and leaves each op's contract to its typings", () => {
-    const instructions = buildRuntimeInstructions({ harness: "Codex" });
-
-    assert.include(instructions, "Link each PR you take over or push to");
-    assert.include(
-      instructions,
-      "`oni.pullRequests.create` pushes the branch and links its PR itself",
-    );
-    assert.include(instructions, "as your next call");
-    assert.include(instructions, "`oni.issues.link`");
-    assert.include(instructions, "then end your turn");
-    // Listing linked PRs as an end-of-work check found nothing to add in audited threads.
-    assert.notInclude(instructions, "list_thread_pull_requests");
-    assert.notInclude(instructions, "gh --watch");
-  });
-
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
     const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
     const single = buildRuntimeInstructions({ harness: "Codex" });
     assert.equal(
       single,
-      `${buildRuntimeInstructions({ harness: "Codex", pullRequestLinking: false })}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`,
+      `${buildRuntimeInstructions({ harness: "Codex", pullRequestLinking: false })}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
     );
     assert.equal(
       buildRuntimeInstructions({ harness: "Codex", runtimePolicy: { ...base, cwd: "/work/app" } }),
@@ -51,6 +35,21 @@ describe("buildRuntimeInstructions", () => {
       },
     });
     assert.isTrue(listed.startsWith(`${single}\n\n<workspace_folders>\n`));
+    const withFeedback = buildRuntimeInstructions({ harness: "Codex", agentFeedback: "auto" });
+    assert.isTrue(
+      buildRuntimeInstructions({
+        harness: "Codex",
+        agentFeedback: "auto",
+        runtimePolicy: {
+          ...base,
+          cwd: "/work/app",
+          workspace: {
+            folders: [{ name: "api", path: "/work/api", isGitRepository: true }],
+            extraRoots: [],
+          },
+        },
+      }).startsWith(`${withFeedback}\n\n<workspace_folders>\n`),
+    );
     assert.deepEqual(
       listed
         .slice(single.length + 2)

@@ -19,7 +19,6 @@ export type OniMcpToolSummaryAction =
   | "thread-list"
   | "thread-read"
   | "thread-send"
-  | "output-submit"
   | "thread-wait"
   | "thread-interrupt"
   | "workflow-stop"
@@ -29,11 +28,6 @@ export type OniMcpToolSummaryAction =
   | "thread-fork"
   | "thread-merge"
   | "thread-search"
-  | "memory-save"
-  | "memory-update"
-  | "memory-delete"
-  | "memory-read"
-  | "memory-search"
   | "thread-transfers"
   | "thread-organize"
   | "thread-update"
@@ -61,31 +55,14 @@ export type OniMcpToolSummaryAction =
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
-  | "sync-status"
-  | "sync-members"
-  | "sync-pending-approvals"
-  | "sync-reconcile"
-  | "instructions-read"
-  | "instructions-propose"
   | "theme-read"
   | "theme-set"
+  | "widget-set"
+  | "widget-list"
+  | "widget-delete"
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
-  | "plugin-list"
-  | "plugin-install"
-  | "plugin-update"
-  | "plugin-uninstall"
-  | "skill-list"
-  | "skill-read"
-  | "skill-search"
-  | "skill-install"
-  | "skill-update"
-  | "skill-delete"
-  | "skill-import"
-  | "skill-switch"
-  | "mcp-repository-trust"
-  | "mcp-repository-untrust"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -119,7 +96,8 @@ export type OniMcpToolSummaryAction =
   | "html-preview"
   | "html-render"
   | "send-to-user"
-  | "run-code";
+  | "feedback"
+  | "tool-search";
 
 export interface OniMcpToolDefinition {
   readonly displayName: string;
@@ -137,27 +115,19 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-// Older Codex threads' history names "onicode-direct"; agy names the server from Onicode's profile
-// plugin "onicode_onicode".
+// Codex registers "onicode-direct" for Onicode tools kept out of Code Mode.
 const ONICODE_MCP_SERVER_ALIASES = new Set([
   "onicode",
   "oni_code",
+  "onicode",
   "onicode-direct",
-  "onicode_direct",
   "oni_code_direct",
-  "onicode_onicode",
 ]);
 
 // `server: null` removes the server, so that call reads as a removal.
 const MCP_SERVER_REMOVE = tool(
   ["Remove", "Removing", "Removed", "an MCP server"],
   "mcp-server-remove",
-);
-
-// `sha256: null` removes the trusted copy, so that call reads as a removal.
-const MCP_REPOSITORY_SERVER_UNTRUST = tool(
-  ["Remove", "Removing", "Removed", "a trusted project MCP server"],
-  "mcp-repository-untrust",
 );
 
 const PULL_REQUEST_SEARCH = tool(
@@ -278,11 +248,11 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
   create_threads: tool(["Create", "Creating", "Created", "Onicode threads"], "thread-create"),
-  oni_thread_start: tool(["Start", "Starting", "Started", "an Onicode thread"], "thread-create"),
+  oni_thread_start: tool(["Start", "Starting", "Started", "a Onicode thread"], "thread-create"),
   oni_thread_list: tool(["List", "Listing", "Listed", "Onicode threads"], "thread-list"),
-  oni_thread_read: tool(["Read", "Reading", "Read", "an Onicode thread"], "thread-read"),
-  oni_thread_send: tool(["Send", "Sending", "Sent", "to an Onicode thread"], "thread-send"),
-  oni_thread_wait: tool(["Wait", "Waiting", "Waited", "for an Onicode thread"], "thread-wait"),
+  oni_thread_read: tool(["Read", "Reading", "Read", "a Onicode thread"], "thread-read"),
+  oni_thread_send: tool(["Send", "Sending", "Sent", "to a Onicode thread"], "thread-send"),
+  oni_thread_wait: tool(["Wait", "Waiting", "Waited", "for a Onicode thread"], "thread-wait"),
   oni_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
     "workflow-stop",
@@ -292,11 +262,11 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
     "background-wait",
   ),
   oni_thread_interrupt: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "an Onicode thread"],
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a Onicode thread"],
     "thread-interrupt",
   ),
   oni_thread_force_stop: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "an Onicode thread"],
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a Onicode thread"],
     "thread-interrupt",
   ),
   oni_worktree_handoff: tool(
@@ -415,7 +385,7 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
     "question-respond",
   ),
   oni_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
-  oni_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "output-submit"),
+  oni_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
   oni_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
   oni_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
   oni_queue_edit: tool(["Edit", "Editing", "Edited", "a queued message"], "queue-edit"),
@@ -449,18 +419,10 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
     "thread-merge",
   ),
   oni_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
-  oni_memory_save: tool(["Save", "Saving", "Saved", "a memory note"], "memory-save"),
-  oni_memory_update: tool(["Update", "Updating", "Updated", "a memory note"], "memory-update"),
-  oni_memory_delete: tool(["Delete", "Deleting", "Deleted", "a memory note"], "memory-delete"),
-  oni_memory_read: tool(["Read", "Reading", "Read", "memory notes"], "memory-read"),
-  oni_memory_search: tool(["Search", "Searching", "Searched", "memory"], "memory-search"),
   oni_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   oni_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   oni_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  oni_thread_update: tool(
-    ["Update", "Updating", "Updated", "Onicode thread metadata"],
-    "thread-update",
-  ),
+  oni_thread_update: tool(["Update", "Updating", "Updated", "Onicode thread metadata"], "thread-update"),
   oni_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   oni_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   oni_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
@@ -488,58 +450,19 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
-  sync_status: tool(["Read", "Reading", "Read", "profile sync status"], "sync-status"),
-  sync_members: tool(["List", "Listing", "Listed", "synced machines"], "sync-members"),
-  sync_pending_approvals: tool(
-    ["List", "Listing", "Listed", "pending sync approvals"],
-    "sync-pending-approvals",
-  ),
-  sync_reconcile: tool(
-    ["Reconcile", "Reconciling", "Reconciled", "profile sync"],
-    "sync-reconcile",
-  ),
-  oni_instructions_read: tool(
-    ["Read", "Reading", "Read", "your instructions"],
-    "instructions-read",
-  ),
-  oni_instructions_propose: tool(
-    ["Propose", "Proposing", "Proposed", "an instructions change"],
-    "instructions-propose",
-  ),
-  oni_instructions_peer: tool(
-    ["Update", "Updating", "Updated", "instructions from another environment"],
-    "instructions-propose",
-  ),
   oni_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   oni_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  oni_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
+  oni_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
+  oni_widget_delete: tool(
+    ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
+    "widget-delete",
+  ),
   oni_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
   oni_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
-  oni_plugins_read: tool(["List", "Listing", "Listed", "plugins"], "plugin-list"),
-  oni_plugin_install: tool(["Install", "Installing", "Installed", "a plugin"], "plugin-install"),
-  oni_plugin_update: tool(["Update", "Updating", "Updated", "a plugin"], "plugin-update"),
-  oni_plugin_uninstall: tool(
-    ["Uninstall", "Uninstalling", "Uninstalled", "a plugin"],
-    "plugin-uninstall",
-  ),
-  oni_plugin_peer: tool(
-    ["Manage", "Managing", "Managed", "a plugin from another environment"],
-    "plugin-update",
-  ),
-  oni_mcp_repository_server_trust: tool(
-    ["Trust", "Trusting", "Trusted", "a project MCP server"],
-    "mcp-repository-trust",
-  ),
-  oni_skills_list: tool(["List", "Listing", "Listed", "skills"], "skill-list"),
-  oni_skill_read: tool(["Read", "Reading", "Read", "a skill"], "skill-read"),
-  oni_skill_search: tool(["Search", "Searching", "Searched", "skills"], "skill-search"),
-  oni_skill_install: tool(["Install", "Installing", "Installed", "skills"], "skill-install"),
-  oni_skill_update: tool(["Update", "Updating", "Updated", "a skill"], "skill-update"),
-  oni_skill_delete: tool(["Delete", "Deleting", "Deleted", "a skill"], "skill-delete"),
-  oni_skill_import: tool(["Import", "Importing", "Imported", "a skill"], "skill-import"),
-  oni_skill_set_enabled: tool(["Switch", "Switching", "Switched", "a skill"], "skill-switch"),
   oni_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   oni_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
@@ -547,10 +470,7 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
   ),
   oni_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   oni_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  oni_project_create: tool(
-    ["Register", "Registering", "Registered", "a project"],
-    "project-create",
-  ),
+  oni_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
   oni_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   oni_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   oni_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
@@ -566,70 +486,19 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
-  run_code: tool(["Run", "Running", "Ran", "a script"], "run-code"),
+  oni_feedback: tool(["Write", "Writing", "Wrote", "Onicode feedback"], "feedback"),
+  tool_search: tool(["Search", "Searching", "Searched", "Onicode tools"], "tool-search"),
 } satisfies Record<string, OniMcpToolDefinition>;
 
 /** Every Onicode MCP tool with row and summary copy; the server type-checks its toolkits against it. */
 export type OniMcpToolId = keyof typeof ONICODE_MCP_TOOL_DEFINITIONS;
 
-const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> =
-  ONICODE_MCP_TOOL_DEFINITIONS;
+const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = ONICODE_MCP_TOOL_DEFINITIONS;
 
 export const ONICODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ONICODE_MCP_TOOLS));
 
-// Keep in sync with the toolkits' Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
-export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
-  "orchestrator_capabilities",
-  "list_scheduled_tasks",
-  "oni_background_wait",
-  "oni_thread_list",
-  "oni_thread_wait",
-  "oni_worktree_status",
-  "oni_worktree_list",
-  "oni_project_list",
-  "oni_project_read",
-  "oni_thread_search",
-  "oni_memory_read",
-  "oni_memory_search",
-  "oni_preview_list",
-  "oni_environment_read",
-  "oni_environment_links",
-  "sync_status",
-  "sync_members",
-  "sync_pending_approvals",
-  "oni_mcp_servers_read",
-  "oni_instructions_read",
-  "oni_skills_list",
-  "oni_skill_read",
-  "oni_skill_search",
-  "oni_theme_read",
-  "html_preview",
-  "html_render",
-  "send_to_user",
-  "oni_submit_output",
-];
-
-const ONICODE_NAMESPACE_PREFIXES = [
-  "onicode-direct",
-  "onicode_direct",
-  "oni_code_direct",
-  "onicode_onicode",
-  "onicode",
-  "oni_code",
-] as const;
-
 function normalizeOniMcpToolLabel(value: string): string {
-  const trimmed = value.trim();
-  const lower = trimmed.toLowerCase();
-  for (const suffix of ["completed", "complete"] as const) {
-    if (lower.endsWith(suffix) && trimmed.length > suffix.length) {
-      const before = trimmed.charAt(trimmed.length - suffix.length - 1);
-      if (/\s/.test(before)) {
-        return trimmed.slice(0, trimmed.length - suffix.length).trimEnd();
-      }
-    }
-  }
-  return trimmed;
+  return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
 }
 
 // Timelines resolve every work row's tool name on each update; names repeat across updates.
@@ -648,48 +517,28 @@ function resolveOniMcpToolName(value: string): string | null {
   return name;
 }
 
-function parseNamespaceToolName(label: string): string | null {
-  const lower = label.toLowerCase();
-  for (const prefix of ONICODE_NAMESPACE_PREFIXES) {
-    if (!lower.startsWith(prefix) || label.length <= prefix.length) continue;
-    const afterPrefix = label.slice(prefix.length);
-    const firstChar = afterPrefix.charAt(0);
-    if (firstChar === "." || firstChar === ":" || firstChar === "/") {
-      const tool = afterPrefix.slice(1);
-      if (tool.length > 0) return tool;
-      continue;
-    }
-    const trimmedAfter = afterPrefix.trimStart();
-    if (trimmedAfter.startsWith("·")) {
-      const tool = trimmedAfter.slice(1).trimStart();
-      if (tool.length > 0) return tool;
-    }
-  }
-  return null;
-}
-
 // ACP tool prefixes vary; match loosely but require a known display-name entry.
 function parseOniMcpToolName(value: string): string | null {
   const label = normalizeOniMcpToolLabel(value);
-  if (label.length > 5 && label.slice(0, 5).toLowerCase() === "mcp__") {
-    const rest = label.slice(5);
-    const sepIndex = rest.indexOf("__");
-    if (sepIndex > 0 && sepIndex + 2 < rest.length) {
-      const server = rest.slice(0, sepIndex);
-      const tool = rest.slice(sepIndex + 2);
-      return ONICODE_MCP_SERVER_ALIASES.has(server.toLowerCase()) ? tool : null;
-    }
+  const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(label);
+  if (mcpMatch?.groups) {
+    const { server, tool } = mcpMatch.groups;
+    return server !== undefined &&
+      tool !== undefined &&
+      ONICODE_MCP_SERVER_ALIASES.has(server.toLowerCase())
+      ? tool
+      : null;
   }
 
-  const namespacedTool = parseNamespaceToolName(label);
-  if (namespacedTool !== null) {
-    return namespacedTool;
-  }
-
-  const prefixed =
-    /^(?:mcp[-_]{1,2})?(?:onicode(?:_onicode)?|oni[-_ ]code)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(
+  const namespaceMatch =
+    /^(?<server>onicode[-_]code[-_]direct|onicode|oni_code|onicode)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
       label,
     );
+  if (namespaceMatch?.groups) {
+    return namespaceMatch.groups.tool ?? null;
+  }
+
+  const prefixed = /^(?:mcp[-_]{1,2})?onicode[-_ ]?code(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
   const candidate = prefixed?.groups?.tool ?? label;
   if (Object.hasOwn(ONICODE_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
@@ -721,11 +570,9 @@ const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefin
   oni_queue: (action) => `oni_queue_${action}`,
   oni_pending_request: (action) => `oni_pending_request_${action}`,
   oni_thread_transfer: (action) =>
-    ({
-      fork: "oni_thread_fork",
-      merge_back: "oni_thread_merge_back",
-      status: "oni_thread_transfers",
-    })[action],
+    ({ fork: "oni_thread_fork", merge_back: "oni_thread_merge_back", status: "oni_thread_transfers" })[
+      action
+    ],
 };
 
 /** Pass the call's input so an action tool resolves to the labels and summary of its action. */
@@ -741,9 +588,6 @@ export function resolveOniMcpToolDefinition(
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
   if (name === "oni_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
-  if (name === "oni_mcp_repository_server_trust" && fields?.sha256 === null) {
-    return MCP_REPOSITORY_SERVER_UNTRUST;
-  }
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(ONICODE_MCP_TOOLS, actionTool)
@@ -755,14 +599,8 @@ export function resolveOniMcpToolDefinition(
 const ACTION_SUMMARIES: Readonly<
   Record<string, (input: SummaryInput) => OniMcpToolSummaryAction | undefined>
 > = {
-  oni_thread_configure: ({ modelSelection, toolOverrides, revokeServerAllows, clearScriptState }) =>
-    modelSelection !== undefined
-      ? "thread-configure"
-      : toolOverrides !== undefined ||
-          (Array.isArray(revokeServerAllows) && revokeServerAllows.length > 0) ||
-          clearScriptState === true
-        ? "thread-update"
-        : "thread-configuration",
+  oni_thread_configure: ({ modelSelection }) =>
+    modelSelection === undefined ? "thread-configuration" : "thread-configure",
   schedule_task: ({ scheduledTaskId }) =>
     scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
 };

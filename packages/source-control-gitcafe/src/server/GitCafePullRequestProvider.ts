@@ -1044,7 +1044,6 @@ export const make = Effect.gen(function* () {
         ...settledMerge(pull),
         reviewers: Json.toReviewers(listed, input.host),
         checks: checkList,
-        ...(checks !== null && checks.next !== null && { checksTruncated: true }),
         ...(checksState === null ? {} : { checksState }),
         mergeability:
           status.merge.conflicts === "conflicting"

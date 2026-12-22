@@ -17,9 +17,7 @@ const webIconSource = NodeFS.readFileSync(
 const customSprite = webIconSource.match(/const ONICODE_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
 
 if (!customSprite) {
-  throw new Error(
-    "Could not read the Onicode Pierre icon sprite from apps/web/src/pierre-icons.ts",
-  );
+  throw new Error("Could not read the Onicode Pierre icon sprite from apps/web/src/pierre-icons.ts");
 }
 
 const colors = {
@@ -148,9 +146,6 @@ for (const [token, symbolId] of Object.entries(customIcons)) {
 
 const tokens = [...new Set([...builtInTokens, ...Object.keys(customIcons)])].sort();
 const generatedSource = `import type { ImageSourcePropType } from "react-native";\n\nexport const MARKDOWN_FILE_ICON_SOURCES = {\n${tokens
-  .map(
-    (token) =>
-      `  ${/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(token) ? token : JSON.stringify(token)}: require("../../assets/file-icons/pierre_${token}.png"),`,
-  )
+  .map((token) => `  ${token}: require("../../assets/file-icons/pierre_${token}.png"),`)
   .join("\n")}\n} as const satisfies Readonly<Record<string, ImageSourcePropType>>;\n`;
 NodeFS.writeFileSync(generatedModulePath, generatedSource);

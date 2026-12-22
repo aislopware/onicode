@@ -4,11 +4,6 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import type { OrchestrationV2ProviderFailure } from "@onicode/contracts";
-import {
-  ACP_PERMISSION_DENIED_MAX_RESUMES,
-  ACP_PERMISSION_DENIED_TURN_ABORT_CODE,
-  acpPermissionDeniedResumePrompt,
-} from "@onicode/provider-acp/server/adapter";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,9 +13,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
-import { ANTIGRAVITY_CORRUPTED_MEDIA_CODE, isCorruptedMediaErrorText } from "../corruptedMedia.ts";
 
-// CORTEX_STEP_TYPE_USER_INPUT: the user's prompt was persisted in the trajectory.
+// CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
 const USER_INPUT_STEP_TYPE = 14;
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
@@ -28,14 +22,8 @@ const ERROR_STEP_TYPE = 17;
 const PLANNER_RESPONSE_STEP_TYPE = 15;
 // CORTEX_STEP_STATUS_DONE.
 const DONE_STEP_STATUS = 3;
-// CORTEX_STEP_STATUS_ERROR: failed tool call (including permission denial).
-const ERROR_STEP_STATUS = 7;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
-const MAX_TRAILING_PERMISSION_STEPS = 16;
-const PERMISSION_DENIED_PREFIX = "permission check failed for ";
-const PERMISSION_DENIED_SUFFIX = ": user denied permission";
-const MAX_PERMISSION_DENIED_SPAN = 4_096;
 // Match AntigravityChildWork's per-step cap when inspecting a planner response for tool calls.
 const MAX_PLANNER_PAYLOAD_BYTES = 1024 * 1024;
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
@@ -70,21 +58,10 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
-const CAPACITY_REASON = /\b(MODEL_CAPACITY_EXHAUSTED|PREFILL_QUEUE_OVERLOADED)\b/;
-const ANTIGRAVITY_CAPACITY_MAX_RETRIES = 5;
-const ANTIGRAVITY_NETWORK_MAX_RETRIES = 5;
-// Claude and Gemini reject a saved thinking/thought block without a valid signature. It sits in
-// the native history, so every later prompt to that session fails the same way.
+// Claude rejects a saved thinking block without a valid signature. It sits in the native
+// history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
   /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/;
-const GEMINI_INVALID_THOUGHT_SIGNATURE =
-  /\b(?:corrupted|invalid|missing|malformed)\s+(?:a\s+)?thought[_\s]signature\b|\bthought[_\s]signature\b[^\n]{0,80}\b(?:corrupted|invalid|missing|required|mismatch)\b/i;
-const UNKNOWN_MODEL_KEY =
-  /\bunknown model key\b|\b(?:unknown|unsupported|invalid)\s+model\b[^\n]{0,60}\bMODEL_PLACEHOLDER_[A-Z0-9_]+\b/i;
-// Gemini refuses the whole request for one tool whose declaration it cannot read, such as an
-// array schema without `items`.
-const REJECTED_TOOL_DECLARATION =
-  /\bGenerateContentRequest\.tools\[\d+\]\.function_declarations\[\d+\]/;
 const RESET_TIMESTAMP = /\bquotaResetTimeStamp"?\s*:\s*"?([^\s\]",}]+)/;
 const RESET_DELAY =
   /\bquotaResetDelay"?\s*:\s*"?((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]",}])/;
@@ -118,24 +95,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
-  readonly sawModelProgress: boolean;
-  readonly promptReceived: boolean;
-  readonly promptAbsent: boolean;
-  readonly permissionDeniedAbort: boolean;
   readonly plannerFinal: boolean;
-}
-
-function hasPermissionDeniedToolError(text: string): boolean {
-  let from = 0;
-  while (true) {
-    const start = text.indexOf(PERMISSION_DENIED_PREFIX, from);
-    if (start === -1) return false;
-    const afterPrefix = start + PERMISSION_DENIED_PREFIX.length;
-    const end = text.indexOf(PERMISSION_DENIED_SUFFIX, afterPrefix);
-    if (end === -1) return false;
-    if (end - afterPrefix <= MAX_PERMISSION_DENIED_SPAN) return true;
-    from = afterPrefix;
-  }
 }
 
 class AntigravitySessionLogError extends Schema.TaggedError<AntigravitySessionLogError>()(
@@ -174,12 +134,7 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
 
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
 const lastStepAfter =
-  (
-    index: number,
-    turnStartIndex: number,
-    requiredUserInputs: number,
-    requiredTurnUserInputs: number,
-  ) =>
+  (index: number, turnStartIndex: number, steered: boolean) =>
   (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
     const columns = new Set(
       database
@@ -201,27 +156,13 @@ const lastStepAfter =
     const status = typeof row.status === "number" ? row.status : null;
     // A DONE planner step with tool calls still expects tool execution, not turn completion.
     let plannerFinal = row.type === PLANNER_RESPONSE_STEP_TYPE && status === DONE_STEP_STATUS;
-    // A steer's reply only counts once agy has read every expected steer prompt.
-    if (plannerFinal && (requiredUserInputs > 0 || requiredTurnUserInputs > 0)) {
-      const countUserInputsAfter = (afterIndex: number) => {
-        if (typeof row.idx !== "number") return 0;
-        const count = database
-          .prepare(
-            "SELECT count(*) AS count FROM steps WHERE idx > ? AND idx < ? AND step_type = ?",
-          )
-          .get(afterIndex, row.idx, USER_INPUT_STEP_TYPE)?.count;
-        return typeof count === "number" ? count : 0;
-      };
-      if (requiredUserInputs > 0 && countUserInputsAfter(index) < requiredUserInputs) {
-        plannerFinal = false;
-      }
-      if (
-        plannerFinal &&
-        requiredTurnUserInputs > 0 &&
-        countUserInputsAfter(turnStartIndex) < requiredTurnUserInputs
-      ) {
-        plannerFinal = false;
-      }
+    // A steer's reply only counts once agy has read the steer.
+    if (plannerFinal && steered) {
+      plannerFinal =
+        typeof row.idx === "number" &&
+        database
+          .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
+          .get(index, row.idx, USER_INPUT_STEP_TYPE) !== undefined;
     }
     if (plannerFinal && hasFormat) {
       if (row.format !== 0 || typeof row.idx !== "number") {
@@ -237,66 +178,15 @@ const lastStepAfter =
           antigravityPlannerStepHasToolCalls(full.payload) === false;
       }
     }
-    // Turn-wide: a 404 after the model answered earlier in the turn is transient, not an unknown model.
     const reachedModel =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
-    // Prompt-scoped: receipt and model progress are checked only in this prompt's trajectory window.
-    const sawModelProgress =
-      database
-        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-        .get(index, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
-    const hasUserInput =
-      database
-        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-        .get(index, USER_INPUT_STEP_TYPE) !== undefined;
-    const promptReceived = sawModelProgress || hasUserInput;
-    const hasNonErrorStep =
-      promptReceived ||
-      database
-        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type != ? LIMIT 1")
-        .get(index, ERROR_STEP_TYPE) !== undefined;
-    const promptAbsent = !hasNonErrorStep;
-    let permissionDeniedAbort = false;
-    if (hasStatus && row.type !== ERROR_STEP_TYPE && row.type !== PLANNER_RESPONSE_STEP_TYPE) {
-      const lastPlanner = database
-        .prepare("SELECT max(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
-        .get(index, PLANNER_RESPONSE_STEP_TYPE)?.idx;
-      const tailStart = typeof lastPlanner === "number" ? lastPlanner : index;
-      const trailingSteps = database
-        .prepare(
-          `SELECT substr(step_payload, 1, ?) AS head,
-             CASE WHEN length(step_payload) > ? THEN substr(step_payload, -?) ELSE NULL END AS tail
-           FROM steps
-           WHERE idx > ? AND status = ${ERROR_STEP_STATUS}
-           ORDER BY idx DESC LIMIT ?`,
-        )
-        .all(
-          MAX_ERROR_PAYLOAD_BYTES,
-          MAX_ERROR_PAYLOAD_BYTES,
-          MAX_ERROR_PAYLOAD_BYTES,
-          tailStart,
-          MAX_TRAILING_PERMISSION_STEPS,
-        );
-      const decoder = new TextDecoder();
-      permissionDeniedAbort = trailingSteps.some(
-        (entry) =>
-          (entry.head instanceof Uint8Array &&
-            hasPermissionDeniedToolError(decoder.decode(entry.head))) ||
-          (entry.tail instanceof Uint8Array &&
-            hasPermissionDeniedToolError(decoder.decode(entry.tail))),
-      );
-    }
     return {
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
-      sawModelProgress,
-      promptReceived,
-      promptAbsent,
-      permissionDeniedAbort,
       plannerFinal,
     };
   };
@@ -372,37 +262,12 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
-      readonly maxResumes?: number;
-      readonly retryDelayMs?: number | null;
-      readonly sawModelProgress?: boolean;
-      readonly unknownPromptDelivery?: boolean;
     }
   | undefined {
   const errorText =
     step?.type === ERROR_STEP_TYPE
       ? new TextDecoder().decode(step.payload ?? new Uint8Array())
       : undefined;
-  // agy aborts the turn with end_turn after a denied permission instead of letting the model reply.
-  if (
-    errorText === undefined &&
-    stopReason !== "refusal" &&
-    stopReason !== "cancelled" &&
-    stopReason !== "error" &&
-    step?.permissionDeniedAbort === true
-  ) {
-    return {
-      failure: makeProviderFailure({
-        class: "permission_error",
-        message: "Antigravity stopped this turn after a tool permission was denied.",
-        code: ACP_PERMISSION_DENIED_TURN_ABORT_CODE,
-        retryable: false,
-      }),
-      threadDisposition: "reusable",
-      resumeWith: acpPermissionDeniedResumePrompt("policy"),
-      maxResumes: ACP_PERMISSION_DENIED_MAX_RESUMES,
-      retryDelayMs: null,
-    };
-  }
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
@@ -417,42 +282,16 @@ function turnFailure(
         code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
         retryable: true,
         resetAt: resetAtFrom(text, now) ?? null,
-        limitKind: "quota",
       }),
     );
   }
-  const isBadRequestApiError =
-    apiError === null ||
-    apiError[1] === "400" ||
-    apiError[3] === "INVALID_ARGUMENT" ||
-    /\binvalid_request_error\b/.test(text);
-  if (
-    INVALID_THINKING_SIGNATURE.test(text) ||
-    (isBadRequestApiError && GEMINI_INVALID_THOUGHT_SIGNATURE.test(text))
-  ) {
+  if (INVALID_THINKING_SIGNATURE.test(text)) {
     return {
       failure: makeProviderFailure({
         class: "provider_error",
         message:
           "Antigravity's saved conversation can no longer be sent to the model. The next message starts a fresh Antigravity session with this thread's context.",
         code: "INVALID_THINKING_SIGNATURE",
-        retryable: true,
-      }),
-      threadDisposition: "broken",
-    };
-  }
-  if (
-    isCorruptedMediaErrorText(text) &&
-    (apiError?.[1] === "400" ||
-      apiError?.[3] === "INVALID_ARGUMENT" ||
-      /\binvalid_request_error\b/.test(text))
-  ) {
-    return {
-      failure: makeProviderFailure({
-        class: "provider_error",
-        message:
-          "Antigravity rejected corrupted or malformed media in this session. Send another message to continue in a fresh session with this thread's context.",
-        code: ANTIGRAVITY_CORRUPTED_MEDIA_CODE,
         retryable: true,
       }),
       threadDisposition: "broken",
@@ -470,22 +309,7 @@ function turnFailure(
       }),
     );
   }
-  if (REJECTED_TOOL_DECLARATION.test(text)) {
-    return reusable(
-      makeProviderFailure({
-        class: "provider_error",
-        message: `Gemini rejected an MCP tool's input schema: ${apiError?.[2]?.trim() ?? REJECTED_TOOL_DECLARATION.exec(text)![0]}`,
-        code: "INVALID_TOOL_SCHEMA",
-        retryable: false,
-      }),
-    );
-  }
-  const isTransportWrappedApiError =
-    apiError === null ||
-    Number(apiError[1]) >= 500 ||
-    apiError[3] === "INTERNAL" ||
-    apiError[3] === "UNAVAILABLE";
-  if (isTransportWrappedApiError) {
+  if (apiError === null) {
     const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
     if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {
       const failure = makeProviderFailure({
@@ -496,84 +320,28 @@ function turnFailure(
         code: streamIdleTimeout ? "STREAM_IDLE_TIMEOUT" : "NETWORK_ERROR",
         retryable: true,
       });
-      if (step?.promptReceived === true) {
-        return {
-          failure,
-          threadDisposition: "reusable",
-          resumeWith: "continue",
-          maxResumes: ANTIGRAVITY_NETWORK_MAX_RETRIES,
-          ...(step.sawModelProgress ? { sawModelProgress: true } : {}),
-        };
-      }
-      if (step?.promptAbsent === true) {
-        return {
-          failure,
-          threadDisposition: "reusable",
-          resumeWith: "resend",
-          maxResumes: ANTIGRAVITY_NETWORK_MAX_RETRIES,
-        };
-      }
-      return {
-        ...reusable(failure),
-        unknownPromptDelivery: true,
-      };
+      return step?.reachedModel === true
+        ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
+        : reusable(failure);
     }
-  }
-  const capacityReason = CAPACITY_REASON.exec(text)?.[1];
-  const isModelRejectionApiError =
-    isBadRequestApiError || apiError?.[1] === "404" || apiError?.[3] === "NOT_FOUND";
-  if (capacityReason === undefined && isModelRejectionApiError && UNKNOWN_MODEL_KEY.test(text)) {
     return reusable(
       makeProviderFailure({
         class: "provider_error",
-        message:
-          apiError?.[2]?.trim() ||
-          "Antigravity rejected the selected model key. Pick another model and retry.",
-        code: "UNKNOWN_MODEL",
-        retryable: false,
+        message: "Antigravity stopped this turn because of an error.",
       }),
     );
   }
-  if (apiError === null) {
-    const failure = makeProviderFailure({
-      class: "provider_error",
-      message: "Antigravity stopped this turn because of an error.",
-      ...(capacityReason === undefined ? {} : { code: capacityReason, retryable: true }),
-    });
-    return capacityReason === undefined
-      ? reusable(failure)
-      : {
-          failure,
-          threadDisposition: "reusable",
-          resumeWith: "continue",
-          maxResumes: ANTIGRAVITY_CAPACITY_MAX_RETRIES,
-        };
-  }
   const [, httpStatus, message, status] = apiError;
-  const capacityOverloaded =
-    capacityReason !== undefined || httpStatus === "503" || status === "UNAVAILABLE";
-  const rateLimited =
-    !capacityOverloaded && (httpStatus === "429" || status === "RESOURCE_EXHAUSTED");
+  const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
-  const hasQuotaResetHint =
-    RESET_TIMESTAMP.test(text) || RESET_DELAY.test(text) || RESETS_IN.test(text);
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),
-    code: capacityReason ?? status ?? null,
-    retryable: rateLimited || capacityOverloaded || transientNotFound || Number(httpStatus) >= 500,
+    code: status ?? null,
+    retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
     resetAt: resetAtFrom(text, now) ?? null,
-    ...(rateLimited ? { limitKind: hasQuotaResetHint ? "quota" : "throttle" } : {}),
   });
-  if (capacityOverloaded) {
-    return {
-      failure,
-      threadDisposition: "reusable",
-      resumeWith: "continue",
-      maxResumes: ANTIGRAVITY_CAPACITY_MAX_RETRIES,
-    };
-  }
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
     : reusable(failure);
@@ -583,11 +351,7 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: {
-    readonly retired?: boolean;
-    readonly expectedUserInputs?: number;
-    readonly expectedTurnUserInputs?: number;
-  },
+  options?: { readonly retired?: boolean },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
 interface PromptBaseline {
@@ -651,7 +415,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   }
   // A turn baseline from an earlier copy of this session's log has no bearing on this one.
   const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
-  const hasTurnBaseline =
+  const turnStartIndex =
     turnBaseline !== undefined &&
     turnBaseline.root === before.root &&
     turnBaseline.sessionId === sessionId &&
@@ -659,15 +423,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     (turnBaseline.identity === undefined ||
       (before.identity !== undefined &&
         turnBaseline.identity.dev === before.identity.dev &&
-        turnBaseline.identity.ino === before.identity.ino));
-  const turnStartIndex = hasTurnBaseline ? turnBaseline.startIndex : startIndex;
+        turnBaseline.identity.ino === before.identity.ino))
+      ? turnBaseline.startIndex
+      : startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: {
-      readonly retired?: boolean;
-      readonly expectedUserInputs?: number;
-      readonly expectedTurnUserInputs?: number;
-    },
+    options?: { readonly retired?: boolean },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
@@ -678,20 +439,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       after !== undefined &&
       (before.identity === undefined ||
         (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
-    const requiredUserInputs =
-      options?.expectedUserInputs !== undefined
-        ? Math.max(0, options.expectedUserInputs)
-        : turnStart !== undefined
-          ? 1
-          : 0;
-    const requiredTurnUserInputs =
-      options?.expectedTurnUserInputs !== undefined && (turnStart === undefined || hasTurnBaseline)
-        ? Math.max(0, options.expectedTurnUserInputs)
-        : 0;
     const step = sameFile
       ? yield* readSteps(
           after.path,
-          lastStepAfter(startIndex, turnStartIndex, requiredUserInputs, requiredTurnUserInputs),
+          lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
         ).pipe(
           Effect.tapError(() =>
             Effect.logWarning("Could not read the Antigravity session log after the prompt."),

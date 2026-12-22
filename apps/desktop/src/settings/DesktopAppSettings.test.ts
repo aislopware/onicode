@@ -30,6 +30,7 @@ const DesktopSettingsPatch = Schema.Struct({
   tailscaleServeEnabled: Schema.optionalKey(Schema.Boolean),
   tailscaleServePort: Schema.optionalKey(Schema.Number),
   updateChannel: Schema.optionalKey(Schema.Literals(["latest", "nightly"])),
+  updateChannelConfiguredByUser: Schema.optionalKey(Schema.Boolean),
   wslBackendEnabled: Schema.optionalKey(Schema.Boolean),
   wslMode: Schema.optionalKey(Schema.Literals(["local", "wsl"])),
   wslDistro: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -39,13 +40,13 @@ const DesktopSettingsPatch = Schema.Struct({
 const decodeDesktopSettingsPatch = Schema.decodeEffect(Schema.fromJsonString(DesktopSettingsPatch));
 const encodeDesktopSettingsPatch = Schema.encodeEffect(Schema.fromJsonString(DesktopSettingsPatch));
 
-function layerEnvironment(baseDir: string) {
+function layerEnvironment(baseDir: string, appVersion = "0.0.17") {
   return DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
     homeDirectory: baseDir,
     platform: "darwin",
     processArch: "x64",
-    appVersion: "0.0.17",
+    appVersion,
     appPath: "/repo",
     isPackaged: true,
     resourcesPath: "/missing/resources",
@@ -67,6 +68,7 @@ const withSettings = <A, E, R>(
     E,
     R | DesktopAppSettings.DesktopAppSettings | DesktopEnvironment.DesktopEnvironment
   >,
+  options?: { readonly appVersion?: string },
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -76,7 +78,7 @@ const withSettings = <A, E, R>(
     return yield* effect.pipe(
       Effect.provide(
         DesktopAppSettings.layer.pipe(
-          Layer.provideMerge(layerEnvironment(baseDir)),
+          Layer.provideMerge(layerEnvironment(baseDir, options?.appVersion)),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
@@ -130,23 +132,16 @@ describe("DesktopSettings", () => {
     ),
   );
 
-  it.effect("falls back to defaults with error reporting off when the file is malformed", () =>
+  it.effect("falls back to defaults when the settings file is malformed", () =>
     withSettings(
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        for (const damaged of ["{not-json", `{ "errorReporting": "no" }`]) {
-          yield* fileSystem.writeFileString(environment.desktopSettingsPath, damaged);
+        yield* fileSystem.writeFileString(environment.desktopSettingsPath, "{not-json");
 
-          assert.isFalse((yield* settings.load).errorReportingEnabled);
-          yield* settings.setMainWindowBounds({ x: 10, y: 20, width: 800, height: 600 }, false);
-          assert.include(
-            yield* fileSystem.readFileString(environment.desktopSettingsPath),
-            `"errorReporting":false`,
-          );
-        }
+        assert.deepEqual(yield* settings.load, DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS);
       }),
     ),
   );
@@ -216,13 +211,6 @@ describe("DesktopSettings", () => {
     ),
   );
 
-  it("reads error reporting consent, keeping it off when the file is damaged", () => {
-    assert.isTrue(DesktopAppSettings.parseErrorReportingConsent(`{ "wslOnly": true }`));
-    assert.isFalse(DesktopAppSettings.parseErrorReportingConsent(`{ "errorReporting": false }`));
-    assert.isFalse(DesktopAppSettings.parseErrorReportingConsent(`{ "errorReporting": "no" }`));
-    assert.isFalse(DesktopAppSettings.parseErrorReportingConsent(`{ "errorReporting": fal`));
-  });
-
   it.effect("persists sparse desktop settings documents", () =>
     withSettings(
       Effect.gen(function* () {
@@ -252,20 +240,81 @@ describe("DesktopSettings", () => {
     ),
   );
 
-  it.effect("ignores the update channel older builds saved", () =>
+  it.effect("migrates legacy implicit update channels to the runtime default", () =>
     withSettings(
       Effect.gen(function* () {
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
         yield* writeSettingsPatch({
-          serverExposureMode: "network-accessible",
-          updateChannel: "nightly",
+          serverExposureMode: "local-only",
+          updateChannel: "latest",
         });
 
         assert.deepEqual(yield* settings.load, {
-          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-          serverExposureMode: "network-accessible",
-        });
+          customFrontend: null,
+          linuxPasswordStore: "auto",
+          localEnvironmentEnabled: true,
+          mainWindowBounds: null,
+          mainWindowMaximized: false,
+          serverExposureMode: "local-only",
+          tailscaleServeEnabled: false,
+          tailscaleServePort: 443,
+          updateChannel: "nightly",
+          updateChannelConfiguredByUser: false,
+          wslBackendEnabled: false,
+          wslOnly: false,
+          wslDistro: null,
+        } satisfies DesktopAppSettings.DesktopSettings);
       }),
+      { appVersion: "0.0.17-nightly.20260415.1" },
+    ),
+  );
+
+  it.effect("preserves explicit stable update channel on nightly builds", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* writeSettingsPatch({
+          serverExposureMode: "local-only",
+          updateChannel: "latest",
+          updateChannelConfiguredByUser: true,
+        });
+
+        assert.deepEqual(yield* settings.load, {
+          customFrontend: null,
+          linuxPasswordStore: "auto",
+          localEnvironmentEnabled: true,
+          mainWindowBounds: null,
+          mainWindowMaximized: false,
+          serverExposureMode: "local-only",
+          tailscaleServeEnabled: false,
+          tailscaleServePort: 443,
+          updateChannel: "latest",
+          updateChannelConfiguredByUser: true,
+          wslBackendEnabled: false,
+          wslOnly: false,
+          wslDistro: null,
+        } satisfies DesktopAppSettings.DesktopSettings);
+      }),
+      { appVersion: "0.0.17-nightly.20260415.1" },
+    ),
+  );
+
+  it.effect("saves a chosen Nightly track on a nightly build so a stable build keeps it", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setUpdateChannel("latest");
+        yield* settings.setUpdateChannel("nightly");
+
+        const persisted = yield* decodeDesktopSettingsPatch(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+        );
+        assert.equal(persisted.updateChannel, "nightly");
+        assert.isTrue(persisted.updateChannelConfiguredByUser);
+      }),
+      { appVersion: "0.1.16-nightly.20261211.6081" },
     ),
   );
 

@@ -1,24 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
-import { hasMachineOverrideForServerKeys } from "@onicode/client-runtime/state/profileSyncHealth";
-import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import {
-  AuthSettingsWriteScope,
-  codexMcpToolApprovalKey,
-  SERVER_SETTINGS_SYNC,
-  serverSettingsKeysForPatch,
-  type EnvironmentId,
-  type ProfileId,
-} from "@onicode/contracts";
+import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@onicode/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
-  type AgentBrowserUseTarget,
-  type AgentComputerPermissionMode,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -42,7 +29,6 @@ import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
-import { ComputerProviderRows } from "./components/ComputerProviderRows";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
@@ -60,13 +46,8 @@ import {
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
-  profileSyncEnvironment,
-  profileSyncMachineOverridesListAtom,
-} from "../../state/profileSync";
-import {
   ONICODE_TOOLS_TITLE,
   alwaysAllowedCount,
-  environmentProfileIdOf,
   projectToolApprovals,
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
@@ -87,8 +68,6 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "defaultRuntimeMode",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
-    "enableAgentBrowserUse",
-    "enableAgentComputerAccess",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
   ],
@@ -152,50 +131,6 @@ const WORKSPACE_CHOICES: ReadonlyArray<{
   },
 ];
 
-const BROWSER_USE_TARGET_CHOICES: ReadonlyArray<{
-  readonly target: AgentBrowserUseTarget;
-  readonly label: string;
-  readonly description: string;
-}> = [
-  {
-    target: "panel",
-    label: "Browser panel",
-    description:
-      "Agents drive their tab in the Browser panel, where you watch and can take over. It needs agent browser access.",
-  },
-  {
-    target: "isolated",
-    label: "Its own Chrome",
-    description:
-      "Agents get a separate Chrome with its own logins, beside the Browser panel. It needs Chrome or another Chromium browser on the machine that runs the server.",
-  },
-  {
-    target: "personal",
-    label: "Your browser",
-    description:
-      "Agents work in your own browser, signed in as you, in a window of their own. obu attaches to a browser that allows remote debugging, and otherwise runs your browser on a copy of your profile.",
-  },
-];
-
-const COMPUTER_PERMISSION_CHOICES: ReadonlyArray<{
-  readonly mode: AgentComputerPermissionMode;
-  readonly label: string;
-  readonly description: string;
-}> = [
-  {
-    mode: "standard",
-    label: "Standard driver approvals",
-    description:
-      "The driver refuses to act on system security prompts and asks before it attaches to a signed-in browser profile.",
-  },
-  {
-    mode: "unrestricted",
-    label: "Unrestricted",
-    description:
-      "The driver runs every action without its own checks, including its guard against instructions hidden in what an app shows.",
-  },
-];
-
 const STREAMING_CHOICES: ReadonlyArray<{
   readonly mode: ResponseStreamingMode;
   readonly label: string;
@@ -221,136 +156,21 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "snoozeLimitedThreads",
 ]);
 
-function splitProfileSharedPatch(patch: ServerSettingsPatch): {
-  readonly sharedPatch: ServerSettingsPatch;
-  readonly localPatch: ServerSettingsPatch;
-} {
-  const shared: Record<string, unknown> = {};
-  const local: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
-    const mappedKeys = Array.from(
-      serverSettingsKeysForPatch({ [key]: value } as ServerSettingsPatch),
-    );
-    const effectiveKeys = mappedKeys.length > 0 ? mappedKeys : [key as keyof ServerSettings];
-    const NEWLY_SHARED_SERVER_KEYS = new Set<string>([
-      "workflowsEnabled",
-      "disabledAgentMcpServers",
-      "fastWorktreeCheckout",
-      "storageCleanup",
-    ]);
-    if (
-      effectiveKeys.every(
-        (targetKey) =>
-          Object.hasOwn(SERVER_SETTINGS_SYNC, targetKey) &&
-          SERVER_SETTINGS_SYNC[targetKey] === "shared" &&
-          !NEWLY_SHARED_SERVER_KEYS.has(targetKey),
-      )
-    ) {
-      shared[key] = value;
-    } else {
-      local[key] = value;
-    }
-  }
-  return {
-    sharedPatch: shared as ServerSettingsPatch,
-    localPatch: local as ServerSettingsPatch,
-  };
-}
-
-function deduplicateSharedProfileTargets(
-  targets: readonly ScopedMobileSettingsTarget[],
-  profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
-  options?: {
-    readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
-    readonly machineOverridesByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
-    readonly sharedServerKeys?: ReadonlyArray<string>;
-  },
-): readonly ScopedMobileSettingsTarget[] {
-  const writableIds = options?.writableEnvironmentIds;
-  const overridesByEnv = options?.machineOverridesByEnvironment;
-  const sharedKeys = options?.sharedServerKeys ?? [];
-  const score = (target: ScopedMobileSettingsTarget) => {
-    const envId = target.environment.environmentId;
-    const writablePenalty = writableIds === undefined || writableIds.has(envId) ? 0 : 2;
-    const overrides = overridesByEnv?.get(envId);
-    const overridePenalty =
-      overrides !== undefined && hasMachineOverrideForServerKeys(overrides, sharedKeys) ? 1 : 0;
-    return writablePenalty + overridePenalty;
-  };
-  const ordered = [...targets].sort((left, right) => score(left) - score(right));
-  const seenProfiles = new Set<ProfileId>();
-  return ordered.filter((target) => {
-    const profileId = environmentProfileIdOf(target.environment, profileIdByEnvironment);
-    if (profileId === null) return true;
-    if (seenProfiles.has(profileId)) return false;
-    seenProfiles.add(profileId);
-    return true;
-  });
-}
-
 function planServerSettingsWrites(
   targets: readonly ScopedMobileSettingsTarget[],
   projectSelected: boolean,
   patch: ServerSettingsPatch,
-  profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
-  options?: {
-    readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
-    readonly machineOverridesByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
-  },
 ) {
   const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
   const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
   const othersPatch = Object.fromEntries(
     Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
   ) as ServerSettingsPatch;
-  if (projectSelected) {
-    return [
-      ...planMobileScopedSettingsPatch(capable, true, patch),
-      ...(Object.keys(othersPatch).length > 0
-        ? planMobileScopedSettingsPatch(others, true, othersPatch)
-        : []),
-    ];
-  }
-  const writeFor = (
-    group: readonly ScopedMobileSettingsTarget[],
-    groupPatch: ServerSettingsPatch,
-  ) => {
-    const { sharedPatch, localPatch } = splitProfileSharedPatch(groupPatch);
-    const hasShared = Object.keys(sharedPatch).length > 0;
-    const hasLocal = Object.keys(localPatch).length > 0;
-    if (!hasShared) return planMobileScopedSettingsPatch(group, false, localPatch);
-    const sharedServerKeys = Array.from(serverSettingsKeysForPatch(sharedPatch));
-    const sharedRecipients = new Set(
-      deduplicateSharedProfileTargets(group, profileIdByEnvironment, {
-        ...(options?.writableEnvironmentIds !== undefined
-          ? { writableEnvironmentIds: options.writableEnvironmentIds }
-          : {}),
-        ...(options?.machineOverridesByEnvironment !== undefined
-          ? { machineOverridesByEnvironment: options.machineOverridesByEnvironment }
-          : {}),
-        sharedServerKeys,
-      }).map((target) => target.environment.environmentId),
-    );
-    const writes: Array<{
-      readonly environmentId: EnvironmentId;
-      readonly patch: ServerSettingsPatch;
-    }> = [];
-    for (const target of group) {
-      const receivesShared = sharedRecipients.has(target.environment.environmentId);
-      if (receivesShared && hasLocal) {
-        writes.push({ environmentId: target.environment.environmentId, patch: groupPatch });
-      } else if (receivesShared) {
-        writes.push({ environmentId: target.environment.environmentId, patch: sharedPatch });
-      } else if (hasLocal) {
-        writes.push({ environmentId: target.environment.environmentId, patch: localPatch });
-      }
-    }
-    return writes;
-  };
   return [
-    ...writeFor(capable, patch),
-    ...(Object.keys(othersPatch).length > 0 ? writeFor(others, othersPatch) : []),
+    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
+    ...(Object.keys(othersPatch).length > 0
+      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
+      : []),
   ];
 }
 
@@ -384,27 +204,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
-  const profileSyncIds = selectedTargets.map((target) => target.environmentId);
-  const rawProfileIds = useAtomValue(
-    profileSyncEnvironment.environmentProfileIdMapAtom(profileSyncIds),
-  );
-  const profileIdByEnvironment = rawProfileIds instanceof Map ? rawProfileIds : undefined;
-  const machineOverrideResults = useAtomValue(
-    profileSyncMachineOverridesListAtom(environmentIdsKey(profileSyncIds)),
-  );
-  const machineOverridesByEnvironment = (() => {
-    const map = new Map<EnvironmentId, ReadonlySet<string>>();
-    for (let index = 0; index < profileSyncIds.length; index += 1) {
-      const envId = profileSyncIds[index]!;
-      const result = machineOverrideResults[index];
-      const overrides =
-        result !== undefined ? AsyncResult.getOrElse(result, () => null)?.overrides : undefined;
-      if (overrides !== undefined && overrides.length > 0) {
-        map.set(envId, new Set(overrides.map((record) => `${record.ns}/${record.key}`)));
-      }
-    }
-    return map;
-  })();
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -447,16 +246,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planServerSettingsWrites(
-      targets,
-      projectSelected,
-      patch,
-      profileIdByEnvironment,
-      {
-        writableEnvironmentIds: writableEnvironments,
-        machineOverridesByEnvironment,
-      },
-    );
+    const writes = planServerSettingsWrites(targets, projectSelected, patch);
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
@@ -626,70 +416,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     disabled={disabledFor("enableAgentBrowserAccess")}
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
-                  <SettingsSwitchRow
-                    icon="safari"
-                    label="Agents browse with obu"
-                    subtitle={managedSubtitle(
-                      "enableAgentBrowserUse",
-                      "Agents read and act on pages with obu, a browser driver built for agents. Applies when the agent session next starts.",
-                    )}
-                    value={uniform("enableAgentBrowserUse")}
-                    disabled={disabledFor("enableAgentBrowserUse")}
-                    onValueChange={(value) => write({ enableAgentBrowserUse: value })}
-                  />
-                  {projectSelected || uniform("enableAgentBrowserUse") !== true
-                    ? null
-                    : BROWSER_USE_TARGET_CHOICES.map((choice) => (
-                        <SettingsChoiceRow
-                          key={choice.target}
-                          label={choice.label}
-                          description={choice.description}
-                          selected={uniform("agentBrowserUseTarget") === choice.target}
-                          separated
-                          disabled={disabledFor("agentBrowserUseTarget")}
-                          onPress={() => write({ agentBrowserUseTarget: choice.target })}
-                        />
-                      ))}
-                </SettingsSection>
-                <SettingsSection title="Computer">
-                  <SettingsSwitchRow
-                    icon="desktopcomputer"
-                    label="Agent computer access"
-                    subtitle={managedSubtitle(
-                      "enableAgentComputerAccess",
-                      "Allow agents to see and control desktop apps on the machine that runs them.",
-                    )}
-                    value={uniform("enableAgentComputerAccess")}
-                    disabled={disabledFor("enableAgentComputerAccess")}
-                    onValueChange={(value) => write({ enableAgentComputerAccess: value })}
-                  />
-                  {projectSelected || uniform("enableAgentComputerAccess") !== true
-                    ? null
-                    : COMPUTER_PERMISSION_CHOICES.map((choice) => (
-                        <SettingsChoiceRow
-                          key={choice.mode}
-                          label={choice.label}
-                          description={choice.description}
-                          selected={uniform("agentComputerPermissionMode") === choice.mode}
-                          separated
-                          disabled={disabledFor("agentComputerPermissionMode")}
-                          onPress={() => write({ agentComputerPermissionMode: choice.mode })}
-                        />
-                      ))}
-                  {/* Instance ids repeat across environments, so the rows need a single one. */}
-                  {projectSelected ||
-                  uniform("enableAgentComputerAccess") !== true ||
-                  displayTargets.length !== 1 ||
-                  reference === null ? null : (
-                    <ComputerProviderRows
-                      environmentId={reference.environment.environmentId}
-                      access={reference.settings.agentComputerAccessProviders}
-                      disabled={disabledFor("agentComputerAccessProviders")}
-                      onChange={(instanceId, value) =>
-                        write({ agentComputerAccessProviders: { [instanceId]: value } })
-                      }
-                    />
-                  )}
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {rememberedApprovals.length > 0 ? (
@@ -893,7 +619,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "maintenance" ? (
               <>
-                {!projectSelected ? <DatabaseStorageNotice targets={selectedTargets} /> : null}
+                {!projectSelected ? (
+                  <DatabaseStorageNotice
+                    targets={selectedTargets.filter(
+                      (target) =>
+                        target.serverConfig.environment.capabilities.databaseStorage === true,
+                    )}
+                  />
+                ) : null}
                 {!projectSelected ? (
                   <SettingsSection title={gt`Manage environments`}>
                     {selectedTargets.map((target) => (

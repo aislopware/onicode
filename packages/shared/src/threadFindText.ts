@@ -30,7 +30,7 @@ import {
 } from "./composerContextReferences.ts";
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@onicode/contracts";
-import { displayedPlanMarkdown } from "./proposedPlanText.ts";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
 import type { Nodes } from "mdast";
 import { defaultHandlers } from "mdast-util-to-hast";
 import { recoveredListItemBlocks } from "./markdownListIndentation.ts";
@@ -164,8 +164,8 @@ function markdownThreadFindText(
     lineBreaks?: boolean;
     renderInsights?: boolean;
     theme: "dark" | "light" | undefined;
-    windowsDrivePaths?: boolean | undefined;
-    homeDirectory?: string | undefined;
+    windowsDrivePaths: boolean | undefined;
+    homeDirectory: string | undefined;
   },
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
@@ -284,10 +284,7 @@ function markdownThreadFindText(
     }
     // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
     const { className } = node.properties ?? {};
-    if (Array.isArray(className) && className.includes("sr-only")) {
-      flush();
-      return;
-    }
+    if (Array.isArray(className) && className.includes("sr-only")) return;
     const template = artifactTemplateFromHastProperties(node.properties);
     if (template) {
       flush();
@@ -364,10 +361,9 @@ export function searchablePlanSegments(
   windowsDrivePaths?: boolean,
   homeDirectory?: string,
 ): readonly string[] {
-  const plan = displayedPlanMarkdown(markdown);
   return [
-    plan.title ?? "Proposed plan",
-    ...markdownThreadFindText(plan.markdown, {
+    proposedPlanTitle(markdown) ?? "Proposed plan",
+    ...markdownThreadFindText(stripDisplayedPlanMarkdown(markdown), {
       cwd,
       theme,
       windowsDrivePaths,

@@ -8,13 +8,13 @@ import {
   type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
-  type ThreadAccountRouting,
 } from "@onicode/contracts";
 import {
   deriveThreadTitleSeed,
   threadTitleTextFromPrompt,
 } from "@onicode/client-runtime/operations";
-import { graphemeFloor, trimCutPrefix } from "@onicode/shared/String";
+import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
+import { graphemeCutIndex, trimCutPrefix } from "@onicode/shared/String";
 import { mSource, msg, plural, part } from "gt-react-native";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -32,7 +32,6 @@ export interface ProjectThreadStartTurnSpec {
   readonly context?: OrchestrationMessageContext;
   readonly uploadedAttachments: ReadonlyArray<UploadedMobileAttachment | ChatAttachment>;
   readonly modelSelection: ModelSelection;
-  readonly accountRouting?: ThreadAccountRouting | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly workspaceMode: "local" | "worktree";
@@ -64,7 +63,6 @@ export function buildProjectThreadStartTurnInput(
       attachments: spec.uploadedAttachments,
     },
     modelSelection: spec.modelSelection,
-    ...(spec.accountRouting !== undefined ? { accountRouting: spec.accountRouting } : {}),
     titleSeed: title,
     runtimeMode: spec.runtimeMode,
     interactionMode: spec.interactionMode,
@@ -73,7 +71,6 @@ export function buildProjectThreadStartTurnInput(
         projectId: spec.projectId,
         title,
         modelSelection: spec.modelSelection,
-        ...(spec.accountRouting != null ? { accountRouting: spec.accountRouting } : {}),
         runtimeMode: spec.runtimeMode,
         interactionMode: spec.interactionMode,
         branch: spec.branch,
@@ -105,8 +102,10 @@ export function deriveThreadTitleFromPrompt(
 ): string {
   const title = threadTitleTextFromPrompt(value, resolve) || resolve(msg("New thread"));
   if (title.length <= 72) return title;
-  const end = graphemeFloor(title, 69);
-  return `${trimCutPrefix(title.slice(0, end), title.slice(end))}...`;
+  const characters = Array.from(title.slice(0, 71));
+  const cut = Array.from(title.slice(0, splitsSurrogatePair(title, 69) ? 68 : 69)).length;
+  const end = graphemeCutIndex(characters, cut);
+  return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
 /** Titles a new task the server has not created yet; one with only attachments shows their count. */

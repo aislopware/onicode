@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { desktopDownloadPage } from "@onicode/shared/cliRelease";
+import type { DesktopUpdateChannel } from "@onicode/contracts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -12,7 +13,6 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
-import * as DesktopCrashReporting from "../app/DesktopCrashReporting.ts";
 import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -78,10 +78,15 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
   yield* desktopWindow.runMainContentsCommand(command);
 });
 
+const trackLabel = (channel: DesktopUpdateChannel) =>
+  channel === "nightly"
+    ? m(msg({ context: "release track" })`Nightly`)
+    : m(msg({ context: "release track" })`Stable`);
+
 const checkForUpdatesFromMenu = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
-  let updateState = (yield* updates.checkAndDownload("menu")).state;
+  let updateState = (yield* updates.check("menu")).state;
   while (updateState.status === "downloaded") {
     const version = updateState.downloadedVersion ?? updateState.availableVersion;
     const { response } = yield* electronDialog.showMessageBox({
@@ -91,7 +96,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
         version === null
           ? m(msg("A new version of Onicode is ready to install."))
           : m(msg`Onicode ${{ version }} is ready to install.`),
-      detail: m(msg("Onicode restarts to install it. Your threads and drafts are saved.")),
+      detail: m(msg("Onicode will restart to install it. Any running tasks will be interrupted.")),
       buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -99,23 +104,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     if (response !== 0) return;
     if (version === null) return yield* updates.install.pipe(Effect.asVoid);
     const result = yield* updates.installPrepared(version);
-    if (result.failed) {
-      yield* electronDialog.showMessageBox({
-        type: "warning",
-        title: m(msg("Update failed")),
-        message: m(msg("Could not install the update.")),
-        detail:
-          result.state.message ?? m(msg("An unknown error occurred. Please try again later.")),
-        buttons: [m(msg("OK"))],
-      });
-      return;
-    }
-    if (
-      result.accepted ||
-      (result.state.status === "downloaded" && result.state.downloadedVersion === version)
-    ) {
-      return;
-    }
+    if (result.accepted || result.state.downloadedVersion === version) return;
     updateState = result.state;
   }
 
@@ -144,17 +133,30 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     });
     if (response === 0) {
       const shell = yield* ElectronShell.ElectronShell;
-      yield* shell.openExternal(desktopDownloadPage());
+      yield* shell.openExternal(desktopDownloadPage(updateState.channel));
     }
-  } else if (updateState.status === "available" || updateState.status === "downloading") {
+  } else if (updateState.status === "available") {
+    const { response } = yield* electronDialog.showMessageBox({
+      type: "info",
+      title: m(msg("Update available")),
+      message:
+        updateState.availableVersion === null
+          ? m(msg("A new version of Onicode is available."))
+          : m(msg`Onicode ${{ version: updateState.availableVersion }} is available.`),
+      detail: m(msg`You're running Onicode ${{ version: updateState.currentVersion }}.`),
+      buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 0) yield* updates.download;
+  } else if (updateState.status === "downloading") {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Update downloading")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of Onicode is downloading."))
-          : m(msg`Onicode ${{ version: updateState.availableVersion }} is downloading.`),
-      detail: m(msg("Onicode asks you to restart when it is ready.")),
+          ? m(msg("A new version of Onicode is already downloading."))
+          : m(msg`Onicode ${{ version: updateState.availableVersion }} is already downloading.`),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "error") {
@@ -162,7 +164,12 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       type: "warning",
       title: m(msg("Update check failed")),
       message: m(msg("Could not check for updates.")),
-      detail: updateState.message ?? m(msg("An unknown error occurred. Please try again later.")),
+      detail:
+        updateState.trackMismatch !== undefined
+          ? m(
+              msg`This ${{ build: trackLabel(updateState.trackMismatch.buildChannel) }} build can't update from the ${{ saved: trackLabel(updateState.channel) }} track on its own. Switch the update track back to ${{ build: trackLabel(updateState.trackMismatch.buildChannel) }}, or use Review beside Update track to retry the switch to ${{ saved: trackLabel(updateState.channel) }}.`,
+            )
+          : (updateState.message ?? m(msg("An unknown error occurred. Please try again later."))),
       buttons: [m(msg("OK"))],
     });
   }
@@ -200,8 +207,6 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronApp = yield* ElectronApp.ElectronApp;
   const clientSettings = yield* Effect.serviceOption(DesktopClientSettings.DesktopClientSettings);
-  // Builds without a Sentry project have nowhere to send a report.
-  const bugReportsAvailable = (yield* DesktopCrashReporting.DesktopCrashReporting).available;
   const context = yield* Effect.context<DesktopApplicationMenuRuntimeServices>();
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
@@ -238,9 +243,6 @@ export const make = Effect.gen(function* () {
     const settingsClick = () => {
       runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
     };
-    const reportBugClick = () => {
-      runMenuEffect("report-bug", dispatchMenuAction("report-bug"));
-    };
     const pasteAsTextClick = (
       _item: Electron.MenuItem,
       _window: Electron.BaseWindow | undefined,
@@ -249,9 +251,10 @@ export const make = Effect.gen(function* () {
       if (event.triggeredByAccelerator === true) {
         // Chromium pastes this chord itself except on macOS. Paste synchronously there:
         // a renderer round trip can land after the terminal's own clipboard read.
-        if (environment.platform !== "darwin") return;
-        // With no focused web contents (an accessibility press), the renderer pastes.
-        if (runSync(electronMenu.pasteAndMatchStyle)) return;
+        if (environment.platform === "darwin") {
+          runSync(electronMenu.pasteAndMatchStyle);
+        }
+        return;
       }
       runMenuEffect("paste-as-text", dispatchMenuAction("paste-as-text"));
     };
@@ -269,12 +272,12 @@ export const make = Effect.gen(function* () {
         submenu: [
           { role: "about", label: m(msg`About ${{ appName: environment.displayName }}`) },
           {
-            label: m(msg("Check for Updates…")),
+            label: m(msg("Check for Updates...")),
             click: checkForUpdatesClick,
           },
           { type: "separator" },
           {
-            label: m(msg("Settings…")),
+            label: m(msg("Settings...")),
             accelerator: "CmdOrCtrl+,",
             click: settingsClick,
           },
@@ -301,7 +304,7 @@ export const make = Effect.gen(function* () {
             ? []
             : [
                 {
-                  label: m(msg("Settings…")),
+                  label: m(msg("Settings...")),
                   accelerator: "CmdOrCtrl+,",
                   click: settingsClick,
                 },
@@ -470,14 +473,8 @@ export const make = Effect.gen(function* () {
         role: "help",
         label: m(msg({ context: "menu bar title" })`Help`),
         submenu: [
-          ...(bugReportsAvailable
-            ? [
-                { label: m(msg("Report a Bug…")), click: reportBugClick },
-                { type: "separator" as const },
-              ]
-            : []),
           {
-            label: m(msg("Check for Updates…")),
+            label: m(msg("Check for Updates...")),
             click: checkForUpdatesClick,
           },
         ],

@@ -9,8 +9,6 @@ import {
   AuthSessionId,
   CheckpointId,
   CheckpointScopeId,
-  CLIENT_VERSION_HEADER,
-  CLIENT_VERSION_QUERY_PARAM,
   CommandId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
@@ -83,7 +81,6 @@ import { HttpRouter, HttpServer } from "effect/http";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import packageJson from "../package.json" with { type: "json" };
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as ServerHttp from "../src/http.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
@@ -135,7 +132,6 @@ const CLIENT_BOUNDED_OPT_INS = {
   deferWork: "1",
   deferTurns: "1",
   pruneOffWindowMessages: "1",
-  historyGaps: "1",
   historyGap: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
@@ -167,8 +163,6 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
-  acceptCodeModeProgress: true,
-  acceptHistoryGaps: true,
   acceptHistoryGap: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 const CLIENT_SHELL_SUBSCRIPTION = {
@@ -198,7 +192,6 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
-  editorUpdates: true,
   modelCapabilityProfiles: true,
   discoveryDeltas: true,
   checkStampDeltas: true,
@@ -964,6 +957,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           Effect.provideService(EnvironmentAuthenticatedPrincipal, {
             sessionId: AuthSessionId.make(`wire-bench-http-${mode}`),
             subject: sessionSubject,
+            method: "browser-session-cookie",
             scopes: new Set([AuthOrchestrationReadScope]),
           }),
         ),
@@ -992,12 +986,14 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               connection.middleware,
               Ws.layerServerConfigWsRpc({
                 currentSession: connection.session,
+                settingsClient: connection.settingsClient,
                 directFileAttachments: connection.directFileAttachments,
               }),
               Ws.layerServerLifecycleAndTelemetryWsRpc(connection.session.sessionId),
               Ws.layerOrchestrationReadWsRpc,
               Ws.layerOrchestrationDispatchWsRpc({
                 currentSession: connection.session,
+                clientAnalyticsProps: connection.clientAnalyticsProps,
               }),
               Ws.layerVcsStatusAndWorkspaceWsRpc,
               Ws.layerTerminalWsRpc,
@@ -1032,7 +1028,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         label: "wire-benchmark-env",
         platform: { os: "linux" as const, arch: "x64" as const },
         serverVersion: "0.0.0-benchmark",
-        capabilities: {},
+        capabilities: { repositoryIdentity: true },
       };
       yield* lifecycleEvents.publish({
         version: 1,
@@ -1111,7 +1107,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const address = Context.get(server, HttpServer.HttpServer).address;
       if (!("port" in address)) return yield* Effect.die("Expected TCP server");
       const base = `http://127.0.0.1:${address.port}`;
-      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(packageJson.version)}`;
+      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
 
       const httpGet = (
         route: string,
@@ -1122,7 +1118,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           acceptEncoding,
           headers: {
             [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-            [CLIENT_VERSION_HEADER]: packageJson.version,
             ...headers,
           },
         }).pipe(Effect.orDie);
@@ -1199,7 +1194,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       yield* collectUntil(
         configQueue,
         (event) =>
-          (event.type === "editorsUpdated" && event.payload.availableEditors.includes("cursor")) ||
           (isCompactSnapshotEvent(event) && event.config.availableEditors.includes("cursor")) ||
           (event.type === "discoveryUpdated" &&
             (event.payload.availableEditors?.includes("cursor") ?? false)),
@@ -1890,7 +1884,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         yield* wsControl.client[WS_METHODS.serverReportClientActivity]({
           environmentId: BENCH_ENV_ID,
           clientId: "wire-bench-web",
-          clientKind: "desktop-renderer",
+          clientKind: "web",
           visible: true,
           focused: true,
           recentlyInteracted: true,

@@ -67,10 +67,19 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
+
   it("finds a typeset hyphen typed as a plain one, as pdf.js does", () => {
     expect(pdfFindIncludes("COVID\u201019 cases rose", "covid-19 cases")).toBe(true);
     expect(pdfFindMatchRuns(["the post\u2010", "war years"], "post-war")).toEqual([true, true]);
   });
+
+  it("finds a Turkish dotted capital I typed as a plain i", () => {
+    expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
+    expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
+    expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
+    expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+  });
+
   it("finds and highlights an accent stored apart from its letter", () => {
     expect(pdfFindIncludes("Cafe\u0301 au lait", "caf\u00e9")).toBe(true);
     expect(pdfFindMatchRuns(["Cafe", "\u0301 au lait"], "caf\u00e9")).toEqual([true, true]);
@@ -85,6 +94,7 @@ describe("pdfFindMatchRuns", () => {
       true,
     ]);
   });
+
   it("joins Chinese and Japanese words wrapped across lines without a space", () => {
     expect(pdfFindIncludes("季度\n报告", "季度报告")).toBe(true);
     expect(pdfFindIncludes("四半期\nレポート", "四半期レポート")).toBe(true);
@@ -112,12 +122,5 @@ describe("pdfFindMatchRuns", () => {
       false,
       false,
     ]);
-  });
-
-  it("finds a Turkish dotted capital I typed as a plain i", () => {
-    expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
-    expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
-    expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
-    expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
   });
 });

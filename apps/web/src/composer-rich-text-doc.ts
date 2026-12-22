@@ -491,11 +491,12 @@ const ComposerListItemExtension = ListItem.extend({
             startsBelowList(state.selection.$from)) &&
             joinTextblockBackward(state, dispatch)) ||
           joinBackward(state, dispatch),
-      // Cmd/Option+Delete join forward, which would nest the next item under this one or strip it.
+      // Cmd/Option+Delete join forward, which would nest the next item under this one.
       joinForward:
         () =>
         ({ state, dispatch }) =>
-          deleteAcrossList(state, dispatch) || joinForward(state, dispatch),
+          (listItemTypeAt(state.selection.$from) !== null && deleteAcrossList(state, dispatch)) ||
+          joinForward(state, dispatch),
     };
   },
   addKeyboardShortcuts() {
@@ -526,7 +527,7 @@ export const ComposerListExtensions = [
     addProseMirrorPlugins() {
       return [
         ...(this.parent?.() ?? []),
-        ...listNormalizationPlugins(() => this.editor.view.composing),
+        listNormalizationPlugin(() => this.editor.view.composing),
       ];
     },
     addKeyboardShortcuts() {
@@ -664,45 +665,24 @@ function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: 
 }
 
 /** Only changed top-level paragraphs can acquire a literal list prefix outside an input rule. */
-function listNormalizationPlugins(isComposing: () => boolean) {
-  const inputRuleKey = new PluginKey<{
-    transform: Transaction;
-    from: number;
-    to: number;
-    text: string;
-  } | null>("composerListNormalization");
-  const pendingKey = new PluginKey<Set<number>>("composerListNormalizationPending");
-  const pendingPlugin = new Plugin<Set<number>>({
-    key: pendingKey,
+function listNormalizationPlugin(isComposing: () => boolean) {
+  const key = new PluginKey<Set<number>>("composerListNormalization");
+  return new Plugin<Set<number>>({
+    key,
     state: {
       init: () => new Set<number>(),
       // Each state owns its copy because appendTransaction rewrites it in place.
       apply(tr, value) {
-        const next = tr.getMeta(pendingKey) as Set<number> | undefined;
+        const next = tr.getMeta(key) as Set<number> | undefined;
         return new Set(next ?? value);
       },
-    },
-  });
-  const normalizationPlugin = new Plugin({
-    key: inputRuleKey,
-    // Tiptap 3.33 dispatches typed text before running its input rule, so this plugin converts `- x`
-    // first; registering the conversion as an input rule keeps Backspace restoring the literal marker.
-    isInputRules: true,
-    state: {
-      init: () => null,
-      apply: (tr, previous) =>
-        tr.getMeta(inputRuleKey) ?? (tr.selectionSet || tr.docChanged ? null : previous),
     },
     props: {
       handleDOMEvents: {
         // ProseMirror tags the DOM flush after compositionend as composition, so nothing else would normalize.
         compositionend(view) {
           setTimeout(() => {
-            if (
-              !view.isDestroyed &&
-              !view.composing &&
-              (pendingKey.getState(view.state)?.size ?? 0) > 0
-            ) {
+            if (!view.isDestroyed && !view.composing && (key.getState(view.state)?.size ?? 0) > 0) {
               view.dispatch(view.state.tr);
             }
           });
@@ -711,8 +691,8 @@ function listNormalizationPlugins(isComposing: () => boolean) {
       },
     },
     appendTransaction(transactions, oldState, state) {
-      const prior = pendingKey.getState(oldState) ?? new Set<number>();
-      const pending = pendingKey.getState(state)!;
+      const prior = key.getState(oldState) ?? new Set<number>();
+      const pending = key.getState(state)!;
       pending.clear();
       // Tiptap's undoInputRule (Backspace right after a rule) restores the typed text on purpose.
       const undoesInputRule = oldState.plugins.some(
@@ -741,7 +721,6 @@ function listNormalizationPlugins(isComposing: () => boolean) {
         return null;
 
       const tr = state.tr;
-      let convertedActive = false;
       for (const pos of [...pending].sort((a, b) => b - a)) {
         pending.delete(pos);
         if (state.doc.resolve(pos).depth !== 0) continue;
@@ -786,7 +765,6 @@ function listNormalizationPlugins(isComposing: () => boolean) {
         const range = $from.blockRange();
         const wrapping = range && findWrapping(range, listType, attrs);
         if (!range || !wrapping) continue;
-        if (active) convertedActive = true;
         tr.wrap(range, wrapping);
         tr.setNodeMarkup(
           pos + 1,
@@ -811,12 +789,9 @@ function listNormalizationPlugins(isComposing: () => boolean) {
           return result.deleted ? [] : [result.pos];
         }),
       );
-      tr.setMeta(pendingKey, mapped);
-      if (convertedActive) tr.setMeta(inputRuleKey, { transform: tr, from: 0, to: 0, text: "" });
-      return tr;
+      return tr.setMeta(key, mapped);
     },
   });
-  return [pendingPlugin, normalizationPlugin];
 }
 
 function paragraphText(node: ProseMirrorNode): string {
@@ -1737,8 +1712,7 @@ function deleteAcrossList(state: EditorState, dispatch?: (tr: Transaction) => vo
   const { $from, empty } = state.selection;
   if (!empty || !$from.parent.isTextblock || $from.depth === 0) return false;
   if ($from.parentOffset !== $from.parent.content.size) return false;
-  // A rule in between is the next block, which the default deletes or selects.
-  const next = Selection.findFrom(state.doc.resolve($from.after()), 1);
+  const next = Selection.findFrom(state.doc.resolve($from.after()), 1, true);
   if (!next) return false;
   if (next.$from.parent.type.name === "codeBlock") return $from.parent.type.name !== "codeBlock";
   if (!listItemTypeAt($from) && !listItemTypeAt(next.$from)) return false;

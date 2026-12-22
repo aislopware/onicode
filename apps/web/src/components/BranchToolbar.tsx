@@ -5,9 +5,8 @@ import {
   ClipboardWriteError,
   writeTextToClipboard,
 } from "../hooks/useCopyToClipboard";
-import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
 import { formatFilePathForClipboard } from "@onicode/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -15,7 +14,7 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "~/icons";
+import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
 import {
   Fragment,
   type Ref,
@@ -42,10 +41,10 @@ import {
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { environmentThreadShells } from "../state/threads";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useProject } from "../state/entities";
+import { environmentThreadShells } from "../state/threads";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
@@ -102,6 +101,33 @@ import { textDirection } from "~/textDirection";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
+
+const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null);
+
+const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
+  const [environmentId, projectId, currentWorktreePath] = JSON.parse(key) as [
+    EnvironmentId,
+    ProjectId,
+    string | null,
+  ];
+  const projectRefs = [scopeProjectRef(environmentId, projectId)];
+  return Atom.make((get) =>
+    resolvePreviousWorktreeSeed({
+      threads: get(environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs)),
+      currentWorktreePath,
+    }),
+  ).pipe(
+    Atom.withEquality(
+      (previous: PreviousWorktreeSeed | null, next: PreviousWorktreeSeed | null) =>
+        previous === next ||
+        (previous !== null &&
+          next !== null &&
+          previous.branch === next.branch &&
+          previous.worktreePath === next.worktreePath),
+    ),
+    Atom.setIdleTTL(5 * 60_000),
+  );
+});
 
 export interface BranchToolbarHandle {
   openBranchPicker: () => void;
@@ -341,7 +367,7 @@ const RunContextSelector = memo(function RunContextSelector({
     return (
       <span
         className={cn(
-          "inline-flex h-7 min-w-0 max-w-[48%] flex-initial items-center justify-start gap-1 rounded-md border border-transparent px-1.75 font-normal text-foreground/80 text-sm sm:h-6 sm:text-xs dark:text-muted-foreground",
+          "inline-flex h-7 min-w-0 max-w-[48%] flex-initial items-center justify-start gap-1 rounded-md border border-transparent px-1.75 font-normal text-foreground/70 text-sm sm:h-6 sm:text-xs dark:text-muted-foreground",
           isPanel && "max-w-full",
           isPanel && THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
         )}
@@ -702,59 +728,6 @@ function useLabelsOverflow(): readonly [
   return [attach, overflows] as const;
 }
 
-const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null).pipe(
-  Atom.withLabel("web-previous-worktree-seed:empty"),
-);
-
-// Keeps live updatedAt recency for previous-worktree selection while suppressing re-renders
-// whenever background streaming ticks leave the winning { worktreePath, branch } unchanged.
-const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
-  const [environmentId, projectId, currentWorktreePath] = JSON.parse(key) as readonly [
-    EnvironmentId,
-    ProjectId,
-    string | null,
-  ];
-  return Atom.make((get): PreviousWorktreeSeed | null => {
-    const candidates: Array<{
-      branch: string | null;
-      worktreePath: string | null;
-      updatedAt: string;
-      archivedAt: string | null;
-    }> = [];
-    for (const thread of get(environmentThreadShells.environmentThreadsAtom(environmentId))) {
-      if (
-        thread.projectId !== projectId ||
-        !thread.worktreePath ||
-        thread.worktreePath === currentWorktreePath ||
-        thread.archivedAt !== null
-      ) {
-        continue;
-      }
-      candidates.push({
-        branch: thread.branch,
-        worktreePath: thread.worktreePath,
-        updatedAt: DateTime.formatIso(thread.updatedAt),
-        archivedAt: null,
-      });
-    }
-    return resolvePreviousWorktreeSeed({
-      threads: candidates,
-      currentWorktreePath,
-    });
-  }).pipe(
-    Atom.withEquality(
-      (previous: PreviousWorktreeSeed | null, next: PreviousWorktreeSeed | null) =>
-        previous === next ||
-        (previous !== null &&
-          next !== null &&
-          previous.worktreePath === next.worktreePath &&
-          previous.branch === next.branch),
-    ),
-    Atom.setIdleTTL(60_000),
-    Atom.withLabel(`web-previous-worktree-seed:${environmentId}:${projectId}`),
-  );
-});
-
 export const BranchToolbar = memo(function BranchToolbar({
   layout = "composer",
   panelSection = "all",
@@ -937,7 +910,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     <ComposerSurface.ContextStrip
       ref={attachStrip}
       data-compact={labelsOverflow ? "" : undefined}
-      className={cn("gap-1 text-xs font-normal text-foreground/80 dark:text-muted-foreground")}
+      className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
       {showGitControls ? (
         <div className="contents @xl/composer-surface:hidden">

@@ -14,6 +14,7 @@ const thinClient = {
   localEnvironmentDisabled: true,
   environmentId,
   primaryEnvironmentId: null,
+  isDesktopRenderer: true,
   primaryRunsInWsl: false,
 };
 
@@ -41,18 +42,7 @@ describe("folderDropTarget", () => {
       { wslBackendId: "primary" },
     ],
     [
-      "the bundled primary when bootstrap lookup fails",
-      {
-        ...thinClient,
-        localEnvironmentDisabled: false,
-        primaryEnvironmentId: environmentId,
-        primaryRunsInWsl: null,
-        connection: null,
-      },
-      "remote",
-    ],
-    [
-      "a saved loopback server",
+      "a saved loopback server on desktop",
       { ...thinClient, connection: savedServer("http://127.0.0.1:3773") },
       "local",
     ],
@@ -68,6 +58,11 @@ describe("folderDropTarget", () => {
     [
       "a saved LAN server",
       { ...thinClient, connection: savedServer("http://192.168.1.20:3773") },
+      "remote",
+    ],
+    [
+      "a saved loopback server in a browser",
+      { ...thinClient, isDesktopRenderer: false, connection: savedServer("http://localhost:3773") },
       "remote",
     ],
     [
@@ -95,7 +90,6 @@ describe("folderDropTarget", () => {
       },
       "remote",
     ],
-    ["an unprepared connection", { ...thinClient, connection: null }, "remote"],
   ] as const)("targets %s", (_name, input, expected) => {
     expect(folderDropTarget(input)).toEqual(expected);
   });

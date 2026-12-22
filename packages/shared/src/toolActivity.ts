@@ -13,15 +13,7 @@ export function commandNotificationLabel(
     /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
       notification.summary,
     );
-  if (
-    !match ||
-    /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?:,| and) command(?: "| (?:and|finished|failed|was stopped|updated|\(exit ))/u.test(
-      match[2]!,
-    )
-  ) {
-    return undefined;
-  }
-  return { label: match[1]!, command: match[2]!, suffix: match[3]! };
+  return match ? { label: match[1]!, command: match[2]!, suffix: match[3]! } : undefined;
 }
 
 export function truncatedCommandNotificationPrefix(
@@ -176,8 +168,8 @@ function stripTrailingExitCode(value: string | undefined): string | undefined {
   if (!trimmed) {
     return undefined;
   }
-  const suffixMatch = /<exited with exit code \d+>$/iu.exec(trimmed);
-  const output = suffixMatch === null ? trimmed : trimmed.slice(0, suffixMatch.index).trimEnd();
+  const match = /^(?<output>[\s\S]*?)(?:\s*<exited with exit code \d+>)\s*$/iu.exec(trimmed);
+  const output = match?.groups?.output?.trim() ?? trimmed;
   return output.length > 0 ? output : undefined;
 }
 
@@ -316,7 +308,7 @@ function normalizeEquivalentValue(value: string | undefined): string | undefined
   }
   return trimmed
     .replace(/\s+/gu, " ")
-    .replace(/(?: complete| completed| started)$/iu, "")
+    .replace(/\s+(?:complete|completed|started)\s*$/iu, "")
     .trim();
 }
 

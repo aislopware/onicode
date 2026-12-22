@@ -50,7 +50,9 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
     if (!destination) {
       // An issue link from the same text opens the issue; anything else leaves for the browser.
       const environmentId = context && EnvironmentId.make(context.environmentId);
-      const issuesEnabled = environmentId !== null && serverConfigs.has(environmentId);
+      const issuesEnabled =
+        environmentId !== null &&
+        serverConfigs.get(environmentId)?.environment.capabilities.issues === true;
       // Only a standalone tracker's link needs the bindings, whose read probes the tracker.
       const connections =
         issuesEnabled && isStandaloneIssueLink(url)
@@ -86,7 +88,6 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
         // A dropped connection says nothing about what the link names; the browser knows.
         if (isAtomCommandInterrupted(preview)) return tryOpenWebLink(url, "pull-request");
       }
-      if (issue.namesPlace) return tryOpenWebLink(url, "pull-request");
       const issueParams = {
         environmentId,
         projectId: issue.ref.projectId,
@@ -94,7 +95,6 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
         ...(issue.ref.host === undefined ? {} : { host: issue.ref.host }),
         scope: issue.ref.scope,
         issueKey: issue.ref.key,
-        ...(issue.ref.workspace === undefined ? {} : { workspace: issue.ref.workspace }),
       };
       if (replace) navigation.dispatch(StackActions.replace("Issue", issueParams));
       else navigation.dispatch(StackActions.push("Issue", issueParams));

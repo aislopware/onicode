@@ -45,7 +45,6 @@ import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/time";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { NO_PROJECT_ICON_FALLBACKS } from "../../state/project-icon-fallbacks";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { presentThreadPr } from "../../state/thread-pr-presentation";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -91,7 +90,7 @@ function useSampleChipContent(): ThreadRowItemContent {
     titleClassName: "text-base font-oni-medium text-foreground",
     project: {
       title: "onicode",
-      projectIcon: { kind: "monogram", text: "ON", color: "blue" },
+      projectIcon: { kind: "monogram", text: "Onicode", color: "blue" },
       workspaceRoot: null,
       faviconPath: null,
     },
@@ -387,7 +386,7 @@ export function SettingsThreadRowsRouteScreen() {
                   snoozePresetMinute={undefined}
                   resolvedSnoozePresets={undefined}
                   project={sample.project}
-                  projectIconFallbacks={NO_PROJECT_ICON_FALLBACKS}
+                  projectIconFallbacks={undefined}
                   providers={previewProviders}
                   providerInstance={resolveThreadProviderInstance(previewProviders, sample.thread)}
                   environmentLabel={
@@ -423,6 +422,7 @@ export function SettingsThreadRowsRouteScreen() {
                   titleRegenerationSupported={false}
                   canOperateThread={false}
                   triageOnly={false}
+                  canShareWithGuest={false}
                   canMoveThreads={false}
                   onSwipeableWillOpen={noop}
                   onSwipeableClose={noop}

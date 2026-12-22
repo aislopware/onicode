@@ -1,4 +1,4 @@
-import { offersThreadHandoff } from "@onicode/client-runtime/link-request";
+import { offersLinkedEnvironments } from "@onicode/client-runtime/link-request";
 import { createThreadHandoffEnvironmentAtoms } from "@onicode/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
@@ -10,12 +10,13 @@ import { environmentPresentations } from "./presentation";
 
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
-/** Whether `environmentId` offers thread moves and this client may move its threads over one. */
+/** Whether `environmentId` offers links and this client may move its threads over one. */
 export const canMoveThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
     (get) =>
-      offersThreadHandoff(get(environmentPresentations.serverConfigsAtom).get(environmentId)) &&
-      get(threadHandoffEnvironment.start.permissionAtom(environmentId)),
+      offersLinkedEnvironments(
+        get(environmentPresentations.serverConfigsAtom).get(environmentId),
+      ) && get(threadHandoffEnvironment.start.permissionAtom(environmentId)),
   ).pipe(Atom.withLabel(`thread-handoff:available:${environmentId}`)),
 );
 

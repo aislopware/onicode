@@ -48,10 +48,6 @@ const LOGIN_SHELL_ENV_NAMES = [
   "__MISE_DIFF",
   "FNM_MULTISHELL_PATH",
   "JAVA_HOME",
-  "PNPM_HOME",
-  "AZURE_CONFIG_DIR",
-  "GH_CONFIG_DIR",
-  "GLAB_CONFIG_DIR",
   "ONICODE_FEATURE_FLAGS",
 ] as const;
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
@@ -101,11 +97,8 @@ function applyLoginShellEnvironment(
     withoutStale(env.PATH),
     platform,
   );
-  const finalPath = env.ONICODE_PREPEND_PATH
-    ? mergePathEntries(env.ONICODE_PREPEND_PATH, mergedPath, platform)
-    : mergedPath;
-  if (finalPath) {
-    env.PATH = finalPath;
+  if (mergedPath) {
+    env.PATH = mergedPath;
   }
   if (shellPath && shellEnvironment.__MISE_DIFF) {
     env.__MISE_DIFF = shellEnvironment.__MISE_DIFF;
@@ -113,19 +106,10 @@ function applyLoginShellEnvironment(
   if (multishell) {
     env.FNM_MULTISHELL_PATH = multishell;
   }
-  // Android SDK tools are Java programs, and a keg-only JDK (Homebrew's openjdk) is only reachable
-  // through the profile's JAVA_HOME. pnpm's global commands refuse to run without PNPM_HOME.
-  // Source-control CLIs read their login and defaults from the config dirs.
-  for (const name of [
-    "JAVA_HOME",
-    "PNPM_HOME",
-    "AZURE_CONFIG_DIR",
-    "GH_CONFIG_DIR",
-    "GLAB_CONFIG_DIR",
-  ] as const) {
-    if (!env[name] && shellEnvironment[name]) {
-      env[name] = shellEnvironment[name];
-    }
+  // Android SDK tools are Java programs. A keg-only JDK (Homebrew's openjdk)
+  // is only reachable through the JAVA_HOME the shell profile sets.
+  if (!env.JAVA_HOME && shellEnvironment.JAVA_HOME) {
+    env.JAVA_HOME = shellEnvironment.JAVA_HOME;
   }
   // A headless server (systemd, launchd) reads no profile, yet flags belong where users export them.
   if (env.ONICODE_FEATURE_FLAGS === undefined && shellEnvironment.ONICODE_FEATURE_FLAGS) {
@@ -197,14 +181,7 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
 
   if (platform === "win32") {
     // Desktop already populated the child env; repeating PowerShell probes costs seconds.
-    if (options?.shellEnvironmentPrepared === true) {
-      const prependPath = env.ONICODE_PREPEND_PATH?.trim();
-      if (prependPath) {
-        const currentPath = env.PATH ?? env.Path ?? env.path;
-        setWindowsPath(env, mergePathValues(prependPath, currentPath, "win32") ?? prependPath);
-      }
-      return;
-    }
+    if (options?.shellEnvironmentPrepared === true) return;
     const repairedEnvironment = yield* resolveWindowsEnvironment(env).pipe(
       Effect.provideService(WindowsPathRegistry, readWindowsPath),
       Effect.catchDefect((defect) =>
@@ -217,11 +194,7 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
     for (const [key, value] of Object.entries(repairedEnvironment)) {
       if (value === undefined) continue;
       if (key === "PATH") {
-        const prependPath = env.ONICODE_PREPEND_PATH?.trim();
-        setWindowsPath(
-          env,
-          prependPath ? (mergePathValues(prependPath, value, "win32") ?? value) : value,
-        );
+        setWindowsPath(env, value);
       } else {
         env[key] = value;
       }
@@ -238,14 +211,7 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
       }),
     ),
   );
-  if (options?.shellEnvironmentPrepared === true) {
-    const prependPath = env.ONICODE_PREPEND_PATH?.trim();
-    if (prependPath) {
-      const merged = mergePathEntries(prependPath, env.PATH, platform);
-      if (merged) env.PATH = merged;
-    }
-    return;
-  }
+  if (options?.shellEnvironmentPrepared === true) return;
   const execFile = yield* PosixShellProbeExecFile;
   yield* Effect.sync(() => hydratePosixPath(env, platform, execFile)).pipe(
     Effect.catchDefect((defect) =>

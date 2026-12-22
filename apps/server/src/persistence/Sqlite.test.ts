@@ -35,7 +35,7 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`PRAGMA journal_mode = WAL;`;
-      yield* runMigrations({ toMigrationInclusive: 86 });
+      yield* runMigrations({ toMigrationInclusive: 81 });
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
     yield* Effect.gen(function* () {
@@ -112,13 +112,9 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 const layerOniHome = ServerConfig.layerTest(process.cwd(), { prefix: "oni-sqlite-cli-" });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
-  it.effect("does not migrate an Onicode home a running server owns", () =>
+  it.effect("does not migrate a Onicode home a running server owns", () =>
     Effect.gen(function* () {
-      // The migration before the last; ids can skip a number another branch holds.
-      const recorded = migrationManifest
-        .map(([id]) => id)
-        .toSorted((a, b) => a - b)
-        .at(-2)!;
+      const recorded = BUILD_MIGRATION_HEAD - 1;
       yield* migrateTo(recorded);
       yield* ownOniHome();
 

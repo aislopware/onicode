@@ -1,7 +1,6 @@
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 import type { PullRequestChangeBreakdown } from "@onicode/contracts";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 const KIND_LABELS = {
   code: msg({ context: "kind of changed file" })`Code`,
@@ -14,9 +13,11 @@ const KIND_LABELS = {
 type DiffTotals = { additions: number; deletions: number };
 
 export function ChangeBreakdownGrid({
+  formatCount = formatDiffCount,
   breakdown,
   total,
 }: {
+  formatCount?: typeof formatDiffCount;
   breakdown: NonNullable<PullRequestChangeBreakdown>;
   total?: DiffTotals;
 }) {
@@ -28,6 +29,7 @@ export function ChangeBreakdownGrid({
         const { additions, deletions } = breakdown[kind];
         return additions === 0 && deletions === 0 ? null : (
           <BreakdownRow
+            formatCount={formatCount}
             key={kind}
             label={m(KIND_LABELS[kind])}
             additions={additions}
@@ -39,6 +41,7 @@ export function ChangeBreakdownGrid({
         <>
           <div className="col-span-3 border-t border-border" />
           <BreakdownRow
+            formatCount={formatCount}
             label={gt({ context: "sum of changed lines" })`Total`}
             additions={total.additions}
             deletions={total.deletions}
@@ -49,8 +52,12 @@ export function ChangeBreakdownGrid({
   );
 }
 
-function BreakdownRow({ label, additions, deletions }: DiffTotals & { label: string }) {
-  const locale = useFormattingLocale();
+function BreakdownRow({
+  label,
+  additions,
+  deletions,
+  formatCount,
+}: DiffTotals & { label: string; formatCount: typeof formatDiffCount }) {
   const gt = useGT();
   return (
     <>
@@ -59,10 +66,10 @@ function BreakdownRow({ label, additions, deletions }: DiffTotals & { label: str
         <span className="sr-only">{gt`${{ additions }} additions, ${{ deletions }} deletions`}</span>
       </span>
       <span aria-hidden="true" className="text-right text-diff-addition-foreground">
-        +{formatDiffCount(additions, locale)}
+        +{formatCount(additions)}
       </span>
-      <span aria-hidden="true" className="text-right text-diff-deletion-foreground">
-        −{formatDiffCount(deletions, locale)}
+      <span aria-hidden="true" className="text-right text-diff-deletion">
+        -{formatCount(deletions)}
       </span>
     </>
   );

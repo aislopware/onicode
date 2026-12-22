@@ -15,6 +15,7 @@ import * as Random from "effect/Random";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as TokenStore from "../src/authorization/tokenStore.ts";
 import type {
   ConnectionCredential,
   ConnectionProfile,
@@ -48,7 +49,8 @@ export type InMemoryStorageLayer = Layer.Layer<
   | Persistence.ConnectionRegistrationStore
   | Persistence.EnvironmentCacheStore
   | ConnectionProfileStore.ConnectionProfileStore
-  | ConnectionCredentialStore.ConnectionCredentialStore,
+  | ConnectionCredentialStore.ConnectionCredentialStore
+  | TokenStore.RemoteDpopAccessTokenStore,
   ConnectionAttemptError
 >;
 
@@ -64,6 +66,7 @@ export interface InMemoryStorage {
   ) => Effect.Effect<void>;
   readonly profiles: Map<string, ConnectionProfile>;
   readonly credentials: Map<string, ConnectionCredential>;
+  readonly dpopTokens: Map<EnvironmentId, TokenStore.RemoteDpopAccessToken>;
   readonly shellCache: Map<EnvironmentId, Persistence.CachedShellSnapshot>;
   readonly threadCache: Map<string, OrchestrationV2ThreadDetailSnapshot>;
   readonly serverConfigCache: Map<EnvironmentId, ServerConfig>;
@@ -163,6 +166,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     });
   const profiles = new Map<string, ConnectionProfile>();
   const credentials = new Map<string, ConnectionCredential>();
+  const dpopTokens = new Map<EnvironmentId, TokenStore.RemoteDpopAccessToken>();
   const shellCache = new Map<EnvironmentId, Persistence.CachedShellSnapshot>();
   const threadCache = new Map<string, OrchestrationV2ThreadDetailSnapshot>();
   const serverConfigCache = new Map<EnvironmentId, ServerConfig>();
@@ -187,6 +191,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     awaitLastConnectedRoute,
     profiles,
     credentials,
+    dpopTokens,
     shellCache,
     threadCache,
     serverConfigCache,
@@ -207,6 +212,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             return all;
           }),
           listDisabled: Effect.sync(() => Array.from(disabledEnvs)),
+          listRemoved: Effect.sync(() => Array.from(removedEnvs)),
           listPinned: Effect.sync(() => Array.from(pinnedEnvs)),
           listLastConnectedRoutes: Effect.sync(
             () => new Map<EnvironmentId, string>(lastConnectedRoutes),
@@ -301,6 +307,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }
             targetsByEnv.delete(environmentId);
             disabledEnvs.delete(environmentId);
+            dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
             removedEnvs.add(environmentId);
             if (options?.preservePin !== true) {
@@ -312,6 +319,9 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               if (enabled) disabledEnvs.delete(environmentId);
               else disabledEnvs.add(environmentId);
             }),
+          forgetRemoved: Effect.sync(() => {
+            removedEnvs.clear();
+          }),
           setPinned: (environmentId, pinned) =>
             Effect.sync(() => {
               if (pinned) pinnedEnvs.add(environmentId);
@@ -367,6 +377,22 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           remove: (connectionId) =>
             Effect.sync(() => {
               credentials.delete(connectionId);
+            }),
+        }),
+      );
+
+      const tokenStore = Layer.succeed(
+        TokenStore.RemoteDpopAccessTokenStore,
+        TokenStore.make({
+          get: (environmentId) =>
+            Effect.sync(() => Option.fromNullishOr(dpopTokens.get(environmentId))),
+          put: (token) =>
+            Effect.sync(() => {
+              dpopTokens.set(token.environmentId, token);
+            }),
+          remove: (environmentId) =>
+            Effect.sync(() => {
+              dpopTokens.delete(environmentId);
             }),
         }),
       );
@@ -484,6 +510,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
         registrationStore,
         profileStore,
         credentialStore,
+        tokenStore,
         cacheStore,
         queryStore,
         ownedDataCleanup,
@@ -504,6 +531,10 @@ export interface FakePlatform {
   readonly setPlatformRegistrations: (
     registrations: ReadonlyArray<PlatformConnectionRegistration>,
   ) => Effect.Effect<void>;
+  readonly signInCloud: (accountId: string, clerkToken?: string) => void;
+  readonly signOutCloud: () => void;
+  readonly setCloudPending: () => void;
+  readonly setDeviceId: (deviceId: string | null) => void;
   readonly setPrimaryBearerToken: (token: string | null) => void;
   readonly appState: AppStateSource & { readonly set: (state: string) => void };
   readonly ssh: {
@@ -526,6 +557,8 @@ export interface FakePlatform {
     | Connectivity.Connectivity
     | ConnectionWakeups.ConnectionWakeups
     | PlatformConnectionSource.PlatformConnectionSource
+    | ClientCapabilities.CloudSession
+    | ClientCapabilities.RelayDeviceIdentity
     | ClientCapabilities.PrimaryEnvironmentAuth
     | ClientCapabilities.ClientPresentation
     | ClientCapabilities.SshEnvironmentGateway
@@ -533,7 +566,8 @@ export interface FakePlatform {
     | Persistence.ConnectionRegistrationStore
     | Persistence.EnvironmentCacheStore
     | ConnectionProfileStore.ConnectionProfileStore
-    | ConnectionCredentialStore.ConnectionCredentialStore,
+    | ConnectionCredentialStore.ConnectionCredentialStore
+    | TokenStore.RemoteDpopAccessTokenStore,
     ConnectionAttemptError
   >;
 }
@@ -547,6 +581,7 @@ export const layerDeterministicRandom = Layer.succeed(Random.Random, {
 export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(function* (
   options: {
     readonly initialNetworkStatus?: NetworkStatus;
+    readonly initialCloudAccount?: { readonly accountId: string; readonly clerkToken?: string };
     readonly initialPlatformRegistrations?: ReadonlyArray<PlatformConnectionRegistration>;
     readonly clientMetadata?: ClientCapabilities.ClientPresentation["Service"]["metadata"];
     readonly storage?: InMemoryStorage;
@@ -564,7 +599,23 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     ReadonlyArray<PlatformConnectionRegistration>
   >(options.initialPlatformRegistrations ?? []);
 
-  let primaryBearerToken: string | null = "primary-bearer-token";
+  let cloudState:
+    | {
+        readonly kind: "signed-in";
+        readonly identity: ClientCapabilities.CloudSessionIdentity;
+        readonly clerkToken: string;
+      }
+    | { readonly kind: "signed-out" }
+    | { readonly kind: "pending" } =
+    options.initialCloudAccount !== undefined
+      ? {
+          kind: "signed-in",
+          identity: { accountId: options.initialCloudAccount.accountId },
+          clerkToken: options.initialCloudAccount.clerkToken ?? "clerk-token-1",
+        }
+      : { kind: "signed-out" };
+  let deviceId: string | null = "device-1";
+  let primaryBearerToken: string | null = null;
 
   let currentAppState = "active";
   const appStateListeners = new Set<(state: string) => void>();
@@ -593,7 +644,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     Effect.die(new Error("SSH prepare handler not configured for this test"));
 
   const clientMetadata = options.clientMetadata ?? {
-    surface: "desktop",
+    surface: "web",
     deviceType: "desktop",
     label: "Test Client",
     os: "macos",
@@ -619,6 +670,25 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
         PlatformConnectionSource.PlatformConnectionSource,
         PlatformConnectionSource.PlatformConnectionSource.of({
           registrations: SubscriptionRef.changes(platformRegistrationsRef),
+        }),
+      ),
+      Layer.succeed(
+        ClientCapabilities.CloudSession,
+        ClientCapabilities.CloudSession.of({
+          identity: Effect.sync(() =>
+            cloudState.kind === "signed-in" ? Option.some(cloudState.identity) : Option.none(),
+          ),
+          clerkToken: Effect.suspend(() =>
+            cloudState.kind === "signed-in"
+              ? Effect.succeed(cloudState.clerkToken)
+              : Effect.die(new Error(`CloudSession clerkToken requested while ${cloudState.kind}`)),
+          ),
+        }),
+      ),
+      Layer.succeed(
+        ClientCapabilities.RelayDeviceIdentity,
+        ClientCapabilities.RelayDeviceIdentity.of({
+          deviceId: Effect.sync(() => Option.fromNullishOr(deviceId)),
         }),
       ),
       Layer.succeed(
@@ -663,6 +733,18 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     emitWakeup: (wakeup) => PubSub.publish(wakeupsPubSub, wakeup),
     setPlatformRegistrations: (registrations) =>
       SubscriptionRef.set(platformRegistrationsRef, registrations),
+    signInCloud: (accountId, clerkToken = `clerk-token-${accountId}`) => {
+      cloudState = { kind: "signed-in", identity: { accountId }, clerkToken };
+    },
+    signOutCloud: () => {
+      cloudState = { kind: "signed-out" };
+    },
+    setCloudPending: () => {
+      cloudState = { kind: "pending" };
+    },
+    setDeviceId: (next) => {
+      deviceId = next;
+    },
     setPrimaryBearerToken: (token) => {
       primaryBearerToken = token;
     },

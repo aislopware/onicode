@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   IsoDateTime,
   MessageId,
@@ -35,11 +37,8 @@ import {
   scoreThreadSearch,
   type ThreadSearchSubject,
 } from "@onicode/shared/paletteSearch";
-import { STOP_WORDS } from "@onicode/shared/memoryText";
-import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import { threadSearchPullRequests } from "@onicode/shared/threadPullRequests";
 import {
-  hiddenThreadCondition,
   unaccentedMessageSearchText,
   indexedMessageCondition,
   nonPlaceholderMessageCondition,
@@ -47,7 +46,6 @@ import {
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
-import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
 // When the user last wrote in the thread aliased `threads`, as the clients
@@ -240,6 +238,18 @@ function buildMessageSearch(
 const SNIPPET_LEAD = 24;
 const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
 
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+// Marks, joiners, presentation selectors and skin tones draw on the character before them.
+const ATTACHED = /^[\p{Mark}\p{Emoji_Modifier}\u200d]/u;
+
+// ASCII, the Katakana block, and basic Han break between one another, except for CRLF.
+const isSimpleGrapheme = (code: number) =>
+  code < 0x80 || (code >= 0x30a0 && code <= 0x30ff) || (code >= 0x4e00 && code <= 0x9fff);
+
+function hasSimpleGraphemesAround(text: string, index: number): boolean {
+  return isSimpleGrapheme(text.charCodeAt(index - 1)) && isSimpleGrapheme(text.charCodeAt(index));
+}
+
 /**
  * `text` from `start` to `end` without the bold and code marks a thread hides. Stars that are
  * not a bold pair stay: inside a code span, with a space on the wrong side, or unpaired.
@@ -310,94 +320,53 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   let start = Math.max(0, matchStart - SNIPPET_LEAD);
   const wordStart = text.slice(start, matchStart).search(/\s/);
   if (start > 0 && wordStart !== -1) start += wordStart + 1;
-  // Cut between characters: not inside a surrogate pair, flag or ZWJ emoji, nor before a mark.
-  const after = graphemeCeil(text, start);
-  if (after <= matchStart) {
-    start = after;
-  } else {
-    const before = graphemeFloor(text, start);
-    if (matchStart - before <= SNIPPET_LEAD) start = before;
+  // Cut between characters, not inside an emoji's surrogate pair or before a detached mark.
+  while (
+    start < matchStart &&
+    (isLowSurrogate(text.charCodeAt(start)) || ATTACHED.test(text.slice(start, start + 2)))
+  )
+    start++;
+  if (start > 0 && start < text.length && !hasSimpleGraphemesAround(text, start)) {
+    // Start at a pair that resets flag pairing. Starting at LF also resets it.
+    let segmentStart = start;
+    while (segmentStart > 0 && !hasSimpleGraphemesAround(text, segmentStart)) {
+      segmentStart--;
+    }
+    const segmentEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
+    const grapheme = graphemeSegmenter()
+      .segment(text.slice(segmentStart, segmentEnd))
+      .containing(start - segmentStart);
+    if (grapheme && grapheme.index < start - segmentStart) {
+      const graphemeStart = segmentStart + grapheme.index;
+      const afterGrapheme = graphemeStart + grapheme.segment.length;
+      if (afterGrapheme <= matchStart) {
+        start = afterGrapheme;
+      } else if (matchStart - graphemeStart <= SNIPPET_LEAD) {
+        start = graphemeStart;
+      }
+    }
   }
   // Collapsing whitespace shortens the text, so read more of it.
-  const rawEnd = graphemeCeil(text, start + SNIPPET_LENGTH * 2);
+  let rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
+  if (rawEnd < text.length) {
+    if (text[rawEnd - 1] === "\r" && text[rawEnd] === "\n") {
+      rawEnd++;
+    } else if (!hasSimpleGraphemesAround(text, rawEnd)) {
+      const lastRaw = graphemeSegmenter()
+        .segment(text.slice(start, rawEnd + SNIPPET_LENGTH))
+        .containing(rawEnd - start - 1);
+      if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
+    }
+  }
   const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
-  const end = graphemeFloor(shown, SNIPPET_LENGTH - 2);
+  // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
+  let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
+  if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
+    end = graphemeSegmenter().segment(shown).containing(end)?.index ?? end;
+  }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
-
-/** `messages` holds every token, folded as the index folds it; both search halves filter with it. */
-const holdsEveryToken = (
-  sql: SqlClient.SqlClient,
-  substrings: (typeof SearchRequest.Encoded)["substrings"],
-  shortSpellings: (typeof SearchRequest.Encoded)["shortSpellings"],
-) => sql`
-  -- SQLite normalizes each message once per filter, even when json_each has no rows.
-  ${
-    substrings === "[]"
-      ? sql``
-      : sql`
-        AND NOT EXISTS (
-          -- The text read once, not once per check.
-          SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-            json_each(${substrings}) AS substring
-          WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
-            AND NOT (
-              (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
-              AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
-            )
-        )
-      `
-  }
-  ${
-    shortSpellings === "[]"
-      ? sql``
-      : sql`
-        AND NOT EXISTS (
-          SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-            json_each(${shortSpellings}) AS token
-          WHERE NOT EXISTS (
-            SELECT 1 FROM json_each(token.value) AS spelling
-            WHERE instr(message.text, spelling.value) > 0
-          )
-        )
-      `
-  }
-`;
-
-/** `messages` shows in its thread where find or a jump can reach it. */
-const shownInThreadCondition = (sql: SqlClient.SqlClient) => sql`
-      -- Answers to an agent's question show inside its question card, where
-      -- neither find nor a jump can reach them.
-      messages.message_id NOT LIKE 'async-answer:%'
-      -- Nor can they reach a rolled-back turn, or a message of a stopped turn
-      -- that no shown item carries, such as a queued prompt that never ran.
-      AND NOT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs AS runs
-        WHERE runs.run_id = messages.run_id
-          AND (
-            runs.status = 'rolled_back'
-            OR (
-              runs.status = 'cancelled'
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items AS items
-                  INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
-                -- Seeks the turn items' message ordinal index rather than reading every item of
-                -- the run; + drops the column's affinity, which would stop the seek.
-                WHERE items.thread_id = messages.thread_id
-                  AND items.type IN ('user_message', 'assistant_message')
-                  AND json_valid(items.payload_json)
-                  AND json_extract(items.payload_json, '$.messageId') = +messages.message_id
-                  AND items.run_id = runs.run_id
-                  AND (
-                    json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
-                    OR json_extract(runs.payload_json, '$.startedAt') IS NOT NULL
-                  )
-              )
-            )
-          )
-      )
-`;
 
 // Settled predicates repeat the active shell index expressions so SQLite filters on the index
 // before it reads and parses payload_json.
@@ -428,7 +397,7 @@ export const olderSettledTitleCandidatesQuery = (
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
 `;
 
-// Filter subagents, side chats and workflow steps before the hit limit; JS checks word starts.
+// Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
 // accented queries and non-Latin case can still miss: "fermée"/"fermee", "ОШИБКА"/"ошибка".
@@ -494,8 +463,65 @@ export const messageHitsQuery = (
           WHERE ${nonPlaceholderMessageCondition(sql)}
         `
     }
-      AND ${shownInThreadCondition(sql)}
-      ${holdsEveryToken(sql, substrings, shortSpellings)}
+      -- Answers to an agent's question show inside its question card, where
+      -- neither find nor a jump can reach them.
+      AND messages.message_id NOT LIKE 'async-answer:%'
+      -- Nor can they reach a rolled-back turn, or a message of a stopped turn
+      -- that no shown item carries, such as a queued prompt that never ran.
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs AS runs
+        WHERE runs.run_id = messages.run_id
+          AND (
+            runs.status = 'rolled_back'
+            OR (
+              runs.status = 'cancelled'
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+                -- Seeks migration 94's message index rather than reading every item of
+                -- the run; + drops the column's affinity, which would stop the seek.
+                WHERE items.thread_id = messages.thread_id
+                  AND items.type IN ('user_message', 'assistant_message')
+                  AND json_valid(items.payload_json)
+                  AND json_extract(items.payload_json, '$.messageId') = +messages.message_id
+                  AND items.run_id = runs.run_id
+                  AND (
+                    json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
+                    OR json_extract(runs.payload_json, '$.startedAt') IS NOT NULL
+                  )
+              )
+            )
+          )
+      )
+      -- SQLite normalizes each message once per filter, even when json_each has no rows.
+      ${
+        substrings === "[]"
+          ? sql``
+          : sql`
+            AND NOT EXISTS (
+              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+                json_each(${substrings}) AS substring
+              WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
+                AND NOT (
+                  (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+                  AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
+                )
+            )
+          `
+      }
+      ${
+        shortSpellings === "[]"
+          ? sql``
+          : sql`
+            AND NOT EXISTS (
+              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+                json_each(${shortSpellings}) AS token
+              WHERE NOT EXISTS (
+                SELECT 1 FROM json_each(token.value) AS spelling
+                WHERE instr(message.text, spelling.value) > 0
+              )
+            )
+          `
+      }
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
     ORDER BY ${match === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
@@ -504,7 +530,6 @@ export const messageHitsQuery = (
 
 const TitleCandidateRow = Schema.Struct({
   thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),
-  updatedAt: Schema.DateTimeUtcFromString,
   projectTitle: Schema.String,
 });
 
@@ -522,299 +547,6 @@ export interface ThreadSearchHit {
   readonly snippet?: string;
   readonly messageCreatedAt?: string | null;
 }
-
-export type ThreadRecallKind = "main" | "archived" | "auxiliary";
-
-/** Transitive score multiplier for auxiliary (subagent, delegated, side-chat, workflow) threads. */
-const AUXILIARY_RECALL_SCORE_FACTOR = 0.85;
-
-/** A past thread that mentions what memory recall was asked for. */
-export interface ThreadRecallHit {
-  readonly threadId: ThreadId;
-  readonly projectId: ProjectId;
-  readonly title: string;
-  readonly source: OrchestrationThreadSearchSource;
-  readonly snippet: string;
-  readonly messageCreatedAt: string | null;
-  /** Archived, or a subagent, delegated, side-chat or workflow-step thread. */
-  readonly hidden: boolean;
-  /** Classification used for recall ranking (`auxiliary` scaled by 0.85; `archived` unscaled). */
-  readonly kind?: ThreadRecallKind | undefined;
-}
-
-/** What recall reads per query, so a mirror of it can apply the same bounds. */
-export const RECALL_LIMITS = {
-  /** Word frequencies are counted over the newest this many messages. */
-  frequencyWindow: 20_000,
-  /** Words are fetched heaviest first until this many of them returned messages. */
-  fetchedWords: 8,
-  /** Longer queries keep their longest this many words. */
-  queryWords: 16,
-  /** The newest matching messages of visible threads read per fetched word. */
-  messagesPerWord: 500,
-  /** Hidden threads are scanned unindexed: the newest this many archived and as many other, by last update… */
-  hiddenThreads: 300,
-  /** …and the newest this many messages of each… */
-  hiddenMessagesPerThread: 50,
-  /** …of which a quoted query keeps the newest this many holding its words; one may hold them apart. */
-  exactMessagesPerThread: 3,
-} as const;
-
-// Models write questions: "staging?" and "`DATABASE_URL`," mean the bare word.
-const EDGE_PUNCTUATION = /^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu;
-
-const FOLDABLE = /^[a-z]{4,}$/;
-const VOWEL = /^[aeiou]$/;
-
-/**
- * A lowercase Latin word without its inflection, always a prefix of it: "retries", "retried" and
- * "retry" read "retr", "webhooks" reads "webhook", "running" reads "run". Other words stay whole.
- */
-const recallStem = (word: string): string => {
-  if (!FOLDABLE.test(word)) return word;
-  // "string" keeps its "ing": a stem needs a vowel.
-  const cut = (stem: string) => (stem.length >= 3 && /[aeiouy]/.test(stem) ? stem : undefined);
-  if (/(?:ies|ied)$/.test(word)) return cut(word.slice(0, -3)) ?? word;
-  if (/[^aeiou]ying$/.test(word)) return cut(word.slice(0, -4)) ?? word;
-  for (const ending of ["ing", "ed"]) {
-    const stem = word.endsWith(ending) ? cut(word.slice(0, -ending.length)) : undefined;
-    if (stem === undefined) continue;
-    const last = stem.at(-1)!;
-    return stem.length >= 4 && last === stem.at(-2) && !VOWEL.test(last) ? stem.slice(0, -1) : stem;
-  }
-  let stem = word;
-  if (/[^siu]s$/.test(stem)) stem = cut(stem.slice(0, -1)) ?? stem;
-  if (/(?:e|[^aeiou]y)$/.test(stem)) stem = cut(stem.slice(0, -1)) ?? stem;
-  return stem;
-};
-
-/**
- * The words recall looks for: quoted, the query's own words together; else each word bare,
- * function words left out unless nothing else is left. Each word's term is what is fetched and
- * counted: its stem, which every inflection of it holds.
- */
-export const recallWords = (query: string) => {
-  const { long, words, exact } = messageSearchTokens(query);
-  if (exact) {
-    const unique = [...new Set(long)];
-    return { exact, words: unique, terms: unique };
-  }
-  const bare = words.map((word) => word.replace(EDGE_PUNCTUATION, "")).join(" ");
-  const searched = messageSearchTokens(bare).long;
-  const meaningful = searched.filter((word) => !STOP_WORDS.has(word));
-  // One word per stem: "retry retries" is one word asked twice.
-  const byTerm = new Map<string, string>();
-  for (const word of meaningful.length > 0 ? meaningful : searched) {
-    const term = recallStem(word);
-    if (!byTerm.has(term)) byTerm.set(term, word);
-  }
-  const kept = [...byTerm].map(([term, word]) => ({ term, word }));
-  const chosen =
-    kept.length <= RECALL_LIMITS.queryWords
-      ? kept
-      : kept
-          .toSorted((left, right) => Array.from(right.word).length - Array.from(left.word).length)
-          .slice(0, RECALL_LIMITS.queryWords);
-  return {
-    exact,
-    words: chosen.map(({ word }) => word),
-    terms: chosen.map(({ term }) => term),
-  };
-};
-
-/**
- * Of `messages` sampled, how many hold each of `recallWords(query).terms`, in order, counted
- * without the asking thread's family, which holds the query's own words.
- */
-export interface RecallFrequency {
-  readonly messages: number;
-  readonly holding: ReadonlyArray<number>;
-}
-
-// BM25's rarity: a word most messages hold weighs about nothing, a rare one the most.
-const rarity = (messages: number, holding: number) => {
-  const held = Math.min(holding, messages);
-  return Math.log(1 + (messages - held + 0.5) / (held + 0.5));
-};
-
-/**
- * Each word's weight (all equal without frequencies), and the order words are fetched in:
- * heaviest first, then longest. Fetching goes on past words that return nothing.
- */
-export const recallPlan = (query: string, frequency: RecallFrequency | null) => {
-  const { exact, words, terms } = recallWords(query);
-  const weights = terms.map((_, index) =>
-    frequency === null ? 1 : rarity(frequency.messages, frequency.holding[index] ?? 0),
-  );
-  const order = words
-    .map((_, index) => index)
-    .toSorted(
-      (left, right) =>
-        weights[right]! - weights[left]! ||
-        Array.from(words[right]!).length - Array.from(words[left]!).length,
-    );
-  return { exact, words, terms, weights, order };
-};
-
-// A stem followed by one of these ends an inflection of the word; a last consonant may double.
-const INFLECTION = "(?:e|es|s|ed|ing|y|ies|ied|ying|er|ers|ion|ions)?";
-// An inflection of the word ("retry" for "retries") weighs a bit less than the word itself.
-const INFLECTED = 0.9;
-
-/** `messageMatcher` for one word, which also takes a Latin word's inflections. */
-const recallWordMatcher = (word: string) => {
-  const whole = messageMatcher(word);
-  if (!FOLDABLE.test(word)) return whole;
-  const stem = recallStem(word);
-  const last = stem.at(-1)!;
-  const inflected = new RegExp(
-    `(?<![\\p{L}\\p{N}])${stem}${VOWEL.test(last) ? "" : `${last}?`}${INFLECTION}(?![\\p{L}\\p{N}])`,
-    "iu",
-  );
-  return (text: string) => {
-    const found = whole(text);
-    if (found !== null && found.quality >= INFLECTED) return found;
-    const hit = inflected.exec(text);
-    return hit === null ? found : { quality: INFLECTED, offset: hit.index };
-  };
-};
-
-/** A message recall may return a thread for: its text as it reads, before links become text. */
-export interface RecallCandidate {
-  readonly threadId: ThreadId;
-  readonly projectId: ProjectId;
-  readonly title: string;
-  readonly source: OrchestrationThreadSearchSource;
-  readonly text: string;
-  readonly messageCreatedAt: string | null;
-  readonly hidden: boolean;
-  readonly kind?: ThreadRecallKind | undefined;
-}
-
-const recallKindOf = (candidate: Pick<RecallCandidate, "hidden" | "kind">): ThreadRecallKind =>
-  candidate.kind ?? (candidate.hidden ? "archived" : "main");
-
-/**
- * Threads ranked by the weight of the words their messages and title hold, each at its best match,
- * then by their newest match. A thread holds two of the words, or one when candidates hold only
- * one: a word none holds (one only the asker used) asks nothing. The snippet is the heaviest
- * message's. A quoted query takes only messages that hold its words together.
- */
-export const rankRecall = (input: {
-  readonly query: string;
-  readonly candidates: ReadonlyArray<RecallCandidate>;
-  readonly frequency: RecallFrequency | null;
-  readonly limit: number;
-}): ReadonlyArray<ThreadRecallHit> => {
-  const plan = recallPlan(input.query, input.frequency);
-  if (plan.words.length === 0) return [];
-  const exactMatch = plan.exact ? messageMatcher(input.query) : null;
-  const matchers = plan.exact ? [] : plan.words.map(recallWordMatcher);
-  type Found = {
-    readonly candidate: RecallCandidate;
-    readonly text: string;
-    readonly weight: number;
-    readonly offset: number;
-  };
-  const threads = new Map<ThreadId, { best: Found; newest: string; qualities: Array<number> }>();
-  for (const candidate of input.candidates) {
-    // A thread shows a link as its text, so messages are matched as they read. Webhook URL
-    // tokens are withheld before matching, so a snippet cut inside the URL has none.
-    const text = withoutWebhookUrlToken(plainSearchText(candidate.text));
-    let qualities: ReadonlyArray<number>;
-    let found: Found;
-    if (exactMatch !== null) {
-      const match = exactMatch(text);
-      if (match === null) continue;
-      qualities = plan.words.map(() => match.quality);
-      found = { candidate, text, weight: match.quality, offset: match.offset };
-    } else {
-      const matches = matchers.map((matcher) => matcher(text));
-      qualities = matches.map((match) => match?.quality ?? 0);
-      let weight = 0;
-      let heaviest = 0;
-      let offset = 0;
-      matches.forEach((match, index) => {
-        if (match === null) return;
-        const held = plan.weights[index]! * match.quality;
-        weight += held;
-        if (held > heaviest) {
-          heaviest = held;
-          offset = match.offset;
-        }
-      });
-      if (weight === 0) continue;
-      found = { candidate, text, weight, offset };
-    }
-    const createdAt = candidate.messageCreatedAt ?? "";
-    const thread = threads.get(candidate.threadId);
-    if (thread === undefined) {
-      // A title often names the topic its messages never repeat.
-      const titled =
-        exactMatch !== null
-          ? []
-          : matchers.map((matcher) => matcher(candidate.title)?.quality ?? 0);
-      threads.set(candidate.threadId, {
-        best: found,
-        newest: createdAt,
-        qualities: qualities.map((quality, index) => Math.max(quality, titled[index] ?? 0)),
-      });
-      continue;
-    }
-    qualities.forEach((quality, index) => {
-      thread.qualities[index] = Math.max(thread.qualities[index]!, quality);
-    });
-    if (createdAt > thread.newest) thread.newest = createdAt;
-    if (
-      found.weight > thread.best.weight ||
-      (found.weight === thread.best.weight &&
-        createdAt > (thread.best.candidate.messageCreatedAt ?? ""))
-    ) {
-      thread.best = found;
-    }
-  }
-  const held = plan.words.filter((_, index) =>
-    [...threads.values()].some((thread) => thread.qualities[index]! > 0),
-  ).length;
-  const needed = plan.exact ? 0 : Math.min(2, held);
-  return [...threads.values()]
-    .flatMap((thread) => {
-      if (thread.qualities.filter((quality) => quality > 0).length < needed) return [];
-      const rawScore = plan.exact
-        ? thread.best.weight
-        : thread.qualities.reduce((sum, quality, index) => sum + plan.weights[index]! * quality, 0);
-      const kind = recallKindOf(thread.best.candidate);
-      const score = kind === "auxiliary" ? rawScore * AUXILIARY_RECALL_SCORE_FACTOR : rawScore;
-      return [{ thread, kind, score }];
-    })
-    .toSorted(
-      (left, right) =>
-        right.score - left.score || right.thread.newest.localeCompare(left.thread.newest),
-    )
-    .slice(0, input.limit)
-    .map(({ thread: { best }, kind }) => ({
-      threadId: best.candidate.threadId,
-      projectId: best.candidate.projectId,
-      title: best.candidate.title,
-      source: best.candidate.source,
-      snippet: buildSearchSnippet(best.text, best.offset),
-      messageCreatedAt: best.candidate.messageCreatedAt,
-      hidden: best.candidate.hidden,
-      kind,
-    }));
-};
-
-const HiddenRecallKind = Schema.Literals(["archived", "auxiliary"]);
-
-const RecallRow = Schema.Struct({
-  threadId: ThreadId,
-  projectId: ProjectId,
-  title: Schema.String,
-  source: OrchestrationThreadSearchSource,
-  text: Schema.String,
-  messageCreatedAt: Schema.NullOr(Schema.String),
-  kind: HiddenRecallKind,
-});
 
 export class ThreadSearch extends Context.Service<
   ThreadSearch,
@@ -844,20 +576,6 @@ export class ThreadSearch extends Context.Service<
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
     }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
-    /**
-     * Memory recall: message matches in `projectIds`, including the archived, subagent and
-     * delegated threads thread search leaves out, which the message index never holds.
-     */
-    readonly recall: (input: {
-      readonly query: string;
-      readonly projectIds: ReadonlyArray<ProjectId>;
-      readonly limit: number;
-      /**
-       * The asking thread, left out with its conversation: the thread it is a subagent, side
-       * chat or workflow step of, and everything nested there. Forks stay in.
-       */
-      readonly callerThreadId?: ThreadId | undefined;
-    }) => Effect.Effect<ReadonlyArray<ThreadRecallHit>, ThreadSearchError>;
   }
 >()("onicode/orchestration-v2/ThreadSearch") {}
 
@@ -933,13 +651,12 @@ export const make = Effect.gen(function* () {
     `,
   });
 
-  const titleCandidatesQuery = SqlSchema.findAll({
+  const titleCandidates = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.NullOr(ProjectId) }),
     Result: TitleCandidateRow,
     execute: ({ projectId }) => sql`
       SELECT
         threads.payload_json AS thread,
-        threads.updated_at AS "updatedAt",
         projects.title AS "projectTitle"
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
@@ -949,15 +666,6 @@ export const make = Effect.gen(function* () {
         ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}
     `,
   });
-  const titleCandidates = (request: { readonly projectId: ProjectId | null }) =>
-    titleCandidatesQuery(request).pipe(
-      Effect.map((rows) =>
-        rows.map(({ thread, updatedAt, projectTitle }) => ({
-          thread: { ...thread, updatedAt },
-          projectTitle,
-        })),
-      ),
-    );
 
   const olderSettledTitleCandidates = SqlSchema.findAll({
     Request: Schema.Struct({
@@ -985,238 +693,6 @@ export const make = Effect.gen(function* () {
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
     `,
-  });
-
-  const threadTitles = SqlSchema.findAll({
-    Request: Schema.Struct({ threadIds: TokenList }),
-    Result: Schema.Struct({ threadId: ThreadId, title: Schema.String }),
-    execute: ({ threadIds }) => sql`
-      SELECT threads.thread_id AS "threadId", threads.title AS title
-      FROM orchestration_v2_projection_threads AS threads
-      WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
-    `,
-  });
-
-  // Per word, the newest message of each hidden thread that holds it, so a thread that keeps
-  // using one word cannot crowd out the rest; a quoted query keeps the newest holding all words.
-  const hiddenRecallRows = SqlSchema.findAll({
-    Request: Schema.Struct({
-      projectIds: TokenList,
-      excludedThreadIds: TokenList,
-      substrings: SearchRequest.fields.substrings,
-      every: Schema.Number,
-    }),
-    Result: RecallRow,
-    execute: ({ projectIds, excludedThreadIds, substrings, every }) => sql`
-      -- Archived user threads get their own window so subagent swarms cannot push them out.
-      WITH classified AS (
-        SELECT
-          threads.thread_id,
-          threads.project_id,
-          threads.title,
-          threads.updated_at,
-          CASE
-            WHEN threads.archived_at IS NOT NULL THEN 'archived'
-            WHEN json_valid(threads.payload_json) IS 1 AND (
-              json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
-              OR json_extract(threads.payload_json, '$.lineage.sideChat') IS 1
-              OR json_extract(threads.payload_json, '$.lineage.workflowStep') IS 1
-              OR json_type(threads.payload_json, '$.delegatedFrom') IS 'object'
-            ) THEN 'auxiliary'
-            ELSE 'auxiliary'
-          END AS kind
-        FROM orchestration_v2_projection_threads AS threads
-        WHERE threads.project_id IN (SELECT value FROM json_each(${projectIds}))
-          AND ${hiddenThreadCondition(sql, "threads")}
-          AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-      ),
-      hidden AS MATERIALIZED (
-        SELECT thread_id, project_id, title, kind
-        FROM (
-          SELECT
-            classified.thread_id,
-            classified.project_id,
-            classified.title,
-            classified.kind,
-            ROW_NUMBER() OVER (
-              PARTITION BY classified.kind
-              ORDER BY classified.updated_at DESC
-            ) AS position
-          FROM classified
-        )
-        WHERE position <= ${RECALL_LIMITS.hiddenThreads}
-      ),
-      recent AS MATERIALIZED (
-        SELECT message_id
-        FROM (
-          SELECT
-            messages.message_id,
-            ROW_NUMBER() OVER (
-              PARTITION BY messages.thread_id
-              ORDER BY messages.created_at DESC, messages.message_id DESC
-            ) AS position
-          FROM hidden
-          INNER JOIN orchestration_v2_projection_messages AS messages
-            ON messages.thread_id = hidden.thread_id
-        )
-        WHERE position <= ${RECALL_LIMITS.hiddenMessagesPerThread}
-      ),
-      scanned AS MATERIALIZED (
-        SELECT
-          messages.message_id,
-          messages.thread_id,
-          messages.created_at,
-          -- The text read once, not once per word.
-          (
-            SELECT json_group_array(substring.key)
-            FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-              json_each(${substrings}) AS substring
-            WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) > 0
-              OR (
-                (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
-                AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
-              )
-          ) AS held
-        FROM recent
-        INNER JOIN orchestration_v2_projection_messages AS messages
-          ON messages.message_id = recent.message_id
-        WHERE messages.streaming = 0
-          AND json_valid(messages.payload_json)
-          AND json_type(messages.payload_json, '$.text') = 'text'
-          AND (
-            messages.role = 'assistant'
-            OR (
-              messages.role = 'user'
-              AND COALESCE(json_extract(messages.payload_json, '$.createdBy'), 'user') = 'user'
-            )
-          )
-          AND ${nonPlaceholderMessageCondition(sql)}
-          AND ${shownInThreadCondition(sql)}
-      ),
-      ranked AS (
-        SELECT
-          scanned.message_id,
-          ROW_NUMBER() OVER (
-            PARTITION BY scanned.thread_id, word.value
-            ORDER BY scanned.created_at DESC, scanned.message_id DESC
-          ) AS position
-        FROM scanned, json_each(scanned.held) AS word
-        WHERE ${every} = 0 OR json_array_length(scanned.held) = json_array_length(${substrings})
-      ),
-      kept AS (
-        SELECT DISTINCT message_id FROM ranked
-        WHERE position <= CASE WHEN ${every} = 1 THEN ${RECALL_LIMITS.exactMessagesPerThread} ELSE 1 END
-      )
-      SELECT
-        messages.thread_id AS "threadId",
-        hidden.project_id AS "projectId",
-        hidden.title AS title,
-        messages.role AS source,
-        json_extract(messages.payload_json, '$.text') AS text,
-        messages.created_at AS "messageCreatedAt",
-        hidden.kind AS kind
-      FROM kept
-      INNER JOIN orchestration_v2_projection_messages AS messages
-        ON messages.message_id = kept.message_id
-      INNER JOIN hidden ON hidden.thread_id = messages.thread_id
-    `,
-  });
-
-  // The conversation the caller belongs to: from the caller up through subagents, side chats and
-  // workflow steps to the thread that holds them, then that thread and everything nested in it.
-  // A fork is its own conversation. Its whole lineage shares one root, whose index bounds the read.
-  const callerFamily = SqlSchema.findAll({
-    Request: Schema.Struct({ threadId: ThreadId }),
-    Result: Schema.Struct({ threadId: ThreadId }),
-    execute: ({ threadId }) => sql`
-      WITH RECURSIVE
-      lineage AS MATERIALIZED (
-        SELECT
-          threads.thread_id,
-          json_extract(threads.payload_json, '$.lineage.parentThreadId') AS parent,
-          (
-            json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
-            OR json_extract(threads.payload_json, '$.lineage.sideChat') IS 1
-            OR json_extract(threads.payload_json, '$.lineage.workflowStep') IS 1
-          ) AS nested
-        FROM orchestration_v2_projection_threads AS threads
-        WHERE CASE WHEN json_valid(threads.payload_json)
-          THEN json_extract(threads.payload_json, '$.lineage.rootThreadId') END = (
-            SELECT CASE WHEN json_valid(caller.payload_json)
-              THEN json_extract(caller.payload_json, '$.lineage.rootThreadId') END
-            FROM orchestration_v2_projection_threads AS caller
-            WHERE caller.thread_id = ${threadId}
-          )
-      ),
-      up(thread_id, parent, nested) AS (
-        SELECT thread_id, parent, nested FROM lineage WHERE thread_id = ${threadId}
-        UNION
-        SELECT lineage.thread_id, lineage.parent, lineage.nested
-        FROM up
-        INNER JOIN lineage ON lineage.thread_id = up.parent
-        WHERE up.nested
-      ),
-      family(thread_id) AS (
-        SELECT thread_id FROM up
-        WHERE NOT nested OR parent IS NULL OR parent NOT IN (SELECT thread_id FROM lineage)
-        UNION
-        SELECT lineage.thread_id
-        FROM family
-        INNER JOIN lineage ON lineage.parent = family.thread_id AND lineage.nested
-      )
-      SELECT ${threadId} AS "threadId"
-      UNION
-      SELECT thread_id FROM family
-    `,
-  });
-
-  const indexedHolding = SqlSchema.findAll({
-    Request: Schema.Struct({
-      match: Schema.String,
-      from: Schema.Number,
-      excludedThreadIds: TokenList,
-    }),
-    Result: Schema.Struct({ messages: Schema.Number }),
-    execute: ({ match, from, excludedThreadIds }) => sql`
-      SELECT count(*) AS messages
-      FROM orchestration_v2_message_search
-      WHERE orchestration_v2_message_search MATCH ${match}
-        AND orchestration_v2_message_search.rowid > ${from}
-        AND orchestration_v2_message_search.rowid NOT IN (
-          SELECT messages.rowid FROM orchestration_v2_projection_messages AS messages
-          WHERE messages.thread_id IN (SELECT value FROM json_each(${excludedThreadIds}))
-        )
-    `,
-  });
-
-  // How many of the newest messages hold each term, counted in the index without the caller's
-  // family: the asking thread holds the query's own words, which past threads may never hold. The
-  // sample is a rowid range, so it also holds messages the index leaves out: every word reads rarer.
-  const recallFrequency = Effect.fn("ThreadSearch.recallFrequency")(function* (
-    terms: ReadonlyArray<string>,
-    excludedThreadIds: ReadonlyArray<ThreadId>,
-  ) {
-    const [newest] = yield* sql<{ readonly top: number }>`
-      SELECT coalesce(max(rowid), 0) AS top FROM orchestration_v2_projection_messages
-    `;
-    const top = newest?.top ?? 0;
-    const from = top - RECALL_LIMITS.frequencyWindow;
-    const holding = yield* Effect.forEach(terms, (term) =>
-      Effect.gen(function* () {
-        // Two-character CJK words are too short for trigrams; they count as rare.
-        if (Array.from(term).length < 3) return 0;
-        const [row] = yield* indexedHolding({
-          match: `"${term.replaceAll('"', '""')}"`,
-          from,
-          excludedThreadIds,
-        });
-        return row?.messages ?? 0;
-      }),
-    );
-    return {
-      messages: Math.min(top, RECALL_LIMITS.frequencyWindow),
-      holding,
-    } satisfies RecallFrequency;
   });
 
   const read = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -1279,7 +755,7 @@ export const make = Effect.gen(function* () {
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
       // search_text is already the readable text; streaming rows have none yet.
       const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
-      const text = readable.includes("/hooks") ? withoutWebhookUrlToken(readable) : readable;
+      const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
       const match = matchMessage(text);
       if (match === null) continue;
       const current = best.get(row.threadId);
@@ -1550,104 +1026,7 @@ export const make = Effect.gen(function* () {
     return [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
   });
 
-  // A thin candidate fetch: the newest messages holding each word's term (a quoted query's words
-  // together), heaviest first, visible and hidden, which `rankRecall` ranks as any mirror of it does.
-  const recall: ThreadSearch["Service"]["recall"] = Effect.fn("ThreadSearch.recall")(
-    function* (input) {
-      if (input.projectIds.length === 0) return [];
-      const { exact, words, terms } = recallWords(input.query);
-      if (words.length === 0) return [];
-      const projectIds = [...input.projectIds];
-      const { candidates, frequency } = yield* read(
-        Effect.gen(function* () {
-          const index = yield* sql`
-            SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
-          `;
-          const hasIndex = index.length > 0;
-          const excludedThreadIds =
-            input.callerThreadId === undefined
-              ? []
-              : (yield* callerFamily({ threadId: input.callerThreadId })).map(
-                  (row) => row.threadId,
-                );
-          const frequency =
-            exact || words.length < 2 || !hasIndex
-              ? null
-              : yield* recallFrequency(terms, excludedThreadIds);
-          // A word no past message holds (the caller's own, a misspelling) returns nothing and
-          // does not use up the budget, so the next-heaviest words are still fetched.
-          const fetched: Array<string> = [];
-          const indexed = new Map<MessageId, typeof SearchRow.Type>();
-          let returned = 0;
-          const queries = exact
-            ? [input.query]
-            : recallPlan(input.query, frequency).order.map((word) => terms[word]!);
-          for (const query of queries) {
-            if (returned >= RECALL_LIMITS.fetchedWords) break;
-            fetched.push(query);
-            const search = buildMessageSearch(query, hasIndex);
-            if (search === null) continue;
-            const rows = yield* searchRows({
-              ...search,
-              hitLimit: exact ? search.hitLimit : RECALL_LIMITS.messagesPerWord,
-              projectIds,
-              excludedThreadIds,
-            });
-            if (rows.length > 0) returned += 1;
-            for (const row of rows) indexed.set(row.messageId, row);
-          }
-          const titles =
-            indexed.size === 0
-              ? new Map<ThreadId, string>()
-              : new Map(
-                  (yield* threadTitles({
-                    threadIds: [...new Set([...indexed.values()].map((row) => row.threadId))],
-                  })).map((row) => [row.threadId, row.title] as const),
-                );
-          // Folded as the index folds them, so case outside ASCII and accents match alike.
-          const hiddenSearch = buildMessageSearch(fetched.join(" "), false);
-          const hidden =
-            hiddenSearch === null
-              ? []
-              : yield* hiddenRecallRows({
-                  projectIds,
-                  excludedThreadIds,
-                  substrings: hiddenSearch.substrings,
-                  every: exact ? 1 : 0,
-                });
-          const candidates: ReadonlyArray<RecallCandidate> = [
-            ...[...indexed.values()].map((row) => ({
-              threadId: row.threadId,
-              projectId: row.projectId,
-              title: titles.get(row.threadId) ?? "",
-              source: row.source,
-              text: row.text,
-              messageCreatedAt: row.messageCreatedAt,
-              hidden: false,
-              kind: "main" as const,
-            })),
-            ...hidden.map((row) => ({ ...row, hidden: true })),
-          ];
-          return { candidates, frequency };
-        }),
-      );
-      const hits = rankRecall({ query: input.query, candidates, frequency, limit: input.limit });
-      if (hits.length > 0) {
-        const counts: Record<ThreadRecallKind, number> = { main: 0, archived: 0, auxiliary: 0 };
-        for (const hit of hits) {
-          counts[recallKindOf(hit)] += 1;
-        }
-        for (const kind of ["main", "archived", "auxiliary"] as const) {
-          if (counts[kind] > 0) {
-            yield* FeatureMetrics.count(FeatureMetrics.memoryRecallHit, { kind }, counts[kind]);
-          }
-        }
-      }
-      return hits;
-    },
-  );
-
-  return ThreadSearch.of({ search, searchThreads, searchOlderSettled, recall });
+  return ThreadSearch.of({ search, searchThreads, searchOlderSettled });
 });
 
 export const layer = Layer.effect(ThreadSearch, make);

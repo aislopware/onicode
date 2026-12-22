@@ -3,18 +3,11 @@ import { requireOptionalNativeModule } from "expo";
 import { Linking, Platform } from "react-native";
 
 interface AndroidAgentNotifications {
-  configure(deviceId: string, scheme: string, ongoingEnabled: boolean): void;
-  /** Absent on native builds that predate it, whose notifications stay English. */
-  setStrings?(strings: Readonly<Record<string, string>>): void;
+  configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
   clear(): void;
-  clearEnvironment(environmentId: string): void;
-  setThreadOnScreen(path: string | null): void;
-  /** Absent on native builds that predate cross-client stale-alert dismissal. */
-  clearThread?(path: string): void;
-  activeAlertPaths?(): ReadonlyArray<string>;
-  /** Absent on native builds that predate post-time reporting for Android active alerts. */
-  activeAlerts?(): ReadonlyArray<{ readonly path: string; readonly deliveredAtMs: number }>;
-  openLiveUpdateSettings(): boolean;
+  setThreadOnScreen?(path: string | null): void;
+  openLiveUpdateSettings?(): boolean;
+  showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
 }
 
 const native =
@@ -23,7 +16,7 @@ const native =
     : null;
 
 export function supportsAndroidAgentNotifications(): boolean {
-  return native !== null;
+  return typeof native?.configure === "function" && typeof native?.clear === "function";
 }
 
 function appScheme(): string {
@@ -31,51 +24,34 @@ function appScheme(): string {
   return (Array.isArray(scheme) ? scheme[0] : scheme) ?? "onicode";
 }
 
-/** The messaging service drops pushes addressed to another device id. */
 export function configureAndroidAgentNotifications(
   deviceId: string,
+  userId: string,
   ongoingEnabled: boolean,
 ): void {
-  native?.configure(deviceId, appScheme(), ongoingEnabled);
+  native?.configure?.(deviceId, userId, appScheme(), ongoingEnabled);
 }
 
-/** Kept natively, so notifications shown while JS is not running use the app's language. */
-export function setAndroidNotificationStrings(strings: Readonly<Record<string, string>>): void {
-  native?.setStrings?.(strings);
+export function showAndroidShowcaseAgentActivity(data: Record<string, string>): boolean {
+  if (!native?.showShowcaseActivity) return false;
+  native.showShowcaseActivity(appScheme(), data);
+  return true;
 }
 
 export function clearAndroidAgentNotifications(): void {
-  native?.clear();
-}
-
-export function clearAndroidEnvironmentNotifications(environmentId: string): void {
-  native?.clearEnvironment(environmentId);
+  native?.clear?.();
 }
 
 export function setAndroidThreadOnScreen(path: string | null): void {
-  native?.setThreadOnScreen(path);
-}
-
-export function clearAndroidThreadNotification(path: string): void {
-  native?.clearThread?.(path);
-}
-
-export interface AndroidActiveAlert {
-  readonly path: string;
-  readonly deliveredAtMs?: number;
-}
-
-export function getAndroidActiveAlerts(): ReadonlyArray<AndroidActiveAlert> {
-  if (native?.activeAlerts) return native.activeAlerts();
-  return (native?.activeAlertPaths?.() ?? []).map((path) => ({ path }));
+  native?.setThreadOnScreen?.(path);
 }
 
 export function supportsAndroidLiveUpdateSettings(): boolean {
-  return native !== null && Number(Platform.Version) >= 36;
+  return Platform.OS === "android" && Number(Platform.Version) >= 36;
 }
 
 export async function openAndroidLiveUpdateSettings(): Promise<void> {
-  if (!native?.openLiveUpdateSettings()) {
+  if (!native?.openLiveUpdateSettings?.()) {
     await Linking.openSettings();
   }
 }

@@ -4,6 +4,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import previewStreamScript from "@onicode/mobile-preview-stream";
 import {
+  previewStreamControlLabel,
   previewStreamHostSetupMessage,
   type PreviewStreamControl,
   type PreviewStreamDownload,
@@ -20,7 +21,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import { msg, useGT, useMessages, type M, getMessages } from "gt-react-native";
+import { type M, getMessages, msg, useGT, useMessages } from "gt-react-native";
 import { Platform, Pressable, TextInput, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { WebView } from "react-native-webview";
@@ -37,7 +38,6 @@ import { usePreviewStreamAccess } from "../../state/preview";
 import { previewPromptText } from "./previewPromptText";
 
 import {
-  PREVIEW_STREAM_GLOBAL,
   previewStreamDocument,
   previewStreamMessage,
   type PreviewStreamConfiguration,
@@ -96,7 +96,7 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
     const response = await fetch(chooser.uploadUrl, {
       method: "POST",
       body,
-      credentials: "omit",
+      credentials: chooser.credentials ? "include" : "omit",
     });
     if (!response.ok)
       throw new Error(
@@ -165,7 +165,7 @@ export function PreviewStreamWebView(
               error ? "text-center text-sm text-foreground-muted" : "text-sm text-foreground-muted"
             }
           >
-            {error || gt`Connecting to browser…`}
+            {error || gt`Connecting to browser...`}
           </AppText>
           {error && (
             <View className="items-center">
@@ -185,7 +185,7 @@ function AuthorizedPreviewStream({
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
-  // Wait for refreshed access, even when its JSON is unchanged.
+  // Wait for refreshed access, including cookie credentials with unchanged JSON.
   if (props.access !== previousAccess) {
     setPreviousAccess(props.access);
     setAttempt((current) => current + 1);
@@ -262,9 +262,9 @@ function PreviewStreamDocumentView({
   readonly onStreaming: () => void;
   readonly onRecoverProcess: () => boolean;
 }) {
-  const messages = useMessages();
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
+  const messages = useMessages();
   const active = useRef(false);
   const failed = useRef(false);
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -300,7 +300,7 @@ function PreviewStreamDocumentView({
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const command = (input: PreviewStreamInput) =>
     webView.current?.injectJavaScript(
-      `window.${PREVIEW_STREAM_GLOBAL}?.command(${JSON.stringify(input)}); true;`,
+      `window.OniPreviewStream?.command(${JSON.stringify(input)}); true;`,
     );
   // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts
   // this view and nulls its WebView ref, so the text can never type into another tab.
@@ -320,7 +320,7 @@ function PreviewStreamDocumentView({
     if (!active.current || failed.current) return;
     failed.current = true;
     clearBootstrapTimer();
-    webView.current?.injectJavaScript(`window.${PREVIEW_STREAM_GLOBAL}?.stop(); true;`);
+    webView.current?.injectJavaScript("window.OniPreviewStream?.stop(); true;");
     onStreamingChange?.(false);
     setControl(null);
     setFileChooser(null);
@@ -346,7 +346,7 @@ function PreviewStreamDocumentView({
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
-      view?.injectJavaScript(`window.${PREVIEW_STREAM_GLOBAL}?.stop(); true;`);
+      view?.injectJavaScript("window.OniPreviewStream?.stop(); true;");
       streamEnded();
     };
   }, []);
@@ -362,9 +362,7 @@ function PreviewStreamDocumentView({
     command,
     paste,
     togglePictureInPicture: () =>
-      webView.current?.injectJavaScript(
-        `window.${PREVIEW_STREAM_GLOBAL}?.pictureInPicture(); true;`,
-      ),
+      webView.current?.injectJavaScript("window.OniPreviewStream?.pictureInPicture(); true;"),
   }));
   const processTerminated = () => {
     if (!active.current || failed.current) return;
@@ -372,6 +370,22 @@ function PreviewStreamDocumentView({
   };
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
+      {/* With control, the bar's menu offers releasing it, so the row would only take space. */}
+      {!compact && control?.controller !== "you" ? (
+        <View className="flex-row items-center justify-between gap-2 border-b border-secondary-border px-3 py-2">
+          <AppText className="text-xs text-foreground-muted">
+            {previewStreamControlLabel(control, messages)}
+          </AppText>
+          {control?.canOperate ? (
+            <Button
+              label={gt`Take control`}
+              tone="secondary"
+              disabled={control.controller === "another-viewer"}
+              onPress={() => command({ type: "takeControl" })}
+            />
+          ) : null}
+        </View>
+      ) : null}
       <View className="relative flex-1">
         <WebView<object>
           ref={webView}
@@ -590,7 +604,7 @@ function PreviewStreamDocumentView({
                 />
                 <Button
                   label={gt({ context: "accepts a page dialog" })`Accept`}
-                  tone="primary"
+                  tone="secondary"
                   onPress={() =>
                     command({
                       type: "dialog",
@@ -626,7 +640,7 @@ function PreviewStreamDocumentView({
               accessibilityLiveRegion="polite"
               className="text-center text-sm text-foreground-muted"
             >
-              {status === "error" ? error : gt`Connecting to browser…`}
+              {status === "error" ? error : gt`Connecting to browser...`}
             </AppText>
           )}
           {status === "error" && hostSetup && !compact ? (

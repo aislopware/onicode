@@ -8,8 +8,8 @@ import {
   type SnoozePreset,
 } from "@onicode/client-runtime/state/thread-settled";
 
+import type { MessageResolver } from "../i18n/messages";
 import { getFormattingLocale } from "../i18n/runtime";
-import { type MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { formatShortTimestamp } from "../timestampFormat";

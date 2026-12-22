@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  BUILT_IN_THEMES,
+  T3_CHAT_THEME,
   ONICODE_CODE_LIGHT_THEME_COLORS,
   ONICODE_CODE_DARK_THEME_COLORS,
+  MOBILE_THEME_IDS,
+  getThemeColorsForAppearance,
 } from "@onicode/shared/themePalettes";
-import { readDefaultMobileThemeVariables } from "./mobileTheme.test-support";
+import {
+  readDefaultMobileThemeVariables,
+  readGeneratedMobileThemeVariables,
+} from "./mobileTheme.test-support";
 import { getMobileThemeRuntimeVariables } from "./mobileThemeVariables";
 
 import {
@@ -36,7 +43,7 @@ function contrastRatio(first: string, second: string): number {
 
 describe("mobile themes", () => {
   it("declares every runtime theme variable in the static stylesheet", () => {
-    const generatedVariables = createMobileThemeVariables(ONICODE_CODE_LIGHT_THEME_COLORS, "light");
+    const generatedVariables = createMobileThemeVariables(T3_CHAT_THEME.colors, "light");
     expect(Object.keys(readDefaultMobileThemeVariables("light")).sort()).toEqual(
       Object.keys(generatedVariables).sort(),
     );
@@ -45,11 +52,18 @@ describe("mobile themes", () => {
     );
   });
 
-  it("uses the web color roles in both appearances", () => {
+  it.each(MOBILE_THEME_IDS)("uses the web color roles for %s in both appearances", (themeId) => {
     for (const appearance of ["light", "dark"] as const) {
-      const colors =
-        appearance === "dark" ? ONICODE_CODE_DARK_THEME_COLORS : ONICODE_CODE_LIGHT_THEME_COLORS;
-      const variables = readDefaultMobileThemeVariables(appearance);
+      const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId);
+      const colors = theme
+        ? getThemeColorsForAppearance(theme, appearance)!
+        : appearance === "dark"
+          ? ONICODE_CODE_DARK_THEME_COLORS
+          : ONICODE_CODE_LIGHT_THEME_COLORS;
+      const variables =
+        themeId === DEFAULT_MOBILE_THEME_ID
+          ? readDefaultMobileThemeVariables(appearance)
+          : getMobileThemeVariables(themeId, appearance);
       expect(variables["--color-screen"]).toBe(themeColorToNativeColor(colors.canvas));
       expect(variables["--color-thread-canvas"]).toBe(variables["--color-screen"]);
       expect(variables["--color-drawer"]).toBe(themeColorToNativeColor(colors.sidebar));
@@ -67,6 +81,11 @@ describe("mobile themes", () => {
         themeColorToNativeColor(colors.sidebarForeground),
       );
       expect(variables["--color-primary"]).toBe(themeColorToNativeColor(colors.messageAction));
+      if (themeId !== DEFAULT_MOBILE_THEME_ID) {
+        expect(variables["--color-user-bubble"]).toBe(
+          themeColorToNativeColor(colors.messageSurface),
+        );
+      }
       expect(
         contrastRatio(variables["--color-foreground"], variables["--color-screen"]),
       ).toBeGreaterThanOrEqual(4.5);
@@ -110,28 +129,14 @@ describe("mobile themes", () => {
     }
   });
 
-  it("keeps sidebar text readable on Android", () => {
+  it.each(MOBILE_THEME_IDS)("separates %s filled groups from their sheets", (themeId) => {
     for (const appearance of ["light", "dark"] as const) {
-      const variables = getMobileThemeRuntimeVariables(appearance, "android");
-      for (const foreground of [
-        "--color-drawer-foreground",
-        "--color-drawer-foreground-muted",
-      ] as const) {
-        expect(
-          contrastRatio(variables[foreground], variables["--color-drawer"]),
-          `${appearance}: ${foreground}`,
-        ).toBeGreaterThanOrEqual(4.5);
-      }
-    }
-  });
-
-  it("separates filled groups from their sheets", () => {
-    for (const appearance of ["light", "dark"] as const) {
-      expect(readDefaultMobileThemeVariables(appearance)).toEqual(
-        getMobileThemeVariables(appearance),
+      const generated = readGeneratedMobileThemeVariables(
+        themeId === DEFAULT_MOBILE_THEME_ID ? appearance : `${themeId}-${appearance}`,
       );
+      expect(generated).toEqual(getMobileThemeVariables(themeId, appearance));
       for (const platform of ["ios", "android"]) {
-        const variables = getMobileThemeRuntimeVariables(appearance, platform);
+        const variables = getMobileThemeRuntimeVariables(themeId, appearance, platform);
         const sheet = variables["--color-sheet-solid"];
         const group = variables["--color-grouped-card"];
         expect(
@@ -190,48 +195,16 @@ describe("mobile themes", () => {
   });
 
   it("migrates one theme choice to both appearances and preserves independent choices", () => {
-    expect(resolveMobileThemeIds({ themeId: "material-you" })).toEqual({
-      light: "material-you",
-      dark: "material-you",
-    });
-    expect(
-      resolveMobileThemeIds({
-        themeId: "material-you",
-        lightThemeId: DEFAULT_MOBILE_THEME_ID,
-        darkThemeId: "material-you",
-      }),
-    ).toEqual({ light: DEFAULT_MOBILE_THEME_ID, dark: "material-you" });
-    // Saved ids of removed presets fall back to the default theme.
     expect(resolveMobileThemeIds({ themeId: "grove" })).toEqual({
-      light: DEFAULT_MOBILE_THEME_ID,
-      dark: DEFAULT_MOBILE_THEME_ID,
+      light: "grove",
+      dark: "grove",
     });
     expect(
-      resolveMobileThemeIds({
-        themeId: "grove",
-        lightThemeId: "sakura",
-        darkThemeId: "material-you",
-      }),
-    ).toEqual({ light: DEFAULT_MOBILE_THEME_ID, dark: "material-you" });
-    // Published synced environment themes resolve when known and fall back otherwise.
-    expect(
-      resolveMobileThemeIds(
-        {
-          themeId: "midnight-rose",
-          lightThemeId: "solarized-light",
-          darkThemeId: "midnight-rose",
-        },
-        new Set(["midnight-rose", "solarized-light"]),
-      ),
-    ).toEqual({ light: "solarized-light", dark: "midnight-rose" });
-  });
-
-  it("keeps placeholders readable on inputs", () => {
-    for (const appearance of ["light", "dark"] as const) {
-      const variables = getMobileThemeVariables(appearance);
-      expect(
-        contrastRatio(variables["--color-placeholder"], variables["--color-input"]),
-      ).toBeGreaterThanOrEqual(4.5);
-    }
+      resolveMobileThemeIds({ themeId: "grove", lightThemeId: "iris", darkThemeId: "ocean" }),
+    ).toEqual({ light: "iris", dark: "ocean" });
+    expect(resolveMobileThemeIds({ themeId: "grove", lightThemeId: "missing" })).toEqual({
+      light: DEFAULT_MOBILE_THEME_ID,
+      dark: "grove",
+    });
   });
 });

@@ -103,7 +103,6 @@ export function BranchNamingSettings() {
           }
           control={
             <Input
-              size="sm"
               key={`${scopeKey}:${prefixMixed}:${settings.branchNamePrefix}`}
               aria-label={gt`Branch prefix`}
               autoCapitalize="none"
@@ -153,7 +152,7 @@ export function BranchNamingSettings() {
               placeholder={
                 instructionsMixed
                   ? gt`Mixed. Enter instructions to apply to all selected targets.`
-                  : gt`Use alice/ followed by the issue ID and a short description.`
+                  : gt`Use julius/ followed by the issue ID and a short description.`
               }
               onBlur={(event) => {
                 const value = event.target.value.trim();

@@ -17,7 +17,7 @@ const services = GitLabPullRequestCli.layer.pipe(Layer.provideMerge(GitLabCli.la
 
 const makeInstance = Effect.all({
   sourceControl: GitLabSourceControlProvider.make,
-  discovery: GitLabSourceControlProvider.makeDiscovery,
+  discovery: Effect.succeed(GitLabSourceControlProvider.discovery),
   pullRequests: GitLabPullRequestProvider.make,
   issues: GitLabIssueTracker.make,
 });

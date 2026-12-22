@@ -29,7 +29,7 @@ import {
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 
-const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 2;
+const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
 
 const StoredServerConfig = Schema.Struct({

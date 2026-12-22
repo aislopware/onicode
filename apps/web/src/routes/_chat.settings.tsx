@@ -1,9 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { RotateCcwIcon } from "~/icons";
+import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
@@ -15,12 +14,8 @@ import {
   useSettingsScope,
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
-import { profileSyncEnvironment, useHasJoinedSyncProfile } from "../state/profileSync";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
-import {
-  SETTINGS_DEVICE_ONLY_PATHS,
-  SETTINGS_MACHINE_LOCAL_PATHS,
-} from "../components/settings/SettingsScopeSentence";
+import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";
 import {
@@ -61,22 +56,41 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     select: (location) => (location.pathname === pathname ? location.hash : ""),
   });
   const searchTarget = getSettingsSearchTargetScope(hash);
-  const autoSettlementAvailability = searchTarget?.requiresThreadAutoSettlement
-    ? getThreadAutoSettlementSearchAvailability(environments, scope)
+  const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
+    ? {
+        eligibleEnvironmentIds: environments
+          .filter(
+            (environment) =>
+              environment.connection.phase === "connected" &&
+              environment.serverConfig?.environment.capabilities.agentFeedback === true,
+          )
+          .map((environment) => environment.environmentId),
+        isTargetAvailable:
+          connectedEnvironments.length > 0 &&
+          connectedEnvironments.every(
+            (environment) =>
+              environment.serverConfig?.environment.capabilities.agentFeedback === true,
+          ),
+      }
     : null;
+  const targetAvailability =
+    agentFeedbackAvailability ??
+    (searchTarget?.requiresThreadAutoSettlement
+      ? getThreadAutoSettlementSearchAvailability(environments, scope)
+      : null);
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&
-    autoSettlementAvailability &&
-    !autoSettlementAvailability.isTargetAvailable
+    targetAvailability &&
+    !targetAvailability.isTargetAvailable
   ) {
     return (
       <SettingsScopeNotice
         target="environment"
         targetId={hash}
-        eligibleEnvironmentIds={autoSettlementAvailability.eligibleEnvironmentIds}
+        eligibleEnvironmentIds={targetAvailability.eligibleEnvironmentIds}
       >
-        {autoSettlementAvailability.eligibleEnvironmentIds.length > 0
+        {targetAvailability.eligibleEnvironmentIds.length > 0
           ? gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Choose one to continue.`
           : gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Connect or update an environment to continue.`}
       </SettingsScopeNotice>
@@ -136,10 +150,7 @@ function SettingsContentLayout() {
   const contentScopeKey =
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
-    pathname === "/settings/tools" ||
-    pathname === "/settings/skills" ||
-    pathname === "/settings/plugins" ||
-    pathname === "/settings/memory"
+    pathname === "/settings/tools"
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
@@ -171,70 +182,19 @@ function SettingsContentLayout() {
   );
 }
 
-const ALWAYS_SINGLE_ENVIRONMENT_PATHS: ReadonlySet<string> = new Set(["/settings/diagnostics"]);
-
-const MULTI_ENV_SYNC_UNLOCKED_PATHS: ReadonlySet<string> = new Set([
-  "/settings/providers",
-  "/settings/instructions",
-  "/settings/memory",
-  "/settings/secrets",
-  "/settings/tools",
-  "/settings/skills",
-  "/settings/plugins",
-]);
-
 function SettingsRouteLayout() {
   const rawSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const router = useRouter();
   const pathname = useRenderedSettingsPathname();
-  const { environments } = useEnvironments();
-  const hasJoinedSyncProfile = useHasJoinedSyncProfile();
-  const syncConnectedIds = environments
-    .filter(
-      (environment) =>
-        environment.connection.phase === "connected" && environment.serverConfig !== null,
-    )
-    .map((environment) => environment.environmentId);
-  const profileIds = useAtomValue(
-    profileSyncEnvironment.environmentProfileIdMapAtom(syncConnectedIds),
-  );
-  const singleEnvironment =
-    ALWAYS_SINGLE_ENVIRONMENT_PATHS.has(pathname) ||
-    (!hasJoinedSyncProfile && MULTI_ENV_SYNC_UNLOCKED_PATHS.has(pathname));
-  // On profile-synced pages with a single active sync profile, collapse any stale `?machine=<id>`
-  // pointing to a synced machine back into the Shared Profile scope so switching away from
-  // Diagnostics/Storage never traps the user; multi-profile setups keep per-machine selection.
-  const isMachineLocalPath = SETTINGS_MACHINE_LOCAL_PATHS.has(pathname) || singleEnvironment;
-  const distinctProfileIds = new Set<string>();
-  for (const env of environments) {
-    const pid = profileIds.has(env.environmentId)
-      ? (profileIds.get(env.environmentId) ?? null)
-      : (env.serverConfig?.profileId ?? null);
-    if (pid !== null) distinctProfileIds.add(String(pid));
-  }
-  const machineEnv = rawSearch.machine
-    ? environments.find((env) => env.environmentId === rawSearch.machine)
-    : undefined;
-  const machineProfileId =
-    machineEnv !== undefined
-      ? profileIds.has(machineEnv.environmentId)
-        ? (profileIds.get(machineEnv.environmentId) ?? null)
-        : (machineEnv.serverConfig?.profileId ?? null)
-      : null;
-  const normalizedSearch =
-    !isMachineLocalPath &&
-    !rawSearch.checkout &&
-    distinctProfileIds.size === 1 &&
-    machineProfileId !== null
-      ? rawSearch.project
-        ? { project: rawSearch.project }
-        : {}
-      : rawSearch;
   return (
     <SettingsScopeProvider
-      search={normalizedSearch}
-      singleEnvironment={singleEnvironment}
+      search={rawSearch}
+      singleEnvironment={
+        pathname === "/settings/providers" ||
+        pathname === "/settings/secrets" ||
+        pathname === "/settings/tools"
+      }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {
         // Send every axis so retain middleware recognizes "all" as an explicit target.

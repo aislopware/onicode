@@ -17,18 +17,11 @@ import {
   ensureTailscaleServe,
   manageTailscaleServe,
   parseTailscaleServeRootHolders,
-  layerTailscaleFunnel,
-  parseTailscaleFunnelState,
-  TailscaleFunnel,
   parseTailscaleServeRoutesTo,
-  parseTailnetStatus,
   parseTailscaleStatus,
-  parseTailscaleWhois,
   probeTailscaleHttpsEndpoint,
-  readTailnetStatus,
   readTailscaleStatus,
   TailscaleCommandExitError,
-  TailscaleStatusParseError,
 } from "./tailscale.ts";
 
 const encoder = new TextEncoder();
@@ -110,28 +103,6 @@ function layerMockSpawner(
 }
 
 describe("tailscale", () => {
-  it.effect("does not treat a non-Onicode response on the HTTPS probe path as reachable", () =>
-    Effect.gen(function* () {
-      for (const [body, status] of [
-        ["<!doctype html><title>Other application</title>", 200],
-        [null, 204],
-      ] as const) {
-        const reachable = yield* probeTailscaleHttpsEndpoint({
-          baseUrl: "https://desktop.example.ts.net",
-          environmentId: "this-environment",
-        }).pipe(
-          Effect.provideService(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body, { status }))),
-            ),
-          ),
-        );
-        assert.isFalse(reachable, `HTTP ${status} without an Onicode descriptor`);
-      }
-    }),
-  );
-
   it.effect("does not treat another Onicode server behind the Serve URL as this server", () =>
     Effect.gen(function* () {
       const answer = (environmentId: string) =>
@@ -199,8 +170,6 @@ describe("tailscale", () => {
             "/n": { Proxy: "http://user:pass@127.0.0.1:3773" },
             "/o": { Proxy: "http://[0:0:0:0:0:ffff:7f00:1]:3773" },
             "/p": { Proxy: "http://127.0.0.1:03773" },
-            // Go ends the userinfo at the last `@`.
-            "/q": { Proxy: "http://alice@corp.com:pass@127.0.0.1:3773" },
           },
         },
       },
@@ -233,7 +202,6 @@ describe("tailscale", () => {
           ["/n", undefined],
           ["/o", undefined],
           ["/p", undefined],
-          ["/q", undefined],
         ] as const
       ).map(([mount, ambiguous]) => ({
         servePort: 10000,
@@ -299,7 +267,6 @@ describe("tailscale", () => {
         magicDnsName: "desktop.tail.ts.net",
         tailnetIpv4Addresses: ["100.100.100.100"],
         httpsServeEnabled: null,
-        funnelAllowed: null,
       });
     }),
   );
@@ -311,160 +278,10 @@ describe("tailscale", () => {
       );
       assert.equal(enabled.httpsServeEnabled, true);
 
-      assert.equal(enabled.funnelAllowed, true);
-
       const disabled = yield* parseTailscaleStatus(`{"Self":{"CapMap":{"funnel":null}}}`);
       assert.equal(disabled.httpsServeEnabled, false);
-      assert.equal((yield* parseTailscaleStatus(`{"Self":{"CapMap":{}}}`)).funnelAllowed, false);
     }),
   );
-
-  it.effect("lists tailnet machines by machine name, owner and tags, without sharee nodes", () =>
-    Effect.gen(function* () {
-      const status = yield* parseTailnetStatus(
-        JSON.stringify({
-          BackendState: "Running",
-          MagicDNSSuffix: "ts.example.dev",
-          CurrentTailnet: { Name: "example.dev" },
-          Self: {
-            ID: "nSelf",
-            HostName: "Alice’s Mac mini",
-            DNSName: "alice-mac-mini.ts.example.dev.",
-            OS: "macOS",
-            TailscaleIPs: ["fd7a:115c:a1e0::43", "100.64.0.67"],
-            Online: true,
-            UserID: 2,
-          },
-          Peer: {
-            k1: {
-              ID: "nPhone",
-              // iOS 17+ reports localhost; the machine name comes from DNSName.
-              HostName: "localhost",
-              DNSName: "alice-iphone.ts.example.dev.",
-              OS: "iOS",
-              TailscaleIPs: ["100.64.0.6"],
-              Online: false,
-              UserID: 2,
-            },
-            k2: {
-              ID: "nHost",
-              HostName: "host-1",
-              DNSName: "host-1.ts.example.dev.",
-              TailscaleIPs: ["100.64.0.70"],
-              Online: true,
-              UserID: 2147455555,
-              Tags: ["tag:host"],
-            },
-            k3: { ID: "nShared", DNSName: "guest.other.ts.net.", ShareeNode: true, UserID: 9 },
-          },
-          User: {
-            "2": { LoginName: "alice@example.dev", DisplayName: "Alice" },
-            "2147455555": { LoginName: "tagged-devices", DisplayName: "Tagged Devices" },
-          },
-        }),
-      );
-      assert.isTrue(status.running);
-      assert.equal(status.tailnetName, "example.dev");
-      assert.deepInclude(status.self, {
-        id: "nSelf",
-        name: "alice-mac-mini",
-        addresses: ["100.64.0.67", "fd7a:115c:a1e0::43"],
-        userId: 2,
-        owner: { loginName: "alice@example.dev", displayName: "Alice" },
-      });
-      assert.deepEqual(
-        status.peers.map((peer) => [
-          peer.name,
-          peer.online,
-          peer.owner?.loginName ?? null,
-          peer.tags,
-        ]),
-        [
-          ["alice-iphone", false, "alice@example.dev", []],
-          ["host-1", true, null, ["tag:host"]],
-        ],
-      );
-
-      const stopped = yield* parseTailnetStatus(
-        '{"BackendState":"Stopped","Self":null,"Peer":null}',
-      );
-      assert.isFalse(stopped.running);
-      assert.deepEqual(stopped.peers, []);
-    }),
-  );
-
-  it.effect("reads the caller's user, tags and app capabilities from whois", () =>
-    Effect.gen(function* () {
-      const user = yield* parseTailscaleWhois(
-        JSON.stringify({
-          Node: {
-            StableID: "nLaptop",
-            Name: "laptop.ts.example.dev.",
-            ComputedName: "laptop",
-            Hostinfo: { OS: "macOS" },
-          },
-          UserProfile: { ID: 2, LoginName: "alice@example.dev", DisplayName: "Alice" },
-          CapMap: { "onicode.com/cap/environment": [{ access: "read" }], other: null },
-        }),
-      );
-      assert.deepEqual(user, {
-        nodeId: "nLaptop",
-        name: "laptop",
-        os: "macOS",
-        tags: [],
-        user: { id: 2, loginName: "alice@example.dev", displayName: "Alice" },
-        capabilities: { "onicode.com/cap/environment": [{ access: "read" }] },
-      });
-
-      // A tagged node carries a placeholder profile, which is not a person.
-      const tagged = yield* parseTailscaleWhois(
-        JSON.stringify({
-          Node: { StableID: "nHost", Name: "host-1.ts.example.dev.", Tags: ["tag:host"] },
-          UserProfile: { ID: 2147455555, LoginName: "tagged-devices" },
-          CapMap: null,
-        }),
-      );
-      assert.isNull(tagged.user);
-      assert.deepEqual(tagged.tags, ["tag:host"]);
-
-      const error = yield* parseTailscaleWhois('{"UserProfile":{}}').pipe(Effect.flip);
-      assert.instanceOf(error, TailscaleStatusParseError);
-    }),
-  );
-
-  it.effect("falls back to the CLI inside the macOS app when none is on PATH", () => {
-    const spawned: Array<{ command: string; env: unknown }> = [];
-    const layer = Layer.merge(
-      Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make((command) => {
-          const standard = command as unknown as {
-            readonly command: string;
-            readonly options: { readonly env?: unknown };
-          };
-          spawned.push({ command: standard.command, env: standard.options.env });
-          return standard.command === "tailscale"
-            ? Effect.callback<never, never>(() => {
-                throw Object.assign(new Error("spawn tailscale ENOENT"), { code: "ENOENT" });
-              })
-            : Effect.succeed(mockHandle({ stdout: '{"BackendState":"Running"}' }));
-        }),
-      ),
-      Layer.succeed(HostProcess.Platform, "darwin"),
-    );
-
-    return Effect.gen(function* () {
-      const status = yield* readTailnetStatus.pipe(Effect.provide(layer));
-      assert.isTrue(status.running);
-      assert.deepEqual(spawned, [
-        { command: "tailscale", env: undefined },
-        {
-          command: "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-          env: { TAILSCALE_BE_CLI: "1" },
-        },
-      ]);
-    });
-  });
 
   it.effect("keeps nonzero exit diagnostics structured", () => {
     const layer = layerMockSpawner(() => ({
@@ -491,8 +308,6 @@ describe("tailscale", () => {
     });
   });
 
-  // regression: #34736 - a full stdout pipe blocks the child before it exits.
-
   // regression: #35510 - without the https capability `tailscale serve` prints an
   // enablement notice, writes no Serve config, and still exits 0.
   it.effect("fails serve when the tailnet has not enabled HTTPS", () => {
@@ -513,131 +328,6 @@ describe("tailscale", () => {
         Effect.exit,
       );
       assert.isTrue(Exit.isFailure(exit), "no Serve route was configured");
-    });
-  });
-
-  // regression: #21609 - without forceKillAfter a timed-out probe only gets
-  // SIGTERM, so a group member that ignores it outlives the call.
-
-  it("tells a Funnel port that dials the target from one that would publish something else", () => {
-    const target = { localHost: "127.0.0.1", localPort: 4100, funnelPort: 8443 as const };
-    const host = "box.tailnet.ts.net";
-    const status = (value: unknown) => JSON.stringify(value);
-    const ours = { "/": { Proxy: "http://127.0.0.1:4100" } };
-    assert.deepEqual(parseTailscaleFunnelState("null", { ...target, host }), {
-      funnel: false,
-      port: "free",
-    });
-    assert.deepEqual(
-      parseTailscaleFunnelState(
-        status({
-          Web: { "box.tailnet.ts.net:8443": { Handlers: ours } },
-          AllowFunnel: { "box.tailnet.ts.net:8443": true },
-        }),
-        { ...target, host },
-      ),
-      { funnel: true, port: "ours" },
-    );
-    // The tailnet app on 443 is not this port's business.
-    assert.deepEqual(
-      parseTailscaleFunnelState(
-        status({ Web: { "box.tailnet.ts.net:443": { Handlers: { "/": { Proxy: "3773" } } } } }),
-        { ...target, host },
-      ),
-      { funnel: false, port: "free" },
-    );
-    for (const taken of [
-      { Web: { "box.tailnet.ts.net:8443": { Handlers: { "/": { Proxy: "3773" } } } } },
-      {
-        Web: { "box.tailnet.ts.net:8443": { Handlers: { ...ours, "/admin": { Proxy: "9000" } } } },
-      },
-      { Web: { "box.tailnet.ts.net:8443": { Handlers: { "/": { Proxy: "localhost:4100" } } } } },
-      { TCP: { "8443": { TCPForward: "127.0.0.1:22" } } },
-      {
-        Foreground: {
-          session: { Web: { "box.tailnet.ts.net:8443": { Handlers: { "/": { Proxy: "9000" } } } } },
-        },
-      },
-    ]) {
-      assert.deepEqual(parseTailscaleFunnelState(status(taken), { ...target, host }), {
-        funnel: false,
-        port: "taken",
-      });
-    }
-    assert.isUndefined(parseTailscaleFunnelState("not json", { ...target, host }));
-  });
-
-  it.effect("turns Funnel on only for a free port on a node the policy allows", () => {
-    const target = { localHost: "127.0.0.1", localPort: 4100, funnelPort: 8443 as const };
-    const run = (input: {
-      capMap: object;
-      serve: unknown;
-      funnelStderr?: string;
-      backendState?: string;
-    }) => {
-      const calls: Array<ReadonlyArray<string>> = [];
-      const layer = layerTailscaleFunnel.pipe(
-        Layer.provide(
-          layerMockSpawner((_command, args) => {
-            calls.push(args);
-            if (args[0] === "status") {
-              return {
-                stdout: JSON.stringify({
-                  BackendState: input.backendState,
-                  Self: { DNSName: "box.tailnet.ts.net.", CapMap: input.capMap },
-                }),
-              };
-            }
-            if (args[0] === "serve") return { stdout: JSON.stringify(input.serve) };
-            return input.funnelStderr === undefined ? {} : { code: 1, stderr: input.funnelStderr };
-          }),
-        ),
-      );
-      return TailscaleFunnel.use((funnel) => funnel.enable(target)).pipe(
-        Effect.provide(layer),
-        Effect.map((origin) => ({ origin, calls })),
-        Effect.mapError((error) => ({ reason: error.reason, calls })),
-      );
-    };
-    const allowed = { https: null, funnel: null };
-    return Effect.gen(function* () {
-      const enabled = yield* run({ capMap: allowed, serve: null });
-      assert.equal(enabled.origin, "https://box.tailnet.ts.net:8443");
-      assert.deepEqual(enabled.calls.at(-1), [
-        "funnel",
-        "--bg",
-        "--https=8443",
-        "http://127.0.0.1:4100",
-      ]);
-
-      // `tailscale down` keeps the DNS name, so only BackendState tells it is off.
-      const stopped = yield* run({
-        capMap: allowed,
-        serve: null,
-        backendState: "Stopped",
-      }).pipe(Effect.flip);
-      assert.equal(stopped.reason, "not-running");
-      assert.isFalse(stopped.calls.some((args) => args[0] === "funnel"));
-
-      const notAllowed = yield* run({ capMap: { https: null }, serve: null }).pipe(Effect.flip);
-      assert.equal(notAllowed.reason, "funnel-not-allowed");
-      assert.isFalse(notAllowed.calls.some((args) => args[0] === "funnel"));
-
-      const noHttps = yield* run({ capMap: { funnel: null }, serve: null }).pipe(Effect.flip);
-      assert.equal(noHttps.reason, "https-disabled");
-
-      const taken = yield* run({
-        capMap: allowed,
-        serve: { Web: { "box.tailnet.ts.net:8443": { Handlers: { "/": { Proxy: "3773" } } } } },
-      }).pipe(Effect.flip);
-      assert.equal(taken.reason, "port-in-use");
-
-      const refused = yield* run({
-        capMap: allowed,
-        serve: null,
-        funnelStderr: 'Funnel not available; "funnel" node attribute not set.',
-      }).pipe(Effect.flip);
-      assert.equal(refused.reason, "funnel-not-allowed");
     });
   });
 

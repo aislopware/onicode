@@ -11,45 +11,27 @@ class OniAgentNotificationsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("OniAgentNotifications")
 
-    Function("configure") { deviceId: String, scheme: String, ongoingEnabled: Boolean ->
+    Function("configure") {
+        deviceId: String,
+        userId: String,
+        scheme: String,
+        ongoingEnabled: Boolean
+      ->
       appContext.reactContext?.let {
-        AgentNotifications.configure(it, deviceId, scheme, ongoingEnabled)
+        AgentNotifications.configure(it, deviceId, userId, scheme, ongoingEnabled)
       }
-    }
-
-    Function("setStrings") { strings: Map<String, String> ->
-      appContext.reactContext?.let { AgentNotifications.setStrings(it, strings) }
     }
 
     Function("clear") {
       appContext.reactContext?.let { AgentNotifications.clear(it) }
     }
 
-    Function("clearEnvironment") { environmentId: String ->
-      appContext.reactContext?.let { AgentNotifications.clearEnvironment(it, environmentId) }
+    Function("showShowcaseActivity") { scheme: String, data: Map<String, String> ->
+      appContext.reactContext?.let { AgentNotifications.showcase(it, scheme, data) }
     }
 
     Function("setThreadOnScreen") { path: String? ->
       AgentNotifications.setThreadOnScreen(path)
-      if (path != null) appContext.reactContext?.let { AgentNotifications.clearThread(it, path) }
-    }
-
-    Function("clearThread") { path: String ->
-      appContext.reactContext?.let { AgentNotifications.clearThread(it, path) }
-    }
-
-    Function("activeAlertPaths") {
-      val context = appContext.reactContext
-      if (context == null) emptyList<String>() else AgentNotifications.activeAlertPaths(context)
-    }
-
-    Function("activeAlerts") {
-      val context = appContext.reactContext
-      if (context == null) {
-        emptyList<Map<String, Any>>()
-      } else {
-        AgentNotifications.activeAlerts(context)
-      }
     }
 
     Function("openLiveUpdateSettings") {

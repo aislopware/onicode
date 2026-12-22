@@ -150,7 +150,6 @@ vi.mock("@onicode/client-runtime/state/runtime", () => ({
   settlePromise: vi.fn(),
   squashAtomCommandFailure: vi.fn(),
 }));
-
 import { appAtomRegistry } from "../state/atom-registry";
 import {
   clearComposerDraftContent,

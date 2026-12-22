@@ -15,7 +15,6 @@ import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2Pe
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as HubExecControl from "../../../codeMode/HubExecControl.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -45,17 +44,27 @@ function agentDeviceQuickStart(
   device: DeviceSummary,
   targetArgs = agentDeviceTargetArgs(device),
   command = "agent-device",
-  host: { readonly kind: "eas" } | { readonly kind: "farm" } | undefined,
+  host:
+    | { readonly kind: "eas" }
+    | { readonly kind: "simlock"; readonly installDirectory?: string }
+    | undefined,
   platform: NodeJS.Platform,
 ): string {
   const executable = commandWord(command, platform);
   const target = targetArgs.map(shellWord).join(" ");
   const run = (args: string) => [executable, args, target].filter(Boolean).join(" ");
   const platformNotes =
-    host?.kind === "farm"
-      ? device.physical
-        ? "This is a physical device leased from a Device Farm hub. Call device_close with shutdown: true when you are done to return it to the pool."
-        : "This virtual device is leased from a Device Farm hub. Call device_close with shutdown: true when you are done to return it to the pool."
+    host?.kind === "simlock"
+      ? [
+          device.physical
+            ? "This is a real device leased from a Simlock pool (alpha in Onicode). It is not wiped when the lease ends: Simlock removes apps that were not on it when it was enrolled (on an iPhone, not App Store or TestFlight apps) and leaves all other data, including keychain items, so call device_close with shutdown: true when you are done."
+            : "This device is leased from a Simlock pool (alpha in Onicode). The lease returns it to the pool, wiped, when it ends, so call device_close with shutdown: true when you are done. It starts with no apps installed.",
+          host.installDirectory
+            ? `agent-device accepts install for this lease only when run from ${host.installDirectory}.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
       : host?.kind === "eas"
         ? "This is an Expo Simulators session in the cloud. It bills the Expo account per minute until it stops, so call device_close with shutdown: true when you are done. It starts with no apps installed: install-from-source <url> installs a build from a URL (iOS needs a .tar.gz containing a .app), and install uploads one from this machine."
         : device.platform === "ios"
@@ -99,7 +108,7 @@ const requireDeviceAccess = McpInvocationContext.requireThreadMcpCapability("dev
       // oxlint-disable-next-line onicode/require-error-cause -- tool failure is encoded to the agent; this instruction replaces the capability denial
       new DeviceToolUnavailableError({
         reason:
-          "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices in the Onicode desktop app (the mobile app does not have this setting); it applies when the agent session next starts, such as in a new thread.",
+          "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices; it applies when the agent session next starts, such as in a new thread.",
       }),
   ),
 );
@@ -174,7 +183,7 @@ const failedHosts = <H extends { readonly id: DeviceHostId }>(
     return status?.status === "failed" && status.detail ? [{ host, detail: status.detail }] : [];
   });
 
-export const pickDevice = Effect.fn("handlers.pickDevice")(function* (
+const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   state: {
     readonly hosts: ReadonlyArray<DeviceHostSummary>;
     readonly hostStatuses: DeviceServiceState["hostStatuses"];
@@ -229,12 +238,7 @@ export const pickDevice = Effect.fn("handlers.pickDevice")(function* (
       reason: "Both iOS and Android devices are available; pass platform or deviceId.",
     });
   }
-  return (
-    candidates.find((device) => device.booted && device.farm?.agentDevice !== false) ??
-    candidates.find((device) => device.farm?.agentDevice !== false) ??
-    candidates.find((device) => device.booted) ??
-    candidates[0]!
-  );
+  return candidates.find((device) => device.booted) ?? candidates[0]!;
 });
 
 /**
@@ -242,29 +246,24 @@ export const pickDevice = Effect.fn("handlers.pickDevice")(function* (
  * run ends. Releases the claims of threads that are no longer running and returns the rest, which
  * may still be using it.
  */
-export const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
+const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   readonly threadId: ThreadId;
   readonly hostId: DeviceHostId;
   readonly deviceId: DeviceId;
 }) {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const execs = yield* HubExecControl.HubExecControl;
   const holders: Array<string> = [];
   for (const claim of yield* devices.agentClaims(opened)) {
     let holder: string | undefined;
     // Read once the device lifecycle lock is held, so a holder that resumed while the release
     // queued for the lock keeps its session. An unreadable thread is treated as running.
-    const idle = Effect.all([
-      threads.getThreadShell(claim.threadId).pipe(Effect.option),
-      // A script left running in the background outlives its turn and may be driving the device.
-      execs.hasActiveExec(claim.threadId),
-    ]).pipe(
-      Effect.map(([shell, scripting]) => {
+    const idle = threads.getThreadShell(claim.threadId).pipe(
+      Effect.option,
+      Effect.map((shell) => {
         const thread = Option.getOrUndefined(shell);
         holder = thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : claim.threadId;
         return (
-          !scripting &&
           Option.isSome(shell) &&
           (!thread ||
             // Work the thread resumes after keeps the device; a dev server left running does not.
@@ -342,14 +341,6 @@ const handlers = {
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
         });
       }
-      // Fail before leasing when a Device Farm device's agent does not expose agent-device.
-      if (target.farm?.agentDevice === false) {
-        return yield* new DeviceToolUnavailableError({
-          reason:
-            "Agent automation (agent-device) is not enabled on this device's farm agent. Pick another device or open it in the Device panel to view it directly.",
-        });
-      }
-      const freshlyLeasedFarm = target.farm !== undefined && !target.booted;
       const session = yield* devices
         .open(
           {
@@ -382,15 +373,7 @@ const handlers = {
         deviceId: session.deviceId,
       };
       const holders = yield* settleClaims(opened);
-      const agent = yield* devices
-        .agentTarget(opened)
-        .pipe(
-          Effect.tapError(() =>
-            freshlyLeasedFarm
-              ? devices.close({ ...opened, shutdown: true }).pipe(Effect.ignore)
-              : Effect.void,
-          ),
-        );
+      const agent = yield* devices.agentTarget(opened);
       const hostKind = after.hosts.find((host) => host.id === device.hostId)?.kind;
       const targetArgs = [
         ...(agent.agentDeviceId === null
@@ -421,8 +404,11 @@ const handlers = {
             device,
             [],
             command,
-            hostKind === "farm"
-              ? { kind: "farm" }
+            hostKind === "simlock"
+              ? {
+                  kind: "simlock",
+                  ...(agent.installDirectory ? { installDirectory: agent.installDirectory } : {}),
+                }
               : hostKind === "eas"
                 ? { kind: "eas" }
                 : undefined,

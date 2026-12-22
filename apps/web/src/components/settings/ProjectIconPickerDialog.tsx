@@ -2,7 +2,7 @@ import { deriveProjectIdentity } from "../../projectIdentity";
 import { textDirection } from "~/textDirection";
 import type { ProjectIconColor, ProjectIconOverride } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { SearchIcon } from "~/icons";
+import { SearchIcon } from "lucide-react";
 import { createElement, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   filterProjectIconNames,
@@ -31,7 +31,6 @@ import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 const DEFAULT_ICON = "folder-code";
 const OPTION_CLASS_NAME =
@@ -74,7 +73,7 @@ export function projectIconFromDraft(draft: ProjectIconDraft): ProjectIconOverri
 
 function PickerIcon({ name }: { name: string }) {
   const icon = lucideIconByName(name);
-  return icon ? createElement(icon, { className: "size-4.5", strokeWidth: 1.5 }) : null;
+  return icon ? createElement(icon, { className: "size-4.5" }) : null;
 }
 
 function iconLabel(name: string): string {
@@ -156,7 +155,8 @@ function LucideIconPane({
           autoComplete="off"
           onChange={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape" || isImeKeyDown(event.nativeEvent)) return;
+            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+              return;
             if (!query && !event.repeat) return;
             event.stopPropagation();
             setQuery("");

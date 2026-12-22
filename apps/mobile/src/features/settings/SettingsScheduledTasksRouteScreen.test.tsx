@@ -5,10 +5,8 @@ import {
   ProviderInstanceId,
   ScheduledTaskId,
   type ScheduledTask,
-  ScheduledTaskError,
 } from "@onicode/contracts";
-import * as Cause from "effect/Cause";
-import { Atom, AsyncResult } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -18,32 +16,13 @@ const { Children, mocks } = vi.hoisted(() => ({
   mocks: {
     upsert: vi.fn(),
     alert: vi.fn(),
-    dispatch: vi.fn(),
     tasks: [] as ScheduledTask[],
-    preventRemove: { prevent: false, guard: (_event: { data: { action: unknown } }) => {} },
-    beforeRemove: new Set<(event: RemoveEvent) => void>(),
+    timePicker: null as {
+      value: Date;
+      onValueChange: (event: unknown, selected: Date) => void;
+    } | null,
   },
 }));
-type RemoveEvent = { data: { action: unknown }; preventDefault: () => void };
-const navigation = {
-  isFocused: () => false,
-  dispatch: (action: unknown) => mocks.dispatch(action),
-  addListener: (_type: "beforeRemove", listener: (event: RemoveEvent) => void) => {
-    mocks.beforeRemove.add(listener);
-    return () => mocks.beforeRemove.delete(listener);
-  },
-};
-/** Like React Navigation: every listener from the last commit, the rendered guard too. Kept or not. */
-function removeEditor(): boolean {
-  let prevented = false;
-  const event = { data: { action: { type: "RESET" } }, preventDefault: () => (prevented = true) };
-  for (const listener of mocks.beforeRemove) listener(event);
-  if (mocks.preventRemove.prevent) {
-    prevented = true;
-    mocks.preventRemove.guard(event);
-  }
-  return prevented;
-}
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,
@@ -53,14 +32,16 @@ vi.mock("react-native", () => ({
   ),
 }));
 vi.mock("@react-navigation/native", () => ({
-  useNavigation: () => navigation,
-  usePreventRemove: (prevent: boolean, guard: (event: { data: { action: unknown } }) => void) => {
-    mocks.preventRemove = { prevent, guard };
-  },
+  useNavigation: () => ({ isFocused: () => false }),
+  usePreventRemove: () => {},
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-vi.mock("@expo/ui/community/datetime-picker", () => ({ DateTimePicker: () => null }));
-vi.mock("../threads/useMessageTimeFormatter", () => ({ useSystem24HourClock: () => undefined }));
+vi.mock("@expo/ui/community/datetime-picker", () => ({
+  DateTimePicker: (props: NonNullable<typeof mocks.timePicker>) => {
+    mocks.timePicker = props;
+    return null;
+  },
+}));
 vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
@@ -131,9 +112,7 @@ vi.mock("../../state/entities", () => ({
     { environmentId: "target", id: "target-project", title: "Target project" },
   ],
   useServerConfigs: () => new Map(),
-  useEnvironmentServerConfig: () => ({
-    environment: { platform: {}, capabilities: {} },
-  }),
+  useEnvironmentServerConfig: () => null,
   useQuietThreadShell: () => null,
 }));
 vi.mock("./settings-environment-filter", () => ({
@@ -158,14 +137,8 @@ vi.mock("../../state/session", () => ({
 }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
-    scheduledTasksLive: () =>
-      Atom.make(() => AsyncResult.success({ tasks: mocks.tasks, threads: [] })),
+    scheduledTasksLive: () => ({}),
     upsertScheduledTask: { permissionAtom: () => Atom.make(true) },
-  },
-}));
-vi.mock("../../state/profileSync", () => ({
-  profileSyncEnvironment: {
-    remoteSchedules: () => Atom.make(() => AsyncResult.success({ schedules: [] })),
   },
 }));
 vi.mock("../../state/query", () => ({
@@ -191,8 +164,8 @@ beforeEach(() => {
   container = document.createElement("div");
   root = createRoot(container);
   mocks.alert.mockReset();
-  mocks.dispatch.mockReset();
   mocks.upsert.mockReset();
+  mocks.timePicker = null;
   mocks.upsert.mockResolvedValue({ _tag: "Success" });
   const task: ScheduledTask = {
     id: ScheduledTaskId.make("task"),
@@ -262,59 +235,51 @@ describe("scheduled task batched edits", () => {
       }),
     });
   });
-  it("keeps the editor open when a link lands in the same batch as Save", async () => {
-    const held = Promise.withResolvers<{ _tag: "Success" }>();
-    mocks.upsert.mockReturnValue(held.promise);
-    let kept = false;
-    act(() => {
-      button("Save changes").click();
-      kept = removeEditor();
-    });
-    expect(kept).toBe(true);
-    expect(mocks.alert).toHaveBeenCalledExactlyOnceWith("Saving task", expect.any(String));
-    await act(async () => held.resolve({ _tag: "Success" }));
-  });
-  it("lets a link close the clean editor when it lands in the same batch as a failed Save", async () => {
-    const held = Promise.withResolvers<{ _tag: "Failure"; cause: Cause.Cause<Error> }>();
-    mocks.upsert.mockReturnValue(held.promise);
-    act(() => button("Save changes").click());
-    await act(async () => {
-      held.resolve({ _tag: "Failure", cause: Cause.fail(new Error("offline")) });
-      await held.promise;
-      removeEditor();
-    });
-    expect(mocks.alert).toHaveBeenCalledExactlyOnceWith("Could not save task", expect.any(String));
-    expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "RESET" });
-  });
-  it("rebases on the task a refused Save carries, not the older listed one", async () => {
-    const current = { ...mocks.tasks[0]!, enabled: false };
-    mocks.upsert.mockResolvedValueOnce({
-      _tag: "Failure",
-      cause: Cause.fail(
-        new ScheduledTaskError({ message: "Changed", taskId: current.id, current }),
-      ),
-    });
-    await act(async () => button("Save changes").click());
-    await act(async () => button("Save changes").click());
-    expect(mocks.upsert).toHaveBeenLastCalledWith({
-      environmentId: "environment",
-      input: expect.objectContaining({
-        enabled: false,
-        expected: expect.objectContaining({ enabled: false }),
-      }),
-    });
-  });
-  it("keeps an edit made while Save ran as unsaved instead of taking it as saved", async () => {
-    const held = Promise.withResolvers<{ _tag: "Success" }>();
-    mocks.upsert.mockReturnValue(held.promise);
-    act(() => {
-      button("Save changes").click();
-      button("Interval").click();
-    });
-    await act(async () => held.resolve({ _tag: "Success" }));
-    const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
-    expect(session?.initial?.draft.schedule.mode).toBe("fixed_time");
-    expect(session?.current?.draft.schedule.mode).toBe("interval");
-    expect(removeEditor()).toBe(true);
+  it("keeps a fixed time on a DST spring-forward day in the phone's zone", () => {
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor) throw new Error("Missing editor");
+    const previousZone = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 02:00 to 02:59 does not exist in New York on this day.
+    vi.setSystemTime(new Date("2026-03-08T12:00:00-04:00"));
+    try {
+      act(() =>
+        startScheduledTaskEditor({
+          ...editor,
+          draft: { ...editor.draft, schedule: { ...editor.draft.schedule, timeOfDay: "02:30" } },
+        }),
+      );
+      const timeRow = Array.from(container.querySelectorAll("button")).find((element) =>
+        element.textContent?.startsWith("Time"),
+      );
+      if (!timeRow) throw new Error("Missing time row");
+      const label = timeRow.textContent;
+      act(() => timeRow.click());
+      const picker = mocks.timePicker;
+      if (!picker) throw new Error("Missing time picker");
+      // Native pickers keep the value's date and set the chosen local hour and minute.
+      const picked = new Date(picker.value);
+      picked.setHours(2, 30);
+      act(() => picker.onValueChange({}, picked));
+      expect({
+        label,
+        pickerTime: [picker.value.getHours(), picker.value.getMinutes()],
+        saved: appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule
+          .timeOfDay,
+      }).toEqual({
+        label: `Time${new Date(Date.UTC(2000, 0, 1, 2, 30)).toLocaleTimeString([], {
+          hour: "numeric",
+          minute: "2-digit",
+          timeZone: "UTC",
+        })}`,
+        pickerTime: [2, 30],
+        saved: "02:30",
+      });
+    } finally {
+      vi.useRealTimers();
+      if (previousZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousZone;
+    }
   });
 });

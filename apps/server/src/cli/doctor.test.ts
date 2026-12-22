@@ -16,7 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
-import * as BootService from "../service/bootService.ts";
+import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";
 import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -258,7 +258,7 @@ it.effect(
 
       calls.length = 0;
       const state = yield* makePersistedServerRuntimeState({
-        config: { host: undefined, dev: false },
+        config: { host: undefined, devUrl: undefined },
         port: 3773,
       });
       const refused = yield* Effect.scoped(

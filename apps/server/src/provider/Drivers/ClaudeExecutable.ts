@@ -9,86 +9,9 @@ import * as Effect from "effect/Effect";
 
 /** Node 20.12+ cannot spawn Windows launcher scripts without a shell; the SDK cannot use these as executables. */
 const WINDOWS_SHIM_EXTENSIONS: ReadonlySet<string> = new Set([".cmd", ".bat", ".ps1"]);
-const WINDOWS_NODE_SCRIPT_EXTENSIONS: ReadonlySet<string> = new Set([".js", ".mjs", ".cjs"]);
 
 export const isWindowsClaudeLauncherShimPath = (filePath: string): boolean =>
   WINDOWS_SHIM_EXTENSIONS.has(NodePath.win32.extname(filePath).toLowerCase());
-
-/**
- * The Claude Agent SDK treats only lowercase `.js`/`.mjs` (not `.cjs` or uppercase `.JS`) as Node
- * scripts, and launches those through bare `node`. On Windows, spawning a JS script directly fails
- * without a shell, and bare `node` searches the child's `cwd` before `PATH`. Wrap `.js`/`.mjs`/`.cjs`
- * commands and replace bare `node`/`node.exe` with the resolved absolute `node.exe` path when available.
- */
-export function normalizeWindowsClaudeSpawn(
-  command: string,
-  args: ReadonlyArray<string>,
-  nodeExecutable?: string,
-): { readonly command: string; readonly args: ReadonlyArray<string> } {
-  const runtime = nodeExecutable ?? "node";
-  const extension = NodePath.win32.extname(command);
-  const lowerExtension = extension.toLowerCase();
-  if (WINDOWS_NODE_SCRIPT_EXTENSIONS.has(lowerExtension)) {
-    // Node's ESM format loader matches `.js`/`.mjs`/`.cjs` case-sensitively and throws
-    // ERR_UNKNOWN_FILE_EXTENSION on uppercase `.MJS`/`.JS`/`.CJS`. Lowercasing only the
-    // extension opens the same file on Windows while letting Node detect the module format.
-    const normalizedScript =
-      extension === lowerExtension
-        ? command
-        : `${command.slice(0, -extension.length)}${lowerExtension}`;
-    return { command: runtime, args: [normalizedScript, ...args] };
-  }
-  if (
-    nodeExecutable !== undefined &&
-    (command.toLowerCase() === "node" || command.toLowerCase() === "node.exe")
-  ) {
-    return { command: nodeExecutable, args };
-  }
-  return { command, args };
-}
-
-/**
- * Resolves an absolute `node.exe` from `PATH` on Windows so launching JS Claude wrappers avoids
- * Windows `cwd` lookup while never selecting a packaged Electron executable (`ClaudeHome` strips
- * `ELECTRON_RUN_AS_NODE`).
- */
-export const resolveWindowsClaudeNodeExecutable = Effect.fn("resolveWindowsClaudeNodeExecutable")(
-  function* (environment?: NodeJS.ProcessEnv): Effect.fn.Return<string | undefined> {
-    const platform = yield* HostProcess.Platform;
-    if (platform !== "win32") {
-      return undefined;
-    }
-
-    const resolveExecutable = yield* SpawnExecutableResolution;
-    const hostEnvironment = environment ?? (yield* HostProcess.Environment);
-    const executablePath = yield* HostProcess.ExecutablePath;
-    const isElectronOrPackaged =
-      "electron" in process.versions || (yield* HostProcess.IsExecutable);
-    const executablePathLower = executablePath.toLowerCase();
-
-    const resolvedFromPath = yield* Effect.promise(async () =>
-      resolveExecutable("node.exe", platform, { ...hostEnvironment, PATHEXT: ".EXE" }),
-    );
-    if (
-      resolvedFromPath !== undefined &&
-      NodePath.win32.isAbsolute(resolvedFromPath) &&
-      NodePath.win32.basename(resolvedFromPath).toLowerCase() === "node.exe" &&
-      (!isElectronOrPackaged || resolvedFromPath.toLowerCase() !== executablePathLower)
-    ) {
-      return resolvedFromPath;
-    }
-
-    if (
-      !isElectronOrPackaged &&
-      NodePath.win32.isAbsolute(executablePath) &&
-      NodePath.win32.basename(executablePath).toLowerCase() === "node.exe"
-    ) {
-      return executablePath;
-    }
-
-    return undefined;
-  },
-);
 
 /**
  * npm: new packages provide bin/claude.exe; older ones need a JavaScript runtime for cli.js.
@@ -109,34 +32,27 @@ const CLAUDE_PACKAGE_EXECUTABLE_SUFFIX =
   "\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
 /**
  * npm's cmd-shim for a package bin run by node ends `"%_prog%"  "%dp0%\\node_modules\\<pkg>\\<bin>.js" %*`.
- * Third-party wrappers around Claude Code install this way; Windows spawns such script entries through node.
+ * Third-party wrappers around Claude Code install this way; the SDK runs such script entries through node.
  */
-const NPM_NODE_LAUNCHER_TARGET = /"%_prog%"[ \t]+"%dp0%\\([^"%\r\n]+\.[cm]?js)"[ \t]+%\*/i;
+const NPM_NODE_LAUNCHER_TARGET = /"%_prog%"[ \t]+"%dp0%\\([^"%\r\n]+\.m?js)"[ \t]+%\*/;
 
-type LauncherTargetRead =
-  | { readonly kind: "none" }
-  | { readonly kind: "target"; readonly executablePath: string }
-  | { readonly kind: "unrecognized-target" };
-
-function readLauncherTarget(shimPath: string): LauncherTargetRead {
+function readLauncherTarget(shimPath: string): string | undefined {
   let contents: string;
   try {
     contents = NodeFS.readFileSync(shimPath, "utf8");
   } catch {
-    return { kind: "none" };
+    return undefined;
   }
   const shimDirectory = NodePath.win32.dirname(shimPath);
   const pnpmTarget = PNPM_LAUNCHER_TARGET.exec(contents)?.[1];
   if (pnpmTarget !== undefined) {
     const executable = NodePath.win32.join(shimDirectory, pnpmTarget);
     return executable.toLowerCase().endsWith(CLAUDE_PACKAGE_EXECUTABLE_SUFFIX)
-      ? { kind: "target", executablePath: executable }
-      : { kind: "unrecognized-target" };
+      ? executable
+      : undefined;
   }
   const scriptTarget = NPM_NODE_LAUNCHER_TARGET.exec(contents)?.[1];
-  return scriptTarget === undefined
-    ? { kind: "none" }
-    : { kind: "target", executablePath: NodePath.win32.join(shimDirectory, scriptTarget) };
+  return scriptTarget === undefined ? undefined : NodePath.win32.join(shimDirectory, scriptTarget);
 }
 
 export type ExecutableFileCheck = (filePath: string) => boolean;
@@ -175,14 +91,11 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
     }
 
     const launcherTarget = readLauncherTarget(resolved);
-    if (launcherTarget.kind === "target") {
-      if (isFile(launcherTarget.executablePath)) {
-        return launcherTarget.executablePath;
-      }
-    } else if (
-      launcherTarget.kind === "none" &&
-      NodePath.win32.parse(resolved).name.toLowerCase() === "claude"
-    ) {
+    if (launcherTarget !== undefined && isFile(launcherTarget)) {
+      return launcherTarget;
+    }
+    // Global npm keeps every package in one directory, so only a claude launcher may fall back to stock entries.
+    if (NodePath.win32.basename(resolved).toLowerCase() === `claude${extension}`) {
       const shimDirectory = NodePath.win32.dirname(resolved);
       for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
         const candidate = NodePath.win32.join(shimDirectory, ...entrySegments);
@@ -199,3 +112,33 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
     return binaryPath;
   },
 );
+
+/**
+ * Returns an effect reading the real path of the installed Claude binary.
+ * Updates repoint the installed link to a new version file, so comparing this
+ * detects when a live CLI process was started from an older version.
+ */
+export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
+  binaryPath: string,
+  environment: NodeJS.ProcessEnv,
+): Effect.fn.Return<Effect.Effect<string | undefined>> {
+  const platform = yield* HostProcess.Platform;
+  const resolveExecutable = yield* SpawnExecutableResolution;
+  return Effect.promise(async () => {
+    try {
+      const resolved = await resolveExecutable(binaryPath, platform, environment);
+      return resolved === undefined ? undefined : await NodeFS.promises.realpath(resolved);
+    } catch {
+      return undefined;
+    }
+  });
+});
+
+/**
+ * Reports whether an update replaced the program a live CLI process started
+ * from. An unreadable path on either side reports no update.
+ */
+export const claudeProgramWasReplaced = (
+  startedFrom: string | undefined,
+  now: string | undefined,
+): boolean => startedFrom !== undefined && now !== undefined && startedFrom !== now;

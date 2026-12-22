@@ -6,10 +6,11 @@
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Dialog, DialogEvents, DialogProps, Field, Input, Switch } from "effect/ui/kit"
+import { Field, Input, Switch } from "effect/ui/kit"
 
-// These wrappers belong in the app's `components/` folder. Typing `h` as
-// `Html.H<M>` lets any component's view call them with its own message type.
+// These wrappers belong in the app's top-level `components/` folder, shared
+// by every feature. Typing `h` as `Html.H<M>` lets any component's view
+// call them with its own message type.
 
 // `Switch` keeps no state, so it is a plain view function: no instance, no
 // `key` and no `onEmit`. Its event is an `on<Event>` option that returns
@@ -57,36 +58,6 @@ export const TextField = <M>(h: Html.H<M>, options: {
       )
   })
 
-// To keep the kit's call shape, wrap it in a headless component and decorate
-// its parts with `p.part(base, decorate)`. Callers use `AppDialog` exactly
-// like `Dialog`, and their classes are added to the app's, not replaced.
-export const AppDialog = Html.component({
-  name: "AppDialog",
-  props: DialogProps,
-  model: Schema.Null,
-  // The Dialog's events arrive as messages and are emitted unchanged.
-  message: DialogEvents,
-  events: DialogEvents
-}).make({
-  init: () => null,
-  update: ($, event) => $.emit(event),
-  parts: (p) =>
-    p.child(Dialog, {
-      props: p.props,
-      onEmit: (event) => event,
-      parts: (dialog) => ({
-        ...dialog,
-        trigger: p.part(dialog.trigger, (b) => b.class("button")),
-        // Still `undefined` while the dialog isn't drawn.
-        backdrop: p.part(dialog.backdrop, (b) => b.class("dialog-backdrop")),
-        viewport: p.part(dialog.viewport, (b) => b.class("dialog-viewport")),
-        popup: p.part(dialog.popup, (b) => b.class("dialog-popup")),
-        title: p.part(dialog.title, (b) => b.class("dialog-title")),
-        close: p.part(dialog.close, (b) => b.class("button"))
-      })
-    })
-})
-
 // The stylesheet that goes with them. State comes from the data attributes
 // the parts write, so no class changes with the Model:
 //
@@ -95,14 +66,12 @@ export const AppDialog = Html.component({
 //   .switch-thumb[data-checked] { translate: 1rem }
 //   .text-field[data-focused] .text-field-label { color: var(--accent) }
 //   .text-field[data-invalid] .text-field-input { border-color: var(--danger) }
-//   .dialog-popup[data-starting-style], .dialog-popup[data-ending-style] { opacity: 0 }
 
 export const NoteSettingsMessage = UiSchema.TaggedEnum({
   UpdatedTitleField: { title: Schema.String },
   UpdatedTagsField: { tags: Schema.String },
   ToggledPinnedSwitch: { pinned: Schema.Boolean },
-  ToggledSharedSwitch: { shared: Schema.Boolean },
-  RequestedHelpDialog: { open: Schema.Boolean }
+  ToggledSharedSwitch: { shared: Schema.Boolean }
 })
 
 // A feature component uses the wrappers and never repeats the markup.
@@ -112,18 +81,16 @@ export const NoteSettings = Html.component({
     title: Schema.String,
     tags: Schema.String,
     pinned: Schema.Boolean,
-    shared: Schema.Boolean,
-    help: Schema.Boolean
+    shared: Schema.Boolean
   }),
   message: NoteSettingsMessage
 }).make({
-  init: () => ({ title: "", tags: "", pinned: false, shared: false, help: false }),
+  init: () => ({ title: "", tags: "", pinned: false, shared: false }),
   update: {
     UpdatedTitleField: ($, { title }) => $.evolve({ title }),
     UpdatedTagsField: ($, { tags }) => $.evolve({ tags }),
     ToggledPinnedSwitch: ($, { pinned }) => $.evolve({ pinned }),
-    ToggledSharedSwitch: ($, { shared }) => $.evolve({ shared }),
-    RequestedHelpDialog: ($, { open }) => $.evolve({ help: open })
+    ToggledSharedSwitch: ($, { shared }) => $.evolve({ shared })
   },
   view: (h, model) =>
     h.section(
@@ -151,29 +118,6 @@ export const NoteSettings = Html.component({
         label: "Shared",
         checked: model.shared,
         onToggle: (shared) => NoteSettingsMessage.ToggledSharedSwitch({ shared })
-      }),
-      AppDialog(h, {
-        props: { open: model.help },
-        onEmit: {
-          RequestedOpen: () => NoteSettingsMessage.RequestedHelpDialog({ open: true }),
-          RequestedClose: () => NoteSettingsMessage.RequestedHelpDialog({ open: false }),
-          Settled: () => undefined
-        },
-        view: (dialog) =>
-          // A view returns one node, so the trigger and portal share a wrapper.
-          h.div.style({ display: "contents" }).children(
-            dialog.trigger(h.button).children("Help"),
-            dialog.portal(h.div)?.children(
-              dialog.backdrop(h.div),
-              dialog.viewport(h.div).children(
-                dialog.popup(h.div).children(
-                  dialog.title(h.h2).children("Note settings"),
-                  h.p("Pinned notes stay at the top of the list."),
-                  dialog.close(h.button).children("Close")
-                )
-              )
-            )
-          )
       })
     )
 })

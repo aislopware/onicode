@@ -7,7 +7,6 @@ import {
   START_PICK_CHANNEL,
 } from "./GuestProtocol.ts";
 import "./PickPreload.ts";
-import { deepElements, visibleElementRect } from "./PickTarget.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
 const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
@@ -39,6 +38,12 @@ const startAnnotation = (): ShadowRoot => {
   // jsdom has no popover API.
   HTMLElement.prototype.showPopover ??= () => {};
   HTMLElement.prototype.hidePopover ??= () => {};
+  // jsdom has no adoptedStyleSheets.
+  for (const target of [Document.prototype, ShadowRoot.prototype]) {
+    if (!("adoptedStyleSheets" in target)) {
+      Object.defineProperty(target, "adoptedStyleSheets", { value: [], writable: true });
+    }
+  }
   using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
   for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) listener({}, undefined, false);
   const shadowRoot = attachShadow.mock.results[0]?.value;
@@ -72,25 +77,6 @@ const pickAndAttach = async (element: Element) => {
     ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL) ?? [];
   return (annotation as PreviewAnnotationPayload | undefined)?.elements[0]?.element;
 };
-
-it("keeps the toolbar working inside a web component's modal dialog", () => {
-  const shadowRoot = startAnnotation();
-  const component = document.body.appendChild(document.createElement("div"));
-  using _component = { [Symbol.dispose]: () => component.remove() };
-  const dialog = component
-    .attachShadow({ mode: "open" })
-    .appendChild(document.createElement("dialog"));
-  // jsdom has no modal dialogs; put the overlay where it goes when that dialog is the open modal.
-  dialog.appendChild(shadowRoot.host);
-  const region = Array.from(shadowRoot.querySelectorAll("button")).find(
-    (button) => button.textContent === "Region",
-  );
-  if (!region) throw new Error("Region toolbar button not found");
-
-  region.click();
-
-  expect(document.documentElement.getAttribute("data-onicode-annotation-tool")).toBe("marquee");
-});
 
 it("restores an edited element's inline !important style when the annotation is cancelled", () => {
   const element = document.createElement("div");
@@ -130,97 +116,11 @@ it("keeps the tool while typing a tool key in the comment", () => {
   const shadowRoot = startAnnotation();
   const comment = shadowRoot.querySelector("textarea");
   if (!comment) throw new Error("comment textarea not found");
-  // The editor shows once a target is picked; jsdom will not focus it while it is display:none.
-  const editor = comment.closest<HTMLElement>("[style*='display: none']");
-  if (editor) editor.style.display = "flex";
 
   comment.focus();
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
   expect(document.documentElement.getAttribute("data-onicode-annotation-tool")).toBe("select");
-});
-
-it.each([
-  { viewportEvent: null, rect: { x: 40, y: 60, width: 200, height: 120 } },
-  // The last rect would point at whatever now sits there, so no crop beats a wrong one.
-  { viewportEvent: "scroll", rect: { x: 0, y: 0, width: 0, height: 0 } },
-  { viewportEvent: "resize", rect: { x: 0, y: 0, width: 0, height: 0 } },
-])(
-  "submits a replaced element's last rect unless the viewport changed ($viewportEvent)",
-  async ({ viewportEvent, rect }) => {
-    ipcSend.calls.length = 0;
-    const card = document.body.appendChild(document.createElement("div"));
-    const pickedRect = new DOMRect(40, 60, 200, 120);
-    // Browsers report a detached element at 0x0 in the corner.
-    using _rect = vi
-      .spyOn(card, "getBoundingClientRect")
-      .mockImplementation(() => (card.isConnected ? pickedRect : new DOMRect()));
-    document.elementsFromPoint = () => [card];
-    using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
-    const shadowRoot = startAnnotation();
-
-    card.dispatchEvent(
-      new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
-    );
-    // A polling page re-renders while the comment is written and replaces the picked node.
-    card.replaceWith(document.createElement("div"));
-    if (viewportEvent) window.dispatchEvent(new Event(viewportEvent));
-    const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
-      (button) => button.textContent === "Attach",
-    );
-    if (!attach) throw new Error("Attach button not found");
-    attach.click();
-    expect(attach.disabled).toBe(false);
-    expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
-    const listenerIndex = listeners.mock.contexts.findIndex(
-      (target, index) => target === attach && listeners.mock.calls[index]?.[0] === "click",
-    );
-    const listener = listeners.mock.calls[listenerIndex]?.[1];
-    if (typeof listener !== "function") throw new Error("Attach click listener not found");
-    // The DOM test environment has no native input source.
-    listener.call(attach, { isTrusted: true } as MouseEvent);
-
-    await vi.waitFor(() =>
-      expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
-    );
-    const [, annotation] =
-      ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL) ?? [];
-    expect((annotation as { elements: Array<{ rect: unknown }> }).elements[0]?.rect).toEqual(rect);
-  },
-);
-
-it("clips Select outlines and finds Marquee candidates across open shadow roots", () => {
-  using stack = new DisposableStack();
-  const page = document.body.appendChild(document.createElement("div"));
-  stack.defer(() => page.remove());
-  page.style.cssText = "overflow-x:hidden;overflow-y:hidden";
-  const host = page.appendChild(document.createElement("div"));
-  host.style.cssText = "overflow-x:visible;overflow-y:visible";
-  const inner = host.attachShadow({ mode: "open" }).appendChild(document.createElement("span"));
-  const sealed = page
-    .appendChild(document.createElement("div"))
-    .attachShadow({ mode: "closed" })
-    .appendChild(document.createElement("span"));
-  const size = (element: Element, width: number, height: number) => {
-    Object.defineProperty(element, "clientWidth", { configurable: true, value: width });
-    Object.defineProperty(element, "clientHeight", { configurable: true, value: height });
-    stack.defer(() => {
-      Reflect.deleteProperty(element, "clientWidth");
-      Reflect.deleteProperty(element, "clientHeight");
-    });
-  };
-  size(document.documentElement, 1000, 1000);
-  size(page, 100, 100);
-  stack.use(vi.spyOn(page, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100)));
-  stack.use(
-    vi.spyOn(inner, "getBoundingClientRect").mockReturnValue(new DOMRect(50, 50, 200, 200)),
-  );
-
-  // The scroll container outside the host still clips the shadow content.
-  expect(visibleElementRect(inner)).toEqual({ x: 50, y: 50, width: 50, height: 50 });
-  const elements = deepElements(document.body);
-  expect(elements).toContain(inner);
-  expect(elements).not.toContain(sealed);
 });
 
 it("switches tools by physical key on a non-Latin layout, but not for punctuation", () => {

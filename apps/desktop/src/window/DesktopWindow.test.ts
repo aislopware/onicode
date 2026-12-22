@@ -7,7 +7,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Electron from "electron";
@@ -46,10 +45,7 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import {
-  LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
-  SNAP_SHOT_EVENT_CHANNEL,
-} from "../ipc/channels.ts";
+import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
@@ -154,10 +150,8 @@ function makeFakeBrowserWindow() {
     getNormalBounds: window.getNormalBounds,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
-    isLoadingMainFrame: webContents.isLoadingMainFrame,
     isMaximized: window.isMaximized,
     isMinimized: window.isMinimized,
-    isWebContentsDestroyed: webContents.isDestroyed,
     loadURL: window.loadURL,
     maximize: window.maximize,
     openDevTools: webContents.openDevTools,
@@ -203,7 +197,6 @@ const layerDesktopServerExposure = Layer.succeed(DesktopServerExposure.DesktopSe
     port: 3773,
     bindHost: "127.0.0.1",
     httpBaseUrl: new URL("http://127.0.0.1:3773"),
-    tailnetOnly: false,
     tailscaleServeEnabled: false,
     tailscaleServePort: 443,
   }),
@@ -211,7 +204,6 @@ const layerDesktopServerExposure = Layer.succeed(DesktopServerExposure.DesktopSe
   setMode: () => Effect.die("unexpected setMode"),
   setTailscaleServeEnabled: () => Effect.die("unexpected setTailscaleServeEnabled"),
   getAdvertisedEndpoints: Effect.die("unexpected getAdvertisedEndpoints"),
-  reportTailscaleServeProblem: () => Effect.void,
 } satisfies DesktopServerExposure.DesktopServerExposure["Service"]);
 
 const layerElectronTheme = Layer.succeed(ElectronTheme.ElectronTheme, {
@@ -271,7 +263,6 @@ function layerTest(input: {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
-    changes: Stream.empty,
     load: Effect.sync(() => desktopSettings),
     setMainWindowBounds: (bounds, isMaximized) =>
       Effect.gen(function* () {
@@ -295,10 +286,10 @@ function layerTest(input: {
       }),
     setServerExposureMode: () => Effect.die("unexpected server exposure update"),
     setTailscaleServe: () => Effect.die("unexpected Tailscale Serve update"),
+    setUpdateChannel: () => Effect.die("unexpected update channel change"),
     setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
     setWslDistro: () => Effect.die("unexpected WSL distro change"),
     setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
-    setErrorReportingEnabled: () => Effect.die("unexpected error reporting toggle"),
     setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
@@ -326,7 +317,7 @@ function layerTest(input: {
     clearMain: () => Ref.set(input.mainWindow, Option.none()),
     prepareReveal: () => Effect.succeed(false),
     reveal: (window) => Effect.sync(() => input.onReveal?.(window)),
-    sendMain: () => Effect.void,
+    sendAll: () => Effect.void,
     destroyAll: input.destroyAll ?? Effect.void,
     syncAllAppearance: (sync) =>
       input.appearanceWindows === undefined
@@ -357,7 +348,7 @@ function layerTest(input: {
         layerElectronApp,
         Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
         Layer.succeed(ElectronMenu.ElectronMenu, {
-          pasteAndMatchStyle: Effect.succeed(true),
+          pasteAndMatchStyle: Effect.void,
           setApplicationMenu: () => Effect.void,
           showContextMenu: () => Effect.succeedNone,
           popupTemplate: input.onPopupTemplate ?? (() => Effect.void),
@@ -724,11 +715,7 @@ describe("DesktopWindow", () => {
     }),
   );
 
-  it.effect.each([
-    { normal: "on display 1", width: 1920, height: 1080, x: 220 },
-    { normal: "on display 1", width: 1280, height: 720, x: 220 },
-    { normal: "straddling both displays", width: 1920, height: 1080, x: 1800 },
-  ])(
+  it.effect.each([{ normal: "on display 1", width: 1920, height: 1080, x: 220 }])(
     "persists bounds on the display a maximized window was moved to ($width x $height, normal $normal)",
     ({ width, height, x }) =>
       Effect.gen(function* () {
@@ -821,45 +808,11 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect("drops a pending crash reload once the renderer loads again by other means", () =>
-    Effect.gen(function* () {
-      const fakeWindow = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow });
-
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-
-        const renderProcessGone = fakeWindow.webContentsListeners.get("render-process-gone");
-        const didFinishLoad = fakeWindow.webContentsListeners.get("did-finish-load");
-        if (!renderProcessGone || !didFinishLoad) {
-          return yield* Effect.die("renderer listeners were not registered");
-        }
-        for (let crash = 1; crash <= 3; crash++) {
-          renderProcessGone({}, { reason: "oom", exitCode: -536870904 });
-          yield* TestClock.adjust(1_000);
-          yield* Effect.promise(() => Promise.resolve());
-        }
-        renderProcessGone({}, { reason: "oom", exitCode: -536870904 });
-        yield* Effect.promise(() => Promise.resolve());
-        // The user reloads the window while the fourth crash waits out the budget.
-        didFinishLoad({});
-        const loadsAfterReload = fakeWindow.loadURL.mock.calls.length;
-        yield* TestClock.adjust(60_000);
-        yield* Effect.promise(() => Promise.resolve());
-        assert.strictEqual(fakeWindow.loadURL.mock.calls.length, loadsAfterReload);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
-
   it.effect.each([
     {
       primaryPasteEnabled: false,
       expected: [PASSKEY_BRIDGE_ARGUMENT, PRIMARY_PASTE_DISABLED_ARGUMENT],
     },
-    { primaryPasteEnabled: true, expected: [PASSKEY_BRIDGE_ARGUMENT] },
   ])(
     "isolates preview guests and passes them the primary-paste setting (enabled: $primaryPasteEnabled)",
     ({ primaryPasteEnabled, expected }) =>
@@ -1064,58 +1017,6 @@ describe("DesktopWindow", () => {
         ]);
       }).pipe(Effect.provide(layer));
     }),
-  );
-
-  it.effect(
-    "dispatches local bootstrap changes as a bare signal without payload or window reveal",
-    () =>
-      Effect.gen(function* () {
-        const fakeWindow = makeFakeBrowserWindow();
-        const createCount = yield* Ref.make(0);
-        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        let revealCalls = 0;
-        const layer = layerTest({
-          window: fakeWindow.window,
-          createCount,
-          mainWindow,
-          onReveal: () => {
-            revealCalls += 1;
-          },
-        });
-
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-          // Before a window exists, dispatch does not create or reveal one.
-          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
-          assert.equal(yield* Ref.get(createCount), 0);
-          assert.equal(revealCalls, 0);
-          assert.deepEqual(fakeWindow.send.mock.calls, []);
-
-          // Once the main window exists, dispatch sends only the channel name with no payload.
-          yield* Ref.set(mainWindow, Option.some(fakeWindow.window));
-          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
-          assert.equal(revealCalls, 0);
-          assert.deepEqual(fakeWindow.send.mock.calls, [
-            [LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL],
-          ]);
-
-          // Even while the main frame is still loading, bootstrap invalidations send immediately
-          // instead of deferring behind did-finish-load.
-          fakeWindow.isLoadingMainFrame.mockReturnValue(true);
-          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
-          assert.equal(revealCalls, 0);
-          assert.deepEqual(fakeWindow.send.mock.calls, [
-            [LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL],
-            [LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL],
-          ]);
-          assert.equal(fakeWindow.webContentsOnce.mock.calls.length, 0);
-
-          // Destroyed webContents are skipped safely.
-          fakeWindow.isWebContentsDestroyed.mockReturnValue(true);
-          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
-          assert.equal(fakeWindow.send.mock.calls.length, 2);
-        }).pipe(Effect.provide(layer));
-      }),
   );
 
   it.effect.each([

@@ -1,9 +1,5 @@
 import { msg, useGT, useMessages } from "gt-react";
 import {
-  PROVIDER_SESSION_VIEW_COMMANDS,
-  type ProviderSessionView,
-} from "@onicode/client-runtime/provider-session-views";
-import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
 } from "@onicode/client-runtime/thread-pull-requests";
@@ -42,7 +38,6 @@ import {
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
-import { instructionsAvailabilityAtom } from "~/state/instructions";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
   pullRequestEnvironment,
@@ -50,14 +45,7 @@ import {
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
-import {
-  useComposerFolderSearch,
-  useComposerPathSearch,
-  useDebouncedValue,
-  useThreadSearch,
-} from "~/state/queries";
-import { composerFolderParentPath } from "@onicode/client-runtime/composer-folder-mentions";
-import { serverEnvironment } from "~/state/server";
+import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
 import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
@@ -94,9 +82,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
-  freshSessionSupported,
   compactSlashCommandAvailable,
-  providerSessionViews,
   slashCommandAtPromptStart,
   selectedProvider,
   selectedProviderSkills,
@@ -117,9 +103,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
-  readonly freshSessionSupported: boolean;
   readonly compactSlashCommandAvailable: boolean;
-  readonly providerSessionViews: ReadonlyArray<ProviderSessionView>;
   readonly slashCommandAtPromptStart: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -163,8 +147,6 @@ export function useComposerMenuItems({
   const environmentIdentities = useEnvironmentIdentities();
   const environmentMachines = useEnvironmentMachines();
   const offersMachines = useAtomValue(offersLinkedEnvironmentsAtom(environmentId));
-  const editsInstructions =
-    useAtomValue(instructionsAvailabilityAtom(environmentId)) === "available";
   const workspaceEntries = useComposerPathSearch(
     {
       environmentId,
@@ -172,18 +154,6 @@ export function useComposerMenuItems({
       query: isPathTrigger ? pathTriggerQuery : null,
     },
     messages,
-  );
-  const findsFolders = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.findDirectories === true,
-  );
-  const folderEntries = useComposerFolderSearch(
-    {
-      environmentId,
-      cwd: isPathTrigger ? gitCwd : null,
-      query: isPathTrigger ? pathTriggerQuery : null,
-    },
-    isPathTrigger && findsFolders,
   );
 
   const pullRequestListTargets =
@@ -301,14 +271,6 @@ export function useComposerMenuItems({
             .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
             .normalize("NFC"),
         })),
-        ...folderEntries.entries.map((entry) => ({
-          id: `folder:${entry.fullPath}`,
-          type: "folder" as const,
-          path: entry.fullPath,
-          searchTarget: folderEntries.searchedTarget,
-          label: entry.name,
-          description: composerFolderParentPath(entry.fullPath),
-        })),
       ];
     }
     if (composerTrigger.kind === "slash-command") {
@@ -320,17 +282,6 @@ export function useComposerMenuItems({
           label: "/model",
           description: messages(MODEL_COMMAND_DESCRIPTION),
         },
-        ...(editsInstructions
-          ? ([
-              {
-                id: "slash:instructions",
-                type: "slash-command",
-                command: "instructions",
-                label: "/instructions",
-                description: gt`Edit the instructions every agent gets`,
-              },
-            ] as const)
-          : []),
         ...(sideChatAvailable
           ? ([
               {
@@ -360,13 +311,6 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
-        ...providerSessionViews.map((view) => ({
-          id: `slash:${view}`,
-          type: "slash-command" as const,
-          command: view,
-          label: `/${view}`,
-          description: PROVIDER_SESSION_VIEW_COMMANDS[view].description,
-        })),
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
       const slashMenuSkills = getProviderSkillsForSlashMenu(
         selectedProviderSkills,
@@ -397,13 +341,11 @@ export function useComposerMenuItems({
           skill.description ??
           (skill.scope ? gt`${{ scope: skill.scope }} skill` : ""),
       }));
-      // Onicode's `/clear` replaces the provider's, which would clear a session Onicode still treats
-      // as live, even while a question, approval or queued edit hides Onicode's.
+      // Onicode's `/clear` replaces the provider's, which would clear a session Onicode still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
-          (item.command.name !== "clear" || !freshSessionSupported) &&
-          !providerSessionViews.some((view) => view === item.command.name),
+          (item.command.name !== "clear" || !freshSessionAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],
@@ -496,7 +438,7 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
-    (composerTriggerKind === "path" && (workspaceEntries.isPending || folderEntries.isPending)) ||
+    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&

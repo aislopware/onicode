@@ -1,5 +1,4 @@
 import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 
 import type {
   PinThreadInput,
@@ -9,7 +8,6 @@ import type {
   SnoozeThreadInput,
   UnsettleThreadInput,
   UpdateThreadMetadataInput,
-  VisitThreadInput,
 } from "../operations/commands.ts";
 import type { ThreadShellUpdate } from "./threadCommandQueue.ts";
 
@@ -108,42 +106,5 @@ export const reorderActive =
 
 // Shown at once, so a composer that releases its accepted pick keeps showing it.
 export const setModelSelection =
-  (
-    input: Required<Pick<UpdateThreadMetadataInput, "modelSelection">> &
-      Pick<UpdateThreadMetadataInput, "accountRouting">,
-  ): ThreadShellUpdate =>
-  (thread) => ({
-    ...thread,
-    modelSelection: input.modelSelection,
-    ...(input.accountRouting !== undefined ? { accountRouting: input.accountRouting } : {}),
-  });
-
-export const visit =
-  (input: Pick<VisitThreadInput, "visitedAt">): ThreadShellUpdate =>
-  (thread) => {
-    // Legacy servers omit lastVisitedAt so clients fall back to local visit tracking.
-    if (thread.lastVisitedAt === undefined) return thread;
-    const parsed = DateTime.make(input.visitedAt);
-    if (Option.isNone(parsed)) return thread;
-    if (
-      thread.lastVisitedAt !== null &&
-      DateTime.toEpochMillis(parsed.value) <= DateTime.toEpochMillis(thread.lastVisitedAt)
-    ) {
-      return thread;
-    }
-    return { ...thread, lastVisitedAt: parsed.value };
-  };
-
-export const markUnread: ThreadShellUpdate = (thread, now) => {
-  if (thread.lastVisitedAt === undefined || thread.latestRunCompletedAt == null) return thread;
-  const snoozeExpired =
-    thread.snoozedUntil != null &&
-    DateTime.toEpochMillis(thread.snoozedUntil) <= DateTime.toEpochMillis(now);
-  return {
-    ...thread,
-    lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
-    ...(snoozeExpired
-      ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: thread.snoozedUntil }
-      : {}),
-  };
-};
+  (input: Required<Pick<UpdateThreadMetadataInput, "modelSelection">>): ThreadShellUpdate =>
+  (thread) => ({ ...thread, modelSelection: input.modelSelection });

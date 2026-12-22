@@ -45,6 +45,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -110,7 +111,11 @@ const ev = (
   ...(label === undefined ? {} : { label }),
 });
 
-const mcpRules = [rule("onicode-*", "*", "deny"), rule("onicode-c26f2f1fb6fbbcc2_*", "*", "allow")];
+const mcpRules = [
+  rule("onicode-*", "*", "deny"),
+  rule("onicode-c26f2f1fb6fbbcc2_*", "*", "allow"),
+  rule("oniu-*", "*", "deny"),
+];
 const oniRules = [rule("*", "*", "allow"), ...mcpRules];
 const buildPaths = [
   rule("external_directory", "/home/.local/share/opencode/tool-output/*", "allow"),
@@ -1451,13 +1456,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const turn = yield* thread.startTurn("hi");
         yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.childThreadId !== null);
         const childResult = { message: "Child note" };
-        if (!userStop) {
-          yield* setMcpSession(mcp);
-          yield* mcp.captureToolResults(threadId);
+        if (!userStop)
           yield* mcp.recordToolResult(threadId, "send_to_user", childResult, {
             sentMessage: childResult.message,
           });
-        }
         yield* turn.interrupt(userStop ? { requestRuntimeRestart: true } : {});
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
         assert.equal(yield* session.hasPendingBackgroundWork!, !userStop);
@@ -1702,45 +1704,43 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect(
-    "moves session on worktree change and forgets thread when deleted outside Onicode",
-    () =>
-      Effect.gen(function* () {
-        const target = "/work/opencode2-feature";
-        const h = yield* openHarness(
-          withInstructions([
-            ...opening,
-            ...dirModels(target),
-            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-            ...openRequests(),
-            ...req("session.move", { sessionID: SESSION, directory: target }),
-            ...req(
-              "session.prompt",
-              { sessionID: SESSION, text: "<any>" },
-              {
-                status: 404,
-                body: {
-                  _tag: "SessionNotFoundError",
-                  sessionID: SESSION,
-                  message: `Session not found: ${SESSION}`,
-                },
+  it.effect("moves session on worktree change and forgets thread when deleted outside Onicode", () =>
+    Effect.gen(function* () {
+      const target = "/work/opencode2-feature";
+      const h = yield* openHarness(
+        withInstructions([
+          ...opening,
+          ...dirModels(target),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...req("session.move", { sessionID: SESSION, directory: target }),
+          ...req(
+            "session.prompt",
+            { sessionID: SESSION, text: "<any>" },
+            {
+              status: 404,
+              body: {
+                _tag: "SessionNotFoundError",
+                sessionID: SESSION,
+                message: `Session not found: ${SESSION}`,
               },
-            ),
-          ]),
-        );
-        const thread = yield* h.ensureThread({
-          existingProviderThread: baseProviderThread(yield* DateTime.now),
-          runtimePolicy: policy("full-access", target),
-        });
-        yield* thread.startTurn("hi").pipe(Effect.ignore);
-        assert.deepInclude(yield* h.awaitEventOf("turn.terminal"), {
-          status: "failed",
-          threadDisposition: "broken",
-        });
-        const again = yield* thread.startTurn("hi").pipe(Effect.flip);
-        assert.equal(again._tag, "ProviderAdapterProtocolError");
-        assert.include(again.message, "not registered");
-      }),
+            },
+          ),
+        ]),
+      );
+      const thread = yield* h.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+        runtimePolicy: policy("full-access", target),
+      });
+      yield* thread.startTurn("hi").pipe(Effect.ignore);
+      assert.deepInclude(yield* h.awaitEventOf("turn.terminal"), {
+        status: "failed",
+        threadDisposition: "broken",
+      });
+      const again = yield* thread.startTurn("hi").pipe(Effect.flip);
+      assert.equal(again._tag, "ProviderAdapterProtocolError");
+      assert.include(again.message, "not registered");
+    }),
   );
 
   it.effect.each([
@@ -2548,11 +2548,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each(["html_preview", "mcp__acme__edit_document"])(
+  it.effect.each(["html_preview", "mcp__acme__edit_document", "oniu-1a2b3c4d-github_search_issues"])(
     "keeps MCP %s as a dynamic tool through its lifecycle",
     (toolName) =>
       Effect.gen(function* () {
-        const name = toolName.startsWith("mcp__") ? toolName : `onicode-web_${toolName}`;
+        const name = toolName === "html_preview" ? `onicode-web_${toolName}` : toolName;
         const input = { html: "<p>Preview</p>" };
         const { harness, thread } = yield* openResumed([
           ...promptSeq(),
@@ -2698,10 +2698,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           title: p.title,
           height: p.height,
         }));
-        yield* setMcpSession(mcp);
         yield* Effect.forEach(pages, (p, i) => mcp.recordHtmlRender(threadId, p, refs[i]!));
         const msgs = ["First mid-turn note", "Second mid-turn note"];
-        yield* mcp.captureToolResults(threadId);
         yield* Effect.forEach(msgs, (m) =>
           mcp.recordToolResult(threadId, "send_to_user", { message: m }, { sentMessage: m }),
         );
@@ -2723,116 +2721,104 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [],
           [td("Follow up", "pending")],
         ];
-        const { harness, thread } = yield* openResumed(
-          [
-            ...promptSeq(),
-            execStart(),
-            ev("session.tool.input.started", {
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ev("session.tool.input.started", {
+            ...toolOf(SESSION, "call-denied"),
+            name: "todowrite",
+          }),
+          ev("session.tool.called", {
+            ...toolOf(SESSION, "call-denied"),
+            input: { todos: [td("Not saved", "pending")] },
+            executed: false,
+          }),
+          ev(
+            "session.tool.failed",
+            {
               ...toolOf(SESSION, "call-denied"),
-              name: "todowrite",
-            }),
-            ev("session.tool.called", {
-              ...toolOf(SESSION, "call-denied"),
-              input: { todos: [td("Not saved", "pending")] },
+              error: { type: "unknown", message: "Unable" },
               executed: false,
+            },
+            undefined,
+            2,
+          ),
+          ...toolOk(
+            "call-malformed",
+            "todowrite",
+            { todos: [td("Not saved", "pending")] },
+            [{ type: "text", text: "Unrecognized" }],
+            { todos: [td("Unknown", "new-status")] },
+          ),
+          ...updates.flatMap((todos, i) =>
+            toolOk(`call-todo-${i}`, "todowrite", { todos }, [{ type: "text", text: "Updated" }], {
+              todos,
             }),
-            ev(
-              "session.tool.failed",
-              {
-                ...toolOf(SESSION, "call-denied"),
-                error: { type: "unknown", message: "Unable" },
-                executed: false,
-              },
-              undefined,
-              2,
-            ),
-            ...toolOk(
-              "call-malformed",
-              "todowrite",
-              { todos: [td("Not saved", "pending")] },
-              [{ type: "text", text: "Unrecognized" }],
-              { todos: [td("Unknown", "new-status")] },
-            ),
-            ...updates.flatMap((todos, i) =>
-              toolOk(
-                `call-todo-${i}`,
-                "todowrite",
-                { todos },
-                [{ type: "text", text: "Updated" }],
-                {
-                  todos,
-                },
-              ),
-            ),
-            ...toolOk(
-              "call-execute",
-              "execute",
-              { code: "<script>" },
-              [{ type: "text", text: JSON.stringify({ htmlRender: refs[0] }) }],
-              {
-                toolCalls: [
-                  tc("search", { query: "html" }),
-                  tc(`${server}.html_preview`, { html: pages[0]!.html, width: 728 }),
-                  tc(`${server}.html_render`, pages[0]!),
-                  tc("onicode-thread_other.html_render", pages[1]!),
-                  tc(`${server}.html_render`, pages[1]!),
-                ],
-                truncated: false,
-              },
-              true,
-            ),
-            ...toolOk(
-              "call-execute-send",
-              "execute",
-              { code: "<script>" },
-              [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    content: [
-                      {
-                        type: "text",
-                        text: JSON.stringify({ sentMessage: msgs[1], note: "keep" }),
-                      },
-                    ],
-                    structuredContent: { sentMessage: msgs[1] },
-                  }),
-                },
-                { type: "file", uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" },
+          ),
+          ...toolOk(
+            "call-execute",
+            "execute",
+            { code: "<script>" },
+            [{ type: "text", text: JSON.stringify({ htmlRender: refs[0] }) }],
+            {
+              toolCalls: [
+                tc("search", { query: "html" }),
+                tc(`${server}.html_preview`, { html: pages[0]!.html, width: 728 }),
+                tc(`${server}.html_render`, pages[0]!),
+                tc("onicode-thread_other.html_render", pages[1]!),
+                tc(`${server}.html_render`, pages[1]!),
               ],
+              truncated: false,
+            },
+            true,
+          ),
+          ...toolOk(
+            "call-execute-send",
+            "execute",
+            { code: "<script>" },
+            [
               {
-                toolCalls: msgs.map((m) => tc(`${server}.send_to_user`, { message: m })),
-                truncated: false,
+                type: "text",
+                text: JSON.stringify({
+                  content: [
+                    { type: "text", text: JSON.stringify({ sentMessage: msgs[1], note: "keep" }) },
+                  ],
+                  structuredContent: { sentMessage: msgs[1] },
+                }),
               },
-              true,
-            ),
-            ...toolOk(
-              "call-exit",
-              "shell",
-              { command: "vp test" },
-              [{ type: "text", text: "1 failed\n" }],
-              { status: "completed", truncated: false, exit: 1 },
-            ),
-            textEnded("msg_answer", "The screenshot is at shots/home.png"),
-            ev("session.inbox.enqueued", {
-              inboxID: "msg_shell_report",
-              sessionID: SESSION,
-              item: {
-                type: "synthetic",
-                payload: {
-                  text: '<shell id="sh_dev" state="completed">stopped</shell>',
-                  description: "Dev server",
-                  metadata: { source: "shell", shellID: "sh_dev", state: "completed" },
-                },
-                delivery: "steer",
+              { type: "file", uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" },
+            ],
+            {
+              toolCalls: msgs.map((m) => tc(`${server}.send_to_user`, { message: m })),
+              truncated: false,
+            },
+            true,
+          ),
+          ...toolOk(
+            "call-exit",
+            "shell",
+            { command: "vp test" },
+            [{ type: "text", text: "1 failed\n" }],
+            { status: "completed", truncated: false, exit: 1 },
+          ),
+          textEnded("msg_answer", "The screenshot is at shots/home.png"),
+          ev("session.inbox.enqueued", {
+            inboxID: "msg_shell_report",
+            sessionID: SESSION,
+            item: {
+              type: "synthetic",
+              payload: {
+                text: '<shell id="sh_dev" state="completed">stopped</shell>',
+                description: "Dev server",
+                metadata: { source: "shell", shellID: "sh_dev", state: "completed" },
               },
-            }),
-            delivered("msg_shell_report"),
-            textEnded("msg_note_reply", "The dev server stopped."),
-            execOk(),
-          ],
-          { external: true },
-        );
+              delivery: "steer",
+            },
+          }),
+          delivered("msg_shell_report"),
+          textEnded("msg_note_reply", "The dev server stopped."),
+          execOk(),
+        ]);
         yield* thread.turn("hi");
         const plans = harness
           .eventsOf("plan.updated")
@@ -2975,21 +2961,102 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const uMcp = (s: string) => `oniu-c26f2f1f-${s}`;
+      const setTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
+        setMcpSession(mcp, {
+          servers: servers.map((name) => ({
+            name,
+            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+          })),
+          disabledSkills,
+          fingerprint: [...servers, ...disabledSkills].join(","),
+        });
+      const rulesOut = (
+        servers: ReadonlyArray<string>,
+        disabled: ReadonlyArray<string>,
+        stale: ReadonlyArray<string> = [],
+      ) =>
+        req("session.update", {
+          sessionID: SESSION,
+          permissions: [
+            ...oniRules,
+            ...[
+              ...servers.map((s) => rule(`${uMcp(s)}_*`, "*", "allow")),
+              ...stale.map((s) => rule(`${uMcp(s)}_*`, "*", "deny")),
+            ].toSorted((x, y) => x.action.length - y.action.length),
+            ...disabled.map((s) => rule("skill", s, "deny")),
+          ],
+        });
+      const addMcp = (s: string) =>
+        req("mcp.add", {
+          server: uMcp(s),
+          "location[directory]": WORK,
+          config: { type: "remote", url: `https://${s}.example/mcp` },
+        });
+      const rmMcp = (s: string, res: unknown = null) =>
+        req("mcp.remove", { server: uMcp(s), "location[directory]": WORK }, res);
+      yield* setTools(["docs", "docs_wiki"], ["grill-me"]);
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...rulesOut(["docs", "docs_wiki"], ["grill-me"]),
+          ...addMcp("docs"),
+          ...addMcp("docs_wiki"),
+          ...req("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "onicode",
+            value: "<any>",
+          }),
+          ...promptSeq(),
+          execOk(),
+          ...rulesOut(["docs"], ["grill-me"], ["docs_wiki"]),
+          ...rmMcp("docs_wiki", { status: 500, body: { message: "busy" } }),
+          ...addMcp("docs"),
+          ...promptSeq("<any>", PROMPT_ID),
+          ...reconnected({}, "succeeded"),
+          ...rmMcp("docs_wiki"),
+          ...addMcp("docs"),
+          ...promptSeq(),
+          execOk(),
+          ...rmMcp("docs", { status: 500, body: { message: "busy" } }),
+          ...rmMcp("docs"),
+        ],
+        { external: true },
+      );
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      for (const servers of [["docs", "docs_wiki"], ["docs"], ["docs"]]) {
+        yield* setTools(servers, ["grill-me"]);
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      }
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+    }),
+  );
+
   it.effect(
-    "denies the skills the user switched off and leaves the user's MCP servers to code mode",
+    "registers multiple user MCP servers concurrently so slow additions share one timeout window",
     () =>
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        const uMcp = (s: string) => `oniu-c26f2f1f-${s}`;
+        const servers = ["alpha", "beta", "gamma", "delta"];
         yield* setMcpSession(mcp, {
-          servers: [
-            {
-              name: "docs",
-              transport: { type: "http" as const, url: "https://docs.example/mcp", headers: [] },
-            },
-          ],
-          disabledSkills: ["grill-me"],
-          fingerprint: "docs,grill-me",
+          servers: servers.map((name) => ({
+            name,
+            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+          })),
+          disabledSkills: [],
+          fingerprint: servers.join(","),
         });
         const harness = yield* openHarness(
           [
@@ -2998,8 +3065,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...openRequests(),
             ...req("session.update", {
               sessionID: SESSION,
-              permissions: [...oniRules, rule("skill", "grill-me", "deny")],
+              permissions: [
+                ...oniRules,
+                ...servers
+                  .map((s) => rule(`${uMcp(s)}_*`, "*", "allow"))
+                  .toSorted((x, y) => x.action.length - y.action.length),
+              ],
             }),
+            ...servers.flatMap((s) =>
+              req(
+                "mcp.add",
+                {
+                  server: uMcp(s),
+                  "location[directory]": WORK,
+                  config: { type: "remote", url: `https://${s}.example/mcp` },
+                },
+                "<hang>",
+              ),
+            ),
             ...req("session.instructions.entry.put", {
               sessionID: SESSION,
               key: "onicode",
@@ -3007,6 +3090,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             }),
             ...promptSeq(),
             execOk(),
+            ...servers.flatMap((s) =>
+              req("mcp.remove", { server: uMcp(s), "location[directory]": WORK }),
+            ),
           ],
           { external: true },
         );
@@ -3014,9 +3100,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           existingProviderThread: baseProviderThread(yield* DateTime.now),
         });
         const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
-        yield* TestClock.adjust("250 millis");
-        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
-        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        // 4 hanging adds share one 5s timeout window rather than waiting 4 x 5s = 20s sequentially.
+        yield* TestClock.adjust("6 seconds");
+        const turn = yield* Fiber.join(started).pipe(Effect.timeoutOption("1 second"));
+        assert.isTrue(
+          Option.isSome(turn),
+          "startTurn did not finish within a single MCP timeout window",
+        );
+        if (Option.isSome(turn)) {
+          assert.equal((yield* turn.value.awaitTerminal()).status, "completed");
+        }
       }),
   );
 
@@ -3025,9 +3118,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     (external) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const attachmentsDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "onicode oc2 #images-",
-        });
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "onicode oc2 #images-" });
         const [screenshot, chart, missing, unsupported] = [
           imgAttach("12345678", "screen shot.png"),
           imgAttach("abcdefab", "chart.webp", "image/webp"),
@@ -3043,23 +3134,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           mimeType: "application/pdf",
           sizeBytes: 4,
         });
-        const validPng = Buffer.from(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-          "base64",
-        );
-        const validWebp = Buffer.from(
-          "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=",
-          "base64",
-        );
-        yield* fs.writeFile(
-          resolveAttachmentPath({ attachmentsDir, attachment: screenshot })!,
-          validPng,
-        );
-        yield* fs.writeFile(
-          resolveAttachmentPath({ attachmentsDir, attachment: chart })!,
-          validWebp,
-        );
-        for (const a of [unsupported, doc])
+        for (const a of [screenshot, chart, unsupported, doc])
           yield* fs.writeFileString(
             resolveAttachmentPath({ attachmentsDir, attachment: a })!,
             "data",
@@ -3125,7 +3200,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "onicode-oc2-stopped-image-",
+          prefix: "oni-oc2-stopped-image-",
         });
         const image = imgAttach("12345678", "screen.png");
         const path = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
@@ -3740,6 +3815,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               rule("*", "*", "allow"),
               rule("onicode-*", "*", "deny"),
               rule("onicode-7c81f4ba96860743_*", "*", "allow"),
+              rule("oniu-*", "*", "deny"),
             ],
           }),
           ...req("session.move", { sessionID: FORK, directory: target }),
@@ -4046,38 +4122,5 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           );
         }
       }),
-  );
-
-  it.effect("does not relist models when a listed model reports a zero context limit", () =>
-    Effect.gen(function* () {
-      const zeroLimitCatalog = {
-        location: { directory: WORK },
-        data: [
-          {
-            ...modelCatalog.data[0]!,
-            limit: { ...modelCatalog.data[0]!.limit, context: 0, input: 0 },
-          },
-        ],
-      };
-      const harness = yield* openHarness([
-        out("event.subscribe"),
-        ...req("model.list", "<any>", zeroLimitCatalog),
-        ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-        ...openRequests(),
-        ...withInstructions([
-          ...promptSeq(),
-          stepEnded({ input: 1200, output: 40, reasoning: 0, cache: { read: 300, write: 0 } }),
-          execOk(),
-        ]),
-      ]);
-      const thread = yield* harness.ensureThread({
-        existingProviderThread: baseProviderThread(yield* DateTime.now),
-      });
-      yield* thread.turn("hi");
-      const settled = harness.providerTurns().findLast((entry) => entry.completedAt !== null);
-      assert.isDefined(settled);
-      assert.isNull(settled?.tokenUsage?.maxTokens);
-      assert.isUndefined(harness.session.getModelContextWindow?.(bigPickle, WORK));
-    }),
   );
 });

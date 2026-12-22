@@ -3,12 +3,19 @@ import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@onicode/contracts";
 import { collectComposerInlineTokens } from "@onicode/shared/composerInlineTokens";
 import { markdownMathRanges } from "@onicode/shared/markdownMath";
 import { fileDisplayName } from "@onicode/shared/path";
-import { useFormattingLocale } from "../i18n/formattingLocale";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import type { NativeSyntheticEvent, StyleProp, ViewProps, ViewStyle } from "react-native";
 import { StyleSheet } from "react-native";
 
@@ -20,6 +27,7 @@ import {
   contextChipPresentation,
   contextRecordFileName,
 } from "../lib/composerChipPresentation";
+import { useFormattingLocale } from "../i18n/formattingLocale";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { createNativeComposerTheme } from "../lib/nativeComposerTheme";
@@ -51,14 +59,12 @@ type NativeEditorEvent = NativeSyntheticEvent<{
 
 type NativePasteImagesEvent = NativeSyntheticEvent<{
   readonly uris: ReadonlyArray<string>;
-  /** Set when the files end a read that `onComposerImageReadStart` announced. */
-  readonly readId?: number;
   readonly resetGeneration?: number;
 }>;
 
-type NativeImageReadStartEvent = NativeSyntheticEvent<{
-  readonly readId: number;
-  readonly images: number;
+type NativePasteImagesPendingEvent = NativeSyntheticEvent<{
+  readonly delta: number;
+  readonly resetGeneration?: number;
 }>;
 
 type NativePasteTextEvent = NativeSyntheticEvent<
@@ -92,7 +98,6 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly enterBehavior: string;
   readonly submitTitle: string;
   readonly alternateSubmitTitle: string;
-  readonly keyCommandTitles: Readonly<Record<string, string>>;
   readonly scrollEnabled: boolean;
   readonly autoFocus: boolean;
   readonly autoCorrect: boolean;
@@ -100,7 +105,7 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly onComposerChange: (event: NativeEditorEvent) => void;
   readonly onComposerSelectionChange?: (event: NativeEditorEvent) => void;
   readonly onComposerPasteImages?: (event: NativePasteImagesEvent) => void;
-  readonly onComposerImageReadStart?: (event: NativeImageReadStartEvent) => void;
+  readonly onComposerPasteImagesPending?: (event: NativePasteImagesPendingEvent) => void;
   readonly onComposerContextPress?: (
     event: NativeSyntheticEvent<{ source: string; start: number; end: number }>,
   ) => void;
@@ -113,10 +118,6 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly onComposerFocus?: () => void;
   readonly onComposerBlur?: () => void;
   readonly onComposerSubmit?: (event: NativeSyntheticEvent<{ alternate: boolean }>) => void;
-  readonly promptRecallEnabled: boolean;
-  readonly onComposerRecallPrompt?: (
-    event: NativeSyntheticEvent<{ direction: "backward" | "forward" }>,
-  ) => void;
   readonly onComposerContentSizeChange?: (
     event: NativeSyntheticEvent<{ readonly width: number; readonly height: number }>,
   ) => void;
@@ -141,12 +142,11 @@ export function ComposerEditor({
   onChangeText,
   onSelectionChange,
   onPasteImages,
-  onPasteImagesRead,
+  onPasteImagesPending,
   onPasteText,
   onFocus,
   onBlur,
   onSubmit,
-  onRecallPrompt,
   onContentSizeChange,
   contentInsetVertical = 0,
   readResetGeneration = NO_RESET,
@@ -220,7 +220,7 @@ export function ComposerEditor({
                   : token.type === "citation"
                     ? token.value
                     : fileDisplayName(token.value),
-          detail: token.type === "context" ? composerChipSizeSuffix(record, locale, messages) : "",
+          detail: token.type === "context" ? composerChipSizeSuffix(record, messages, locale) : "",
           iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
           tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
         };
@@ -235,8 +235,8 @@ export function ComposerEditor({
     modelTokens,
     theme,
     chipTextColor,
-    locale,
     messages,
+    locale,
   ]);
   // Every render resolves against the snapshot history, so a render whose
   // (value, selection) lags the acknowledged native state is stamped behind
@@ -244,6 +244,15 @@ export function ComposerEditor({
   // stale caret or stale text mid-typing.
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   const resetGeneration = readResetGeneration();
+  const pendingProviders = useRef(0);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- a replaced native view cannot send its final image provider count
+  useLayoutEffect(
+    () => () => {
+      if (pendingProviders.current > 0) onPasteImagesPending?.(-pendingProviders.current);
+      pendingProviders.current = 0;
+    },
+    [onPasteImagesPending],
+  );
   // Native restarts its revision at a reset's stamp, so stamp it at the latest acknowledged event.
   // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
   const dictationId = props.dictationEdit?.idFor(props.value);
@@ -354,26 +363,8 @@ export function ComposerEditor({
       return true;
     },
   }));
-  const imageReads = useRef(new Map<number, (uris: ReadonlyArray<string>) => void>());
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- ends image reads whose files can no longer reach JS once the native view unmounts
-  useEffect(() => {
-    const reads = imageReads.current;
-    return () => {
-      for (const land of reads.values()) land([]);
-      reads.clear();
-    };
-  }, []);
   const themeJson = JSON.stringify(createNativeComposerTheme(theme));
   const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
-  const keyCommandTitles = useMemo(
-    () => ({
-      newLine: gt`New Line`,
-      previousPrompt: gt`Previous Prompt`,
-      nextPrompt: gt`Next Prompt`,
-      pasteAsText: gt`Paste as Text`,
-    }),
-    [gt],
-  );
   return (
     <NativeView
       ref={nativeRef}
@@ -401,7 +392,6 @@ export function ComposerEditor({
       enterBehavior={props.enterBehavior ?? DEFAULT_COMPOSER_ENTER_BEHAVIOR}
       submitTitle={props.submitTitle ?? gt`Send Message`}
       alternateSubmitTitle={props.alternateSubmitTitle ?? props.submitTitle ?? gt`Send Message`}
-      keyCommandTitles={keyCommandTitles}
       scrollEnabled={props.scrollEnabled ?? true}
       autoFocus={props.autoFocus ?? false}
       autoCorrect={props.autoCorrect ?? true}
@@ -415,21 +405,23 @@ export function ComposerEditor({
       onComposerSelectionChange={(event) => {
         applyNativeChange(event.nativeEvent, true);
       }}
-      onComposerImageReadStart={(event) => {
-        const land = onPasteImagesRead?.(event.nativeEvent.images);
-        if (land) imageReads.current.set(event.nativeEvent.readId, land);
+      onComposerPasteImages={({ nativeEvent }) => {
+        if (
+          nativeEvent.resetGeneration !== undefined &&
+          nativeEvent.resetGeneration !== readResetGeneration()
+        )
+          return;
+        onPasteImages?.(nativeEvent.uris);
       }}
-      onComposerPasteImages={(event) => {
-        const { uris, readId, resetGeneration: eventResetGeneration } = event.nativeEvent;
-        const land = readId === undefined ? undefined : imageReads.current.get(readId);
-        if (readId !== undefined) imageReads.current.delete(readId);
-        if (land) {
-          land(uris);
+      onComposerPasteImagesPending={({ nativeEvent }) => {
+        if (
+          nativeEvent.resetGeneration !== undefined &&
+          nativeEvent.resetGeneration !== readResetGeneration()
+        )
           return;
-        }
-        if (eventResetGeneration !== undefined && eventResetGeneration !== readResetGeneration())
-          return;
-        if (uris.length > 0) onPasteImages?.(uris);
+        const delta = Math.max(-pendingProviders.current, nativeEvent.delta);
+        pendingProviders.current += delta;
+        if (delta) onPasteImagesPending?.(delta);
       }}
       onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
       onComposerPasteContext={(event) => {
@@ -451,12 +443,6 @@ export function ComposerEditor({
         onSubmit === undefined
           ? undefined
           : (event) => onSubmit(event.nativeEvent.alternate === true)
-      }
-      promptRecallEnabled={onRecallPrompt !== undefined}
-      onComposerRecallPrompt={
-        onRecallPrompt === undefined
-          ? undefined
-          : (event) => onRecallPrompt(event.nativeEvent.direction)
       }
     />
   );

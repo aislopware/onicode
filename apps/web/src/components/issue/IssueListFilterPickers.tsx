@@ -7,7 +7,7 @@ import {
   type IssueListState,
   type ProjectId,
 } from "@onicode/contracts";
-import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "~/icons";
+import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
 import { useState, type ReactNode } from "react";
 
@@ -26,10 +26,6 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "~/hooks/useProjectIconFallbacks";
 import { useIssueFilterCandidates } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { textDirection } from "~/textDirection";
@@ -188,7 +184,6 @@ function ProjectChoices(props: {
   onChange: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
   const gt = useGT();
-  const iconFallbacksByKey = useProjectIconFallbacksByKey();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const visible = props.projects.filter((project) =>
@@ -228,14 +223,7 @@ function ProjectChoices(props: {
             }}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <ProjectFavicon
-                project={project}
-                fallbackProjects={
-                  iconFallbacksByKey.get(`${project.environmentId}:${project.id}`) ??
-                  NO_PROJECT_ICON_FALLBACKS
-                }
-                className="size-3.5"
-              />
+              <ProjectFavicon project={project} className="size-3.5" />
               <span className="min-w-0 flex-1 truncate" dir={textDirection(project.title)}>
                 {project.title}
               </span>

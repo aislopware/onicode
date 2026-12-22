@@ -255,7 +255,7 @@ export function holdTimelineRowTarget({
     const reachable = Math.min(offset, measuredEndOffset(element));
     if (Math.abs(reachable - element.scrollTop) <= 1) return;
     const releaseScrollHold = viewport.holdProgrammaticScroll();
-    void list.scrollToOffset({ offset: reachable, animated: false }).finally(releaseScrollHold);
+    void list.scrollToOffset({ offset: reachable, animated: false }).then(releaseScrollHold);
   });
   return stop;
 }

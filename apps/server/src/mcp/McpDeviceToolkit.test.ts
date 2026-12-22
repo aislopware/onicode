@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as NodeZlib from "node:zlib";
 import {
   DeviceHostUnavailableError,
   DeviceId,
@@ -24,7 +23,6 @@ import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
-import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
@@ -96,27 +94,12 @@ const state = {
   hubBasePath: "/api/device-hub",
   revision: 1,
 };
-const pngChunk = (type: string, data: Uint8Array) => {
-  const chunk = Buffer.alloc(12 + data.length);
-  chunk.writeUInt32BE(data.length, 0);
-  chunk.write(type, 4, "ascii");
-  chunk.set(data, 8);
-  chunk.writeUInt32BE(NodeZlib.crc32(chunk.subarray(4, 8 + data.length)) >>> 0, 8 + data.length);
-  return chunk;
-};
-const ihdr = Buffer.alloc(13);
-ihdr.writeUInt32BE(1206, 0);
-ihdr.writeUInt32BE(2622, 4);
-ihdr[8] = 1;
-ihdr[9] = 0;
-const png = new Uint8Array(
-  Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk("IHDR", ihdr),
-    pngChunk("IDAT", NodeZlib.deflateSync(Buffer.alloc((Math.ceil(1206 / 8) + 1) * 2622))),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]),
-);
+const png = new Uint8Array(24);
+new DataView(png.buffer).setUint32(0, 0x89504e47);
+new DataView(png.buffer).setUint32(4, 0x0d0a1a0a);
+new DataView(png.buffer).setUint32(12, 0x49484452);
+new DataView(png.buffer).setUint32(16, 1206);
+new DataView(png.buffer).setUint32(20, 2622);
 
 const unused = Effect.die("not used");
 const readiness = {
@@ -223,25 +206,12 @@ const seedIdleThreadWithBackground = (
 const makeToolkitLayer = <SeedError = never>(
   deviceOverrides: Partial<DeviceService.DeviceService["Service"]>,
   seedExtraThreads: Effect.Effect<void, SeedError, ProjectionStore.ProjectionStoreV2> = Effect.void,
-  scripting: ReadonlyArray<ThreadId> = [],
 ) => {
   const layerSupport = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "oni-mcp-device-toolkit-test-",
     name: "mcp-device-toolkit",
     environmentDescriptor: descriptorOf(environmentId, "Device Test"),
   });
-  const layerExecControl =
-    scripting.length === 0
-      ? HubExecControl.layer
-      : Layer.effect(
-          HubExecControl.HubExecControl,
-          Effect.map(HubExecControl.HubExecControl, (real) =>
-            HubExecControl.HubExecControl.of({
-              ...real,
-              hasActiveExec: (id) => Effect.succeed(scripting.includes(id)),
-            }),
-          ),
-        ).pipe(Layer.provide(HubExecControl.layer));
   const layerDevices = Layer.effect(
     DeviceService.DeviceService,
     Effect.map(DeviceService.DeviceService, (real) =>
@@ -266,7 +236,6 @@ const makeToolkitLayer = <SeedError = never>(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(layerSeed),
     Layer.provideMerge(layerDevices),
-    Layer.provide(layerExecControl),
     Layer.provideMerge(layerSupport),
   );
 };
@@ -286,7 +255,7 @@ const defaultDeviceOverrides: Partial<DeviceService.DeviceService["Service"]> = 
     Effect.succeed({
       threadId: input.threadId,
       hostId: "local",
-      deviceId: input.deviceId ?? openSession.deviceId,
+      deviceId: input.deviceId,
       platform: input.platform,
       openedAt: "2026-09-08T00:00:00.000Z",
     }),
@@ -393,7 +362,7 @@ it.effect("registers the device tools and returns the screenshot as image conten
       expect(denied.content).toEqual([
         {
           type: "text",
-          text: "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices in the Onicode desktop app (the mobile app does not have this setting); it applies when the agent session next starts, such as in a new thread.",
+          text: "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices; it applies when the agent session next starts, such as in a new thread.",
         },
       ]);
     }),
@@ -475,7 +444,6 @@ describe("device targeting across hosts", () => {
     platform,
     openedAt: "2026-09-08T00:00:00.000Z",
   });
-  // DeviceService's lookup errors; DeviceService.test.ts covers when each arises.
 
   const run = <A, E, SeedError = never>(
     sessions: ReadonlyArray<ReturnType<typeof session>>,
@@ -493,7 +461,6 @@ describe("device targeting across hosts", () => {
       SeedError,
       ProjectionStore.ProjectionStoreV2
     > = Effect.void,
-    scripting: ReadonlyArray<ThreadId> = [],
   ) => {
     const opened: Array<{ hostId: string; deviceId: string }> = [];
     const closed: Array<{ hostId?: string | undefined; deviceId?: string | undefined }> = [];
@@ -503,9 +470,8 @@ describe("device targeting across hosts", () => {
       agentReadinessIfSupported: () => Effect.succeed(readiness),
       open: (input) =>
         Effect.sync(() => {
-          const id = input.deviceId ?? openSession.deviceId;
-          opened.push({ hostId: input.hostId ?? "local", deviceId: id });
-          return session(input.hostId ?? "local", id, input.platform);
+          opened.push({ hostId: input.hostId ?? "local", deviceId: input.deviceId });
+          return session(input.hostId ?? "local", input.deviceId, input.platform);
         }),
       sessionsForThread: () => Effect.succeed(sessions),
       agentClaims: () => Effect.succeed([]),
@@ -558,7 +524,7 @@ describe("device targeting across hosts", () => {
       );
     return program({ opened, closed, call }).pipe(
       Effect.scoped,
-      Effect.provide(makeToolkitLayer(deviceOverrides, seedExtraThreads, scripting)),
+      Effect.provide(makeToolkitLayer(deviceOverrides, seedExtraThreads)),
     );
   };
   const text = (result: McpSchema.CallToolResult) =>
@@ -567,11 +533,7 @@ describe("device targeting across hosts", () => {
   const localOpen = { hostId: device.hostId, deviceId: device.id };
   const macOpen = { hostId: macIphone.hostId, deviceId: macIphone.id };
 
-  it.effect.each([
-    { selection: "without a host filter", args: {}, open: [localOpen, macOpen] },
-    { selection: "by host label", args: { hostId: "MAC MINI" }, open: [macOpen] },
-    { selection: "by host id", args: { hostId: "local" }, open: [localOpen] },
-  ])("lists open devices for the current thread $selection", ({ args, open }) =>
+  it.effect("lists open devices for the current thread", () =>
     run(
       [
         openSession,
@@ -583,8 +545,8 @@ describe("device targeting across hosts", () => {
       ],
       ({ call }) =>
         Effect.gen(function* () {
-          const result = yield* call("device_list", args);
-          expect(result.structuredContent).toHaveProperty("open", open);
+          const result = yield* call("device_list", {});
+          expect(result.structuredContent).toHaveProperty("open", [localOpen, macOpen]);
         }),
     ),
   );
@@ -612,7 +574,6 @@ describe("device targeting across hosts", () => {
       const gone = ThreadId.make("thread-deleted");
       const running = ThreadId.make("thread-running");
       const waking = ThreadId.make("thread-waking");
-      const scripting = ThreadId.make("thread-scripting");
       const released: Array<string> = [];
       return run(
         [],
@@ -623,13 +584,13 @@ describe("device targeting across hosts", () => {
             expect(released).toEqual([idle, gone]);
             const { quickStart } = result.structuredContent as { quickStart: string };
             expect(quickStart.split("\n")[0]).toBe(
-              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking), 'Watch prices' (thread-scripting) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
+              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
             );
           }),
         {
           agentClaims: (opened) =>
             Effect.succeed(
-              [idle, gone, running, waking, scripting].map((holder) => ({
+              [idle, gone, running, waking].map((holder) => ({
                 ...session(opened.hostId, opened.deviceId, "ios"),
                 threadId: holder,
               })),
@@ -653,11 +614,8 @@ describe("device targeting across hosts", () => {
           yield* seedIdleThreadWithBackground(projections, waking, "Nightly check", [
             { kind: "background_task", taskId: "claude-scheduled-wakeup" },
           ]);
-          // Its turn ended, but a script it moved to the background still drives the device.
-          yield* seedThread(projections, scripting, "Watch prices", "completed");
           yield* seedThread(projections, running, "Fix login", "running");
         }),
-        [scripting],
       );
     },
   );

@@ -239,7 +239,7 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
             ownerSessionId,
             stopSessions(input.instanceId, auth.credentialBinding),
             input.methodId,
-            undefined,
+            input.returnUrl,
             input.callbackMode,
           );
         }),

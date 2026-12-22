@@ -14,7 +14,7 @@ import {
   type EnvironmentId,
 } from "@onicode/contracts";
 import * as Result from "effect/Result";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { useId, useRef, useState } from "react";
 
 import { useEnvironments } from "~/state/environments";
@@ -41,6 +41,26 @@ import { LinkAccessPicker } from "./LinkAccessPicker";
 const NO_MACHINES: ReadonlySet<EnvironmentId> = new Set();
 const NO_OUTCOMES: ReadonlyMap<EnvironmentId, LinkBatchOutcome> = new Map();
 
+export function LinkSeveralEnvironmentsAction({
+  environmentId,
+}: {
+  readonly environmentId: EnvironmentId;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
+        <T>Link several…</T>
+      </Button>
+      <LinkSeveralEnvironmentsDialog
+        environmentId={environmentId}
+        open={open}
+        onOpenChange={setOpen}
+      />
+    </>
+  );
+}
+
 /**
  * Links the machines this app already reaches in one go. Each pairing code is
  * minted on its machine and passed straight to the linking environment; none
@@ -50,15 +70,12 @@ export function LinkSeveralEnvironmentsDialog({
   environmentId,
   open,
   onOpenChange,
-  onClosed,
   preset,
   presetOnly = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  /** After the close animation, so a caller can unmount the dialog. */
-  readonly onClosed?: () => void;
   /** Machines picked before the dialog opened. Those a batch cannot link stay unticked. */
   readonly preset?: ReadonlyArray<EnvironmentId>;
   /** Lists only the `preset` machines: they were picked for this link, not as a suggestion. */
@@ -67,12 +84,9 @@ export function LinkSeveralEnvironmentsDialog({
   const gt = useGT();
   const m = useMessages();
   const formId = useId();
-  const source = useEnvironments().environments.find(
+  const sourceLabel = useEnvironments().environments.find(
     (environment) => environment.environmentId === environmentId,
-  );
-  const sourceLabel = source?.label;
-  // The dialog outlives a dropped source to show its failures, but starts no link through it.
-  const sourceConnected = source?.connection.phase === "connected";
+  )?.label;
   const known = useLinkableMachines(environmentId, open);
   const machines =
     presetOnly && preset !== undefined
@@ -81,7 +95,6 @@ export function LinkSeveralEnvironmentsDialog({
   // The same shared list `useLinkableMachines` reads `linked` from.
   const links = useEnvironmentQuery(
     open ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
-    m,
   );
   const linksState = linkListState(links);
   const writable = useEnvironmentsWithScope(machines, AuthAccessWriteScope);
@@ -122,24 +135,6 @@ export function LinkSeveralEnvironmentsDialog({
   const backFailed = [...outcomes.values()].filter(
     (outcome) => outcome.kind === "linked" && outcome.back?.kind === "failed",
   ).length;
-  const outcomeText =
-    outcomes.size === 0 || busy
-      ? undefined
-      : `${
-          summary.failed.length === 0
-            ? gt`${plural({ linked: summary.linked }, { one: part`Linked ${{ linked: summary.linked }} machine.`, other: part`Linked ${{ linked: summary.linked }} machines.` })}`
-            : gt`Linked ${{ linked: summary.linked }} of ${{ total: outcomes.size }}. The ones that failed stay selected, so you can try them again.`
-        }${
-          backFailed > 0
-            ? ` ${gt`${plural({ count: backFailed }, { one: part`${{ count: backFailed }} machine could not link back.`, other: part`${{ count: backFailed }} machines could not link back.` })}`}`
-            : ""
-        }`;
-  const disconnectedText =
-    sourceConnected || busy
-      ? undefined
-      : sourceLabel === undefined
-        ? gt`The environment is not connected.`
-        : gt`${{ environment: sourceLabel }} is not connected.`;
   // Picked on the map, but only another machine's link names them: this app has no session there.
   const unlisted = (preset ?? []).filter(
     (id) => !candidates.some(({ machine }) => machine.environmentId === id),
@@ -162,7 +157,7 @@ export function LinkSeveralEnvironmentsDialog({
       return next;
     });
   const submit = async () => {
-    if (inFlight.current || chosen.length === 0 || !sourceConnected) return;
+    if (inFlight.current || chosen.length === 0) return;
     inFlight.current = true;
     setLinking(new Set(chosen.map((machine) => machine.environmentId)));
     const results = await runLinkBatch({
@@ -211,9 +206,6 @@ export function LinkSeveralEnvironmentsDialog({
       onOpenChange={(next) => {
         if (!next && busy) return;
         handleOpenChange(next);
-      }}
-      onOpenChangeComplete={(next) => {
-        if (!next) onClosed?.();
       }}
     >
       <DialogPopup className="max-w-md">
@@ -367,21 +359,37 @@ export function LinkSeveralEnvironmentsDialog({
             )}
             {unlisted > 0 ? (
               <p className="text-xs text-muted-foreground">
-                {gt`${plural({ count: unlisted }, { one: part`${{ count: unlisted }} machine needs a pairing code, so it is not listed.`, other: part`${{ count: unlisted }} machines need a pairing code, so they are not listed.` })}`}
+                {gt`${plural(
+                  { count: unlisted },
+                  {
+                    one: part`${n} machine needs a pairing code, so it is not listed.`,
+                    other: part`${n} machines need a pairing code, so they are not listed.`,
+                  },
+                )}`}
               </p>
             ) : null}
-            {outcomeText ? <p className="text-xs text-muted-foreground">{outcomeText}</p> : null}
-            {disconnectedText ? (
-              <p className="text-xs text-muted-foreground">{disconnectedText}</p>
+            {outcomes.size > 0 && !busy ? (
+              <p role="status" className="text-xs text-muted-foreground">
+                {summary.failed.length === 0
+                  ? gt`${plural(
+                      { linked: summary.linked },
+                      {
+                        one: part`Linked ${n} machine.`,
+                        other: part`Linked ${n} machines.`,
+                      },
+                    )}`
+                  : gt`Linked ${{ linked: summary.linked }} of ${{ total: outcomes.size }}. The ones that failed stay selected, so you can try them again.`}
+                {backFailed > 0
+                  ? ` ${gt`${plural(
+                      { count: backFailed },
+                      {
+                        one: part`${n} machine could not link back.`,
+                        other: part`${n} machines could not link back.`,
+                      },
+                    )}`}`
+                  : null}
+              </p>
             ) : null}
-            {/* Mounted throughout: a live region that mounts with its text may not be announced.
-                Two, so a reconnect does not read the earlier result out again. */}
-            <p role="status" className="sr-only">
-              {outcomeText}
-            </p>
-            <p role="status" className="sr-only">
-              {disconnectedText}
-            </p>
             <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
             {backOffered && sourceLabel !== undefined ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
@@ -397,7 +405,13 @@ export function LinkSeveralEnvironmentsDialog({
                   <span className="block text-xs text-muted-foreground">
                     {gt`Agents there can then work on ${{ source: sourceLabel }} too.`}
                     {alsoLinkBack && oneWayOnly > 0
-                      ? ` ${gt`${plural({ count: oneWayOnly }, { one: part`${{ count: oneWayOnly }} machine stays one-way.`, other: part`${{ count: oneWayOnly }} machines stay one-way.` })}`}`
+                      ? ` ${gt`${plural(
+                          { count: oneWayOnly },
+                          {
+                            one: part`${n} machine stays one-way.`,
+                            other: part`${n} machines stay one-way.`,
+                          },
+                        )}`}`
                       : null}
                   </span>
                 </span>
@@ -410,14 +424,16 @@ export function LinkSeveralEnvironmentsDialog({
             {outcomes.size > 0 ? gt`Done` : gt`Cancel`}
           </DialogClose>
           {outcomes.size > 0 && !busy && chosen.length === 0 ? null : (
-            <Button
-              form={formId}
-              type="submit"
-              disabled={busy || chosen.length === 0 || !sourceConnected}
-            >
+            <Button form={formId} type="submit" disabled={busy || chosen.length === 0}>
               {busy
                 ? gt`Linking…`
-                : gt`${plural({ count: chosen.length }, { one: part`Link ${{ count: chosen.length }} machine`, other: part`Link ${{ count: chosen.length }} machines` })}`}
+                : gt`${plural(
+                    { count: chosen.length },
+                    {
+                      one: part`Link ${n} machine`,
+                      other: part`Link ${n} machines`,
+                    },
+                  )}`}
             </Button>
           )}
         </DialogFooter>

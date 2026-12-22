@@ -2,9 +2,9 @@ import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { Spinner } from "~/components/ui/spinner";
 
 import {
-  TriangleAlertIcon as AlertTriangleIcon,
+  AlertTriangleIcon,
   CheckIcon,
-  CircleArrowUpIcon as ArrowUpCircleIcon,
+  ArrowUpCircleIcon,
   CopyIcon,
   DownloadIcon,
   ExternalLinkIcon,
@@ -14,7 +14,7 @@ import {
   XIcon,
   LockIcon,
   LockOpenIcon,
-} from "~/icons";
+} from "lucide-react";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
@@ -29,6 +29,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ProviderDriverKind,
+  type SecretReference,
   type ServerProvider,
   type ServerProviderModel,
 } from "@onicode/contracts";
@@ -45,8 +46,8 @@ import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
-import { SecretInput } from "./SecretInput";
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
@@ -79,8 +80,8 @@ import {
   settleCustomModelSave,
 } from "./customModelSaves.logic";
 import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
-import { getProviderReinstallCommand } from "@onicode/client-runtime/providerReinstall";
 import {
+  getProviderReinstallCommand,
   getProviderVersionAdvisoryPresentation,
   PROVIDER_STATUS_STYLES,
   getProviderStatusKey,
@@ -159,6 +160,14 @@ function toEnvironmentDraftRows(
   });
 }
 
+function environmentValuesEqual(
+  left: ProviderInstanceEnvironmentVariable["value"],
+  right: ProviderInstanceEnvironmentVariable["value"],
+): boolean {
+  if (typeof left === "string" || typeof right === "string") return left === right;
+  return left.provider === right.provider && left.reference === right.reference;
+}
+
 function providerEnvironmentsEqual(
   left: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
   right: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
@@ -170,7 +179,7 @@ function providerEnvironmentsEqual(
       return (
         other !== undefined &&
         variable.name === other.name &&
-        variable.value === other.value &&
+        environmentValuesEqual(variable.value, other.value) &&
         variable.sensitive === other.sensitive &&
         variable.valueRedacted === other.valueRedacted
       );
@@ -339,13 +348,30 @@ export function nextProviderEnvironmentWithFieldValue(
   return next;
 }
 
+export function nextProviderEnvironmentWithFieldSecret(
+  environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined,
+  field: ProviderEnvironmentField,
+  secret: SecretReference | undefined,
+): ReadonlyArray<ProviderInstanceEnvironmentVariable> {
+  const others = providerEnvironmentWithoutNames(environment, new Set([field.name]));
+  return secret === undefined
+    ? others
+    : [...others, { name: field.name, value: secret, sensitive: true }];
+}
+
 function ProviderEnvironmentFieldRow(props: {
   readonly field: ProviderEnvironmentField;
   readonly variable: ProviderInstanceEnvironmentVariable | undefined;
   readonly idPrefix: string;
   readonly onCommit: (field: ProviderEnvironmentField, value: string) => void;
+  readonly onSecretChange: (
+    field: ProviderEnvironmentField,
+    secret: SecretReference | undefined,
+  ) => void;
   readonly onRemove: (field: ProviderEnvironmentField) => void;
   readonly managedReason?: string | undefined;
+  readonly secretSources: ReadonlyArray<SecretSource>;
+  readonly environmentId?: EnvironmentId | undefined;
 }) {
   const gt = useGT();
   const inputId = `${props.idPrefix}-environment-${props.field.name}`;
@@ -364,13 +390,13 @@ function ProviderEnvironmentFieldRow(props: {
               size="sm"
               className="min-w-0 flex-1"
               autoComplete="off"
-              value={value}
+              value={typeof value === "string" ? value : ""}
               onCommit={(next) => props.onCommit(props.field, next)}
               placeholder={props.field.placeholder}
               spellCheck={false}
             />
           ) : (
-            <SecretInput
+            <SecretSourceInput
               id={inputId}
               size="sm"
               className="min-w-0 flex-1"
@@ -378,7 +404,11 @@ function ProviderEnvironmentFieldRow(props: {
               onCommit={(next) => props.onCommit(props.field, next)}
               placeholder={props.field.placeholder}
               configured={props.variable?.valueRedacted === true}
+              spellCheck={false}
               aria-label={props.field.label}
+              sources={props.secretSources}
+              environmentId={props.environmentId}
+              onSecretChange={(secret) => props.onSecretChange(props.field, secret)}
             />
           )}
           {props.variable ? (
@@ -403,6 +433,8 @@ export function ProviderEnvironmentSection(props: {
   readonly onChange: (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) => void;
   /** Variables an administrator's policy pins: listed by name, never editable or removable. */
   readonly managed?: { readonly names: ReadonlySet<string>; readonly reason: string } | undefined;
+  readonly secretSources?: ReadonlyArray<SecretSource>;
+  readonly environmentId?: EnvironmentId | undefined;
 }) {
   const gt = useGT();
   const [storedDraft, setDraft] = useState(() =>
@@ -455,6 +487,16 @@ export function ProviderEnvironmentSection(props: {
           }
         : row,
     );
+    setRows(nextRows);
+    publishRows(nextRows);
+  };
+
+  const setVariableSecret = (id: string, secret: SecretReference | undefined) => {
+    const nextRows = rows.map((row) => {
+      if (row.id !== id) return row;
+      const { valueRedacted: _valueRedacted, ...rest } = row;
+      return { ...rest, value: secret ?? "" };
+    });
     setRows(nextRows);
     publishRows(nextRows);
   };
@@ -528,75 +570,93 @@ export function ProviderEnvironmentSection(props: {
                 <XIcon className="size-3" />
               </Button>
             );
-            const sensitiveToggle = (
-              <SharedTooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon-micro"
-                    variant="ghost-muted"
-                    disabled={variable.valueRedacted === true}
-                    onClick={() => {
-                      const sensitive = !variable.sensitive;
-                      updateVariable(variable.id, {
-                        sensitive,
-                        ...(sensitive && variable.valueRedacted === undefined
-                          ? {}
-                          : { valueRedacted: sensitive ? variable.valueRedacted : false }),
-                      });
-                    }}
-                    aria-pressed={variable.sensitive}
-                    aria-label={gt`Mark environment variable ${{ name: variable.name || index + 1 }} as sensitive`}
-                  >
-                    {variable.sensitive ? (
-                      <LockIcon className="size-3" />
-                    ) : (
-                      <LockOpenIcon className="size-3" />
-                    )}
-                  </Button>
-                }
-                label={variable.sensitive ? gt`Sensitive, stored separately` : gt`Plain text`}
-              />
+            const sensitiveToggle =
+              typeof variable.value === "string" ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-micro"
+                      variant="ghost-muted"
+                      disabled={variable.valueRedacted === true}
+                      onClick={() => {
+                        const sensitive = !variable.sensitive;
+                        updateVariable(variable.id, {
+                          sensitive,
+                          ...(sensitive && variable.valueRedacted === undefined
+                            ? {}
+                            : { valueRedacted: sensitive ? variable.valueRedacted : false }),
+                        });
+                      }}
+                      aria-pressed={variable.sensitive}
+                      aria-label={gt`Mark environment variable ${{ name: variable.name || index + 1 }} as sensitive`}
+                    >
+                      {variable.sensitive ? (
+                        <LockIcon className="size-3" />
+                      ) : (
+                        <LockOpenIcon className="size-3" />
+                      )}
+                    </Button>
+                  }
+                  label={variable.sensitive ? gt`Sensitive, stored separately` : gt`Plain text`}
+                />
+              ) : null;
+            const layout = (source: ReactNode, value: ReactNode) => (
+              <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  {nameInput}
+                  {source}
+                  {removeButton}
+                </div>
+                <div className="flex min-w-0 items-start gap-1.5">
+                  {value}
+                  {sensitiveToggle}
+                </div>
+              </div>
             );
             return (
               <Fragment key={variable.id}>
-                <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    {nameInput}
-                    {removeButton}
-                  </div>
-                  <div className="flex min-w-0 items-start gap-1.5">
-                    {variable.sensitive ? (
-                      <SecretInput
-                        size="sm"
-                        font="mono"
-                        className="min-w-0 flex-1"
-                        value={variable.valueRedacted ? "" : variable.value}
-                        onCommit={(value) => updateVariable(variable.id, { value })}
-                        placeholder={gt({
-                          context: "placeholder for an environment variable value",
-                        })`value`}
-                        configured={variable.valueRedacted === true}
-                        aria-label={gt`Environment variable value ${{ number: index + 1 }}`}
-                      />
-                    ) : (
-                      <DraftInput
-                        size="sm"
-                        font="mono"
-                        className="min-w-0 flex-1"
-                        value={variable.valueRedacted ? "" : variable.value}
-                        onCommit={(value) => updateVariable(variable.id, { value })}
-                        autoComplete="off"
-                        placeholder={gt({
-                          context: "placeholder for an environment variable value",
-                        })`value`}
-                        spellCheck={false}
-                        aria-label={gt`Environment variable value ${{ number: index + 1 }}`}
-                      />
-                    )}
-                    {sensitiveToggle}
-                  </div>
-                </div>
+                {variable.sensitive ? (
+                  <SecretSourceInput
+                    size="sm"
+                    font="mono"
+                    className="min-w-0 flex-1"
+                    value={variable.valueRedacted ? "" : variable.value}
+                    onCommit={(value) => updateVariable(variable.id, { value })}
+                    placeholder={gt({
+                      context: "placeholder for an environment variable value",
+                    })`value`}
+                    configured={variable.valueRedacted === true}
+                    spellCheck={false}
+                    aria-label={gt`Environment variable value ${{ number: index + 1 }}`}
+                    sources={props.secretSources ?? []}
+                    environmentId={props.environmentId}
+                    onSecretChange={(secret) => setVariableSecret(variable.id, secret)}
+                  >
+                    {(parts) => layout(parts.source, parts.value)}
+                  </SecretSourceInput>
+                ) : (
+                  layout(
+                    null,
+                    <DraftInput
+                      size="sm"
+                      font="mono"
+                      className="min-w-0 flex-1"
+                      value={
+                        variable.valueRedacted || typeof variable.value !== "string"
+                          ? ""
+                          : variable.value
+                      }
+                      onCommit={(value) => updateVariable(variable.id, { value })}
+                      autoComplete="off"
+                      placeholder={gt({
+                        context: "placeholder for an environment variable value",
+                      })`value`}
+                      spellCheck={false}
+                      aria-label={gt`Environment variable value ${{ number: index + 1 }}`}
+                    />,
+                  )
+                )}
               </Fragment>
             );
           })}
@@ -662,7 +722,7 @@ function ProjectOverrideInheritance({
               key={layer.key}
               className={cn(
                 "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
-                layer.effective && "bg-row-selected",
+                layer.effective && "bg-foreground/[0.06]",
               )}
             >
               <span
@@ -731,10 +791,9 @@ interface ProviderInstanceCardProps {
   readonly onRunUpdate?: (() => void) | undefined;
   readonly onInstallRecommended?: (() => void) | undefined;
   readonly isUpdating?: boolean | undefined;
-  /** Present while the server runs this instance's update and can stop it. */
-  readonly onCancelUpdate?: (() => Promise<void>) | undefined;
   readonly onAcceptUrlAuth?: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
   readonly environmentId?: EnvironmentId | undefined;
+  readonly secretSources?: ReadonlyArray<SecretSource>;
   readonly projectOverride?: ProjectOverrideControl | undefined;
   readonly acpProjects?:
     | ReadonlyArray<{
@@ -746,6 +805,7 @@ interface ProviderInstanceCardProps {
 }
 
 const EMPTY_ACP_PROJECTS: NonNullable<ProviderInstanceCardProps["acpProjects"]> = [];
+const NO_SECRET_SOURCES: ReadonlyArray<SecretSource> = [];
 const NO_CUSTOM_MODELS: ReadonlyArray<CustomModelDefinition> = [];
 
 /**
@@ -802,10 +862,10 @@ export function ProviderInstanceCard({
   onRunUpdate,
   onInstallRecommended,
   isUpdating = false,
-  onCancelUpdate,
   onAcceptUrlAuth,
   environmentId,
   acpProjects = EMPTY_ACP_PROJECTS,
+  secretSources = NO_SECRET_SOURCES,
   projectOverride,
 }: ProviderInstanceCardProps) {
   const gt = useGT();
@@ -852,13 +912,6 @@ export function ProviderInstanceCard({
         ? updateState.message
         : null) ?? gt`Starting update`)
     : null;
-  const [isCancellingUpdate, setIsCancellingUpdate] = useState(false);
-  const cancelUpdate = onCancelUpdate
-    ? async () => {
-        setIsCancellingUpdate(true);
-        await onCancelUpdate().finally(() => setIsCancellingUpdate(false));
-      }
-    : undefined;
   const updateProblem =
     !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
       ? updateState.message
@@ -1001,6 +1054,12 @@ export function ProviderInstanceCard({
   const updateEnvironmentField = (field: ProviderEnvironmentField, value: string) => {
     updateEnvironment(nextProviderEnvironmentWithFieldValue(instance.environment, field, value));
   };
+  const updateEnvironmentFieldSecret = (
+    field: ProviderEnvironmentField,
+    secret: SecretReference | undefined,
+  ) => {
+    updateEnvironment(nextProviderEnvironmentWithFieldSecret(instance.environment, field, secret));
+  };
   const removeEnvironmentField = (field: ProviderEnvironmentField) => {
     updateEnvironment(providerEnvironmentWithoutNames(instance.environment, new Set([field.name])));
   };
@@ -1106,7 +1165,9 @@ export function ProviderInstanceCard({
       <PopoverPopup side="bottom" align="end" width="md" aria-label={versionAdvisory.title}>
         <div className="grid min-w-0 gap-3">
           <div className="grid gap-0.5">
-            <PopoverTitle>{versionAdvisory.title}</PopoverTitle>
+            <p className="text-sm font-semibold leading-tight text-foreground">
+              {versionAdvisory.title}
+            </p>
             <p
               className={cn(
                 "text-xs leading-snug [overflow-wrap:anywhere]",
@@ -1127,19 +1188,6 @@ export function ProviderInstanceCard({
               onRun={onRunVersionAction}
             />
           ) : null}
-          {updateProgress && cancelUpdate ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="w-full"
-              disabled={isCancellingUpdate}
-              onClick={() => void cancelUpdate()}
-            >
-              {isCancellingUpdate ? <Spinner /> : <XIcon />}
-              {isCancellingUpdate ? gt`Stopping the update` : gt`Cancel update`}
-            </Button>
-          ) : null}
           {onRunVersionAction && updateCommand ? (
             <div className="flex items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
               <span aria-hidden className="h-px flex-1 bg-border" />
@@ -1148,7 +1196,7 @@ export function ProviderInstanceCard({
             </div>
           ) : null}
           {updateCommand ? (
-            <div className="flex min-w-0 items-center gap-1 rounded-md border border-border py-0.5 pr-0.5 pl-2">
+            <div className="flex min-w-0 items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-2">
               <code className="min-w-0 flex-1 truncate font-mono text-2xs text-foreground">
                 {updateCommand}
               </code>
@@ -1185,8 +1233,8 @@ export function ProviderInstanceCard({
         className={cn(
           "group relative flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
           selected
-            ? "bg-row-selected forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-            : "hover:bg-accent/60",
+            ? "bg-foreground/[0.06] forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+            : "hover:bg-muted/25",
         )}
       >
         <div
@@ -1215,7 +1263,7 @@ export function ProviderInstanceCard({
               ) : null}
               {versionAdvisoryNode}
             </span>
-            <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground">
+            <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80">
               {statusDotNode && !updateProgress ? (
                 <span className="flex h-[1.45em] shrink-0 items-center">{statusDotNode}</span>
               ) : null}
@@ -1288,22 +1336,16 @@ export function ProviderInstanceCard({
       >
         {titleTailNode}
         {onDelete ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost-destructive"
-                disabled={readOnly}
-                onClick={onDelete}
-                aria-label={gt`Remove instance ${{ instanceId }}`}
-              >
-                <Trash2Icon />
-                <T>Remove</T>
-              </Button>
-            }
-            label={<T>Remove provider</T>}
-          />
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost-destructive"
+            disabled={readOnly}
+            onClick={onDelete}
+            aria-label={gt`Delete instance ${{ instanceId }}`}
+          >
+            <Trash2Icon />
+          </Button>
         ) : null}
       </span>
     </div>
@@ -1372,6 +1414,7 @@ export function ProviderInstanceCard({
       variant="settings"
       onChange={updateConfig}
       managed={instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }}
+      environmentId={environmentId}
     />
   ) : (
     <SettingsRow
@@ -1459,6 +1502,7 @@ export function ProviderInstanceCard({
                   variable={readProviderEnvironmentVariable(instance.environment, field.name)}
                   idPrefix={`provider-instance-${instanceId}`}
                   onCommit={updateEnvironmentField}
+                  onSecretChange={updateEnvironmentFieldSecret}
                   onRemove={removeEnvironmentField}
                   managedReason={
                     instanceLocks?.wholeEnvironment ||
@@ -1466,6 +1510,8 @@ export function ProviderInstanceCard({
                       ? instanceLocks.reason
                       : undefined
                   }
+                  secretSources={secretSources}
+                  environmentId={environmentId}
                 />
               ))}
             </div>
@@ -1512,6 +1558,8 @@ export function ProviderInstanceCard({
           <ProviderEnvironmentSection
             environment={genericEnvironment}
             onChange={updateGenericEnvironment}
+            secretSources={secretSources}
+            environmentId={environmentId}
             managed={
               instanceLocks && {
                 names: instanceLocks.environmentNames,

@@ -176,16 +176,7 @@ function transport(httpClient: HttpClient.HttpClient) {
   );
 }
 
-function withIssueStatus(status: unknown) {
-  const response = JSON.parse(DETAIL_RESPONSE);
-  response.data.repository.issue.status = status;
-  return response;
-}
-
-function tracker(
-  onRequest: (variables: unknown, query: string) => void,
-  templateRepository?: unknown,
-) {
+function tracker(onRequest: (variables: unknown) => void, templateRepository?: unknown) {
   return GitHubIssueTracker.make.pipe(
     Effect.provide(
       transport(
@@ -194,7 +185,7 @@ function tracker(
             return Effect.die("Expected a GraphQL JSON request.");
           const { query, variables } = decodeVariables(new TextDecoder().decode(request.body.body));
           const statusRead = query.includes("query IssueStatuses");
-          if (!statusRead) onRequest(variables, query);
+          if (!statusRead) onRequest(variables);
           const body = statusRead
             ? JSON.stringify(NO_STATUSES)
             : templateRepository !== undefined
@@ -225,9 +216,7 @@ function tracker(
                       },
                     },
                   })
-                : query.includes("query IssueSummaryWithStatus")
-                  ? JSON.stringify(withIssueStatus(null))
-                  : DETAIL_RESPONSE;
+                : DETAIL_RESPONSE;
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -249,6 +238,31 @@ const decodeBody = Schema.decodeUnknownSync(
 );
 
 describe("GitHubIssueTracker", () => {
+  it.effect("reads only the fields needed to link a GitHub issue and rejects missing issues", () =>
+    Effect.gen(function* () {
+      const requests: unknown[] = [];
+      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
+      const url = "https://github.com/acme/web/issues/42";
+      const found = yield* tracker((input) => requests.push(input), {
+        issue: { number: 42, title: "Fixture issue", url },
+      });
+      expect(yield* found.getIssueLink(target)).toEqual({
+        displayKey: "#42",
+        title: "Fixture issue",
+        url,
+      });
+
+      const missing = yield* tracker((input) => requests.push(input), { issue: null });
+      expect(yield* Effect.flip(missing.getIssueLink(target))).toMatchObject({
+        reason: "not-found",
+      });
+      expect(requests).toEqual([
+        { owner: "acme", name: "web", number: 42 },
+        { owner: "acme", name: "web", number: 42 },
+      ]);
+    }),
+  );
+
   it.effect("writes an issue lifecycle without mutating pull requests or foreign comments", () =>
     Effect.gen(function* () {
       const writes: unknown[] = [];
@@ -470,14 +484,6 @@ describe("GitHubIssueTracker", () => {
               status: planningStatuses.nodes[1],
             });
             response = fixture;
-          } else if (operation === "IssueSummaryWithStatus") {
-            response = {
-              data: {
-                repository: {
-                  issue: { ...fixture.data.repository.issue, status: planningStatuses.nodes[1] },
-                },
-              },
-            };
           } else if (operation === "IssueStatuses") {
             response = {
               data: {
@@ -521,7 +527,6 @@ describe("GitHubIssueTracker", () => {
         { category: "closed", name: "Duplicate", closeReason: "duplicate" },
       ]);
       expect(issue.viewerPermissions.setState).toBe(false);
-      expect((yield* api.getIssueSummary!(target)).state).toEqual(issue.state);
 
       yield* api.setState({ ...target, state: "Backlog" });
       // Closing as a duplicate through a status needs the original issue, so it closes over REST.
@@ -541,7 +546,7 @@ describe("GitHubIssueTracker", () => {
     }),
   );
 
-  it.effect("reads issues without statuses when GitHub refuses the status fields", () =>
+  it.effect("reads and lists issues without statuses when GitHub refuses the status fields", () =>
     Effect.gen(function* () {
       const operations: string[] = [];
       const http = HttpClient.make((request) => {
@@ -555,13 +560,12 @@ describe("GitHubIssueTracker", () => {
           labels: { pageInfo: page, nodes: [] },
           closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
         });
-        const body = operation.endsWith("WithStatus")
-          ? {
-              data: null,
-              errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
-            }
-          : operation === "IssueSummary"
-            ? JSON.parse(DETAIL_RESPONSE)
+        const body =
+          operation === "IssueSearchWithStatus" || operation === "IssueDetailWithStatus"
+            ? {
+                data: null,
+                errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
+              }
             : operation === "IssueDetail"
               ? detail
               : { data: { search: { pageInfo: page, nodes: [] } } };
@@ -585,16 +589,16 @@ describe("GitHubIssueTracker", () => {
         limit: 10,
       });
       expect(listing.items).toEqual([]);
-      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
-      const summary = yield* api.getIssueSummary!(target);
-      const issue = yield* api.getIssue(target);
-      expect(summary.key).toBe("42");
+      const issue = yield* api.getIssue({
+        cwd: "/w",
+        host: "github.com",
+        scope: "acme/web",
+        key: "42",
+      });
       expect(issue.key).toBe("42");
       expect(operations).toEqual([
         "IssueSearchWithStatus",
         "IssueSearch",
-        "IssueSummaryWithStatus",
-        "IssueSummary",
         "IssueDetailWithStatus",
         "IssueDetail",
       ]);
@@ -799,12 +803,8 @@ body:
   it.effect("maps a detail read to the neutral issue shape", () =>
     Effect.gen(function* () {
       const seen: unknown[] = [];
-      const operations: Array<string | undefined> = [];
-      const queries: string[] = [];
-      const api = yield* tracker((variables, query) => {
+      const api = yield* tracker((variables) => {
         seen.push(variables);
-        operations.push(/\bquery (\w+)/.exec(query)?.[1]);
-        queries.push(query);
       });
       const issue = yield* api.getIssue({
         cwd: "/w",
@@ -900,34 +900,6 @@ body:
           kind: "pull-request",
           url: "https://github.com/acme/web/pull/50",
         },
-      });
-
-      // A hover card's read is one request with no conversation and no page walks.
-      seen.length = 0;
-      operations.length = 0;
-      queries.length = 0;
-      const summary = yield* api.getIssueSummary!({
-        cwd: "/w",
-        host: "github.com",
-        scope: "acme/web",
-        key: "42",
-      });
-      expect(seen).toEqual([{ owner: "acme", name: "web", number: 42 }]);
-      expect(operations).toEqual(["IssueSummaryWithStatus"]);
-      expect(queries.join("\n")).not.toMatch(/\b(body|comments\(last|timelineItems)\b/);
-      expect(summary).toEqual({
-        key: "42",
-        displayKey: "#42",
-        title: issue.title,
-        url: issue.url,
-        author: issue.author,
-        state: issue.state,
-        createdAt: issue.createdAt,
-        updatedAt: issue.updatedAt,
-        closedAt: issue.closedAt,
-        assignees: issue.assignees,
-        labels: [{ name: "bug", color: "d73a4a" }],
-        commentCount: 3,
       });
     }),
   );

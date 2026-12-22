@@ -1,6 +1,6 @@
 import type { ScopedThreadRef } from "@onicode/contracts";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
-import { CircleAlertIcon, GitBranchIcon } from "~/icons";
+import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
@@ -9,7 +9,7 @@ import { useEnvironmentProviders } from "~/state/environments";
 import { textDirection } from "~/textDirection";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
-import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
+import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadHoverCard } from "./ThreadHoverCard";
 import { ThreadPullRequestsMiniList } from "./ThreadStatusIndicators";
 import { MiddleTruncate } from "./ui/middle-truncate";
@@ -20,7 +20,7 @@ export function ThreadChipHoverCard(props: {
   threadRef: ScopedThreadRef;
   title: string;
   project: ChipProject | null;
-  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
+  iconFallbacks: ReadonlyArray<ChipProject>;
   unreadable: boolean;
 }) {
   const gt = useGT();
@@ -62,7 +62,7 @@ export function ThreadChipHoverCard(props: {
         <div className="flex min-w-0 items-center gap-2">
           <ProjectFavicon
             project={props.project}
-            fallbackProjects={props.projectIconFallbacks}
+            fallbackProjects={props.iconFallbacks}
             className="size-3 shrink-0"
           />
           <div

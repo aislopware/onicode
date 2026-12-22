@@ -6,22 +6,28 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
 } from "@onicode/contracts";
+import * as Result from "effect/Result";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { withRelayClientTracing } from "@onicode/shared/relayTracing";
 import { FetchHttpClient, HttpClientError, type HttpMethod } from "effect/http";
 
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   executeEnvironmentHttpRequest,
   makeEnvironmentHttpApiGroupClient,
   makeEnvironmentHttpApiUrlBuilder,
   RemoteEnvironmentAuthFetchError,
+  RemoteEnvironmentAuthTimeoutError,
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
 
 export interface EnvironmentHttpAuthHeaders {
   readonly authorization?: string;
+  readonly dpop?: string;
 }
 
 export function withOrchestrationProtocolHeader(
@@ -35,19 +41,67 @@ export function withOrchestrationProtocolHeader(
   };
 }
 
-/** `FetchHttpClient` reads `RequestInit` from the fiber context per request. */
+/**
+ * Cookie-authenticated environments need credentialed mode for cross-origin fetches; bearer/DPoP uses headers.
+ * `FetchHttpClient` reads `RequestInit` from the fiber context per request.
+ */
 const withEnvironmentRequestInit = <A, E, R>(
+  authorization: PreparedHttpAuthorization | null,
   requestInit: RequestInit | undefined,
   request: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  requestInit === undefined
-    ? request
-    : request.pipe(Effect.provideService(FetchHttpClient.RequestInit, requestInit));
+): Effect.Effect<A, E, R> => {
+  if (authorization !== null && requestInit === undefined) return request;
+  return request.pipe(
+    Effect.provideService(FetchHttpClient.RequestInit, {
+      ...requestInit,
+      ...(authorization === null ? { credentials: "include" as const } : {}),
+    }),
+  );
+};
 
-const buildEnvironmentAuthHeaders = (
-  authorization: PreparedHttpAuthorization,
-): EnvironmentHttpAuthHeaders => ({ authorization: `Bearer ${authorization.token}` });
+const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironmentAuthHeaders")(
+  function* (
+    authorization: PreparedHttpAuthorization | null,
+    method: HttpMethod.HttpMethod,
+    url: string,
+    signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>,
+  ): Effect.fn.Return<EnvironmentHttpAuthHeaders, RemoteEnvironmentAuthFetchError> {
+    if (authorization === null) {
+      return {};
+    }
+    if (authorization._tag === "Bearer") {
+      return { authorization: `Bearer ${authorization.token}` };
+    }
+    if (Option.isNone(signer)) {
+      return yield* new RemoteEnvironmentAuthFetchError({
+        ...translatableMessage(
+          msg("No DPoP signer is available to authorize the environment request."),
+        ),
+        cause: authorization._tag,
+      });
+    }
+    const proof = yield* signer.value
+      .createProof({ method, url, accessToken: authorization.accessToken })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new RemoteEnvironmentAuthFetchError({
+              ...translatableMessage(
+                msg("Could not create the environment request authorization proof."),
+              ),
+              cause,
+            }),
+        ),
+      );
+    return { authorization: `DPoP ${authorization.accessToken}`, dpop: proof };
+  },
+);
 
+/**
+ * A DPoP request is T3 Connect work, so its span starts an exported trace that
+ * the environment continues; its local caller's span would leave that trace
+ * without a root.
+ */
 export const executeAuthenticatedEnvironmentHttpRequest = <
   Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1],
   A,
@@ -55,7 +109,13 @@ export const executeAuthenticatedEnvironmentHttpRequest = <
   R,
 >(
   input: Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
-) => executeEnvironmentRequest(input).pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
+) =>
+  input.prepared.httpAuthorization?._tag === "Dpop"
+    ? executeEnvironmentRequest(input).pipe(
+        Effect.withSpan(ENVIRONMENT_REQUEST_SPAN, { root: true }),
+        withRelayClientTracing,
+      )
+    : executeEnvironmentRequest(input).pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
 
 const HTTP_ORIGIN_REPORT_TIMEOUT_MS = 5_000;
 
@@ -72,7 +132,10 @@ function isHttpOriginTransportFailure(error: RemoteEnvironmentRequestError): boo
 export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   "clientRuntime.state.executeConnectedEnvironmentHttpRequest",
 )(function* <Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1], A, E, R>(
-  input: Omit<Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0], "prepared">,
+  input: Omit<
+    Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
+    "prepared" | "signer" | "remoteAuthorization"
+  >,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
@@ -85,6 +148,10 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     prepared: prepared.value,
+    signer: yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner),
+    remoteAuthorization: yield* Effect.serviceOption(
+      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+    ),
   });
 });
 
@@ -96,9 +163,20 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   E,
   R,
 >(input: {
-  readonly prepared: PreparedConnection;
+  readonly prepared: Pick<
+    PreparedConnection,
+    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
+  >;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
   readonly method: HttpMethod.HttpMethod;
-  /** The request URL, from the group's contract URL builder. */
+  /**
+   * The URL to sign, from the group's contract URL builder. It encodes path
+   * params exactly like the request client, so the DPoP proof matches the
+   * URL actually sent.
+   */
   readonly url: (urls: ReturnType<typeof makeEnvironmentHttpApiUrlBuilder>[Group]) => string;
   readonly timeoutMs: number;
   /** Extra fetch options, such as refusing redirects for credentialed audio uploads. */
@@ -108,6 +186,8 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     readonly client: Effect.Success<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>>;
     readonly headers: EnvironmentHttpAuthHeaders;
   }) => Effect.Effect<A, E, R>;
+  /** Some endpoints report rejected credentials in a successful response. */
+  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
 }): Effect.fn.Return<
   A,
   RemoteEnvironmentRequestError,
@@ -149,20 +229,119 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     return Effect.void;
   };
 
-  const httpBaseUrl = input.prepared.httpBaseUrl;
-  const requestUrl = input.url(makeEnvironmentHttpApiUrlBuilder(httpBaseUrl)[input.group]);
-  const authorization = input.prepared.httpAuthorization;
-  const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
-  const headers = buildEnvironmentAuthHeaders(authorization);
-  return yield* executeEnvironmentHttpRequest(
-    requestUrl,
-    input.timeoutMs,
-    withEnvironmentRequestInit(input.requestInit, input.request({ client, headers })),
-  ).pipe(
-    Effect.tapError((error) =>
-      isHttpOriginTransportFailure(error)
-        ? reportHttpOriginTransportFailure(httpBaseUrl)
-        : Effect.void,
-    ),
+  let httpBaseUrl = input.prepared.httpBaseUrl;
+  let requestInFlight = false;
+  const requestUrlFor = (baseUrl: string) =>
+    input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
+  return yield* Effect.gen(function* () {
+    let rejectedAccessToken: string | undefined;
+    for (;;) {
+      let authorization = input.prepared.httpAuthorization;
+      if (authorization?._tag === "Dpop") {
+        const remote = input.remoteAuthorization;
+        if (remote === undefined || Option.isNone(remote)) {
+          return yield* new RemoteEnvironmentAuthFetchError({
+            ...translatableMessage(
+              msg("No relay authorization service is available for the environment request."),
+            ),
+            cause: input.prepared.target._tag,
+          });
+        }
+        const authFetchError = (cause: unknown) =>
+          new RemoteEnvironmentAuthFetchError({
+            ...translatableMessage(msg("Could not authorize the environment request.")),
+            cause,
+          });
+        const direct = authorization.directConnection;
+        if (direct !== undefined) {
+          authorization = yield* remote.value
+            .authorizeDirectDpopHttp(direct, rejectedAccessToken)
+            .pipe(Effect.mapError(authFetchError));
+        } else {
+          const current = yield* remote.value
+            .authorizeDpopHttp({
+              expectedEnvironmentId: input.prepared.environmentId,
+              ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
+            })
+            .pipe(Effect.mapError(authFetchError));
+          // A learned direct route keeps its own origin; only the token renews.
+          if (input.prepared.target._tag === "RelayConnectionTarget") {
+            httpBaseUrl = current.httpBaseUrl;
+          }
+          authorization = current.httpAuthorization;
+        }
+      }
+
+      const requestUrl = requestUrlFor(httpBaseUrl);
+      const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
+      const headers = yield* buildEnvironmentAuthHeaders(
+        authorization,
+        input.method,
+        requestUrl,
+        input.signer,
+      );
+      requestInFlight = true;
+      const result = yield* executeEnvironmentHttpRequest(
+        requestUrl,
+        input.timeoutMs,
+        withEnvironmentRequestInit(
+          authorization,
+          input.requestInit,
+          input.request({ client, headers }),
+        ),
+      ).pipe(Effect.result);
+      requestInFlight = false;
+
+      if (Result.isFailure(result)) {
+        if (
+          authorization?._tag === "Dpop" &&
+          rejectedAccessToken === undefined &&
+          result.failure._tag === "EnvironmentAuthInvalidError" &&
+          result.failure.reason === "invalid_credential" &&
+          (authorization.directConnection === undefined ||
+            (result.failure.credentialFailureReason !== "session_revoked" &&
+              result.failure.dpopFailureReason === undefined))
+        ) {
+          rejectedAccessToken = authorization.accessToken;
+          continue;
+        }
+        if (isHttpOriginTransportFailure(result.failure)) {
+          yield* reportHttpOriginTransportFailure(httpBaseUrl);
+        }
+        return yield* result.failure;
+      }
+
+      if (
+        authorization?._tag === "Dpop" &&
+        input.isUnauthorizedResponse?.(result.success) === true
+      ) {
+        if (rejectedAccessToken === undefined) {
+          rejectedAccessToken = authorization.accessToken;
+          continue;
+        }
+        return yield* new RemoteEnvironmentAuthFetchError({
+          ...translatableMessage(
+            msg("The environment rejected the renewed session authorization."),
+          ),
+          cause: result.success,
+        });
+      }
+      return result.success;
+    }
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: input.timeoutMs,
+      orElse: () =>
+        (requestInFlight ? reportHttpOriginTransportFailure(httpBaseUrl) : Effect.void).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new RemoteEnvironmentAuthTimeoutError({
+                requestUrl: requestUrlFor(httpBaseUrl),
+                timeoutMs: input.timeoutMs,
+              }),
+            ),
+          ),
+        ),
+    }),
   );
 });

@@ -1,4 +1,5 @@
-import { sha256 } from "@noble/hashes/sha2.js";
+import { sha256 } from "@noble/hashes/sha2";
+import JSZip from "jszip";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -7,7 +8,6 @@ import {
   type OpenVsxThemeExtension,
 } from "./openVsxThemes";
 import { getThemeColorsForMode, themeColorToHex } from "./themePalette";
-import { zipFixture } from "../test/zip";
 
 const ASSET_ROOT = "https://open-vsx.org/api/demo/theme/1.0.0/file";
 
@@ -181,12 +181,14 @@ describe("Open VSX themes", () => {
   });
 
   it("downloads a verified VSIX, reads JSONC includes, and pairs contributed variants", async () => {
-    const zip: Record<string, string> = {};
-    zip["extension/.gitkeep"] = "";
+    const zip = new JSZip();
+    zip.file("extension/.gitkeep", "");
     for (let index = 0; index < 3_000; index += 1) {
-      zip[`extension/node_modules/package-${index}.js`] = "";
+      zip.file(`extension/node_modules/package-${index}.js`, "");
     }
-    zip["extension/themes/base.jsonc"] = `{
+    zip.file(
+      "extension/themes/base.jsonc",
+      `{
         // inherited workbench colors
         "colors": {
           "editor.foreground": "#eeeeee",
@@ -196,15 +198,21 @@ describe("Open VSX themes", () => {
           "editor.findMatchHighlightBackground": "#445566",
           "editor.findMatchHighlightForeground": "#ffffff",
         },
-      }`;
-    zip["extension/themes/demo-dark.json"] = `{
+      }`,
+    );
+    zip.file(
+      "extension/themes/demo-dark.json",
+      `{
         "include": "./base.jsonc",
         "colors": {
           "editor.background": "#111111",
           "editor.findMatchHighlightBackground": "#ffffff20"
         }
-      }`;
-    zip["extension/themes/demo-light.json"] = `{
+      }`,
+    );
+    zip.file(
+      "extension/themes/demo-light.json",
+      `{
         "colors": {
           "editor.background": "#fafafa",
           "editor.foreground": "#222222",
@@ -214,8 +222,11 @@ describe("Open VSX themes", () => {
           "editor.findMatchHighlightBackground": "#bbddff",
           "editor.findMatchHighlightForeground": "#112233"
         }
-      }`;
-    zip["extension/themes/demo.json"] = `{
+      }`,
+    );
+    zip.file(
+      "extension/themes/demo.json",
+      `{
         "colors": {
           "editor.background": "#181818",
           "editor.foreground": "#eeeeee",
@@ -223,7 +234,8 @@ describe("Open VSX themes", () => {
           "input.background": "#334155",
           "input.border": "#64748b"
         }
-      }`;
+      }`,
+    );
     const packagedManifest = {
       publisher: "demo",
       name: "theme",
@@ -239,14 +251,17 @@ describe("Open VSX themes", () => {
     };
     let packageBytes = new ArrayBuffer(0);
     let checksum = "";
-    const rebuildPackage = () => {
-      zip["extension/package.json"] = JSON.stringify(packagedManifest);
-      packageBytes = zipFixture(zip, { comment: `PK\u0005\u0006${"x".repeat(26)}` }).buffer;
+    const rebuildPackage = async () => {
+      zip.file("extension/package.json", JSON.stringify(packagedManifest));
+      packageBytes = await zip.generateAsync({
+        type: "arraybuffer",
+        comment: `PK\u0005\u0006${"x".repeat(26)}`,
+      });
       checksum = [...sha256(new Uint8Array(packageBytes))]
         .map((byte) => byte.toString(16).padStart(2, "0"))
         .join("");
     };
-    rebuildPackage();
+    await rebuildPackage();
     const manifest = {
       contributes: { themes: [{ label: "Wrong", path: "./themes/missing.json" }] },
     };
@@ -310,7 +325,7 @@ describe("Open VSX themes", () => {
     packagedManifest.contributes.themes[0]!.label = "Renamed Dark";
     packagedManifest.contributes.themes[1]!.label = "Renamed Light";
     packagedManifest.contributes.themes[2]!.label = "Renamed Solo";
-    rebuildPackage();
+    await rebuildPackage();
     const renamedThemes = await importOpenVsxThemeExtension(extension);
     expect(renamedThemes.map((theme) => theme.id)).toEqual(themes.map((theme) => theme.id));
 
@@ -319,7 +334,7 @@ describe("Open VSX themes", () => {
       uiTheme: "vs-dark",
       path: "./themes/demo.json",
     });
-    rebuildPackage();
+    await rebuildPackage();
     const duplicatePathThemes = await importOpenVsxThemeExtension(extension);
     expect(new Set(duplicatePathThemes.map((theme) => theme.id)).size).toBe(
       duplicatePathThemes.length,
@@ -342,94 +357,23 @@ describe("Open VSX themes", () => {
     expect(oversizedGraphemeThemes[0]?.collection?.label).toBe(extension.collectionId);
 
     packagedManifest.contributes.themes[2]!.path = "./themes/missing.json";
-    rebuildPackage();
+    await rebuildPackage();
     await expect(importOpenVsxThemeExtension(extension)).rejects.toThrow(
       "could not be imported safely",
     );
     packagedManifest.contributes.themes[2]!.path = "./themes/demo.json";
 
     packagedManifest.license = "Proprietary";
-    rebuildPackage();
+    await rebuildPackage();
     await expect(importOpenVsxThemeExtension(extension)).rejects.toThrow(
       "does not match its advertised license",
     );
 
     Reflect.deleteProperty(packagedManifest, "license");
-    rebuildPackage();
+    await rebuildPackage();
     await expect(importOpenVsxThemeExtension(extension)).rejects.toThrow(
       "does not match its advertised license",
     );
-  });
-
-  it("aborts mid-entry when the signal fires while inflating a packaged theme file", async () => {
-    // Varied JSONC comments keep the deflated entry above 128 KiB without triggering the zip-bomb ratio cap.
-    const commentLines = Array.from(
-      { length: 4_000 },
-      (_, index) => `// token-${index}-${((index * 2654435761) >>> 0).toString(36)}\n`,
-    ).join("");
-    const themeJson = `{"name":"Demo","colors":{"editor.background":"#111111","editor.foreground":"#eeeeee"}}\n${commentLines}`;
-    const packageJson = JSON.stringify({
-      publisher: "demo",
-      name: "theme",
-      version: "1.0.0",
-      license: "MIT",
-      contributes: { themes: [{ label: "Demo", uiTheme: "vs-dark", path: "./themes/dark.json" }] },
-    });
-    const packageBytes = zipFixture(
-      {
-        "extension/package.json": packageJson,
-        "extension/themes/dark.json": themeJson,
-      },
-      { deflate: true },
-    );
-    const checksum = [...sha256(packageBytes)]
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("");
-    const controller = new AbortController();
-    const extension: OpenVsxThemeExtension = {
-      collectionId: "open-vsx:demo.theme",
-      id: "demo.theme",
-      name: "Demo Theme",
-      publisher: "demo",
-      description: "",
-      downloadCount: 1,
-      iconUrl: null,
-      sourceUrl: null,
-      license: "MIT",
-      manifestUrl: `${ASSET_ROOT}/package.json`,
-      sha256Url: `${ASSET_ROOT}/demo.theme-1.0.0.sha256`,
-      version: "1.0.0",
-      vsixUrl: `${ASSET_ROOT}/demo.theme-1.0.0.vsix`,
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) => {
-        const url = String(input);
-        if (url === extension.manifestUrl) return new Response(packageJson);
-        if (url === extension.sha256Url) return new Response(checksum);
-        return new Response(packageBytes);
-      }),
-    );
-
-    const originalDecode = TextDecoder.prototype.decode;
-    let streamedThemeChunks = 0;
-    using _decode = vi.spyOn(TextDecoder.prototype, "decode").mockImplementation(function (
-      this: TextDecoder,
-      input,
-      options,
-    ) {
-      const result = originalDecode.call(this, input, options);
-      if (options?.stream && result.includes('"editor.background"')) {
-        streamedThemeChunks += 1;
-        controller.abort();
-      }
-      return result;
-    });
-
-    await expect(importOpenVsxThemeExtension(extension, controller.signal)).rejects.toMatchObject({
-      name: "AbortError",
-    });
-    expect(streamedThemeChunks).toBe(1);
   });
 
   it("rejects a package whose Open VSX checksum does not match", async () => {

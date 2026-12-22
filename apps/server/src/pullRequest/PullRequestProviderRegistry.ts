@@ -2,7 +2,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { SourceControlProviderKind } from "@onicode/contracts";
-import { routineSpan } from "@onicode/shared/routineSpan";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import type { PullRequestProviderApi } from "@onicode/source-control-core/server/PullRequestProvider";
@@ -29,7 +28,7 @@ export function fromProviders(
 export const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   return PullRequestProviderRegistry.of({
-    get: Effect.fn("PullRequestProviderRegistry.get", { attributes: routineSpan })((kind) =>
+    get: Effect.fn("PullRequestProviderRegistry.get")((kind) =>
       drivers.get(kind).pipe(Effect.map((instance) => instance?.pullRequests ?? null)),
     ),
     loaded: () => drivers.loaded().flatMap((instance) => instance.pullRequests ?? []),

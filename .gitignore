@@ -7,10 +7,6 @@ node_modules
 apps/*/dist
 apps/*/dist-exe
 infra/*/dist
-infra/*/.cloudflare
-.dev.vars*
-!.dev.vars.example
-google-services.json
 .astro
 packages/*/dist
 .env
@@ -18,7 +14,6 @@ packages/*/dist
 build/
 .logs/
 release/
-!scripts/release/
 release-mock/
 .onicode
 .idea/
@@ -46,7 +41,6 @@ artifacts/mobile-behavior/
 scripts/.e2e/
 .github/pr-assets/
 native/**/target/
-native/**/.build/
 node_modules/
 .alchemy/
 *.log
@@ -56,7 +50,4 @@ node_modules/
 # pnpm content-addressable store; never belongs in the repo.
 .pnpm-store/
 
-# ccache directory the release workflow keeps between runs.
-/.ccache/
-/.claude/worktrees/
 /packages/ssh/.ssh-launcher-test-*/

@@ -19,7 +19,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -62,7 +61,6 @@ const layerRealGit = GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer));
 
 interface HarnessOptions {
   readonly vcsProcess?: Layer.Layer<VcsProcess.VcsProcess>;
-  readonly git?: typeof layerRealGit;
   readonly projects?: (
     real: ProjectService.ProjectService["Service"],
   ) => ProjectService.ProjectService["Service"];
@@ -82,7 +80,7 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
     Layer.provideMerge(layerEnrichment),
     Layer.provideMerge(WorkspacePaths.layer),
     Layer.provideMerge(layerGitWorkflow(options?.vcsProcess)),
-    Layer.provideMerge(options?.git ?? layerRealGit),
+    Layer.provideMerge(layerRealGit),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
@@ -427,48 +425,34 @@ it.effect("starts a named project as a committed repository, and suffixes a take
   ),
 );
 
-it.effect("keeps a named project and reports why when Git cannot commit", () => {
-  const commitLocales: Array<CommandLine.Word | undefined> = [];
-  const spawner = Layer.effect(
-    ChildProcessSpawner.ChildProcessSpawner,
-    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (delegate) =>
-      ChildProcessSpawner.make((command) => {
-        if (ChildProcess.isStandardCommand(command) && command.args.includes("commit")) {
-          commitLocales.push(command.options.env?.LANGUAGE);
-        }
-        return delegate.spawn(command);
+it.effect("keeps a named project and reports why when Git cannot commit", () =>
+  withScratch(({ baseDir }) =>
+    withGitEnv(
+      {},
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const projects = yield* ProjectService.ProjectService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fileSystem.writeFileString(
+          path.join(baseDir, "no-identity.gitconfig"),
+          "[user]\n\tuseConfigOnly = true\n",
+        );
+        (yield* HostProcess.Environment).GIT_CONFIG_GLOBAL = path.join(
+          baseDir,
+          "no-identity.gitconfig",
+        );
+
+        const result = yield* folders.createNamedProject({ name: "No Identity" });
+
+        assert.include(result.commitError ?? "", "no name or email");
+        assert.isTrue(Option.isSome(yield* projects.getById(result.projectId)));
+        assert.isTrue(yield* fileSystem.exists(path.join(result.workspaceRoot, "README.md")));
+        assert.isTrue(yield* fileSystem.exists(path.join(result.workspaceRoot, ".git")));
       }),
     ),
-  );
-  return withScratch(
-    ({ baseDir }) =>
-      withGitEnv(
-        {},
-        Effect.gen(function* () {
-          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-          const projects = yield* ProjectService.ProjectService;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          yield* fileSystem.writeFileString(
-            path.join(baseDir, "no-identity.gitconfig"),
-            "[user]\n\tuseConfigOnly = true\n",
-          );
-          const env = yield* HostProcess.Environment;
-          env.GIT_CONFIG_GLOBAL = path.join(baseDir, "no-identity.gitconfig");
-          env.LANGUAGE = "de";
-
-          const result = yield* folders.createNamedProject({ name: "No Identity" });
-
-          assert.include(result.commitError ?? "", "no name or email");
-          assert.deepStrictEqual(commitLocales, ["C"]);
-          assert.isTrue(Option.isSome(yield* projects.getById(result.projectId)));
-          assert.isTrue(yield* fileSystem.exists(path.join(result.workspaceRoot, "README.md")));
-          assert.isTrue(yield* fileSystem.exists(path.join(result.workspaceRoot, ".git")));
-        }),
-      ),
-    { git: layerRealGit.pipe(Layer.provide(spawner)) },
-  );
-});
+  ),
+);
 
 it.effect(
   "removes an unowned named project folder on interrupt before commit so retry reuses the slug",

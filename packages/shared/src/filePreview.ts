@@ -1,5 +1,3 @@
-import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
 import {
   audioMimeTypeFromExtension,
   isWorkspaceImagePreviewPath,
@@ -14,7 +12,28 @@ export {
 import { GENERIC_MIME_TYPES } from "./image.ts";
 import { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
 export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
+import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
+
+const EPUB_PREVIEW_PATH = "/epub-preview.html";
+
+export function epubPreviewRequest(url: URL): { src: string; name: string } | null {
+  const params = new URLSearchParams(url.hash.slice(1));
+  const path = params.get("file");
+  if (!path?.startsWith("/api/assets/")) return null;
+  const asset = parseUrl(path, url.origin);
+  if (asset?.origin !== url.origin || !asset.pathname.startsWith("/api/assets/")) return null;
+  return { src: asset.href, name: params.get("name")?.slice(0, 300) || "EPUB" };
+}
+
+export function epubPreviewUrl(uri: string, name: string) {
+  const asset = parseUrl(uri);
+  if (!asset || (asset.protocol !== "https:" && asset.protocol !== "http:")) return null;
+  if (!asset.pathname.startsWith("/api/assets/") || asset.username || asset.password) return null;
+  const viewer = new URL(EPUB_PREVIEW_PATH, asset.origin);
+  viewer.hash = new URLSearchParams({ file: asset.pathname + asset.search, name }).toString();
+  return viewer.href;
+}
 
 export type FilePreviewKind =
   | "image"
@@ -49,10 +68,8 @@ export function filePreviewKind(
   const basename = name.split(/[\\/]/).at(-1) ?? "";
   const generic = !mime || GENERIC_MIME_TYPES.has(mime) || mime === "text/plain";
   const richDocuments = options?.richDocuments !== false;
-  const office = officePreviewKind(file);
-  if (office && richDocuments) return office;
-  // Without a rich renderer RTF would show as raw markup, so it goes to the OS viewer.
-  if (office === "rtf") return "unsupported";
+  const office = richDocuments ? officePreviewKind(file) : null;
+  if (office) return office;
   const binary = binaryPreviewKind(file);
   if (binary) return binary;
   if (mime === "application/pdf") return "pdf";
@@ -84,6 +101,7 @@ export function filePreviewKind(
     if (/^\.(md|markdown|mdown|mkd|mdx)$/.test(extension)) return "markdown";
     if (richDocuments && /^\.(mmd|mermaid)$/.test(extension)) return "mermaid";
     if (richDocuments && isWorkspaceFontPreviewPath(name)) return "font";
+    if (richDocuments && extension === ".rtf") return "text";
     const media = mediaMimeTypeFromExtension(extension);
     if (media?.startsWith("image/")) return "image";
     if (media?.startsWith("video/")) return "video";
@@ -214,25 +232,14 @@ function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
   }
 }
 
-/** The bytes arrived but cannot be shown as text; retrying does not change that. */
-export class FilePreviewDecodeError extends Schema.TaggedError<FilePreviewDecodeError>()(
-  "FilePreviewDecodeError",
-  { message: Schema.String, i18nMessage: Schema.Array(Schema.String) },
-) {}
-
-const decodeError = (text: string) =>
-  new FilePreviewDecodeError({ message: text, i18nMessage: [text] });
-
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
   const bounded = bytes.subarray(0, FILE_TEXT_PREVIEW_MAX_BYTES);
   if (bounded.some((byte) => byte === 0))
-    throw decodeError(msg("This file contains binary data and cannot be shown as text."));
+    throw new Error("This file contains binary data and cannot be shown as text.");
   const isTruncated = truncated || bytes.length > bounded.length;
   const text = decodeBoundedText(bounded, isTruncated);
   if (text === null)
-    throw decodeError(
-      msg("This file is not UTF-8 text. Open it in another app to view its contents."),
-    );
+    throw new Error("This file is not UTF-8 text. Open it in another app to view its contents.");
   return { text, truncated: isTruncated };
 }
 

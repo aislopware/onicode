@@ -4,21 +4,19 @@ import { Pressable, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
-import { resolveEnvironmentThemeColors } from "@onicode/shared/themePalettes";
-import {
-  mixThemePreviewBase,
-  STANDARD_THEME_PREVIEW_COLORS,
-  THEME_PREVIEW_RENDER_SPECS,
-} from "@onicode/shared/themePreview";
+import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@onicode/shared/themePreview";
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
 import {
+  getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
   type MobileThemeAppearance,
   type MobileThemeId,
+  type MobileThemeIds,
   type MobileThemeMode,
 } from "../../../../lib/mobileTheme";
+import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import type { MessageResolver } from "../../../../i18n/messages";
 import { cn } from "../../../../lib/cn";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
@@ -57,24 +55,12 @@ const PreviewOrb = memo(function PreviewOrb(props: {
   const idPrefix = useId().replaceAll(":", "");
   const accentGradientId = `${idPrefix}-accent-glow`;
   const actionGradientId = `${idPrefix}-action-glow`;
-  const { systemColorPalettes, publishedEnvironmentThemes } = useAppearancePreferences();
+  const { systemColorPalettes } = useAppearancePreferences();
   const palette = systemColorPalettes?.[props.appearance];
-  const syncedTheme = publishedEnvironmentThemes.find(
-    (candidate) => candidate.id === props.themeId,
-  );
   const colors =
     props.themeId === "material-you" && palette
       ? { canvas: palette.surface, accent: palette.primary, messageAction: palette.tertiary }
-      : syncedTheme !== undefined
-        ? (() => {
-            const resolved = resolveEnvironmentThemeColors(syncedTheme, props.appearance);
-            return {
-              canvas: resolved.canvas,
-              accent: resolved.accent,
-              messageAction: resolved.messageAction,
-            };
-          })()
-        : STANDARD_THEME_PREVIEW_COLORS[props.appearance];
+      : getMobileThemePreviewColors(props.themeId, props.appearance);
   const spec = THEME_PREVIEW_RENDER_SPECS[props.appearance];
   const accentRadius = Math.hypot(
     Math.max(spec.accent.center[0], 1 - spec.accent.center[0]),
@@ -248,18 +234,18 @@ function PreviewPane(props: { readonly compact?: boolean }) {
   );
 }
 
-function ModePreview(props: { readonly mode: MobileThemeMode }) {
+function ModePreview(props: { readonly mode: MobileThemeMode; readonly themeIds: MobileThemeIds }) {
   const { themeVariablesByAppearance } = useAppearancePreferences();
   if (props.mode === "system") {
     return (
       <View className="h-24 w-14 self-center rounded-[16px] border-[1.5px] border-border bg-drawer p-[3px]">
         <View className="flex-1 flex-row overflow-hidden rounded-[11px]">
-          <ScopedTheme theme="light">
+          <ScopedTheme theme={getMobileUniwindThemeName(props.themeIds.light, "light")}>
             <ScopedVariables variables={themeVariablesByAppearance.light}>
               <PreviewPane compact />
             </ScopedVariables>
           </ScopedTheme>
-          <ScopedTheme theme="dark">
+          <ScopedTheme theme={getMobileUniwindThemeName(props.themeIds.dark, "dark")}>
             <ScopedVariables variables={themeVariablesByAppearance.dark}>
               <PreviewPane compact />
             </ScopedVariables>
@@ -271,7 +257,7 @@ function ModePreview(props: { readonly mode: MobileThemeMode }) {
   }
 
   return (
-    <ScopedTheme theme={props.mode}>
+    <ScopedTheme theme={getMobileUniwindThemeName(props.themeIds[props.mode], props.mode)}>
       <View className="h-24 w-14 self-center rounded-[16px] border-[1.5px] border-border bg-drawer p-[3px]">
         <View className="flex-1 flex-row overflow-hidden rounded-[11px]">
           <ScopedVariables variables={themeVariablesByAppearance[props.mode]}>
@@ -290,6 +276,7 @@ function ModeCard(props: {
   readonly mode: MobileThemeMode;
   readonly onPress: () => void;
   readonly selected: boolean;
+  readonly themeIds: MobileThemeIds;
 }) {
   const gt = useGT();
   return (
@@ -306,7 +293,7 @@ function ModeCard(props: {
       disabled={props.disabled}
       onPress={props.onPress}
     >
-      <ModePreview mode={props.mode} />
+      <ModePreview mode={props.mode} themeIds={props.themeIds} />
       <Text
         className={
           props.selected
@@ -335,17 +322,7 @@ export function ThemeAppearanceSection() {
     themeIds,
     themeMode,
     systemColorsAvailable,
-    publishedEnvironmentThemes,
   } = useAppearancePreferences();
-  const builtInOptions = MOBILE_THEME_OPTIONS.filter(
-    (theme) => theme.id !== "material-you" || systemColorsAvailable,
-  );
-  const themeOptions: ReadonlyArray<{ readonly id: MobileThemeId; readonly label: string }> = [
-    ...builtInOptions,
-    ...publishedEnvironmentThemes
-      .filter((theme) => !builtInOptions.some((builtIn) => builtIn.id === theme.id))
-      .map((theme) => ({ id: theme.id, label: theme.name })),
-  ];
 
   return (
     <View className="gap-6">
@@ -360,30 +337,31 @@ export function ThemeAppearanceSection() {
               mode={mode.id}
               onPress={() => setThemeMode(mode.id)}
               selected={mode.id === themeMode}
+              themeIds={themeIds}
             />
           ))}
         </View>
       </View>
 
-      {themeOptions.length > 1 ? (
-        <View className="gap-3">
-          <SectionLabel>{gt`Themes`}</SectionLabel>
-          <View className="flex-row flex-wrap gap-3">
-            {themeOptions.map((theme) => (
-              <ThemeCard
-                disabled={!isReady}
-                key={theme.id}
-                label={themeName(theme, m)}
-                darkSelected={theme.id === themeIds.dark}
-                lightSelected={theme.id === themeIds.light}
-                onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
-                onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
-                themeId={theme.id}
-              />
-            ))}
-          </View>
+      <View className="gap-3">
+        <SectionLabel>{gt`Themes`}</SectionLabel>
+        <View className="flex-row flex-wrap gap-3">
+          {MOBILE_THEME_OPTIONS.filter(
+            (theme) => theme.id !== "material-you" || systemColorsAvailable,
+          ).map((theme) => (
+            <ThemeCard
+              disabled={!isReady}
+              key={theme.id}
+              label={themeName(theme, m)}
+              darkSelected={theme.id === themeIds.dark}
+              lightSelected={theme.id === themeIds.light}
+              onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
+              onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
+              themeId={theme.id}
+            />
+          ))}
         </View>
-      ) : null}
+      </View>
     </View>
   );
 }

@@ -6,10 +6,14 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
         const LIGHT_BACKGROUND = "#ffffff";
-        const DARK_BACKGROUND = "#121213";
+        const DARK_BACKGROUND = "#000000";
         const CUSTOM_THEMES_STORAGE_KEY = "onicode:themes:v1";
         const ENVIRONMENT_THEMES_STORAGE_KEY = "onicode:environment-themes:v1";
         const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "onicode:theme-follow-system";
@@ -22,7 +26,7 @@
             accent: "#4f46e5",
           },
           dark: {
-            background: "#121213",
+            background: "#000000",
             foreground: "#f5f5f5",
             accent: "#818cf8",
           },
@@ -33,19 +37,119 @@
         // app colors before React mounts.
         const DEFAULT_THEME_PALETTES = {
           light: {
-            background: "#fafafb",
-            foreground: "#27272a",
-            accent: "#3b5de8",
-            chrome: "#fafafb",
+            background: "oklch(0.982446 0.010114 325.653)",
+            foreground: "oklch(0.325698 0.116116 325.037)",
+            accent: "oklch(0.591646 0.217985 0.584)",
+            chrome: "oklch(0.982446 0.010114 325.653)",
           },
           dark: {
-            background: "#121213",
-            foreground: "#f5f5f5",
-            accent: "#456af6",
-            chrome: "#121213",
+            background: "oklch(0.22813 0.020366 307.469)",
+            foreground: "oklch(0.980735 0.004092 301.426)",
+            accent: "oklch(0.460685 0.185347 4.099)",
+            chrome: "oklch(0.22813 0.020366 307.469)",
           },
         };
-        const RESERVED_THEME_IDS = ["system", "light", "dark"];
+        // Keep this small boot-time copy in sync with the built-in palettes so
+        // the selected theme is visible before the app has mounted.
+        const BUILT_IN_THEME_PALETTES = {
+          "t3-chat": {
+            light: {
+              background: "oklch(0.982446 0.010114 325.653)",
+              foreground: "oklch(0.325698 0.116116 325.037)",
+              accent: "oklch(0.591646 0.217985 0.584)",
+              chrome: "oklch(0.982446 0.010114 325.653)",
+            },
+            dark: {
+              background: "oklch(0.22813 0.020366 307.469)",
+              foreground: "oklch(0.980735 0.004092 301.426)",
+              accent: "oklch(0.460685 0.185347 4.099)",
+              chrome: "oklch(0.22813 0.020366 307.469)",
+            },
+          },
+          grove: {
+            light: {
+              background: "oklch(0.972369 0.005497 157.15)",
+              foreground: "oklch(0.222003 0.03479 328.979)",
+              accent: "oklch(0.523295 0.112292 158.089)",
+              chrome: "oklch(0.972369 0.005497 157.15)",
+            },
+            dark: {
+              background: "oklch(0.260865 0.02152 162.75)",
+              foreground: "oklch(0.990339 0.008411 325.64)",
+              accent: "oklch(0.796228 0.133058 157.319)",
+              chrome: "oklch(0.260865 0.02152 162.75)",
+            },
+          },
+          ocean: {
+            light: {
+              background: "oklch(0.974199 0.002856 241.597)",
+              foreground: "oklch(0.222003 0.03479 328.979)",
+              accent: "oklch(0.536684 0.120219 247.01)",
+              chrome: "oklch(0.974199 0.002856 241.597)",
+            },
+            dark: {
+              background: "oklch(0.242641 0.024125 250.573)",
+              foreground: "oklch(0.990339 0.008411 325.64)",
+              accent: "oklch(0.758933 0.105833 241.548)",
+              chrome: "oklch(0.242641 0.024125 250.573)",
+            },
+          },
+          ember: {
+            light: {
+              background: "oklch(0.976527 0.002685 60.725)",
+              foreground: "oklch(0.222003 0.03479 328.979)",
+              accent: "oklch(0.552831 0.129438 44.656)",
+              chrome: "oklch(0.976527 0.002685 60.725)",
+            },
+            dark: {
+              background: "oklch(0.245899 0.019144 42.044)",
+              foreground: "oklch(0.990339 0.008411 325.64)",
+              accent: "oklch(0.762174 0.124117 52.082)",
+              chrome: "oklch(0.245899 0.019144 42.044)",
+            },
+          },
+          iris: {
+            light: {
+              background: "oklch(0.976531 0.003855 303.226)",
+              foreground: "oklch(0.222003 0.03479 328.979)",
+              accent: "oklch(0.525348 0.15373 294.176)",
+              chrome: "oklch(0.976531 0.003855 303.226)",
+            },
+            dark: {
+              background: "oklch(0.225975 0.031062 293.741)",
+              foreground: "oklch(0.990339 0.008411 325.64)",
+              accent: "oklch(0.671712 0.169136 293.929)",
+              chrome: "oklch(0.225975 0.031062 293.741)",
+            },
+          },
+        };
+        const BUILT_IN_THEME_MODES = Object.fromEntries(
+          Object.entries(BUILT_IN_THEME_PALETTES).map(([id, palettes]) => [
+            id,
+            Object.keys(palettes),
+          ]),
+        );
+        const RESERVED_THEME_IDS = [
+          "system",
+          "light",
+          "dark",
+          "t3-chat",
+          "grove",
+          "ocean",
+          "ember",
+          "iris",
+          "t3-chat-dark",
+          "oni-grove",
+          "oni-ocean",
+          "oni-ember",
+          "oni-iris",
+        ];
+        const setThemeColor = (color) => {
+          for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+            meta.setAttribute("content", color);
+          }
+        };
+
         // The runtime decodes the same literal CSS formats into OKLCH. Keep
         // contextual colors out: they cannot be resolved from stored data.
         const SYSTEM_COLOR_KEYWORD =
@@ -117,13 +221,26 @@
         try {
           const storedTheme = window.localStorage.getItem("onicode:theme");
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-          const themeId = storedTheme ?? "";
-          const customTheme = findCustomTheme(themeId);
-          const themeModes = customTheme
-            ? ["light", "dark"].filter(
-                (mode) => mode === customTheme.appearance || customTheme.variants?.[mode],
-              )
-            : null;
+          const LEGACY_THEME_IDS = {
+            "t3-chat-dark": "t3-chat",
+            "oni-grove": "grove",
+            "oni-ocean": "ocean",
+            "oni-ember": "ember",
+            "oni-iris": "iris",
+          };
+          const isLegacyT3ChatDark = storedTheme === "t3-chat-dark";
+          const themeId =
+            storedTheme === null ? "" : (LEGACY_THEME_IDS[storedTheme] ?? storedTheme);
+          const legacyMode = isLegacyT3ChatDark ? "dark" : null;
+          const builtInModes = BUILT_IN_THEME_MODES[themeId] ?? null;
+          const customTheme = builtInModes ? null : findCustomTheme(themeId);
+          const themeModes =
+            builtInModes ??
+            (customTheme
+              ? ["light", "dark"].filter(
+                  (mode) => mode === customTheme.appearance || customTheme.variants?.[mode],
+                )
+              : null);
           const isKnownTheme =
             storedTheme === "light" ||
             storedTheme === "dark" ||
@@ -137,7 +254,8 @@
             THEME_APPEARANCE_MODE_STORAGE_KEY,
           );
           const storedFollowSystem = window.localStorage.getItem(THEME_FOLLOW_SYSTEM_STORAGE_KEY);
-          const preferenceMode = theme === "light" || theme === "dark" ? theme : baseAppearance;
+          const preferenceMode =
+            theme === "light" || theme === "dark" ? theme : (legacyMode ?? baseAppearance);
           const appearanceMode = isThemePreferenceMode(storedAppearanceMode)
             ? storedAppearanceMode
             : storedFollowSystem === "true"
@@ -159,14 +277,18 @@
             );
             const candidate = isRecord(halvesRaw) ? halvesRaw[wantedMode] : null;
             if (typeof candidate === "string") {
-              const halfCustom = findCustomTheme(candidate);
-              const halfModes = halfCustom
-                ? ["light", "dark"].filter(
-                    (mode) => mode === halfCustom.appearance || halfCustom.variants?.[mode],
-                  )
-                : null;
+              const halfId = LEGACY_THEME_IDS[candidate] ?? candidate;
+              const halfBuiltIn = BUILT_IN_THEME_MODES[halfId] ?? null;
+              const halfCustom = halfBuiltIn ? null : findCustomTheme(halfId);
+              const halfModes =
+                halfBuiltIn ??
+                (halfCustom
+                  ? ["light", "dark"].filter(
+                      (mode) => mode === halfCustom.appearance || halfCustom.variants?.[mode],
+                    )
+                  : null);
               if (halfModes && halfModes.includes(wantedMode)) {
-                halfThemeId = candidate;
+                halfThemeId = halfId;
                 halfCustomTheme = halfCustom;
               }
             }
@@ -188,19 +310,27 @@
                 : appearanceMode === "system"
                   ? prefersDark
                   : appearanceMode === "dark";
+          const effectiveIsThemed = halfThemeId !== null || isThemed;
+          const effectiveThemeId = halfThemeId ?? themeId;
           const effectiveCustomTheme = halfThemeId !== null ? halfCustomTheme : customTheme;
           const effectiveThemeMode = halfThemeId !== null ? wantedMode : themeMode;
-          const customColors = effectiveCustomTheme
-            ? effectiveThemeMode === effectiveCustomTheme.appearance
-              ? effectiveCustomTheme.colors
-              : (effectiveCustomTheme.variants?.[effectiveThemeMode] ?? effectiveCustomTheme.colors)
-            : null;
+          const customColors =
+            effectiveIsThemed && effectiveCustomTheme
+              ? effectiveThemeMode === effectiveCustomTheme.appearance
+                ? effectiveCustomTheme.colors
+                : (effectiveCustomTheme.variants?.[effectiveThemeMode] ??
+                  effectiveCustomTheme.colors)
+              : null;
           const customDefaults =
             effectiveCustomTheme && effectiveThemeMode
               ? DEFAULT_THEME_PALETTES[effectiveThemeMode]
               : null;
           // The runtime tolerates individual malformed colors, so fall back
           // per role rather than dropping the theme.
+          const builtInSplash =
+            effectiveIsThemed && !effectiveCustomTheme && effectiveThemeMode
+              ? (BUILT_IN_THEME_PALETTES[effectiveThemeId]?.[effectiveThemeMode] ?? null)
+              : null;
           const fallbackSplash = isDark ? SPLASH_COLORS.dark : SPLASH_COLORS.light;
           const customSplash = customColors
             ? {
@@ -215,8 +345,10 @@
                   : (customDefaults?.accent ?? fallbackSplash.accent),
               }
             : null;
-          if (effectiveCustomTheme) {
-            document.documentElement.dataset.themeId = effectiveCustomTheme.id;
+          if (effectiveIsThemed) {
+            document.documentElement.dataset.themeId = effectiveCustomTheme
+              ? effectiveCustomTheme.id
+              : effectiveThemeId;
           } else {
             delete document.documentElement.dataset.themeId;
           }
@@ -233,16 +365,19 @@
             ? isThemeColor(customColors.chrome)
               ? customColors.chrome
               : (customDefaults?.chrome ?? fallbackSplash.background)
-            : isDark
-              ? DARK_BACKGROUND
-              : LIGHT_BACKGROUND;
+            : builtInSplash
+              ? builtInSplash.chrome
+              : isDark
+                ? DARK_BACKGROUND
+                : LIGHT_BACKGROUND;
           document.documentElement.style.backgroundColor = chromeColor;
           if (hasSelection) {
-            const splashColors = customSplash ?? fallbackSplash;
+            const splashColors = customSplash ?? builtInSplash ?? fallbackSplash;
             for (const [name, value] of Object.entries(splashColors)) {
               document.documentElement.style.setProperty(`--boot-${name}`, value);
             }
           }
+          setThemeColor(chromeColor);
         } catch {
           let prefersDark = true;
           try {
@@ -253,6 +388,7 @@
           document.documentElement.classList.toggle("dark", prefersDark);
           const fallbackColor = prefersDark ? DARK_BACKGROUND : LIGHT_BACKGROUND;
           document.documentElement.style.backgroundColor = fallbackColor;
+          setThemeColor(fallbackColor);
         }
       })();
     </script>
@@ -273,7 +409,7 @@
       }
 
       html.dark body {
-        background: #121213;
+        background: #000000;
         color: #f5f5f5;
       }
 
@@ -293,12 +429,25 @@
         color: var(--boot-foreground);
       }
 
+      #boot-shell-card {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 96px;
+        height: 96px;
+      }
+
+      #boot-shell-logo {
+        width: 64px;
+        height: 64px;
+        object-fit: contain;
+      }
+
       #boot-shell-progress {
-        position: fixed;
-        z-index: 2147483647;
-        bottom: 32px;
-        left: 50%;
-        transform: translateX(-50%);
+        position: absolute;
+        top: calc(100% + 8px);
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -350,33 +499,6 @@
         line-height: 1.4;
       }
 
-      :root:has(#boot-splash) #boot-shell-progress {
-        color: #f7efe6;
-      }
-
-      /* Sits above #root so it can dissolve over the mounted app. Clicks pass through it. */
-      #boot-splash {
-        position: fixed;
-        z-index: 2147483646;
-        inset: 0;
-        overflow: hidden;
-        pointer-events: none;
-      }
-
-      #boot-splash-mark,
-      #boot-splash-scene {
-        position: absolute;
-        image-rendering: pixelated;
-      }
-
-      /* The first frame, painted before any script loads: the oni where the scene will draw it. */
-      #boot-splash-mark {
-        top: var(--boot-splash-y);
-        left: var(--boot-splash-x);
-        width: calc(16 * var(--boot-splash-cell));
-        height: calc(14 * var(--boot-splash-cell));
-      }
-
       /* App CSS locks body and #root scrolling once main loads, so the error screen scrolls itself. */
       #boot-shell:has(> #boot-error) {
         height: 100%;
@@ -400,7 +522,7 @@
 
       html.dark #boot-error {
         --boot-error-fg: #f5f5f5;
-        --boot-error-bg: #121213;
+        --boot-error-bg: #000000;
       }
 
       html[data-theme-selected="true"] #boot-error {
@@ -608,73 +730,35 @@
     </style>
     <script>
       // Desktop's preload injects branding before page scripts. Titling before the <title> below
-      // parses keeps Electron from showing the bare web build name first.
+      // parses keeps Electron from reporting the web build's channel to the window first.
       const desktopDisplayName = window.desktopBridge?.getAppBranding?.()?.displayName;
       if (desktopDisplayName) document.title = desktopDisplayName;
     </script>
+    <!-- vite.config.ts stamps the web build's channel into this title. -->
     <title>Onicode</title>
   </head>
   <body>
     <div id="root">
       <div id="boot-shell">
-        <div id="boot-shell-progress" hidden>
-          <p id="boot-shell-progress-title">Finishing update</p>
-          <div id="boot-shell-progress-track" aria-hidden="true">
-            <div id="boot-shell-progress-step"></div>
-            <div id="boot-shell-progress-done"></div>
+        <div id="boot-shell-card" aria-label="Onicode splash screen">
+          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="Onicode" />
+          <div id="boot-shell-progress" hidden>
+            <p id="boot-shell-progress-title">Finishing update</p>
+            <div id="boot-shell-progress-track" aria-hidden="true">
+              <div id="boot-shell-progress-step"></div>
+              <div id="boot-shell-progress-done"></div>
+            </div>
+            <p id="boot-shell-progress-meta">
+              <span id="boot-shell-progress-count" role="status"></span
+              ><span id="boot-shell-progress-elapsed" aria-hidden="true"></span>
+            </p>
+            <p id="boot-shell-progress-hint" hidden>
+              This step can take a while with a lot of chat history. Onicode opens when it's done.
+            </p>
           </div>
-          <p id="boot-shell-progress-meta">
-            <span id="boot-shell-progress-count" role="status"></span
-            ><span id="boot-shell-progress-elapsed" aria-hidden="true"></span>
-          </p>
-          <p id="boot-shell-progress-hint" hidden>
-            This step can take a while with a lot of chat history. Onicode opens when it's done.
-          </p>
         </div>
       </div>
     </div>
-    <div id="boot-splash" role="img" aria-label="Onicode splash screen">
-      <!-- boot-splash-mark -->
-      <canvas id="boot-splash-scene"></canvas>
-    </div>
-    <script>
-      // Sizes the splash before first paint: one scene pixel is a whole number of device pixels,
-      // at least 224 of them across and 140 down a wide window (120 and 200 for a tall one), so
-      // a short window never cuts the wordmark off. It sizes it again on every resize, since the
-      // desktop shell may maximize the window after this ran; src/bootSplash.ts follows. A reload
-      // in the same window skips the splash.
-      (() => {
-        const splash = document.getElementById("boot-splash");
-        const SEEN_KEY = "onicode:boot-splash-seen";
-        try {
-          if (sessionStorage.getItem(SEEN_KEY)) return splash.remove();
-          sessionStorage.setItem(SEEN_KEY, "1");
-        } catch {
-          // No session storage: the splash plays on every load.
-        }
-        const layout = () => {
-          if (!splash.isConnected) return removeEventListener("resize", layout);
-          const width = window.innerWidth || 1;
-          const height = window.innerHeight || 1;
-          const scale = window.devicePixelRatio || 1;
-          const wide = width >= height;
-          const unit = wide ? 3 : 2;
-          const fit = wide
-            ? Math.min(width / 224, height / 140)
-            : Math.min(width / 120, height / 200);
-          const pixel = Math.max(1, Math.floor(fit * scale)) / scale;
-          const snap = (value) => Math.round(value * scale) / scale;
-          const x = snap(width / 2 - 8 * unit * pixel);
-          const y = snap(height / 2 - 7 * unit * pixel);
-          Object.assign(splash.dataset, { unit, pixel, x, y });
-          splash.style.setProperty("--boot-splash-cell", `${unit * pixel}px`);
-          splash.style.setProperty("--boot-splash-x", `${x}px`);
-          splash.style.setProperty("--boot-splash-y", `${y}px`);
-        };
-        layout();
-        addEventListener("resize", layout);
-      })();
-    </script>
     <script>
       const migrationPanel = document.getElementById("boot-shell-progress");
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
@@ -723,7 +807,6 @@
         void updateMigrationProgress();
       }
     </script>
-    <script type="module" src="/src/bootSplash.ts"></script>
     <script type="module" src="/src/bootstrap.ts"></script>
   </body>
 </html>

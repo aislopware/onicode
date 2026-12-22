@@ -188,7 +188,7 @@ function makeAttemptRandom(seed: SeedState, attempt: number): Model.GenerationRa
   return makeGenerationRandom(state0, state1, state2, state3)
 }
 
-const generateAttempt = <A>(
+const generateAttemptRaw = <A>(
   generator: Model.Generator<A>,
   seed: SeedState,
   attempt: number,
@@ -211,6 +211,16 @@ const generateAttempt = <A>(
     budget: { remaining: generator.minCost + size }
   })
 }
+
+const generateAttempt = <A>(
+  generator: Model.Generator<A>,
+  seed: SeedState,
+  attempt: number,
+  size: number,
+  shrinks: boolean,
+  diagnostics?: Array<GenerationDiagnostic>
+): Effect.Effect<Model.Attempt<A>> =>
+  Model.toEffectGeneration(generateAttemptRaw(generator, seed, attempt, size, shrinks, diagnostics))
 
 const resolveMasterSeed = (seed: string | number | undefined): Effect.Effect<string | number> =>
   seed === undefined ? Random.nextInt : Effect.succeed(seed)
@@ -481,7 +491,7 @@ export const sampleEffect = Effect.fnUntraced(function*<A>(self: Arbitrary<A>, o
   let attemptIndex = 0
   let attemptsSinceYield = 0
   while (values.length < count) {
-    const generated = generateAttempt(self.gen, seedState, attemptIndex++, size, false, diagnostics)
+    const generated = generateAttemptRaw(self.gen, seedState, attemptIndex++, size, false, diagnostics)
     const attempt = Model.isAttempt(generated) ? generated : yield* generated
     if (attempt._tag === "Generated") {
       values.push(attempt.value)
@@ -612,46 +622,24 @@ interface Found<A, E> extends SearchCase<A> {
 
 type SearchResult<A, E> = Passed | Exhausted | Found<A, E>
 
-const largerRetryInterval = 4
-
-// Both search strategies generate attempts in the same order, independently of property evaluation timing.
+// Only the search advances this cursor. Each generated case advances size, while discards retain it.
+// This gives both search strategies the sequential seed and size schedule, independently of evaluation timing.
 const makeSearch = <A>(self: Arbitrary<A>, options: SearchOptions) => {
   const seed = hashSeed(options.seed)
-  const lastRunIndex = options.runs - 1
   const diagnostics: Array<GenerationDiagnostic> = []
   let runs = 0
   let discards = 0
-  let swapBackAt = -1
-  let smallestAcceptedSize = 0
+  let attemptIndex = 0
   return Effect.gen(function*(): Effect.fn.Return<SearchCase<A> | Exhausted> {
-    const scheduledSize = runs === lastRunIndex ? options.size : Math.round(runs * options.size / lastRunIndex)
-    let size = scheduledSize
-    let largerRetrySize = 1
+    const size = options.runs === 1 ? options.size : Math.round(runs * options.size / (options.runs - 1))
     while (true) {
-      let index = runs + discards
-      if (index === swapBackAt) {
-        // Use the displaced candidate even if an earlier attempt already succeeded.
-        index -= index % largerRetryInterval
-      } else if (runs === 0 && size > scheduledSize && index % largerRetryInterval === 0) {
-        // Give the larger size to a seeded candidate so it can also produce null-prototype objects.
-        index += mix32(seed.first ^ index) % largerRetryInterval
-        swapBackAt = index
-      }
-      const generated = generateAttempt(self.gen, seed, index, size, true, diagnostics)
-      const sample = Model.isAttempt(generated) ? generated : yield* generated
+      const index = attemptIndex++
+      const sample = yield* generateAttempt(self.gen, seed, index, size, true, diagnostics)
       if (sample._tag === "Generated") {
-        if (runs === 0 || size < smallestAcceptedSize) smallestAcceptedSize = size
         return { sample, attempt: index, size, runs: ++runs, discards }
       }
       if (++discards > options.maxDiscards) {
         return { _tag: "Exhausted", runs, discards, seed: options.seed, diagnostics: diagnostics.slice() }
-      }
-      if (runs === 0 && scheduledSize < options.size && (discards === 2 || discards % largerRetryInterval === 0)) {
-        // Double at 4, 8, 16, ... discards and reuse that size on intervening larger retries.
-        if (discards === largerRetryInterval * largerRetrySize) largerRetrySize *= 2
-        size = Math.min(largerRetrySize, options.size)
-      } else {
-        size = Math.max(scheduledSize, smallestAcceptedSize)
       }
       if (options.maxOpsBeforeYield <= 1 || discards % options.maxOpsBeforeYield === 0) yield* Effect.yieldNow
     }
@@ -728,8 +716,7 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
   const replay = options?.replay
   if (replay !== undefined) {
     const data = replayData(replay)
-    const generated = generateAttempt(self.gen, hashSeed(data.seed), data.attempt, data.size, true)
-    const attempt = Model.isAttempt(generated) ? generated : yield* generated
+    const attempt = yield* generateAttempt(self.gen, hashSeed(data.seed), data.attempt, data.size, true)
     if (attempt._tag === "Discarded") return { _tag: "ReplayMismatch", reason: "AttemptDiscarded" }
     const outcome = yield* evaluateProperty(property, attempt.value)
     if (outcome._tag === "Passed") return { _tag: "ReplayMismatch", reason: "PropertyPassed" }

@@ -62,7 +62,7 @@ const suggestedThreadId = (threadId: ThreadId) => {
 // Attached-thread context ids are the thread id behind a `thread_` kind prefix.
 const attachedThreadContextPrefix = "thread_";
 
-// A pasted link (bare or Markdown) names its thread; only this environment's can be read here.
+// A pasted link (bare, Markdown, or hosted) names its thread; only this environment's can be read here.
 const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) => {
   if (!hasThreadLinks(threadId)) {
     const ids = [threadId];
@@ -158,22 +158,21 @@ export const dispatchFailure = (
   error: OrchestratorV2Error | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
 ) =>
   error._tag === "ThreadManagementProviderInstanceDisabledError" ||
-  error._tag === "OrchestratorRuntimeModeAboveCeilingError"
+  error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+  error._tag === "OrchestratorProviderSelectionBusyError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
-    : error._tag === "OrchestratorProviderSelectionBusyError"
-      ? new OrchestratorMcpFailure({ code: "conflict", message: error.message })
-      : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-          error._tag === "OrchestratorSubagentThreadReadOnlyError"
-        ? new OrchestratorMcpFailure({ code: "thread_not_sendable", message: error.message })
-        : (error._tag === "OrchestratorDispatchError" ||
-              error._tag === "OrchestratorCommandRejectedError") &&
-            typeof error.cause === "string" &&
-            error.cause.length > 0
-          ? new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: Array.from(error.cause).slice(0, 1000).join(""),
-            })
-          : unavailable();
+    : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
+        error._tag === "OrchestratorSubagentThreadReadOnlyError"
+      ? new OrchestratorMcpFailure({ code: "thread_not_sendable", message: error.message })
+      : (error._tag === "OrchestratorDispatchError" ||
+            error._tag === "OrchestratorCommandRejectedError") &&
+          typeof error.cause === "string" &&
+          error.cause.length > 0
+        ? new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: Array.from(error.cause).slice(0, 1000).join(""),
+          })
+        : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;
@@ -274,45 +273,24 @@ export const assertSendableThread = (
       )
     : Effect.void;
 
-/**
- * Background subagents retain credentials until provider exit; archived threads and other instances
- * cannot act. A code-mode exec is Onicode's own: Stop, archive and delete end it, so it only needs
- * an unarchived thread, whichever provider instance runs now.
- */
+/** Background subagents retain credentials until provider exit; archived threads and other instances cannot act. */
 export const isLiveCallerShell = (
   shell: Pick<
     OrchestrationV2ThreadShell,
     "archivedAt" | "activeRunId" | "providerInstanceId" | "pendingBackgroundTasks"
   > | null,
   providerInstanceId: ProviderInstanceId | undefined,
-  codeExec?: McpInvocationContext.McpInvocationScope["codeExec"],
 ) =>
   shell !== null &&
   shell.archivedAt === null &&
-  (codeExec !== undefined ||
-    (shell.providerInstanceId === providerInstanceId &&
-      (shell.activeRunId !== null ||
-        hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId))));
-
-/** The settled latest run a live background subagent or code-mode exec still works, and delegates, under. */
-export const backgroundSubagentRunId = (
-  shell: Pick<
-    OrchestrationV2ThreadShell,
-    "archivedAt" | "activeRunId" | "latestRunId" | "providerInstanceId" | "pendingBackgroundTasks"
-  > | null,
-  providerInstanceId: ProviderInstanceId | undefined,
-  codeExec?: McpInvocationContext.McpInvocationScope["codeExec"],
-) =>
-  shell !== null &&
-  shell.activeRunId === null &&
-  isLiveCallerShell(shell, providerInstanceId, codeExec)
-    ? (shell.latestRunId ?? undefined)
-    : undefined;
+  shell.providerInstanceId === providerInstanceId &&
+  (shell.activeRunId !== null ||
+    hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId));
 
 /** Thread callers need a live run or its background subagent in an unarchived thread. OAuth clients rely on their session and ceiling. */
 export function assertLiveCaller({ caller, scope }: Caller) {
   if (caller === undefined) return Effect.void;
-  return isLiveCallerShell(caller, scope.thread?.providerInstanceId, scope.codeExec)
+  return isLiveCallerShell(caller, scope.thread?.providerInstanceId)
     ? Effect.void
     : Effect.fail(
         new OrchestratorMcpFailure({
@@ -352,7 +330,7 @@ export const resolveProjectId = (context: Caller, projectId: ProjectId | undefin
       : Effect.fail(
           new OrchestratorMcpFailure({
             code: "target_required",
-            message: "Pass projectId: this MCP client is not running inside an Onicode thread.",
+            message: "Pass projectId: this MCP client is not running inside a Onicode thread.",
           }),
         );
 
@@ -364,7 +342,7 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
       : Effect.fail(
           new OrchestratorMcpFailure({
             code: "target_required",
-            message: "Pass threadId: this MCP client is not running inside an Onicode thread.",
+            message: "Pass threadId: this MCP client is not running inside a Onicode thread.",
           }),
         );
 
@@ -400,19 +378,14 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
   return { ...context, projection };
 });
 
-// Return recoverable handles before common MCP client timeouts and peer/proxy ~100 s idle drops.
+// Return recoverable handles before common MCP client timeouts and T3 Connect's ~100 s idle drop.
 export const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 export const MAX_WAIT_TIMEOUT_MS = 45_000;
 
 export const validateThreadWaitTimeoutMs = (
   timeoutMs: number | undefined,
-): Effect.Effect<
-  { readonly timeoutMs: number; readonly clamped: boolean },
-  OrchestratorMcpFailure
-> => {
-  if (timeoutMs === undefined) {
-    return Effect.succeed({ timeoutMs: DEFAULT_WAIT_TIMEOUT_MS, clamped: false });
-  }
+): Effect.Effect<number, OrchestratorMcpFailure> => {
+  if (timeoutMs === undefined) return Effect.succeed(DEFAULT_WAIT_TIMEOUT_MS);
   if (!Number.isFinite(timeoutMs) || timeoutMs < 1) {
     return Effect.fail(
       new OrchestratorMcpFailure({
@@ -422,9 +395,14 @@ export const validateThreadWaitTimeoutMs = (
     );
   }
   if (timeoutMs > MAX_WAIT_TIMEOUT_MS) {
-    return Effect.succeed({ timeoutMs: MAX_WAIT_TIMEOUT_MS, clamped: true });
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TIMEOUT_MS} ms maximum for oni_thread_wait. Pass timeoutMs <= ${MAX_WAIT_TIMEOUT_MS} (default ${DEFAULT_WAIT_TIMEOUT_MS}) and call again on timeout.`,
+      }),
+    );
   }
-  return Effect.succeed({ timeoutMs, clamped: false });
+  return Effect.succeed(timeoutMs);
 };
 
 export const newCommandId = Effect.fn("mcp.newCommandId")(function* () {

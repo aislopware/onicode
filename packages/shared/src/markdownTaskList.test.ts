@@ -36,7 +36,6 @@ describe("markdownTaskMarkerOffset", () => {
   it("finds the tapped checkbox, skipping look-alikes in code", () => {
     expect(marker(markdownTaskMarkerOffset(markdown, 0, "vp lint passes", true))).toBe("[ ]");
     expect(marker(markdownTaskMarkerOffset(markdown, 1, "Nested step", false))).toBe("[x]");
-    // Native numbering runs through the whole document, across code blocks and blockquotes.
     expect(marker(markdownTaskMarkerOffset(markdown, 2, "Quoted link", false))).toBe("[X]");
     // Android cuts the text at a line break, a soft one too with hard line breaks; iOS doesn't.
     for (const text of ["Wrapped", "Wrapped onto two lines"]) {
@@ -46,30 +45,27 @@ describe("markdownTaskMarkerOffset", () => {
     expect(markdownTaskMarkerOffset("- [ ] Install</br>then run", 0, "Install", true)).toBe(2);
   });
 
-  it("tells identical labels apart by index and refuses a stale state", () => {
+  it("tells identical labels apart by document index, across code blocks", () => {
+    const separated = "- [ ] Same\n\n```txt\nx\n```\n\n- [ ] Same";
+    expect([0, 1].map((index) => markdownTaskMarkerOffset(separated, index, "Same", true))).toEqual(
+      [2, 28],
+    );
     const same = "- [ ] Same\n- [ ] Same\n\n```\nx\n```\n\n- [x] Same\n";
     expect(markdownTaskMarkerOffset(same, 0, "Same", true)).toBe(2);
     expect(markdownTaskMarkerOffset(same, 1, "Same", true)).toBe(13);
     expect(markdownTaskMarkerOffset(same, 2, "Same", false)).toBe(same.lastIndexOf("[x]"));
-    expect(markdownTaskMarkerOffset(same, 2, "Same", true)).toBeNull();
   });
 
-  it("refuses a checkbox whose index names a task with another text or state", () => {
+  it("refuses a tap whose index, state or text does not match", () => {
     expect(markdownTaskMarkerOffset(markdown, 1, "vp lint passes", true)).toBeNull();
     expect(markdownTaskMarkerOffset(markdown, 0, "vp lint passes", false)).toBeNull();
-    expect(markdownTaskMarkerOffset(markdown, 3, "Wrapped onto", true)).toBeNull();
+    expect(markdownTaskMarkerOffset(markdown, 0, "Wrapped onto", true)).toBeNull();
     expect(markdownTaskMarkerOffset(markdown, 4, "", true)).toBeNull();
 
     const similar = "- [ ] Similar\n\n```text\nseparator\n```\n\n- [ ] Similar<br>different\n";
-    // iOS keeps hard breaks in the text and Android cuts it at one; the index tells the tasks apart.
-    for (const text of ["Similar different", "Similar"]) {
-      expect(markdownTaskMarkerOffset(similar, 1, text, true)).toBe(similar.lastIndexOf("[ ]"));
-    }
-    expect(markdownTaskMarkerOffset(similar, 0, "Similar different", true)).toBeNull();
-
     for (const label of ["Similar [docs](https://github.com/aislopware/onicode)", "Similar $x$"]) {
       const attachment = similar.replace("Similar<br>different", label);
-      expect(markdownTaskMarkerOffset(attachment, 0, "Similar \uFFFC", true)).toBeNull();
+      expect(markdownTaskMarkerOffset(attachment, 1, "Similar \uFFFC", true)).toBeNull();
     }
   });
 });

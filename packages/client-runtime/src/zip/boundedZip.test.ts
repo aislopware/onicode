@@ -1,36 +1,19 @@
-// oxlint-disable effecttsgo/global-timers -- Queues an abort as a separate task, as a UI event would be.
 import * as DateTime from "effect/DateTime";
-import { strToU8, zipSync } from "fflate";
-import { describe, expect, it, vi } from "vite-plus/test";
+import type JSZipType from "jszip";
+// @ts-expect-error -- jszip does not ship declaration files for its dist subpath
+import JSZipBrowser from "jszip/dist/jszip.min.js";
+import { describe, expect, it } from "vite-plus/test";
 import { boundedZip } from "./boundedZip.ts";
 
-// Writes each name as raw bytes with no UTF-8 flag, as legacy and macOS archivers do.
+const JSZip = JSZipBrowser as typeof JSZipType;
 
 describe("boundedZip", () => {
-  it("stops inflating an unencrypted ZIP mid-archive when aborted before a later entry", async () => {
-    // Second entry would exceed entryLimit if read; aborting after the yield must win over that error.
-    const bytes = zipSync(
-      {
-        "a.txt": strToU8("hello"),
-        "b.txt": strToU8("x".repeat(200)),
-      },
-      { level: 6 },
-    ).buffer;
-    let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => (now += 1_000));
-    const controller = new AbortController();
-    const reason = new Error("cancelled");
-    setTimeout(() => controller.abort(reason));
-
-    await expect(
-      boundedZip(bytes, 100, { ratioFloor: 50_000, signal: controller.signal }),
-    ).rejects.toBe(reason);
-  });
-
   it("enforces xmlLimit case-insensitively on unencrypted and encrypted ZIP entries", async () => {
     const payload = "x".repeat(200);
-    const bytes = zipSync({ "word/document.XML": strToU8(payload) }, { level: 0 });
-    await expect(boundedZip(bytes.buffer, 1000, { xmlLimit: 100 })).rejects.toMatchObject({
+    const bytes = await new JSZip()
+      .file("word/document.XML", payload)
+      .generateAsync({ type: "arraybuffer", compression: "STORE" });
+    await expect(boundedZip(bytes, 1000, { xmlLimit: 100 })).rejects.toMatchObject({
       code: "archive-expanded-too-large",
     });
 

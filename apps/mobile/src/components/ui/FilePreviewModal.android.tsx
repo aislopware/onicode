@@ -2,7 +2,7 @@ import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { createContext, useContext, useEffect, useEffectEvent, useState } from "react";
+import { createContext, useContext, useEffect, useEffectEvent } from "react";
 import { Modal, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -165,16 +165,9 @@ function DocumentPreview(props: {
 type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
-  readonly onDraw?: (index: number) => void;
 };
 
-const ImagePreviewContext = createContext<
-  | (ImagePreviewProps & {
-      readonly savingIndexes: ReadonlySet<number>;
-      readonly beginSaveImage: (imageIndex: number) => () => void;
-    })
-  | null
->(null);
+const ImagePreviewContext = createContext<ImagePreviewProps | null>(null);
 
 // Keyed by page so swiping away clears the busy state and aborts pending share preparation.
 function ImagePreviewHeader(header: { readonly imageIndex: number }) {
@@ -188,11 +181,8 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
   const insets = useSafeAreaInsets();
   const mediaActions = useMediaActions(source?.actionsSource, props.onRequestClose, {
     keepSavingAfterClose: true,
-    savingImage: props.savingIndexes.has(header.imageIndex),
-    beginSaveImage: () => props.beginSaveImage(header.imageIndex),
     onAttachFile: props.onAttachFile,
   });
-  const { onDraw } = props;
   return (
     <View className="bg-black/70" style={{ paddingTop: insets.top }}>
       <MediaPreviewHeader
@@ -200,14 +190,6 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
         media={mediaActions}
         closeAccessibilityLabel={gt`Close image`}
         onClose={props.onRequestClose}
-        {...(onDraw && source?.drawable && source.uri
-          ? {
-              draw: {
-                accessibilityLabel: gt`Draw on image`,
-                onPress: () => onDraw(header.imageIndex),
-              },
-            }
-          : {})}
       />
     </View>
   );
@@ -224,18 +206,8 @@ function imageViewingProps(source: FilePreviewImages) {
 }
 
 function ImagePreview(props: ImagePreviewProps) {
-  const [savingIndexes, setSavingIndexes] = useState<ReadonlySet<number>>(new Set());
-  const beginSaveImage = (imageIndex: number) => {
-    setSavingIndexes((current) => new Set(current).add(imageIndex));
-    return () =>
-      setSavingIndexes((current) => {
-        const next = new Set(current);
-        next.delete(imageIndex);
-        return next;
-      });
-  };
   return (
-    <ImagePreviewContext value={{ ...props, savingIndexes, beginSaveImage }}>
+    <ImagePreviewContext value={props}>
       <ImageViewing
         {...imageViewingProps(props.source)}
         visible
@@ -256,21 +228,12 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   const selected = source.images[source.selectedIndex]!;
   const images = source.images.filter((image) => !image.failed);
   const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
-  const { onDraw } = props;
-  if (selected.actionsSource || onDraw)
+  if (selected.actionsSource)
     return (
       <ImagePreview
         source={gallery}
         onRequestClose={props.onRequestClose}
         onAttachFile={props.onAttachFile}
-        {...(onDraw
-          ? {
-              onDraw: (index: number) => {
-                const image = images[index];
-                if (image) onDraw(source.images.indexOf(image));
-              },
-            }
-          : {})}
       />
     );
   return (

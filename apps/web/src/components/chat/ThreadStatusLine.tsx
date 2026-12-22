@@ -1,6 +1,6 @@
 import { isIndefiniteSnooze, snoozeWakeLabel } from "@onicode/client-runtime/state/thread-settled";
 import { useGT, useMessages } from "gt-react";
-import { AlarmClockIcon, CircleCheckIcon as CheckCircle2Icon } from "~/icons";
+import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -57,7 +57,7 @@ export function SnoozedThreadStatusLine(props: {
           : gt({ context: "thread status" })`Snoozed`
       }
       clockMinute={nowMinute}
-      actionLabel={props.isUnsnoozing ? gt`Waking…` : gt`Wake now`}
+      actionLabel={props.isUnsnoozing ? gt`Waking...` : gt`Wake now`}
       actionDisabled={props.actionDisabled}
       onAction={props.onAction}
     />
@@ -83,7 +83,7 @@ export function SettledThreadStatusLine(props: {
           : gt({ context: "thread status" })`Settled`
       }
       clockMinute={nowMinute}
-      actionLabel={props.isUnsettling ? gt`Un-settling…` : gt`Un-settle`}
+      actionLabel={props.isUnsettling ? gt`Un-settling...` : gt`Un-settle`}
       actionDisabled={props.actionDisabled}
       onAction={props.onAction}
     />

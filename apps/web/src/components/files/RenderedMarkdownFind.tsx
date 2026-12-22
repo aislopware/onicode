@@ -3,7 +3,7 @@ import {
   findThreadSearchOccurrences,
 } from "@onicode/shared/threadSearch";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon, XIcon } from "~/icons";
+import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -24,12 +24,8 @@ import {
 } from "~/components/chat/threadFindHighlights";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { registerCommands } from "~/shortcuts/dispatcher";
-import {
-  isElementOfAnyWindow,
-  isHtmlElementOfAnyWindow,
-  isNodeOfAnyWindow,
-} from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import {
   EMPTY_FIND_SEARCH,
@@ -135,43 +131,30 @@ function firstMatchBelow(matches: RowMatches, top: number): number {
   return firstShown(low, count)[0];
 }
 
-const fileHighlightsByWindow = new WeakMap<
-  Window,
-  { readonly all: Highlight; readonly active: Highlight }
->();
-
-// Every file Find adds and removes only its own ranges here. The registrations stay per window,
-// and the names differ from thread find's, so closing one search never clears another.
-function fileFindHighlights(view: (Window & typeof globalThis) | null) {
-  const registry = view?.CSS?.highlights;
-  if (!view || !registry || typeof view.Highlight !== "function") {
-    return null;
-  }
-  let highlights = fileHighlightsByWindow.get(view);
-  if (!highlights) {
-    highlights = { all: new view.Highlight(), active: new view.Highlight() };
-    // The active match is in both, and must show as active.
-    highlights.active.priority = 1;
-    fileHighlightsByWindow.set(view, highlights);
-  }
-  if (registry.get("oni-file-find") !== highlights.all) {
-    registry.set("oni-file-find", highlights.all);
-  }
-  if (registry.get("oni-file-find-active") !== highlights.active) {
-    registry.set("oni-file-find-active", highlights.active);
-  }
-  return highlights;
+// File searches in the same window share registrations but remove only their own ranges.
+function fileFindHighlights(doc: Document) {
+  const view = doc.defaultView;
+  const highlights = view?.CSS.highlights;
+  if (!highlights || !view?.Highlight) return null;
+  const register = (name: string, priority: number) => {
+    const existing = highlights.get(name);
+    if (existing) return existing;
+    const highlight = new view.Highlight();
+    highlight.priority = priority;
+    highlights.set(name, highlight);
+    return highlight;
+  };
+  return { all: register("oni-file-find", 0), active: register("oni-file-find-active", 1) };
 }
 
 /** Scrolls every scroller around a match, such as the list and a wide code block, to show it. */
 function scrollRangeIntoView(range: Range, surface: HTMLElement) {
-  const view = surface.ownerDocument.defaultView ?? window;
   for (
     let element = range.startContainer.parentElement;
     element && element !== surface;
     element = element.parentElement
   ) {
-    const { overflowX, overflowY } = view.getComputedStyle(element);
+    const { overflowX, overflowY } = getComputedStyle(element);
     const scrollsY = /auto|scroll/.test(overflowY) && element.scrollHeight > element.clientHeight;
     const scrollsX = /auto|scroll/.test(overflowX) && element.scrollWidth > element.clientWidth;
     if (!scrollsY && !scrollsX) continue;
@@ -208,6 +191,7 @@ export function RenderedMarkdownFind(props: {
   readonly children: ReactNode;
 }) {
   const { fileKey, content, rowCount } = props;
+  const view = useOwnerWindow();
   const gt = useGT();
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
   const [find, setFind] = useState({ fileKey, content, open: false, query: "", focusId: 0 });
@@ -238,7 +222,7 @@ export function RenderedMarkdownFind(props: {
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Paints CSS Highlight ranges for the query over the mounted rows, follows their DOM mutations, and scrolls the list to the active match.
   useEffect(() => {
     if (!surface || !searching) return;
-    const highlights = fileFindHighlights(surface.ownerDocument.defaultView);
+    const highlights = fileFindHighlights(surface.ownerDocument);
     const rows = new Map<HTMLElement, RowMatches>();
     const reported = new Map<number, number>();
     let active: {
@@ -341,9 +325,8 @@ export function RenderedMarkdownFind(props: {
     const observer = new MutationObserver((records) => {
       let changed = false;
       for (const record of records) {
-        const target = isElementOfAnyWindow(record.target)
-          ? record.target
-          : record.target.parentElement;
+        const target =
+          record.target instanceof Element ? record.target : record.target.parentElement;
         const row = target?.closest<HTMLElement>(ROW_SELECTOR);
         if (row) drop(row);
         // Outside a row, only rows that mount or unmount matter.
@@ -432,9 +415,9 @@ export function RenderedMarkdownFind(props: {
     // A jump of a list that is gone, such as the last file's, never ends.
     jump.current = null;
     // The bar unmounts on close, so focus in it (a step button) is never the place to return to.
-    const activeElement = (surface?.ownerDocument ?? document).activeElement;
-    if (!findBarRef.current?.contains(activeElement)) {
-      previousFocus.current = activeElement;
+    const focused = view.document.activeElement;
+    if (!findBarRef.current?.contains(focused)) {
+      previousFocus.current = focused;
     }
     setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 }));
   };
@@ -445,7 +428,7 @@ export function RenderedMarkdownFind(props: {
     const previous = previousFocus.current;
     previousFocus.current = null;
     const target =
-      isHtmlElementOfAnyWindow(previous) && previous.isConnected
+      previous instanceof HTMLElement && previous.isConnected
         ? previous
         : surface?.querySelector<HTMLElement>("[tabindex]");
     target?.focus({ preventScroll: true });
@@ -463,9 +446,6 @@ export function RenderedMarkdownFind(props: {
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Registers the find shortcut for this surface while it is mounted.
   useEffect(() => {
     if (!surface) return;
-    const doc = surface.ownerDocument;
-    const view = doc.defaultView;
-    if (!view) return;
     return registerCommands(
       {
         "preview.find": (event) => {
@@ -484,7 +464,7 @@ export function RenderedMarkdownFind(props: {
         // Focus anywhere in the panel or dialog that shows this preview, such as the header
         // after a mode change. The file tree beside the preview has its own search.
         when: () => {
-          const focused = doc.activeElement;
+          const focused = view.document.activeElement;
           const host = surface.closest('[role="dialog"], [data-preview-panel-mode]');
           return (
             host?.contains(focused) === true &&
@@ -493,13 +473,13 @@ export function RenderedMarkdownFind(props: {
         },
       },
     );
-  }, [surface]);
+  }, [surface, view]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!open || event.key !== "Escape" || event.defaultPrevented) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     // React bubbles keys from portaled children (the image dialog) through this surface.
-    if (!isNodeOfAnyWindow(event.target) || !event.currentTarget.contains(event.target)) return;
+    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     closeFind();

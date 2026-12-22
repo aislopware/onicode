@@ -39,14 +39,20 @@ describe("Spec: Provider turn startup", () => {
     },
   );
 
-  it.effect("continues with the manual resume prompt when the provider lacks native resume", () => {
-    const thread = Thread.ref("resume-prompted");
-    return Story.make({ name: "resume-prompted" })(
+  it.effect("gives actionable guidance when native resume needs a new message", () => {
+    const thread = Thread.ref("resume-unsupported");
+    return Story.make({ name: "resume-unsupported" })(
       Story.runningTurn(thread, "Original request"),
       Story.emit(Provider.turnInterrupted(thread)),
       Story.when(Thread.continue(thread)),
-      Story.turnStarts(thread, "Continue where you left off."),
-      Story.runs(thread, ["interrupted", "running"]),
+      Story.runs(thread, ["interrupted", "failed"]),
+      Story.projection(thread, ({ turnItems }) => {
+        const error = turnItems.findLast((item) => item.type === "error");
+        assert.equal(
+          error?.failure?.message,
+          "This provider cannot resume without a new message. Send a message to continue.",
+        );
+      }),
     );
   });
 
@@ -278,8 +284,8 @@ describe("Regressions: Provider turn startup", () => {
         Story.when(Thread.send(thread, "Start my work")),
         Story.call(Provider.openSession, { threadId: thread }),
         openError(true),
-        assertStartupFailure(thread, "Provider session failed to open"),
         Story.advance("2 seconds"),
+        assertStartupFailure(thread, "Provider session failed to open"),
       );
     },
   );
@@ -368,22 +374,13 @@ describe("Regressions: Provider turn startup", () => {
       Story.runs(thread, ["completed", "failed"]),
 
       Story.when(Thread.send(thread, "Text only follow-up")),
-      Story.call(Provider.startTurn, { threadId: thread, text: /Context handoff/ }),
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(thread)),
-      Story.projection(thread, ({ providerThreads, contextHandoffs }) => {
-        assert.include(
-          providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
-          ":fresh:",
-          "the follow-up must leave the native thread that holds the rejected input for a fresh native session",
-        );
-        assert.isAtLeast(
-          contextHandoffs.length,
-          1,
-          "recovering from a rejected native input must create a recovery context handoff",
+      Story.projection(thread, ({ providerThreads }) => {
+        assert.equal(
+          providerThreads[0]?.status,
+          "error",
+          "the follow-up must leave the native thread that holds the rejected input",
         );
       }),
-      Story.emit(Provider.turnCompleted(thread)),
     );
   });
 });

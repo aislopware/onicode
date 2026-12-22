@@ -7,9 +7,8 @@ import { normalizeProviderAccentColor } from "@onicode/client-runtime/state/prov
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
-  collectLimitSections,
+  collectLimitPools,
   displayLimitWindows,
-  limitSectionHeading,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -32,16 +31,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
-import { hourCycleOption } from "../threads/messageTimestamp";
-import { useSystem24HourClock } from "../threads/useMessageTimeFormatter";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -49,17 +45,6 @@ const PACE_LABEL = {
   on: msg("On pace"),
   under: msg("Under pace"),
 } as const;
-
-function hasProviderInstanceBadge(
-  displayName: string,
-  driverLabel: string,
-  accentColor: string | undefined,
-): boolean {
-  return (
-    Boolean(normalizeProviderAccentColor(accentColor)) ||
-    displayName.toLowerCase() !== driverLabel.toLowerCase()
-  );
-}
 
 function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName) return account.displayName;
@@ -494,40 +479,12 @@ function PoolWindowRow({
                 {index + 1}
               </Text>
             </View>
-            <View className="min-w-0 flex-1">
-              <View className="flex-row items-center gap-1.5">
-                <Text
-                  numberOfLines={1}
-                  className="min-w-0 shrink text-sm font-oni-medium text-foreground"
-                >
-                  {accountName(account, m)}
-                </Text>
-                {account.poolTier === "burn_first" ? (
-                  <Text className="text-2xs font-oni-medium text-warning-foreground">
-                    <T>Burn First</T>
-                  </Text>
-                ) : account.poolTier === "reserve" ? (
-                  <Text className="text-2xs text-foreground-muted">
-                    <T>Reserve</T>
-                  </Text>
-                ) : account.poolTier === "paused" ? (
-                  <Text className="text-2xs text-foreground-muted">
-                    <T>Paused</T>
-                  </Text>
-                ) : null}
-              </View>
-              {account.poolHealth?.some(
-                (mark) => mark.kind === "auth_broken" && mark.state === "closed",
-              ) ? (
-                <Text className="text-2xs text-danger-foreground" numberOfLines={1}>
-                  <T>Sign in required</T>
-                </Text>
-              ) : account.poolHealth?.some((mark) => mark.state === "unproven") ? (
-                <Text className="text-2xs text-warning-foreground" numberOfLines={1}>
-                  <T>Checking reset…</T>
-                </Text>
-              ) : null}
-            </View>
+            <Text
+              numberOfLines={1}
+              className="min-w-0 flex-1 text-sm font-oni-medium text-foreground"
+            >
+              {accountName(account, m)}
+            </Text>
             <Text className="text-sm font-oni-medium tabular-nums text-foreground">
               {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
             </Text>
@@ -599,7 +556,7 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const sections = collectLimitSections(collectLimitAccounts(selected, now), now);
+  const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
@@ -608,7 +565,7 @@ export function UsageLimitsSection({
   const gt = useGT();
   return (
     <View className="gap-4">
-      {sections.length === 0 &&
+      {pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
@@ -644,61 +601,34 @@ export function UsageLimitsSection({
           ))}
         </View>
       ))}
-      {sections.map((section) => {
-        const pool = section.pool;
+      {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-        const driverLabel = providerClients.get(section.driver)?.label ?? section.driver;
-        const sectionHeading = limitSectionHeading(
-          section,
-          sections,
-          driverLabel,
-          gt({ context: "pooled accounts from multiple hubs" })`Pooled`,
-        );
-        const showBadge =
-          !section.pooled &&
-          hasProviderInstanceBadge(sectionHeading.title, driverLabel, section.accentColor);
-        const sectionColor =
-          normalizeProviderAccentColor(section.accentColor) ??
-          colors[usageProviderKind(section.driver) ?? "codex"];
+        const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
         const account = single && accountName(single, m);
-        const subtitle =
-          sectionHeading.subtitle ?? (account && account !== sectionHeading.title ? account : null);
         const count = single?.limits.resetCredits?.availableCount ?? 0;
         const credits =
           count > 0
             ? gt`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`
             : undefined;
-        const accountLabel = [sectionHeading.title, subtitle, credits].filter(Boolean).join(", ");
+        const accountLabel = [provider, account === provider ? null : account, credits]
+          .filter(Boolean)
+          .join(", ");
         const heading = (
           <View className="min-w-0 grow shrink flex-row items-center gap-2">
-            {showBadge ? (
-              <ProviderInstanceIcon
-                provider={section.driver}
-                size={20}
-                displayName={sectionHeading.title}
-                accentColor={section.accentColor}
-                showBadge
-              />
-            ) : (
-              <ProviderIcon provider={section.driver} size={20} />
-            )}
+            <ProviderIcon provider={pool.driver} size={20} />
             <View className="min-w-0 flex-1">
-              <Text numberOfLines={1} className="text-base font-oni-medium text-foreground">
-                {sectionHeading.title}
-              </Text>
-              {subtitle ? (
+              <Text className="text-base font-oni-medium text-foreground">{provider}</Text>
+              {account && account !== provider ? (
                 <Text numberOfLines={1} className="text-sm text-foreground-muted">
-                  {subtitle}
+                  {account}
                 </Text>
               ) : null}
             </View>
             {count > 0 ? (
               <View className="flex-row items-center gap-1" accessible accessibilityLabel={credits}>
                 <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
-                <Text className="text-sm font-oni-medium tabular-nums text-foreground">
-                  {count}
-                </Text>
+                <Text className="text-sm font-oni-medium tabular-nums text-foreground">{count}</Text>
               </View>
             ) : null}
           </View>
@@ -706,12 +636,12 @@ export function UsageLimitsSection({
         const rows = windows.map((window) => ({
           window,
           details:
-            section.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
+            pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
         }));
         const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
         return (
           <View
-            key={section.key}
+            key={pool.driver}
             className="gap-4 rounded-[24px] border-continuous bg-grouped-card p-4"
           >
             {inlineHeading ? null : heading}
@@ -719,7 +649,7 @@ export function UsageLimitsSection({
               <PoolWindowRow
                 key={`${window.kind}:${window.id}`}
                 pool={window}
-                color={sectionColor}
+                color={colors[usageProviderKind(pool.driver) ?? "codex"]}
                 now={now}
                 environmentIds={
                   selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
@@ -807,23 +737,16 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
-  const accounts = collectLimitAccounts(selected, now);
+  const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
-  const pool = collectLimitSections(accounts, now)
-    .find((candidate) => candidate.pool.accounts.some((member) => member.key === accountKey))
-    ?.pool.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
+  const pool = collectLimitPools(accounts, now)
+    .find((candidate) => candidate.driver === account?.driver)
+    ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
-  const driverLabel = account ? (providerClients.get(account.driver)?.label ?? account.driver) : "";
-  const accountTitle = account ? account.displayName?.trim() || driverLabel : "";
-  const showBadge = account
-    ? hasProviderInstanceBadge(accountTitle, driverLabel, account.accentColor)
-    : false;
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
-  const is24Hour = useSystem24HourClock();
-  const locale = useFormattingLocale();
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -839,18 +762,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
           <>
             <View className="gap-2">
               <View className="flex-row items-center gap-2">
-                {showBadge ? (
-                  <ProviderInstanceIcon
-                    provider={account.driver}
-                    size={24}
-                    displayName={accountTitle}
-                    accentColor={account.accentColor}
-                    showBadge
-                  />
-                ) : (
-                  <ProviderIcon provider={account.driver} size={24} />
-                )}
-                <Text className="flex-1 text-xl font-oni-bold text-foreground">{accountTitle}</Text>
+                <ProviderIcon provider={account.driver} size={24} />
+                <Text className="flex-1 text-xl font-oni-bold text-foreground">
+                  {account.displayName ??
+                    providerClients.get(account.driver)?.label ??
+                    account.driver}
+                </Text>
               </View>
               {account.email ? (
                 <Pressable
@@ -864,47 +781,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </Text>
                 </Pressable>
               ) : null}
-              {account.poolTier && account.poolTier !== "balanced" ? (
-                <Text className="text-xs font-oni-medium text-foreground-muted">
-                  {account.poolTier === "burn_first"
-                    ? gt`Pool priority: Burn First`
-                    : account.poolTier === "reserve"
-                      ? gt`Pool priority: Reserve`
-                      : gt`Pool priority: Paused`}
-                </Text>
-              ) : null}
-              {account.poolHealth?.some(
-                (mark) => mark.kind === "auth_broken" && mark.state === "closed",
-              ) ? (
-                <Text className="text-xs text-danger-foreground">
-                  <T>Sign in required before this account can serve Auto threads.</T>
-                </Text>
-              ) : account.poolHealth?.some((mark) => mark.state === "unproven") ? (
-                <Text className="text-xs text-warning-foreground">
-                  <T>Checking reset on the next turn.</T>
-                </Text>
-              ) : null}
               {account.plan ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   {account.plan}
-                </Text>
-              ) : null}
-              {account.managedPool ? (
-                <Text selectable className="text-sm text-foreground-muted">
-                  {[
-                    account.managedPool.pool,
-                    account.managedPool.activeAccounts !== undefined &&
-                    account.managedPool.activeAccounts > 0
-                      ? gt`${plural({ count: account.managedPool.activeAccounts }, { one: part`${{ count: account.managedPool.activeAccounts }} account`, other: part`${{ count: account.managedPool.activeAccounts }} accounts` })}`
-                      : null,
-                    account.managedPool.countryCode ??
-                      (account.managedPool.egressZone &&
-                      account.managedPool.egressZone !== "default"
-                        ? account.managedPool.egressZone.toUpperCase()
-                        : null),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
                 </Text>
               ) : null}
             </View>
@@ -926,14 +805,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <T>
                     Resets{" "}
                     <Var>
-                      {new Date(window.resetsAt).toLocaleString(locale, {
-                        // Hermes on iOS ignores hourCycle next to dateStyle and timeStyle.
-                        year: "numeric",
-                        month: "short",
-                        day: "numeric",
-                        hour: "numeric",
-                        minute: "2-digit",
-                        ...hourCycleOption(is24Hour),
+                      {new Date(window.resetsAt).toLocaleString(undefined, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
                       })}
                     </Var>
                   </T>
@@ -952,7 +826,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   )}
                 </Text>
               ) : null}
-              {pool && pool.columns.length > 1 && reset && reset.restoresPercent > 0 ? (
+              {reset && reset.restoresPercent > 0 ? (
                 <Text className="text-sm text-foreground-muted">
                   <T>
                     Restores <Var>{reset.restoresPercent}</Var>% of the pool

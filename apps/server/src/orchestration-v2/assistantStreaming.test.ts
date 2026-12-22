@@ -1,8 +1,8 @@
-import { MessageId, ProviderDriverKind, ThreadId, TurnItemId } from "@onicode/contracts";
+import { MessageId, ProviderDriverKind, ThreadId } from "@onicode/contracts";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
-import { makeAssistantStreamingFilter, REASONING_MAX_HOLD_MS } from "./assistantStreaming.ts";
+import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 
 type Step =
   // A snapshot at `at` ms, and the text it delivers at once (null when held back).
@@ -199,60 +199,4 @@ it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ 
         step.shows,
       );
   }
-});
-
-it("flushes continuously streaming reasoning at REASONING_MAX_HOLD_MS without starving on paragraph boundaries", () => {
-  const filter = makeAssistantStreamingFilter("paragraph", 800);
-  const reasoning = (text: string, streaming = true): ProviderAdapter.ProviderAdapterEvent => ({
-    type: "turn_item.updated",
-    driver: ProviderDriverKind.make("antigravity"),
-    turnItem: {
-      id: TurnItemId.make("reasoning-1"),
-      threadId: ThreadId.make("thread"),
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: streaming ? "running" : "completed",
-      title: null,
-      type: "reasoning",
-      text,
-      streaming,
-      startedAt: createdAt,
-      completedAt: streaming ? null : createdAt,
-      updatedAt: createdAt,
-    },
-  });
-  const reasoningText = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
-    event?.type === "turn_item.updated" && event.turnItem.type === "reasoning"
-      ? event.turnItem.text
-      : null;
-
-  // Continuous single-paragraph chunks every 200ms (faster than 800ms idle flush).
-  assert.equal(reasoningText(filter.filter(reasoning("Checking the"), 0)), null);
-  assert.equal(filter.nextIdleFlushAt(), REASONING_MAX_HOLD_MS);
-  assert.equal(reasoningText(filter.filter(reasoning("Checking the server"), 200)), null);
-  assert.equal(reasoningText(filter.filter(reasoning("Checking the server code"), 400)), null);
-  // At 600ms (REASONING_MAX_HOLD_MS), held reasoning flushes immediately even without a paragraph break.
-  assert.equal(
-    reasoningText(filter.filter(reasoning("Checking the server code now"), REASONING_MAX_HOLD_MS)),
-    "Checking the server code now",
-  );
-  // Subsequent single-paragraph stream starts a fresh hold window and flushes again after 600ms.
-  assert.equal(
-    reasoningText(filter.filter(reasoning("Checking the server code now and more"), 800)),
-    null,
-  );
-  assert.equal(
-    reasoningText(
-      filter.filter(
-        reasoning("Checking the server code now and more details"),
-        800 + REASONING_MAX_HOLD_MS,
-      ),
-    ),
-    "Checking the server code now and more details",
-  );
 });

@@ -18,8 +18,6 @@ import {
 export interface FileChipTarget {
   readonly fullPath?: string;
   readonly relativePath?: string;
-  /** The link ends in a path separator, so it names a folder. */
-  readonly folder?: true;
 }
 
 export function fileChipClipboardPath(
@@ -49,40 +47,26 @@ export function resolveFileChipTarget(
   return {
     ...(fullPath ? { fullPath } : {}),
     ...(relativePath ? { relativePath } : {}),
-    ...(presentation.folder ? { folder: true as const } : {}),
   };
 }
 
 function fileChipMetadata(target: FileChipTarget) {
   const path = target.fullPath ?? target.relativePath;
-  if (!path || target.folder) return null;
+  if (!path) return null;
   const name = fileBasename(path);
   const dot = name.lastIndexOf(".");
-  return {
-    path,
-    name,
-    mimeType:
-      (dot < 0 ? null : hostPreviewMimeTypeFromExtension(name.slice(dot))) ??
-      "application/octet-stream",
-  };
+  const mimeType = dot < 0 ? null : hostPreviewMimeTypeFromExtension(name.slice(dot));
+  return mimeType ? { path, name, mimeType } : null;
 }
 
-/**
- * Any file downloads as an attachment, whatever its type; a folder does not. Use literal resolved
- * paths so encoded filename characters are not decoded twice.
- */
+/** Use literal resolved paths so encoded filename characters are not decoded twice. */
 export function fileChipShareSource(target: FileChipTarget, threadId: ThreadId) {
   const metadata = fileChipMetadata(target);
   return metadata
     ? {
         name: metadata.name,
         mimeType: metadata.mimeType,
-        resource: {
-          _tag: "media-file" as const,
-          threadId,
-          path: metadata.path,
-          disposition: "attachment" as const,
-        },
+        resource: { _tag: "media-file" as const, threadId, path: metadata.path },
       }
     : null;
 }

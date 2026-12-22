@@ -1,5 +1,6 @@
 import {
   DesktopUpdateActionResultSchema,
+  DesktopUpdateChannelSchema,
   DesktopUpdateCheckResultSchema,
   DesktopUpdateStateSchema,
 } from "@onicode/contracts";
@@ -17,6 +18,19 @@ export const getUpdateState = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.updates.getState")(function* () {
     const updates = yield* DesktopUpdates.DesktopUpdates;
     return yield* updates.getState;
+  }),
+});
+
+export const setUpdateChannel = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.UPDATE_SET_CHANNEL_CHANNEL,
+  payload: Schema.Struct({
+    channel: DesktopUpdateChannelSchema,
+    minimumVersion: Schema.optional(Schema.String),
+  }),
+  result: DesktopUpdateStateSchema,
+  handler: Effect.fn("desktop.ipc.updates.setChannel")(function* ({ channel, minimumVersion }) {
+    const updates = yield* DesktopUpdates.DesktopUpdates;
+    return yield* updates.setChannel(channel, { minimumVersion });
   }),
 });
 
@@ -38,7 +52,8 @@ export const installUpdate = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.updates.install")(function* (expectedVersion) {
     const updates = yield* DesktopUpdates.DesktopUpdates;
     if (expectedVersion === undefined) return yield* updates.install;
-    return yield* updates.installPrepared(expectedVersion);
+    const { accepted, completed, state } = yield* updates.installPrepared(expectedVersion);
+    return { accepted, completed, state };
   }),
 });
 
@@ -48,6 +63,6 @@ export const checkForUpdate = DesktopIpc.makeIpcMethod({
   result: DesktopUpdateCheckResultSchema,
   handler: Effect.fn("desktop.ipc.updates.check")(function* () {
     const updates = yield* DesktopUpdates.DesktopUpdates;
-    return yield* updates.checkAndDownload("web-ui");
+    return yield* updates.check("web-ui");
   }),
 });

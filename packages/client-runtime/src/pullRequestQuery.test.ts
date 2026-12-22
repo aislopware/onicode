@@ -12,17 +12,16 @@ describe("reading qualifiers out of a typed query", () => {
     expect(parsePullRequestQuery('label:"needs design" -label:wip Fix the parser')).toEqual({
       text: "Fix the parser",
       filters: { labels: [["needs design"]], excludedLabels: ["wip"] },
-      ignoredQualifiers: [],
     });
     expect(
       ['"fix bug"', '"" docs', 'label:ui "say \\"hi\\"" now', 'role="button"'].map((query) =>
         parsePullRequestQuery(query),
       ),
     ).toEqual([
-      { text: "fix bug", filters: {}, ignoredQualifiers: [] },
-      { text: "docs", filters: {}, ignoredQualifiers: [] },
-      { text: 'say "hi" now', filters: { labels: [["ui"]] }, ignoredQualifiers: [] },
-      { text: 'role="button"', filters: {}, ignoredQualifiers: [] },
+      { text: "fix bug", filters: {} },
+      { text: "docs", filters: {} },
+      { text: 'say "hi" now', filters: { labels: [["ui"]] } },
+      { text: 'role="button"', filters: {} },
     ]);
   });
 
@@ -49,49 +48,24 @@ describe("reading qualifiers out of a typed query", () => {
         parsePullRequestQuery(query),
       ),
     ).toEqual([
-      { text: "", filters: { draft: "only" }, ignoredQualifiers: ["is:open"] },
-      { text: "", filters: { draft: "hide" }, ignoredQualifiers: [] },
-      { text: "", filters: { draft: "only" }, ignoredQualifiers: [] },
+      { text: "", filters: { draft: "only" } },
+      { text: "", filters: { draft: "hide" } },
+      { text: "", filters: { draft: "only" } },
     ]);
   });
 
   // regression: #30131 a query pasted from github.com lists nothing
-  it("ignores GitHub's own search qualifiers instead of reading them as labels, and reports them", () => {
+  it("ignores GitHub's own search qualifiers instead of reading them as labels", () => {
     expect(
       parsePullRequestQuery(
         "is:pr state:open archived:false repo:org/repo org:org user:alice sort:updated-desc -repo:org/fork -state:closed fix",
       ),
-    ).toEqual({
-      text: "fix",
-      filters: {},
-      ignoredQualifiers: [
-        "state:open",
-        "archived:false",
-        "repo:org/repo",
-        "org:org",
-        "user:alice",
-        "sort:updated-desc",
-        "-repo:org/fork",
-        "-state:closed",
-      ],
-    });
+    ).toEqual({ text: "fix", filters: {} });
     expect(
       parsePullRequestQuery(
         'assignee:@me review-requested:@me base:main head:feature milestone:"v1.0" -assignee:me -base:main ASSIGNEE:@me fix',
       ),
-    ).toEqual({
-      text: "fix",
-      filters: {},
-      ignoredQualifiers: [
-        "assignee:@me",
-        "review-requested:@me",
-        "base:main",
-        "head:feature",
-        'milestone:"v1.0"',
-        "-assignee:me",
-        "-base:main",
-      ],
-    });
+    ).toEqual({ text: "fix", filters: {} });
     expect(
       parsePullRequestQuery(
         "assignee:@me -base:main author:octocat area:web -area:mobile label:milestone:v1 fix",
@@ -103,48 +77,14 @@ describe("reading qualifiers out of a typed query", () => {
         labels: [["area:web"], ["milestone:v1"]],
         excludedLabels: ["area:mobile"],
       },
-      ignoredQualifiers: ["assignee:@me", "-base:main"],
     });
     expect(parsePullRequestQuery("type:pr is:open bug")).toEqual(
       parsePullRequestQuery("is:pr is:open bug"),
     );
-    expect(parsePullRequestQuery("TYPE:PR bug")).toEqual({
-      text: "bug",
-      filters: {},
-      ignoredQualifiers: [],
-    });
+    expect(parsePullRequestQuery("TYPE:PR bug")).toEqual({ text: "bug", filters: {} });
     expect(parsePullRequestQuery("type:bug -type:pr label:type:pr").filters).toEqual({
       labels: [["type:bug"], ["type:pr"]],
       excludedLabels: ["type:pr"],
-    });
-  });
-
-  it("keeps GitLab :: scoped labels even when their prefix matches an ignored or built-in qualifier", () => {
-    expect(
-      parsePullRequestQuery(
-        'team::frontend state::doing -state::blocked status::in-progress is::blocked review::needed draft::ready author::bot type::pr team::"in progress",backend team:: fix',
-      ),
-    ).toEqual({
-      text: "team:: fix",
-      filters: {
-        labels: [
-          ["team::frontend"],
-          ["state::doing"],
-          ["status::in-progress"],
-          ["is::blocked"],
-          ["review::needed"],
-          ["draft::ready"],
-          ["author::bot"],
-          ["type::pr"],
-          ["team::in progress", "team::backend"],
-        ],
-        excludedLabels: ["state::blocked"],
-      },
-      ignoredQualifiers: [],
-    });
-    expect(parsePullRequestQuery("team::,area::web -team::a,b").filters).toEqual({
-      labels: [["area::web"]],
-      excludedLabels: ["team::a", "team::b"],
     });
   });
 });
@@ -156,19 +96,12 @@ describe("colon-namespaced labels typed as a search", () => {
     expect(parsePullRequestQuery("size:XXL").text).toBe("");
   });
 
-  // regression: #19934 negated key:value qualifiers become namespaced label exclusions
-
   it("keeps Windows drive paths as search text unless explicitly named as labels", () => {
     const path = "C:\\Users\\test\\report.md";
-    expect(parsePullRequestQuery(path)).toEqual({
-      text: path,
-      filters: {},
-      ignoredQualifiers: [],
-    });
+    expect(parsePullRequestQuery(path)).toEqual({ text: path, filters: {} });
     expect(parsePullRequestQuery(`size:S ${path} label:${path}`)).toEqual({
       text: path,
       filters: { labels: [["size:S"], [path]] },
-      ignoredQualifiers: [],
     });
   });
 

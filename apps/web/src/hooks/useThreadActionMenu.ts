@@ -5,8 +5,9 @@ import {
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { scopeProjectRef, scopedThreadKey } from "@onicode/client-runtime/environment";
+import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
+import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -14,7 +15,6 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@onicode/client-runtime/state/thread-settled";
-import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
@@ -22,12 +22,12 @@ import {
   type ContextMenuSource,
 } from "@onicode/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
 import { type M, useMessages, msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
   buildThreadActionMenuItems,
+  canMarkLatestRunUnread,
   isThreadTriageAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
@@ -51,21 +51,18 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readProjects,
   readThreadShell,
-  waitForThreadShell,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
+import { configuredHostedAppUrl } from "../hostedPairing";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
   selectProjectGroupingSettings,
 } from "@onicode/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
-import {
-  canMarkLatestRunUnread,
-  threadRuntimeCanArchive,
-} from "@onicode/client-runtime/state/models";
+import { threadRuntimeCanArchive } from "@onicode/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
@@ -81,39 +78,19 @@ function failureToast(title: string, error: unknown, m: M) {
   );
 }
 
-/** Reactive snapshot passed by render-time callers so `readMenu` stays pure. */
-export interface ThreadActionMenuSnapshot {
-  readonly thread: EnvironmentThreadShell | null;
-  readonly configLoaded: boolean;
-  readonly autoSettleOptOut: boolean;
-  readonly canOperate: boolean;
-  readonly canTriage: boolean;
-  readonly canMoveThreads: boolean;
-  readonly canTurnIntoProject: boolean;
-}
-
 export function useThreadActionMenu(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
   /** Omitted where no inline title editor is rendered; the rename item is then disabled. */
   readonly onStartRename?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  readonly canShareWithGuest: boolean;
   /** Only where the menu belongs to the open thread, which is what the shortcuts act on. */
   readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
 }) {
   const m = useMessages();
-  const { threadRef, projectCwd, onStartRename, onFind, shortcutLabel } = input;
+  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
   const router = useRouter();
-  // An open waiting for its thread's row, dropped once another thread or no view takes over.
-  const waitingOpen = useRef<{ readonly key: string; readonly open: symbol } | null>(null);
-  const threadKey = threadRef === null ? null : scopedThreadKey(threadRef);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- abandons an open still waiting for a row once its thread or view is gone
-  useEffect(
-    () => () => {
-      if (waitingOpen.current?.key === threadKey) waitingOpen.current = null;
-    },
-    [threadKey],
-  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
@@ -154,21 +131,15 @@ export function useThreadActionMenu(input: {
   });
 
   /** The thread's menu as of now, and a runner for its actions. Null until the thread loads. */
-  const readMenu = (
-    snapshot?: ThreadActionMenuSnapshot,
-    menuShortcutLabel?: ThreadActionMenuState["shortcutLabel"],
-  ) => {
+  const readMenu = (shortcutLabel?: ThreadActionMenuState["shortcutLabel"]) => {
     if (threadRef === null) return null;
-    const thread = snapshot !== undefined ? snapshot.thread : readThreadShell(threadRef);
+    const thread = readThreadShell(threadRef);
     if (!thread) return null;
     const now = new Date();
-    const configLoaded =
-      snapshot?.configLoaded ?? readEnvironmentServerConfigLoaded(threadRef.environmentId);
+    const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
     const supports = {
       settlement: configLoaded,
-      autoSettleOptOut:
-        snapshot?.autoSettleOptOut ??
-        readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+      autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
@@ -180,10 +151,8 @@ export function useThreadActionMenu(input: {
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
       {
-        canOperate:
-          snapshot?.canOperate ??
-          readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-        canTriage: snapshot?.canTriage ?? threadTriagePermitted(threadRef.environmentId),
+        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+        canTriage: threadTriagePermitted(threadRef.environmentId),
         canFind: onFind !== undefined,
         // With Labs off, an open window still offers its way back.
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
@@ -201,15 +170,15 @@ export function useThreadActionMenu(input: {
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
         supports,
         snoozePresets,
+        canShareWithGuest,
         canMoveWorkspace:
           thread.lineage.relationshipToParent !== "subagent" &&
           threadCanStartHandoff(thread.handoff) &&
           readCanMoveThreadWorkspace(threadRef.environmentId),
         canContinueElsewhere:
-          threadCanStartHandoff(thread.handoff) &&
-          (snapshot?.canMoveThreads ?? readCanMoveThreads(threadRef.environmentId)),
-        canTurnIntoProject: snapshot?.canTurnIntoProject ?? canTurnThreadIntoProject(threadRef),
-        ...(menuShortcutLabel ? { shortcutLabel: menuShortcutLabel } : {}),
+          threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
+        canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        ...(shortcutLabel ? { shortcutLabel } : {}),
       },
       m,
     );
@@ -373,6 +342,9 @@ export function useThreadActionMenu(input: {
         case "continue-elsewhere":
           openThreadHandoffDialog(threadRef);
           return;
+        case "share-guest":
+          openGuestShareDialog(threadRef);
+          return;
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);
           if (result._tag === "Success") {
@@ -411,7 +383,9 @@ export function useThreadActionMenu(input: {
           }
           return;
         case "copy-thread":
-          void copyThreadReference(threadChipCopyTarget(threadRef, thread.title, m));
+          void copyThreadReference(
+            threadChipCopyTarget(threadRef, thread.title, configuredHostedAppUrl(), m),
+          );
           return;
         case "copy-thread-id":
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
@@ -475,17 +449,7 @@ export function useThreadActionMenu(input: {
     void (async () => {
       const api = readLocalApi();
       if (!api || threadRef === null) return;
-      let menu = readMenu(undefined, shortcutLabel);
-      if (!menu) {
-        // A thread opened off the shell shows its detail before its family read lists it.
-        if (waitingOpen.current !== null) return;
-        const open = Symbol("open");
-        waitingOpen.current = { key: scopedThreadKey(threadRef), open };
-        const listed = await waitForThreadShell(threadRef);
-        if (waitingOpen.current?.open !== open) return;
-        waitingOpen.current = null;
-        if (listed) menu = readMenu(undefined, shortcutLabel);
-      }
+      const menu = readMenu(shortcutLabel);
       if (!menu) {
         failureToast(
           m(msg("Thread actions unavailable")),

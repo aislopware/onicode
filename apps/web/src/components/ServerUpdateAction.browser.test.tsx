@@ -14,6 +14,7 @@ const testState = vi.hoisted(() => ({
   toast: vi.fn(),
   clipboard: vi.fn(),
   sessionAtom: null as unknown,
+  serverVersions: new Map<string, string>(),
 }));
 
 vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
@@ -38,7 +39,13 @@ vi.mock(import("~/state/session"), async (original) => {
 });
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
-  useServerConfigs: (() => new Map()) as never,
+  useServerConfigs: (() =>
+    new Map(
+      [...testState.serverVersions].map(([id, serverVersion]) => [
+        id,
+        { environment: { serverVersion } },
+      ]),
+    )) as never,
 }));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -62,12 +69,17 @@ const decodeSessionState = Schema.decodeUnknownSync(AuthSessionState);
 const legacyAuth = {
   policy: "remote-reachable",
   bootstrapMethods: ["one-time-token"],
+  sessionMethods: ["bearer-access-token"],
+  sessionCookieName: "oni_session",
 } as const;
 
 const currentSession = {
   authenticated: true,
   scopes: ["environment:maintain"],
-  auth: legacyAuth,
+  auth: {
+    ...legacyAuth,
+    serverUpdateScope: "environment:maintain",
+  },
 } as const satisfies AuthSessionState;
 
 const success = (method: "boot-service" | "desktop-app" = "boot-service", version = "0.0.31") =>
@@ -83,6 +95,7 @@ function setup(): Disposable {
   testState.updateServer.mockReset();
   testState.toast.mockReset();
   testState.clipboard.mockReset();
+  testState.serverVersions.clear();
   sessionAtom = Atom.make<SessionResult>(AsyncResult.success(currentSession));
   testState.sessionAtom = sessionAtom;
   resetConfirmDialogForTests();
@@ -120,27 +133,37 @@ function renderAction(props: Partial<Parameters<typeof ServerUpdateAction>[0]> =
 
 describe("ServerUpdateAction", () => {
   it.each([
-    { scopes: ["environment:maintain"], allowed: true },
-    { scopes: ["orchestration:operate"], allowed: false },
-  ] as const)("requires environment:maintain with grant $scopes", async ({ scopes, allowed }) => {
-    using _state = setup();
-    setSession(
-      AsyncResult.success(
-        decodeSessionState({
-          ...currentSession,
-          scopes,
-          auth: legacyAuth,
-        }),
-      ),
-    );
-    testState.updateServer.mockResolvedValue(success());
+    { serverUpdateScope: undefined, scopes: ["orchestration:operate"], allowed: true },
+    {
+      serverUpdateScope: "environment:maintain",
+      scopes: ["orchestration:operate"],
+      allowed: false,
+    },
+  ] as const)(
+    "uses the advertised update scope $serverUpdateScope with grant $scopes",
+    async ({ serverUpdateScope, scopes, allowed }) => {
+      using _state = setup();
+      setSession(
+        AsyncResult.success(
+          decodeSessionState({
+            ...currentSession,
+            scopes,
+            auth: {
+              ...legacyAuth,
+              ...(serverUpdateScope === undefined ? {} : { serverUpdateScope }),
+            },
+          }),
+        ),
+      );
+      testState.updateServer.mockResolvedValue(success());
 
-    await using screen = await renderAction();
-    expect(button(screen, "Update")!.disabled).toBe(!allowed);
-    await click(screen, "Update");
+      await using screen = await renderAction();
+      expect(button(screen, "Update")!.disabled).toBe(!allowed);
+      await click(screen, "Update");
 
-    expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
-  });
+      expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    },
+  );
 });
 
 describe("ServerUpdatesAction", () => {
@@ -185,5 +208,18 @@ describe("ServerUpdatesAction", () => {
       expect.objectContaining({ type: "success", title: "Office updated" }),
     );
     expect(button(screen, "Update all")!.disabled).toBe(false);
+  });
+
+  it("skips a machine whose update would cross Stable and Nightly", async () => {
+    using _state = setup();
+    testState.serverVersions.set("batch-a", "0.0.30-nightly.20261001.1");
+    testState.updateServer.mockResolvedValue(success());
+    await using screen = await mount();
+    await click(screen, "Update all");
+
+    expect(testState.updateServer).toHaveBeenCalledTimes(1);
+    expect(testState.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "success", title: "Office updated" }),
+    );
   });
 });

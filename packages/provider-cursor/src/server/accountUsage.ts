@@ -40,24 +40,14 @@ export interface CursorAccountUsageReadResult {
   readonly records: readonly UsageRecord[];
   readonly missing: boolean;
   readonly error: string | null;
-  /** The read ran out of time past its first page, or out of pages: a narrower range may finish. */
-  readonly rangeTooLarge?: boolean;
 }
 
 class CursorAccountUsageInvalidError extends Schema.TaggedError<CursorAccountUsageInvalidError>()(
   "CursorAccountUsageInvalidError",
-  {
-    reason: Schema.String,
-    rangeTooLarge: Schema.optionalKey(Schema.Boolean),
-    cause: Schema.optional(Schema.Defect()),
-  },
+  { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
-const isInvalidError = Schema.is(CursorAccountUsageInvalidError);
-
 const invalid = (reason: string) => Effect.fail(new CursorAccountUsageInvalidError({ reason }));
-const tooLarge = (reason: string) =>
-  Effect.fail(new CursorAccountUsageInvalidError({ reason, rangeTooLarge: true }));
 
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -216,7 +206,7 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
             // A count can include overlapping page boundaries. Allow room to
             // reconcile them without imposing a fixed account-size limit.
             if (page > (total === undefined ? 1000 : Math.ceil(total / pageSize) * 2 + 1)) {
-              return yield* tooLarge("Account usage page limit exceeded");
+              return yield* invalid("Account usage page limit exceeded");
             }
             const response = yield* httpClient
               .execute(
@@ -284,13 +274,10 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
             if (typeof count === "number") total = count;
             return events as unknown[];
           },
-          // A stalled first page is an API that is not answering; a stalled later page is a
-          // deep one in a range too wide.
-          (effect, page) =>
-            Effect.timeoutOrElse(effect, {
-              duration: Duration.seconds(10),
-              orElse: () => (page === 1 ? invalid : tooLarge)("Account usage request timed out"),
-            }),
+          Effect.timeoutOrElse({
+            duration: Duration.seconds(10),
+            orElse: () => invalid("Account usage request timed out"),
+          }),
           pageSlots.withPermit,
         );
         // Cursor caps a page at 1,000 events and takes about a second to answer one, so the pages
@@ -438,22 +425,21 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
         error: null,
       } satisfies CursorAccountUsageReadResult;
     });
-    const result: CursorAccountUsageReadResult = yield* read.pipe(
+    return yield* read.pipe(
       Effect.scoped,
       Effect.timeoutOrElse({
         duration: Duration.seconds(60),
-        orElse: () => tooLarge("Account usage read timed out"),
+        orElse: () => invalid("Account usage read timed out"),
       }),
-      Effect.catch((error) =>
-        Effect.succeed({
-          accountKey,
-          records: [],
-          missing: false,
-          error: "Cursor account usage could not be read.",
-          ...(isInvalidError(error) && error.rangeTooLarge === true ? { rangeTooLarge: true } : {}),
-        } satisfies CursorAccountUsageReadResult),
+      Effect.orElseSucceed(
+        () =>
+          ({
+            accountKey,
+            records: [],
+            missing: false,
+            error: "Cursor account usage could not be read.",
+          }) satisfies CursorAccountUsageReadResult,
       ),
     );
-    return result;
   });
 });

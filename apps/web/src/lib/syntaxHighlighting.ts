@@ -1,8 +1,6 @@
 import "@onicode/client-runtime/highlighting-extensions";
 import {
   getSharedHighlighter,
-  HighlighterDisposedError,
-  isHighlighterNull,
   type DiffsHighlighter,
   type HighlighterTypes,
   type SupportedLanguages,
@@ -20,8 +18,6 @@ export const PREFERRED_HIGHLIGHTER: HighlighterTypes = "highlights";
 const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
 
 export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHighlighter> {
-  // disposeHighlighter() leaves no shared instance, ending every promise made before it.
-  if (isHighlighterNull()) highlighterPromiseCache.clear();
   const cached = highlighterPromiseCache.get(language);
   if (cached) return cached;
 
@@ -31,10 +27,8 @@ export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHigh
     langs: [language as SupportedLanguages],
     preferredHighlighter: PREFERRED_HIGHLIGHTER,
   }).catch((error) => {
-    // A disposed highlighter is not an unsupported language; falling back would load another.
-    if (language === "text" || error instanceof HighlighterDisposedError) {
-      if (highlighterPromiseCache.get(language) === promise)
-        highlighterPromiseCache.delete(language);
+    if (language === "text") {
+      highlighterPromiseCache.delete(language);
       throw error;
     }
     return getSyntaxHighlighterPromise("text");

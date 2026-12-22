@@ -93,7 +93,7 @@ export const MuseDriver: ProviderDriver<
     // Drop an inherited META_API_KEY so Muse uses its login; an instance value still wins.
     const processEnvironment = yield* mergeProviderInstanceEnvironment(
       environment,
-      makeMuseEnvironment(hostEnvironment, yield* HostProcess.Platform),
+      makeMuseEnvironment(hostEnvironment),
     );
     const effectiveConfig = {
       ...config,

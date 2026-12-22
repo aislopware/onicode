@@ -1,12 +1,7 @@
-import {
-  autolinksBare,
-  escapeMarkdownProse,
-  type PastedTextRun,
-  type ProseParagraph,
-  restoreMarkdownLinkRuns,
-} from "@onicode/shared/pastedMarkdownLinks";
+import { UNFINISHED_DRIVE_PATH } from "@onicode/shared/markdownLinks";
+import { parseUrl } from "@onicode/shared/url";
 
-import { markdownTree } from "./markdown/wordsHast";
+import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
@@ -258,11 +253,69 @@ function serializeDetails(details: Element): string {
   return `<details${open}>\n<summary>${escapeHtml(summary)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
+// Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
+// backticks, opening brackets, tag or autolink starts, character references, and emphasis or
+// strikethrough runs (user remark-gfm sets singleTilde: false). A closing bracket stays bare:
+// `\[…\]` would read as display math.
+const INLINE_MARKDOWN =
+  /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
+const PROSE_MARKERS = new RegExp(`${INLINE_MARKDOWN.source}|\\$`, "g");
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
+export const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
+const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
-function autolinksBareWithFollowing(label: string, href: string, following: () => string): boolean {
-  if (!autolinksBare(label, href)) return false;
-  if (!/^https?:/i.test(href)) return true;
+/** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
+function driveStartOf(word: string): number {
+  // Check each word once; testing every escape's growing prefix would be quadratic.
+  const drive = UNFINISHED_DRIVE_PATH.exec(word);
+  return drive ? drive.index + drive[0].search(/[A-Za-z]/) + 2 : Infinity;
+}
+
+/** Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close. */
+function escapeProse(text: string): string {
+  const formulas = markdownMathRanges(text);
+  const inFormula = (index: number) =>
+    formulas.some(({ start, end }) => index >= start && index < end);
+  return text.replace(/\S+/g, (word, wordOffset: number) => {
+    const driveStart = driveStartOf(word);
+    let bypassDrive = false;
+    let prefix = "";
+    let prefixCursor = 0;
+    const escaped = word.replace(PROSE_MARKERS, (match: string, offset: number) => {
+      // Only dollars that pair into a formula need escaping; a lone `$` stays bare.
+      if (match === "$" && !inFormula(wordOffset + offset)) return match;
+      const before = text[wordOffset + offset - 1];
+      const after = text[wordOffset + offset + match.length];
+      if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
+      // A text node's edge may touch another node's markers, so it counts as neither.
+      const between = (pattern: RegExp) =>
+        before !== undefined && after !== undefined && pattern.test(before) && pattern.test(after);
+      if (/[*_~]/.test(match[0]!) && between(/\s/)) return match;
+      if (match[0] === "_" && between(/[\p{L}\p{N}]/u)) return match;
+      const replacement = match.replace(/[\s\S]/g, "\\$&");
+      if (offset < driveStart) {
+        prefix += word.slice(prefixCursor, offset) + replacement;
+        prefixCursor = offset + match.length;
+      } else
+        bypassDrive ||=
+          match === "\\"
+            ? after === undefined || after === "\n"
+            : !(match.length === 1 && ODD_BACKSLASH.test(word.slice(0, offset)));
+      return replacement;
+    });
+    if (escaped === word) return word;
+    if (driveStart === Infinity || bypassDrive) return escaped.replace(DRIVE_COLON, "$1$2\\:");
+    prefix += word.slice(prefixCursor, driveStart);
+    return prefix.replace(DRIVE_COLON, "$1$2\\:") + word.slice(driveStart);
+  });
+}
+
+const sameWebUrl = (label: string, href: string) =>
+  /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
+  parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
+function autolinksBare(label: string, href: string, following: () => string): boolean {
+  if (!/^https?:/i.test(href)) return label === href;
+  if (!sameWebUrl(label, href)) return false;
   // Ask Words where the link ends: a trailing "?" stays outside, but "?q" joins the URL.
   // A slash is never trimmed, so stop there too rather than rescanning adjacent URLs.
   const suffix = /^[^ \t\r\n</]*\/?/.exec(following())?.[0];
@@ -273,6 +326,8 @@ function autolinksBareWithFollowing(label: string, href: string, following: () =
     link?.type === "element" && link.tagName === "a" && link.position?.end.offset === label.length
   );
 }
+
+const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
 export function restorePastedMarkdownLinks(plain: string, html: string): string {
@@ -311,22 +366,58 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   for (const anchor of fragment.querySelectorAll("a[href]")) {
     // Linked identifiers in API docs code samples must stay literal code.
     if (anchor.closest("pre, code")) continue;
+    const href = anchor.getAttribute("href")?.trim() ?? "";
+    if (!/^(?:https?:\/\/|mailto:)/i.test(href)) continue;
+    let url: URL;
+    try {
+      url = new URL(href);
+    } catch {
+      continue;
+    }
     const label = document.createTextNode(anchor.textContent ?? "");
-    destinations.set(label, anchor.getAttribute("href") ?? "");
     anchor.replaceWith(label);
+    destinations.set(label, url.href);
   }
   if (destinations.size === 0) return plain;
 
-  const runs: PastedTextRun[] = [];
+  // Match visible characters in order. The plain rendition owns line breaks and spacing.
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+  const characters = /\S/g;
+  const markedItems = new Set<Element>();
+  const parts: string[] = [];
+  let resultEnd = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    runs.push({
-      text: node.textContent ?? "",
-      href: destinations.get(node),
-      listItem: node.parentElement?.closest("li") ?? undefined,
-    });
+    let start: number | undefined;
+    let end = 0;
+    const item = node.parentElement?.closest("li");
+    for (const character of (node.textContent ?? "").matchAll(/\S/g)) {
+      let match = characters.exec(plain);
+      // List markers are not HTML text, but some apps write them into the plain text.
+      if (match && match[0] !== character[0] && item && !markedItems.has(item)) {
+        LIST_MARKER.lastIndex = match.index;
+        if (LIST_MARKER.test(plain)) {
+          characters.lastIndex = LIST_MARKER.lastIndex;
+          match = characters.exec(plain);
+        }
+      }
+      if (item) markedItems.add(item);
+      if (match?.[0] !== character[0]) return plain;
+      start ??= match.index;
+      end = match.index + 1;
+    }
+    const href = destinations.get(node);
+    if (href === undefined || start === undefined) continue;
+    const label = plain.slice(start, end);
+    if (autolinksBare(label, href, () => plain.slice(end))) continue;
+    const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
+    parts.push(
+      prefix,
+      label.replace(/\S(?:[^\n]*\S)?/g, (line) => markdownAnchor(escapeProse(line), href, false)),
+    );
+    resultEnd = end;
   }
-  return restoreMarkdownLinkRuns(plain, runs, { isBareWebUrl: autolinksBareWithFollowing });
+  if (characters.exec(plain) || parts.length === 0) return plain;
+  return parts.join("") + plain.slice(resultEnd);
 }
 
 function encodeBareDestination(href: string): string {
@@ -340,35 +431,34 @@ function markdownAnchor(label: string, href: string, inTableCell: boolean): stri
       .replaceAll("&", "&amp;"),
     inTableCell,
   );
-  // A label trimmed of trailing space can end in a backslash that would escape the bracket, and a
-  // drive path shows an escaped one as written.
-  const ended = label.replace(/(?<!\\)(?:\\\\)*\\$/, (run) => "&#92;".repeat(run.length));
-  return `[${ended}](${destination})`;
+  // Prose leaves `]` bare, but inside a label it would end the label.
+  // Drive paths keep backslash escapes literally, so encode `]` as a character reference there.
+  const text = outsideCode(label, (prose) =>
+    prose.replace(/\S+/g, (word) => {
+      const driveStart = driveStartOf(word);
+      return word.replace(/(?<!\\)(?:\\\\)*\]/g, (match: string, offset: number) => {
+        const before = match.slice(0, -1);
+        const inDrive =
+          offset + match.length > driveStart ||
+          (before.length === 0 &&
+            /(?:^|\W)[A-Za-z]:$/.test(word.slice(Math.max(0, offset - 3), offset)));
+        return inDrive ? `${before}&#93;` : `${before}\\]`;
+      });
+    }),
+  );
+  return `[${text}](${destination})`;
 }
-
-// Serialization is synchronous, so a counter tells text it sits inside a link label.
-let linkLabelDepth = 0;
 
 function serializeAnchor(anchor: Element, inTableCell: boolean, following: string): string {
   if (anchor.hasAttribute("data-footnote-backref")) return "";
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) return escapeTablePipes(markdownCopy, inTableCell);
+  const content = serializeChildren(anchor, inTableCell);
   const href = anchor.getAttribute("href") ?? "";
-  if (anchor.hasAttribute("data-footnote-ref")) {
-    return `[^${footnoteLabel(href) ?? serializeChildren(anchor, inTableCell)}]`;
-  }
+  if (anchor.hasAttribute("data-footnote-ref")) return `[^${footnoteLabel(href) ?? content}]`;
   // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
   const fragment = href.startsWith("#");
-  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) {
-    return serializeChildren(anchor, inTableCell);
-  }
-  linkLabelDepth += 1;
-  let content: string;
-  try {
-    content = serializeChildren(anchor, inTableCell);
-  } finally {
-    linkLabelDepth -= 1;
-  }
+  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
   if (!label) return content;
   // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
@@ -376,8 +466,7 @@ function serializeAnchor(anchor: Element, inTableCell: boolean, following: strin
   if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  const bare =
-    !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBareWithFollowing(shown, href, () => following);
+  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href, () => following);
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
@@ -447,77 +536,13 @@ function serializeChildren(node: Node, inTableCell = false, following = ""): str
   return out;
 }
 
-const INLINE_TAGS = new Set([
-  "A",
-  "ABBR",
-  "B",
-  "BDI",
-  "BDO",
-  "CITE",
-  "CODE",
-  "DATA",
-  "DEL",
-  "DFN",
-  "EM",
-  "I",
-  "INS",
-  "KBD",
-  "MARK",
-  "Q",
-  "S",
-  "SAMP",
-  "SMALL",
-  "SPAN",
-  "STRONG",
-  "SUB",
-  "SUP",
-  "TIME",
-  "U",
-  "VAR",
-]);
-
-/** The raw text around `text` in its nearest block, where math delimiters can pair. */
-function paragraphAround(text: Node): ProseParagraph {
-  let block = text.parentNode;
-  while (block?.parentNode && INLINE_TAGS.has((block as Element).tagName)) {
-    block = block.parentNode;
-  }
-  let before = "";
-  let after = "";
-  let found = false;
-  const visit = (parent: Node) => {
-    for (const child of parent.childNodes) {
-      if (child === text) found = true;
-      else if (child.nodeType === Node.TEXT_NODE) {
-        if (found) after += child.textContent ?? "";
-        else before += child.textContent ?? "";
-      } else if (child.nodeType === Node.ELEMENT_NODE) {
-        const element = child as Element;
-        const markdownCopy = element.getAttribute("data-markdown-copy");
-        if (markdownCopy !== null) {
-          if (found) after += markdownCopy;
-          else before += markdownCopy;
-        } else if (!isSkippedElement(element)) {
-          visit(child);
-        }
-      }
-    }
-  };
-  if (block) visit(block);
-  return { before, after };
-}
-
 function serializeNode(node: Node, inTableCell: boolean, following: string): string {
   if (node.nodeType === Node.TEXT_NODE) {
     let text = node.textContent ?? "";
     // A <br> already wrote the line ending that follows it.
     if (node.previousSibling?.nodeName === "BR") text = text.replace(/^\n/, "");
     if (text.includes("\n") && text.trim().length === 0) return "\n";
-    const prose = escapeMarkdownProse(text, {
-      label: linkLabelDepth > 0,
-      paragraph: () => paragraphAround(node),
-    });
-    return escapeTablePipes(prose, inTableCell);
+    return escapeTablePipes(escapeProse(text), inTableCell);
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as Element;

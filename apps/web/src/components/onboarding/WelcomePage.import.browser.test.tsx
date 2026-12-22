@@ -2,7 +2,6 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  AuthProvidersManageScope,
   AuthTerminalOperateScope,
   EnvironmentId,
   ProjectId,
@@ -11,6 +10,7 @@ import {
   type AgentSessionProjectCandidate,
   type AuthEnvironmentScope,
   type AuthSessionState,
+  type EnvironmentCloudLinkStateResult,
   type ServerProvider,
 } from "@onicode/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -40,6 +40,11 @@ const state = vi.hoisted(() => ({
   scan: vi.fn(),
   refreshScan: vi.fn(),
   waitForProject: vi.fn(),
+  cloud: false,
+  auth: { isLoaded: true, isSignedIn: false, userId: null as string | null },
+  linkState: null as unknown,
+  linkError: null as string | null,
+  refreshLinkState: vi.fn(),
   scanError: null as string | null,
   scanPending: false,
   runningTerminalIds: null as unknown,
@@ -55,6 +60,34 @@ vi.mock(import("@onicode/client-runtime/state/session"), async (original) => {
     createEnvironmentSessionAtoms: ((runtime: never) => ({
       ...actual.createEnvironmentSessionAtoms(runtime),
       sessionStateAtom: (id: EnvironmentId) => state.sessions.get(id),
+    })) as never,
+  };
+});
+vi.mock(import("../../cloud/publicConfig"), async (original) => ({
+  ...(await original()),
+  hasCloudPublicConfig: () => state.cloud,
+}));
+vi.mock(import("@clerk/react"), async (original) => ({
+  ...(await original()),
+  useAuth: (() => state.auth) as never,
+}));
+vi.mock(import("../clerk/clerkLoadFailure"), async (original) => ({
+  ...(await original()),
+  useClerkLoadFailed: () => false,
+}));
+vi.mock(import("../clerk/useT3ConnectAuthPrompt"), async (original) => ({
+  ...(await original()),
+  useT3ConnectAuthPrompt: (() => ({ openAuthPrompt: () => {} })) as never,
+}));
+vi.mock(import("../../cloud/cloudLinkState"), async (original) => {
+  const { useAtomValue } = await import("@effect/atom-react");
+  return {
+    ...(await original()),
+    useCloudLinkState: (() => ({
+      data: useAtomValue(state.linkState as Atom.Atom<EnvironmentCloudLinkStateResult | null>),
+      error: state.linkError,
+      isPending: false,
+      refresh: state.refreshLinkState,
     })) as never,
   };
 });
@@ -160,7 +193,6 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 
 import { welcomeImportSelectionKey } from "../../onboarding/welcomeState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { ImportThreadsRow } from "../settings/ImportThreadsSettings";
 import { WelcomePage } from "./WelcomePage";
 
 const primaryId = EnvironmentId.make("primary");
@@ -185,6 +217,8 @@ function session(scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState 
     auth: {
       policy: "remote-reachable",
       bootstrapMethods: ["one-time-token"],
+      sessionMethods: ["bearer-access-token"],
+      sessionCookieName: "oni_session",
     },
   };
 }
@@ -329,6 +363,11 @@ function setup() {
   state.scan.mockReset();
   state.refreshScan.mockReset();
   state.waitForProject.mockReset().mockImplementation(waitForRecordedProject);
+  state.cloud = false;
+  state.auth = { isLoaded: true, isSignedIn: false, userId: null };
+  state.linkState = Atom.make<EnvironmentCloudLinkStateResult | null>(null).pipe(Atom.keepAlive);
+  state.linkError = null;
+  state.refreshLinkState.mockReset();
   state.scanError = null;
   state.scanPending = false;
   state.runningTerminalIds = Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive);
@@ -398,7 +437,6 @@ it("leaves the Settings import with Back or Escape without importing or finishin
       />
     </RegistryContext.Provider>,
   );
-  await click("Find my projects");
   await vi.waitFor(() => button("Import 2 projects and start"));
 
   await click("Back");
@@ -425,41 +463,11 @@ it("waits for a ready agent to start, and Start without an agent still finishes 
   expect(state.createProject).not.toHaveBeenCalled();
 });
 
-it("leaves projects already in Onicode out of the default import, unless the box is checked", async () => {
-  using _now = setup();
-  const existing = ProjectId.make("existing");
-  const justAdded = ProjectId.make("just-added");
-  appAtomRegistry.set(projectsAtom(), [
-    { id: existing, environmentId: primaryId, workspaceRoot: "/projects/first" },
-    // Added a moment ago, so the cached scan does not know it exists yet.
-    { id: justAdded, environmentId: primaryId, workspaceRoot: "/projects/second" },
-  ]);
-  appAtomRegistry.set(candidatesAtom(), [
-    candidate("/projects/first", { alreadyImported: true, projectId: existing }),
-    candidate("/projects/second"),
-    candidate("/projects/third"),
-  ]);
-  {
-    await using _screen = await mountWelcome();
-    await vi.waitFor(() => expect(pageText()).toContain("Import 1 project and its threads"));
-  }
-
-  // With every project already in Onicode, checking the box still picks them.
-  appAtomRegistry.set(candidatesAtom(), appAtomRegistry.get(candidatesAtom()).slice(0, 2));
-  await using _screen = await mountWelcome();
-  const importProjects = document.querySelector<HTMLElement>('[role="checkbox"]');
-  await act(async () => importProjects?.click());
-  await vi.waitFor(() => expect(pageText()).toContain("Import 2 projects and their threads"));
-  expect(button("Import threads and start").disabled).toBe(false);
-});
-
 it("checks an agent again once its install command finishes in the setup terminal", async () => {
   using _now = setup();
   appAtomRegistry.set(
     sessionAtom(primaryId),
-    AsyncResult.success(
-      session([AuthOrchestrationOperateScope, AuthProvidersManageScope, AuthTerminalOperateScope]),
-    ),
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthTerminalOperateScope])),
   );
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
     cwd: "/Users/dev",
@@ -486,33 +494,4 @@ it("checks an agent again once its install command finishes in the setup termina
   await act(async () => appAtomRegistry.set(runningTerminalIds, []));
   expect(state.refreshProviders).toHaveBeenCalledWith(recheck);
   expect(state.closeTerminal).not.toHaveBeenCalled();
-});
-
-it("imports only the projects picked in Settings, and leaves setup alone", async () => {
-  using _now = setup();
-  const existing = ProjectId.make("existing");
-  appAtomRegistry.set(projectsAtom(), [
-    { id: existing, environmentId: primaryId, workspaceRoot: "/projects/first" },
-  ]);
-  await using _screen = await render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <ImportThreadsRow environmentId={primaryId} />
-    </RegistryContext.Provider>,
-  );
-  await click("Import…");
-  // Recent new projects are not checked for the user here, unlike on the Welcome page.
-  expect(button("Import").disabled).toBe(true);
-
-  const first = [...document.querySelectorAll("label")].find((label) =>
-    label.textContent?.includes("/projects/first"),
-  );
-  await act(async () => first?.querySelector<HTMLElement>('[role="checkbox"]')?.click());
-  await click("Import 1 project");
-  await vi.waitFor(() => expect(pageText()).not.toContain("1 of 2 selected"));
-  expect(state.createProject).not.toHaveBeenCalled();
-  expect(state.importThreads).toHaveBeenCalledExactlyOnceWith({
-    environmentId: primaryId,
-    input: { projectId: existing, expectedWorkspaceRoot: "/projects/first" },
-  });
-  expect(state.completeOnboarding).not.toHaveBeenCalled();
 });

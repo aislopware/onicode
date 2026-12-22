@@ -13,7 +13,7 @@ import {
   findPosixLauncher,
   readPosixLauncherTarget,
   resolveLauncherPath,
-} from "../service/pinnedRuntime.ts";
+} from "../cloud/pinnedRuntime.ts";
 
 const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/onicode$/;
 
@@ -100,9 +100,7 @@ export const resolveServerInstallation = Effect.gen(function* () {
       baseDir: linked[1] || "/",
     } satisfies ServerInstallation;
   }
-  const match = /^(.*)\/lib\/node_modules\/onicode\/(?:dist\/bin\.mjs|bin\/onicode\.mjs)$/.exec(
-    entry,
-  );
+  const match = /^(.*)\/lib\/node_modules\/onicode\/(?:dist\/bin\.mjs|bin\/onicode\.mjs)$/.exec(entry);
   if (!match) {
     const runner = detectCliRunner(entry);
     return runner === null
@@ -129,13 +127,28 @@ export const resolveServerInstallation = Effect.gen(function* () {
   return { kind: "npm-global", prefix } satisfies ServerInstallation;
 }).pipe(Effect.orElseSucceed(() => null));
 
-function formatCliCommand(input: { readonly subcommand: string; readonly entryPath: string }) {
+/** The original package spec is unavailable at startup; infer its channel from the version. */
+function suggestedPackageSpec(version: string): string {
+  const channel = /^[^-+]+-(nightly|preview)\./.exec(version)?.[1];
+  return channel === undefined ? "onicode" : `onicode@${channel}`;
+}
+
+function formatCliCommand(input: {
+  readonly subcommand: string;
+  readonly entryPath: string;
+  readonly version: string;
+}): string {
   const runner = detectCliRunner(input.entryPath);
-  return runner === null ? `onicode ${input.subcommand}` : `${runner} onicode ${input.subcommand}`;
+  if (runner === null) {
+    return `onicode ${input.subcommand}`;
+  }
+  return `${runner} ${suggestedPackageSpec(input.version)} ${input.subcommand}`;
 }
 
 export const resolveCliCommand = (subcommand: string) =>
-  Effect.map(resolveEntryPath, (entryPath) => formatCliCommand({ subcommand, entryPath }));
+  Effect.map(resolveEntryPath, (entryPath) =>
+    formatCliCommand({ subcommand, entryPath, version: packageJson.version }),
+  );
 
 const shellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;

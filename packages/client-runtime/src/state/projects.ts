@@ -147,11 +147,7 @@ export function resolveProjectPathForDispatch(
 export function isUnrepresentablePickedProjectPath(value: string, platform: string): boolean {
   if (isWindowsPlatform(platform)) return false;
   // Some pickers append a separator: `/srv/demo /` still ends at a folder named `demo `.
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 47) {
-    end -= 1;
-  }
-  const path = end === value.length ? value : value.slice(0, end);
+  const path = value.replace(/\/+$/, "");
   return path !== path.trim();
 }
 
@@ -160,8 +156,7 @@ export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: stri
   candidatePath: string,
 ): T | undefined {
   const normalizedCandidate = normalizeProjectPathForComparison(candidatePath);
-  // Projects never live at such a path (the server refuses it); trimming would match the neighbour.
-  if (normalizedCandidate.length === 0 || candidatePath.trim() !== candidatePath) {
+  if (normalizedCandidate.length === 0) {
     return undefined;
   }
   return projects.find((project) => {
@@ -215,15 +210,11 @@ export function getBrowseDirectoryPath(currentPath: string): string {
 }
 
 export function ensureBrowseDirectoryPath(currentPath: string): string {
-  return listedBrowseDirectoryPath(currentPath.trim());
-}
-
-/** A listed folder's exact path as a browse directory: unlike typed text, a name may end in a space. */
-export function listedBrowseDirectoryPath(fullPath: string): string {
-  if (fullPath.length === 0 || hasTrailingPathSeparator(fullPath)) {
-    return fullPath;
+  const trimmed = currentPath.trim();
+  if (trimmed.length === 0 || hasTrailingPathSeparator(trimmed)) {
+    return trimmed;
   }
-  return `${fullPath}${preferredPathSeparator(fullPath)}`;
+  return `${trimmed}${preferredPathSeparator(trimmed)}`;
 }
 
 export function getBrowseParentPath(currentPath: string): string | null {

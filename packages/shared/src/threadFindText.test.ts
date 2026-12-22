@@ -263,14 +263,6 @@ it("searches skill chip labels inside table cells as the chat renders them", () 
   ).toEqual(["Design", "Use Design"]);
 });
 
-it("splits text separated by an sr-only element instead of merging it", () => {
-  const text = '<div>alpha<h2 class="sr-only">hidden</h2>bravo</div>';
-  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
-    "alpha",
-    "bravo",
-  ]);
-});
-
 it.each([
   "- Cache the result\n★ Insight ─────\nThe cache is warm.\n─────",
   "1. Cache the result\n   ★ Insight ─────\n   The cache is warm.\n   ─────",
@@ -330,6 +322,7 @@ it("skips the hidden delimiter row of a one-column table without pipes", () => {
     searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
   ).toEqual(["Name", "Ada"]);
 });
+
 it("keeps inline and prose drive paths as written on a host that cannot open them", () => {
   const message = {
     role: "assistant",

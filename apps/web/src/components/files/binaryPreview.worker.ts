@@ -325,10 +325,7 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       import("sql.js"),
       import("sql.js/dist/sql-wasm.wasm?url"),
     ]);
-    const SQL = await initSqlJs({
-      locateFile: () => wasmUrl,
-      useOldExtensionFunctions: false,
-    });
+    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
     database = new SQL.Database(new Uint8Array(input.bytes));
     database.run("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;");
     tables =

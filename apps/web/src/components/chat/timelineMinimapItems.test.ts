@@ -27,20 +27,14 @@ describe("resolveTimelineMinimapPreview", () => {
       contextId: toComposerContextId("init"),
       label: "__init__.py",
     });
-    const nfdFile = formatComposerContextReference({
-      kind: "file",
-      contextId: toComposerContextId("hangul"),
-      label: "한글.ts".normalize("NFD"),
-    });
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
-      // macOS writes file names decomposed (NFD); the chip and link show them composed.
-      userText: `${quote}\nWhere do ${file}, ${nfdFile}, and [${"한글.ts".normalize("NFD")}](src/한글.ts) cover this **now**?`,
+      userText: `${quote}\nWhere do ${file} and [math.ts](src/math.ts) cover this **now**?`,
       assistantText: null,
     });
     expect(preview?.userText).toBe(
-      "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py, 한글.ts, and 한글.ts cover this now?",
+      "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py and math.ts cover this now?",
     );
   });
   it("keeps single tildes as the user message bubble shows them", () => {
@@ -128,15 +122,5 @@ describe("resolveTimelineMinimapPreview", () => {
       assistantText: "<dl><dt>Term</dt><dd><p>One.</p><p>Two.</p></dd></dl>",
     });
     expect(preview?.assistantText).toBe("Term One. Two.");
-  });
-
-  it("keeps text separated around horizontal rules and sections inside inline HTML parents", () => {
-    const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
-      userText: null,
-      assistantText: "<dl><dt>Term</dt><dd>One<hr>Two<section>Three</section>Four</dd></dl>",
-    });
-    expect(preview?.assistantText).toBe("Term One Two Three Four");
   });
 });

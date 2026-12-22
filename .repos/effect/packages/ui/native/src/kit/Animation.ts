@@ -71,7 +71,7 @@
 import { dual } from "effect/Function"
 import * as View from "effect/ui/View"
 import { commits, listeners, precommits, props } from "../internal/kinds.ts"
-import { mounted } from "../internal/node.ts"
+import { mounted, rootOf, surface } from "../internal/node.ts"
 import { rectOf } from "../internal/touch.ts"
 import type * as Native from "../Native.ts"
 import type { NativeNode } from "../NativeHost.ts"
@@ -330,8 +330,8 @@ export const style: {
     style: Style,
     transition?: Transition,
     from?: Style<number>
-  ): <B extends Native.Element<any, any, any, any, any, any>>(self: B) => B
-  <B extends Native.Element<any, any, any, any, any, any>>(
+  ): <B extends Native.Element<any, any, any, any, any>>(self: B) => B
+  <B extends Native.Element<any, any, any, any, any>>(
     self: B,
     style: Style,
     transition?: Transition,
@@ -384,8 +384,8 @@ const hasKey = (o: object): boolean => {
 export const source: {
   (
     name: string
-  ): <B extends Native.ViewElement<any, any, any, "scroll", any>>(self: B) => B
-  <B extends Native.ViewElement<any, any, any, "scroll", any>>(
+  ): <B extends Native.ViewElement<any, any, any, "scroll">>(self: B) => B
+  <B extends Native.ViewElement<any, any, any, "scroll">>(
     self: B,
     name: string
   ): B
@@ -429,8 +429,8 @@ export const stickyHeaders: {
   (
     indices: ReadonlyArray<number>,
     options?: StickyOptions
-  ): <B extends Native.ViewElement<any, any, any, "scroll", any>>(self: B) => B
-  <B extends Native.ViewElement<any, any, any, "scroll", any>>(
+  ): <B extends Native.ViewElement<any, any, any, "scroll">>(self: B) => B
+  <B extends Native.ViewElement<any, any, any, "scroll">>(
     self: B,
     indices: ReadonlyArray<number>,
     options?: StickyOptions
@@ -479,11 +479,8 @@ export interface StickyOptions {
 export const named: {
   (
     name: string
-  ): <B extends Native.Element<any, any, any, any, any, any>>(self: B) => B
-  <B extends Native.Element<any, any, any, any, any, any>>(
-    self: B,
-    name: string
-  ): B
+  ): <B extends Native.Element<any, any, any, any, any>>(self: B) => B
+  <B extends Native.Element<any, any, any, any, any>>(self: B, name: string): B
 } = /* @__PURE__ */ dual(2, (self: Native.Element<unknown>, name: string) => {
   install()
   return self.prop("animationName", name)
@@ -1239,12 +1236,13 @@ const flush = (host: Native.ViewHost) => {
     }
   }
   for (const [name, s] of d.sources) {
-    if (s.node !== undefined && !mounted(s.node)) {
+    const top = s.node === undefined ? undefined : rootOf(s.node).kind
+    if (top !== undefined && top !== surface) {
       s.node = undefined
       s.pinned = false
     }
     const used = s.users > 0 || s.pinned === true
-    bind(d, s, s.node !== undefined && used ? s.node.tag : 0, host.os)
+    bind(d, s, top === surface && used ? s.node!.tag : 0, host.os)
     if (!used) {
       if (s.x !== undefined) native(d).dropAnimatedNode(s.x)
       if (s.y !== undefined) native(d).dropAnimatedNode(s.y)

@@ -6,7 +6,6 @@ import {
 } from "@onicode/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
-  isTailscaleInterface,
   isTailscaleIpv4Address,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
@@ -35,11 +34,26 @@ const VPN_ENDPOINT_PROVIDER: AdvertisedEndpointProvider = {
   isAddon: true,
 };
 
+// CGNAT is shared with other VPNs; adapter identity works without current CLI status. A stopped
+// Tailscale on Linux keeps tailscale0 with only a link-local address, so the name alone is not enough.
+function isTailscaleInterface(
+  interfaceName: string,
+  interfaceAddresses: NonNullable<NetworkInterfaces[string]>,
+): boolean {
+  return interfaceAddresses.some(
+    (address) =>
+      !address.internal &&
+      (address.family === "IPv6"
+        ? /^fd7a:115c:a1e0:/iu.test(address.address)
+        : /^tailscale(?:\d+|ipv[46])?$/iu.test(interfaceName) &&
+          isTailscaleIpv4Address(address.address)),
+  );
+}
+
 function resolveTailscaleIpAdvertisedEndpoints(input: {
   readonly port: number;
   readonly networkInterfaces: NetworkInterfaces;
   readonly status: TailscaleStatus | null;
-  readonly tailnetOnly?: boolean;
 }): readonly AdvertisedEndpoint[] {
   const seen = new Set<string>();
   const endpoints: AdvertisedEndpoint[] = [];
@@ -52,7 +66,9 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
   // identity; the address alone does not show which network it came from.
   const hostRunsTailscale =
     tailnetIpv4Addresses.length > 0 ||
-    interfaces.some(([name, addresses]) => isTailscaleInterface(name, addresses));
+    interfaces.some(
+      ([name, addresses]) => addresses !== undefined && isTailscaleInterface(name, addresses),
+    );
 
   for (const [interfaceName, interfaceAddresses] of interfaces) {
     if (!interfaceAddresses) continue;
@@ -65,8 +81,7 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
       if (seen.has(address.address)) continue;
       const isTailscaleAddress =
         onTailscaleInterface || tailnetIpv4Addresses.includes(address.address);
-      // Tailnet-only access promises Tailscale peers, so another VPN's address is never offered.
-      if (!isTailscaleAddress && (hostRunsTailscale || input.tailnetOnly === true)) continue;
+      if (!isTailscaleAddress && hostRunsTailscale) continue;
       seen.add(address.address);
 
       const httpBaseUrl = `http://${address.address}:${input.port}`;
@@ -113,7 +128,6 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
   readonly localHttpUrl: string;
   readonly serveEnabled: boolean;
   readonly servePort?: number;
-  readonly serveProblem?: string;
   readonly probe?: (baseUrl: string) => Effect.Effect<boolean, never, HttpClient.HttpClient>;
 }): Effect.fn.Return<Option.Option<AdvertisedEndpoint>, never, HttpClient.HttpClient> {
   if (!input.dnsName) {
@@ -135,11 +149,11 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
       label: "Tailscale HTTPS",
       httpBaseUrl,
       reachability: "private-network",
+      hostedHttpsCompatibility: isReachable ? "compatible" : "requires-configuration",
       status: isReachable ? "available" : "unavailable",
       description: isReachable
         ? "HTTPS endpoint served by Tailscale Serve."
-        : ((input.serveEnabled ? input.serveProblem : undefined) ??
-          "MagicDNS hostname. Configure Tailscale Serve for HTTPS access."),
+        : "MagicDNS hostname. Configure Tailscale Serve for HTTPS access.",
     }),
   );
 });
@@ -149,10 +163,7 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     readonly port: number;
     readonly serveEnabled?: boolean;
     readonly servePort?: number;
-    /** Why the backend left Serve off, as it reported. */
-    readonly serveProblem?: string;
     readonly networkInterfaces: NetworkInterfaces;
-    readonly tailnetOnly?: boolean;
     readonly statusJson?: string | null;
     readonly readStatus?: Effect.Effect<
       TailscaleStatus | null,
@@ -179,7 +190,6 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
       localHttpUrl: `http://127.0.0.1:${input.port}`,
       serveEnabled: input.serveEnabled === true,
       ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
-      ...(input.serveProblem === undefined ? {} : { serveProblem: input.serveProblem }),
       ...(input.probe === undefined ? {} : { probe: input.probe }),
     });
 

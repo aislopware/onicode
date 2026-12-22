@@ -325,6 +325,12 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
+// Tests that read a doc; a changed doc has no test beside it to select them.
+export const docReaderTests = (files: ReadonlyArray<string>) =>
+  files.includes("docs/user/t3-connect-troubleshooting.md")
+    ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
+    : [];
+
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
@@ -502,19 +508,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const tests = new Set(code.filter((file) => TEST.test(file)));
   for (const file of code) {
     const dir = path.dirname(file);
-    const prefix = `${path
-      .basename(file)
-      .replace(CODE, "")
-      .replace(/\.testkit$/, "")}.`;
+    const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
         tests.add(path.join(dir, entry));
       }
     }
   }
+  for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
-  if (affected.includes("onicode"))
-    tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  if (affected.includes("onicode")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests, platform);
 
   // React Compiler coverage compiles every client source file, so run only the
@@ -573,6 +576,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
   // Copy mobile modules too: they are file: dependencies, not workspace packages.
+  // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
   const checkPatches = Effect.scoped(
     Effect.gen(function* () {
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "oni-patch-check-" });
@@ -582,13 +586,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         yield* fs.copy(inRoot(relative), dest);
       });
       yield* copy("package.json");
-      // A fresh resolve takes newer registry versions whose peers the lockfile install never
-      // sees, so only patches may fail it.
-      const workspace = yield* fs.readFileString(inRoot("pnpm-workspace.yaml"));
-      yield* fs.writeFileString(
-        path.join(temp, "pnpm-workspace.yaml"),
-        `${workspace.replace(/^strictPeerDependencies:.*$/m, "")}\nstrictPeerDependencies: false\n`,
-      );
+      yield* copy("pnpm-workspace.yaml");
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
@@ -626,30 +624,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const runI18n = ["@onicode/desktop", "@onicode/mobile", "@onicode/web"].some((app) =>
     affected.includes(app),
   );
-  const runDocsCheck =
-    present.length < files.length ||
-    files.some(
-      (file) =>
-        file === "AGENTS.md" ||
-        file === "CONTRIBUTING.md" ||
-        file === "README.md" ||
-        file === "SECURITY.md" ||
-        file === "docs/README.md" ||
-        file === "evals/README.md" ||
-        file === "evals/mcp-tool-use/README.md" ||
-        file === "apps/mobile/README.md" ||
-        file === "scripts/docs-check.ts" ||
-        file.startsWith("docs/operations/") ||
-        file.startsWith("docs/user/") ||
-        file.startsWith(".agents/skills/"),
-    );
-  const runBrokerTests =
-    platform !== "win32" && files.some((file) => file.startsWith("native/onicode-broker/"));
-  const runApproverTests =
-    platform === "darwin" && files.some((file) => file.startsWith("native/onicode-approver/"));
-  const runModelManifestCheck =
-    files.includes("apps/server/src/provider/model-manifest.json") &&
-    present.includes("apps/server/src/provider/model-manifest.json");
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
@@ -664,10 +638,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
-    ...(runDocsCheck ? [command("docs", ["run", "docs:check"])] : []),
-    ...(runModelManifestCheck
-      ? [command("model-manifest updatedAt", ["run", "model-manifest:check", "--base", base])]
-      : []),
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),
@@ -688,22 +658,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
-    ...(runBrokerTests
-      ? [
-          command("broker fmt", [
-            "exec",
-            "cargo",
-            "fmt",
-            "--manifest-path",
-            "native/onicode-broker/Cargo.toml",
-            "--all",
-            "--",
-            "--check",
-          ]),
-          command("broker", ["run", "test:broker"]),
-        ]
-      : []),
-    ...(runApproverTests ? [command("approver", ["run", "test:approver"])] : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
@@ -712,6 +666,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [command("HTML preview assets", ["run", "html-render:generate", "--check"])]
       : []),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
+    ...(affected.includes("@onicode/marketing")
+      ? [command("astro check", ["run", "--filter", "@onicode/marketing", "typecheck"])]
+      : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
     ...(vitestTests.length > 0
       ? [
@@ -772,6 +729,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     build: outputs.build,
     rust: outputs.rust,
     "mobile native lint": outputs.mobile_native,
+    "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
@@ -811,7 +769,7 @@ export const checkChangedCommand = Command.make(
     ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(
-        "Budget of parallel steps; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
+        "Budget of parallel steps and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
       ),
       Flag.optional,
     ),

@@ -1,12 +1,7 @@
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
-import type {
-  EnvironmentId,
-  OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
-} from "@onicode/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -26,7 +21,6 @@ import {
   type McpAppReference,
 } from "@onicode/shared/mcpApp";
 import { parseThreadLinkHref } from "@onicode/shared/threadLinks";
-import { mcpAppToolCallFromItem } from "@onicode/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import Constants from "expo-constants";
@@ -87,12 +81,14 @@ const confirm = (title: string, message: string, action: string, m: M) =>
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
 // The feed omits tool input and output; the app needs both.
-function storedToolCall(item: OrchestrationV2TurnItem | null) {
+function storedToolCall(
+  item: { readonly type: string; readonly input?: unknown; readonly output?: unknown } | null,
+) {
   if (item?.type !== "dynamic_tool") return undefined;
-  const call = mcpAppToolCallFromItem(item);
+  const output = item.output as { readonly result?: unknown } | undefined;
   return {
-    arguments: call.arguments,
-    result: call.result as McpAppCallToolResult | undefined,
+    arguments: item.input,
+    result: output?.result as McpAppCallToolResult | undefined,
   };
 }
 
@@ -141,8 +137,10 @@ export function ThreadMcpApp(props: {
   const [closed, setClosed] = useState(false);
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
 
-  const { themeAppearance, themeVariables, systemColorsActive } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables, systemColorsActive } =
+    useAppearancePreferences();
   const theme = mobileHtmlRenderTheme({
+    themeId,
     appearance: themeAppearance,
     variables: themeVariables,
     systemColors: systemColorsActive,

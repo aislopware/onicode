@@ -14,7 +14,7 @@ declare global {
 let activeClient: ReturnType<typeof createDeviceStreamClient> | null = null;
 
 // The WebView has no catalogs: status details leave marked, and React Native resolves them.
-const keepMarked = ((message: unknown) => message) as NonNullable<
+const keepMarked = ((message: string) => message) as NonNullable<
   Parameters<typeof createDeviceStreamClient>[3]
 >;
 
@@ -147,11 +147,8 @@ export function start(configuration: DeviceStreamConfiguration) {
         canvas.style.display = "";
       },
       onUnauthorized: unauthorized,
-      onInputConnected: (connected, _detail, unavailable) => {
+      onInputConnected: (connected) => {
         inputConnected = connected;
-        inputStatus.textContent = unavailable
-          ? (configuration.labels.viewOnlyControls ?? configuration.labels.reconnectingControls)
-          : configuration.labels.reconnectingControls;
         inputStatus.style.display = streaming && !connected ? "block" : "none";
         post({ type: "input", connected });
       },

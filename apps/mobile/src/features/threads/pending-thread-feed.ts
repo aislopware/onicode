@@ -1,17 +1,34 @@
-import { isCompactionCommandMessage } from "@onicode/contracts";
-import { LIVE_ACTIVITY_ROW_ID, type ThreadFeedEntry } from "../../lib/threadActivity";
+import {
+  isCompactionCommandMessage,
+  type ThreadGuestMessage,
+  type ThreadGuestShare,
+} from "@onicode/contracts";
+import {
+  LIVE_ACTIVITY_ROW_ID,
+  type ThreadFeedEntry,
+} from "@onicode/client-runtime/work-log/thread-feed";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import type { ThreadStructure } from "@onicode/client-runtime/state/models";
-import { pendingProviderStartup } from "@onicode/client-runtime/state/thread-execution";
 import { threadHasCaughtUpTo } from "@onicode/client-runtime/state/threads";
 import { resolveUserMessageGrouping } from "@onicode/client-runtime/user-message";
 import { mSource, msg } from "gt-react-native";
 
-import { type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type {
   AcknowledgedThreadMessage,
   QueuedThreadMessage,
 } from "../../state/thread-outbox-model";
+
+/**
+ * A guest's message waiting for the owner's Send or Dismiss. It is a feed row, not the list
+ * footer, so the feed follows it arriving and leaving the way it follows any row.
+ */
+export interface GuestPendingFeedEntry {
+  readonly type: "guest-pending";
+  readonly id: string;
+  readonly createdAt: string;
+  readonly guestName: string;
+  readonly message: ThreadGuestMessage;
+}
 
 export type PendingThreadFeedEntry = ThreadFeedEntry & {
   readonly pendingMessage?: QueuedThreadMessage;
@@ -52,7 +69,7 @@ export interface PendingFoldFeedEntry {
 }
 
 /** A row of the thread feed's list. */
-export type ThreadFeedRow = PendingThreadFeedEntry | PendingFoldFeedEntry;
+export type ThreadFeedRow = PendingThreadFeedEntry | GuestPendingFeedEntry | PendingFoldFeedEntry;
 
 export type GroupedThreadFeedRow = ThreadFeedRow & {
   readonly userMessageGrouping: ReturnType<typeof resolveUserMessageGrouping>;
@@ -96,6 +113,27 @@ export function createThreadFeedGrouping() {
       return row;
     });
   };
+}
+
+/** Waiting guest messages go after the transcript, oldest first. */
+export function appendGuestPendingMessages(
+  presentedFeed: ReadonlyArray<PendingThreadFeedEntry | PendingFoldFeedEntry>,
+  share: ThreadGuestShare | null,
+  resolve: MessageResolver = mSource,
+): ReadonlyArray<ThreadFeedRow> {
+  const pending = share?.messages.filter((message) => message.status === "pending") ?? [];
+  if (share === null || pending.length === 0) return presentedFeed;
+  const guestName = share.guestName ?? resolve(msg("Guest"));
+  return [
+    ...presentedFeed,
+    ...pending.map((message): GuestPendingFeedEntry => ({
+      type: "guest-pending",
+      id: `guest-pending:${message.id}`,
+      createdAt: message.submittedAt,
+      guestName,
+      message,
+    })),
+  ];
 }
 
 export function appendPendingThreadMessages(
@@ -158,51 +196,26 @@ export function appendAcceptedThreadMessages(
   );
 }
 
-/** Whether a send the server accepted still waits for its provider session to start. */
-export function acceptedSendAwaitsProviderStartup(
-  message: Pick<QueuedThreadMessage, "modelSelection" | "freshContext">,
-  projection: ThreadStructure | null,
-): boolean {
-  if (message.freshContext === true) return true;
-  const instanceId =
-    message.modelSelection?.instanceId ?? projection?.thread.modelSelection.instanceId;
-  return instanceId === undefined || pendingProviderStartup(projection, instanceId) !== null;
-}
-
 /**
- * Follows the sent message no run has picked up with the rows its run will fill: the fold slot
- * and the live activity row, under the activity row's own key. Messages queued behind it stay
- * after. The run's rows then replace them in place instead of being inserted.
+ * Ends the feed with the rows a starting run will fill, while its last row is a sent message no
+ * run has picked up: the fold slot and the live activity row, under the activity row's own key.
+ * The run's rows then replace them in place instead of being inserted.
  */
 export function createPendingTurnAppender() {
   let fold: PendingFoldFeedEntry | null = null;
   let activity: Extract<ThreadFeedEntry, { readonly type: "thinking" }> | null = null;
   return (
     feed: ReadonlyArray<PendingThreadFeedEntry>,
-    options: {
-      readonly zen: boolean;
-      readonly dispatchingMessageId: string | null;
-      readonly projection: ThreadStructure | null;
-    },
+    options: { readonly zen: boolean },
     resolve: MessageResolver = mSource,
   ): ReadonlyArray<PendingThreadFeedEntry | PendingFoldFeedEntry> => {
-    // Queued behind a lost connection or missing access, a message is waiting, not sending.
-    // The oldest sent message runs first, so its rows go under it.
-    let anchorIndex = -1;
-    for (let index = feed.length - 1; index >= 0; index -= 1) {
-      const entry = feed[index];
-      if (entry?.type !== "message" || entry.pendingMessage === undefined) break;
-      if (entry.acknowledged || entry.pendingMessage.messageId === options.dispatchingMessageId) {
-        anchorIndex = index;
-      }
-    }
-    const anchor = feed[anchorIndex];
+    const last = feed.at(-1);
     if (
-      anchor?.type !== "message" ||
-      anchor.message.role !== "user" ||
-      anchor.pendingMessage === undefined ||
-      anchor.pendingMessage.creation !== undefined ||
-      isCompactionCommandMessage(anchor.message) ||
+      last?.type !== "message" ||
+      last.message.role !== "user" ||
+      last.pendingMessage === undefined ||
+      last.pendingMessage.creation !== undefined ||
+      isCompactionCommandMessage(last.message) ||
       feed.some(
         (entry) =>
           (entry.type === "run-fold" && entry.workingSince !== undefined) ||
@@ -211,34 +224,26 @@ export function createPendingTurnAppender() {
     ) {
       return feed;
     }
-    // Accepted by a live session, the send is already thinking while its run projects.
-    const label = !anchor.acknowledged
-      ? resolve(msg("Sending…"))
-      : acceptedSendAwaitsProviderStartup(anchor.pendingMessage, options.projection)
-        ? resolve(msg("Starting…"))
-        : undefined;
-    if (activity?.createdAt !== anchor.createdAt || activity.label !== label) {
+    const label = last.acknowledged ? resolve(msg("Starting…")) : resolve(msg("Sending…"));
+    if (activity?.createdAt !== last.createdAt || activity.label !== label) {
       activity = {
         type: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
-        createdAt: anchor.createdAt,
+        createdAt: last.createdAt,
         runId: null,
-        ...(label === undefined ? {} : { label }),
+        label,
       };
     }
-    let rows: ReadonlyArray<PendingFoldFeedEntry | typeof activity> = [activity];
-    if (!options.zen) {
-      if (fold?.messageId !== anchor.id) {
-        fold = {
-          type: "pending-fold",
-          id: `pending-fold:${anchor.id}`,
-          createdAt: anchor.createdAt,
-          messageId: anchor.id,
-        };
-      }
-      rows = [fold, activity];
+    if (options.zen) return [...feed, activity];
+    if (fold?.messageId !== last.id) {
+      fold = {
+        type: "pending-fold",
+        id: `pending-fold:${last.id}`,
+        createdAt: last.createdAt,
+        messageId: last.id,
+      };
     }
-    return [...feed.slice(0, anchorIndex + 1), ...rows, ...feed.slice(anchorIndex + 1)];
+    return [...feed, fold, activity];
   };
 }
 

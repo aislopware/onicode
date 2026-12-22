@@ -7,12 +7,11 @@ import { expect, it } from "vite-plus/test";
 import { cacheKey, seedPreparedCache } from "./server-compile-cache.ts";
 
 it.each([
-  { platform: "freebsd", hostArch: "x64", arch: 1, reason: "unsupported target freebsd" },
   { platform: "linux", hostArch: "x64", arch: 3, reason: "unexecutable target linux/arm64" },
-  { platform: "linux", hostArch: "arm64", arch: 1, reason: "unexecutable target linux/x64" },
+  { platform: "darwin", hostArch: "arm64", arch: 3, reason: "untrusted bundle", untrusted: true },
 ])(
-  "skips unsupported $platform/$hostArch cache generation",
-  async ({ platform, hostArch, arch, reason }) => {
+  "skips cache generation for $reason",
+  async ({ platform, hostArch, arch, reason, untrusted }) => {
     const { spawnSync } = await import("node:child_process");
     const hook = NodeURL.fileURLToPath(
       new URL("../prepare-server-compile-cache.cjs", import.meta.url),
@@ -25,7 +24,10 @@ it.each([
        Object.defineProperty(process, "arch", { value: ${JSON.stringify(hostArch)} });
        require(${JSON.stringify(hook)})({ electronPlatformName: ${JSON.stringify(platform)}, arch: ${arch} }).catch(error => { console.error(error); process.exitCode = 1; });`,
       ],
-      { encoding: "utf8" },
+      {
+        encoding: "utf8",
+        env: { ...process.env, ONICODE_DESKTOP_UNTRUSTED_BUNDLE: untrusted ? "true" : "" },
+      },
     );
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain(`Skipping ${reason}`);
@@ -39,10 +41,9 @@ it.each([
     hostArch: "arm64",
     arch: 1,
     resources: "Fixture.app/Contents/Resources",
-    executable: "Fixture.app/Contents/MacOS/fixture",
+    executable: "Fixture.app/Contents/MacOS/Fixture",
   },
   { platform: "linux", hostArch: "x64", arch: 1, resources: "resources", executable: "fixture" },
-  { platform: "linux", hostArch: "arm64", arch: 3, resources: "resources", executable: "fixture" },
 ])("prepares $platform/$hostArch cache", async ({ platform, hostArch, arch, ...layout }) => {
   const { spawnSync } = await import("node:child_process");
   const root = NodeFS.realpathSync(
@@ -80,7 +81,7 @@ it.each([
       Object.defineProperty(process, "arch", { value: ${JSON.stringify(hostArch)} });
       require(${JSON.stringify(hook)})({
         appOutDir: ${JSON.stringify(root)}, electronPlatformName: ${JSON.stringify(platform)}, arch: ${arch},
-        packager: { appInfo: { productFilename: "Fixture" }, executableName: "fixture", platformSpecificBuildOptions: { extendInfo: { CFBundleExecutable: "fixture" } } }
+        packager: { appInfo: { productFilename: "Fixture" }, executableName: "fixture" }
       }).catch(error => { console.error(error); process.exitCode = 1; });
     `,
       ],
@@ -158,7 +159,7 @@ it("seeds relocated cache entries without allowing writes into shipped resources
   }
 });
 
-it.each(["app", "server"])(
+it.each(["app"])(
   "generates %s.asar cache with the consumer engine and falls back after damage",
   async (archive) => {
     const { spawnSync } = await import("node:child_process");

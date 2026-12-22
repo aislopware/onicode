@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { SecretProviderId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -81,23 +82,24 @@ describe("GitCafeCredentials", () => {
 
       yield* settings.update({ sourceControlHosts: { gitcafe: { token: "" } } });
       assert.strictEqual((yield* credentials.get("git.cafe")).source, "env");
-      assert.strictEqual(calls.length, 1);
 
-      // A retired secret reference fails closed and refuses CAFE_TOKEN / cafe CLI fallback.
+      // A reference left in place by getWithSecrets is one its secret provider could not read,
+      // here one naming a removed provider whose id is also an Object.prototype key.
       yield* settings.update({
-        sourceControlHosts: { gitcafe: { token: "", credentialRetired: true } },
+        sourceControlHosts: {
+          gitcafe: {
+            token: { provider: SecretProviderId.make("constructor"), reference: "cafe#token" },
+          },
+        },
       });
-      const retiredErr = yield* credentials.get("git.cafe").pipe(Effect.flip);
-      assert.strictEqual(retiredErr._tag, "GitCafeNotSignedInError");
+      const error = yield* Effect.flip(credentials.get("git.cafe"));
+      assert.strictEqual(error._tag, "SettingsSecretUnresolvedError");
+      assert.include(error.message, '"constructor"');
+      assert.strictEqual(
+        (yield* Effect.flip(credentials.cliEnv("git.cafe")))._tag,
+        "SettingsSecretUnresolvedError",
+      );
       assert.strictEqual(calls.length, 1);
-
-      // Saving a new literal token works immediately.
-      yield* settings.update({
-        sourceControlHosts: { gitcafe: { token: "fresh-gitcafe-token", credentialRetired: true } },
-      });
-      const restored = yield* credentials.get("git.cafe");
-      assert.strictEqual(Redacted.value(restored.token), "fresh-gitcafe-token");
-      assert.strictEqual(restored.source, "settings");
     }).pipe(Effect.provide(layer));
   });
 

@@ -16,62 +16,16 @@ vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), async () => {
 
 // Holds one page's Find text until the test opens it, so a scan can be observed mid-flight.
 const findGate = vi.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
-// Holds one page's load until the test opens it, so the page measures late.
-const loadGate = vi.hoisted(() => ({ page: 0, opened: Promise.resolve() }));
-function holdPageLoad(page: number) {
-  let resolve = () => {};
-  loadGate.page = page;
-  loadGate.opened = new Promise<void>((done) => (resolve = done));
-  const open = () => {
-    loadGate.page = 0;
-    resolve();
-  };
-  return { open, [Symbol.dispose]: open };
-}
-// Holds a document's close until the test releases it, and counts the opens that did not wait.
-const closeGate = vi.hoisted(() => ({
-  held: false,
-  released: Promise.resolve(),
-  release: () => {},
-  reopening: () => {},
-  racedOpens: 0,
-}));
-// Counts each page's loads and link annotation reads by page number.
-const pageReads = vi.hoisted(() => ({
-  loads: new Map<number, number>(),
-  annotations: new Map<number, number>(),
-  wrapped: new WeakSet<object>(),
-}));
-function countPageReads() {
-  pageReads.loads.clear();
-  pageReads.annotations.clear();
-  return pageReads;
-}
 const textReads = vi.hoisted(() => ({ count: 0 }));
 vi.mock(import("./pdfDocument"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    pdfClosed: () => {
-      closeGate.reopening();
-      return actual.pdfClosed();
-    },
     openPdf: (bytes) => {
-      if (closeGate.held) {
-        closeGate.racedOpens += 1;
-        closeGate.reopening();
-      }
       const task = actual.openPdf(bytes);
-      const destroy = task.destroy.bind(task);
-      task.destroy = async () => {
-        await closeGate.released;
-        return destroy();
-      };
       const promise = task.promise.then((document) => {
         const getPage = document.getPage.bind(document);
         document.getPage = async (number) => {
-          pageReads.loads.set(number, (pageReads.loads.get(number) ?? 0) + 1);
-          if (number === loadGate.page) await loadGate.opened;
           const page = await getPage(number);
           // pdf.js returns the same page object on every call, so wrap it once.
           if (Object.hasOwn(page, "getTextContent")) return page;
@@ -81,14 +35,6 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
             if (number === findGate.page) await findGate.opened;
             return getTextContent(params);
           };
-          if (!pageReads.wrapped.has(page)) {
-            pageReads.wrapped.add(page);
-            const getAnnotations = page.getAnnotations.bind(page);
-            page.getAnnotations = (params) => {
-              pageReads.annotations.set(number, (pageReads.annotations.get(number) ?? 0) + 1);
-              return getAnnotations(params);
-            };
-          }
           return page;
         };
         return document;
@@ -206,162 +152,6 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
     await expect.element(find).toHaveFocus();
     await expect.element(find).toHaveValue("");
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-});
-
-it("keeps a followed link's target at the top when the pane narrows", async () => {
-  const url = URL.createObjectURL(
-    testPdf([
-      {
-        box: "0 0 612 792",
-        rotate: 0,
-        text: "BT /F1 24 Tf 30 700 Td (Top) Tj ET",
-        // Page 1's object; y 792 is its top edge.
-        annots:
-          "<< /Type /Annot /Subtype /Link /Rect [30 690 200 730] /Border [0 0 0] /Dest [3 0 R /XYZ 0 792 0] >>",
-      },
-      { box: "0 0 612 792", rotate: 0, text: "BT /F1 24 Tf 30 700 Td (Two) Tj ET" },
-    ]),
-  );
-  try {
-    const container = document.createElement("div");
-    container.style.cssText = "display:flex;width:500px;height:300px";
-    await using screen = await render(<PdfViewer src={url} title="Linked PDF" />, { container });
-    const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
-    const link = await vi.waitFor(() => {
-      const found = region.querySelector<HTMLAnchorElement>('a[aria-label="Page 1"]');
-      expect(found).not.toBeNull();
-      return found!;
-    });
-    const canvas = region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
-    link.click();
-    await vi.waitFor(() => expect(region.scrollTop).toBe(16));
-
-    container.style.width = "300px";
-    await vi.waitFor(() => {
-      expect(canvas.getBoundingClientRect().width).toBe(region.clientWidth - 32);
-      expect(
-        Math.abs(canvas.getBoundingClientRect().top - region.getBoundingClientRect().top),
-      ).toBeLessThanOrEqual(1);
-    });
-    // Releasing the link and rendering again leaves the view where it is.
-    region.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    region.focus();
-    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
-    await screen.getByRole("searchbox", { name: "Find in PDF" }).fill("zz");
-    await expect.element(screen.getByRole("searchbox", { name: "Find in PDF" })).toHaveValue("zz");
-    expect(region.scrollTop).toBe(16);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-});
-
-it("follows a link to a point on another page and reads links once across a zoom", async () => {
-  const { loads, annotations: annotationCounts } = countPageReads();
-  const page = (text: string) => ({
-    box: "0 0 612 792",
-    rotate: 0,
-    text: `BT /F1 24 Tf 30 700 Td (${text}) Tj ET`,
-  });
-  const url = URL.createObjectURL(
-    testPdf([
-      {
-        box: "0 0 612 792",
-        rotate: 0,
-        text: "BT /F1 24 Tf 30 700 Td (See p. 2) Tj 0 -60 Td (Website) Tj ET",
-        annots: [
-          // Page 4's object; y 200 is 2800 PDF units below its top edge.
-          "<< /Type /Annot /Subtype /Link /Rect [30 690 200 730] /Border [0 0 0] /Dest [9 0 R /XYZ 0 200 0] >>",
-          "<< /Type /Annot /Subtype /Link /Rect [30 630 200 670] /Border [0 0 0] /A << /S /URI /URI (https://example.com/) >> >>",
-          // Page 6's top edge.
-          "<< /Type /Annot /Subtype /Link /Rect [30 570 200 610] /Border [0 0 0] /Dest [13 0 R /XYZ 0 792 0] >>",
-        ].join(" "),
-      },
-      page("Filler"),
-      page("Filler"),
-      // Offscreen and far taller than page 1, whose shape the layout assumes until it loads.
-      { ...page("Target"), box: "0 0 612 3000" },
-      // Taller than assumed, and mounted only once the reader reaches page 6 below it.
-      { ...page("Taller"), box: "0 0 612 1600" },
-      page("Linked"),
-      // Taller than assumed, and loaded only once the test lets it.
-      { ...page("After"), box: "0 0 612 1200" },
-    ]),
-  );
-  try {
-    const onOpenLink = vi.fn();
-    await using screen = await render(
-      <div className="flex h-[300px] w-[320px]">
-        <PdfViewer src={url} title="Linked PDF" onOpenLink={onOpenLink} />
-      </div>,
-    );
-    await expect.element(screen.getByText("1 / 7 pages")).toBeVisible();
-    using lastPage = holdPageLoad(7);
-    const region = screen.getByRole("region", { name: "Linked PDF" }).element();
-    const web = await vi.waitFor(() => {
-      const link = region.querySelector<HTMLAnchorElement>('a[href="https://example.com/"]');
-      expect(link).not.toBeNull();
-      return link!;
-    });
-    expect(getComputedStyle(web).cursor).toBe("pointer");
-    web.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
-    expect(onOpenLink).toHaveBeenCalledWith("https://example.com/", expect.anything());
-    const pageLink = (page: number) =>
-      vi.waitFor(() => {
-        const link = region.querySelector<HTMLAnchorElement>(`a[aria-label="Page ${page}"]`);
-        expect(link).not.toBeNull();
-        return link!;
-      });
-    await pageLink(4);
-
-    // Link boxes are page-relative, so a zoom repaints the page without reading them again.
-    const reads = annotationCounts.get(1);
-    expect(reads).toBe(1);
-    const canvas = region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
-    const painted = canvas.width;
-    await screen.getByRole("button", { name: "Zoom in", exact: true }).click();
-    await vi.waitFor(() => expect(canvas.width).not.toBe(painted));
-    expect(annotationCounts.get(1)).toBe(reads);
-    // A link's target page loads only when the link is followed.
-    expect(loads.get(4)).toBeUndefined();
-
-    // The jump holds while the page above it measures taller than assumed.
-    (await pageLink(6)).click();
-    await vi.waitFor(() => {
-      const above = region.querySelector('canvas[aria-label="Page 5"]')!.getBoundingClientRect();
-      const target = region.querySelector('canvas[aria-label="Page 6"]')!.getBoundingClientRect();
-      expect(Math.abs(above.height - (1600 / 612) * above.width)).toBeLessThanOrEqual(1);
-      expect(Math.abs(target.top - region.getBoundingClientRect().top)).toBeLessThanOrEqual(1);
-    });
-    await expect.element(screen.getByText("6 / 7 pages")).toBeVisible();
-    // Next page hands the view back, even pressed with no pointer or key as assistive tech does:
-    // page 7 measuring taller afterwards does not pull the view up to page 6.
-    const next = screen.getByRole("button", { name: "Next page", exact: true }).element();
-    (next as HTMLElement).click();
-    const last = region.querySelector('canvas[aria-label="Page 7"]')!;
-    lastPage.open();
-    await vi.waitFor(() => {
-      const measured = last.getBoundingClientRect();
-      expect(Math.abs(measured.height - (1200 / 612) * measured.width)).toBeLessThanOrEqual(1);
-    });
-    const lastTop = last.getBoundingClientRect().top - region.getBoundingClientRect().top;
-    expect(Math.abs(lastTop - 16)).toBeLessThanOrEqual(1);
-    await expect.element(screen.getByText("7 / 7 pages")).toBeVisible();
-    region.scrollTop = 0;
-    await expect.element(screen.getByText("1 / 7 pages")).toBeVisible();
-    const internal = await pageLink(4);
-    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
-    internal.dispatchEvent(middle);
-    expect(middle.defaultPrevented).toBe(true);
-    internal.click();
-    await expect.element(screen.getByText("4 / 7 pages")).toBeVisible();
-    await vi.waitFor(() => {
-      const target = region.querySelector('canvas[aria-label="Page 4"]')!.getBoundingClientRect();
-      const below = region.getBoundingClientRect().top - target.top;
-      expect(Math.abs(below - (2800 / 612) * target.width)).toBeLessThanOrEqual(1);
-    });
   } finally {
     URL.revokeObjectURL(url);
   }

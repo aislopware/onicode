@@ -1,5 +1,6 @@
 import { hydratePartialDiff } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
+import { pullRequestComposerContext } from "@onicode/client-runtime/pull-request-agent-tasks";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
@@ -32,7 +33,6 @@ import {
   resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
 } from "./reviewCommentContext";
-import { getRenderablePatch } from "./lib/diffRendering";
 
 describe("review comment context parsing", () => {
   it("keeps attribute-like and closing-block text as data in file comments", () => {
@@ -150,39 +150,6 @@ describe("review comment context parsing", () => {
       ] as const
     ).map((range) => diffReviewSelectionId("src/app.ts", range));
     expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  it("sends the text of the column a split-view selection is in when whitespace is hidden", () => {
-    const rendered = getRenderablePatch(
-      [
-        "diff --git a/app.py b/app.py",
-        "--- a/app.py",
-        "+++ b/app.py",
-        "@@ -1,2 +1,2 @@",
-        " def f():",
-        "-    return 1",
-        "+        return 1",
-      ].join("\n"),
-      "review-comment-whitespace",
-      { ignoreWhitespace: true },
-    );
-    const fileDiff = rendered?.kind === "files" ? rendered.files[0]! : null;
-    const comment = (side: "deletions" | "additions", splitView = true) =>
-      buildDiffReviewComment({
-        id: "comment-whitespace",
-        sectionId: "turn:1",
-        sectionTitle: "Turn 1",
-        filePath: "app.py",
-        fileDiff: fileDiff!,
-        range: { start: 2, side, end: 2, endSide: side },
-        text: "Why?",
-        splitView,
-      })?.diff;
-
-    expect(comment("deletions")).toBe("@@ -2,1 +2,1 @@\n     return 1");
-    expect(comment("additions")).toBe("@@ -2,1 +2,1 @@\n         return 1");
-    // Stacked view shows only the head text.
-    expect(comment("deletions", false)).toBe("@@ -2,1 +2,1 @@\n         return 1");
   });
 
   it("labels a comment on an unchanged diff line with its line number, as for changed lines", () => {
@@ -510,11 +477,7 @@ describe("review comment context parsing", () => {
     }
 
     for (const generated of [
-      {
-        ...reviewCommentContextRecord(generatedPrSummary),
-        contextId: "550e8400-e29b-41d4-a716-446655440001",
-        pullRequest: prMetadata,
-      },
+      pullRequestComposerContext(prMetadata, "550e8400-e29b-41d4-a716-446655440001"),
       generatedPrSummary,
       reviewCommentContextRecord(generatedPrSummary),
       generatedPrReference,

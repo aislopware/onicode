@@ -1,5 +1,14 @@
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { CLI_RELEASE_BASE_URL_ENV } from "@onicode/shared/cliRelease";
+import {
+  CLI_RELEASE_BASE_URL_ENV,
+  CLI_RELEASE_CHANNELS,
+  cliReleaseIndexPageUrl,
+  cliReleaseChannelOf,
+  newestCliReleaseVersion,
+  releaseAssetUrl,
+  updateFeedFileName,
+  type CliReleaseChannel,
+} from "@onicode/shared/cliRelease";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -7,11 +16,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag, Prompt } from "effect/cli";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
-import * as BootService from "../service/bootService.ts";
+import * as BootService from "../cloud/bootService.ts";
 import {
   ensurePinnedRuntimeInstalled,
   findPosixLaunchers,
@@ -19,36 +29,184 @@ import {
   launcherOwnsVersionsDir,
   isUnpublishedRelease,
   pinnedRuntimePaths,
+  PinnedRuntimeInstallError,
   PinnedRuntimePreflightBlockedError,
   pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
   recordPinnedRuntimeLauncher,
-  resolveExistingRealPath,
   resolveLauncherPath,
   windowsShimTarget,
   writePosixLauncher,
-} from "../service/pinnedRuntime.ts";
+} from "../cloud/pinnedRuntime.ts";
 import {
   compareExactServiceVersions,
   decodeServiceUnit,
   isExactServiceVersion,
-} from "../service/serviceProtocol.ts";
-import { runStagedServicePreflight } from "../service/servicePreflight.ts";
+} from "../cloud/serviceProtocol.ts";
+import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import {
-  CliUpdateError,
-  resolveMirrorVersion,
-  resolveNewestVersion,
-} from "../service/releaseLookup.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
 
-export { CliUpdateError, resolveMirrorVersion, resolveNewestVersion };
+export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpdateError", {
+  reason: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const ReleaseIndex = Schema.Array(
+  Schema.Struct({
+    tag_name: Schema.String,
+    draft: Schema.optional(Schema.Boolean),
+  }),
+);
+const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
+
+const RELEASE_INDEX_TIMEOUT = Duration.seconds(30);
+const RELEASE_INDEX_MAX_PAGES = 10;
+
+const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);
+
+const resolveGithubToken = (
+  explicitToken: string | undefined,
+  environment: Readonly<Record<string, string | undefined>>,
+): string | undefined =>
+  explicitToken?.trim() ||
+  environment.GH_TOKEN?.trim() ||
+  environment.GITHUB_TOKEN?.trim() ||
+  undefined;
+
+const buildAuthenticatedUpdateCommand = (input: {
+  readonly requestedVersion?: string | undefined;
+  readonly channel?: CliReleaseChannel | undefined;
+  readonly allowDowngrade?: boolean;
+  readonly assumeYes?: boolean;
+}): string => {
+  const parts = ["onicode", "update"];
+  if (input.requestedVersion !== undefined) {
+    parts.push(input.requestedVersion);
+  } else if (input.channel !== undefined) {
+    parts.push("--channel", input.channel);
+  }
+  if (input.allowDowngrade) parts.push("--allow-downgrade");
+  if (input.assumeYes) parts.push("--yes");
+  parts.push("--github-token", "$(gh auth token)");
+  return parts.join(" ");
+};
+
+export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* (
+  channel: CliReleaseChannel,
+  explicitGithubToken?: string | undefined,
+  retryCommand?: string | undefined,
+) {
+  const httpClient = yield* HttpClient.HttpClient;
+  const environment = yield* HostProcess.Environment;
+  const githubToken = resolveGithubToken(explicitGithubToken, environment);
+  // GitHub includes every asset and release note. Try a short first page for frequent
+  // background checks, then restart at page one at full size to avoid skipping releases.
+  const recentCount = channel === "nightly" ? 5 : 20;
+  for (let page = channel === "preview" ? 1 : 0; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
+    const url = page === 0 ? cliReleaseIndexPageUrl(1, recentCount) : cliReleaseIndexPageUrl(page);
+    const request = HttpClientRequest.get(url).pipe(
+      HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+    );
+    const authenticatedRequest =
+      githubToken === undefined
+        ? request
+        : HttpClientRequest.setHeader(request, "Authorization", `Bearer ${githubToken}`);
+    const body = yield* httpClient.execute(authenticatedRequest).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) => response.text),
+      Effect.mapError((error) => {
+        const status =
+          HttpClientError.isHttpClientError(error) && error.reason._tag === "StatusCodeError"
+            ? error.reason.response.status
+            : undefined;
+        if (githubToken !== undefined && (status === 401 || status === 403)) {
+          return new CliUpdateError({
+            reason:
+              "GitHub rejected the provided token while listing onicode releases. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+            cause: error,
+          });
+        }
+        return new CliUpdateError({ reason: "Could not list onicode releases.", cause: error });
+      }),
+      Effect.timeoutOrElse({
+        duration: RELEASE_INDEX_TIMEOUT,
+        orElse: () => Effect.fail(new CliUpdateError({ reason: "Timed out listing onicode releases." })),
+      }),
+    );
+    const releases = yield* decodeReleaseIndex(body).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CliUpdateError({ reason: "The onicode release index had an unexpected shape.", cause }),
+      ),
+    );
+    const version = newestCliReleaseVersion(releases, channel, {
+      includeDrafts: channel === "preview" && githubToken !== undefined,
+    });
+    if (version !== undefined) return version;
+    if (releases.length === 0) break;
+  }
+  if (channel === "preview") {
+    const command = retryCommand ?? buildAuthenticatedUpdateCommand({ channel: "preview" });
+    return yield* new CliUpdateError({
+      reason:
+        githubToken === undefined
+          ? `No published preview release was found. If it's behind auth, run \`${command}\`.`
+          : "No preview release was found. Make sure your GitHub token has access to aislopware/onicode.",
+    });
+  }
+  return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
+});
+
+/** The version an update mirror's feed file for this platform offers on `channel`. */
+export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(function* (
+  mirror: { readonly organization: string; readonly feedUrl: string },
+  channel: CliReleaseChannel,
+) {
+  if (channel === "preview") {
+    return yield* new CliUpdateError({
+      reason: `${mirror.organization}'s update mirror has no preview builds.`,
+    });
+  }
+  const httpClient = yield* HttpClient.HttpClient;
+  const fileName = updateFeedFileName(
+    channel === "nightly" ? "nightly" : "latest",
+    yield* HostProcess.Platform,
+    yield* HostProcess.Architecture,
+  );
+  const url = releaseAssetUrl(mirror.feedUrl, fileName);
+  // Not the URL, whose query can hold the mirror's access token.
+  const unreadable = new CliUpdateError({
+    reason: `Could not read ${fileName} from ${mirror.organization}'s update mirror.`,
+  });
+  const body = yield* httpClient.get(url).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.text),
+    Effect.mapError(() => unreadable),
+    Effect.timeoutOrElse({
+      duration: RELEASE_INDEX_TIMEOUT,
+      orElse: () => Effect.fail(unreadable),
+    }),
+  );
+  const { fromYaml } = yield* Effect.promise(() => import("@onicode/shared/schemaYaml"));
+  const { version } = yield* Schema.decodeEffect(
+    fromYaml(Schema.Struct({ version: Schema.String })),
+  )(body).pipe(Effect.mapError(() => unreadable));
+  if (!isExactServiceVersion(version) || cliReleaseChannelOf(version) !== channel) {
+    return yield* unreadable;
+  }
+  return version;
+});
 
 /**
  * Only a launcher that already points into this home's `runtime/versions` tree is touched; a
@@ -69,29 +227,24 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
         (cause) =>
-          new CliUpdateError({
-            reason: `Could not record the onicode launcher at ${launcher}.`,
-            cause,
-          }),
+          new CliUpdateError({ reason: `Could not record the onicode launcher at ${launcher}.`, cause }),
       ),
     );
 
   if (platform === "win32") {
-    // A shim and the Onicode home may name the same directory through different junctions.
-    const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
-    const ownsTarget = Effect.fnUntraced(function* (candidate: string) {
-      if (
-        launcherOwnsVersionsDir(path, versionsDir, candidate) ||
-        launcherOwnsVersionsDir(path, realVersionsDir, candidate)
-      ) {
-        return true;
-      }
-      const realCandidate = yield* resolveExistingRealPath(candidate);
-      return (
-        launcherOwnsVersionsDir(path, versionsDir, realCandidate) ||
-        launcherOwnsVersionsDir(path, realVersionsDir, realCandidate)
-      );
-    });
+    // A shim written through the physical home still belongs to a home named through a junction.
+    const realVersionsDir = yield* fs
+      .realPath(versionsDir)
+      .pipe(Effect.orElseSucceed(() => versionsDir));
+    // So does a shim written through a junction to this home.
+    const ownsTarget = (candidate: string) =>
+      launcherOwnsVersionsDir(path, versionsDir, candidate) ||
+      launcherOwnsVersionsDir(path, realVersionsDir, candidate)
+        ? Effect.succeed(true)
+        : fs.realPath(candidate).pipe(
+            Effect.map((real) => launcherOwnsVersionsDir(path, realVersionsDir, real)),
+            Effect.orElseSucceed(() => false),
+          );
     const repointed: Array<string> = [];
     for (const shimPath of yield* findWindowsShims(input.launchedAs, versionsDir)) {
       const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
@@ -135,7 +288,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
 });
 
 /** Windows executables see their own path, so locate the installer shims by matching their target. */
-export const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
+const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   executablePath: string,
   versionsDir?: string,
 ) {
@@ -163,9 +316,6 @@ export const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(funct
   }
   const shims: Array<string> = [];
   const seen = new Set<string>();
-  const executableName = path.basename(executablePath).toLowerCase();
-  const resolvedExecutable = path.resolve(executablePath).toLowerCase();
-  const realExecutable = (yield* resolveExistingRealPath(executablePath)).toLowerCase();
   for (const { shimPath, parseTarget } of candidates) {
     const key = path.resolve(shimPath).toLowerCase();
     if (seen.has(key)) continue;
@@ -174,9 +324,7 @@ export const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(funct
     const target = parseTarget(contents.value);
     if (
       target !== undefined &&
-      path.basename(target).toLowerCase() === executableName &&
-      (path.resolve(target).toLowerCase() === resolvedExecutable ||
-        (yield* resolveExistingRealPath(target)).toLowerCase() === realExecutable)
+      path.resolve(target).toLowerCase() === path.resolve(executablePath).toLowerCase()
     ) {
       seen.add(key);
       shims.push(shimPath);
@@ -185,8 +333,18 @@ export const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(funct
   return shims;
 });
 
+/** The first of {@link findWindowsShims}: the shim a user most likely ran. */
+export const findWindowsShim = (executablePath: string, versionsDir?: string) =>
+  findWindowsShims(executablePath, versionsDir).pipe(Effect.map((shims) => shims[0]));
+
 const updateFlags = {
   ...projectLocationFlags,
+  channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
+    Flag.withDescription(
+      "Release channel to follow. Defaults to the channel this onicode was published on.",
+    ),
+    Flag.optional,
+  ),
   allowDowngrade: Flag.Boolean("allow-downgrade").pipe(
     Flag.withDescription("Allow moving to an older version than the one running."),
     Flag.withDefault(false),
@@ -198,10 +356,18 @@ const updateFlags = {
     ),
     Flag.withDefault(false),
   ),
+  githubToken: Flag.String("github-token").pipe(
+    Flag.withDescription(
+      "GitHub token for listing and downloading unlisted preview releases. Defaults to GH_TOKEN or GITHUB_TOKEN.",
+    ),
+    Flag.optional,
+  ),
 };
 
 const versionArgument = Argument.String("version").pipe(
-  Argument.withDescription("Exact version to install. Defaults to the newest release."),
+  Argument.withDescription(
+    "Exact version to install. Defaults to the newest release on the channel.",
+  ),
   Argument.optional,
 );
 
@@ -221,9 +387,11 @@ export const updateCommand = Command.make("update", {
         logsDir: config.logsDir,
         databasePath: config.dbPath,
         serverRuntimeStatePath: config.serverRuntimeStatePath,
+        channel: Option.getOrUndefined(flags.channel),
         requestedVersion: Option.getOrUndefined(flags.version),
         allowDowngrade: flags.allowDowngrade,
         assumeYes: flags.yes,
+        githubToken: Option.getOrUndefined(flags.githubToken),
       }).pipe(
         Effect.provide(
           Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer),
@@ -281,9 +449,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly logsDir: string;
   readonly databasePath: string;
   readonly serverRuntimeStatePath: string;
+  readonly channel: CliReleaseChannel | undefined;
   readonly requestedVersion: string | undefined;
   readonly allowDowngrade: boolean;
   readonly assumeYes: boolean;
+  readonly githubToken?: string | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -295,9 +465,14 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const mirror = managedUpdateMirror(policy.document);
+  const githubToken = resolveGithubToken(input.githubToken, environment);
 
   const currentVersion = packageJson.version;
-  const refusal = managedUpdateRefusal(policy.document);
+  const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
+  const refusal = managedUpdateRefusal(
+    policy.document,
+    input.requestedVersion === undefined ? channel : cliReleaseChannelOf(input.requestedVersion),
+  );
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });
   }
@@ -306,15 +481,47 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       reason: `'${input.requestedVersion}' is not an exact onicode version.`,
     });
   }
+  const retryCommand = buildAuthenticatedUpdateCommand({
+    requestedVersion: input.requestedVersion,
+    channel: input.channel,
+    allowDowngrade: input.allowDowngrade,
+    assumeYes: input.assumeYes,
+  });
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
   const targetVersion = yield* (
     input.requestedVersion !== undefined
       ? Effect.succeed(input.requestedVersion)
       : mirror === undefined
-        ? resolveNewestVersion()
-        : resolveMirrorVersion(mirror)
+        ? resolveNewestVersion(channel, githubToken, retryCommand)
+        : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
+  const targetChannel = cliReleaseChannelOf(targetVersion);
+
+  const currentChannel = cliReleaseChannelOf(currentVersion);
+  if (targetChannel === "preview" && currentChannel !== "preview") {
+    yield* Console.log(
+      [
+        `onicode@${targetVersion} is a preview build.`,
+        "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
+        "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
+        `  will have to switch back to ${currentChannel} yourself with \`onicode update --channel ${currentChannel} --allow-downgrade\`.`,
+      ].join("\n"),
+    );
+    if (!(process.stdin.isTTY && process.stdout.isTTY)) {
+      return yield* new CliUpdateError({
+        reason:
+          "Refusing to install a preview build without confirmation. Run this from a terminal to confirm, or pass --channel preview from an interactive shell.",
+      });
+    }
+    const confirmed = yield* Prompt.run(
+      Prompt.Confirm({ message: "Install the preview build anyway?", initial: false }),
+    ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
+    if (!confirmed) {
+      yield* Console.log("Left as is.");
+      return;
+    }
+  }
 
   const status = yield* service.status;
   // Service names are per user, so another home's unit belongs to a different install.
@@ -336,18 +543,12 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ? serviceVersion
       : currentVersion;
 
-  const unreadableServiceHome =
-    status.installed && status.installedBaseDir === undefined
-      ? `  A background service definition was found, but its Onicode home could not be determined, so it was left unchanged. Check ${status.unitPath}.`
-      : undefined;
-
   if (executableCurrent && serviceCurrent) {
     yield* Console.log(
       serviceVersion !== undefined
-        ? `onicode and its background service are already on ${targetVersion}.`
-        : `onicode is already on ${targetVersion}.`,
+        ? `onicode and its background service are already on ${targetVersion} (${targetChannel}).`
+        : `onicode is already on ${targetVersion} (${targetChannel}).`,
     );
-    if (unreadableServiceHome !== undefined) yield* Console.log(unreadableServiceHome);
     return;
   }
   if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
@@ -365,13 +566,15 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   progress.heading(
     executableCurrent && restartPending
-      ? `The background service is still running the version before ${targetVersion}.`
+      ? `The background service is still running the version before ${targetVersion} (${targetChannel}).`
       : executableCurrent
-        ? `Updating the background service ${serviceVersion ?? "(unknown version)"} -> ${targetVersion}.`
+        ? `Updating the background service ${serviceVersion ?? "(unknown version)"} -> ${targetVersion} (${targetChannel}).`
         : alreadyOnDisk
           ? "Switching Onicode"
           : "Updating Onicode",
-    executableCurrent ? "" : `${currentVersion} → ${targetVersion}`,
+    executableCurrent
+      ? ""
+      : `${currentVersion} → ${targetVersion}${targetChannel === "stable" ? "" : ` (${targetChannel})`}`,
   );
   let restartService = false;
   if (serviceInstalled && !serviceCurrent) {
@@ -394,6 +597,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }
   }
 
+  const releaseBaseUrl =
+    mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
   const runtime = yield* ensurePinnedRuntimeInstalled({
     onProgress: progress.report,
     baseDir: input.baseDir,
@@ -404,7 +609,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     httpClient,
     platform,
     arch,
-    releaseBaseUrl: mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined),
+    releaseBaseUrl,
+    githubToken: releaseBaseUrl === undefined ? githubToken : undefined,
     requirePublishedRelease: mirror !== undefined,
     validate: (runtime) =>
       runStagedServicePreflight({
@@ -431,16 +637,43 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       PinnedRuntimePreflightBlockedError: (error) =>
         Effect.fail(new CliUpdateError({ reason: error.reason })),
     }),
-    Effect.catchIf(isUnpublishedRelease, () =>
-      Effect.fail(
-        new CliUpdateError({
-          reason:
-            mirror === undefined
-              ? `No release archive was published for onicode@${targetVersion}.`
-              : `${mirror.organization}'s update mirror has no onicode@${targetVersion} for this machine.`,
-        }),
-      ),
+    Effect.catchIf(
+      (error): error is PinnedRuntimeInstallError =>
+        isPinnedRuntimeInstallError(error) &&
+        releaseBaseUrl === undefined &&
+        githubToken !== undefined &&
+        error.downloadHost === "api.github.com" &&
+        (error.httpStatus === 401 || error.httpStatus === 403),
+      (error) =>
+        Effect.fail(
+          new CliUpdateError({
+            reason:
+              "GitHub rejected the provided token while downloading onicode. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+            cause: error,
+          }),
+        ),
     ),
+    Effect.catchIf(isUnpublishedRelease, () => {
+      if (mirror !== undefined) {
+        return Effect.fail(
+          new CliUpdateError({
+            reason: `${mirror.organization}'s update mirror has no onicode@${targetVersion} for this machine.`,
+          }),
+        );
+      }
+      if (githubToken === undefined) {
+        return Effect.fail(
+          new CliUpdateError({
+            reason: `No release archive was found for onicode@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
+          }),
+        );
+      }
+      return Effect.fail(
+        new CliUpdateError({
+          reason: `No release archive was found for onicode@${targetVersion}. Make sure the release exists and your GitHub token has access to aislopware/onicode.`,
+        }),
+      );
+    }),
   );
 
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
@@ -520,8 +753,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     yield* Console.log(
       `  Background service still running ${running}. Run \`onicode service restart\` when you are ready to switch it to ${targetVersion}.`,
     );
-  } else if (unreadableServiceHome !== undefined) {
-    yield* Console.log(unreadableServiceHome);
+  } else if (status.installed && status.installedBaseDir === undefined) {
+    yield* Console.log(
+      `  A background service definition was found, but its Onicode home could not be determined, so it was left unchanged. Check ${status.unitPath}.`,
+    );
   } else if (status.installed && !servesThisHome) {
     yield* Console.log(
       `  The background service serves ${status.installedBaseDir} and was left unchanged.`,

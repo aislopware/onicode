@@ -1,18 +1,10 @@
-import { threadTitleText } from "@onicode/client-runtime/operations";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import type { ContextMenuSource } from "@onicode/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
-import {
-  ArchiveIcon,
-  ArchiveXIcon as ArchiveX,
-  CheckCheckIcon,
-  SearchIcon,
-  Trash2Icon,
-  XIcon,
-} from "~/icons";
+import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@onicode/client-runtime/environment";
 import { presentThreadShell } from "@onicode/client-runtime/state/shell";
 import { threadSearchSubject } from "@onicode/client-runtime/state/thread-search";
@@ -43,16 +35,11 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
-import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "../../hooks/useProjectIconFallbacks";
+import { ProjectFavicon } from "../ProjectFavicon";
 
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
-import { nextArchivedChunkView } from "./ArchivedThreadsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
 
@@ -75,7 +62,7 @@ const ARCHIVE_ACTIONS = [
 type ArchiveAction = (typeof ARCHIVE_ACTIONS)[number]["action"];
 
 const ARCHIVED_ROW_CHUNK_SIZE = 50;
-const ESTIMATED_ARCHIVED_ROW_PX = 75;
+const ESTIMATED_ARCHIVED_ROW_PX = 67;
 
 // Thousands of archived threads would mount at once, so each chunk of rows mounts only near the
 // visible part of the settings scroller and otherwise keeps its last measured height.
@@ -95,23 +82,15 @@ function ArchivedThreadChunk(props: {
         if (!node) return;
         return observeIntersection(
           node,
-          (entry) => {
-            // Read with the entry's height; a later commit may change the row count.
-            const mountedRows = Number(node.dataset.mountedRows);
-            setView((previous) =>
-              nextArchivedChunkView(
-                previous,
-                entry.isIntersecting,
-                entry.boundingClientRect.height,
-                mountedRows,
-              ),
-            );
-          },
+          (entry) =>
+            setView({
+              near: entry.isIntersecting,
+              rowHeight: entry.boundingClientRect.height / rowCount,
+            }),
           { root: node.closest("[data-settings-page-scroll]"), rootMargin: "1200px 0px" },
         );
       }}
-      className="*:not-first:border-t *:not-first:border-border"
-      data-mounted-rows={view.near ? rowCount : 0}
+      className="*:not-first:border-t *:not-first:border-border/50"
       style={view.near ? undefined : { height: view.rowHeight * rowCount }}
     >
       {view.near ? props.renderRows() : null}
@@ -124,7 +103,6 @@ export function ArchivedThreadsPanel() {
   const gt = useGT();
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
-  const projectIconFallbacksByKey = useProjectIconFallbacksByKey();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -196,7 +174,6 @@ export function ArchivedThreadsPanel() {
       string,
       {
         readonly project: (typeof archivedProjects)[number];
-        readonly iconFallbacks: ReadonlyArray<ProjectFaviconProject>;
         readonly title: string;
         readonly threads: Array<(typeof threads)[number]>;
       }
@@ -215,8 +192,6 @@ export function ArchivedThreadsPanel() {
         } else {
           groups.set(groupKey, {
             project,
-            iconFallbacks:
-              projectIconFallbacksByKey.get(physicalProjectKey) ?? NO_PROJECT_ICON_FALLBACKS,
             title: logicalGroup?.displayName ?? project.title,
             threads: projectThreads,
           });
@@ -356,7 +331,6 @@ export function ArchivedThreadsPanel() {
 
   const renderRow = (thread: ArchivedThread) => {
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-    const title = threadTitleText(thread.title, m);
     return (
       <SettingsRow
         key={`${thread.environmentId}:${thread.id}`}
@@ -369,7 +343,7 @@ export function ArchivedThreadsPanel() {
             contextMenuSourceOf(event),
           );
         }}
-        title={<span dir={textDirection(title)}>{title}</span>}
+        title={<span dir={textDirection(thread.title)}>{thread.title}</span>}
         description={
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
             {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
@@ -521,31 +495,25 @@ export function ArchivedThreadsPanel() {
               />
             </div>
           ) : (
-            filteredGroups.map(
-              ({ key, project, iconFallbacks, title, firstRow, threads: projectThreads }) => (
-                <SettingsSection
-                  key={key}
-                  title={title}
-                  icon={<ProjectFavicon project={project} fallbackProjects={iconFallbacks} />}
-                >
-                  {Array.from(
-                    { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
-                    (_, chunkIndex) => {
-                      const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
-                      const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
-                      return (
-                        <ArchivedThreadChunk
-                          key={chunkIndex}
-                          rowCount={rows.length}
-                          initiallyMounted={firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
-                          renderRows={() => rows.map(renderRow)}
-                        />
-                      );
-                    },
-                  )}
-                </SettingsSection>
-              ),
-            )
+            filteredGroups.map(({ key, project, title, firstRow, threads: projectThreads }) => (
+              <SettingsSection key={key} title={title} icon={<ProjectFavicon project={project} />}>
+                {Array.from(
+                  { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
+                  (_, chunkIndex) => {
+                    const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
+                    const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
+                    return (
+                      <ArchivedThreadChunk
+                        key={chunkIndex}
+                        rowCount={rows.length}
+                        initiallyMounted={firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
+                        renderRows={() => rows.map(renderRow)}
+                      />
+                    );
+                  },
+                )}
+              </SettingsSection>
+            ))
           )}
         </>
       )}

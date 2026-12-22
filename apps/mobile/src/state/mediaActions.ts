@@ -51,12 +51,9 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 export function useMediaActions(
   source: MediaActionsSource | undefined,
   onOpenFile?: () => void,
-  // A gallery owns image saves so they outlive its per-page headers and stay pending when revisited.
   options?: {
     /** Lets a started save finish after the viewer closes; only its result UI stops with unmount. */
     readonly keepSavingAfterClose?: boolean;
-    readonly savingImage?: boolean;
-    readonly beginSaveImage?: () => () => void;
     readonly onAttachFile?: AttachPreviewFile | undefined;
   },
 ) {
@@ -98,7 +95,6 @@ export function useMediaActions(
     task: (source: MediaActionsSource, signal: AbortSignal, mounted: AbortSignal) => Promise<void>,
   ) => {
     if (!source || controller.current || !canReadHostMedia(hostEnvironmentId)) return;
-    if (kind === "save-to-library" && options?.savingImage) return;
     const request = new AbortController();
     controller.current = request;
     setBusy(kind);
@@ -106,7 +102,6 @@ export function useMediaActions(
       kind === "save-to-library" && options?.keepSavingAfterClose
         ? new AbortController().signal
         : request.signal;
-    const endGallerySave = kind === "save-to-library" ? options?.beginSaveImage?.() : undefined;
     return task(source, signal, request.signal)
       .catch((error: unknown) => {
         if (!signal.aborted) {
@@ -125,7 +120,6 @@ export function useMediaActions(
         }
       })
       .finally(() => {
-        endGallerySave?.();
         if (controller.current === request) {
           controller.current = null;
           if (!request.signal.aborted) setBusy(null);
@@ -212,7 +206,6 @@ export function useMediaActions(
       }
     });
 
-  const savingToLibrary = busy === "save-to-library" || options?.savingImage === true;
   const reference = source?.reference;
   const onAttachFile = options?.onAttachFile;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
@@ -288,14 +281,14 @@ export function useMediaActions(
                   id: "save-to-library" as const,
                   title:
                     libraryKind === "video"
-                      ? savingToLibrary
+                      ? busy === "save-to-library"
                         ? gt`Saving video…`
                         : gt`Save video`
-                      : savingToLibrary
+                      : busy === "save-to-library"
                         ? gt`Saving image…`
                         : gt`Save image`,
                   run: saveToLibrary,
-                  disabled: busy !== null || savingToLibrary || !canReadMedia,
+                  disabled: busy !== null || !canReadMedia,
                 },
               ]
             : []),
@@ -308,7 +301,7 @@ export function useMediaActions(
                   ? gt({ context: "verb, opens the system share sheet" })`Share`
                   : gt`Save or share`,
             run: share,
-            disabled: busy !== null || savingToLibrary || !canReadMedia,
+            disabled: busy !== null || !canReadMedia,
           },
         ]
       : [];

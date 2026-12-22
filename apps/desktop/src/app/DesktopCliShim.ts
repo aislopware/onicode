@@ -11,8 +11,6 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
 export const MARKER = "Written by Onicode: runs the desktop app's bundled onicode CLI.";
-export const SECRET_SHIM_MARKER =
-  "Written by Onicode: runs the desktop app's bundled oni-secret shim.";
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
@@ -28,13 +26,6 @@ export type CliShimTarget =
   | { readonly kind: "direct"; readonly executable: string; readonly entry: string }
   | { readonly kind: "windows"; readonly executable: string; readonly entry: string };
 
-const onDescriptor = (line: (fd: number) => string, none = ":") => [
-  'case "$in" in',
-  ...[9, 8, 7, 6, 5, 4, 3].map((fd) => `  ${fd}) ${line(fd)} ;;`),
-  `  *) ${none} ;;`,
-  "esac",
-];
-
 /** Embed this install's home and executable path so `sudo`, which clears the environment, uses the same install. */
 export const renderCliShim = (input: {
   readonly target: CliShimTarget;
@@ -46,9 +37,7 @@ export const renderCliShim = (input: {
     const utf8 = [target.executable, target.entry, input.shimPath, input.oniHome].some((value) =>
       [...value].some((character) => character.codePointAt(0)! > 0x7f),
     );
-    // By absolute path: cmd looks a bare name up in the working directory first.
-    const chcp = String.raw`%SystemRoot%\System32\chcp.com`;
-    const restore = utf8 ? [`${chcp} %oni_codepage% >nul`] : [];
+    const restore = utf8 ? ["chcp %oni_codepage% >nul"] : [];
     return [
       "@echo off",
       `rem ${MARKER}`,
@@ -57,8 +46,8 @@ export const renderCliShim = (input: {
       // Ctrl-C skips codepage restoration, so switch to UTF-8 only for non-ASCII install paths.
       ...(utf8
         ? [
-            `for /f "tokens=2 delims=:." %%c in ('${chcp}') do set "oni_codepage=%%c"`,
-            `${chcp} 65001 >nul`,
+            `for /f "tokens=2 delims=:." %%c in ('chcp') do set "oni_codepage=%%c"`,
+            "chcp 65001 >nul",
           ]
         : []),
       `set "ONICODE_CLI_PATH=${cmdText(input.shimPath)}"`,
@@ -99,9 +88,6 @@ export const renderCliShim = (input: {
     `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
   return [
     ...header,
-    // Clear ONICODE_SECRET_SHIM so `onicode secret` inside an AppImage resolves the bundled
-    // native `oni-secret` inside the mounted image rather than recursing back into `~/.onicode/bin/oni-secret`.
-    "unset ONICODE_SECRET_SHIM",
     // Extract-and-run would make the runtime start the app instead of mounting it.
     "unset APPIMAGE_EXTRACT_AND_RUN",
     // Its own session keeps a group signal (Ctrl-C, SSH hangup) from unmounting it under the
@@ -112,14 +98,14 @@ export const renderCliShim = (input: {
     'setsid "$app" --appimage-mount >"$work/mount" 2>/dev/null &',
     "mounter=$!",
     "mount=",
-    // It unmounts itself on TERM, which it now ignores, so the trap unmounts lazily (honoring
-    // FUSERMOUNT_PROG) while children exit. Wrappers like AppImageLauncher's binfmt-bypass run
-    // the runtime as a child and callers ignoring HUP pass it on, so signal the group with HUP,
-    // then KILL if needed.
+    // It unmounts itself on TERM, which it now ignores, so the trap unmounts it. Lazily, like the
+    // runtime: the server's own children may still be exiting. Wrappers such as AppImageLauncher's
+    // binfmt-bypass run the runtime as a child in the session, and a caller that ignores HUP passes
+    // that on, so HUP goes to the whole group and KILL follows when it is not enough.
     "cleanup() {",
     "  trap '' INT TERM HUP",
     '  if [ -n "$mounter" ]; then',
-    '    [ -z "$mount" ] || { [ -n "$FUSERMOUNT_PROG" ] && "$FUSERMOUNT_PROG" -uz "$mount"; } 2>/dev/null || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null',
+    '    [ -z "$mount" ] || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null',
     '    kill -HUP -"$mounter" 2>/dev/null',
     "    i=0",
     '    while [ "$i" -lt 20 ] && kill -0 -"$mounter" 2>/dev/null; do',
@@ -142,7 +128,6 @@ export const renderCliShim = (input: {
     "done",
     // Without FUSE the runtime cannot mount (it prints why and exits); extracting the image still works.
     'if [ -z "$mount" ]; then',
-    // The mounter has exited; reap it so its pid cannot be reused before the CLI ends.
     '  wait "$mounter" 2>/dev/null',
     "  mounter=",
     '  (cd "$work" && "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
@@ -150,35 +135,25 @@ export const renderCliShim = (input: {
     "fi",
     // The runtime sets this when it launches the app; the CLI skips its path-keyed compile cache on it.
     'export APPIMAGE="$app"',
-    // A background child reads /dev/null, so stdin goes to it on the highest free descriptor,
-    // leaving the caller's own (`--bootstrap-fd`) to the CLI. With stdin closed, `exec N<&0`
-    // would end the shell; `command` makes it a normal error. With 3 to 9 all taken, the CLI
-    // reads /dev/null rather than lose one of them.
-    "in=9",
-    'while [ "$in" -ge 3 ] && { true <&"$in"; } 2>/dev/null; do in=$((in - 1)); done',
-    // Descriptors in redirections must be literal: an eval'd `exec` ends bash 3.2's sh.
-    ...onDescriptor((fd) => `{ command exec ${fd}<&0; } 2>/dev/null || exec ${fd}</dev/null`),
-    // The shell must outlive the CLI to unmount, so it forwards TERM and HUP, trapped before the
-    // CLI starts so neither ends the shell first. The terminal sends Ctrl-C to the CLI directly.
-    "cli=",
-    "early=",
-    'forward() { sig=$1; if [ -n "$cli" ]; then kill -"$1" "$cli" 2>/dev/null; else early=$1; fi; }',
-    "trap 'forward TERM' TERM",
-    "trap 'forward HUP' HUP",
+    // The shell must outlive the CLI to unmount, so it forwards TERM and HUP; the terminal sends
+    // Ctrl-C to the CLI directly. A background child would read /dev/null, so pass stdin on fd 9.
+    // With stdin closed, `exec 9<&0` would end the shell; `command` makes it a normal error.
+    // Forwarding starts before the CLI does: a signal in between must not unmount under it.
+    "{ command exec 9<&0; } 2>/dev/null || exec 9</dev/null",
+    "cli= pending=",
+    `trap 'if [ -n "$cli" ]; then kill -TERM "$cli" 2>/dev/null; else pending=TERM; fi' TERM`,
+    `trap 'if [ -n "$cli" ]; then kill -HUP "$cli" 2>/dev/null; else pending=HUP; fi' HUP`,
     "trap '' INT",
-    ...onDescriptor((fd) => `${run("$mount")} <&${fd} ${fd}<&- &`, `${run("$mount")} &`),
+    `${run("$mount")} <&9 9<&- &`,
     "cli=$!",
-    ...onDescriptor((fd) => `exec ${fd}<&-`),
-    '[ -z "$early" ] || kill -"$early" "$cli" 2>/dev/null',
-    // A trapped signal interrupts wait, by when the CLI may have exited and been reaped; waiting
-    // again gets its status, or 127 once an earlier wait already collected it.
-    "status=",
-    "while :; do",
-    "  sig=",
-    '  wait "$cli"',
-    "  code=$?",
-    '  [ "$code" -eq 127 ] && [ -n "$status" ] || status=$code',
-    '  [ -n "$sig" ] || break',
+    '[ -z "$pending" ] || kill -"$pending" "$cli" 2>/dev/null',
+    "exec 9<&-",
+    "status=0",
+    'wait "$cli" || status=$?',
+    // A trapped signal interrupts wait; wait again for the CLI's own exit status.
+    'while kill -0 "$cli" 2>/dev/null; do',
+    "  status=0",
+    '  wait "$cli" || status=$?',
     "done",
     'exit "$status"',
     "",
@@ -191,86 +166,6 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     "bin",
     environment.platform === "win32" ? "onicode.cmd" : "onicode",
   );
-
-export const secretShimLauncherPath = (
-  environment: DesktopEnvironment.DesktopEnvironment["Service"],
-) => environment.path.join(environment.baseDir, "bin", "oni-secret");
-
-export const renderSecretShim = (input: {
-  readonly target:
-    | { readonly kind: "direct"; readonly secretShimBinary: string }
-    | { readonly kind: "cli"; readonly cliShimPath: string };
-  readonly oniHome: string;
-}) => {
-  const header = [
-    "#!/bin/sh",
-    `# ${SECRET_SHIM_MARKER}`,
-    `home=${shellWord(input.oniHome)}`,
-    'export ONICODE_HOME="${ONICODE_HOME:-$home}"',
-  ];
-  if (input.target.kind === "cli") {
-    return [
-      ...header,
-      // Prevent infinite recursion if a parent environment exported ONICODE_SECRET_SHIM pointing at this wrapper.
-      "unset ONICODE_SECRET_SHIM",
-      `cli=${shellWord(input.target.cliShimPath)}`,
-      'if [ ! -x "$cli" ]; then',
-      `  echo "${MOVED}" >&2`,
-      "  exit 127",
-      "fi",
-      'exec "$cli" secret "$@"',
-      "",
-    ].join("\n");
-  }
-  return [
-    ...header,
-    `bin=${shellWord(input.target.secretShimBinary)}`,
-    'if [ ! -x "$bin" ]; then',
-    `  echo "${MOVED}" >&2`,
-    "  exit 127",
-    "fi",
-    'exec "$bin" "$@"',
-    "",
-  ].join("\n");
-};
-
-const installSecretShim = Effect.fn("desktop.cliShim.installSecretShim")(function* (input: {
-  readonly cliShimPath: string;
-}) {
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  if (!environment.isPackaged || environment.platform === "win32") {
-    return Option.none<string>();
-  }
-  const fs = yield* FileSystem.FileSystem;
-  const path = environment.path;
-  const shimPath = secretShimLauncherPath(environment);
-  const bundledBinary = path.join(environment.resourcesPath, "secret-broker", "oni-secret");
-  const isAppImage = Option.isSome(environment.appImagePath);
-  const hasDirectBinary =
-    !isAppImage && (yield* fs.exists(bundledBinary).pipe(Effect.orElseSucceed(() => false)));
-  if (!isAppImage && !hasDirectBinary) {
-    return Option.none<string>();
-  }
-  const content = renderSecretShim({
-    target: hasDirectBinary
-      ? { kind: "direct", secretShimBinary: bundledBinary }
-      : { kind: "cli", cliShimPath: input.cliShimPath },
-    oniHome: environment.baseDir,
-  });
-  const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-  if (Option.isSome(existing) && !existing.value.includes(SECRET_SHIM_MARKER)) {
-    yield* logWarning("leaving an oni-secret launcher the app did not write", { shimPath });
-    return Option.none<string>();
-  }
-  if (Option.getOrUndefined(existing) !== content) {
-    yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
-    const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
-    yield* fs.writeFileString(staging, content, { mode: 0o755 });
-    yield* fs.rename(staging, shimPath);
-    yield* logInfo("installed oni-secret launcher", { shimPath });
-  }
-  return Option.some(shimPath);
-});
 
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -294,10 +189,11 @@ export const install = Effect.gen(function* () {
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const cliOwnedByOther = Option.isSome(existing) && !existing.value.includes(MARKER);
-    if (cliOwnedByOther) {
+    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
       yield* logWarning("leaving a onicode launcher the app did not write", { shimPath });
-    } else if (Option.getOrUndefined(existing) !== content) {
+      return Option.none<string>();
+    }
+    if (Option.getOrUndefined(existing) !== content) {
       yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
       // Unique per call: backend startup and the first-launch command install can race here.
       const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
@@ -305,24 +201,12 @@ export const install = Effect.gen(function* () {
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed onicode launcher", { shimPath });
     }
-    // Always attempt installing the direct `oni-secret` launcher even when the user manages `onicode`
-    // themselves; on AppImage (`cli` delegation) only install when we own the `onicode` shim.
-    if (!cliOwnedByOther || Option.isNone(environment.appImagePath)) {
-      yield* installSecretShim({ cliShimPath: shimPath }).pipe(
-        Effect.catchCause((cause) =>
-          logWarning("could not install oni-secret launcher", {
-            cause: Cause.pretty(cause),
-          }).pipe(Effect.as(Option.none<string>())),
-        ),
-      );
-    }
-    return cliOwnedByOther ? Option.none<string>() : Option.some(shimPath);
+    return Option.some(shimPath);
   }).pipe(
     Effect.catchCause((cause) =>
-      logWarning("could not install onicode launcher", {
-        shimPath,
-        cause: Cause.pretty(cause),
-      }).pipe(Effect.as(Option.none<string>())),
+      logWarning("could not install onicode launcher", { shimPath, cause: Cause.pretty(cause) }).pipe(
+        Effect.as(Option.none<string>()),
+      ),
     ),
     Effect.withSpan("desktop.cliShim.install"),
   );

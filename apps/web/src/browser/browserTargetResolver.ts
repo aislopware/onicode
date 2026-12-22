@@ -7,17 +7,22 @@ import { isLoopbackHost, normalizePreviewUrl } from "@onicode/shared/preview";
 import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,
-  normalizeHostname,
+  isWildcardHost,
 } from "@onicode/shared/hostClassification";
 
 import type { ConnectionTarget } from "@onicode/client-runtime/connection";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { isElectron } from "~/env";
 import { readPreparedConnection } from "~/state/session";
 
-import { canonicalLinkUrl, isWebUrl } from "./webUrl";
-
 export { normalizeHostname, isLocalLoopbackHost } from "@onicode/shared/hostClassification";
+
+const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
+  const connection = readPreparedConnection(environmentId);
+  if (!connection) throw new Error(`Environment ${environmentId} is not connected.`);
+  return new URL(connection.httpBaseUrl);
+};
 
 const resolveEnvironmentPortTarget = (
   environmentId: EnvironmentId,
@@ -34,9 +39,11 @@ const resolveEnvironmentPortTarget = (
   const protocol = target.protocol ?? "http";
   const path = target.path?.startsWith("/") ? target.path : `/${target.path ?? ""}`;
   const normalizedEnvironmentHost = environmentUrl.hostname.replace(/^\[|\]$/g, "");
-  // localhost lets Chromium reach loopback servers bound to either IPv4 or IPv6.
+  // Keep explicit loopback hosts on web; fall back to localhost so Chromium reaches IPv4 or IPv6.
   const resolvedHost = isLocalLoopbackHost(normalizedEnvironmentHost)
-    ? "localhost"
+    ? !isElectron && sourceUrl && isLocalLoopbackHost(sourceUrl.hostname)
+      ? sourceUrl.hostname
+      : "localhost"
     : normalizedEnvironmentHost.includes(":")
       ? `[${normalizedEnvironmentHost}]`
       : normalizedEnvironmentHost;
@@ -57,95 +64,62 @@ const resolveEnvironmentPortTarget = (
   };
 };
 
-// `URL` writes `[::ffff:127.0.0.1]` as `[::ffff:7f00:1]`.
-const isMappedLoopback = (host: string): boolean => {
-  const mapped = /^::ffff:(.+)$/.exec(normalizeHostname(host))?.[1];
-  return (
-    mapped !== undefined &&
-    (/^7f[\da-f]{2}:[\da-f]{1,4}$/.test(mapped) ||
-      (mapped.includes(".") && isLocalLoopbackHost(mapped)))
-  );
-};
-
-/** Every name the desktop's preview tunnel treats as the environment's loopback. */
-export const namesLoopback = (host: string): boolean =>
-  isLoopbackHost(host) ||
-  isLocalLoopbackHost(host) ||
-  isMappedLoopback(host) ||
-  normalizeHostname(host) === "::" ||
-  normalizeHostname(host).endsWith(".localhost");
-
 // Loopback servers on the desktop's own primary and WSL backends answer on this machine's localhost.
 const reachesEnvironmentLoopback = (target: ConnectionTarget): boolean =>
-  target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target);
+  isElectron &&
+  (target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target));
 
-/**
- * Desktop carries every other environment's loopback traffic through the preview tunnel. Undefined
- * until the catalog knows the environment's target.
- */
-export const tunnelsEnvironmentLoopback = (
-  target: ConnectionTarget | undefined,
-): boolean | undefined => (target === undefined ? undefined : !reachesEnvironmentLoopback(target));
+/** Desktop carries every other environment's loopback traffic through the preview tunnel. */
+export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
+  isElectron && !(target !== undefined && reachesEnvironmentLoopback(target));
 
-/** The URL an in-app tab loads. A desktop webview keeps localhost; its partition reaches the environment. */
-export const resolveDiscoveredServerUrl = (rawUrl: string): string => {
-  try {
-    return normalizePreviewUrl(rawUrl);
-  } catch {
-    return rawUrl;
-  }
-};
-
-/**
- * The URL for the system browser, which has no tunnel: null when it has no route to the
- * environment's loopback, since localhost there would be a different server on this computer.
- */
-export const resolveExternalServerUrl = (
+const resolveLoopbackUrlOrThrow = (
   environmentId: EnvironmentId,
   rawUrl: string,
-): string | null => {
-  let parsed: URL;
+  tunnelled: boolean,
+): string => {
+  const normalizedUrl = normalizePreviewUrl(rawUrl);
+  const parsed = new URL(normalizedUrl);
+  const host = parsed.hostname;
+  if (tunnelled || (!isLoopbackHost(host) && !isWildcardHost(host))) return normalizedUrl;
+  const target = readPreparedConnection(environmentId)?.target;
+  if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
+  return resolveEnvironmentPortTarget(
+    environmentId,
+    {
+      kind: "environment-port",
+      port: Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80)),
+      protocol: parsed.protocol === "https:" ? "https" : "http",
+      path: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+    },
+    readEnvironmentUrl(environmentId),
+    rawUrl,
+    parsed,
+  ).resolvedUrl;
+};
+
+const resolveLoopbackUrl = (
+  environmentId: EnvironmentId,
+  rawUrl: string,
+  tunnelled: boolean,
+): string => {
   try {
-    parsed = new URL(normalizePreviewUrl(rawUrl));
+    return resolveLoopbackUrlOrThrow(environmentId, rawUrl, tunnelled);
   } catch {
     return rawUrl;
   }
-  if (!namesLoopback(parsed.hostname)) return parsed.toString();
-  const connection = readPreparedConnection(environmentId);
-  if (!connection) return null;
-  if (
-    reachesEnvironmentLoopback(connection.target) ||
-    parsed.origin === URL.parse(connection.httpBaseUrl)?.origin
-  ) {
-    return parsed.toString();
-  }
-  // A loopback route (our SSH forward or the user's own) is this computer, not the environment.
-  const environmentHost = URL.parse(connection.httpBaseUrl)?.hostname;
-  if (
-    connection.target._tag === "SshConnectionTarget" ||
-    !environmentHost ||
-    namesLoopback(environmentHost)
-  ) {
-    return null;
-  }
-  try {
-    return resolveEnvironmentPortTarget(
-      environmentId,
-      {
-        kind: "environment-port",
-        port: Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80)),
-        protocol: parsed.protocol === "https:" ? "https" : "http",
-        path: `${parsed.pathname}${parsed.search}${parsed.hash}`,
-      },
-      new URL(connection.httpBaseUrl),
-      rawUrl,
-      parsed,
-    ).resolvedUrl;
-  } catch {
-    return null;
-  }
 };
 
-/** A link's URL for the system browser: only web pages can name the environment's loopback. */
-export const resolveExternalLinkUrl = (environmentId: EnvironmentId, url: string): string | null =>
-  isWebUrl(url) ? resolveExternalServerUrl(environmentId, canonicalLinkUrl(url)) : url;
+/** The URL an in-app tab loads. A desktop webview keeps localhost; its partition reaches the environment. */
+export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
+  resolveLoopbackUrl(environmentId, rawUrl, isElectron);
+
+/** The URL for the system browser, which has no tunnel and needs an address it can reach itself. */
+export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
+  resolveLoopbackUrl(environmentId, rawUrl, false);
+
+/** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
+export const resolveReachableExternalServerUrl = (
+  environmentId: EnvironmentId,
+  rawUrl: string,
+): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);

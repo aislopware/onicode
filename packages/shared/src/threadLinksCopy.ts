@@ -22,7 +22,7 @@ export function unknownThreadLinkLabel(
 }
 
 /**
- * Writes each link with its thread's current title. A link `title`
+ * Writes each link with its thread's current title, a hosted link as a v2 link. A link `title`
  * cannot resolve becomes plain text, its written label or a neutral one, except a labeled v1
  * link, which may open elsewhere.
  */
@@ -39,7 +39,7 @@ export function relabelThreadLinks(
       const current = title(ref, text);
       if (current === undefined) continue;
       return formatThreadLink(
-        { ...written, threadId: ref.threadId },
+        { environmentId: written.environmentId, threadId: ref.threadId },
         current.trim() || text || ref.threadId,
       );
     }

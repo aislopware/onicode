@@ -13,9 +13,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
+import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
-import { extractedTextPath } from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
 
 const layer = Layer.merge(
@@ -230,7 +230,7 @@ describe("DocumentText", () => {
         [
           "nested-table",
           String.raw`{\rtf1\ansi\trowd\cellx4000\cellx8000\pard\intbl\itap2 A\nestcell B\nestcell{\*\nesttableprops\trowd\cellx2000\cellx4000\nestrow}\cell Outer\cell\row\pard Done\par}`,
-          "A B\n\tOuter\t\nDone",
+          "A B\tOuter\t\nDone",
         ],
         [
           "placeholder-fields",
@@ -361,10 +361,9 @@ describe("DocumentText", () => {
       NodeFS.writeFileSync(path, notebookWithBom);
       NodeFS.writeFileSync(path + ".txt", placeholder);
 
-      const extractedPath = yield* documents.ensure(path);
-      const expectedPath = extractedTextPath(path);
-      expect(extractedPath).toBe(expectedPath);
-      const extracted = NodeFS.readFileSync(expectedPath, "utf8");
+      const sidecar = extractedTextPath(path);
+      expect(yield* documents.ensure(path)).toBe(sidecar);
+      const extracted = NodeFS.readFileSync(sidecar, "utf8");
       expect(extracted).toContain("Vessel: Larkspur");
       expect(extracted).toContain("301\n");
       expect(extracted).toContain("100%|##########|\n");
@@ -378,14 +377,14 @@ describe("DocumentText", () => {
       expect(extracted).not.toContain("\u001b");
       expect(extracted).toContain(`## Cell 3 (raw)\n${rawSource}`);
 
-      const before = NodeFS.statSync(expectedPath).mtimeMs;
+      const before = NodeFS.statSync(sidecar).mtimeMs;
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
-      expect(results).toEqual([expectedPath, expectedPath]);
-      expect(NodeFS.statSync(expectedPath).mtimeMs).toBe(before);
+      expect(results).toEqual([sidecar, sidecar]);
+      expect(NodeFS.statSync(sidecar).mtimeMs).toBe(before);
 
       const limitedPath = NodePath.join(config.attachmentsDir, "limited.ipynb");
       NodeFS.writeFileSync(
@@ -669,22 +668,27 @@ describe("DocumentText", () => {
           verifiedViaWorker.add(item.ext);
           if (item.ext === "docx") {
             NodeFS.writeFileSync(path + ".txt", "Openfirst.");
-            NodeFS.writeFileSync(path + ".v2.txt", "Yield 12");
+            NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
           }
           if (item.ext === "odt") NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
           if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
-            NodeFS.writeFileSync(path + ".v2.txt", "10−3 vs 10−3");
+            NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
           }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
-            NodeFS.writeFileSync(path + ".v2.txt", "Use 12 cup per batch.");
-            NodeFS.writeFileSync(path + ".v3.txt", "Capacity: 210 values.");
-            NodeFS.writeFileSync(path + ".v4.txt", "Side: 1253.");
+            NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
+            NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
+            NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
           }
-          const sidecar = extractedTextPath(path);
+          const sidecar =
+            item.ext === "epub"
+              ? path + "-v5.txt"
+              : item.ext === "pptx"
+                ? path + "-v3.txt"
+                : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }

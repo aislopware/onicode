@@ -10,9 +10,9 @@ import {
   recordThreadOpen,
   messageMatcher,
   scoreSearchTerms,
+  splitSearchText,
   scoreThreadSearch,
   SEARCH_RECENCY_HALF_LIFE_MS,
-  splitSearchText,
   type ThreadSearchSubject,
 } from "./paletteSearch.ts";
 
@@ -93,8 +93,6 @@ describe("scoreThreadSearch", () => {
     expect(starts("Fix HTTPServer crash", "ser")).toEqual([{ start: 8, end: 11 }]);
     expect(starts("Add v2API client", "api")).toEqual([{ start: 6, end: 9 }]);
     expect(starts("Rename index.ts", ".ts")).toEqual([{ start: 12, end: 15 }]);
-    expect(starts("cafe\u0301Bar", "bar")).toEqual([{ start: 5, end: 8 }]);
-    expect(starts("x \u0301abc", "abc")).toEqual([{ start: 3, end: 6 }]);
     // A match is whole only where a word ends: "githuba" does not fill "GitHubActions".
     expect(scoreThreadSearch("githuba", thread("GitHubActions setup"), NOW)?.quality).toBeLessThan(
       1,
@@ -227,15 +225,15 @@ describe("scoreThreadSearch", () => {
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
     const busy = { activityAt: NOW, opens: { openedAt: NOW, score: 6, picks: [] } };
     expect(
-      rankTitles("oni connect", [
+      rankTitles("t3 connect", [
         thread("Diagnose Connect provisioning failures", {
           ...busy,
           branch: "onicode/diagnose-connect",
           projectTitle: "onicode",
         }),
-        thread("Oni Connect Tunnel Lifecycle Review", { projectTitle: "onicode" }),
+        thread("T3 Connect Tunnel Lifecycle Review", { projectTitle: "onicode" }),
       ])[0],
-    ).toBe("Oni Connect Tunnel Lifecycle Review");
+    ).toBe("T3 Connect Tunnel Lifecycle Review");
     expect(
       rankTitles("onicode", [
         thread("Fix sidebar lag", { ...busy, projectTitle: "onicode", branch: "onicode/sidebar" }),
@@ -525,10 +523,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       pullRequests: [
         {
           number: 22889,
-          references: [
-            "aislopware/onicode#22889",
-            "https://github.com/aislopware/onicode/pull/22889",
-          ],
+          references: ["aislopware/onicode#22889", "https://github.com/aislopware/onicode/pull/22889"],
         },
       ],
     });
@@ -572,10 +567,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       thread("Crash report", { issues: [issue("#22889", `${issueUrl}#top`)] }),
     ];
     const others = [
-      thread("Longer number", {
-        ...busy,
-        pullRequests: [pullRequest("aislopware/onicode", 228890)],
-      }),
+      thread("Longer number", { ...busy, pullRequests: [pullRequest("aislopware/onicode", 228890)] }),
       thread("Repo named issues", { pullRequests: [pullRequest("acme/issues", 7)] }),
       thread("Linear work", {
         issues: [issue("ENG-41", "https://linear.app/acme/issue/ENG-41/x")],
@@ -839,11 +831,6 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("ฉันมีงาน", "งาน")).toEqual({ quality: 1, offset: 5 });
     expect(scoreMessageMatch("আমি বাংলাদেশে থাকি", "বাংলা")).toEqual({ quality: 0.8, offset: 4 });
     expect(scoreMessageMatch("ช่วยค้นหาไฟล์นี้", "ค้นหา")?.offset).toBe(4);
-    expect(scoreMessageMatch("ค้นหา ทุกคน", "ค้น")).toEqual({ quality: 0.8, offset: 0 });
-    expect(scoreMessageMatch("कामकाज अकम", "काम")).toEqual({ quality: 0.8, offset: 0 });
-    expect(scoreMessageMatch("আমি বাংলায় বলছি", "বাংলা")).toEqual({ quality: 0.8, offset: 4 });
-    expect(scoreMessageMatch("আমি বলছি", "বাংলা")).toBeNull();
-    expect(scoreMessageMatch("cafe\u0301Bar", "bar")).toEqual({ quality: 1, offset: 5 });
     expect(scoreMessageMatch("We trust the build", "rust")).toEqual({ quality: 0.3, offset: 4 });
     expect(scoreMessageMatch("Rust and trust", "rust")).toEqual({ quality: 1, offset: 0 });
     expect(scoreMessageMatch("Use the sidebar", '"sidebar"')).toEqual({ quality: 1, offset: 8 });

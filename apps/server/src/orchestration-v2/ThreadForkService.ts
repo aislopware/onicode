@@ -95,16 +95,6 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             : "A subagent cannot start a side chat.",
         });
       }
-      const move = input.sourceProjection.thread.handoff;
-      if (move?.state === "pending" || move?.state === "departing") {
-        return yield* new ThreadForkPlanError({
-          sourceThreadId: input.sourceProjection.thread.id,
-          targetThreadId: input.targetThreadId,
-          cause: `This thread is moving to ${move.label}. ${
-            input.sideChat ? "Start the side chat" : "Fork it"
-          } once the move ends.`,
-        });
-      }
       if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
         return yield* new ThreadForkPlanError({
           sourceThreadId: input.sourceProjection.thread.id,
@@ -133,11 +123,9 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         creationSource: input.creationSource,
         id: input.targetThreadId,
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
-        // The source's title job and rename stay with the source thread. A client's fork title is
-        // a placeholder for its first message; an agent's, such as an MCP fork's, is chosen.
+        // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
-        generatedTitle: null,
-        titleRenamed: input.title !== undefined && input.createdBy === "agent",
+        titleRenamed: false,
         activeProviderThreadId: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,
@@ -162,6 +150,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         activeOrderKey: null,
         activeOrderAt: null,
         autoSettleDisabledAt: null,
+        // A guest link belongs to the thread it was made for.
+        guestShare: null,
         lastVisitedAt: null,
         // A fork is a new thread; it does not inherit how often the source was opened.
         opens: null,

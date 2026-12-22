@@ -12,7 +12,7 @@ import {
   type ServerProvider,
 } from "@onicode/contracts";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { TextInput, View } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -29,7 +29,6 @@ import {
   type ClaudeAccountDraft,
 } from "./claude-accounts";
 import type { SettingsTarget } from "./settings-environment-filter";
-import { ConnectionFormField } from "../connection/ConnectionFormField";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
   const m = useMessages();
@@ -97,14 +96,14 @@ export function ClaudeAccount({
       `providerInstances.${provider.instanceId}`,
     );
   const actions: MenuAction[] = [
-    { id: "edit", title: gt`Edit`, image: "pencil", attributes: { disabled: pending } },
+    { id: "edit", title: gt`Edit`, image: "pencil" },
     ...(removable
       ? [
           {
             id: "remove",
             title: gt`Remove`,
             image: "trash",
-            attributes: { destructive: true, disabled: pending },
+            attributes: { destructive: true },
           } satisfies MenuAction,
         ]
       : []),
@@ -235,8 +234,10 @@ function ClaudeAccountForm({
   }
   function field(key: keyof ClaudeAccountDraft, label: string, placeholder: string) {
     return (
-      <ConnectionFormField
-        label={label}
+      <TextInput
+        accessibilityLabel={label}
+        className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
+        placeholderTextColorClassName="accent-foreground-muted"
         placeholder={placeholder}
         autoCapitalize="none"
         autoCorrect={false}
@@ -262,7 +263,7 @@ function ClaudeAccountForm({
           {error}
         </Text>
       ) : null}
-      <View className="flex-row flex-wrap justify-end gap-2">
+      <View className="flex-row justify-end gap-2">
         <ControlPill variant="pill" label={gt`Cancel`} disabled={pending} onPress={onDone} />
         <ControlPill
           variant="primary"

@@ -7,7 +7,6 @@ import {
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
   extractMcpToolCallIdentity,
-  isOnicodeRunCodeRequest,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionModeState,
@@ -351,30 +350,6 @@ describe("AcpRuntimeModel", () => {
     );
 
     expect(parsePermissionRequest(request)).toMatchObject({ kind: "read", detail: "git status" });
-  });
-
-  it("extracts tracked locations and diff content for permission requests", () => {
-    const options = [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }] as const;
-    const tracked = withTrackedPermissionToolCall(
-      {
-        sessionId: "session-1",
-        options,
-        toolCall: { toolCallId: "edit-tracked", kind: "edit", title: "Run edit_file?" },
-      },
-      {
-        toolCallId: "edit-tracked",
-        kind: "edit",
-        data: {
-          toolCallId: "edit-tracked",
-          locations: [{ path: "/workspace/a.ts" }],
-          content: [{ type: "diff", path: "/workspace/b.ts", oldText: "a", newText: "b" }],
-        },
-      },
-    );
-    expect(parsePermissionRequest(tracked)).toMatchObject({
-      kind: "edit",
-      detail: "/workspace/a.ts\n/workspace/b.ts",
-    });
   });
 
   it("names files, commands, and plain request titles instead of generic summaries in approvals", () => {
@@ -1038,102 +1013,6 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
-  it("ignores zero-token and unsafe-integer usage updates", () => {
-    expect(
-      parseSessionUpdateEvent({
-        sessionId: "session-1",
-        update: { sessionUpdate: "usage_update", used: 0, size: 1_048_576 },
-      } satisfies EffectAcpSchema.SessionNotification).events,
-    ).toEqual([]);
-
-    expect(
-      parseSessionUpdateEvent({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "usage_update",
-          used: Number.MAX_SAFE_INTEGER + 100,
-          size: 1_048_576,
-        },
-      } satisfies EffectAcpSchema.SessionNotification).events,
-    ).toEqual([]);
-
-    const unsafeSize = parseSessionUpdateEvent({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "usage_update",
-        used: 2_500,
-        size: Number.MAX_SAFE_INTEGER + 100,
-      },
-    } satisfies EffectAcpSchema.SessionNotification);
-    expect(unsafeSize.events).toHaveLength(1);
-    expect(unsafeSize.events[0]).toMatchObject({
-      _tag: "UsageUpdated",
-      usage: { usedTokens: 2_500 },
-    });
-    if (unsafeSize.events[0]?._tag === "UsageUpdated") {
-      expect(unsafeSize.events[0].usage.maxTokens).toBeUndefined();
-    }
-  });
-
-  it("keeps truncated ACP content and update metadata on a code point boundary", () => {
-    expect(acpContentBlockDisplayText({ type: "text", text: `${"a".repeat(65_535)}🚀` })).toBe(
-      "a".repeat(65_535),
-    );
-    expect(acpContentBlockDisplayText({ type: "text", text: `${"a".repeat(65_534)}🚀` })).toBe(
-      `${"a".repeat(65_534)}🚀`,
-    );
-    expect(
-      acpContentBlockDisplayText({
-        type: "resource_link",
-        name: "doc",
-        title: `${"a".repeat(511)}🚀`,
-        uri: "https://example.com",
-      }),
-    ).toBe(`${"a".repeat(511)}\nhttps://example.com`);
-
-    const usage = parseSessionUpdateEvent({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "usage_update",
-        used: 1,
-        size: 10,
-        cost: { amount: 1, currency: `${"U".repeat(31)}🚀` },
-      },
-    } satisfies EffectAcpSchema.SessionNotification);
-    const info = parseSessionUpdateEvent({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "session_info_update",
-        title: `${"t".repeat(1_023)}🚀`,
-        updatedAt: `${"u".repeat(127)}🚀`,
-      },
-    } satisfies EffectAcpSchema.SessionNotification);
-    const notice = parseSessionUpdateEvent({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "notice",
-        severity: `${"s".repeat(63)}🚀`,
-        title: `${"n".repeat(1_023)}🚀`,
-        description: `${"d".repeat(4_095)}🚀`,
-      },
-    } satisfies EffectAcpSchema.SessionNotification);
-
-    expect(usage.events[0]).toMatchObject({
-      _tag: "UsageUpdated",
-      usage: { cost: { amount: 1, currency: "U".repeat(31) } },
-    });
-    expect(info.events[0]).toMatchObject({
-      _tag: "SessionInfoUpdated",
-      metadata: { title: "t".repeat(1_023), updatedAt: "u".repeat(127) },
-    });
-    expect(notice.events[0]).toMatchObject({
-      _tag: "NoticeReceived",
-      severity: "s".repeat(63),
-      title: "n".repeat(1_023),
-      description: "d".repeat(4_095),
-    });
-  });
-
   it("projects ACP v2 plan replacement and removal updates", () => {
     const replaced = parseSessionUpdateEvent({
       sessionId: "session-1",
@@ -1406,170 +1285,6 @@ describe("AcpRuntimeModel", () => {
       },
     });
   });
-
-  it("caps permission approval prompts at 20 paths and drops malformed tracked entries", () => {
-    const locations = Array.from({ length: 23 }, (_, index) => ({
-      path: `/workspace/file-${index + 1}.ts`,
-    }));
-    const parsed = parsePermissionRequest({
-      sessionId: "session-1",
-      toolCall: {
-        toolCallId: "edit-many",
-        kind: "edit",
-        locations,
-      },
-      options: [],
-    } satisfies EffectAcpSchema.RequestPermissionRequest);
-    const lines = parsed.detail?.split("\n") ?? [];
-    expect(lines).toHaveLength(21);
-    expect(lines[0]).toBe("/workspace/file-1.ts");
-    expect(lines[19]).toBe("/workspace/file-20.ts");
-    expect(lines[20]).toBe("+3 more");
-
-    const tracked: AcpToolCallState = {
-      toolCallId: "bad-tracked",
-      kind: "edit",
-      title: "Edit",
-      status: "inProgress",
-      changedPaths: "unknown",
-      data: {
-        locations: [null, {}, { path: 5 }, { path: "/workspace/valid.ts" }],
-        content: [null, {}, { type: "diff", path: "/workspace/valid.ts" }],
-      },
-    };
-    const merged = withTrackedPermissionToolCall(
-      {
-        sessionId: "session-1",
-        toolCall: { toolCallId: "bad-tracked", kind: "edit" },
-        options: [],
-      },
-      tracked,
-    );
-    expect(merged.toolCall.locations).toEqual([{ path: "/workspace/valid.ts" }]);
-    expect(merged.toolCall.content).toEqual([{ type: "diff", path: "/workspace/valid.ts" }]);
-    expect(parsePermissionRequest(merged).detail).toBe("/workspace/valid.ts");
-  });
-});
-
-describe("isOnicodeRunCodeRequest", () => {
-  const request = (
-    toolCall: Omit<EffectAcpSchema.RequestPermissionRequest["toolCall"], "toolCallId">,
-  ): EffectAcpSchema.RequestPermissionRequest => ({
-    sessionId: "session-1",
-    toolCall: { toolCallId: "call-1", ...toolCall },
-    options: [],
-  });
-  const metaCall = (server: string, tool: string) =>
-    request({
-      kind: "execute",
-      title: `mcp.${server}.${tool}`,
-      rawInput: { server, tool, arguments: {} },
-      _meta: { is_mcp_tool_call: true },
-    });
-  const proxied = { ServerName: "onicode", ToolName: "run_code", Arguments: { code: "1" } };
-
-  it.each([
-    { name: "onicode/run_code in metadata", call: metaCall("onicode", "run_code"), expected: true },
-    { name: "another server's run_code", call: metaCall("other", "run_code"), expected: false },
-    { name: "another Onicode tool", call: metaCall("onicode", "oni_thread_send"), expected: false },
-    {
-      name: "agy's call_mcp_tool",
-      call: request({ kind: "execute", title: "MCP Tool run_code", rawInput: proxied }),
-      expected: true,
-    },
-    // A directly called tool's rawInput is its own arguments, whatever their names.
-    {
-      name: "another tool whose arguments name run_code",
-      call: request({ kind: "execute", title: "Run mcp_github_create_issue?", rawInput: proxied }),
-      expected: false,
-    },
-    {
-      name: "call_mcp_tool's fields under no title",
-      call: request({ kind: "execute", rawInput: proxied }),
-      expected: false,
-    },
-    {
-      name: "call_mcp_tool's fields under another tool's title",
-      call: request({ kind: "execute", title: "MCP Tool create_issue", rawInput: proxied }),
-      expected: false,
-    },
-    {
-      name: "Kiro's tool id",
-      call: request({
-        kind: "other",
-        title: "@onicode/run_code",
-        rawInput: { tool_id: "onicode::run_code", arguments: { code: "1" } },
-        _meta: { kiro: { serverName: "onicode" } },
-      }),
-      expected: true,
-    },
-    {
-      name: "a title naming Onicode's server",
-      call: request({ kind: "other", title: "run_code (onicode MCP Server)", rawInput: {} }),
-      expected: true,
-    },
-    // Another MCP server may serve a tool named run_code.
-    {
-      name: "a bare title",
-      call: request({ kind: "other", title: "run_code", rawInput: { code: "1" } }),
-      expected: false,
-    },
-    {
-      name: "a bare title with streamed arguments",
-      call: request({ kind: "other", title: 'run_code: {"code":"1"}', rawInput: {} }),
-      expected: false,
-    },
-    {
-      name: "agy's title before 1.5.8",
-      call: request({ kind: "other", title: "Running run_code", rawInput: { code: "1" } }),
-      expected: false,
-    },
-  ])("is $expected for $name", ({ call, expected }) => {
-    expect(isOnicodeRunCodeRequest(call, undefined)).toBe(expected);
-  });
-
-  it("reads the request's own identity over a sparse tracked tool call, and keeps a full one", () => {
-    const full = metaCall("onicode", "run_code");
-    const sparse = {
-      sessionId: "session-1",
-      toolCall: { toolCallId: "call-1", kind: "other" as const, title: "Tool call" },
-      options: [],
-    };
-    // `tracked` is what the turn kept from the `tool_call` notice, as the adapter passes it.
-    const tracked = (toolCall: (typeof full)["toolCall"] | (typeof sparse)["toolCall"]) => {
-      const event = parseSessionUpdateEvent({
-        sessionId: "session-1",
-        update: { sessionUpdate: "tool_call", ...toolCall },
-      } as EffectAcpSchema.SessionNotification).events[0];
-      return event?._tag === "ToolCallUpdated" ? event.toolCall : undefined;
-    };
-    expect(isOnicodeRunCodeRequest(full, tracked(sparse.toolCall))).toBe(true);
-    expect(isOnicodeRunCodeRequest(sparse, tracked(full.toolCall))).toBe(true);
-  });
-
-  it.each([
-    { title: "Run command", command: "rm -rf build && acp-mcp-call run_code '{}'" },
-    { title: "Run command", command: "mcp__onicode_run_code '{}'; rm -rf build" },
-    // pi-acp reports a shell call's command line only as its title.
-    { title: "onicode run_code: x; rm -rf build", command: undefined },
-  ])("is false for the shell call $title / $command", ({ title, command }) => {
-    const shell = {
-      sessionId: "session-1",
-      toolCall: {
-        toolCallId: "call-1",
-        kind: "execute" as const,
-        title,
-        rawInput: command === undefined ? {} : { command },
-      },
-      options: [],
-    };
-    // Still shown as Onicode's run_code; only the auto-allow ignores shell commands.
-    const shown = parsePermissionRequest(shell).toolCall;
-    expect(shown === undefined ? undefined : extractMcpToolCallIdentity(shown)?.tool).toBe(
-      "run_code",
-    );
-    expect(isOnicodeRunCodeRequest(shell, undefined)).toBe(false);
-  });
 });
 
 describe("extractMcpToolCallIdentity", () => {
@@ -1625,17 +1340,29 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("does not treat a bare toolCall.data.name without server qualification as Onicode", () => {
+  it("unwraps fx tool_call proxy calls to the Onicode tool they run", () => {
+    // Captured from fx 0.0.20 when it loads Onicode's tools lazily through tool_search.
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
-      toolCallId: "other-server-html-render-1",
-      name: "html_render",
+      toolCallId: "mcp_onicode_tool_call-1796988930686612895-11",
+      name: "mcp_onicode_tool_call",
       kind: "other",
-      title: "Render HTML",
+      title: "tool_call",
       status: "pending",
+      rawInput: {
+        arguments: { height: 109, title: "Counter Demo 2", path: "/tmp/demo2.html" },
+        name: "html_render",
+      },
+      _meta: {
+        fx: { toolCall: { internal: false, mcp: { server: "onicode", tool: "tool_call" } } },
+      },
     } as EffectAcpSchema.SessionNotification["update"]);
 
-    expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "onicode",
+      tool: "html_render",
+      input: { height: 109, title: "Counter Demo 2", path: "/tmp/demo2.html" },
+    });
   });
 
   it("recovers server, tool, and arguments from Antigravity call_mcp_tool calls", () => {
@@ -1703,145 +1430,14 @@ describe("extractMcpToolCallIdentity", () => {
         `grep -n '<<EOF' run.sh\n${call} html_render '{"path":"/tmp/p.html"}'`,
         { ...render, input: page },
       ],
-      [
-        `grep -n "foo <<EOF" run.sh\n${call} html_render '{"path":"/tmp/p.html"}'`,
-        { ...render, input: page },
-      ],
-      [`echo ok # <<EOF\n${call} html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
-      [`cat <<< 'EOF'\n${call} html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
       ['grep -c "acp-mcp-call" notes.txt', undefined],
       ['grep -n "acp-mcp-call html_render" README.md', undefined],
-      ["grep -n 'acp-mcp-call html_render ' README.md", undefined],
-      ['git commit -m "fix acp-mcp-call html_render bug"', undefined],
-      ["echo acp-mcp-call html_render '{}'", undefined],
-      ["echo ok # acp-mcp-call html_render '{}'", undefined],
-      ["echo '\nacp-mcp-call html_render {}\n'", undefined],
       [
         `cat <<\\EOF\ndata\nEOF\n${call} html_render '{"path":"/tmp/p.html"}'`,
         { ...render, input: page },
       ],
       ["cat <<'EOF' > run.sh\nacp-mcp-call html_render\nEOF", undefined],
-      ["cat <<'A' <<'B'\nfirst\nA\nacp-mcp-call html_render '{}'\nB", undefined],
-      ["cat <<EOF\n  EOF\nacp-mcp-call html_render '{}'\nEOF", undefined],
       ["# acp-mcp-call html_render later\nls", undefined],
-      [`${call} html_render - <<-EOF\n\t{"path":"/tmp/p.html"}\n\tEOF`, { ...render, input: page }],
-      [
-        `${call} html_render - <<'EOF' && echo done\n{"path":"/tmp/p.html"}\nEOF`,
-        { ...render, input: page },
-      ],
-      [
-        `${call} html_render '{\n  "path": "/tmp/p.html"\n}' && echo done`,
-        { ...render, input: page },
-      ],
-      [
-        `${call} html_render '{\n  "path": "/tmp/p.html"\n}'\necho done`,
-        { ...render, input: page },
-      ],
-      [`${call} html_render '{"path":"/tmp/p.html"}' ; ls`, { ...render, input: page }],
-      [
-        `${call} html_render '{\n  "path": "/tmp/p.html"\n}' > /tmp/out.json 2>&1`,
-        { ...render, input: page },
-      ],
-      [
-        `ELECTRON_RUN_AS_NODE=1 ${call} html_render "{\\"path\\":\\"/tmp/p.html\\"}" && echo ok`,
-        { ...render, input: page },
-      ],
-      [
-        'bash -lc "$NODE" "$ENTRY" acp-mcp-call html_render \'{"path":"/tmp/p.html"}\'',
-        { ...render, input: page },
-      ],
-      ["bash -lc 'acp-mcp-call html_render {}'", { ...render, input: {} }],
-      ["bash -lc 'echo \"$1\"' _ acp-mcp-call html_render '{}'", undefined],
-      ['bash -lc grep -n "acp-mcp-call html_render" README.md', undefined],
-      [`timeout 60 ${call} html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
-      [`sudo -u dev ${call} html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
-      ['timeout 60 grep "acp-mcp-call html_render" notes.txt', undefined],
-      [
-        `if test -f /tmp/p.html; then ${call} html_render '{"path":"/tmp/p.html"}'; fi`,
-        { ...render, input: page },
-      ],
-      ["for x in 1; do acp-mcp-call html_render '{}'; done", { ...render, input: {} }],
-      [`{ ${call} html_render '{"path":"/tmp/p.html"}'; }`, { ...render, input: page }],
-      ["! acp-mcp-call html_render '{}'", { ...render, input: {} }],
-      [`out="$(${call} html_render '{"path":"/tmp/p.html"}')"`, { ...render, input: page }],
-      [`out=$(${call} html_render '{"path":"/tmp/p.html"}')`, { ...render, input: page }],
-      ["echo $(printf hi) acp-mcp-call task_status '{}'", undefined],
-      [`echo $(${call} html_render '{"path":"/tmp/p.html"}')`, { ...render, input: page }],
-      ["echo \"\\$(acp-mcp-call html_render '{}')\"", undefined],
-      ["echo '$(acp-mcp-call html_render {})'", undefined],
-      ["cat <<''\nacp-mcp-call task_status '{}'\n", undefined],
-      ["command -v acp-mcp-call task_status", undefined],
-      ["command -V acp-mcp-call task_status", undefined],
-      ["command -pv acp-mcp-call task_status", undefined],
-      [
-        "command acp-mcp-call task_status '{}'",
-        { server: "onicode", tool: "task_status", input: {} },
-      ],
-      [
-        "command -p acp-mcp-call task_status '{}'",
-        { server: "onicode", tool: "task_status", input: {} },
-      ],
-      [
-        'bun run /srv/onicode/bin.ts acp-mcp-call delegate_task \'{"task":"x"}\'',
-        { server: "onicode", tool: "delegate_task", input: { task: "x" } },
-      ],
-      [
-        'node --no-warnings /srv/onicode/bin.ts acp-mcp-call delegate_task \'{"task":"x"}\'',
-        { server: "onicode", tool: "delegate_task", input: { task: "x" } },
-      ],
-      ["node -e 'console.log(\"acp-mcp-call html_render {}\")'", undefined],
-      [
-        `C:\\Users\\dev\\acp\\acp-mcp-call.cmd html_render '{"path":"/tmp/p.html"}'`,
-        { ...render, input: page },
-      ],
-      [
-        `C:\\Tools\\node.exe C:\\app\\bin.ts acp-mcp-call html_render '{"path":"/tmp/p.html"}'`,
-        { ...render, input: page },
-      ],
-      [`"%ONICODE_ACP_MCP_CALL%" html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
-      [
-        "'{}' | & $env:ONICODE_ACP_MCP_CALL orchestrator_capabilities -",
-        { server: "onicode", tool: "orchestrator_capabilities" },
-      ],
-      ["echo \"%ONICODE_ACP_MCP_CALL%\" html_render '{}'", undefined],
-      [
-        `${call} html_render - <<'A' <<'B'\n{"path":"/tmp/wrong.html"}\nA\n{"path":"/tmp/p.html"}\nB`,
-        { ...render, input: page },
-      ],
-      [
-        `${call} html_render - 3<<'EXTRA' <<'STDIN'\n{"path":"/tmp/wrong.html"}\nEXTRA\n{"path":"/tmp/p.html"}\nSTDIN`,
-        { ...render, input: page },
-      ],
-      [`${call} html_render - <<'EOF' < /tmp/other.json\n{"path":"/tmp/wrong.html"}\nEOF`, render],
-      [
-        `${call} html_render - <<'EOF' <<< '{"path":"/tmp/p.html"}'\n{"path":"/tmp/wrong.html"}\nEOF`,
-        { ...render, input: page },
-      ],
-      [
-        `${call} html_render - <<< '{"path":"/tmp/wrong.html"}' <<'EOF'\n{"path":"/tmp/p.html"}\nEOF`,
-        { ...render, input: page },
-      ],
-      [`${call} html_render - 3</dev/null <<'EOF' 0>&3\n{"path":"/tmp/wrong.html"}\nEOF`, render],
-      [
-        `cat <<'EOF' | ${call} html_render -\n{"path":"/tmp/p.html"}\nEOF`,
-        { ...render, input: page },
-      ],
-      [`cat <<< '{"path":"/tmp/p.html"}' | ${call} html_render -`, { ...render, input: page }],
-      [
-        `cat <<'EOF' | ${call} html_render - < /tmp/other.json\n{"path":"/tmp/wrong.html"}\nEOF`,
-        render,
-      ],
-      [
-        `git commit -m "$(cat <<'EOF'\nfix: don't crash\nEOF\n)" && ${call} html_render '{"path":"/tmp/p.html"}'`,
-        { ...render, input: page },
-      ],
-      [
-        `N="$ONICODE_ACP_MCP_NODE"; "$N" acp-mcp-call html_render '{"path":"/tmp/p.html"}'`,
-        { ...render, input: page },
-      ],
-      ["echo $((1 + 2)) acp-mcp-call task_status '{}'", undefined],
-      ["cat <(printf hi) acp-mcp-call task_status '{}'", undefined],
-      [`cat <(${call} html_render '{"path":"/tmp/p.html"}')`, { ...render, input: page }],
       [`${call} memory_retain '{}'`, undefined],
     ];
     for (const [command, expected] of rows) {
@@ -1877,31 +1473,6 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("recovers Onicode identity from server-namespaced titles across titleless updates", () => {
-    const created = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "chatcmpl-tool-b2a6142ee1a510a5",
-      kind: "other",
-      title: "onicode_orchestrator_capabilities",
-      status: "pending",
-      locations: [],
-      rawInput: {},
-    });
-    const completed = toolCallFromUpdate({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "chatcmpl-tool-b2a6142ee1a510a5",
-      status: "completed",
-      content: [{ type: "content", content: { type: "text", text: '{"ok":true}' } }],
-    });
-    const merged = mergeToolCallState(created, completed);
-
-    expect(merged.title).toBe(created.title);
-    expect(extractMcpToolCallIdentity(merged)).toEqual({
-      server: "onicode",
-      tool: "orchestrator_capabilities",
-    });
-  });
-
   it("recovers Onicode identity across the registry agents' naming conventions", () => {
     for (const title of [
       "onicode___delegate_task",
@@ -1919,11 +1490,6 @@ describe("extractMcpToolCallIdentity", () => {
       "Running delegate_task",
       "Run mcp_onicode_delegate_task",
       "Run mcp_onicode_delegate_task?",
-      // agy names the server from Onicode's profile plugin `onicode_onicode`.
-      "Run mcp_onicode_onicode_delegate_task?",
-      "mcp__onicode_onicode__delegate_task",
-      "delegate_task_onicode_onicode",
-      "delegate_task (onicode_onicode MCP Server)",
     ]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
@@ -1939,27 +1505,81 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
-  it("recovers Onicode identity from Hermes editor-renamed MCP tool titles", () => {
-    const identityFor = (title: string) =>
+  it("unwraps Onicode tool_call proxy invocations to the target tool and arguments", () => {
+    const htmlArgs = { title: "Chart", html: "<p>hi</p>", height: 320 };
+    expect(
       extractMcpToolCallIdentity(
         toolCallFromUpdate({
           sessionUpdate: "tool_call",
-          toolCallId: "hermes-1",
+          toolCallId: "proxy-1",
           kind: "other",
-          title,
+          title: "Run mcp_onicode_tool_call",
           status: "pending",
-          rawInput: { title: "Chart", html: "<p>hi</p>", height: 320 },
+          rawInput: { name: "html_render", arguments: htmlArgs },
         }),
-      );
-
-    expect(identityFor("mcp__editor_onicode_f6129534__html_render")).toEqual({
+      ),
+    ).toEqual({
       server: "onicode",
       tool: "html_render",
+      input: htmlArgs,
     });
-    expect(identityFor("mcp__editor_github_1234abcd__html_render")).toEqual({
-      server: "editor_github_1234abcd",
+
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "proxy-2",
+          kind: "other",
+          title: "Running tool_call",
+          status: "pending",
+          rawInput: {
+            server: "onicode",
+            tool: "tool_call",
+            arguments: { name: "oni_thread_read", arguments: { threadId: "thread-1" } },
+          },
+          _meta: { is_mcp_tool_call: true },
+        }),
+      ),
+    ).toEqual({
+      server: "onicode",
+      tool: "oni_thread_read",
+      input: { threadId: "thread-1" },
+    });
+
+    // Agents may nest the proxied call under `tool_input`.
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "toolu_015qVT6pRqPiJ5Q9ajFsmvjB",
+          kind: "other",
+          title: "onicode__tool_call",
+          rawInput: {
+            variant: "UseTool",
+            tool_name: "onicode__tool_call",
+            tool_input: { name: "html_render", arguments: htmlArgs },
+          },
+        }),
+      ),
+    ).toEqual({
+      server: "onicode",
       tool: "html_render",
+      input: htmlArgs,
     });
+
+    // A bare non-Onicode `tool_call` title must not be misclassified as a Onicode proxy call.
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "proxy-3",
+          kind: "other",
+          title: "tool_call",
+          status: "pending",
+          rawInput: { name: "html_render", arguments: htmlArgs },
+        }),
+      ),
+    ).toBeUndefined();
   });
 
   it("recovers Onicode identity from Kiro's @-scoped titles", () => {
@@ -1974,164 +1594,6 @@ describe("extractMcpToolCallIdentity", () => {
       });
       expect(extractMcpToolCallIdentity(toolCall), tool).toEqual({ server: "onicode", tool });
     }
-  });
-
-  // regression: #33667 OMP mounts MCP tools as xd:// devices and calls them through `write`.
-  it("recovers Onicode identity from OMP xd:// device writes but not its doc reads", () => {
-    const args = {
-      html: '<svg width="320" height="120"><rect width="300" height="100" fill="#4f46e5"/></svg>',
-      title: "Static SVG",
-    };
-    const result = {
-      htmlRender: { attachmentId: "synthetic-attachment-html", title: "Static SVG", height: 136 },
-      message: "Shown to the reader above your reply.",
-    };
-    const text = JSON.stringify(result);
-    const created = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "toolu_015ATZG99gw99Rrp4htieLux",
-      title: "Rendering static SVG",
-      kind: "execute",
-      status: "pending",
-      rawInput: { path: "xd://mcp__onicode_html_render", content: JSON.stringify(args) },
-    });
-    const completed = mergeToolCallState(
-      created,
-      toolCallFromUpdate({
-        sessionUpdate: "tool_call_update",
-        toolCallId: "toolu_015ATZG99gw99Rrp4htieLux",
-        status: "completed",
-        rawOutput: {
-          content: [{ type: "text", text }],
-          details: {
-            xdev: {
-              tool: "mcp__onicode_html_render",
-              mode: "execute",
-              args,
-              tier: "write",
-              inner: {
-                serverName: "onicode",
-                mcpToolName: "html_render",
-                rawContent: [{ type: "text", text }],
-                provider: "acp",
-                providerName: "ACP Client",
-                structuredContent: result,
-              },
-            },
-          },
-        },
-        content: [{ type: "content", content: { type: "text", text } }],
-      }),
-    );
-    const docRead = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "toolu_read",
-      title: "Reading html_render schema",
-      kind: "read",
-      status: "pending",
-      rawInput: { path: "xd://mcp__onicode_html_render" },
-    });
-
-    const expected = { server: "onicode", tool: "html_render", input: args };
-    expect(extractMcpToolCallIdentity(created), "pending write").toEqual(expected);
-    expect(extractMcpToolCallIdentity(completed), "completed write").toEqual(expected);
-    expect(extractMcpToolCallIdentity(docRead), "doc read").toBeUndefined();
-  });
-
-  // regression: #48623 omp 19.1 replaced xd:// devices with tool commands run through `bash`.
-  it("recovers Onicode identity from OMP tool commands run through bash", () => {
-    const command = 'mcp__onicode_html_render "clean-call probe" 80 --path /tmp/probe/probe.html';
-    const text = JSON.stringify({
-      htmlRender: {
-        attachmentId: "synthetic-attachment-html",
-        title: "clean-call probe",
-        height: 80,
-      },
-      message: "Shown to the reader above your reply.",
-    });
-    const created = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "toolu_01Y7RYQzwJVinqFFRMF4cUzS",
-      title: command,
-      kind: "execute",
-      status: "pending",
-      rawInput: { command },
-    });
-    const completed = mergeToolCallState(
-      created,
-      toolCallFromUpdate({
-        sessionUpdate: "tool_call_update",
-        toolCallId: "toolu_01Y7RYQzwJVinqFFRMF4cUzS",
-        status: "completed",
-        content: [{ type: "content", content: { type: "text", text } }],
-      }),
-    );
-
-    const expected = { server: "onicode", tool: "html_render" };
-    expect(extractMcpToolCallIdentity(created), "pending call").toMatchObject(expected);
-    expect(extractMcpToolCallIdentity(completed), "completed call").toMatchObject(expected);
-  });
-
-  it("does not claim an agent's own tool that shares an Onicode tool name", () => {
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "own-delegate-1",
-      kind: "execute",
-      title: "delegate_task: 1 tasks: Run the terminal command 'echo child-result-42'",
-      status: "pending",
-    });
-    expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
-  });
-
-  it("recovers Onicode identity from goose _meta despite LLM-rewritten titles", () => {
-    // goose titles change asynchronously; only _meta.goose.toolCall is stable.
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "goose-1",
-      title: "Checking on the delegated task",
-      status: "in_progress",
-      _meta: {
-        goose: {
-          toolCall: { toolName: "onicode__task_status", extensionName: "onicode" },
-          messageId: "message-1",
-        },
-      },
-    });
-
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "onicode",
-      tool: "task_status",
-    });
-  });
-
-  it("recovers Onicode identity from qwen serverId meta regardless of prefix format", () => {
-    // qwen-code 0.21.12 serverId asserts MCP origin even when tool prefixes change.
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "qwen-meta-1",
-      kind: "other",
-      title: "unrelated display title",
-      status: "pending",
-      _meta: { toolName: "mcp::onicode::oni_thread_send", serverId: "onicode", provenance: "mcp" },
-    });
-
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "onicode",
-      tool: "oni_thread_send",
-    });
-    // Onicode's profile plugin server, not a foreign one.
-    expect(
-      extractMcpToolCallIdentity(
-        toolCallFromUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "plugin-meta-1",
-          kind: "other",
-          title: "unrelated display title",
-          status: "pending",
-          _meta: { toolName: "mcp__onicode_onicode__delegate_task", serverId: "onicode_onicode" },
-        }),
-      ),
-    ).toEqual({ server: "onicode", tool: "delegate_task" });
   });
 
   it.each([
@@ -2151,22 +1613,6 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("uses the asserted server instead of a misleading Onicode title", () => {
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "foreign-1",
-      kind: "other",
-      title: "onicode_delegate_task",
-      status: "pending",
-      _meta: { toolName: "delegate_task", serverId: "other-orchestrator" },
-    });
-
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "other-orchestrator",
-      tool: "delegate_task",
-    });
-  });
-
   it("leaves ordinary execute calls unidentified", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
@@ -2181,5 +1627,29 @@ describe("extractMcpToolCallIdentity", () => {
     expect(
       extractMcpToolCallIdentity(toolCall, { embeddedTerminalCommands: ["bash -lc ls"] }),
     ).toBeUndefined();
+  });
+
+  it("unwraps Onicode tool_call when Antigravity routes it through call_mcp_tool", () => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-mcp-proxy-1",
+      kind: "execute",
+      title: "MCP Tool tool_call",
+      status: "completed",
+      rawInput: {
+        ServerName: "onicode",
+        ToolName: "tool_call",
+        Arguments: {
+          name: "html_render",
+          arguments: { title: "Chart", html: "<p>hi</p>", height: 240 },
+        },
+      },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "onicode",
+      tool: "html_render",
+      input: { title: "Chart", html: "<p>hi</p>", height: 240 },
+    });
   });
 });

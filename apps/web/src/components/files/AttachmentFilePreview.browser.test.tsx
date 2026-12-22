@@ -57,12 +57,12 @@ vi.mock(import("./ReadOnlySourcePreview"), () => ({
 // the stand-in shows the prepared body's text instead of laying it out.
 vi.mock(import("./office/WordDocument"), async () => {
   const { use } = await import("react");
-  const { zipEntries } = await import("../../../test/zip");
+  const { default: Zip } = await import("jszip");
   const texts = new WeakMap<ArrayBuffer, Promise<string>>();
-  const read = async (bytes: ArrayBuffer) =>
-    zipEntries(bytes)
-      .text("word/document.xml")!
-      .replace(/<[^>]+>/g, " ");
+  const read = (bytes: ArrayBuffer) =>
+    Zip.loadAsync(bytes)
+      .then((zip) => zip.file("word/document.xml")!.async("string"))
+      .then((xml) => xml.replace(/<[^>]+>/g, " "));
   return {
     default: ({ bytes }: { bytes: ArrayBuffer }) => {
       let text = texts.get(bytes);
@@ -72,14 +72,14 @@ vi.mock(import("./office/WordDocument"), async () => {
   };
 });
 
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "~/hooks/useSettings";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import LargeTextViewer from "./LargeTextViewer";
-import NotebookPreview from "./NotebookPreview";
-import { I18nProvider } from "~/i18n/I18nProvider";
-import VirtualTablePreview from "./VirtualTablePreview";
 import { MermaidFilePreview } from "./MermaidFilePreview";
-import { testLocale } from "../../../test/locale";
-import { zipFixture } from "../../../test/zip";
+import JSZip from "jszip";
 import BinaryViewer from "./BinaryViewer";
 import demoDmgUrl from "../../../test/fixtures/disk-images/demo.dmg?url";
 import type { TextPreviewResult } from "./largeTextProtocol";
@@ -159,14 +159,10 @@ describe("bounded binary previews", () => {
 
   it("lays out right-to-left archive entry names right to left", async () => {
     const src = URL.createObjectURL(
-      new Blob([
-        new Uint8Array(
-          zipFixture({
-            "דוח שנתי מפורט לשנה הקודמת.txt": "שלום",
-            "readme.txt": "hello",
-          }),
-        ),
-      ]),
+      await new JSZip()
+        .file("דוח שנתי מפורט לשנה הקודמת.txt", "שלום")
+        .file("readme.txt", "hello")
+        .generateAsync({ type: "blob" }),
     );
     try {
       await using screen = await render(<BinaryViewer src={src} name="docs.zip" kind="archive" />);
@@ -348,7 +344,7 @@ describe("bounded binary previews", () => {
     }
   });
 
-  it.each([320, 1280])(
+  it.each([1280])(
     "shows generated SQLite columns and retains picker focus at %i px",
     async (width) => {
       await page.viewport(width, 800);
@@ -356,10 +352,7 @@ describe("bounded binary previews", () => {
         import("sql.js"),
         import("sql.js/dist/sql-wasm.wasm?url"),
       ]);
-      const SQL = await initSqlJs({
-        locateFile: () => wasmUrl,
-        useOldExtensionFunctions: false,
-      });
+      const SQL = await initSqlJs({ locateFile: () => wasmUrl });
       const database = new SQL.Database();
       database.run(
         "CREATE TABLE sqliteData (price INTEGER, quantity INTEGER, total INTEGER GENERATED ALWAYS AS (price * quantity) STORED, doubled INTEGER GENERATED ALWAYS AS (price * 2) VIRTUAL); INSERT INTO sqliteData(price, quantity) VALUES (7, 3); CREATE TABLE zzInventory (stock INTEGER); INSERT INTO zzInventory VALUES(42)",
@@ -389,14 +382,10 @@ describe("bounded binary previews", () => {
         const trigger = screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!;
         await act(() => trigger.focus());
         await userEvent.keyboard("{Enter}");
-        const inventory = page.getByRole("option", { name: "zzInventory (1 row)" });
-        // Arrow keys pressed before the popup highlights the selected table are dropped.
         await expect
-          .element(page.getByRole("option", { name: "sqliteData (1 row)" }))
-          .toHaveAttribute("data-highlighted");
-        await userEvent.keyboard("{ArrowDown}");
-        await expect.element(inventory).toHaveAttribute("data-highlighted");
-        await userEvent.keyboard("{Enter}");
+          .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
+          .toBeVisible();
+        await userEvent.keyboard("{ArrowDown}{Enter}");
         await vi.waitFor(() =>
           expect([...screen.container.querySelectorAll("td")].map((x) => x.textContent)).toEqual([
             "42",
@@ -410,6 +399,7 @@ describe("bounded binary previews", () => {
         await userEvent.keyboard("{Escape}");
       } finally {
         URL.revokeObjectURL(src);
+        await page.viewport(1280, 800);
       }
     },
   );
@@ -502,7 +492,6 @@ describe("large text preview recovery", () => {
           markdownCwd={null}
           copyContents={{ current: null }}
           preview=""
-          previewPending={false}
           // Past the highlighted-source cap, so the worker-backed viewer under test renders.
           sizeBytes={128 * 1024 * 1024}
           workspaceMutationId={mutation}
@@ -571,540 +560,10 @@ describe("large text preview recovery", () => {
       URL.revokeObjectURL(changed);
     }
   });
-
-  it("stops inside a tall row a wheel notch reaches instead of skipping it", async () => {
-    await using screen = await render(
-      <div style={{ display: "flex", height: 400, width: 600 }}>
-        <VirtualTablePreview
-          name="tall.csv"
-          count={100}
-          columns={1}
-          source
-          wrap
-          getRows={(page) =>
-            Array.from({ length: 32 }, (_, i) =>
-              // Row 86 is the last before the native tail of a 400px viewport.
-              page * 32 + i === 1 || page * 32 + i === 86
-                ? ["wrapped source text ".repeat(500)]
-                : ["short"],
-            )
-          }
-        />
-      </div>,
-    );
-    const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
-    const row = () => screen.container.querySelector<HTMLElement>('[data-preview-row="1"]');
-    await vi.waitFor(() => expect(row()?.offsetHeight).toBeGreaterThan(1000));
-    const offset = () =>
-      viewport().getBoundingClientRect().top - row()!.getBoundingClientRect().top;
-    const height = row()!.offsetHeight;
-    const wheel = (deltaY: number) =>
-      act(() =>
-        viewport().dispatchEvent(
-          new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }),
-        ),
-      );
-    const before = offset();
-    await wheel(100);
-    await vi.waitFor(() => expect(offset() - before).toBeCloseTo(100, 0));
-    // Past the row, so it unmounts, and back up into it by its measured height.
-    await wheel(height - 100 - before + 3 * 29);
-    await vi.waitFor(() => expect(row()).toBeNull());
-    await wheel(-(3 * 29 + 100));
-    await vi.waitFor(() => expect(offset()).toBeCloseTo(height - 100, 0));
-    // Two notches up out of the tail before a render leaves it both walk the tall row's height,
-    // once a visit has measured it.
-    const end = () =>
-      act(() =>
-        viewport().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
-      );
-    const tail = () => screen.container.querySelector<HTMLElement>('[data-preview-row="99"]');
-    const tallAboveTail = () =>
-      screen.container.querySelector<HTMLElement>('[data-preview-row="86"]');
-    await end();
-    await vi.waitFor(() => expect(tail()).not.toBeNull());
-    await wheel(-300);
-    await vi.waitFor(() => expect(tallAboveTail()?.offsetHeight).toBeGreaterThan(1000));
-    await end();
-    await vi.waitFor(() => expect(tallAboveTail()).toBeNull());
-    const tailTop = () => screen.container.querySelector<HTMLElement>('[data-preview-row="87"]')!;
-    const above = tailTop().getBoundingClientRect().top - viewport().getBoundingClientRect().top;
-    await act(() => {
-      for (const deltaY of [-100, -100]) {
-        viewport().dispatchEvent(
-          new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }),
-        );
-      }
-    });
-    await vi.waitFor(() =>
-      expect(
-        tallAboveTail()!.getBoundingClientRect().bottom - viewport().getBoundingClientRect().top,
-      ).toBeCloseTo(above + 200, 0),
-    );
-  });
-
-  it("measures more huge offscreen cells than React's nested-update limit across frames", async () => {
-    // 65 cells shown at 2,000 characters fill one 128K-character measuring batch, so every row
-    // needs its own pass.
-    const huge = "word ".repeat(26_000);
-    const rows = Array.from({ length: 60 }, (_, index) => [
-      `r${index}`,
-      "",
-      "",
-      ...Array.from({ length: 65 }, () => huge),
-    ]);
-    // Laying out these cells takes seconds; this test is about how the passes are scheduled.
-    const layout = HTMLElement.prototype.getBoundingClientRect;
-    using _layout = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockImplementation(function (this: HTMLElement) {
-        return this.firstChild?.nodeValue?.startsWith("word word")
-          ? new DOMRect(0, 0, 128, 4_000)
-          : layout.call(this);
-      });
-    // 128px columns in a 300px viewport keep column 3 offscreen; 1800px tall fits all 60 rows, so
-    // they mount together as the native tail.
-    await using screen = await render(
-      <div style={{ display: "flex", height: 1800, width: 300 }}>
-        <VirtualTablePreview
-          name="huge-cells.csv"
-          count={rows.length}
-          columns={68}
-          // Two 32-row pages.
-          getRows={(page) => rows.slice(page * 32, page * 32 + 32)}
-        />
-      </div>,
-    );
-    const row = (index: number) =>
-      screen.container.querySelector<HTMLElement>(`[data-preview-row="${index}"]`);
-
-    await vi.waitFor(() => expect(row(59)?.getBoundingClientRect().height).toBeGreaterThan(1_000), {
-      timeout: 10_000,
-    });
-    expect(screen.container.querySelector('[role="table"]')).not.toBeNull();
-  });
-
-  it.each([
-    { style: { height: 400 }, boundary: true },
-    // Zoom leaves the real scroll bottom a fraction of a pixel short of the track's end.
-    { style: { height: 400.5, zoom: 1.1 }, boundary: false },
-  ])(
-    "lines up tall rows and reaches the bottom with one End press: %o",
-    async ({ style, boundary }) => {
-      const lines = (count: number) => Array.from({ length: count }, (_, i) => `L${i}`).join("\n");
-      const tall: Record<number, string> = {
-        1: lines(20),
-        8: lines(100),
-        10: lines(100),
-        54: lines(100),
-      };
-      const header = ["a", "b", "c", "d"];
-      const rows = [
-        header,
-        ...Array.from({ length: 54 }, (_, i) => [`r${i + 1}`, "", "", tall[i + 1] ?? ""]),
-      ];
-      await using screen = await render(
-        <div style={{ display: "flex", width: 300, ...style }}>
-          <VirtualTablePreview
-            name="tall-tail.csv"
-            count={rows.length}
-            columns={4}
-            header={header}
-            getRows={(page) => rows.slice(page * 32, page * 32 + 32)}
-          />
-        </div>,
-      );
-      const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
-      const row = (index: number) =>
-        screen.container.querySelector<HTMLElement>(`[data-preview-row="${index}"]`);
-      await vi.waitFor(() => expect(row(1)?.offsetHeight).toBeGreaterThan(200));
-      if (boundary) {
-        // Row 8 starts 7 rows into a track scaled by 1193 / 1189, at 203.68px; 203px lands just
-        // short of it, which must still line up row 8 with the top.
-        await act(() => {
-          viewport().scrollTop = 203;
-          viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
-        });
-        await vi.waitFor(() =>
-          expect(
-            Math.abs(row(8)!.getBoundingClientRect().top - viewport().getBoundingClientRect().top),
-          ).toBeLessThan(2),
-        );
-      }
-      await act(() =>
-        viewport().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
-      );
-      await vi.waitFor(() =>
-        expect(
-          Math.abs(
-            row(54)!.getBoundingClientRect().bottom - viewport().getBoundingClientRect().bottom,
-          ),
-        ).toBeLessThan(2),
-      );
-    },
-  );
-
-  it("neither mounts nor measures rows above or below a huge offscreen cell that fills the viewport", async () => {
-    const huge = "word ".repeat(26_000);
-    const rows = Array.from({ length: 100 }, (_, index) => [`r${index}`, "", "", huge]);
-    using layouts = vi.spyOn(Element.prototype, "getBoundingClientRect");
-    // 100 rows overflow the 400px viewport, so the top of the file is not the native tail.
-    await using screen = await render(
-      <div style={{ display: "flex", height: 400, width: 300 }}>
-        <VirtualTablePreview
-          name="huge-cells.csv"
-          count={rows.length}
-          columns={4}
-          getRows={(page) => rows.slice(page * 32, page * 32 + 32)}
-        />
-      </div>,
-    );
-    const row = (index: number) =>
-      screen.container.querySelector<HTMLElement>(`[data-preview-row="${index}"]`);
-    const mountedRows = () =>
-      Array.from(
-        screen.container.querySelectorAll<HTMLElement>("[data-preview-row]"),
-        (node) => node.dataset.previewRow,
-      );
-    // Only the probe lays out the offscreen column's text.
-    const probeLayouts = () =>
-      layouts.mock.contexts.filter((node) => (node as Element).textContent?.startsWith("word "));
-
-    await vi.waitFor(() => {
-      expect(row(1)?.getBoundingClientRect().height).toBeGreaterThan(1_000);
-      expect(mountedRows()).toEqual(["0", "1"]);
-    });
-    expect(probeLayouts()).toHaveLength(2);
-
-    // A scrollbar drag to 1365px starts the viewport inside row 47, mid-way through rows 32-63.
-    layouts.mockClear();
-    const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
-    await act(() => {
-      viewport.scrollTop = 1365;
-      viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
-    });
-    await vi.waitFor(() => {
-      expect(row(48)?.getBoundingClientRect().height).toBeGreaterThan(1_000);
-      expect(mountedRows()).toEqual(["47", "48"]);
-    });
-    expect(probeLayouts()).toHaveLength(2);
-  });
-
-  it.each([
-    { name: "huge-word.csv", source: false, shown: 2_000, kept: 2_000 },
-    { name: "huge-line.txt", source: true, shown: 10_000, kept: 10_000 },
-    // An emoji across the cut stays whole.
-    { name: "emoji-at-cut.csv", source: false, shown: 2_000, kept: 1_999 },
-  ])("never lays out more than $shown characters of $name's huge word", async (input) => {
-    const huge =
-      input.kept < input.shown
-        ? "a".repeat(input.kept) + "😀" + "a".repeat(130_000 - input.kept - 2)
-        : "a".repeat(130_000);
-    // Every text node the preview adds, the column-sizing table and the probe included.
-    let longest = 0;
-    let longestSizing = 0;
-    const read = (records: MutationRecord[]) => {
-      for (const record of records) {
-        for (const added of record.addedNodes) {
-          const walker = document.createTreeWalker(added, NodeFilter.SHOW_TEXT);
-          for (let node: Node | null = walker.currentNode; node; node = walker.nextNode()) {
-            if (node.nodeType === Node.TEXT_NODE) {
-              const length = node.nodeValue?.length ?? 0;
-              longest = Math.max(longest, length);
-              if (node.parentElement?.closest('table[aria-hidden="true"]')) {
-                longestSizing = Math.max(longestSizing, length);
-              }
-            }
-          }
-        }
-      }
-    };
-    const observer = new MutationObserver(read);
-    observer.observe(document.body, { childList: true, subtree: true });
-    using _observer = { [Symbol.dispose]: () => observer.disconnect() };
-    const header = ["id", huge, "c", "d"];
-    const rows = input.source
-      ? [[huge], ["short"]]
-      : [header, ["r1", huge, "", ""], ["r2", "", "", huge], ["r3", "", "", ""]];
-    await using screen = await render(
-      <div style={{ display: "flex", height: 400, width: 600 }}>
-        <VirtualTablePreview
-          name={input.name}
-          count={rows.length}
-          columns={input.source ? 1 : 4}
-          header={input.source ? undefined : header}
-          source={input.source}
-          wrap={input.source}
-          getRows={() => rows}
-        />
-      </div>,
-    );
-    const cell = () =>
-      screen.container.querySelector<HTMLElement>(
-        input.source
-          ? '[data-preview-row="0"] > div:last-child'
-          : '[data-preview-row="1"] [aria-colindex="2"]',
-      );
-    const left = (130_000 - input.kept).toLocaleString("en-US");
-    await vi.waitFor(() =>
-      expect(cell()?.textContent).toBe(`${"a".repeat(input.kept)}… ${left} more characters`),
-    );
-    read(observer.takeRecords());
-    // The probe measures the shown text and its "… N more characters" in one node.
-    expect(longest).toBe(input.kept + `… ${left} more characters`.length);
-    // Column widths stop growing long before 200 characters.
-    expect(longestSizing).toBe(input.source ? 0 : 200);
-  });
-
-  it.each([
-    // Both columns fit the 600px width, so rows lay out every cell on screen.
-    { name: "long-cells.csv", long: "word ".repeat(400), columns: 2, source: false },
-    { name: "long-lines.txt", long: "word ".repeat(1_000), columns: 1, source: true },
-  ])("neither mounts nor lays out rows below a long $name row on screen", async (input) => {
-    const rows = Array.from({ length: 100 }, (_, index) =>
-      input.source ? [input.long] : [`r${index}`, input.long],
-    );
-    await using screen = await render(
-      <div style={{ display: "flex", height: 400, width: 600 }}>
-        <VirtualTablePreview
-          name={input.name}
-          count={rows.length}
-          columns={input.columns}
-          source={input.source}
-          wrap={input.source}
-          getRows={(page) => rows.slice(page * 32, page * 32 + 32)}
-        />
-      </div>,
-    );
-    const long = input.long;
-    const row = (index: number) =>
-      screen.container.querySelector<HTMLElement>(`[data-preview-row="${index}"]`);
-    const mountedRows = () =>
-      Array.from(
-        screen.container.querySelectorAll<HTMLElement>("[data-preview-row]"),
-        (node) => node.dataset.previewRow,
-      );
-    await vi.waitFor(() => {
-      expect(row(0)?.getBoundingClientRect().height).toBeGreaterThan(400);
-      expect(mountedRows()).toEqual(["0", "1"]);
-    });
-
-    const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
-    await act(() => {
-      viewport.scrollTop = 1365;
-      viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
-    });
-    await vi.waitFor(() => expect(mountedRows()).toEqual(["47", "48"]));
-    expect(row(47)!.textContent).toContain(long);
-  });
-
-  it("reveals a line just before the native tail of a compressed multi-million-line track", async () => {
-    await using screen = await render(
-      <div style={{ display: "flex", height: 800, width: 600 }}>
-        <VirtualTablePreview
-          name="huge.log"
-          count={5_000_000}
-          columns={1}
-          source
-          revealLine={4_999_973}
-          revealRequestId={1}
-          getRows={(page) => Array.from({ length: 32 }, (_, i) => ["line-" + (page * 32 + i + 1)])}
-        />
-      </div>,
-    );
-    const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
-    await vi.waitFor(() => {
-      const row = screen.container.querySelector<HTMLElement>('[data-preview-reveal="true"]');
-      expect(row?.textContent).toContain("line-4999973");
-      expect(row!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-        viewport().getBoundingClientRect().top - 1,
-      );
-      expect(row!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-        viewport().getBoundingClientRect().bottom + 1,
-      );
-    });
-  });
-
-  it("shows the last line of a compressed track after End under zoom", async () => {
-    await using screen = await render(
-      <div style={{ display: "flex", height: 783.5, width: 600, zoom: 1.1 }}>
-        <VirtualTablePreview
-          name="huge.log"
-          count={5_000_000}
-          columns={1}
-          source
-          getRows={(page) => Array.from({ length: 32 }, (_, i) => ["line-" + (page * 32 + i + 1)])}
-        />
-      </div>,
-    );
-    const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
-    await act(() =>
-      viewport().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
-    );
-    await vi.waitFor(() => {
-      const last = screen.container.querySelector<HTMLElement>('[data-preview-row="4999999"]');
-      expect(last?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-        viewport().getBoundingClientRect().bottom + 1,
-      );
-      expect(last!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-        viewport().getBoundingClientRect().top,
-      );
-    });
-  });
-
-  it("lets go of End at the bottom and wheels up from the native tail by the wheel's pixels", async () => {
-    await using screen = await render(
-      <div style={{ display: "flex", height: 400, width: 600 }}>
-        <VirtualTablePreview
-          name="huge.log"
-          count={5_000_000}
-          columns={1}
-          source
-          getRows={(page) => Array.from({ length: 32 }, (_, i) => ["line-" + (page * 32 + i + 1)])}
-        />
-      </div>,
-    );
-    const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
-    const firstRow = () =>
-      Number(screen.container.querySelector<HTMLElement>("[data-preview-row]")!.dataset.previewRow);
-    await act(() =>
-      viewport().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
-    );
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector('[data-preview-row="4999999"]')).not.toBeNull(),
-    );
-    // 13 rows of 29px leave the last one 25px above the bottom of the 400px viewport.
-    const bottom = viewport().scrollHeight - viewport().clientHeight;
-    await act(() => {
-      viewport().scrollTop = bottom - 1;
-      viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
-    });
-    expect(viewport().scrollTop).toBe(bottom - 1);
-
-    const wheel = (deltaY: number) =>
-      viewport().dispatchEvent(
-        new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }),
-      );
-    // 2,000px of 29px rows above the tail's first row, 4,999,987, in two events before a render.
-    await act(() => {
-      wheel(-1_000);
-      wheel(-1_000);
-    });
-    await vi.waitFor(() => {
-      expect(firstRow()).toBeGreaterThanOrEqual(4_999_987 - 72);
-      expect(firstRow()).toBeLessThanOrEqual(4_999_987 - 66);
-    });
-    await act(() => wheel(2_100));
-    await vi.waitFor(() => expect(firstRow()).toBe(4_999_987));
-  });
-
-  it("wheels from the scaled track back into a tall native tail by the wheel's pixels", async () => {
-    await using screen = await render(
-      <div style={{ display: "flex", height: 400, width: 600 }}>
-        <VirtualTablePreview
-          name="huge.log"
-          count={5_000_000}
-          columns={1}
-          source
-          wrap
-          getRows={(page) =>
-            Array.from({ length: 32 }, (_, i) =>
-              page * 32 + i >= 4_999_987 ? ["x ".repeat(200)] : ["line-" + (page * 32 + i + 1)],
-            )
-          }
-        />
-      </div>,
-    );
-    const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
-    await act(() =>
-      viewport().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
-    );
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector('[data-preview-row="4999999"]')).not.toBeNull(),
-    );
-    const bottom = viewport().scrollHeight - viewport().clientHeight;
-    await act(() => {
-      viewport().scrollTop = bottom - 1;
-      viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
-    });
-    // The tail's 13 wrapped rows start 2px below the end of the scaled track.
-    const distance = bottom - (8_000_000 - viewport().clientHeight - 2) + 580;
-    const wheel = (deltaY: number) =>
-      viewport().dispatchEvent(
-        new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }),
-      );
-    await act(() => wheel(-distance));
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector('[data-preview-row="4999967"]')).not.toBeNull(),
-    );
-    await act(() => wheel(distance));
-    await vi.waitFor(() =>
-      expect(Math.abs(viewport().scrollTop - (bottom - 1))).toBeLessThanOrEqual(2),
-    );
-  });
-
-  it("covers the viewport top a pixel before the native tail", async () => {
-    await using screen = await render(
-      <div style={{ display: "flex", height: 400, width: 600 }}>
-        <VirtualTablePreview
-          name="short.log"
-          count={100}
-          columns={1}
-          source
-          getRows={(page) => Array.from({ length: 32 }, (_, i) => ["line-" + (page * 32 + i + 1)])}
-        />
-      </div>,
-    );
-    const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
-    // The scaled track ends 2px before the scroll bottom, where the native tail is pinned; stop
-    // one pixel short of it.
-    const trackEnd = 100 * 29 - viewport().clientHeight - 2;
-    await act(() => {
-      viewport().scrollTop = trackEnd - 1;
-      viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
-    });
-    await vi.waitFor(() => {
-      const rows = screen.container.querySelectorAll<HTMLElement>("[data-preview-row]");
-      expect(rows[0]!.getBoundingClientRect().top).toBeLessThanOrEqual(
-        viewport().getBoundingClientRect().top,
-      );
-    });
-  });
-
-  it("formats line, row and column counts in the app language, not the browser's", async () => {
-    using locale = await testLocale("de");
-    await using log = await render(
-      <I18nProvider>
-        <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />
-      </I18nProvider>,
-      { locale: false },
-    );
-    const header = Array.from({ length: 1024 }, (_, i) => `c${i}`).join(",");
-    await using csv = await render(
-      <I18nProvider>
-        <LargeTextViewer name="data.csv" text={`${header}\n${"x\n".repeat(1234)}`} delimiter="," />
-      </I18nProvider>,
-      { locale: false },
-    );
-    const status = (screen: Screen) =>
-      screen.container.querySelector('[role="status"]')?.textContent ?? "";
-    await vi.waitFor(() => {
-      expect(status(log)).toMatch(/^1\.234 Zeilen/);
-      expect(status(csv)).toMatch(/^1\.234 Zeilen · 1\.024 Spalten/);
-    }, 10_000);
-    // German and English group differently, so a host-locale regression fails one of the two.
-    await locale.setLanguage("en");
-    await vi.waitFor(() => {
-      expect(status(log)).toMatch(/^1,234 lines/);
-      expect(status(csv)).toMatch(/^1,234 rows · 1,024 columns/);
-    }, 10_000);
-  });
 });
 describe("standalone Mermaid previews", () => {
   it.each([
     'A@{ "img": "//attacker.invalid/pixel.png" }',
-    'A@{ "im\\u0067": "/pixel.png" }',
-    "A@{ label: &key img, *key: '/pixel.png' }",
     'A["<img src=//attacker.invalid/pixel.png>"]',
   ])("rejects resource syntax before Mermaid lays out %s", async (node) => {
     using imageSource = vi
@@ -1367,77 +826,71 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it.each([
-  ["one.csv", "text/csv", "name\nAda\n", "1 row · 1 column ·"],
-  ["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 columns ·"],
-  ["one.tsv", "text/tab-separated-values", "name\nAda\n", "1 row · 1 column ·"],
-  ["one.txt", "text/plain", "a".repeat(1024 * 1024) + "\n", "1 line ·"],
-  ["two.txt", "text/plain", ("a".repeat(512 * 1024) + "\n").repeat(2), "2 lines ·"],
-] as const)("labels the counts of %s in the status line", async (name, mimeType, text, label) => {
-  const file = new Blob([text], { type: mimeType });
-  await using screen = await render(
-    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
-  );
-  const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-  // A cold large-text worker can take longer than waitFor's default to boot on CI.
-  await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
-  expect(status()).toContain(label);
-});
-
-it.each(["archive", "sqlite"] as const)(
-  "reauthorizes and retries a failed %s attachment",
-  async (kind) => {
-    const bad = URL.createObjectURL(new Blob(["invalid"]));
-    let bytes: Uint8Array<ArrayBuffer>;
-    if (kind === "archive") bytes = new Uint8Array(zipFixture({ "recovered.txt": "ok" }));
-    else {
-      const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
-        import("sql.js"),
-        import("sql.js/dist/sql-wasm.wasm?url"),
-      ]);
-      const SQL = await initSqlJs({
-        locateFile: () => wasmUrl,
-        useOldExtensionFunctions: false,
-      });
-      const database = new SQL.Database();
-      database.run(
-        "CREATE TABLE recovered (value TEXT); INSERT INTO recovered VALUES('retry succeeded')",
-      );
-      bytes = new Uint8Array(database.export());
-      database.close();
-    }
-    const good = URL.createObjectURL(new Blob([bytes]));
-    refresh.mockReset().mockResolvedValueOnce(bad).mockResolvedValue(good);
-    try {
-      await using screen = await render(
-        <AttachmentFilePreview
-          name={kind === "archive" ? "retry.zip" : "retry.sqlite"}
-          mimeType="application/octet-stream"
-          sizeBytes={bytes.length}
-          asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}
-        />,
-      );
-      await vi.waitFor(
-        () => expect(screen.container.querySelector('[role="alert"] button')).not.toBeNull(),
-        10_000,
-      );
-      await act(() =>
-        screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
-      );
-      await vi.waitFor(
-        () =>
-          expect(screen.container.textContent).toContain(
-            kind === "archive" ? "recovered.txt" : "retry succeeded",
-          ),
-        10_000,
-      );
-      expect(refresh).toHaveBeenCalledTimes(2);
-    } finally {
-      URL.revokeObjectURL(bad);
-      URL.revokeObjectURL(good);
-    }
+it.each([["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 columns ·"]] as const)(
+  "labels the counts of %s in the status line",
+  async (name, mimeType, text, label) => {
+    const file = new Blob([text], { type: mimeType });
+    await using screen = await render(
+      <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+    );
+    const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+    // A cold large-text worker can take longer than waitFor's default to boot on CI.
+    await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
+    expect(status()).toContain(label);
   },
 );
+
+it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment", async (kind) => {
+  const bad = URL.createObjectURL(new Blob(["invalid"]));
+  let bytes: Uint8Array<ArrayBuffer>;
+  if (kind === "archive")
+    bytes = new Uint8Array(
+      await new JSZip().file("recovered.txt", "ok").generateAsync({ type: "uint8array" }),
+    );
+  else {
+    const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
+      import("sql.js"),
+      import("sql.js/dist/sql-wasm.wasm?url"),
+    ]);
+    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+    const database = new SQL.Database();
+    database.run(
+      "CREATE TABLE recovered (value TEXT); INSERT INTO recovered VALUES('retry succeeded')",
+    );
+    bytes = new Uint8Array(database.export());
+    database.close();
+  }
+  const good = URL.createObjectURL(new Blob([bytes]));
+  refresh.mockReset().mockResolvedValueOnce(bad).mockResolvedValue(good);
+  try {
+    await using screen = await render(
+      <AttachmentFilePreview
+        name={kind === "archive" ? "retry.zip" : "retry.sqlite"}
+        mimeType="application/octet-stream"
+        sizeBytes={bytes.length}
+        asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}
+      />,
+    );
+    await vi.waitFor(
+      () => expect(screen.container.querySelector('[role="alert"] button')).not.toBeNull(),
+      10_000,
+    );
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+    await vi.waitFor(
+      () =>
+        expect(screen.container.textContent).toContain(
+          kind === "archive" ? "recovered.txt" : "retry succeeded",
+        ),
+      10_000,
+    );
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {
+    URL.revokeObjectURL(bad);
+    URL.revokeObjectURL(good);
+  }
+});
 
 it("toggles a Mermaid attachment between diagram and source through the lazy preview", async () => {
   const text = "flowchart LR\nA --> B";
@@ -1558,81 +1011,66 @@ it("pages a rendered Markdown attachment with Space and Shift+Space instead of t
 });
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
-  assetUrlState.mockReset();
-  pdfOpens.length = 0;
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
-  const original = URL.createObjectURL(planningPdf());
-  const edited = URL.createObjectURL(
-    planningPdf(["Quarterly outlook", "Delivery milestones", "Updated budget"]),
-  );
+  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
+  const original = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
+  const edited = URL.createObjectURL(new Blob(["%PDF-1.4 edited"], { type: "application/pdf" }));
   const preview = (mutation: string) => (
-    <div className="flex h-[600px] w-[320px]">
-      <WorkspaceBrowserPreview
-        environmentId={EnvironmentId.make("test")}
-        threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-        draft={false}
-        workspaceRoot="/repo"
-        absolutePath="/repo/planning.pdf"
-        title="Planning PDF"
-        workspaceMutationId={mutation}
-      />
-    </div>
+    <WorkspaceBrowserPreview
+      environmentId={EnvironmentId.make("test")}
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+      draft={false}
+      workspaceRoot="/repo"
+      absolutePath="/repo/planning.pdf"
+      title="Planning PDF"
+      workspaceMutationId={mutation}
+    />
   );
-  const pdfRegion = (screen: Screen) =>
-    screen.container.querySelector('[role="region"][aria-label="Planning PDF"]');
   assetUrlState.mockReturnValue({
     _tag: "Success",
     url: `${original}#initial`,
-    expiresAt: Date.now() + 3_600_000,
+    expiresAt: 0,
     fileRevision: "one",
   });
   try {
-    const loaded = nextPdfLoad();
     await using screen = await render(preview("first"));
-    await loaded;
-    const opened = pdfRegion(screen);
-    expect(opened).not.toBeNull();
+    const opened = screen.container.querySelector("iframe");
+    expect(opened?.src.startsWith(original)).toBe(true);
 
     // An agent command renews the signed URL but leaves the file alone.
     assetUrlState.mockReturnValue({
       _tag: "Success",
       url: `${original}#renewed`,
-      expiresAt: Date.now() + 3_600_000,
+      expiresAt: 0,
       fileRevision: "one",
     });
     await screen.rerender(preview("second"));
     expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
-    expect(pdfRegion(screen)).toBe(opened);
+    expect(screen.container.querySelector("iframe")).toBe(opened);
 
-    const reloaded = nextPdfLoad();
     assetUrlState.mockReturnValue({
       _tag: "Success",
-      url: `${edited}#edited`,
-      expiresAt: Date.now() + 3_600_000,
+      url: edited,
+      expiresAt: 0,
       fileRevision: "two",
     });
     await screen.rerender(preview("third"));
-    await reloaded;
-    expect(pdfRegion(screen)).not.toBe(opened);
+    const reloaded = screen.container.querySelector("iframe");
+    expect(reloaded).not.toBe(opened);
+    expect(reloaded?.src.startsWith(edited)).toBe(true);
 
     // Servers without revisions hold the preview back until a fresh grant arrives.
     assetUrlState.mockReturnValue({
       _tag: "Success",
       url: `${edited}#stale`,
-      expiresAt: Date.now() + 3_600_000,
+      expiresAt: 0,
       waiting: true,
     });
     await screen.rerender(preview("fourth"));
-    expect(pdfRegion(screen)).toBeNull();
-    const restored = nextPdfLoad();
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: `${original}#restored`,
-      expiresAt: Date.now() + 3_600_000,
-    });
+    expect(screen.container.querySelector("iframe")).toBeNull();
+    assetUrlState.mockReturnValue({ _tag: "Success", url: original, expiresAt: 0 });
     await screen.rerender(preview("fourth"));
-    await restored;
-    expect(pdfRegion(screen)).not.toBeNull();
+    expect(screen.container.querySelector("iframe")?.src.startsWith(original)).toBe(true);
   } finally {
     URL.revokeObjectURL(original);
     URL.revokeObjectURL(edited);
@@ -1678,22 +1116,10 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   expect(shownSrc(screen)).toMatch(/^data:text\/html,renewed/);
   expect(refresh).not.toHaveBeenCalled();
 
-  // With no command since, the page asks for a fresh URL itself. A failed ask keeps the page
-  // and asks again, as does one answered with the URL the page already has.
-  refresh.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(null);
+  // With no command since, the page asks for a fresh URL itself and moves to it.
+  refresh.mockResolvedValue(null);
   await act(() => vi.advanceTimersByTime(30 * 60_000));
   expect(refresh).toHaveBeenCalledTimes(1);
-  const renewing = screen.container.querySelector("iframe");
-  assetUrlState.mockReturnValue({ _tag: "Failure" });
-  await screen.rerender(preview("third"));
-  expect(screen.container.querySelector("iframe")).toBe(renewing);
-  expect(shownSrc(screen)).toMatch(/^data:text\/html,renewed/);
-  await act(() => vi.advanceTimersByTime(30_000));
-  expect(refresh).toHaveBeenCalledTimes(2);
-  minted("data:text/html,renewed", "one", expiresAt + 30 * 60_000);
-  await screen.rerender(preview("third"));
-  await act(() => vi.advanceTimersByTime(60_000));
-  expect(refresh).toHaveBeenCalledTimes(3);
   minted("data:text/html,renewed-again", "one", expiresAt + 90 * 60_000);
   await screen.rerender(preview("third"));
   expect(shownSrc(screen)).toMatch(/^data:text\/html,renewed-again/);
@@ -1701,49 +1127,6 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   minted("data:text/html,edited", "two", expiresAt + 90 * 60_000);
   await screen.rerender(preview("fourth"));
   expect(shownSrc(screen)).toMatch(/^data:text\/html,edited/);
-
-  // A failure a command caused, such as deleting the file, stays shown past the grant's renewal.
-  assetUrlState.mockReturnValue({ _tag: "Failure" });
-  await screen.rerender(preview("fifth"));
-  await act(() => vi.advanceTimersByTime(60 * 60_000));
-  expect(screen.container.querySelector("iframe")).toBeNull();
-  expect(screen.getByText("This file is unavailable.")).toBeInTheDocument();
-});
-
-it("shows a manual refresh's failure while the loaded page's grant renews", async () => {
-  const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
-  const preview = (refreshRevision: number) => (
-    <WorkspaceBrowserPreview
-      environmentId={EnvironmentId.make("test")}
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/repo/report.html"
-      title="Report"
-      workspaceMutationId="first"
-      refreshRevision={refreshRevision}
-    />
-  );
-  refresh.mockReset();
-  using _timers = fakeTimers();
-  vi.setSystemTime(0);
-  assetUrlState.mockReturnValue({
-    _tag: "Success",
-    url: "data:text/html,original",
-    expiresAt: 60 * 60_000,
-    fileRevision: "one",
-  });
-  await using screen = await render(preview(0));
-  refresh.mockRejectedValue(new Error("offline"));
-  await act(() => vi.advanceTimersByTime(60 * 60_000));
-  assetUrlState.mockReturnValue({ _tag: "Failure" });
-  await screen.rerender(preview(0));
-  expect(screen.container.querySelector("iframe")).not.toBeNull();
-
-  // Refreshing the workspace files asks for the file again, so its failure is the file's.
-  await screen.rerender(preview(1));
-  expect(screen.container.querySelector("iframe")).toBeNull();
-  expect(screen.getByText("This file is unavailable.")).toBeInTheDocument();
 });
 
 function planningPdf(
@@ -1795,6 +1178,7 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
   assetUrlState.mockReset();
   pdfOpens.length = 0;
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
   const original = URL.createObjectURL(planningPdf());
   // A taller first page moves page 2, so only a page-relative restore lands on the same spot.
   const updated = URL.createObjectURL(
@@ -1869,43 +1253,6 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
   }
 });
 
-it("cuts notebook markdown and text outputs at long lines and at two lines' worth", async () => {
-  const text = `opening words\n\n${"a".repeat(130_000)}\n\nclosing words`;
-  const manyLines = `${"b".repeat(9)}\n`.repeat(25_000);
-  await using screen = await render(
-    <NotebookPreview
-      notebook={{
-        type: "notebook",
-        language: "python",
-        cells: [
-          { kind: "markdown", source: text, outputs: [] },
-          { kind: "code", source: "", outputs: [{ kind: "text", text }] },
-          { kind: "markdown", source: manyLines, outputs: [] },
-          { kind: "code", source: "", outputs: [{ kind: "text", text: manyLines }] },
-        ],
-      }}
-    />,
-  );
-  await vi.waitFor(() => {
-    const markdown = screen.getByRole("region", { name: "Cell 3" }).element().textContent;
-    expect(markdown).toContain("… 230,000 more characters");
-    expect(markdown?.length).toBeLessThan(21_000);
-  });
-  expect(
-    screen.getByRole("region", { name: "Cell 4" }).element().querySelector("pre")?.textContent,
-  ).toBe(`${manyLines.slice(0, 20_000)}… 230,000 more characters`);
-  const shown = `${"a".repeat(10_000)}… 120,000 more characters`;
-  await vi.waitFor(() => {
-    const markdown = screen.getByRole("region", { name: "Cell 1" }).element().textContent;
-    expect(markdown).toContain("opening words");
-    expect(markdown).toContain(shown);
-    expect(markdown).toContain("closing words");
-  });
-  expect(screen.container.querySelector("pre")?.textContent).toBe(
-    `opening words\n\n${shown}\n\nclosing words`,
-  );
-});
-
 function officeWorkerReply(
   worker: Worker,
   request: OfficeWorkerRequest,
@@ -1949,18 +1296,26 @@ it.each([
       view.setUint32(16, width);
       view.setUint32(20, width === 2 ? 3 : 12000);
     }
-    const archive: Record<string, string | Uint8Array> = {};
-    archive["cover.png"] = new Uint8Array(image);
+    const archive = new JSZip();
+    archive.file("cover.png", image);
     if (kind === "epub") {
-      archive["META-INF/container.xml"] =
-        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>';
-      archive["book.opf"] =
-        '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>';
-      archive["chapter.xhtml"] =
-        '<html><body><p>retained caption</p><img src="cover.png"/></body></html>';
+      archive.file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      );
+      archive.file(
+        "book.opf",
+        '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+      );
+      archive.file(
+        "chapter.xhtml",
+        '<html><body><p>retained caption</p><img src="cover.png"/></body></html>',
+      );
     } else
-      archive["content.xml"] =
-        '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>';
+      archive.file(
+        "content.xml",
+        '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>',
+      );
     let base64 = btoa(String.fromCharCode(...new Uint8Array(image, 0, bare ? 24 : undefined)));
     if (isJpeg) base64 = `${base64.replace(/.{76}/g, "$&\n")}\n`;
     const bytes =
@@ -1988,7 +1343,7 @@ it.each([
               ],
             }),
           ).buffer
-        : zipFixture(archive).buffer;
+        : await archive.generateAsync({ type: "arraybuffer" });
     const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
       type: "module",
     });
@@ -2035,30 +1390,4 @@ it.each([
       worker.terminate();
     }
   }
-});
-
-it("plays audio attachments with non-canonical playable MIME types and still blocks declared AIFF", async () => {
-  const m4a = new Blob([new Uint8Array(12)], { type: "audio/mp4a-latm" });
-  await using screen = await render(
-    <AttachmentFilePreview
-      name="voice.m4a"
-      mimeType="audio/mp4a-latm"
-      sizeBytes={m4a.size}
-      file={m4a}
-    />,
-  );
-  await expect.element(screen.getByLabelText("voice.m4a")).toBeVisible();
-  expect(screen.container.querySelector("audio")).not.toBeNull();
-
-  const misnamedAiff = new Blob([new Uint8Array(12)], { type: "audio/aiff" });
-  await screen.rerender(
-    <AttachmentFilePreview
-      name="misnamed.mp3"
-      mimeType="audio/aiff"
-      sizeBytes={misnamedAiff.size}
-      file={misnamedAiff}
-    />,
-  );
-  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
-  expect(screen.container.querySelector("audio")).toBeNull();
 });

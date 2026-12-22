@@ -6,12 +6,7 @@ import {
 } from "@onicode/client-runtime/state/terminal";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
-import {
-  attachedTerminalSessionAtom,
-  selectKnownTerminalSessions,
-  terminalLabelsFamily,
-  threadHasKnownTerminal,
-} from "./terminalSessions";
+import { attachedTerminalSessionAtom, selectKnownTerminalSessions } from "./terminalSessions";
 
 const attachCalls = vi.hoisted(() => [] as unknown[]);
 const metadataAtom = await vi.hoisted(async () => {
@@ -37,7 +32,6 @@ vi.mock("./session", async () => {
   const granted = Atom.make(AsyncResult.success({}));
   return {
     environmentSession: { sessionStateAtom: () => granted },
-    readEnvironmentScope: () => true,
     sessionHasScope: () => true,
     useEnvironmentScope: () => true,
   };
@@ -112,27 +106,6 @@ describe("selectKnownTerminalSessions", () => {
     ).toBe("Renamed");
     expect(selectKnownTerminalSessions([other], environmentA, threadA)).toEqual([]);
     expect(selectKnownTerminalSessions([other], environmentA, threadB)).toBe(beforeB);
-  });
-});
-
-describe("terminalLabelsFamily", () => {
-  it("keeps its value when an upsert reorders two threads' terminals", () => {
-    const registry = AtomRegistry.make();
-    const labels = terminalLabelsFamily(environmentA);
-    const first = summary(threadA, "term-1", { label: "Dev server" });
-    const other = summary(threadB, "term-1", { label: "Tests" });
-    registry.set(metadataAtom, AsyncResult.success([first, other]));
-    const notified: unknown[] = [];
-    const unsubscribe = registry.subscribe(labels, (value) => notified.push(value));
-
-    registry.set(
-      metadataAtom,
-      AsyncResult.success([other, { ...first, updatedAt: "2026-09-04T00:01:00.000Z" }]),
-    );
-    expect(notified).toEqual([]);
-    expect(threadHasKnownTerminal(environmentA, threadB, registry)).toBe(true);
-    expect(threadHasKnownTerminal(environmentA, ThreadId.make("thread-c"), registry)).toBe(false);
-    unsubscribe();
   });
 });
 

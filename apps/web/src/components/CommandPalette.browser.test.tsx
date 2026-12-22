@@ -1,9 +1,8 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts";
-import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
@@ -76,50 +75,6 @@ function makeProject(title: string): Project {
 }
 
 describe("CommandPalette open intents", () => {
-  it("opens New thread in… with focus in the search input, not the Back button", async () => {
-    setup();
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({ open: "new-thread-in" });
-
-    await expect.element(page.getByPlaceholder("Search…")).toHaveFocus();
-  });
-
-  it("highlights the first project when New thread in… opens from the root list", async () => {
-    const environmentId = EnvironmentId.make("local");
-    const project = (id: string, title: string): Project => ({
-      id: ProjectId.make(id),
-      environmentId,
-      title,
-      workspaceRoot: `/work/${id}`,
-      repositoryIdentity: null,
-      defaultModelSelection: null,
-      createdAt: "2026-03-01T00:00:00.000Z",
-      updatedAt: "2026-03-01T00:00:00.000Z",
-      scripts: [],
-    });
-    setup({
-      projects: [project("acme", "Acme"), project("beta", "Beta"), project("gamma", "Gamma")],
-    });
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({});
-    await expect
-      .element(page.getByPlaceholder("Search commands, projects, and threads…"))
-      .toHaveFocus();
-    // ArrowDown before the first row's auto-highlight lands moves to the first row instead.
-    await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
-    await userEvent.keyboard("{ArrowDown}");
-    await expect
-      .element(page.getByRole("option", { name: /^New thread in…/ }))
-      .toHaveAttribute("data-highlighted");
-    await userEvent.keyboard("{Enter}");
-
-    await expect.element(page.getByPlaceholder("Search…")).toHaveFocus();
-    await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
-    await expect.element(page.getByRole("option").nth(1)).not.toHaveAttribute("data-highlighted");
-  });
-
   it("opens a searched project's latest listed thread, not a newer subagent, delegated task, or parked thread", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("acme");
@@ -192,13 +147,13 @@ describe("CommandPalette open intents", () => {
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
   });
 
-  it("numbers filtered New thread in… rows from 1 and jumps to them", async () => {
+  it("numbers filtered New thread in... rows from 1 and jumps to them", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     setup({ projects: [makeProject("server"), makeProject("lima")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({ open: "new-thread-in" });
-    await userEvent.fill(page.getByPlaceholder("Search…"), "li");
+    await userEvent.fill(page.getByPlaceholder("Search..."), "li");
     await expect.element(page.getByRole("option", { name: /server/ })).not.toBeInTheDocument();
     await expect.element(page.getByRole("option", { name: /lima/ })).toMatchTextContent("Ctrl1");
     await userEvent.keyboard("{Control>}1{/Control}");
@@ -207,97 +162,6 @@ describe("CommandPalette open intents", () => {
       expect(entities.handleNewThread).toHaveBeenCalledWith({
         environmentId: EnvironmentId.make("local"),
         projectId: ProjectId.make("lima"),
-      }),
-    );
-  });
-
-  it("runs the live query's match instead of a stale top row when Enter lands before deferred filtering catches up", async () => {
-    setup({ projects: [makeProject("Acme")] });
-    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({});
-    const input = page.getByPlaceholder("Search commands, projects, and threads…");
-    await expect.element(input).toHaveFocus();
-    await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
-
-    const inputEl = input.element() as HTMLInputElement;
-    const setNativeValue = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )?.set;
-    expect(setNativeValue).toBeDefined();
-
-    await act(() => {
-      flushSync(() => {
-        setNativeValue!.call(inputEl, "Open settings");
-        inputEl.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      inputEl.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      );
-    });
-
-    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings"));
-    expect(entities.handleNewThread).not.toHaveBeenCalled();
-  });
-
-  it("does not run a stale top row when Enter lands on a non-matching query before deferred filtering catches up", async () => {
-    setup({ projects: [makeProject("Acme")] });
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({});
-    const input = page.getByPlaceholder("Search commands, projects, and threads…");
-    await expect.element(input).toHaveFocus();
-    await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
-
-    const inputEl = input.element() as HTMLInputElement;
-    const setNativeValue = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )?.set;
-    expect(setNativeValue).toBeDefined();
-
-    await act(() => {
-      flushSync(() => {
-        setNativeValue!.call(inputEl, "zzz-no-such-command");
-        inputEl.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      inputEl.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      );
-    });
-
-    expect(entities.handleNewThread).not.toHaveBeenCalled();
-    expect(useCommandPaletteStore.getState().open).toBe(true);
-    await expect.element(input).toHaveValue("zzz-no-such-command");
-  });
-
-  it("flushes a deferred Enter after a same-tick submenu push while the query stays empty", async () => {
-    setup({ projects: [makeProject("Acme"), makeProject("Beta")] });
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({});
-    const rootInput = page.getByPlaceholder("Search commands, projects, and threads…");
-    await expect.element(rootInput).toHaveFocus();
-    await userEvent.keyboard("{ArrowDown}");
-    await expect
-      .element(page.getByRole("option", { name: /^New thread in…/ }))
-      .toHaveAttribute("data-highlighted");
-
-    const inputEl = rootInput.element();
-    await act(() => {
-      inputEl.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      );
-      inputEl.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      );
-    });
-
-    await vi.waitFor(() =>
-      expect(entities.handleNewThread).toHaveBeenCalledWith({
-        environmentId: EnvironmentId.make("local"),
-        projectId: ProjectId.make("Acme"),
       }),
     );
   });

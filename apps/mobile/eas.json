@@ -1,46 +1,95 @@
 {
   "cli": {
+    "version": ">= 18.4.0",
+    "appVersionSource": "remote",
     "promptToConfigurePushNotifications": false
   },
   "build": {
     "development": {
+      "corepack": true,
       "env": {
         "APP_VARIANT": "development",
         "NODE_OPTIONS": "--max-old-space-size=4096"
       },
       "channel": "development",
-      "environment": "development",
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.1"
+      }
     },
     "development-simulator": {
       "extends": "development",
       "ios": {
-        "simulator": true
+        "simulator": true,
+        "image": "macos-tahoe-26.6-xcode-27.1"
+      }
+    },
+    "preview": {
+      "corepack": true,
+      "env": {
+        "APP_VARIANT": "preview",
+        "NODE_OPTIONS": "--max-old-space-size=4096"
+      },
+      "channel": "preview",
+      "environment": "preview",
+      "distribution": "internal",
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.1"
+      }
+    },
+    "preview:dev": {
+      "corepack": true,
+      "env": {
+        "APP_VARIANT": "preview",
+        "MOBILE_VERSION_POLICY": "fingerprint",
+        "NODE_OPTIONS": "--max-old-space-size=4096"
+      },
+      "channel": "preview",
+      "environment": "preview",
+      "developmentClient": true,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.1"
+      }
+    },
+    "testflight": {
+      "extends": "production",
+      "env": {
+        "ONICODE_MOBILE_VERSION": "3.0.0"
       }
     },
     "production": {
+      "corepack": true,
       "env": {
         "APP_VARIANT": "production",
         "NODE_OPTIONS": "--max-old-space-size=4096",
-        "ORG_GRADLE_PROJECT_reactNativeArchitectures": "arm64-v8a"
+        "SOURCEMAP_FILE": "/tmp/onicode-ios-main.jsbundle.map",
+        "ORG_GRADLE_PROJECT_reactNativeArchitectures": "armeabi-v7a,arm64-v8a"
       },
       "channel": "production",
       "environment": "production",
-      "distribution": "store"
+      "autoIncrement": true,
+      "android": {
+        "gradleCommand": ":app:bundleRelease -x lintVitalAnalyzeRelease -x lintVitalRelease"
+      },
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.1"
+      }
     }
   },
   "submit": {
+    "testflight": {
+      "extends": "production"
+    },
     "production": {
       "ios": {
-        "ascApiKeyId": "64547ded-03b1-43a8-8405-22f7cfab816c",
-        "ascAppId": "6832999338",
-        "bundleIdentifier": "dev.aislopware.onicode",
-        "groups": ["Onicode Team"]
+        "ascAppId": "6787819824"
       },
       "android": {
-        "serviceAccountKeyId": "2fa2dd35-4b16-46e9-a8ef-574753f8ca09",
-        "applicationId": "dev.aislopware.onicode",
         "track": "internal"
       }
     }

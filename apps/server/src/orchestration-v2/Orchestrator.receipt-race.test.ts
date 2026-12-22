@@ -122,15 +122,15 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
         return yield* getThreadRecords(...args);
       }),
     );
-    const stopIdle = (threadId: ThreadId) =>
+    const closeShare = (threadId: ThreadId) =>
       orchestrator.dispatch({
-        type: "thread.stop",
+        type: "thread.guest-share.close",
         commandId: CommandId.make("command:shared-noop"),
         threadId,
       });
     const noOpExits = yield* Effect.forEach(
       threadIds,
-      (threadId) => Effect.exit(stopIdle(threadId)),
+      (threadId) => Effect.exit(closeShare(threadId)),
       {
         concurrency: "unbounded",
       },
@@ -147,7 +147,7 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
         assert.equal(error.value._tag, "OrchestratorCommandIdConflictError");
       }
     }
-    const noOpReplay = yield* stopIdle(threadIds[noOpWinner]!);
+    const noOpReplay = yield* closeShare(threadIds[noOpWinner]!);
     const noOpSuccess = noOpExits[noOpWinner]!;
     if (Exit.isSuccess(noOpSuccess)) {
       assert.equal(noOpReplay.sequence, noOpSuccess.value.sequence);

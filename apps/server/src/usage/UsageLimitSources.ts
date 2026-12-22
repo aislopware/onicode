@@ -6,18 +6,13 @@ import {
   type ProviderConsumeResetCreditResult,
   type ProviderDriverKind,
   type ServerSettings,
-  type UsageLimitSourceConfig,
+  UsageLimitSourceConfig,
   settingsSecretLiteral,
   type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@onicode/contracts";
 import { resolveServerBackgroundActivitySettings } from "@onicode/shared/backgroundActivitySettings";
-import {
-  hubRoutes,
-  hubsAtEndpoint,
-  isUsageWindowExhaustedPercent,
-  windowLimitsModel,
-} from "@onicode/shared/usageLimits";
+import { hubRoutes, windowLimitsModel } from "@onicode/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -33,6 +28,9 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
+import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -151,10 +149,22 @@ function samePlainValue(left: unknown, right: unknown): boolean {
   return true;
 }
 
-function watchedUsageLimitSettings(settings: Pick<ServerSettings, "usageLimitSources">) {
+function watchedUsageLimitSettings(
+  settings: Pick<ServerSettings, "usageLimitSources" | "secretProviders">,
+) {
+  const hasEnabledSecretSource = Object.values(settings.usageLimitSources).some(
+    (config) => config.enabled && typeof config.managementKey !== "string",
+  );
   return {
     usageLimitSources: settings.usageLimitSources,
+    ...(hasEnabledSecretSource ? { secretProviders: settings.secretProviders } : {}),
   };
+}
+
+function missingManagementKey(config: UsageLimitSourceConfig): string {
+  return typeof config.managementKey === "string"
+    ? "No management key configured."
+    : "Could not read the management key from its secret provider.";
 }
 
 // Each hub read makes management calls for every account, so minute-long health checks read it less often.
@@ -165,7 +175,14 @@ export const make = Effect.gen(function* () {
   const api = yield* makeCliproxyApi;
   const http = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
+  const secrets = yield* SecretResolver.SecretResolver;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const readManagementKey = Effect.fn("UsageLimitSources.readManagementKey")(function* (
+    config: UsageLimitSourceConfig,
+  ) {
+    const resolved = yield* resolveSettingsSecrets(secrets, UsageLimitSourceConfig, config);
+    return settingsSecretLiteral(resolved.managementKey);
+  });
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
   const changes = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
@@ -199,10 +216,13 @@ export const make = Effect.gen(function* () {
         : {}),
       checkedAt,
     } as const;
-    const managementKey = settingsSecretLiteral(config.managementKey);
+    const managementKey = yield* readManagementKey(config);
     if (config.kind === "http") {
       if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
         return { ...base, accounts: [], error: "Invalid HTTP quota source URL." };
+      }
+      if (typeof config.managementKey !== "string" && !managementKey) {
+        return { ...base, accounts: [], error: "Could not resolve the quota source token." };
       }
       const request = HttpClientRequest.get(url).pipe(
         HttpClientRequest.setHeader("Accept", "application/json"),
@@ -225,7 +245,7 @@ export const make = Effect.gen(function* () {
         : { ...base, accounts: [], error: "Could not read the HTTP quota source." };
     }
     if (managementKey.length === 0) {
-      return { ...base, accounts: [], error: "No management key configured." };
+      return { ...base, accounts: [], error: missingManagementKey(config) };
     }
     const accounts = yield* api
       .readAccounts({ url: config.url, managementKey })
@@ -276,7 +296,6 @@ export const make = Effect.gen(function* () {
         },
         { concurrency: "unbounded" },
       );
-      if (settings) yield* api.retainHubs(entries.map(([, config]) => config.url));
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
     },
     refreshLock.withPermits(1),
@@ -299,9 +318,9 @@ export const make = Effect.gen(function* () {
         detail: "The usage limit source is missing or disabled.",
       });
     }
-    const managementKey = settingsSecretLiteral(config.managementKey);
+    const managementKey = yield* readManagementKey(config);
     if (managementKey.length === 0) {
-      return yield* new UsageLimitSourceError({ detail: "No management key configured." });
+      return yield* new UsageLimitSourceError({ detail: missingManagementKey(config) });
     }
     const result = yield* api.consume(
       { url: config.url, managementKey },
@@ -397,7 +416,9 @@ export const make = Effect.gen(function* () {
   } satisfies UsageLimitSources["Service"];
 });
 
-export const layer = Layer.effect(UsageLimitSources, make);
+export const layer = Layer.effect(UsageLimitSources, make).pipe(
+  Layer.provide(SecretResolverLayer.layer),
+);
 
 /** A hub returns a usage limit only when every account it routes the model to is spent. */
 export function hubPoolResetAt(
@@ -412,8 +433,7 @@ export function hubPoolResetAt(
     // An unread account may be the one still blocked, so its refill is unknown.
     if (account.usageLimits.unavailable) return null;
     const spent = account.usageLimits.windows.filter(
-      (window) =>
-        isUsageWindowExhaustedPercent(window.usedPercent) && windowLimitsModel(window, model),
+      (window) => window.usedPercent >= 100 && windowLimitsModel(window, model),
     );
     if (spent.length === 0) return null;
     const resets = spent.map((window) => Date.parse(window.resetsAt ?? ""));
@@ -443,7 +463,7 @@ export const layerResetFallback = Layer.effect(
       resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
         // Only the hub at the instance's endpoint serves its turns.
         const atEndpoint = Effect.map(sources.current, (current) =>
-          hubsAtEndpoint(endpoint, current),
+          current.filter((source) => source.origin === endpoint),
         );
         if ((yield* atEndpoint).length === 0) return null;
         // The pool usually ran out after the last poll, so the cached accounts still show room.

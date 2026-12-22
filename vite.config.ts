@@ -1,6 +1,7 @@
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
+import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-onicode/legacy-mock-soup-allowlist.json" with { type: "json" };
@@ -8,7 +9,6 @@ import legacyMockSoupAllowlist from "./oxlint-plugin-onicode/legacy-mock-soup-al
 const TEST_EXCLUDE = [
   "**/.repos/**",
   "**/.onicode/**",
-  "**/.claude/**",
   "**/node_modules/**",
   "**/dist/**",
   "**/dist-electron/**",
@@ -20,6 +20,7 @@ const TEST_EXCLUDE = [
 const TEST_CONFIG_PACKAGES = [
   "apps/desktop",
   "apps/mobile",
+  "apps/mobile-nitro",
   "apps/server",
   "apps/web",
   "packages/client-runtime",
@@ -46,26 +47,10 @@ const cachedInclude = await cachedTestInclude();
 
 const RESTRICTED_IMPORT_PATHS = [
   {
-    name: "effect",
-    message:
-      'Import Effect modules as namespaces from `effect/*` subpaths (e.g. `import * as Effect from "effect/Effect"`).',
-  },
-  {
-    name: "lucide-react",
-    message:
-      "Import icons from ~/icons, which draws them with Hugeicons. Add a missing icon there under its Lucide name.",
-  },
-  {
     name: "react-native",
     importNames: ["FlatList"],
     message:
       "Use LegendList from @legendapp/list/react-native, with renderScrollComponent={NativeScrollView} in a screen. Pass whatever renderItem reads through extraData: rows only re-render when their item or extraData changes.",
-  },
-  {
-    name: "react-native-reanimated",
-    importNames: ["withRepeat"],
-    message:
-      "DISABLE_COMMIT_PAUSING_MECHANISM is enabled on mobile; continuous withRepeat starves JS commits. Use React Native Animated with useNativeDriver: true.",
   },
   {
     name: "@onicode/client-runtime",
@@ -91,13 +76,6 @@ const RESTRICTED_IMPORT_PATHS = [
   },
 ];
 
-const RESTRICTED_GLOBAL_PATTERNS = [
-  {
-    group: ["**/.repos/**", ".repos/**"],
-    message: "`.repos/` contains vendored read-only references; never import from it.",
-  },
-];
-
 const RESTRICTED_UI_VARIANT_PATTERNS = [
   {
     group: ["**/components/ui/*", "**/ui/*", "./ui/*"],
@@ -108,7 +86,7 @@ const RESTRICTED_UI_VARIANT_PATTERNS = [
 ];
 
 const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
-  name: "~/icons",
+  name: "lucide-react",
   importNames: [
     "GitMerge",
     "GitMergeIcon",
@@ -129,7 +107,12 @@ const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
     "Pick a glyph by meaning from PullRequestGlyph in apps/web/src/components/pullRequest/pullRequestIcons.tsx so every surface draws the same pull request the same way.",
 };
 
-const taskCacheConfig = { scripts: false };
+// Vite+ supports remote configuration before its published types include it.
+const cacheUrl = remoteCacheUrl(import.meta.dirname);
+const taskCacheConfig = {
+  scripts: false,
+  ...(cacheUrl ? { remote: { url: cacheUrl } } : {}),
+};
 
 // Every Effect diagnostic is listed: an unlisted one runs at its upstream default.
 const EFFECT_RULES = {
@@ -168,7 +151,6 @@ const EFFECT_RULES = {
   "effecttsgo/effect-succeed-with-undefined": "error",
   "effecttsgo/effect-succeed-with-void": "error",
   "effecttsgo/effect-try-without-catch": "error",
-  "effecttsgo/empty-schema-struct-in-tool": "error",
   "effecttsgo/error-payload-shadows-name": "error",
   "effecttsgo/experimental-api-usage": "off",
   "effecttsgo/extends-native-error": "error",
@@ -226,7 +208,6 @@ const EFFECT_RULES = {
   "effecttsgo/nested-effect-gen-yield": "error",
   "effecttsgo/new-promise": "off",
   "effecttsgo/new-schema-class": "off",
-  "effecttsgo/no-static-layer-on-service": "off",
   "effecttsgo/node-builtin-import": "error",
   "effecttsgo/non-object-effect-service-type": "error",
   "effecttsgo/obsolete-match-import": "error",
@@ -262,7 +243,7 @@ const EFFECT_RULES = {
   "effecttsgo/return-effect-in-gen": "off",
   "effecttsgo/run-effect-inside-effect": "error",
   "effecttsgo/run-of-exit-to-run-exit": "error",
-  "effecttsgo/schema-class-missing-brand": "error",
+  "effecttsgo/schema-class-missing-brand": "off",
   "effecttsgo/schema-class-object-literal": "error",
   "effecttsgo/schema-literal-non-finite": "error",
   "effecttsgo/schema-number": "off",
@@ -372,6 +353,9 @@ export default defineConfig({
   fmt: {
     ignorePatterns: [
       ".repos/**",
+      "infra/task-cache/vendor/**",
+      // Macroscope requires one glob per line; Markdown formatting corrupts it.
+      ".macroscope/ignore.md",
       ".alchemy",
       "dist",
       "dist-electron",
@@ -389,14 +373,9 @@ export default defineConfig({
       "apps/mobile/modules/oni-highlights/Vendor/**",
       "apps/mobile/modules/oni-highlights/cpp/generated/**",
       "apps/mobile/modules/oni-highlights/nitrogen/generated/**",
+      "apps/mobile-nitro/Modules/OniHighlights/lexer/Vendor/**",
+      "apps/mobile-nitro/Modules/OniHighlights/lexer/generated/**",
       "*.icon/**",
-      // Vendored Playwright locator internals and the page bundle built from them.
-      "packages/locator-engine/src/dom/vendor/**",
-      "packages/locator-engine/src/bundle.generated.ts",
-      "packages/obu-core/src/page-js/**",
-      "packages/obu-core/src/pageScripts.generated.ts",
-      // Frozen Rust insta protocol snapshots must keep exact serde_json::to_string_pretty layout.
-      "packages/devicefarm-contracts/test/fixtures/**",
     ],
     sortPackageJson: {},
     overrides: [
@@ -412,6 +391,7 @@ export default defineConfig({
     ignorePatterns: [
       ".repos",
       ".repos/**",
+      "infra/task-cache/vendor/**",
       "dist",
       "dist-electron",
       "node_modules",
@@ -424,12 +404,8 @@ export default defineConfig({
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
-      "packages/locator-engine/src/dom/vendor/**",
-      "packages/locator-engine/src/bundle.generated.ts",
-      "packages/obu-core/src/page-js/**",
-      "packages/obu-core/src/pageScripts.generated.ts",
-      // Frozen Rust insta protocol snapshots must keep exact serde_json::to_string_pretty layout.
-      "packages/devicefarm-contracts/test/fixtures/**",
+      // These re-export nitrogen output, which exists only after a native prepare.
+      "apps/mobile-nitro/Modules/**/*.nitro.ts",
     ],
     plugins: [
       "eslint",
@@ -520,15 +496,10 @@ export default defineConfig({
       "typescript/unbound-method": "off",
       "eslint/no-restricted-imports": [
         "error",
-        {
-          paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-          patterns: RESTRICTED_GLOBAL_PATTERNS,
-        },
+        { paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS] },
       ],
       ...EFFECT_RULES,
-      "onicode/effect-service-conventions": "error",
       "onicode/no-global-process-runtime": "error",
-      "onicode/no-gt-extraction-reexport": "error",
       "onicode/no-inline-schema-compile": "error",
       "onicode/no-low-value-comments": "error",
       "onicode/no-manual-effect-runtime-in-tests": "error",
@@ -541,7 +512,6 @@ export default defineConfig({
       "onicode/no-test-in-loop": "error",
       "onicode/no-test-timeout-or-unreasoned-skip": "error",
       "onicode/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }],
-      "onicode/no-system-locale-format": "error",
       "onicode/no-unbounded-retry": "error",
       "onicode/no-unscoped-has": "error",
       "onicode/no-wall-clock-in-tests": "error",
@@ -560,22 +530,7 @@ export default defineConfig({
           "**/{test,tests,testkit,testing,fixtures}/**",
           "packages/provider-testing/**",
         ],
-        rules: {
-          "onicode/effect-service-conventions": "off",
-          "onicode/prefer-effect-fn": "off",
-        },
-      },
-      {
-        // The server, desktop main process, and scripts have no UI language; tests compare with
-        // the system locale on purpose.
-        files: [
-          "apps/server/**",
-          "apps/desktop/**",
-          "scripts/**",
-          "**/*.{test,spec,bench}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
-          "**/{test,tests,testkit,testing,fixtures}/**",
-        ],
-        rules: { "onicode/no-system-locale-format": "off" },
+        rules: { "onicode/prefer-effect-fn": "off" },
       },
       {
         files: [
@@ -586,17 +541,17 @@ export default defineConfig({
         rules: { "effecttsgo/effect-fn-opportunity": "off" },
       },
       {
-        files: ["**/*.{test,testkit}.{ts,tsx}"],
+        files: ["**/*.test.{ts,tsx}"],
         rules: { "effecttsgo/global-json-in-effect": "off" },
       },
       {
-        // Plain JavaScript files are outside the Effect tsconfig.
-        files: ["**/*.{js,cjs,mjs,jsx}"],
+        // Plain JavaScript and the two Astro/docs apps are outside the Effect tsconfig.
+        files: ["**/*.{js,cjs,mjs,jsx}", "apps/marketing/**", "apps/docs/**"],
         rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
       },
       {
         // The clients have no Effect platform layer to supply these.
-        files: ["apps/web/**", "apps/mobile/**"],
+        files: ["apps/web/**", "apps/mobile/**", "apps/mobile-nitro/**"],
         rules: {
           "effecttsgo/global-console": "off",
           "effecttsgo/global-date": "off",
@@ -609,10 +564,8 @@ export default defineConfig({
         files: [
           "apps/mobile/scripts/*.{ts,mts}",
           "apps/mobile/fingerprint.config.js",
-          "apps/mobile/e2e.config.ts",
-          "apps/mobile/e2e/*.ts",
           "apps/mobile/**/*.test.{ts,tsx}",
-          "apps/mobile/**/*.test-support.{ts,mts}",
+          "apps/mobile/**/*.test-support.ts",
         ],
         rules: { "effecttsgo/node-builtin-import": "off" },
       },
@@ -692,11 +645,7 @@ export default defineConfig({
         },
       },
       {
-        files: [
-          "apps/server/src/mcp/McpHttpServer.ts",
-          "packages/devicefarm-core/src/mcp/FarmMcpServer.ts",
-          "packages/devicefarm-core/src/mcp/FarmMcpToolkit.ts",
-        ],
+        files: ["apps/server/src/mcp/McpHttpServer.ts"],
         rules: { "onicode/no-raw-mcp-registration": "off" },
       },
       {
@@ -717,22 +666,14 @@ export default defineConfig({
             "error",
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [...RESTRICTED_GLOBAL_PATTERNS, ...RESTRICTED_UI_VARIANT_PATTERNS],
+              patterns: RESTRICTED_UI_VARIANT_PATTERNS,
             },
           ],
         },
       },
       {
         files: ["apps/web/src/components/pullRequest/pullRequestIcons.tsx"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: RESTRICTED_IMPORT_PATHS,
-              patterns: [...RESTRICTED_GLOBAL_PATTERNS, ...RESTRICTED_UI_VARIANT_PATTERNS],
-            },
-          ],
-        },
+        rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
       },
       {
         // The server and every client load a forge's shared definition, so a UI runtime
@@ -744,7 +685,6 @@ export default defineConfig({
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
                 {
                   group: [
                     "react",
@@ -778,17 +718,8 @@ export default defineConfig({
           "eslint/no-restricted-imports": [
             "error",
             {
-              paths: [
-                ...RESTRICTED_IMPORT_PATHS,
-                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
-                {
-                  name: "gt-i18n",
-                  message:
-                    "Keep server messages locale-independent; localize copy in clients, not apps/server.",
-                },
-              ],
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
                 {
                   group: [
                     "@onicode/source-control-*/client/*",
@@ -799,458 +730,14 @@ export default defineConfig({
                   message:
                     "A forge's client entry is UI-only; the server reads its `shared/definition`.",
                 },
-                {
-                  group: ["@onicode/shared/*Copy"],
-                  message:
-                    "Keep server messages locale-independent; `@onicode/shared/*Copy` modules are client-only.",
-                },
               ],
             },
           ],
-        },
-      },
-      {
-        files: ["apps/server/src/ws.ts", "apps/server/src/http.ts"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [
-                ...RESTRICTED_IMPORT_PATHS,
-                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
-                {
-                  name: "gt-i18n",
-                  message:
-                    "Keep server messages locale-independent; localize copy in clients, not apps/server.",
-                },
-              ],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: [
-                    "@onicode/source-control-*/client/*",
-                    "../client/*",
-                    "../../client/*",
-                    "../../../client/*",
-                  ],
-                  message:
-                    "A forge's client entry is UI-only; the server reads its `shared/definition`.",
-                },
-                {
-                  group: ["@onicode/shared/*Copy"],
-                  message:
-                    "Keep server messages locale-independent; `@onicode/shared/*Copy` modules are client-only.",
-                },
-                {
-                  group: ["**/observability/FeatureMetrics*", "./observability/FeatureMetrics*"],
-                  message:
-                    "Record feature metrics in domain services rather than transport handlers (ws.ts, http.ts).",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: [
-          "apps/server/src/**",
-          "packages/provider-*/src/server.ts",
-          "packages/provider-*/src/server/**",
-          "packages/source-control-*/src/server/**",
-        ],
-        excludeFiles: [
-          "**/*.{test,spec,testkit}.{ts,tsx}",
-          "**/testkit/**",
-          "apps/server/src/cli/**",
-          "apps/server/src/mcp/AcpMcpStdioBridge.ts",
-          "apps/server/src/process/launchedChild.ts",
-          "apps/server/src/codeMode/backgroundExecOracleDriver.ts",
-          "packages/provider-cursor/src/server/CursorAgentSdkWorker.ts",
-        ],
-        rules: {
-          "onicode/no-effect-run-in-services": "error",
-        },
-      },
-      {
-        files: ["apps/server/src/**"],
-        excludeFiles: ["**/*.{test,spec}.{ts,tsx}"],
-        rules: {
-          "onicode/no-claude-run-code-allowlist": "error",
-        },
-      },
-      {
-        files: ["packages/contracts/src/**/*.ts", "packages/devicefarm-contracts/src/**/*.ts"],
-        excludeFiles: [
-          "**/*.{test,spec}.ts",
-          // Legacy contract files predating the wire-defect ratchet; never add new files here.
-          "packages/contracts/src/acpRegistry.ts",
-          "packages/contracts/src/agentSessions.ts",
-          "packages/contracts/src/agentSignIn.ts",
-          "packages/contracts/src/agentTools.ts",
-          "packages/contracts/src/assets.ts",
-          "packages/contracts/src/chatAttachment.ts",
-          "packages/contracts/src/checkpointDiff.ts",
-          "packages/contracts/src/codeMode.ts",
-          "packages/contracts/src/device.ts",
-          "packages/contracts/src/editor.ts",
-          "packages/contracts/src/filesystem.ts",
-          "packages/contracts/src/git.ts",
-          "packages/contracts/src/instructions.ts",
-          "packages/contracts/src/issue.ts",
-          "packages/contracts/src/keybindings.ts",
-          "packages/contracts/src/mcpApps.ts",
-          "packages/contracts/src/orchestrationDispatch.ts",
-          "packages/contracts/src/orchestrationV2.ts",
-          "packages/contracts/src/peerLink.ts",
-          "packages/contracts/src/preview.ts",
-          "packages/contracts/src/previewAutomation.ts",
-          "packages/contracts/src/profileSync.ts",
-          "packages/contracts/src/project.ts",
-          "packages/contracts/src/provider.ts",
-          "packages/contracts/src/providerSession.ts",
-          "packages/contracts/src/providerSetup.ts",
-          "packages/contracts/src/pullRequest.ts",
-          "packages/contracts/src/readAloud.ts",
-          "packages/contracts/src/scheduledTask.ts",
-          "packages/contracts/src/secretRequest.ts",
-          "packages/contracts/src/server.ts",
-          "packages/contracts/src/settings.ts",
-          "packages/contracts/src/skills.ts",
-          "packages/contracts/src/sourceControl.ts",
-          "packages/contracts/src/terminal.ts",
-          "packages/contracts/src/threadSearch.ts",
-          "packages/contracts/src/usage.ts",
-          "packages/contracts/src/vcs.ts",
-          "packages/contracts/src/workspaceFolders.ts",
-        ],
-        rules: {
-          "onicode/no-wire-defect-cause": "error",
-        },
-      },
-      {
-        files: ["packages/provider-*/src/server.ts", "packages/provider-*/src/server/**"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [
-                ...RESTRICTED_IMPORT_PATHS,
-                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
-                {
-                  name: "gt-i18n",
-                  message:
-                    "Keep server messages locale-independent; localize copy in clients, not provider server code.",
-                },
-              ],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: ["**/apps/server/**", "onicode", "onicode/*", "onicode/**"],
-                  message: "Provider packages must not import apps/server.",
-                },
-                {
-                  group: ["@onicode/shared/*Copy"],
-                  message:
-                    "Keep server messages locale-independent; `@onicode/shared/*Copy` modules are client-only.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: [
-          "packages/provider-*/src/client.ts",
-          "packages/provider-*/src/settings.ts",
-          "packages/provider-*/src/client/**",
-        ],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: [
-                    "node:*",
-                    "./server",
-                    "./server.ts",
-                    "./server/**",
-                    "../server",
-                    "../server/**",
-                    "../../server/**",
-                    "@onicode/provider-*/server",
-                    "@onicode/provider-*/server/**",
-                    "effect/FileSystem",
-                    "effect/process",
-                    "effect/process/**",
-                    "@effect/platform-node",
-                    "@effect/platform-node/**",
-                  ],
-                  message:
-                    "Provider client modules bundle into web and mobile; keep Node and server code in src/server/.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: ["apps/desktop/src/**"],
-        excludeFiles: [
-          "apps/desktop/src/electron/displayMediaClaims.ts",
-          "**/*.{test,spec}.{ts,tsx}",
-        ],
-        rules: {
-          "onicode/no-direct-display-media-handler": "error",
-        },
-      },
-      {
-        files: ["apps/desktop/src/**"],
-        excludeFiles: [
-          "apps/desktop/src/app/DesktopCustomFrontend.ts",
-          "apps/desktop/src/settings/DesktopAppSettings.ts",
-          "apps/desktop/src/window/DesktopApplicationMenu.ts",
-          "apps/desktop/src/window/DesktopFrontendPicker.ts",
-          "**/*.{test,spec}.{ts,tsx}",
-        ],
-        rules: {
-          "onicode/no-custom-frontend-mutation": "error",
-        },
-      },
-      {
-        files: ["apps/desktop/src/**"],
-        excludeFiles: [
-          "apps/desktop/src/boot.ts",
-          "apps/desktop/src/main.ts",
-          "apps/desktop/src/window/DesktopApplicationMenu.ts",
-          "apps/desktop/src/window/DesktopFrontendPicker.ts",
-          "**/*.{test,spec}.{ts,tsx}",
-        ],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: ["**/DesktopFrontendPicker*", "./DesktopFrontendPicker*"],
-                  message:
-                    "Custom frontend selection belongs exclusively to the native desktop menu (`DesktopApplicationMenu.ts`), never renderer IPC, deep links, or synced settings.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: ["apps/desktop/src/boot.ts", "apps/desktop/src/main.ts"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: ["**/DesktopFrontendPicker*", "./DesktopFrontendPicker*"],
-                  message:
-                    "Custom frontend selection belongs exclusively to the native desktop menu (`DesktopApplicationMenu.ts`), never renderer IPC, deep links, or synced settings.",
-                },
-                {
-                  group: [
-                    "node-pty",
-                    "better-sqlite3",
-                    "@napi-rs/*",
-                    "sharp",
-                    "koffi",
-                    "ffi-napi",
-                    "keytar",
-                    "robotjs",
-                  ],
-                  message:
-                    "Keep native .node addons off the desktop main startup path so startup stays fast and portable.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: ["apps/web/src/**"],
-        excludeFiles: ["**/*.{test,spec}.{ts,tsx}"],
-        rules: {
-          "onicode/no-bare-body-portal": "error",
-          "onicode/no-jsx-style-tag": "error",
-        },
-      },
-      {
-        files: ["**/*.{test,spec,testkit}.{ts,tsx}"],
-        rules: {
-          "onicode/no-heavy-import-actual-in-mock": "error",
-        },
-      },
-      {
-        files: ["scripts/**/*.ts"],
-        excludeFiles: ["**/*.{test,spec}.ts", "scripts/scenarios/**", "scripts/npm-launcher/**"],
-        rules: {
-          "onicode/require-script-import-meta-main": "error",
-        },
-      },
-      {
-        files: ["scripts/scenarios/**/*.e2e.ts"],
-        rules: {
-          "onicode/scenario-conventions": "error",
-        },
-      },
-      {
-        files: ["scripts/metrics/server/**"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: [
-                    "../web/**",
-                    "../mobile/**",
-                    "../wire/**",
-                    "../../web/**",
-                    "../../mobile/**",
-                    "../../wire/**",
-                  ],
-                  message:
-                    "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: ["scripts/metrics/web/**"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: [
-                    "../server/**",
-                    "../mobile/**",
-                    "../wire/**",
-                    "../../server/**",
-                    "../../mobile/**",
-                    "../../wire/**",
-                  ],
-                  message:
-                    "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: ["scripts/metrics/mobile/**"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: [
-                    "../server/**",
-                    "../web/**",
-                    "../wire/**",
-                    "../../server/**",
-                    "../../web/**",
-                    "../../wire/**",
-                  ],
-                  message:
-                    "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: ["scripts/metrics/wire/**"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: [
-                    "../server/**",
-                    "../web/**",
-                    "../mobile/**",
-                    "../../server/**",
-                    "../../web/**",
-                    "../../mobile/**",
-                  ],
-                  message:
-                    "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        // The page matcher runs inside the browser page: it bundles only its own DOM code and the
-        // shared matcher, never Effect, contracts or Node.
-        files: ["packages/locator-engine/src/dom/**"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: [
-                    "../*",
-                    "../../**",
-                    "!../text.ts",
-                    "!../match.ts",
-                    "effect",
-                    "effect/*",
-                    "@onicode/*",
-                    "node:*",
-                  ],
-                  allowTypeImports: true,
-                  message:
-                    "Page code may import only src/dom/**, src/text.ts and src/match.ts (types from anywhere in the package).",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: ["packages/client-runtime/src/**", "packages/shared/src/**"],
-        excludeFiles: ["**/*.{test,spec}.{ts,tsx}"],
-        rules: {
-          "onicode/no-mobile-hour-cycle-with-date-style": "error",
         },
       },
       {
         files: ["apps/mobile/src/**"],
         rules: {
-          "onicode/no-mobile-hour-cycle-with-date-style": "error",
           "onicode/no-mobile-uniwind-theme-escape-hatches": "error",
           "onicode/require-registered-list-scroll": "error",
         },
@@ -1280,8 +767,7 @@ export default defineConfig({
       },
       {
         files: ["apps/web/src/**"],
-        // `lucide` marks every app icon for theme CSS (THEME_GUIDE); no utility backs it.
-        rules: { "shadcn/no-unknown-classes": ["error", { allow: ["lucide"] }] },
+        rules: { "shadcn/no-unknown-classes": "error" },
       },
       {
         files: ["apps/web/src/**"],
@@ -1297,6 +783,8 @@ export default defineConfig({
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "**/testkit/**",
           "**/_generated/**",
+          // Real user quotes stay verbatim.
+          "apps/marketing/src/lib/tweets.ts",
         ],
         rules: { "onicode/no-em-dash-copy": "error" },
       },
@@ -1328,9 +816,6 @@ export default defineConfig({
                 "rounded-[25%]",
                 "text-[length:80cqh]",
                 "bg-[Highlight]",
-                "border-[HighlightText]",
-                "[--focus-ring:HighlightText]",
-                "text-[HighlightText]",
                 "fill-[#26251E]",
                 "fill-[#EDECEC]",
                 "fill-[#0F0F0F]",
@@ -1346,9 +831,8 @@ export default defineConfig({
               allow: ["layout"],
               contracts: [
                 {
-                  // These triggers render no styles of their own; Base UI merges className onto
-                  // the element they render, so classes here style that element.
-                  pattern: "^(Collapsible|Tooltip|SharedTooltip|Popover|Menu)Trigger$",
+                  // CollapsibleTrigger has no styled counterpart; other triggers use render={<Button …/>}.
+                  pattern: "^CollapsibleTrigger$",
                   allow: ["layout", "color", "typography", "spacing", "shape", "effects", "motion"],
                 },
               ],
@@ -1357,10 +841,14 @@ export default defineConfig({
         },
       },
       // Registered always so a disable comment for intentional English counts as used.
-      // `vp run i18n:untranslated` counts what it flags. A warning until Onicode-only screens
-      // are translated; raise it back to an error then.
+      // `vp run i18n:untranslated` counts what it flags.
       {
-        files: ["apps/web/src/**", "apps/mobile/src/**", "packages/client-runtime/src/**"],
+        files: [
+          "apps/web/src/**",
+          "apps/mobile/src/**",
+          "apps/mobile-nitro/src/**",
+          "packages/client-runtime/src/**",
+        ],
         excludeFiles: [
           "**/*.{test,spec,story,bench}.{ts,tsx}",
           "**/{test,testkit,testing,fixtures}/**",
@@ -1369,7 +857,7 @@ export default defineConfig({
           "apps/mobile/src/features/development/**",
           "packages/client-runtime/src/rpc/**",
         ],
-        rules: { "onicode/no-untranslated-copy": "warn" },
+        rules: { "onicode/no-untranslated-copy": "error" },
       },
       {
         // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
@@ -1425,7 +913,6 @@ export default defineConfig({
         files: [
           "apps/mobile/src/features/archive/ArchivedThreadsScreen.tsx",
           "apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx",
-          "apps/mobile/src/features/files/EpubFilePreview.tsx",
           "apps/mobile/src/features/files/FileMarkdownPreview.tsx",
           "apps/mobile/src/features/files/SourceFileSurface.tsx",
           "apps/mobile/src/features/files/AttachmentFileScreen.tsx",
@@ -1435,7 +922,6 @@ export default defineConfig({
           "apps/mobile/src/features/review/ReviewSheet.tsx",
           "apps/mobile/src/features/review/useNativeReviewDiffBridge.ts",
           "apps/mobile/src/features/settings/SettingsEnvironmentsRouteScreen.tsx",
-          "apps/mobile/src/features/threads/ProviderSessionSheets.tsx",
           "apps/mobile/src/features/threads/ThreadComposer.tsx",
           "apps/mobile/src/components/ComposerSurface.tsx",
           "apps/mobile/src/features/threads/ThreadFeed.tsx",

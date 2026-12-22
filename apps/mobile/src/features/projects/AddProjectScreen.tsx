@@ -26,9 +26,11 @@ import {
   getNewProjectPublishTargets,
   getNewProjectRepository,
   githubIncompleteOwnerRepositoryMessage,
+  isMissingCloneParentBrowseFailure,
   defaultHostCloneUrl,
   normalizePastedCloneUrl,
   parseAddProjectRemoteSource,
+  resolveAddProjectEnvironment,
   resolveAddProjectPath,
   sortAddProjectProviderSources,
   type OfferedSourceControlProviders,
@@ -47,7 +49,6 @@ import {
 } from "@onicode/client-runtime/state/filesystem";
 import {
   appendBrowsePathSegment,
-  listedBrowseDirectoryPath,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
@@ -60,7 +61,6 @@ import {
   CommandId,
   type EnvironmentId,
   type EnvironmentMachineKind,
-  type FilesystemBrowseEntry,
   ProjectId,
   type ScopedThreadRef,
   type TurnItemId,
@@ -86,17 +86,12 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "../../lib/cn";
 import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
-import {
-  listedCloneStarts,
-  useMountEnvironmentProjectClones,
-  waitForHandoffClone,
-} from "../../state/projectClones";
+import { waitForHandoffClone } from "../../state/projectClones";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
 import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
-import { useDebouncedValue } from "../../state/queries";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -115,11 +110,7 @@ import {
   useRemoteEnvironmentRuntime,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
-import {
-  chooserDraftKey,
-  isMissingCloneParentBrowseFailure,
-  resolveAddProjectEnvironment,
-} from "./AddProjectScreen.logic";
+import { chooserDraftKey } from "./AddProjectScreen.logic";
 import { readNewTaskFlowState } from "../threads/new-task-flow-state";
 import {
   createNewTaskDraft,
@@ -140,7 +131,6 @@ interface EnvironmentOption {
   readonly i18nConnectionError?: MarkedText;
   readonly connectionErrorTraceId: string | null;
   readonly ghqCloneLayout: boolean;
-  readonly findDirectories: boolean;
   readonly offeredSourceControlProviders: OfferedSourceControlProviders | undefined;
   readonly isPinned: boolean;
 }
@@ -509,7 +499,6 @@ function useEnvironmentOptions(
           : { i18nConnectionError: runtime.i18nConnectionError }),
         connectionErrorTraceId: runtime?.connectionErrorTraceId ?? null,
         ghqCloneLayout: config?.settings.ghqCloneLayout === true,
-        findDirectories: config?.findDirectories === true,
         offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
         isPinned: runtime?.isPinned ?? false,
       };
@@ -854,7 +843,6 @@ async function draftWithPrompt(
 function useOpenExistingProject(environment: EnvironmentOption | null) {
   const m = useMessages();
   const openNewTaskDraft = useOpenNewTaskDraft();
-  const navigation = useNavigation();
   const updateProject = useAtomCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
@@ -890,14 +878,12 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
           input: { projectId: existing.id, archived: false },
         })
       )._tag === "Success";
-    if (!unarchived || isActiveRoute(navigation, originRoute)) {
-      Dialog.alert(
-        m(msg("Project already exists")),
-        unarchived
-          ? existing.title
-          : m(msg`${{ title: existing.title }} is still archived. Try again later.`),
-      );
-    }
+    Dialog.alert(
+      m(msg("Project already exists")),
+      unarchived
+        ? existing.title
+        : m(msg`${{ title: existing.title }} is still archived. Try again later.`),
+    );
     void openNewTaskDraft(
       {
         environmentId: existing.environmentId,
@@ -956,7 +942,7 @@ function useCreateProject(environment: EnvironmentOption | null) {
       environmentId: environment.environmentId,
       input: command,
     });
-    if (AsyncResult.isFailure(result) || !isActiveRoute(navigation, originRoute)) {
+    if (AsyncResult.isFailure(result)) {
       return result;
     }
     // A successful command can precede its project in the client store. The
@@ -966,7 +952,6 @@ function useCreateProject(environment: EnvironmentOption | null) {
       15_000,
     );
     if (project === null) {
-      if (!isActiveRoute(navigation, originRoute)) return result;
       Dialog.alert(
         m(msg("Project added")),
         m(
@@ -1124,43 +1109,6 @@ export function AddProjectRepositoryScreen(props: {
   );
 }
 
-const FIND_DIRECTORIES_DEBOUNCE_MS = 150;
-const FIND_DIRECTORIES_QUERY_MAX_LENGTH = 256;
-const EMPTY_RECENT_FOLDERS: ReadonlyArray<FilesystemBrowseEntry> = [];
-
-/** zoxide folders matching text that is not a path; `isSearching` while the input is such text. */
-function useRecentFolderSearch(environment: EnvironmentOption | null, pathInput: string) {
-  const environmentId = environment?.findDirectories ? environment.environmentId : null;
-  const query =
-    environment === null || getFilesystemBrowsePath(pathInput, environment.platform).isBrowsing
-      ? ""
-      : pathInput.trim().slice(0, FIND_DIRECTORIES_QUERY_MAX_LENGTH);
-  const debouncedQuery = useDebouncedValue(query, FIND_DIRECTORIES_DEBOUNCE_MS);
-  const session = useEnvironmentQuery(
-    environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
-  );
-  const presentation = useEnvironmentPresentation(environmentId);
-  const { canReadFiles } = resolveFilesystemReadAccess({
-    isCatalogReady: presentation.isReady,
-    connection: presentation.presentation?.connection ?? null,
-    session: session.data,
-    sessionError: session.error,
-  });
-  const result = useEnvironmentQuery(
-    environmentId === null || !canReadFiles || debouncedQuery.length === 0
-      ? null
-      : filesystemEnvironment.findDirectories({
-          environmentId,
-          input: { query: debouncedQuery },
-        }),
-  );
-  const isSearching = environmentId !== null && query.length > 0;
-  return {
-    isSearching,
-    entries: isSearching ? (result.data?.entries ?? EMPTY_RECENT_FOLDERS) : EMPTY_RECENT_FOLDERS,
-  };
-}
-
 function FolderBrowser(props: {
   readonly environment: EnvironmentOption;
   readonly pathInput: string;
@@ -1171,7 +1119,6 @@ function FolderBrowser(props: {
   }) => Promise<boolean>;
   readonly pinnedDirectoryName?: string;
   readonly cloning?: boolean;
-  readonly recentFolders?: ReadonlyArray<FilesystemBrowseEntry>;
 }) {
   const messages = useMessages();
   const browsePath = getFilesystemBrowsePath(props.pathInput, props.environment.platform);
@@ -1208,40 +1155,10 @@ function FolderBrowser(props: {
     browseState.data?.entries ?? [],
     browseFilterQuery,
   );
-  const recentFolders = props.recentFolders ?? EMPTY_RECENT_FOLDERS;
   const gt = useGT();
 
   return (
     <>
-      {recentFolders.length > 0 ? (
-        <>
-          <SectionTitle>{gt`Recent folders`}</SectionTitle>
-          <ListSection>
-            {recentFolders.map((entry, index) => (
-              <ListRow
-                key={entry.fullPath}
-                title={entry.name}
-                subtitle={entry.fullPath}
-                icon={
-                  <SymbolView
-                    name="folder"
-                    size={Platform.OS === "android" ? 24 : 17}
-                    tintColorClassName="accent-icon-muted"
-                    type="monochrome"
-                  />
-                }
-                isFirst={index === 0}
-                right={null}
-                onPress={() => {
-                  void props.navigateToBrowsePath({
-                    browseDirectoryPath: listedBrowseDirectoryPath(entry.fullPath),
-                  });
-                }}
-              />
-            ))}
-          </ListSection>
-        </>
-      ) : null}
       <SectionTitle>{gt`Browse folders`}</SectionTitle>
       {!canReadFiles && !fileAccess.isPending ? (
         <ErrorBanner
@@ -1612,25 +1529,13 @@ export function AddProjectLocalFolderScreen(props: {
   });
   const { isBrowseNavigating, navigateToBrowsePath, pathInput, setPathInput, resolveHomePath } =
     useBrowsePathInput(environment);
-  const recentFolders = useRecentFolderSearch(environment, pathInput);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const gt = useGT();
   const m = useMessages();
 
   const submitPath = async () => {
-    if (!environment || isBrowseNavigating || isSubmitting) return;
-    if (recentFolders.isSearching) {
-      // Search text is not a path to create; Return opens the best match instead.
-      const [best] = recentFolders.entries;
-      if (best) {
-        await navigateToBrowsePath({
-          browseDirectoryPath: listedBrowseDirectoryPath(best.fullPath),
-        });
-      }
-      return;
-    }
-    if (!canCreateProject) return;
+    if (!environment || !canCreateProject || isBrowseNavigating || isSubmitting) return;
     if (workspace && !canCreateProjectInEnvironment(environment.connectionState)) return;
     setError(null);
     const resolved = resolveAddProjectPath(
@@ -1706,7 +1611,6 @@ export function AddProjectLocalFolderScreen(props: {
               !canCreateProject ||
               isBrowseNavigating ||
               isSubmitting ||
-              recentFolders.isSearching ||
               (workspace !== undefined &&
                 !canCreateProjectInEnvironment(environment.connectionState))
             }
@@ -1718,7 +1622,6 @@ export function AddProjectLocalFolderScreen(props: {
             navigateToBrowsePath={navigateToBrowsePath}
             pathInput={pathInput}
             setPathInput={setPathInput}
-            recentFolders={recentFolders.entries}
           />
         </>
       ) : (
@@ -1750,7 +1653,6 @@ export function AddProjectDestinationScreen(props: {
   });
   const navigation = useNavigation();
   const environment = useEnvironmentFromParam(props.environmentId);
-  useMountEnvironmentProjectClones(environment?.environmentId ?? null);
   const canWriteSourceControl = useEnvironmentScope(
     environment?.environmentId ?? null,
     AuthSourceControlWriteScope,
@@ -1845,8 +1747,6 @@ export function AddProjectDestinationScreen(props: {
       return;
     }
     const title = inferProjectTitleFromPath(resolved.path);
-    // The server can reuse a project whose earlier clone is still listed when the reply arrives.
-    const earlierStarts = listedCloneStarts(environment.environmentId);
     const startResult = await startProjectClone({
       environmentId: environment.environmentId,
       input: {
@@ -1864,11 +1764,7 @@ export function AddProjectDestinationScreen(props: {
       void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;
       if (handoff) {
-        const clone = await waitForHandoffClone(
-          environment.environmentId,
-          projectId,
-          earlierStarts,
-        );
+        const clone = await waitForHandoffClone(environment.environmentId, projectId);
         if (clone?.phase === "done") {
           setClonedProject(projectId);
           await move(projectId);

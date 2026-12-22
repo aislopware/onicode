@@ -20,8 +20,14 @@ import type {
   ThreadId,
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { ChevronDownIcon, ChevronRightIcon, FolderGitIcon, PinOffIcon, PlusIcon } from "~/icons";
-import { msg, T, useGT, useMessages } from "gt-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FolderGitIcon,
+  PinOffIcon,
+  PlusIcon,
+} from "lucide-react";
+import { useMessages, msg, T, useGT } from "gt-react";
 import { memo, useState } from "react";
 
 import { textDirection } from "~/textDirection";
@@ -84,7 +90,6 @@ const RepositorySection = memo(function RepositorySection(props: {
       environmentId: props.threadRef.environmentId,
       input: { cwd: props.cwd, includeRemote: false },
     }),
-    useMessages(),
   );
   const summary = repositorySectionSummary(status.data);
   const expandable = props.showActions || props.removable;
@@ -145,7 +150,7 @@ const RepositorySection = memo(function RepositorySection(props: {
                     +{formatDiffTotal(summary.insertions)}
                   </span>
                   <span aria-hidden="true" className="text-diff-deletion-foreground">
-                    −{formatDiffTotal(summary.deletions)}
+                    -{formatDiffTotal(summary.deletions)}
                   </span>
                 </span>
               ) : null}
@@ -197,13 +202,12 @@ function OtherRepositoryItems(props: {
       environmentId: props.environmentId,
       input: { projectId: props.projectId },
     }),
-    useMessages(),
   );
   const gt = useGT();
   if (folders.data === null) {
     return (
       <MenuItem disabled>
-        <MenuItemLabel>{folders.error ?? gt`Loading repositories…`}</MenuItemLabel>
+        <MenuItemLabel>{folders.error ?? gt`Loading repositories...`}</MenuItemLabel>
       </MenuItem>
     );
   }
@@ -354,8 +358,8 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
             <PlusIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
             <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
               {addingName === null
-                ? gt`Other repositories…`
-                : gt`Adding a worktree of ${{ name: addingName }}…`}
+                ? gt`Other repositories...`
+                : gt`Adding a worktree of ${{ name: addingName }}...`}
             </span>
           </MenuTrigger>
           <MenuPopup align="start">

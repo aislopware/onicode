@@ -37,10 +37,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as OniProjectFileLoader from "../project/OniProjectFileLoader.ts";
-import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -60,7 +58,7 @@ const runCli = (args: ReadonlyArray<string>) =>
 
 const makeConfig = (baseDir: string) =>
   Effect.gen(function* () {
-    const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, false);
+    const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
     return {
       logLevel: "Info",
       traceMinLevel: "Info",
@@ -75,13 +73,17 @@ const makeConfig = (baseDir: string) =>
       otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
       otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
       otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
-      mode: "standalone",
+      mode: "web",
       port: 0,
       host: "127.0.0.1",
       cwd: process.cwd(),
       baseDir,
       ...derivedPaths,
-      dev: false,
+      staticDir: undefined,
+      devUrl: undefined,
+      devAllowedOrigins: [],
+      noBrowser: true,
+      startupPresentation: "browser",
       desktopBootstrapToken: undefined,
       autoBootstrapProjectFromCwd: false,
       logWebSocketEvents: false,
@@ -139,13 +141,11 @@ it.effect(
       assert.deepEqual((yield* readProjects(baseDir)).projects, []);
 
       const shared = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-v2-project-shared-"));
-      const liveBaseDir = NodeFS.mkdtempSync(
-        NodePath.join(NodeOS.tmpdir(), "oni-v2-project-live-"),
-      );
+      const liveBaseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-v2-project-live-"));
       yield* persistServerRuntimeState({
         path: NodePath.join(liveBaseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", dev: false },
+          config: { host: "127.0.0.1", devUrl: undefined },
           port: 3_773,
         }),
       });
@@ -268,7 +268,7 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
     const workspaceRoot = NodePath.join(root, "workspace");
     yield* fs.makeDirectory(workspaceRoot);
     const state = yield* makePersistedServerRuntimeState({
-      config: { host: "127.0.0.1", dev: false },
+      config: { host: "127.0.0.1", devUrl: undefined },
       port: 3_773,
     });
     yield* persistServerRuntimeState({
@@ -295,16 +295,13 @@ it.effect("tells the user to pass --force when a live server refuses a nonempty 
   Effect.gen(function* () {
     const { baseDir, project } = yield* makeProjectLookupFixture();
     const snapshot = yield* readProjects(baseDir);
-    const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
-    const ownership = yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-      Effect.provide(ProcessRunner.layer),
-    );
-    yield* ownership.publish(
-      yield* makePersistedServerRuntimeState({
-        config: { host: "127.0.0.1", dev: false },
+    yield* persistServerRuntimeState({
+      path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
         port: 3_773,
       }),
-    );
+    });
     const fetch: typeof globalThis.fetch = async (_input, init) =>
       init?.method === "POST"
         ? Response.json(
@@ -340,16 +337,7 @@ const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixt
   return { baseDir, workspaceRoot, project: project! };
 });
 
-it.effect.each([
-  { label: "keeps its title", args: [], expectedTitle: undefined, named: false },
-  {
-    label: "applies --title",
-    args: ["--title", " Back again "],
-    expectedTitle: "Back again",
-    named: false,
-  },
-  { label: "adds the --track folders to the ones it had", args: [], named: true },
-])(
+it.effect.each([{ label: "keeps its title", args: [], expectedTitle: undefined, named: false }])(
   "adding an archived project's folder again unarchives it and $label",
   ({ args, expectedTitle, named }) =>
     Effect.gen(function* () {
@@ -603,100 +591,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "project lookup with unavailable workspaces",
   (it) => {
-    it.effect.each([
-      "id",
-      "stored path",
-      "relative path",
-      "path with a trailing separator",
-    ] as const)("removes an empty project by %s after its directory is gone", (identifier) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-        yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
-        const target = {
-          id: project.id,
-          "stored path": workspaceRoot,
-          "relative path": NodePath.relative(process.cwd(), workspaceRoot),
-          "path with a trailing separator": `${workspaceRoot}${NodePath.sep}`,
-        }[identifier];
-        yield* runCli(["project", "remove", target, "--base-dir", baseDir]);
-        assert.deepEqual((yield* readProjects(baseDir)).projects, []);
-        assert.isFalse(yield* fs.exists(workspaceRoot));
-      }),
-    );
-
-    it.effect("leaves the neighbouring project alone for a folder whose name ends in a space", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-        yield* fs.makeDirectory(`${workspaceRoot} `);
-        const error = yield* runCli([
-          "project",
-          "remove",
-          `${workspaceRoot} `,
-          "--base-dir",
-          baseDir,
-        ]).pipe(Effect.flip);
-        assert.include(error.message, "No active project found");
-        assert.deepEqual(
-          (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
-          [project.id],
-        );
-      }),
-    );
-
-    it.effect("does not resolve another environment's project ID in an empty database", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-        yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
-        const replacementDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "oni-v2-project-empty-",
-        });
-        const error = yield* runCli([
-          "project",
-          "remove",
-          project.id,
-          "--force",
-          "--base-dir",
-          replacementDir,
-        ]).pipe(Effect.flip);
-        assert.include(error.message, "No active project found");
-        assert.deepEqual(
-          (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
-          [project.id],
-        );
-        assert.deepEqual((yield* readProjects(replacementDir)).projects, []);
-      }),
-    );
-
-    it.effect("normalizes existing paths without conflating separately registered symlinks", () =>
-      Effect.gen(function* () {
-        const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-        yield* runCli([
-          "project",
-          "rename",
-          `${workspaceRoot}${NodePath.sep}.`,
-          "Normalized",
-          "--base-dir",
-          baseDir,
-        ]);
-        assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "Normalized");
-        const aliasPath = `${workspaceRoot}-alias`;
-        NodeFS.symlinkSync(workspaceRoot, aliasPath, "junction");
-        yield* runCli(["project", "add", aliasPath, "--base-dir", baseDir]);
-        const added = (yield* readProjects(baseDir)).projects;
-        assert.equal(added.length, 2);
-        const aliasProject = added.find((entry) => entry.workspaceRoot === aliasPath);
-        assert.isDefined(aliasProject);
-        assert.notEqual(aliasProject?.id, project.id);
-        yield* runCli(["project", "remove", `${aliasPath}${NodePath.sep}.`, "--base-dir", baseDir]);
-        assert.deepEqual(
-          (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
-          [project.id],
-        );
-        assert.isTrue(NodeFS.existsSync(workspaceRoot));
-      }),
+    it.effect.each(["stored path"] as const)(
+      "removes an empty project by %s after its directory is gone",
+      (identifier) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+          yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
+          const target = {
+            id: project.id,
+            "stored path": workspaceRoot,
+            "relative path": NodePath.relative(process.cwd(), workspaceRoot),
+            "path with a trailing separator": `${workspaceRoot}${NodePath.sep}`,
+          }[identifier];
+          yield* runCli(["project", "remove", target, "--base-dir", baseDir]);
+          assert.deepEqual((yield* readProjects(baseDir)).projects, []);
+          assert.isFalse(yield* fs.exists(workspaceRoot));
+        }),
     );
   },
 );

@@ -51,13 +51,13 @@ it("redacts credentials whose key names end in a credential word", () => {
   const failure = makeProviderFailure({
     code: '{"refresh_token":"code value"}',
     message:
-      'oauth refresh failed: client_secret=client-value refresh_token=refresh-value {"client_secret":"json-value"} {"password":"pass\\"json-tail"} password="pass\\"assigned-tail" clientSecret: camel-value X-Auth-Token: header-value max_tokens=4096',
+      'oauth refresh failed: client_secret=client-value refresh_token=refresh-value {"client_secret":"json-value"} clientSecret: camel-value X-Auth-Token: header-value max_tokens=4096',
   });
 
   assert.equal(failure.code, '{"refresh_token":"[REDACTED]"}');
   assert.equal(
     failure.message,
-    'oauth refresh failed: client_secret=[REDACTED] refresh_token=[REDACTED] {"client_secret":"[REDACTED]"} {"password":"[REDACTED]"} password=[REDACTED] clientSecret: [REDACTED] X-Auth-Token: [REDACTED] max_tokens=4096',
+    'oauth refresh failed: client_secret=[REDACTED] refresh_token=[REDACTED] {"client_secret":"[REDACTED]"} clientSecret: [REDACTED] X-Auth-Token: [REDACTED] max_tokens=4096',
   );
 });
 
@@ -124,23 +124,16 @@ it("preserves actionable Onicode errors wrapped by turn startup", () => {
     });
     assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, error.message);
   }
-  for (const unanswered of [
-    {
-      _tag: "CodexAppServerUnresponsiveError",
-      message: "Codex app-server did not answer turn/start within 2 minutes.",
-    },
-    {
-      _tag: "ClaudeSessionForkTimeoutError",
-      message: "Claude did not finish copying the conversation within 30 seconds.",
-    },
-  ]) {
-    assert.equal(
-      makeProviderFailure({
-        cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unanswered }),
-      }).message,
-      unanswered.message,
-    );
-  }
+  const unanswered = {
+    _tag: "CodexAppServerUnresponsiveError",
+    message: "Codex app-server did not answer turn/start within 2 minutes.",
+  };
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unanswered }),
+    }).message,
+    unanswered.message,
+  );
 });
 
 it("tells the user to sign in only when an ACP agent answers auth_required", () => {

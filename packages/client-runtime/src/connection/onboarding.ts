@@ -3,9 +3,10 @@ import { detailFromError, translatableDetail } from "../errors/translatable.ts";
 import type {
   DesktopSshEnvironmentTarget,
   EnvironmentId,
-  ProfileSyncSessionVoucher,
+  ExecutionEnvironmentDescriptor,
 } from "@onicode/contracts";
 import { resolveRemotePairingTarget } from "@onicode/shared/remote";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,43 +18,46 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import {
   bootstrapRemoteBearerSession,
-  exchangeProfileSessionVoucher,
+  exchangeRemoteDpopAccessToken,
 } from "../authorization/remote.ts";
-import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "../environment/endpoint.ts";
 import {
-  isEncryptedVoucherOrigin,
-  validateAndRankPeerOrigins,
-} from "../state/profileSyncHealth.ts";
+  deriveWsBaseUrl,
+  environmentEndpointUrl,
+  normalizeHttpBaseUrl,
+} from "../environment/endpoint.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   BearerConnectionRegistration,
   type ConnectionCatalogEntry,
   type ConnectionCredential,
-  type ConnectionRoute,
+  DpopConnectionCredential,
   SshConnectionProfile,
   SshConnectionRegistration,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
-import { mapRemoteEnvironmentError } from "./errors.ts";
+import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
+  ConnectionTransientError,
   SshConnectionTarget,
   type ConnectionAttemptError,
 } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
-import { environmentCompatibilityError } from "./compatibility.ts";
+import * as EnvironmentSupervisor from "./supervisor.ts";
+import { executeConnectedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
+import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import {
   connectionRouteId,
   connectionRoutes,
-  credentialConnectionId,
-  isLearned,
+  isRelayLearnedRoute,
   routeEntry,
-  routeHttpBaseUrl,
+  signsInThroughConnect,
   sshTargetKey,
 } from "./routes.ts";
 
@@ -64,29 +68,21 @@ export interface PairingConnectionInput {
   readonly expectedEnvironmentId?: EnvironmentId;
 }
 
-/** A server found on the tailnet, which signs this device in by its tailnet identity. */
-export interface TailnetConnectionInput {
-  readonly httpBaseUrl: string;
-  readonly expectedEnvironmentId?: EnvironmentId;
-}
-
 export interface SshConnectionInput {
   readonly target: DesktopSshEnvironmentTarget;
   readonly label?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
 }
 
+export interface DirectPairingInput {
+  readonly environmentId: EnvironmentId;
+  /** A route T3 Connect found (`isRelayLearnedRoute`). */
+  readonly routeId: string;
+}
+
 export interface BearerConnectionUpdateInput {
   readonly environmentId: EnvironmentId;
   readonly httpBaseUrl: string;
-}
-
-/** A peer discovered from the active Profile Sync roster, signed in via a one-time session voucher. */
-export interface ProfileVoucherConnectionInput {
-  readonly origins: ReadonlyArray<string>;
-  readonly voucher: ProfileSyncSessionVoucher;
-  readonly signatureB64: string;
-  readonly expectedEnvironmentId?: EnvironmentId;
 }
 
 export class ConnectionOnboarding extends Context.Service<
@@ -98,24 +94,20 @@ export class ConnectionOnboarding extends Context.Service<
       EnvironmentId,
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
     >;
-    readonly registerTailnet: (
-      input: TailnetConnectionInput,
-    ) => Effect.Effect<
-      EnvironmentId,
-      ConnectionAttemptError | Persistence.ConnectionPersistenceError
-    >;
     readonly registerSsh: (
       input: SshConnectionInput,
     ) => Effect.Effect<
       EnvironmentId,
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
     >;
-    readonly registerProfileVoucher: (
-      input: ProfileVoucherConnectionInput,
-    ) => Effect.Effect<
-      EnvironmentId,
-      ConnectionAttemptError | Persistence.ConnectionPersistenceError
-    >;
+    /**
+     * Pairs this device with an address T3 Connect found, using a code the host mints over the
+     * live Connect session and binds to this device's key. The host lists the new session like
+     * any paired device; a T3 Connect sign-out removes it from this device.
+     */
+    readonly pairDirectly: (
+      input: DirectPairingInput,
+    ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
     readonly updateBearer: (
       input: BearerConnectionUpdateInput,
     ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
@@ -155,31 +147,10 @@ function differentMachineError(label: string) {
   });
 }
 
-const resolveTailnetTarget = Effect.fn("clientRuntime.connection.onboarding.resolveTailnetTarget")(
-  function* (input: TailnetConnectionInput) {
-    const httpBaseUrl = yield* Effect.try({
-      try: () => normalizeHttpBaseUrl(input.httpBaseUrl),
-      catch: (cause) =>
-        new ConnectionBlockedError({
-          reason: "configuration",
-          detail: cause instanceof Error ? cause.message : "The environment URL is invalid.",
-        }),
-    });
-    return {
-      httpBaseUrl,
-      wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
-      credential: { tailnet: true } as const,
-    };
-  },
-);
-
 const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
-)(function* (
-  input: PairingConnectionInput | ({ readonly tailnet: true } & TailnetConnectionInput),
-) {
-  const tailnet = "tailnet" in input;
-  const target = tailnet ? yield* resolveTailnetTarget(input) : yield* resolvePairingTarget(input);
+)(function* (input: PairingConnectionInput) {
+  const target = yield* resolvePairingTarget(input);
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
@@ -190,12 +161,6 @@ const preparePairingRegistration = Effect.fn(
     descriptor.environmentId !== input.expectedEnvironmentId
   ) {
     return yield* differentMachineError(descriptor.label);
-  }
-  if (tailnet && descriptor.capabilities.tailnetSignIn !== true) {
-    return yield* new ConnectionBlockedError({
-      reason: "authentication",
-      detail: `${descriptor.label} does not sign in tailnet devices. Pair it with a code from that machine instead.`,
-    });
   }
   const connectionId = bearerConnectionId(descriptor.environmentId, target.httpBaseUrl);
   const route = {
@@ -210,7 +175,6 @@ const preparePairingRegistration = Effect.fn(
       label: descriptor.label,
       httpBaseUrl: target.httpBaseUrl,
       wsBaseUrl: target.wsBaseUrl,
-      ...(tailnet ? { network: "tailscale" as const } : {}),
     }),
   };
   // The registry checks again under its lease; this early check keeps a refused code unspent.
@@ -218,17 +182,49 @@ const preparePairingRegistration = Effect.fn(
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) });
   }
-  const clientVersion = yield* ClientCapabilities.ClientAppVersion;
-  const compatibilityError = environmentCompatibilityError(descriptor, clientVersion);
-  // An outdated server that can self-update is still saved so it can be updated from this client.
+  const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+  // An outdated server is still saved so it can be updated from this client.
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
     return yield* compatibilityError;
+  }
+  // A key-bound session renews itself, but only on a host that can renew it. The proof is made
+  // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
+  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  const dpopProof =
+    descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
+      ? yield* signer.value
+          .createProof({
+            method: "POST",
+            url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
+          })
+          .pipe(Effect.option)
+      : Option.none<string>();
+  if (Option.isSome(dpopProof)) {
+    const access = yield* exchangeRemoteDpopAccessToken({
+      httpBaseUrl: target.httpBaseUrl,
+      credential: target.credential,
+      clientMetadata: presentation.metadata,
+      dpopProof: dpopProof.value,
+    }).pipe(
+      // A rejected pairing code carries no DPoP reason; only a reported DPoP failure gets its hint.
+      Effect.mapError((error) =>
+        error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason !== undefined
+          ? mapRemoteDpopEnvironmentError(error, "direct")
+          : mapRemoteEnvironmentError(error),
+      ),
+    );
+    return new BearerConnectionRegistration({
+      ...route,
+      credential: new DpopConnectionCredential({
+        accessToken: access.access_token,
+        expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
+      }),
+    });
   }
   const access = yield* bootstrapRemoteBearerSession({
     httpBaseUrl: target.httpBaseUrl,
     credential: target.credential,
     clientMetadata: presentation.metadata,
-    ...(descriptor.minClientVersion === undefined ? { omitClientVersionHeader: true } : {}),
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
 
   return new BearerConnectionRegistration({
@@ -241,9 +237,7 @@ const preparePairingRegistration = Effect.fn(
 
 const registerPairingConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerPairingConnection",
-)(function* (
-  input: PairingConnectionInput | ({ readonly tailnet: true } & TailnetConnectionInput),
-) {
+)(function* (input: PairingConnectionInput) {
   const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
@@ -257,123 +251,124 @@ const registerPairingConnection = Effect.fn(
   return registration.target.environmentId;
 });
 
-const registerProfileVoucherConnection = Effect.fn(
-  "clientRuntime.connection.onboarding.registerProfileVoucherConnection",
-)(function* (input: ProfileVoucherConnectionInput) {
-  const presentation = yield* ClientCapabilities.ClientPresentation;
-  const clientVersion = yield* ClientCapabilities.ClientAppVersion;
-  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  if (
-    input.expectedEnvironmentId !== undefined &&
-    input.expectedEnvironmentId !== input.voucher.targetEnvironmentId
-  ) {
-    return yield* new ConnectionBlockedError({
-      reason: "configuration",
-      ...translatableDetail(msg("Session voucher target does not match the selected machine.")),
-    });
-  }
-  const rankedOrigins = validateAndRankPeerOrigins(input.origins);
-  const normalizedOrigins = rankedOrigins.filter(isEncryptedVoucherOrigin);
-  if (normalizedOrigins.length === 0) {
-    return yield* new ConnectionBlockedError({
-      reason: "configuration",
-      ...translatableDetail(
-        rankedOrigins.length > 0
-          ? msg(
-              "Automatic sign-in requires an HTTPS address. Pair manually to connect over plain HTTP.",
-            )
-          : msg("No reachable machine address was advertised for this peer."),
-      ),
-    });
-  }
+const DIRECT_PAIRING_REQUEST_TIMEOUT_MS = 8_000;
 
-  const expectedId = input.voucher.targetEnvironmentId;
-  let matchedOrigin: string | null = null;
-  let matchedDescriptor: Effect.Success<
-    ReturnType<typeof fetchRemoteEnvironmentDescriptor>
-  > | null = null;
-  let lastError: ConnectionAttemptError | null = null;
+/** Whether a host can bind a pairing code to this device's key and renew what it redeems. */
+export function supportsDirectPairing(
+  descriptor: Pick<ExecutionEnvironmentDescriptor, "capabilities"> | undefined,
+): boolean {
+  return (
+    descriptor?.capabilities.sessionKeyPairing === true &&
+    descriptor.capabilities.accessTokenRenewal === true
+  );
+}
 
-  // Probe descriptor before spending the single-use voucher nonce.
-  for (const httpBaseUrl of normalizedOrigins) {
-    const fetched = yield* fetchRemoteEnvironmentDescriptor({
-      httpBaseUrl,
-      timeoutMs: REACHABILITY_TIMEOUT_MS,
-    }).pipe(Effect.mapError(mapRemoteEnvironmentError), Effect.result);
-    if (fetched._tag === "Failure") {
-      lastError = fetched.failure;
-      continue;
-    }
-    if (fetched.success.environmentId !== expectedId) {
-      lastError = differentMachineError(fetched.success.label);
-      continue;
-    }
-    matchedOrigin = httpBaseUrl;
-    matchedDescriptor = fetched.success;
-    break;
-  }
+const directPairingError = (detail: string) =>
+  new ConnectionBlockedError({ reason: "configuration", ...translatableDetail(detail) });
 
-  if (matchedOrigin === null || matchedDescriptor === null) {
-    return yield* (
-      lastError ??
-      new ConnectionBlockedError({
-        reason: "configuration",
-        ...translatableDetail(msg("Could not reach this machine on any advertised address.")),
-      })
+const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pairDirectly")(
+  function* (input: DirectPairingInput) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const generation = yield* registry.relayGeneration;
+    const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
+    const savedRoutes = saved === undefined ? [] : connectionRoutes(saved);
+    const route = savedRoutes.find(
+      (candidate) => connectionRouteId(candidate.target) === input.routeId,
     );
-  }
-
-  const canonicalOrigin = normalizeHttpBaseUrl(matchedOrigin);
-  const wsBaseUrl = deriveWsBaseUrl(canonicalOrigin);
-  const connectionId = bearerConnectionId(matchedDescriptor.environmentId, canonicalOrigin);
-  const route = {
-    target: new BearerConnectionTarget({
-      environmentId: matchedDescriptor.environmentId,
-      label: matchedDescriptor.label,
-      connectionId,
-    }),
-    profile: new BearerConnectionProfile({
-      connectionId,
-      environmentId: matchedDescriptor.environmentId,
-      label: matchedDescriptor.label,
-      httpBaseUrl: canonicalOrigin,
-      wsBaseUrl,
-    }),
-  };
-
-  const compatibilityError = environmentCompatibilityError(matchedDescriptor, clientVersion);
-  if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
-    return yield* compatibilityError;
-  }
-
-  const access = yield* exchangeProfileSessionVoucher({
-    httpBaseUrl: matchedOrigin,
-    payload: {
-      voucher: input.voucher,
-      signatureB64: input.signatureB64,
-      client: presentation.metadata,
-    },
-    ...(matchedDescriptor.minClientVersion === undefined ? { omitClientVersionHeader: true } : {}),
-  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
-
-  const registration = new BearerConnectionRegistration({
-    ...route,
-    credential: new BearerConnectionCredential({
-      token: access.access_token,
-    }),
-  });
-
-  if (!(yield* registry.register(registration, { knownAddressOnly: false }))) {
-    return registration.target.environmentId;
-  }
-  yield* registry.setCompatibility(registration.target.environmentId, null);
-  yield* registry
-    .setEnabled(registration.target.environmentId, true)
-    .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
-  return registration.target.environmentId;
-});
-
-const isBearerCredential = Schema.is(BearerConnectionCredential);
+    const learned = route === undefined ? null : Option.getOrNull(route.profile);
+    if (
+      route === undefined ||
+      !isRelayLearnedRoute(route) ||
+      learned?._tag !== "BearerConnectionProfile"
+    ) {
+      return yield* directPairingError(
+        msg("Only an address T3 Connect found can be paired directly."),
+      );
+    }
+    const mintCode = Effect.gen(function* () {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const prepared = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
+      if (prepared === null) {
+        return yield* new ConnectionTransientError({
+          reason: "endpoint-unavailable",
+          ...translatableDetail(msg("Connect to this environment before pairing directly.")),
+        });
+      }
+      const active = savedRoutes.find(
+        (candidate) => connectionRouteId(candidate.target) === connectionRouteId(prepared.target),
+      );
+      if (!signsInThroughConnect(active)) {
+        return yield* directPairingError(
+          msg("Connect to this environment through T3 Connect before pairing directly."),
+        );
+      }
+      if (!supportsDirectPairing(prepared.descriptor)) {
+        return yield* directPairingError(
+          msg("Update Onicode on this environment to pair directly."),
+        );
+      }
+      return yield* executeConnectedEnvironmentHttpRequest({
+        group: "auth",
+        method: "POST",
+        url: (urls) => urls.pairingCredential(),
+        timeoutMs: DIRECT_PAIRING_REQUEST_TIMEOUT_MS,
+        request: ({ client, headers }) =>
+          client.pairingCredential({ headers, payload: { bindToSessionKey: true } }),
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ConnectionTransientError({
+              reason: "remote-unavailable",
+              ...translatableDetail(
+                msg`The environment could not issue a pairing code: ${{ cause: cause.message }}`,
+              ),
+            }),
+        ),
+      );
+    });
+    const issued = yield* registry.run(input.environmentId, mintCode).pipe(
+      Effect.catchTags({
+        EnvironmentNotRegisteredError: () =>
+          Effect.fail(directPairingError(msg("This environment is no longer saved."))),
+      }),
+    );
+    const revokeUnusedCode = registry
+      .run(
+        input.environmentId,
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.revokePairingLink(),
+          timeoutMs: DIRECT_PAIRING_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) =>
+            client.revokePairingLink({ headers, payload: { id: issued.id } }),
+        }),
+      )
+      .pipe(Effect.ignore);
+    // The code is redeemed only after the address answers as this environment.
+    const paired = yield* preparePairingRegistration({
+      host: learned.httpBaseUrl,
+      pairingCode: issued.credential,
+      expectedEnvironmentId: input.environmentId,
+    }).pipe(Effect.tapError(() => revokeUnusedCode));
+    if (paired.credential._tag !== "DpopConnectionCredential") {
+      return yield* directPairingError(msg("This device could not sign the pairing request."));
+    }
+    const registration = new BearerConnectionRegistration({
+      target: paired.target,
+      credential: paired.credential,
+      profile: new BearerConnectionProfile({
+        ...paired.profile,
+        ...(learned.network === undefined ? {} : { network: learned.network }),
+        pairedOver: "t3-connect",
+      }),
+    });
+    const directPairing = { generation, routeId: input.routeId };
+    if (!(yield* registry.register(registration, { directPairing }))) {
+      return yield* directPairingError(msg("You signed out of T3 Connect while pairing."));
+    }
+  },
+);
 
 const REACHABILITY_TIMEOUT_MS = 6_000;
 
@@ -395,15 +390,8 @@ const reachesEnvironment = Effect.fn("clientRuntime.connection.onboarding.reache
   },
   Effect.orElseSucceed(() => false),
 );
-const isBearerProfile = Schema.is(BearerConnectionProfile);
 
-function sameHttpBaseUrl(route: ConnectionRoute, input: BearerConnectionUpdateInput): boolean {
-  try {
-    return normalizeHttpBaseUrl(input.httpBaseUrl) === routeHttpBaseUrl(route);
-  } catch {
-    return false;
-  }
-}
+const isBearerProfile = Schema.is(BearerConnectionProfile);
 
 const updateBearerConnection = Effect.fn(
   "clientRuntime.connection.onboarding.updateBearerConnection",
@@ -411,31 +399,19 @@ const updateBearerConnection = Effect.fn(
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
-  const routes = saved === undefined ? [] : connectionRoutes(saved);
-  const shown = routes.find((candidate) => candidate.target._tag === "BearerConnectionTarget");
-  // A learned route borrows the credential of the route it was learned over and
-  // is replaced whenever the server reports again, so the edit lands on the owner.
-  const owner =
-    shown === undefined || !isLearned(shown)
-      ? shown
-      : routes.find(
-          (candidate) =>
-            connectionRouteId(candidate.target) ===
-            credentialConnectionId(connectionRouteId(shown.target)),
+  const route =
+    saved === undefined
+      ? undefined
+      : connectionRoutes(saved).find(
+          (candidate) => candidate.target._tag === "BearerConnectionTarget",
         );
-  const entry = saved === undefined || owner === undefined ? saved : routeEntry(saved, owner);
+  const entry = saved === undefined || route === undefined ? saved : routeEntry(saved, route);
   const credential =
     entry?.target._tag === "BearerConnectionTarget"
       ? yield* credentials.get(entry.target.connectionId)
       : Option.none();
-  // Leaving the shown learned address as it was renames without moving the owner.
-  const ownerUrl = owner === undefined ? null : routeHttpBaseUrl(owner);
-  const edit =
-    shown !== undefined && shown !== owner && ownerUrl !== null && sameHttpBaseUrl(shown, input)
-      ? { ...input, httpBaseUrl: ownerUrl }
-      : input;
   const registration = yield* prepareBearerConnectionUpdate({
-    input: edit,
+    input,
     entry: Option.fromUndefinedOr(entry),
     credential,
   });
@@ -464,7 +440,7 @@ export const prepareBearerConnectionUpdate = Effect.fn(
   }
 
   const credential = options.credential;
-  if (Option.isNone(credential) || !isBearerCredential(credential.value)) {
+  if (Option.isNone(credential)) {
     return yield* new ConnectionBlockedError({
       reason: "authentication",
       ...translatableDetail(msg("The saved bearer credential is unavailable.")),
@@ -484,7 +460,6 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       }),
   });
   const connectionId = entry.target.connectionId;
-  const savedProfile = entry.profile.value;
   return new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
       environmentId: options.input.environmentId,
@@ -497,10 +472,9 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       label,
       httpBaseUrl,
       wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
-      // A moved address may sit off the tailnet.
-      ...(savedProfile.network === undefined || savedProfile.httpBaseUrl !== httpBaseUrl
+      ...(entry.profile.value.pairedOver === undefined
         ? {}
-        : { network: savedProfile.network }),
+        : { pairedOver: entry.profile.value.pairedOver }),
     }),
     credential: credential.value,
   });
@@ -591,9 +565,9 @@ export const make = Effect.gen(function* () {
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     ),
-    registerTailnet: Effect.fnUntraced(
+    pairDirectly: Effect.fnUntraced(
       function* (input) {
-        return yield* registerPairingConnection({ ...input, tailnet: true });
+        return yield* pairDirectlyConnection(input);
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
@@ -605,14 +579,6 @@ export const make = Effect.gen(function* () {
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.SshEnvironmentGateway, ssh),
-    ),
-    registerProfileVoucher: Effect.fnUntraced(
-      function* (input) {
-        return yield* registerProfileVoucherConnection(input);
-      },
-      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
-      Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
     ),
     updateBearer: Effect.fnUntraced(
       function* (input) {

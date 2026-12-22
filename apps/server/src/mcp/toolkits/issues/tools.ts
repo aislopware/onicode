@@ -18,7 +18,6 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as IssueService from "../../../issue/IssueService.ts";
-import { ForgeRetryInFlightError } from "../../../codeMode/ForgeRetryKeys.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -41,33 +40,26 @@ const dependencies = [
  */
 export const IssueTargetInput = Schema.Struct({
   url: Schema.optional(
-    TrimmedNonEmptyString.pipe(
-      Schema.annotateEncoded({ description: "The issue's web URL. Preferred when you have it." }),
-    ),
+    TrimmedNonEmptyString.annotate({
+      description: "The issue's web URL. Preferred when you have it.",
+    }),
   ),
   key: Schema.optional(
-    TrimmedNonEmptyString.pipe(
-      Schema.annotateEncoded({
-        description: "The issue's key in the project's tracker, such as its number.",
-      }),
-    ),
+    TrimmedNonEmptyString.annotate({
+      description: "The issue's key in the project's tracker, such as its number.",
+    }),
   ),
-  scope: Schema.optional(TrimmedNonEmptyString),
   projectId: Schema.optional(
-    ProjectId.pipe(
-      Schema.annotateEncoded({
-        description: "Project whose tracker holds key. Defaults to this thread's project.",
-      }),
-    ),
+    ProjectId.annotate({
+      description: "Project whose tracker holds key. Defaults to this thread's project.",
+    }),
   ),
 });
 export type IssueTargetInput = typeof IssueTargetInput.Type;
 
 const ThreadTargetInput = Schema.Struct({
   threadId: Schema.optional(
-    ThreadId.pipe(
-      Schema.annotateEncoded({ description: "Thread to act on. Omit for this thread." }),
-    ),
+    ThreadId.annotate({ description: "Thread to act on. Omit for this thread." }),
   ),
 });
 
@@ -76,7 +68,7 @@ export class IssueTargetIncompleteError extends Schema.TaggedError<IssueTargetIn
   {},
 ) {
   override get message(): string {
-    return "Pass either url, or key (with projectId when not running inside an Onicode thread).";
+    return "Pass either url, or key (with projectId when not running inside a Onicode thread).";
   }
 }
 
@@ -85,7 +77,7 @@ export class IssueProjectRequiredError extends Schema.TaggedError<IssueProjectRe
   {},
 ) {
   override get message(): string {
-    return "Pass projectId: this MCP client is not running inside an Onicode thread.";
+    return "Pass projectId: this MCP client is not running inside a Onicode thread.";
   }
 }
 
@@ -94,7 +86,7 @@ export class IssueThreadRequiredError extends Schema.TaggedError<IssueThreadRequ
   {},
 ) {
   override get message(): string {
-    return "Pass threadId: this MCP client is not running inside an Onicode thread.";
+    return "Pass threadId: this MCP client is not running inside a Onicode thread.";
   }
 }
 
@@ -136,7 +128,6 @@ export const IssueToolError = Schema.Union([
   IssueThreadNotFoundError,
   IssueProjectNotFoundError,
   IssueLinkFailedError,
-  ForgeRetryInFlightError,
 ]);
 export type IssueToolError = typeof IssueToolError.Type;
 
@@ -201,8 +192,6 @@ export const ReadIssueResult = Schema.Struct({
   ),
   /** True when older comments remain or comments could not be read. */
   commentsTruncated: Schema.Boolean,
-  /** A new comment here is an internal note unless its audience is public. */
-  commentAudiences: Schema.optional(Schema.Boolean),
   linkedPullRequests: Schema.Array(
     Schema.Struct({
       url: Schema.String,
@@ -257,13 +246,13 @@ const ListIssuesTool = Tool.make("list_issues", {
     "List issues in a project's tracker, newest updated first. Pass the returned nextCursors as cursors for the next page.",
   parameters: Schema.Struct({
     projectId: Schema.optional(
-      ProjectId.pipe(Schema.annotateEncoded({ description: "Defaults to this thread's project." })),
+      ProjectId.annotate({ description: "Defaults to this thread's project." }),
     ),
     state: Schema.optional(IssueListState.annotate({ description: "Defaults to open." })),
     query: Schema.optional(
-      TrimmedNonEmptyString.check(Schema.isMaxLength(200)).pipe(
-        Schema.annotateEncoded({ description: "Free text the tracker matches itself." }),
-      ),
+      TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+        description: "Free text the tracker matches itself.",
+      }),
     ),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
     cursors: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -296,20 +285,17 @@ const CreateIssueTool = Tool.make("create_issue", {
   description: "File an issue in a project's tracker.",
   parameters: Schema.Struct({
     projectId: Schema.optional(
-      ProjectId.pipe(Schema.annotateEncoded({ description: "Defaults to this thread's project." })),
+      ProjectId.annotate({ description: "Defaults to this thread's project." }),
     ),
     scope: Schema.optional(
-      TrimmedNonEmptyString.pipe(
-        Schema.annotateEncoded({
-          description: "A bound team or repository, such as OPS. Defaults to the project's first.",
-        }),
-      ),
+      TrimmedNonEmptyString.annotate({
+        description: "A bound team or repository, such as OPS. Defaults to the project's first.",
+      }),
     ),
     title: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
     assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
-    clientRequestId: Schema.optional(Schema.String),
   }),
   success: CreateIssueResult,
   failure: IssueToolError,
@@ -323,17 +309,16 @@ const CreateIssueTool = Tool.make("create_issue", {
 
 const CommentOnIssueTool = Tool.make("comment_on_issue", {
   description:
-    "Post a comment on an issue. Where read_issue shows commentAudiences (Jira Service Management), it is an internal note the customer never sees unless audience is public; never resend a refused internal note there as public.",
+    "Post a comment on an issue. On a Jira Service Management issue it is an internal note the customer never sees unless audience is public. Never resend a refused internal note as public.",
   parameters: Schema.Struct({
     ...IssueTargetInput.fields,
     body: Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(65_536)),
     audience: Schema.optional(
       IssueCommentAudience.annotate({
         description:
-          "Only where read_issue shows commentAudiences, defaulting to internal; leave it out elsewhere. public replies to the customer; set it only when the user asked to reply to them.",
+          "Defaults to internal. public replies to the customer; set it only when the user asked to reply to them.",
       }),
     ),
-    clientRequestId: Schema.optional(Schema.String),
   }),
   success: IssueWriteResult,
   failure: IssueToolError,
@@ -349,9 +334,9 @@ const SetIssueStateTool = Tool.make("set_issue_state", {
   description: "Move an issue to one of its states. read_issue lists them under states.",
   parameters: Schema.Struct({
     ...IssueTargetInput.fields,
-    state: TrimmedNonEmptyString.pipe(
-      Schema.annotateEncoded({ description: "A state name from read_issue's states." }),
-    ),
+    state: TrimmedNonEmptyString.annotate({
+      description: "A state name from read_issue's states.",
+    }),
   }),
   success: IssueWriteResult,
   failure: IssueToolError,

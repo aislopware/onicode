@@ -8,20 +8,21 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
-import { Command } from "effect/cli";
+import { Argument, Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import packageJson from "../package.json" with { type: "json" };
-import type { acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
+import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import type { appCommand } from "./cli/app.ts";
 import type { authCommand } from "./cli/auth.ts";
 import type { browserCommand } from "./cli/browser.ts";
 import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
+import type { mcpCommand } from "./cli/connect.ts";
 import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
+import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
-import type { mcpCommand } from "./cli/mcp.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
 import type { projectCommand } from "./cli/project.ts";
@@ -36,9 +37,10 @@ import type { threadCommand } from "./cli/thread.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
 import type { uninstallCommand } from "./cli/uninstall.ts";
-import type { statusCommand, upCommand } from "./cli/up.ts";
+import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
+import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
 
 const layerCliRuntime = Layer.mergeAll(
@@ -46,6 +48,30 @@ const layerCliRuntime = Layer.mergeAll(
   NodeCrypto.layer,
   NetService.layer,
   FetchHttpClient.layer,
+);
+
+const connectPublicConfigMissingMessage =
+  "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration.";
+
+class ConnectPublicConfigMissingError extends CliError.UserError {
+  override get message() {
+    return connectPublicConfigMissingMessage;
+  }
+}
+
+const connectUnavailableCommand = Command.make("connect", {
+  command: Argument.String("command").pipe(Argument.variadic),
+}).pipe(
+  Command.withDescription("T3 Connect is unavailable in builds without public configuration."),
+  Command.unlisted,
+  Command.withHandler(() =>
+    Effect.fail(
+      new CliError.ShowHelp({
+        commandPath: ["onicode", "connect"],
+        errors: [new ConnectPublicConfigMissingError({ cause: connectPublicConfigMissingMessage })],
+      }),
+    ),
+  ),
 );
 
 const helpCommand = Command.make("help").pipe(
@@ -86,6 +112,7 @@ function makeSubcommandStub(
 
 type LoadedCliSubcommand =
   | typeof helpCommand
+  | typeof acpMcpBridgeCommand
   | typeof acpMcpCallCommand
   | typeof startCommand
   | typeof serveCommand
@@ -97,6 +124,7 @@ type LoadedCliSubcommand =
   | typeof browserCommand
   | typeof projectCommand
   | typeof threadCommand
+  | typeof feedbackCommand
   | typeof workflowCommand
   | typeof upCommand
   | typeof statusCommand
@@ -113,7 +141,9 @@ type LoadedCliSubcommand =
   | typeof traceCommand
   | typeof doctorCommand
   | typeof policyCommand
-  | typeof triageCommand;
+  | typeof triageCommand
+  | typeof connectCommand
+  | typeof connectUnavailableCommand;
 
 type CliSubcommand = LoadedCliSubcommand | ReturnType<typeof makeSubcommandStub>;
 
@@ -125,9 +155,17 @@ interface LazySubcommandDescriptor {
   readonly load: () => Promise<LoadedCliSubcommand>;
 }
 
-function makeSubcommandEntries(): ReadonlyArray<CliSubcommand | LazySubcommandDescriptor> {
+function makeSubcommandEntries(
+  cloudEnabled: boolean,
+): ReadonlyArray<CliSubcommand | LazySubcommandDescriptor> {
   return [
     helpCommand,
+    {
+      name: "acp-mcp-bridge",
+      description: "Bridge Onicode's MCP endpoint to stdio for ACP agents.",
+      unlisted: true,
+      load: () => import("./cli/acpMcpBridge.ts").then((m) => m.acpMcpBridgeCommand),
+    },
     {
       name: "acp-mcp-call",
       description: "Call one Onicode MCP tool from an ACP agent terminal.",
@@ -142,9 +180,9 @@ function makeSubcommandEntries(): ReadonlyArray<CliSubcommand | LazySubcommandDe
     },
     {
       name: "serve",
-      shortDescription: "Run Onicode in this terminal without adding a project.",
+      shortDescription: "Run Onicode in this terminal, with no browser.",
       description:
-        "Run Onicode in this terminal and print pairing details, without adding the current directory as a project. The background service runs this too, without printing them: pair with `onicode pair`. To set up access from your other devices, run `onicode up`.",
+        "Run Onicode in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `onicode pair`. To set up access from your other devices, run `onicode up`.",
       load: () => import("./cli/serverCommand.ts").then((m) => m.serveCommand),
     },
     {
@@ -171,7 +209,7 @@ function makeSubcommandEntries(): ReadonlyArray<CliSubcommand | LazySubcommandDe
     {
       name: "mcp",
       description: "Connect outside agents to this environment over MCP.",
-      load: () => import("./cli/mcp.ts").then((m) => m.mcpCommand),
+      load: () => import("./cli/connect.ts").then((m) => m.mcpCommand),
     },
     {
       name: "browser",
@@ -189,6 +227,12 @@ function makeSubcommandEntries(): ReadonlyArray<CliSubcommand | LazySubcommandDe
       load: () => import("./cli/thread.ts").then((m) => m.threadCommand),
     },
     {
+      name: "feedback",
+      description:
+        "Send feedback about Onicode to the Onicode team. Needs Agent feedback set to Automatic in Settings > Labs; to approve a report first, ask your agent in a thread.",
+      load: () => import("./cli/feedback.ts").then((m) => m.feedbackCommand),
+    },
+    {
       name: "workflow",
       description: "Start, inspect and steer durable workflow runs on the running server.",
       load: () => import("./cli/workflow.ts").then((m) => m.workflowCommand),
@@ -197,7 +241,7 @@ function makeSubcommandEntries(): ReadonlyArray<CliSubcommand | LazySubcommandDe
       name: "up",
       shortDescription: "Set up remote access and the Onicode background service.",
       description:
-        "Set up remote access and the Onicode background service. An access flag skips the question. Without a terminal, a needed restart runs without asking and stops running agent turns.",
+        "Set up remote access and the Onicode background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
       load: () => import("./cli/up.ts").then((m) => m.upCommand),
     },
     {
@@ -272,9 +316,17 @@ function makeSubcommandEntries(): ReadonlyArray<CliSubcommand | LazySubcommandDe
     {
       name: "triage",
       description:
-        "Investigate an Onicode problem on this machine with Claude Code, Codex, or Antigravity, and help file a good issue.",
+        "Investigate a Onicode problem on this machine with Claude Code, Codex, or Antigravity, and help file a good issue.",
       load: () => import("./cli/triage.ts").then((m) => m.triageCommand),
     },
+    cloudEnabled
+      ? {
+          name: "connect",
+          description:
+            "Set up T3 Connect for this machine. Same as `onicode up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
+          load: () => import("./cli/up.ts").then((m) => m.connectCommand),
+        }
+      : connectUnavailableCommand,
   ];
 }
 
@@ -293,11 +345,13 @@ function subcommandsToLoad(args: ReadonlyArray<string>): "all" | ReadonlySet<str
 }
 
 async function buildCli({
+  cloudEnabled = hasCloudPublicConfig,
   args,
 }: {
+  readonly cloudEnabled?: boolean;
   readonly args?: ReadonlyArray<string>;
 } = {}) {
-  const entries = makeSubcommandEntries();
+  const entries = makeSubcommandEntries(cloudEnabled);
   const selection = args === undefined ? "all" : subcommandsToLoad(args);
 
   const subcommands: ReadonlyArray<CliSubcommand> = await Promise.all(
@@ -317,7 +371,7 @@ async function buildCli({
 
   return Command.make("onicode", { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
-      "Run Onicode in this terminal, add the current directory as a project, and print pairing details for the desktop and mobile apps. To use it from your other devices, run `onicode up`.",
+      "Run Onicode in this terminal and open it in your browser. To use it from your other devices, run `onicode up`.",
     ),
     Command.withHandler((flags) =>
       Effect.promise(() => import("./cli/serverCommand.ts")).pipe(
@@ -328,11 +382,19 @@ async function buildCli({
   );
 }
 
-export const makeCli = (options?: { readonly args?: ReadonlyArray<string> }) =>
-  Effect.promise(() => buildCli(options));
+export const makeCli = (options?: {
+  readonly cloudEnabled?: boolean;
+  readonly args?: ReadonlyArray<string>;
+}) => Effect.promise(() => buildCli(options));
 
-export const runCliWith = (args: ReadonlyArray<string>, options?: { readonly version?: string }) =>
-  makeCli({ args }).pipe(
+export const runCliWith = (
+  args: ReadonlyArray<string>,
+  options?: { readonly version?: string; readonly cloudEnabled?: boolean },
+) =>
+  makeCli({
+    args,
+    ...(options?.cloudEnabled === undefined ? {} : { cloudEnabled: options.cloudEnabled }),
+  }).pipe(
     Effect.flatMap((command) =>
       Command.runWith(command, { version: options?.version ?? packageJson.version })(args),
     ),

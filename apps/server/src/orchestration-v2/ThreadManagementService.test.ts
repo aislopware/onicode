@@ -236,7 +236,7 @@ it.effect.each([
         Effect.fail(
           new WorktreeRecreateError({
             worktreePath: "/worktrees/gone",
-            branch: "oni/gone",
+            branch: "onicode/gone",
             cause: new Error("branch_checked_out_in_worktree"),
           }),
         ),
@@ -257,7 +257,7 @@ it.effect.each([
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
-      branch: "oni/gone",
+      branch: "onicode/gone",
       worktreePath: "/worktrees/gone",
       createdBy: "user",
       creationSource: "web",
@@ -546,52 +546,6 @@ it.effect("forceStopThread refuses once a newer run has started without killing 
     expect(killed).toBe(false);
   }).pipe(Effect.provide(layer));
 });
-
-it.effect("client reads of a deleted thread's checkpoints and records find no thread", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project:checkpoints");
-    const live = ThreadId.make("thread:checkpoints:live");
-    const deleted = ThreadId.make("thread:checkpoints:deleted");
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    for (const [suffix, threadId] of [
-      ["live", live],
-      ["deleted", deleted],
-    ] as const) {
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make(`checkpoints:create:${suffix}`),
-        threadId,
-        projectId,
-        title: `Thread ${suffix}`,
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-    }
-    yield* orchestrator.dispatch({
-      type: "thread.delete",
-      commandId: CommandId.make("checkpoints:delete"),
-      threadId: deleted,
-    });
-
-    expect((yield* threads.getCheckpointContext(live)).checkpoints).toEqual([]);
-    expect((yield* threads.getLiveThreadRecords(live, ["providerThreads"])).thread.id).toBe(live);
-    for (const read of [
-      Effect.asVoid(threads.getCheckpointContext(deleted)),
-      Effect.asVoid(threads.getLiveThreadRecords(deleted, ["providerThreads"])),
-    ]) {
-      expect(yield* Effect.flip(read)).toMatchObject({
-        _tag: "OrchestratorProjectionError",
-        cause: { _tag: "ProjectionStoreThreadNotFoundError" },
-      });
-    }
-  }).pipe(Effect.provide(makeLayer())),
-);
 
 it.effect("item, timeline and transcript reads carry a running command's live output", () => {
   const projectId = ProjectId.make("project:thread-management:live-output");

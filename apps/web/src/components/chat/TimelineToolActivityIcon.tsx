@@ -3,7 +3,7 @@ import { type ToolActivityIcon } from "@onicode/contracts";
 import { toolActivityFaviconUrl } from "@onicode/shared/favicon";
 import { getProjectFaviconCacheKey } from "@onicode/shared/projectFavicon";
 import { use, useState } from "react";
-import { OniMark } from "../OniMark";
+import { OniWordmark } from "../OniWordmark";
 import {
   BotIcon,
   BrainIcon,
@@ -22,7 +22,7 @@ import {
   Code2Icon,
   XIcon,
   ZapIcon,
-} from "~/icons";
+} from "lucide-react";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";
@@ -246,7 +246,7 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
     case "device":
       return <SmartphoneIcon className={className} aria-hidden />;
     case "onicode":
-      return <OniMark className={cn(className, "h-3.5 w-4")} aria-hidden />;
+      return <OniWordmark className={className} aria-hidden />;
     case "check":
       return <CheckIcon className={className} aria-hidden />;
     case "list-todo":

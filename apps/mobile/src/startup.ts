@@ -4,6 +4,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
+import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
 import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
@@ -22,6 +23,10 @@ const EARLY_STARTUP_CAP_MS = 25;
 const CONNECTION_KICKOFF_YIELD_MS = 4;
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
+// The iOS splash shows the welcome art; Home fades in under it rather than cutting. Welcome
+// covers the splash with an identical first frame, so the fade is invisible there.
+if (Platform.OS === "ios") SplashScreen.setOptions({ fade: true, duration: 250 });
+prewarmDpopProofKeyPair();
 
 /**
  * On wide iOS layouts (iPad / unfolded columns), starts reading the remembered thread's cached

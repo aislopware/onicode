@@ -5,7 +5,13 @@ import { setCloudSpeechKey } from "@onicode/client-runtime/voice-input";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { VoiceStatusRow } from "./VoiceModelSection";
 import { CatalogPicker } from "./CatalogPicker";
+import { hasFeatureFlag } from "@onicode/client-runtime/state/server";
 import {
+  configuredSecretSources,
+  secretRequestReference,
+} from "@onicode/client-runtime/secret-request";
+import {
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
@@ -13,7 +19,9 @@ import {
   CloudSpeechApiKey,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   type CloudSpeechModelId,
+  isSecretReference,
   type CloudSpeechModel,
+  type SecretProviderId,
   type SettingsSecretValue,
   type VoiceTranscriptionDestination,
 } from "@onicode/contracts";
@@ -27,6 +35,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { Chip } from "../../components/ui/Chip";
 import { ListSection } from "../../components/ui/ListSection";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
@@ -146,6 +155,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
   const keys = useAtomValue(cloudVoiceKeysAtom(id));
   const reload = useAtomRefresh(cloudVoiceKeysAtom(id));
   const canManage = useEnvironmentScope(id, AuthSettingsWriteScope);
+  const canUseReferences = useEnvironmentScope(id, AuthProvidersManageScope);
   const [editing, setEditing] = useState<{
     provider: CloudSpeechProvider;
     enable: boolean;
@@ -154,7 +164,20 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
   const models = useAtomValue(catalogAtom);
   const reloadModels = useAtomRefresh(catalogAtom);
   const [draft, setDraft] = useState("");
-  const credential = isApiKey(draft.trim()) ? draft.trim() : undefined;
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
+  const sources =
+    canUseReferences &&
+    hasFeatureFlag(environment.serverConfig, "secretProviders") &&
+    environment.serverConfig?.secretReferences
+      ? configuredSecretSources(environment.serverConfig.settings.secretProviders, messages)
+      : [];
+  const source = sources.find((candidate) => candidate.id === sourceId);
+  const credential =
+    sourceId !== null
+      ? source && secretRequestReference(source, draft)
+      : isApiKey(draft.trim())
+        ? draft.trim()
+        : undefined;
   const [saving, setSaving] = useState(false);
   const activeModel = active?.provider === "openrouter" ? active.model : undefined;
   // The model is chosen on this page once OpenRouter is set up; it starts at the default.
@@ -170,7 +193,13 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     }
   };
   const edit = (provider: CloudSpeechProvider, enable: boolean) => {
-    setDraft("");
+    const stored = environment.serverConfig?.settings.cloudSpeechCredentials?.[provider];
+    const ref =
+      isSecretReference(stored) && sources.some((candidate) => candidate.id === stored.provider)
+        ? stored
+        : null;
+    setSourceId(ref?.provider ?? null);
+    setDraft(ref?.reference ?? "");
     setEditing({ provider, enable });
   };
   const reset = () => {
@@ -309,7 +338,15 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     const disclosure = cloudSpeechDisclosure(provider, environment.label, messages);
     const key = saved[provider];
     const isActive = active?.provider === provider;
-    const keyChanged = credential !== undefined;
+    const original = environment.serverConfig?.settings.cloudSpeechCredentials?.[provider];
+    const keyChanged =
+      credential !== undefined &&
+      !(
+        isSecretReference(credential) &&
+        isSecretReference(original) &&
+        original.provider === credential.provider &&
+        original.reference === credential.reference
+      );
     const routedReady =
       (draft.trim() ? credential !== undefined : Boolean(key)) && (!isActive || keyChanged);
     const saveRouted = () => {
@@ -325,7 +362,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     };
     const keyFooter =
       draft && !credential
-        ? gt`Enter a valid API key.`
+        ? (source?.invalidReferenceMessage ?? gt`Enter a valid API key.`)
         : routed
           ? key && !credential
             ? gt`Uses the API key saved on this environment. The model choice applies only to this device.`
@@ -350,10 +387,45 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                   }}
                 />
               )}
+              {sources.length > 0 && (
+                <View className="flex-row flex-wrap gap-2">
+                  <Chip
+                    label={gt({ context: "enter the secret value directly" })`Value`}
+                    size="small"
+                    selected={sourceId === null}
+                    disabled={saving}
+                    onPress={() => {
+                      setDraft("");
+                      setSourceId(null);
+                    }}
+                  />
+                  {sources.map((candidate) => (
+                    <Chip
+                      key={candidate.id}
+                      label={candidate.label}
+                      size="small"
+                      selected={sourceId === candidate.id}
+                      disabled={saving}
+                      onPress={() => {
+                        setDraft("");
+                        setSourceId(candidate.id);
+                      }}
+                    />
+                  ))}
+                </View>
+              )}
               <TextInput
-                accessibilityLabel={gt`${{ provider: label }} API key`}
-                placeholder={key ? gt`Saved key · enter a new one to replace` : gt`API key`}
-                secureTextEntry
+                key={sourceId ?? "literal"}
+                accessibilityLabel={
+                  sourceId
+                    ? gt`${{ provider: label }} API key reference`
+                    : gt`${{ provider: label }} API key`
+                }
+                placeholder={
+                  source?.referencePlaceholder ??
+                  (key ? gt`Saved key · enter a new one to replace` : gt`API key`)
+                }
+                secureTextEntry={sourceId === null}
                 autoCapitalize="none"
                 autoCorrect={false}
                 autoComplete="off"

@@ -1,23 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  MessageId,
-  NodeId,
-  PlanId,
   ProviderDriverKind,
   ProviderInstanceId,
-  RunId,
   ThreadId,
-  TurnItemId,
   type OrchestrationV2Subagent,
   type OrchestrationV2SubagentWorkflow,
-  type OrchestrationV2TurnItem,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
-  countSubagentsAwaitedFromEarlierRuns,
-  countSubagentsBlockingRun,
-  currentSubagentModel,
   deriveWorkflowGroups,
   isWorkflowScriptMessage,
   projectedSubagentsToRuntime,
@@ -128,7 +119,7 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("xhigh");
   });
 
-  it.each(["completed", "cancelled", "failed"] as const)(
+  it.each(["completed"] as const)(
     "settles unfinished members when the coordinator is %s",
     (status) => {
       const groups = groupsOf([
@@ -163,15 +154,6 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
       expect(members?.[0]?.speed).toBeUndefined();
     },
   );
-
-  it("titles an untitled subagent from its prompt's first line without splitting an emoji", () => {
-    const [untitled, multiline] = projectedSubagentsToRuntime([
-      subagent({ title: null, prompt: `${"a".repeat(76)}😀 and more work.` }),
-      subagent({ id: "multiline", title: null, prompt: "\n  Fix the build\r\nThen run tests" }),
-    ]);
-    expect(untitled?.title).toBe(`${"a".repeat(76)}...`);
-    expect(multiline?.title).toBe("Fix the build");
-  });
 });
 
 describe("deriveWorkflowGroups over a dynamic workflow", () => {
@@ -297,218 +279,6 @@ describe("resolveWorkflowOpening", () => {
     expect(
       isWorkflowScriptMessage({ role: "user", text: `${"/**/".repeat(200)}const x = 1;` }),
     ).toBe(false);
-  });
-});
-
-describe("countSubagentsBlockingRun", () => {
-  const runId = RunId.make("parent-run");
-  const base = (id: string) => ({
-    id: TurnItemId.make(id),
-    threadId: ThreadId.make("parent-thread"),
-    runId,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 0,
-    title: null,
-    startedAt: at("2026-08-01T10:00:00.000Z"),
-    completedAt: null,
-    updatedAt: at("2026-08-01T10:00:00.000Z"),
-  });
-  const child = (
-    id: string,
-    status: "running" | "completed" = "running",
-    background?: boolean,
-  ): OrchestrationV2TurnItem => ({
-    ...base(id),
-    status,
-    type: "subagent",
-    subagentId: NodeId.make(id),
-    origin: "provider_native",
-    driver: ProviderDriverKind.make("claudeAgent"),
-    providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-    childThreadId: null,
-    prompt: id,
-    result: null,
-    ...(background === undefined ? {} : { background }),
-  });
-  const reply = (id: string): OrchestrationV2TurnItem => ({
-    ...base(id),
-    status: "completed",
-    type: "assistant_message",
-    messageId: MessageId.make(id),
-    text: `Status ${id}`,
-    streaming: false,
-  });
-  const todo: OrchestrationV2TurnItem = {
-    ...base("todo"),
-    status: "completed",
-    type: "todo_list",
-    planId: PlanId.make("plan"),
-    steps: [{ id: "step-1", text: "Review", status: "running" }],
-  };
-  const delegate = (status: "running" | "completed" | "failed"): OrchestrationV2TurnItem => ({
-    ...base(`delegate-${status}`),
-    status,
-    type: "dynamic_tool",
-    toolName: "onicode.delegate_task",
-    input: { task: "Review" },
-    ...(status === "running" ? {} : { output: { taskId: "delegated" } }),
-  });
-  const runCodeDelegate = (
-    status: "running" | "completed" | "failed",
-    onlyDelegation = true,
-  ): OrchestrationV2TurnItem => ({
-    ...base(`rc-delegate-${status}`),
-    status,
-    type: "dynamic_tool",
-    toolName: "mcp__onicode__run_code",
-    input: { code: "await oni.tasks.delegate({ task: 'Review' })" },
-    codeModeSummary: {
-      actions: [
-        { kind: "oni_op", op: "oni.tasks.delegate", tool: "delegate_task" },
-        ...(onlyDelegation
-          ? []
-          : [{ kind: "oni_op" as const, op: "oni.pullRequests.read", tool: "pull_request_read" }]),
-      ],
-      totalActions: onlyDelegation ? 1 : 2,
-    },
-    ...(status === "running"
-      ? {}
-      : {
-          output: {
-            ok: status === "completed",
-            execId: "exec-del",
-            status,
-            text: "{}",
-            effects: {
-              delegated: [{ taskId: "a" }],
-              ...(onlyDelegation ? { onlyDelegation: true } : {}),
-            },
-          },
-        }),
-  });
-  const runCodeRead = (): OrchestrationV2TurnItem => ({
-    ...base("rc-read"),
-    status: "completed",
-    type: "dynamic_tool",
-    toolName: "mcp__onicode__run_code",
-    input: { code: "await oni.pullRequests.read({ number: 1 })" },
-    codeModeSummary: {
-      actions: [{ kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" }],
-      totalActions: 1,
-    },
-    output: { ok: true, execId: "exec-read", status: "completed", text: "{}" },
-  });
-  const count = (items: ReadonlyArray<OrchestrationV2TurnItem>, repliesShown = true) =>
-    countSubagentsBlockingRun(items, runId, (item) => [item], repliesShown);
-
-  it.each([
-    ["a foreground child, or one from a server that sends no flag", [child("a")], 1],
-    ["a background child", [child("a", "running", true), child("b", "running", false)], 1],
-    // The parent wrote and launched more after A, so it was not parked on A.
-    ["a reply between children", [child("a"), reply("m1"), child("b", "completed")], 0],
-    // A child the parent's wait names holds it wherever it sits in the run.
-    [
-      "an awaited child behind later work",
-      [child("a", "running", false), reply("m1"), child("b", "completed"), delegate("failed")],
-      1,
-    ],
-    ["a trailing status reply", [child("a"), child("b"), reply("m2")], 2],
-    ["the parent's task list and delegate calls", [child("a"), delegate("completed"), todo], 1],
-    ["a running delegate call", [child("a"), delegate("running"), child("b")], 2],
-    ["a completed run_code delegation script", [child("a"), runCodeDelegate("completed"), todo], 1],
-    [
-      "a running run_code delegation script",
-      [child("a"), runCodeDelegate("running"), child("b")],
-      2,
-    ],
-    [
-      "a mixed run_code script that also delegated",
-      [child("a"), runCodeDelegate("completed", false)],
-      1,
-    ],
-    ["a non-delegation run_code script after a child", [child("a"), runCodeRead()], 0],
-    ["a failed delegate call", [child("a"), delegate("failed")], 0],
-    ["another run's child", [{ ...child("a"), runId: RunId.make("other-run") }], 0],
-  ] as const)("counts %s", (_name, items, expected) => {
-    expect(count(items)).toBe(expected);
-  });
-
-  it("leaves the trailing status reply to the live row when replies are hidden", () => {
-    expect(count([child("a"), reply("m2")], false)).toBe(0);
-    expect(count([child("a")], false)).toBe(1);
-    expect(count([child("a", "running", false), reply("m2")], false)).toBe(0);
-  });
-
-  it("adds the children of earlier runs that the run's wait holds it on", () => {
-    const earlier = RunId.make("earlier-run");
-    expect(
-      countSubagentsAwaitedFromEarlierRuns(
-        [
-          { runId: earlier, status: "running", awaitedByRunId: runId },
-          { runId: earlier, status: "completed", awaitedByRunId: runId },
-          { runId: earlier, status: "running", awaitedByRunId: earlier },
-          { runId: earlier, status: "running" },
-          // Its own row in the run counts it.
-          { runId, status: "running", awaitedByRunId: runId },
-        ],
-        runId,
-      ),
-    ).toBe(1);
-    const withEarlier = (items: ReadonlyArray<OrchestrationV2TurnItem>, repliesShown: boolean) =>
-      countSubagentsBlockingRun(items, runId, (item) => [item], repliesShown, 1);
-    expect(withEarlier([reply("m1")], true)).toBe(1);
-    expect(withEarlier([child("a", "running", false), reply("m1")], true)).toBe(2);
-    expect(withEarlier([reply("m2")], false)).toBe(0);
-  });
-
-  it("stops at an entry that holds no turn item", () => {
-    expect(
-      countSubagentsBlockingRun([[child("a")], null, [child("b")]], runId, (items) => items, true),
-    ).toBe(1);
-    expect(
-      countSubagentsBlockingRun(
-        [[child("a", "running", false)], null, [child("b")]],
-        runId,
-        (items) => items,
-        true,
-      ),
-    ).toBe(2);
-  });
-});
-
-describe("currentSubagentModel", () => {
-  it("follows an app-owned task's own thread and keeps the record otherwise", () => {
-    const claude = ProviderInstanceId.make("claudeAgent");
-    const spawned = {
-      origin: "app_owned" as const,
-      model: "claude-opus-5",
-      providerInstanceId: claude,
-      modelSelection: { instanceId: claude, model: "claude-opus-5", options: [] },
-    };
-    const codex = ProviderInstanceId.make("codex");
-    const switched = {
-      instanceId: codex,
-      model: "gpt-6.2",
-      options: [{ id: "fastMode", value: true }],
-    };
-    expect(currentSubagentModel(spawned, { modelSelection: switched })).toEqual({
-      model: "gpt-6.2",
-      providerInstanceId: codex,
-      modelSelection: switched,
-    });
-    const recorded = {
-      model: spawned.model,
-      providerInstanceId: claude,
-      modelSelection: spawned.modelSelection,
-    };
-    expect(currentSubagentModel(spawned, null)).toEqual(recorded);
-    expect(
-      currentSubagentModel({ ...spawned, origin: "provider_native" }, { modelSelection: switched }),
-    ).toEqual(recorded);
   });
 });
 

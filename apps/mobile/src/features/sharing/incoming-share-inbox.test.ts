@@ -2,11 +2,7 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import type { SharePayload } from "expo-sharing";
 
 import type { IncomingShareDraft } from "./incoming-share-model";
-import {
-  IncomingShareInbox,
-  IncomingShareUnsupportedError,
-  type IncomingShareInboxDependencies,
-} from "./incoming-share-inbox";
+import { IncomingShareInbox, type IncomingShareInboxDependencies } from "./incoming-share-inbox";
 
 const PAYLOAD: SharePayload = {
   shareType: "text",
@@ -164,23 +160,6 @@ describe("IncomingShareInbox", () => {
       draft("share-first", "2026-07-16T07:59:00.000Z"),
     ]);
     expect([...persisted.values()]).toEqual([draft("share-first", "2026-07-16T07:59:00.000Z")]);
-  });
-
-  it("rejects content the composer cannot use with its user-facing reason, and acknowledges it", async () => {
-    const clearPayloads = vi.fn();
-    const { inbox, persisted } = createHarness({
-      clearPayloads,
-      buildDraft: async ({ id, createdAt }) => ({
-        draft: { ...draft(id, createdAt), text: "", warnings: ["''clip.mov'' is too large."] },
-        cleanup: async () => undefined,
-      }),
-    });
-
-    await expect(inbox.refresh({ ingestNative: true })).rejects.toEqual(
-      new IncomingShareUnsupportedError({ message: "''clip.mov'' is too large." }),
-    );
-    expect(clearPayloads).toHaveBeenCalledOnce();
-    expect(persisted.size).toBe(0);
   });
 
   it("durably reserves a share for one project before draft import", async () => {

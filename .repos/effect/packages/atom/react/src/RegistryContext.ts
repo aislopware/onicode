@@ -49,11 +49,6 @@ export const RegistryContext = React.createContext<AtomRegistry.AtomRegistry>(At
   defaultIdleTTL: 400
 }))
 
-// Insertion effects stay active while Activity hides the subtree. Fall back to
-// passive effects on React 19.0/19.1, which lack Activity and skip insertion
-// effect cleanup when a suspended subtree unmounts.
-const useUnmountEffect = "Activity" in (React as object) ? React.useInsertionEffect : React.useEffect
-
 /**
  * Provides a stable `AtomRegistry` to a React subtree, optionally seeding
  * initial atom values and overriding registry scheduling or idle settings.
@@ -71,9 +66,9 @@ const useUnmountEffect = "Activity" in (React as object) ? React.useInsertionEff
  *
  * **Gotchas**
  *
- * Option changes after the first render do not rebuild the registry. The
- * registry stays live while hidden under React `Activity` and is disposed
- * 500 ms after unmount.
+ * Option changes after the first render do not rebuild the registry. When the
+ * provider unmounts, registry disposal is delayed briefly and canceled if the
+ * provider remounts before the timeout fires.
  *
  * @see {@link RegistryContext} for the React context supplied by this provider
  *
@@ -90,21 +85,28 @@ export const RegistryProvider = (options: {
 }) => {
   const ref = React.useRef<{
     readonly registry: AtomRegistry.AtomRegistry
-    timeout?: ReturnType<typeof setTimeout> | undefined
+    timeout?: number | undefined
   }>(null)
-  const state = ref.current ??= {
-    registry: AtomRegistry.make({
-      scheduleTask: options.scheduleTask ?? scheduleTask,
-      initialValues: options.initialValues,
-      timeoutResolution: options.timeoutResolution,
-      defaultIdleTTL: options.defaultIdleTTL
-    })
-  }
-  useUnmountEffect(() => {
-    clearTimeout(state.timeout)
-    return () => {
-      state.timeout = setTimeout(() => state.registry.dispose(), 500)
+  if (ref.current === null) {
+    ref.current = {
+      registry: AtomRegistry.make({
+        scheduleTask: options.scheduleTask ?? scheduleTask,
+        initialValues: options.initialValues,
+        timeoutResolution: options.timeoutResolution,
+        defaultIdleTTL: options.defaultIdleTTL
+      })
     }
-  }, [state])
-  return React.createElement(RegistryContext.Provider, { value: state.registry }, options.children)
+  }
+  React.useEffect(() => {
+    if (ref.current?.timeout !== undefined) {
+      clearTimeout(ref.current.timeout)
+    }
+    return () => {
+      ref.current!.timeout = setTimeout(() => {
+        ref.current?.registry.dispose()
+        ref.current = null
+      }, 500) as any
+    }
+  }, [ref])
+  return React.createElement(RegistryContext.Provider, { value: ref.current.registry }, options?.children)
 }

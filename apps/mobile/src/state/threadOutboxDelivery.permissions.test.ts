@@ -60,6 +60,7 @@ const state = vi.hoisted(() => ({
     session: null,
   },
   config: {
+    shellThreadFamilies: false,
     providers: [{ instanceId: "codex", driver: "codex", models: [] }],
     environment: { capabilities: {} },
   },
@@ -138,7 +139,6 @@ vi.mock("./thread-outbox", async () => {
     storage: {
       load: async () => ({ messages: [], errors: [] }),
       write: async () => {},
-      discardDamaged: async () => undefined,
       remove: state.removeStoredMessage,
     },
   });
@@ -162,6 +162,7 @@ vi.mock("./use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     composerDraftsAtom: Atom.make({}),
+    removeDeliveredCloudQueuedMessage: async () => {},
     appendComposerDraftAttachments: vi.fn(),
     clearComposerDraft: vi.fn(),
     clearComposerDraftContent: vi.fn(),
@@ -263,6 +264,7 @@ beforeEach(() => {
   setOperateGrant("primary", true);
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
+  state.config.shellThreadFamilies = false;
   state.modelUnavailable.mockReset().mockReturnValue(false);
   state.familyMount.mockReset().mockReturnValue(() => {});
   appAtomRegistry.set(state.threadShells, [state.thread]);
@@ -414,6 +416,7 @@ describe("queued task operation access", () => {
 
   it("starts one delivery when mounting a thread family changes the rows mid-pass", async () => {
     setOperateGrant("secondary", true);
+    state.config.shellThreadFamilies = true;
     const subAgentThread = { ...state.thread, id: "sub-agent" };
     // A cached family merges its rows into the shell list as soon as it is mounted.
     state.familyMount.mockImplementationOnce(() => {
@@ -538,37 +541,6 @@ describe("queued task launches", () => {
     await fireRetry();
 
     expect(state.draftText).toBe("Keep this draft separate\nEdited idea");
-    expect(state.start).toHaveBeenCalledOnce();
-    expect(remaining()).toEqual([]);
-  });
-
-  it("does not launch a task deleted while its socket was down", async () => {
-    setOperateGrant("secondary", true);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    state.cleanups.push(() => vi.useRealTimers());
-    const queued = queuedTask();
-    await state.manager.enqueue(queued);
-    const sent = Promise.withResolvers<void>();
-    const reconnected = Promise.withResolvers<void>();
-    const launched: Array<unknown> = [];
-    // Like startThreadTurn: unless the caller opts out, a lost socket waits for the next one.
-    state.start.mockImplementation(async ({ input }) => {
-      sent.resolve();
-      if (input.resendAfterSocketLoss === false) {
-        return AsyncResult.failure(Cause.fail(new Error("Socket is not connected")));
-      }
-      await reconnected.promise;
-      launched.push(input);
-      return AsyncResult.success({});
-    });
-    const drained = runDrain();
-    await sent.promise;
-    await state.manager.remove(queued);
-    reconnected.resolve();
-    await drained;
-    vi.advanceTimersByTime(threadOutboxRetryDelayMs(1));
-
-    expect(launched).toEqual([]);
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
   });

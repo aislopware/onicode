@@ -19,8 +19,6 @@ import {
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Scope from "effect/Scope";
 
 import {
   backgroundCompactionApplyReason,
@@ -454,88 +452,5 @@ describe("BackgroundCompactions", () => {
       expect(yield* compactions.reserve(start)).toBe(true);
       expect(yield* compactions.release(invalidated)).toBe(false);
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
-  );
-
-  it.effect(
-    "reports activeState across starting, preparing, ready, applying, and scoped hold",
-    () =>
-      Effect.gen(function* () {
-        const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(),
-        });
-
-        expect(yield* compactions.reserve(start)).toBe(true);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: true,
-          nativeThreadIds: new Set(),
-        });
-
-        expect(yield* compactions.begin(start, source)).toBe(true);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: true,
-          nativeThreadIds: new Set(),
-        });
-
-        expect(yield* compactions.finish(source, compaction.prepared, {})).toBe(true);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(["native-copy"]),
-        });
-
-        const ready = (yield* compactions.ready(providerThreadId))!;
-        const holdA = yield* Scope.make();
-        const holdB = yield* Scope.make();
-        yield* compactions.hold("native-copy").pipe(Scope.provide(holdA));
-        yield* compactions.hold("native-copy").pipe(Scope.provide(holdB));
-        expect(yield* compactions.take(ready)).toBe(true);
-        expect(yield* compactions.release(ready)).toBe(true);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(["native-copy"]),
-        });
-
-        // Ref-counted hold stays active until every scope closes.
-        yield* Scope.close(holdA, Exit.void);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(["native-copy"]),
-        });
-
-        yield* Scope.close(holdB, Exit.void);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(),
-        });
-      }).pipe(Effect.provide(BackgroundCompactionService.layer)),
-  );
-
-  it.effect(
-    "evicts uninstalled compactions consistently in ready(), reserve(), has(), and forFollowUp()",
-    () =>
-      Effect.gen(function* () {
-        const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
-        let installed = true;
-        const prepared = { ...compaction.prepared, isInstalled: () => installed };
-        expect(yield* compactions.reserve(start)).toBe(true);
-        expect(yield* compactions.begin(start, source)).toBe(true);
-        expect(
-          yield* compactions.forFollowUp(source.providerSessionId, source.providerThreadId),
-        ).toBe(true);
-        expect(yield* compactions.finish(source, prepared, {})).toBe(true);
-        expect(yield* compactions.ready(providerThreadId)).toBeDefined();
-        expect(
-          yield* compactions.forFollowUp(source.providerSessionId, source.providerThreadId),
-        ).toBe(true);
-
-        installed = false;
-        expect(yield* compactions.ready(providerThreadId)).toBeUndefined();
-        expect(
-          yield* compactions.forFollowUp(source.providerSessionId, source.providerThreadId),
-        ).toBe(false);
-        expect(yield* compactions.has(providerThreadId)).toBe(false);
-        expect(yield* compactions.reserve(start)).toBe(true);
-      }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
 });

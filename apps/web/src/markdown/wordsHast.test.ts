@@ -1,7 +1,6 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   escapeAsterisksOutsideMath,
   markdownReferenceDefinitions,
@@ -24,62 +23,13 @@ const wordsHtml = (markdown: string, options: Partial<WordsHastOptions> = {}) =>
 // The chat's syntax in the shapes agents and review bots write it, and raw HTML, with the HTML
 // remark and the chat's plugins rendered for it before Words replaced them.
 const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
-  ["<a x><a></a>/tmp/a.ts", '<p dir="ltr"><a></a><a></a><a href="/tmp/a.ts">/tmp/a.ts</a></p>'],
-  [
-    '<a href="https://example.com">see <a> /tmp/a.ts',
-    '<p dir="ltr"><a href="https://example.com">see &#x3C;a> /tmp/a.ts</a></p>',
-  ],
-  [
-    '<a href="https://example.com/outer">outer <a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
-    '<p dir="ltr"><a href="https://example.com/outer">outer &#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
-  ],
-  [
-    '<a href="https://example.com/outer">outer <a><a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
-    '<p dir="ltr"><a href="https://example.com/outer">outer &#x3C;a>&#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
-  ],
-  [
-    '<a href="https://example.com/outer">outer <b><a><a href="https://example.com/inner">inner</a></b> /tmp/a.ts',
-    '<p dir="ltr"><a href="https://example.com/outer">outer <b>&#x3C;a></b></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
-  ],
-  [
-    '<a href="https://example.com/outer">outer <b><a></b><a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
-    '<p dir="ltr"><a href="https://example.com/outer">outer <b>&#x3C;a></b>&#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
-  ],
-  [
-    '<a href="https://example.com/outer">outer <svg><a href="https://example.com/svg">svg</a></svg><a href="https://example.com/inner">inner</a> /tmp/a.ts',
-    '<p dir="ltr"><a href="https://example.com/outer">outer <a href="https://example.com/svg">svg</a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
-  ],
-  [
-    '<a>x <a href="https://example.com/outer">outer <a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
-    '<p dir="ltr">&#x3C;a>x <a href="https://example.com/outer">outer &#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
-  ],
-  [
-    '<ol start="3">\n<li><a href="https://example.com/a">Alpha</a>\n<li><a href="https://example.com/b">Beta</a>\n</ol>',
-    '<ol start="3" dir="ltr">\n<li><a href="https://example.com/a">Alpha</a>\n</li><li><a href="https://example.com/b">Beta</a>\n</li></ol>',
-  ],
-  [
-    '<ul><li>Outer<ul><li><div><p><a href="https://example.com/a">Alpha</a><li>Beta</ul><li>Next</ul>',
-    '<ul dir="ltr"><li>Outer<ul><li><div><p><a href="https://example.com/a">Alpha</a></p></div></li><li>Beta</li></ul></li><li>Next</li></ul>',
-  ],
-  [
-    "<ul><li><blockquote><li>quoted</li></blockquote><li>next</ul>",
-    '<ul dir="ltr"><li><blockquote><li>quoted</li></blockquote></li><li>next</li></ul>',
-  ],
   [
     "| a | b |\n|:-|-:|\n| `x \\| y` | **2** |\n| 3 |",
     '<table dir="ltr">\n<thead>\n<tr>\n<th align="left">a</th>\n<th align="right">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td align="left"><code data-inline-code="" dir="ltr">x | y</code></td>\n<td align="right"><strong>2</strong></td>\n</tr>\n<tr>\n<td align="left">3</td>\n<td align="right"></td>\n</tr>\n</tbody>\n</table>',
   ],
   [
-    "a | b\n--- | ---\n1 | 2\n\nnot a table",
-    '<table dir="ltr">\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n<p dir="ltr">not a table</p>',
-  ],
-  [
     "- [ ] open\n- [x] done\n- [X]   spaced",
     '<ul class="contains-task-list" dir="ltr">\n<li class="task-list-item"><input type="checkbox" disabled> open</li>\n<li class="task-list-item"><input type="checkbox" checked disabled> done</li>\n<li class="task-list-item"><input type="checkbox" checked disabled>   spaced</li>\n</ul>',
-  ],
-  [
-    "- [ ] open\n\n- [x] done",
-    '<ul class="contains-task-list" dir="ltr">\n<li class="task-list-item">\n<p><input type="checkbox" disabled> open</p>\n</li>\n<li class="task-list-item">\n<p><input type="checkbox" checked disabled> done</p>\n</li>\n</ul>',
   ],
   [
     "See www.example.com/a_(b), https://x.dev/path?q=1. and me@example.com!",
@@ -88,14 +38,6 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   [
     "**已返回总部工作。**据美联社报道\n\n**英伟达宣布恢复其总裁、CEO 和董事职务。**公司于美国当地时间11月23日发布公告",
     '<p dir="ltr"><strong>已返回总部工作。</strong>据美联社报道</p>\n<p dir="ltr"><strong>英伟达宣布恢复其总裁、CEO 和董事职务。</strong>公司于美国当地时间11月23日发布公告</p>',
-  ],
-  [
-    "See https://x.com/dimasike_ and 可以看了：**http://localhost:18780**（已重启）。",
-    '<p dir="ltr">See <a href="https://x.com/dimasike_">https://x.com/dimasike_</a> and 可以看了：<strong><a href="http://localhost:18780">http://localhost:18780</a></strong>（已重启）。</p>',
-  ],
-  [
-    "Angle <https://angle.dev> and (https://paren.dev/x)",
-    '<p dir="ltr">Angle <a href="https://angle.dev">https://angle.dev</a> and (<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="https://paren.dev/x">https://paren.dev/x</a>)</span></p>',
   ],
   [
     "Wrap each cell in a <td> element.\n\nThen add **rows**.\n\n- one\n- two",
@@ -110,44 +52,12 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<blockquote data-alert="note" dir="ltr">\n<p>An alert</p>\n</blockquote>\n<blockquote data-alert="note" dir="ltr">\n<p><strong>Hard</strong> break</p>\n</blockquote>\n<blockquote dir="ltr">\n<p>[!NOTE]<br>Raw inline</p>\n</blockquote>\n<blockquote dir="ltr">\n<p>[!NOTE]<br>\nRaw newline</p>\n</blockquote>\n<blockquote dir="ltr">\n<p>[!warning] lower\ncase</p>\n</blockquote>',
   ],
   [
-    "-      wide\n-      [x](./x.ts) items\n\ntext\n\n-      loose\n\n-      items",
-    '<ul dir="ltr">\n<li>wide</li>\n<li><a href="./x.ts">x</a> items</li>\n</ul>\n<p dir="ltr">text</p>\n<ul dir="ltr">\n<li>\n<p>loose</p>\n</li>\n<li>\n<p>items</p>\n</li>\n</ul>',
-  ],
-  [
-    '-       :codex-file-citation{path="src/a.ts"}\n-       :codex-followup[Run tests]{prompt="Run tests"}',
-    '<ul dir="ltr">\n<li><a href="src/a.ts">a.ts</a></li>\n<li><span>Run tests</span></li>\n</ul>',
-  ],
-  [
-    "> [!TIP]**joined**",
-    '<blockquote dir="ltr">\n<p>[!TIP]<strong>joined</strong></p>\n</blockquote>',
-  ],
-  [
-    "1. one\r\n2. two\r\n\r\n   loose\r\n",
-    '<ol dir="ltr">\n<li>\n<p>one</p>\n</li>\n<li>\n<p>two</p>\n<p>loose</p>\n</li>\n</ol>',
-  ],
-  [
     "&copy; &#x1F600; &bogus; &#0; \\& *a **b** c*",
     '<p dir="ltr">© 😀 &#x26;bogus; � &#x26; <em>a <strong>b</strong> c</em></p>',
   ],
   [
-    "Hard  \nbreak\\\nand `` code ` span ``",
-    '<p dir="ltr">Hard<br>\nbreak<br>\nand <code data-inline-code="" dir="ltr">code ` span</code></p>',
-  ],
-  [
-    '[ref] and [Ref][] and [x][REF]\n\n[ref]: /url "title"',
-    '<p dir="ltr"><a href="/url">ref</a> and <a href="/url">Ref</a> and <a href="/url">x</a></p>',
-  ],
-  [
     "Open [a.ts](./a.ts) and /Users/me/b.ts:3. Run `src/b.ts`.",
     '<p dir="ltr">Open <a href="./a.ts">a.ts</a> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="/Users/me/b.ts:3">/Users/me/b.ts:3</a>.</span> Run <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">src/b.ts</code>.</span></p>',
-  ],
-  [
-    "[a](CURSOR://file/Users/me/a.md:3) [b](vscode://file/C:/a.ts) [c](cursor://anysphere.x/p)",
-    '<p dir="ltr"><a href="cursor://file/Users/me/a.md:3">a</a> <a href="vscode://file/C:/a.ts">b</a> <a href="cursor://anysphere.x/p">c</a></p>',
-  ],
-  [
-    "![one](https://x.dev/1.png)\n![two](https://x.dev/2.png)\nText\n![three](https://x.dev/3.png)",
-    '<p dir="ltr"><img src="https://x.dev/1.png" alt="one"><br>\n<img src="https://x.dev/2.png" alt="two"><br>\nText<br>\n<img src="https://x.dev/3.png" alt="three"></p>',
   ],
   [
     "[.gitignore](.gitignore:3) and [README.md](README.md:3) and [report](file:2026/report.md)",
@@ -160,14 +70,6 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   [
     'Read :codex-file-citation[a.ts]{path="src/a.ts" line_range_start="3"} and [x :codex-file-citation[b]{path="b.ts"}](u).',
     '<p dir="ltr">Read <a href="src/a.ts#L3">a.ts</a> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="u">x :codex-file-citation[b]{path="b.ts"}</a>.</span></p>',
-  ],
-  [
-    ':codex-followup[Ask]{prompt="go"} and :codex-followup[No prompt]{label="x"} stay apart.',
-    '<p dir="ltr"><span>Ask</span> and :codex-followup[No prompt]{label="x"} stay apart.</p>',
-  ],
-  [
-    '::artifact-template{artifact_kind="document" display_name="Doc" skill_directory="/s" skill_name="artifact-template-doc"}\n\n::artifact-template{bad="x"}',
-    '<div data-codex-artifact-template="true" data-artifact-kind="document" data-display-name="Doc" data-skill-directory="/s" data-skill-name="artifact-template-doc"></div>\n<p dir="ltr">::artifact-template{bad="x"}</p>',
   ],
   [
     "[file](C:\\work\\a.ts) and C:\\Users\\me\\.onicode\\shot.png and \\*kept\\*",
@@ -185,54 +87,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     "<details>\n<summary>More</summary>\n\nHidden **bold**\n\n</details>",
     '<details dir="ltr">\n<summary>More</summary>\n<p>Hidden <strong>bold</strong></p>\n</details>',
   ],
-  [
-    'Inline <sup>1</sup> and <img src="a.png" alt="x"> html',
-    '<p dir="ltr">Inline <sup>1</sup> and <img src="a.png" alt="x"> html</p>',
-  ],
-  [
-    '<picture><source media="(prefers-color-scheme: dark)" srcset="d.png"><source media="(prefers-color-scheme: light)" srcset="l.png"><img src="l.png" alt="x"></picture>',
-    '<p><picture><img src="l.png" alt="x" data-dark-src="d.png" data-light-src="l.png" data-standalone></picture></p>',
-  ],
-  [
-    '# H\n\n<picture>\n<source media="(prefers-color-scheme: dark)" srcset="d.png">\n<img src="l.png" alt="x">\n</picture>\n\nP',
-    '<h1 id="user-content-h" dir="ltr">H</h1>\n<picture>\n\n<img src="l.png" alt="x" data-dark-src="d.png" data-standalone>\n</picture>\n<p dir="ltr">P</p>',
-  ],
-  [
-    "<details>\n<summary>⚠️ Outside diff (3)</summary><blockquote>\n\n**a**\n\n</blockquote></details>",
-    '<details dir="ltr">\n<summary>⚠️ Outside diff (3)</summary><blockquote>\n<p><strong>a</strong></p>\n</blockquote></details>',
-  ],
-  [
-    '<div align="center"><img width="837" src="https://x.dev/a.png" title="t" /></div>\n\nafter',
-    '<div align="center"><img width="837" src="https://x.dev/a.png" data-markdown-title="t" data-standalone></div>\n<p dir="ltr">after</p>',
-  ],
-  [
-    'Text <sup>[1](#n)</sup> <sub>x</sub> <br> <a href="https://x.dev" target="_blank">link</a>',
-    '<p dir="ltr">Text <sup><a href="#n">1</a></sup> <sub>x</sub> <br> <a href="https://x.dev">link</a></p>',
-  ],
   ["<!-- hidden -->\nVisible <!-- inline --> text", '\n<p dir="ltr">Visible  text</p>'],
   [
     '<custom-tag>kept text</custom-tag> and <a href="javascript:x">bad</a>',
     '<p dir="ltr">kept text and <a>bad</a></p>',
-  ],
-  [
-    "> <details>\n> <summary>quoted</summary>\n>\n> body\n> </details>",
-    '<blockquote dir="ltr">\n<details>\n<summary>quoted</summary>\n<p>body</p>\n</details>\n</blockquote>',
-  ],
-  [
-    '<ul><li><a href="https://example.com">First</a><li>Second</ul>\n\n<ol><li>a<ul><li>b<li>c</ul><li>d</ol>',
-    '<ul dir="ltr"><li><a href="https://example.com">First</a></li><li>Second</li></ul>\n<ol dir="ltr"><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ol>',
-  ],
-  [
-    "<dl><dt>a<dd>b<div>c<dt>d</dl>\n\n<table><tr><td>a<th>b<tr><td>c</table>",
-    '<dl dir="ltr"><dt>a</dt><dd>b<div>c</div></dd><dt>d</dt></dl>\n<table dir="ltr"><tbody><tr><td>a</td><th>b</th></tr><tr><td>c</td></tr></tbody></table>',
-  ],
-  [
-    "<div><constructor>x</constructor></div>\n\n<table><tr><td>one<tbody><tr><td>two</table>\n\n<ul><li><dialog>one<li>two</ul>",
-    '<div dir="ltr">x</div>\n<table dir="ltr"><tbody><tr><td>one</td></tr></tbody><tbody><tr><td>two</td></tr></tbody></table>\n<ul dir="ltr"><li>one</li><li>two</li></ul>',
-  ],
-  [
-    '<h3 id="x">Raw heading</h3>\n\n## Markdown heading',
-    '<h3 id="user-content-x" dir="ltr">Raw heading</h3>\n<h2 id="user-content-markdown-heading" dir="ltr">Markdown heading</h2>',
   ],
   [
     "Changed **`a.ts`**: and *[b.ts](/b.ts)*, done",
@@ -417,18 +275,6 @@ describe("wordsHast", () => {
     expect(wordsHtml(rawHtml, { breaks: true })).toBe(
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400" data-standalone>\n</p>\n<ul dir="ltr">\n<li>\none\ntwo\n</li>\n</ul>',
     );
-    // A bare raw paragraph looks like a Markdown one in Words' HTML.
-    expect(
-      wordsHtml("`<p>`\nkept\n\n<p>\none\ntwo\n</p>\n\n<P>three\nfour</P>\n\nfive\nsix", {
-        breaks: true,
-      }),
-    ).toBe(
-      '<p dir="ltr"><code data-inline-code="" dir="ltr">&#x3C;p></code><br>\nkept</p>\n<p dir="ltr">\none\ntwo\n</p>\n<p dir="ltr">three\nfour</p>\n<p dir="ltr">five<br>\nsix</p>',
-    );
-    // A `<p>` in a link destination is no raw paragraph, and the others keep their kind.
-    expect(
-      wordsHtml("[a](http://x/<p>)\nb\n\n<p>\none\ntwo\n</p>\n\nc\nd", { breaks: true }),
-    ).toContain('a</a><br>\nb</p>\n<p dir="ltr">\none\ntwo\n</p>\n<p dir="ltr">c<br>\nd</p>');
   });
 
   it("keeps the composer's tildes and list numbers in user messages", () => {
@@ -594,7 +440,7 @@ describe("wordsHast", () => {
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
     expect(html).toContain('style="white-space:pre"> for </text>');
     // A heading slugs math from its TeX, so links GitHub would write still reach it.
-    expect(toHtml(wordsHast("## Energy $E=mc^2$", { ...ASSISTANT, math: true }))).toContain(
+    expect(wordsHtml("## Energy $E=mc^2$", { math: true })).toContain(
       'id="user-content-energy-emc2"',
     );
     for (const [source, expected] of [
@@ -609,22 +455,6 @@ describe("wordsHast", () => {
       expect(userHtml).toBe(expected);
       expect(userHtml).toBe(wordsHtml(source, { extensions: { userMessage: true } }));
     }
-  });
-
-  // A `%` right after text is the percent sign agents mean; after a space or at a line start it
-  // stays a TeX comment. Copying keeps the formula as written.
-  it.each([
-    ["$5%$", "5%", "\\(5%\\)"],
-    ["$x = 5% + 2$", "x=5%+2", "\\(x = 5% + 2\\)"],
-    ["$\\mathrm{3.18% yield}$", "3.18%yield", "\\(\\mathrm{3.18% yield}\\)"],
-    ["$\\text{3.18% yield}$", "3.18% yield", "\\(\\text{3.18% yield}\\)"],
-    ["$$\na % note\n+ b\n$$", "a+b", "\\[\na % note\n+ b\n\\]\n\n"],
-    ["$$\n5% % note \\]\n+ 3\n$$", "5%+3", "\\[\n5% % note \\]\n+ 3\n\\]\n\n"],
-  ])("draws %j's percent signs as written", (markdown, drawn, copied) => {
-    const html = toHtml(wordsHast(markdown, { ...ASSISTANT, math: true }));
-    const glyphs = [...html.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((match) => match[1]);
-    expect(glyphs.join("").normalize("NFKC")).toBe(drawn);
-    expect(html).toContain(`data-markdown-copy="${copied}"`);
   });
 
   it("keeps prose direction separate from inline math", () => {
@@ -658,31 +488,6 @@ describe("wordsHast", () => {
   });
 
   it.each([
-    [
-      "Status ![badge](https://x.dev/b.png)\ncontinues",
-      '<p dir="ltr">Status <img src="https://x.dev/b.png" alt="badge">\ncontinues</p>',
-      '<p dir="ltr">Status <img src="https://x.dev/b.png" alt="badge"><br>\ncontinues</p>',
-    ],
-    [
-      "**Label**\n[![shot](https://x.dev/b.png)](https://x.dev)\ncontinues",
-      '<p dir="ltr"><strong>Label</strong><br>\n<a href="https://x.dev"><img src="https://x.dev/b.png" alt="shot"></a><br>\ncontinues</p>',
-      '<p dir="ltr"><strong>Label</strong><br>\n<a href="https://x.dev"><img src="https://x.dev/b.png" alt="shot"></a><br>\ncontinues</p>',
-    ],
-    [
-      "**Shot** (dark) ![a](https://x.dev/a.png) ![b](https://x.dev/b.png)",
-      '<p dir="ltr"><strong>Shot</strong> (dark)<br>\n<img src="https://x.dev/a.png" alt="a"> <img src="https://x.dev/b.png" alt="b"></p>',
-      '<p dir="ltr"><strong>Shot</strong> (dark)<br>\n<img src="https://x.dev/a.png" alt="a"> <img src="https://x.dev/b.png" alt="b"></p>',
-    ],
-    [
-      "**A favicon ![i](https://x.dev/i.png)** stays inline",
-      '<p dir="ltr"><strong>A favicon <img src="https://x.dev/i.png" alt="i"></strong> stays inline</p>',
-      '<p dir="ltr"><strong>A favicon <img src="https://x.dev/i.png" alt="i"></strong> stays inline</p>',
-    ],
-    [
-      'Status\n<img src="https://x.dev/b.png" />\ncontinues',
-      '<p dir="ltr">Status\n<img src="https://x.dev/b.png">\ncontinues</p>',
-      '<p dir="ltr">Status<br>\n<img src="https://x.dev/b.png"><br>\ncontinues</p>',
-    ],
     [
       "Hard  \nbreak and a\\\nbackslash",
       '<p dir="ltr">Hard<br>\nbreak and a<br>\nbackslash</p>',
@@ -722,24 +527,12 @@ describe("wordsHast", () => {
     );
   });
 
-  it.each([
-    ["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
-    ["See [^note].\n\n[^note]: https://x.dev", []],
-    ["\uFEFF[docs]: https://example.com/guide", ["[docs]: <https://example.com/guide>"]],
-    ["intro\n\n\uFEFF[docs]: https://example.com/guide", []],
-    ['> [a]:\n> https://x.dev "The\n> guide"', ['[a]: <https://x.dev> "The guide"']],
-    ["> [user\n> guide]: https://x.dev", ["[user guide]: <https://x.dev>"]],
-    ["> > [user\r\n>   > guide]: https://x.dev", ["[user guide]: <https://x.dev>"]],
-    ["- [a]: https://x.dev\n\n[A]: https://second.dev", ["[a]: <https://x.dev>"]],
-    ["<div>\n[a]: https://x.dev\n</div>", []],
-    ["- ```\n  [a]: https://x.dev\n  ```", []],
-    ["text\n[a]: https://x.dev", []],
-    ["[doc]: https://example.com\n\nSee [doc].\n\n```js\nx", ["[doc]: <https://example.com>"]],
-    ["[a]: https://x.dev\n\n<!--\nunclosed", ["[a]: <https://x.dev>"]],
-    ["[not\n```\ndef]: x\n```\n\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
-  ])("finds the reference definitions in %j as Words reads them", (markdown, definitions) => {
-    expect(markdownReferenceDefinitions(markdown)).toEqual(definitions);
-  });
+  it.each([["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]]])(
+    "finds the reference definitions in %j as Words reads them",
+    (markdown, definitions) => {
+      expect(markdownReferenceDefinitions(markdown)).toEqual(definitions);
+    },
+  );
 
   it("keeps only math's own SVG elements and attributes", () => {
     const html = toHtml(

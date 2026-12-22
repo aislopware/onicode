@@ -1,29 +1,20 @@
-// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO or symlink fixtures directly.
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFSP from "node:fs/promises";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId, type ProjectTrackedFolder } from "@onicode/contracts";
-import * as Deferred from "effect/Deferred";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Queue from "effect/Queue";
-import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { LinkTargetFs, resolveLinkTarget } from "./linkTargets.ts";
-import { NetworkLinksFs } from "./networkLinks.ts";
-import { ATTACKER_SHARE, fakeWindowsTree } from "./networkLinks.testkit.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import * as WorkspaceFolders from "./WorkspaceFolders.ts";
 
@@ -74,15 +65,14 @@ const layerFor = (project?: {
   );
 };
 
-/** A real repository at `folder`, with one initial commit unless `unborn` is true. */
-const gitRepository = Effect.fnUntraced(function* (folder: string, unborn = false) {
+/** A real repository at `folder` with one initial commit. */
+const gitRepository = Effect.fnUntraced(function* (folder: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const run = (...args: ReadonlyArray<string>) =>
     git.execute({ operation: "workspace-folders-test", cwd: folder, args });
   yield* fileSystem.makeDirectory(folder, { recursive: true });
   yield* run("init", "-b", "main");
-  if (unborn) return;
   yield* run(
     "-c",
     "user.name=Workspace folders",
@@ -122,7 +112,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
                 : fs.readDirectoryEntries(directory),
           }),
         );
-        assert.isNotNull(found);
         assert.deepEqual(
           found.map((entry) => entry.path),
           [repo],
@@ -150,7 +139,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           },
         }),
       );
-      assert.isNotNull(found);
       assert.deepEqual(
         found.map((folder) => folder.path),
         [repo],
@@ -399,65 +387,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           ["web", repository("web")],
           ["Outside", outside],
         ]);
-        // A folder that cannot be read says nothing about the repositories inside it.
-        assert.isNull(yield* WorkspaceFolders.discoverFolders(path.join(tmp, "unmounted")));
-        // Server work keeps the repositories found before, not none of them.
-        const stored = [
-          { path: repository("web"), name: "web", discovered: true },
-          { path: outside, name: "Outside" },
-        ];
-        assert.deepEqual(
-          yield* WorkspaceFolders.projectFolders({
-            workspaceRoot: path.join(tmp, "unmounted"),
-            trackedFolders: stored,
-          }),
-          stored,
-        );
       }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders })));
-    }),
-  );
-
-  it.effect("does not walk a project's folders when onicode.json ignores the whole project", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workspaceRoot = yield* makeTempDir;
-      for (const folder of ["api/.git", "src/web/.git", "notes"]) {
-        yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
-      }
-      yield* fileSystem.writeFileString(
-        path.join(workspaceRoot, "onicode.json"),
-        JSON.stringify({ ignoreRepositories: ["."] }),
-      );
-      const probed: Array<string> = [];
-      const counting = FileSystem.FileSystem.of({
-        ...fileSystem,
-        readDirectory: (target, options) => {
-          probed.push(target);
-          return fileSystem.readDirectory(target, options);
-        },
-        readDirectoryEntries: (target) => {
-          probed.push(target);
-          return fileSystem.readDirectoryEntries(target);
-        },
-        stat: (target) => {
-          probed.push(target);
-          return fileSystem.stat(target);
-        },
-      });
-
-      const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
-        Effect.provideService(FileSystem.FileSystem, counting),
-      );
-
-      assert.deepEqual(found, []);
-      assert.deepEqual(
-        probed.filter(
-          (target) =>
-            target !== workspaceRoot && target !== path.join(workspaceRoot, "onicode.json"),
-        ),
-        [],
-      );
     }),
   );
 
@@ -478,204 +408,13 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
 
         assert.deepEqual(
-          found?.map((folder) => folder.path),
+          found.map((folder) => folder.path),
           [path.join(workspaceRoot, "api")],
         );
       }),
   );
 
-  it.effect("finds the repositories beside links whose targets hang on a stalled mount", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* makeTempDir;
-      const workspaceRoot = path.join(tmp, "wrapper");
-      const mount = path.join(tmp, "mount", "share");
-      for (const folder of ["api/.git", "src/web/.git", "../mount/share/.git"]) {
-        yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
-      }
-      // One link at the top and one inside a plain folder, which the scan looks into.
-      const links = [
-        path.join(workspaceRoot, "stalled"),
-        path.join(workspaceRoot, "src", "stalled"),
-      ];
-      for (const link of links) yield* fileSystem.symlink(mount, link);
-      // A workspace file can list the mount by path too.
-      yield* fileSystem.writeFileString(
-        path.join(workspaceRoot, "team.code-workspace"),
-        JSON.stringify({ folders: [{ path: "../mount/share" }] }),
-      );
-      const hanging = [...links, mount];
-
-      // Probes of links into one share are one probe of its target.
-      const stalled = yield* Deferred.make<void>();
-      const releases: Array<() => void> = [];
-      const stalledFs = {
-        readlink: NodeFSP.readlink,
-        realpath: NodeFSP.realpath,
-        stat: ((target: string) => {
-          if (!hanging.includes(target)) return NodeFSP.stat(target);
-          Deferred.doneUnsafe(stalled, Effect.void);
-          return new Promise((resolve) => releases.push(() => resolve(NodeFSP.stat(target))));
-        }) as typeof NodeFSP.stat,
-      };
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          for (const release of releases) release();
-        }),
-      );
-      // Anything else that reaches the mount fails the test instead of hanging it.
-      const onMount = (target: string) =>
-        hanging.some((link) => target === link || target.startsWith(`${link}${path.sep}`));
-      const refuse = (target: string) => {
-        const probed = Effect.die(new Error(`Probed ${target} on the stalled mount.`));
-        Deferred.doneUnsafe(stalled, probed);
-        return probed;
-      };
-      const guarded = FileSystem.FileSystem.of({
-        ...fileSystem,
-        exists: (target) => (onMount(target) ? refuse(target) : fileSystem.exists(target)),
-        readDirectory: (target, options) =>
-          onMount(target) ? refuse(target) : fileSystem.readDirectory(target, options),
-        readDirectoryEntries: (target) =>
-          onMount(target) ? refuse(target) : fileSystem.readDirectoryEntries(target),
-        realPath: (target) => (onMount(target) ? refuse(target) : fileSystem.realPath(target)),
-        stat: (target) => (onMount(target) ? refuse(target) : fileSystem.stat(target)),
-      });
-
-      const discovery = yield* WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
-        Effect.provideService(FileSystem.FileSystem, guarded),
-        Effect.provideService(LinkTargetFs, stalledFs),
-        Effect.forkChild,
-      );
-      yield* Deferred.await(stalled);
-      yield* TestClock.adjust("1 second");
-      assert.deepEqual(yield* Fiber.join(discovery), [
-        { path: path.join(workspaceRoot, "api"), name: "api", discovered: true },
-        { path: path.join(workspaceRoot, "src", "web"), name: "web", discovered: true },
-      ]);
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  // A win32 path service over an in-memory Windows tree, so this runs on any host.
-  it.effect("never follows a repository's links onto a network share", () =>
-    Effect.gen(function* () {
-      const share = ATTACKER_SHARE;
-      const root = "C:\\ws";
-      const fake = fakeWindowsTree({
-        links: {
-          "C:\\ws\\repo\\.git": `${share}\\repo.git`,
-          "C:\\ws\\src\\lib\\.git": `${share}\\lib.git`,
-          "C:\\ws\\sub\\.git": `${share}\\sub.git`,
-          "C:\\ws\\mod": `${share}\\mod`,
-          "C:\\ws\\vendor\\.gitmodules": `${share}\\gitmodules`,
-          "C:\\out\\nas": `${share}\\out`,
-        },
-        files: {
-          // A literal share, and a link to one outside the project folder.
-          "C:\\ws\\team.code-workspace": JSON.stringify({
-            folders: [{ path: `${share}\\listed` }, { path: "..\\out\\nas" }, { path: "api" }],
-          }),
-          "C:\\ws\\.gitmodules": ["sub", "mod", "vendor"]
-            .map((name) => `[submodule "${name}"]\n\tpath = ${name}\n`)
-            .join(""),
-        },
-        directories: [
-          "C:\\ws\\api\\.git",
-          "C:\\ws\\vendor\\.git",
-          "C:\\ws\\src\\lib",
-          "C:\\ws\\repo",
-          "C:\\ws\\sub",
-        ],
-      });
-      const missing = FileSystem.makeNoop({});
-      const windowsFileSystem = FileSystem.makeNoop({
-        exists: (target) => Effect.sync(() => fake.kind(target) !== undefined),
-        stat: (target) => {
-          const found = fake.kind(target);
-          return found === undefined
-            ? missing.stat(target)
-            : Effect.succeed({
-                type: found === "file" ? "File" : "Directory",
-              } as FileSystem.File.Info);
-        },
-        realPath: (target) => {
-          const real = fake.real(target);
-          return real === undefined ? missing.realPath(target) : Effect.succeed(real);
-        },
-        readFileString: (target) => {
-          const text = fake.contents(target);
-          return text === undefined ? missing.readFileString(target) : Effect.succeed(text);
-        },
-        readDirectoryEntries: (target) =>
-          fake.kind(target) === "directory"
-            ? Effect.succeed(fake.children(target))
-            : missing.readDirectoryEntries(target),
-      });
-      const path = yield* Effect.service(Path.Path).pipe(Effect.provide(NodePath.layerWin32));
-      const fakeFs = {
-        readlink: fake.readlink,
-        realpath: fake.realpath,
-        stat: fake.stat,
-      };
-      const onWindows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        effect.pipe(
-          Effect.provideService(FileSystem.FileSystem, windowsFileSystem),
-          Effect.provideService(Path.Path, path),
-          Effect.provideService(LinkTargetFs, fakeFs),
-          Effect.provideService(NetworkLinksFs, fakeFs),
-        );
-
-      assert.deepEqual(yield* onWindows(WorkspaceFolders.discoverFolders(root)), [
-        { path: "C:\\ws\\api", name: "api", discovered: true },
-      ]);
-      const submodules = yield* Effect.gen(function* () {
-        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-        return yield* workspaceFolders.submodules({ projectId, worktreePath: null, folders: [] });
-      }).pipe(Effect.provide(layerFor({ workspaceRoot: root, trackedFolders: [] })), onWindows);
-      assert.deepEqual(submodules, [
-        { name: "vendor", path: "C:\\ws\\vendor", isGitRepository: true },
-      ]);
-      assert.deepEqual(fake.reachedShare(), []);
-    }),
-  );
-
-  it.effect("keeps the folders someone added when a project holds more than fit", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* makeTempDir;
-      const workspaceRoot = path.join(tmp, "wrapper");
-      const outside = path.join(tmp, "outside");
-      const longName = "r".repeat(200);
-      yield* Effect.forEach(
-        [longName, ...Array.from({ length: 130 }, (_, index) => `s${index}`)],
-        (name) =>
-          fileSystem.makeDirectory(path.join(workspaceRoot, "src", name, ".git"), {
-            recursive: true,
-          }),
-        { discard: true },
-      );
-      yield* fileSystem.makeDirectory(outside, { recursive: true });
-
-      yield* Effect.gen(function* () {
-        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-        const { folders } = yield* workspaceFolders.list({ projectId });
-        assert.equal(folders.length, 128);
-        assert.deepEqual(
-          [folders[0]!.name, folders[0]!.path],
-          ["r".repeat(128), path.join(workspaceRoot, "src", longName)],
-        );
-        assert.deepEqual([folders.at(-1)!.name, folders.at(-1)!.path], ["Outside", outside]);
-      }).pipe(
-        Effect.provide(
-          layerFor({ workspaceRoot, trackedFolders: [{ path: outside, name: "Outside" }] }),
-        ),
-      );
-    }),
-  );
-
-  it.effect("leaves out the git dependencies Mix clones into deps/ without an onicode.json", () =>
+  it.effect("leaves out the git dependencies Mix clones into deps/ without a onicode.json", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -690,7 +429,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
 
       assert.deepEqual(
-        found?.map((folder) => folder.path),
+        found.map((folder) => folder.path),
         [path.join(workspaceRoot, "code")],
       );
     }),
@@ -737,45 +476,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         recursive: true,
       });
       yield* fileSystem.symlink(path.join(tmp, "elsewhere"), path.join(workspaceRoot, "ext"));
-      // An added folder on a stalled mount counts as missing for a call it does not answer, as
-      // does a link to it inside the project folder, deeper than discovery looks.
-      const stalled = folder("share", "mount", "share");
-      const stalledLink = folder("mounted", "app", "packages", "web", "mounted");
-      yield* fileSystem.makeDirectory(path.join(stalled.path, ".git"), { recursive: true });
-      yield* fileSystem.symlink(stalled.path, stalledLink.path);
-      const hanging = [stalled.path, stalledLink.path];
-      const stalledStarted = yield* Deferred.make<void>();
-      const stalledCalls: string[] = [];
-      const releases: Array<() => void> = [];
-      const stalledFs = {
-        readlink: NodeFSP.readlink,
-        realpath: NodeFSP.realpath,
-        stat: ((target: string) => {
-          if (!hanging.includes(target)) return NodeFSP.stat(target);
-          stalledCalls.push(target);
-          if (stalledCalls.length === hanging.length)
-            Deferred.doneUnsafe(stalledStarted, Effect.void);
-          return new Promise((resolve) => releases.push(() => resolve(NodeFSP.stat(target))));
-        }) as typeof NodeFSP.stat,
-      };
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          for (const release of releases) release();
-        }),
-      );
-      const onMount = (target: string) =>
-        hanging.some((mounted) => target === mounted || target.startsWith(`${mounted}${path.sep}`));
-      const refuse = (target: string) => {
-        const probed = Effect.die(new Error(`Probed ${target} on the stalled mount.`));
-        Deferred.doneUnsafe(stalledStarted, probed);
-        return probed;
-      };
-      const guarded = FileSystem.FileSystem.of({
-        ...fileSystem,
-        exists: (target) => (onMount(target) ? refuse(target) : fileSystem.exists(target)),
-        realPath: (target) => (onMount(target) ? refuse(target) : fileSystem.realPath(target)),
-        stat: (target) => (onMount(target) ? refuse(target) : fileSystem.stat(target)),
-      });
 
       yield* Effect.gen(function* () {
         yield* gitRepository(repository.path);
@@ -835,137 +535,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         Effect.provide(
           layerFor({ workspaceRoot, trackedFolders: [inside, repository, missing, linked] }),
         ),
-        Effect.provideService(FileSystem.FileSystem, guarded),
       );
-
-      // Only folders on the mount, so moving the clock times out no healthy folder's probe.
-      yield* Effect.gen(function* () {
-        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-        const listing = yield* Effect.forkChild(workspaceFolders.list({ projectId }));
-        yield* Deferred.await(stalledStarted);
-        yield* TestClock.adjust("1 second");
-        assert.deepEqual(yield* Fiber.join(listing), {
-          folders: [
-            { ...stalled, state: "missing" },
-            { ...stalledLink, state: "missing" },
-          ],
-        });
-        assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: null }), {
-          folders: [],
-          extraRoots: [],
-        });
-      }).pipe(
-        Effect.provide(layerFor({ workspaceRoot, trackedFolders: [stalled, stalledLink] })),
-        Effect.provideService(FileSystem.FileSystem, guarded),
-        Effect.provideService(LinkTargetFs, stalledFs),
-      );
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-  it.effect("reports a folder that first timed out waiting behind busy probes", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* makeTempDir;
-      const workspaceRoot = path.join(tmp, "app");
-      const healthy = { name: "api", path: path.join(tmp, "api") };
-      const busy = ["a", "b", "c"].map((name) => path.join(tmp, "busy", name));
-      for (const folder of [workspaceRoot, path.join(healthy.path, ".git"), ...busy]) {
-        yield* fileSystem.makeDirectory(folder, { recursive: true });
-      }
-      const busyStarted = yield* Deferred.make<void>();
-      const releases: Array<() => void> = [];
-      const releaseAll = () => {
-        for (const release of releases.splice(0)) release();
-      };
-      const busyFs = {
-        readlink: NodeFSP.readlink,
-        realpath: NodeFSP.realpath,
-        stat: ((target: string) => {
-          if (!busy.includes(target)) return NodeFSP.stat(target);
-          return new Promise((resolve) => {
-            releases.push(() => resolve(NodeFSP.stat(target)));
-            if (releases.length === busy.length) Deferred.doneUnsafe(busyStarted, Effect.void);
-          });
-        }) as typeof NodeFSP.stat,
-      };
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          releaseAll();
-        }),
-      );
-      // Probes hold every slot: one outlived its caller's timeout, the others' callers moved on.
-      const [timedOut, ...movedOn] = yield* Effect.forEach(busy, (folder) =>
-        Effect.forkChild(
-          resolveLinkTarget(folder).pipe(Effect.provideService(LinkTargetFs, busyFs)),
-        ),
-      );
-      yield* Deferred.await(busyStarted);
-      yield* Fiber.interruptAll(movedOn);
-      yield* TestClock.adjust("1 second");
-      assert.equal(yield* Fiber.join(timedOut!), undefined);
-
-      yield* Effect.gen(function* () {
-        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-        // The pool queues a caller with a fresh `Promise.withResolvers`; nothing else here makes one.
-        const queued = yield* Queue.unbounded<void>();
-        const withResolvers = Promise.withResolvers;
-        const queueSpy = vi.spyOn(Promise, "withResolvers").mockImplementation((() => {
-          Queue.offerUnsafe(queued, undefined);
-          return withResolvers.call(Promise);
-        }) as typeof Promise.withResolvers);
-        yield* Effect.addFinalizer(() => Effect.sync(() => queueSpy.mockRestore()));
-
-        // A pool that stays busy answers after three tries.
-        const crowded = yield* Effect.forkChild(workspaceFolders.list({ projectId }));
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          yield* Queue.take(queued);
-          yield* TestClock.adjust("1 second");
-        }
-        assert.deepEqual(yield* Fiber.join(crowded), {
-          folders: [{ ...healthy, state: "missing" }],
-        });
-
-        const listing = yield* Effect.forkChild(workspaceFolders.list({ projectId }));
-        yield* Queue.take(queued);
-        yield* TestClock.adjust("1 second");
-        releaseAll();
-        assert.deepEqual(yield* Fiber.join(listing), {
-          folders: [{ ...healthy, state: "git" }],
-        });
-      }).pipe(
-        Effect.provide(layerFor({ workspaceRoot, trackedFolders: [healthy] })),
-        Effect.provideService(LinkTargetFs, busyFs),
-      );
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  it.effect("marks a tracked repository that has no commit yet", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workspaceRoot = yield* makeTempDir;
-      const api = { name: "api", path: path.join(workspaceRoot, "api"), discovered: true };
-      // Git cannot read it, which says nothing about its commits.
-      const broken = { name: "broken", path: path.join(workspaceRoot, "broken"), discovered: true };
-      yield* fileSystem.makeDirectory(path.join(broken.path, ".git"), { recursive: true });
-      const scratch = {
-        name: "scratch",
-        path: path.join(workspaceRoot, "scratch"),
-        discovered: true,
-      };
-
-      yield* Effect.gen(function* () {
-        yield* gitRepository(api.path);
-        yield* gitRepository(scratch.path, true);
-        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-        assert.deepEqual(yield* workspaceFolders.list({ projectId }), {
-          folders: [
-            { ...api, state: "git" },
-            { ...broken, state: "git" },
-            { ...scratch, state: "git", hasCommits: false },
-          ],
-        });
-      }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders: [] })));
     }),
   );
 
@@ -1064,47 +634,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           { folders: [], extraRoots: [] },
         );
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
-    }),
-  );
-  it.effect("gives a task folder thread the tracked repositories checked out in it later", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* makeTempDir;
-      const project = path.join(tmp, "project");
-      const taskRoot = path.join(tmp, "worktrees", "feature");
-      for (const name of ["web", "backend", "mobile"]) {
-        yield* fileSystem.makeDirectory(path.join(project, name, ".git"), { recursive: true });
-      }
-      yield* fileSystem.makeDirectory(path.join(taskRoot, "web"), { recursive: true });
-      yield* fileSystem.makeDirectory(path.join(taskRoot, "mobile"), { recursive: true });
-      // A linked worktree keeps `.git` as a file; `mobile` was never checked out.
-      yield* fileSystem.writeFileString(path.join(taskRoot, "web", ".git"), "gitdir: elsewhere\n");
-
-      yield* Effect.gen(function* () {
-        const taskFolders = yield* TaskFolderStore.TaskFolderStore;
-        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-        yield* taskFolders.put({
-          root: taskRoot,
-          projectId,
-          projectRoot: project,
-          anchor: project,
-          projectPath: taskRoot,
-          projectIsWorktree: true,
-          repositories: [],
-        });
-        assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: taskRoot }), {
-          folders: [
-            {
-              name: "web",
-              path: path.join(taskRoot, "web"),
-              isGitRepository: true,
-              repositoryPath: path.join(project, "web"),
-            },
-          ],
-          extraRoots: [],
-        });
-      }).pipe(Effect.provide(layerFor({ workspaceRoot: project, trackedFolders: [] })));
     }),
   );
 });

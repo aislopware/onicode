@@ -1,7 +1,8 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
+import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
-import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -10,8 +11,6 @@ import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 import DocumentPages from "./DocumentPages";
 import { FileSurfaceNotice, selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import type { OfficeWorkerResult } from "./officePreviewProtocol";
-import { LineCappedText, lineCappedText, useMoreCharactersLabel } from "./shownText";
-import { notebookCellFileName, selectMountedNotebookOutputs } from "./NotebookPreview.logic";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedPositions = createPositionMemory<{
@@ -23,6 +22,20 @@ const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > div
 
 // Saved notebooks must not load URLs or turn authored links into app actions.
 const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
+
+const FORMAT_TO_EXTENSION = new Map<string, string>();
+for (const [extension, format] of Object.entries(EXTENSION_TO_FILE_FORMAT)) {
+  if (format && !FORMAT_TO_EXTENSION.has(format)) FORMAT_TO_EXTENSION.set(format, extension);
+}
+
+function notebookCellFileName(kind: "code" | "raw", language: string) {
+  if (kind !== "code") return "cell.txt";
+  const normalized = language.toLowerCase();
+  if (/^c\+\+\d*$/.test(normalized)) return "cell.cpp";
+  if (normalized === "c#") return "cell.cs";
+  if (normalized === "f#") return "cell.fs";
+  return `cell.${FORMAT_TO_EXTENSION.get(normalized) ?? normalized}`;
+}
 
 function NotebookSource(props: { readonly name: string; readonly text: string }) {
   const [height, setHeight] = useState(() =>
@@ -43,9 +56,8 @@ export default function NotebookPreview(props: {
   readonly sizeBytes?: number | undefined;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
   const messages = useMessages();
-  const more = useMoreCharactersLabel();
+  const locale = useFormattingLocale();
   const positionKey = useContext(PreviewPositionKey);
   const [saved] = useState(() => savedPositions.get(positionKey));
   const [visible, setVisible] = useState(saved?.visible ?? 20);
@@ -98,7 +110,12 @@ export default function NotebookPreview(props: {
         if (entry.isIntersecting) candidates.add(entry.target);
         else candidates.delete(entry.target);
       }
-      const next = selectMountedNotebookOutputs(inView, nearby, active);
+      // Mount every visible output. Only preload while the total is below 16.
+      const next = new Set(inView);
+      for (const node of nearby) {
+        if (next.size >= 16) break;
+        next.add(node);
+      }
       const departing = [...active].filter((node) => !next.has(node));
       if (active.size === next.size && departing.length === 0) return;
       const measured = departing
@@ -124,116 +141,126 @@ export default function NotebookPreview(props: {
   return (
     <>
       <div
-        className="border-b border-border px-3 py-2 text-xs text-muted-foreground tabular-nums"
+        className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
         role="status"
       >
-        {gt`${plural({ count: props.notebook.cells.length }, { one: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cell`, other: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cells` })}`}{" "}
+        {gt`${plural(
+          { count: props.notebook.cells.length },
+          {
+            one: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cell`,
+            other: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cells`,
+          },
+        )}`}{" "}
         · {props.notebook.language}
         {props.sizeBytes !== undefined
-          ? ` · ${props.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(props.sizeBytes, locale, messages)}`
+          ? ` · ${props.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(props.sizeBytes, messages, locale)}`
           : ""}
       </div>
       <FileSurfaceNotice>
         <T>Saved outputs only. Code is never executed.</T>
       </FileSurfaceNotice>
-      {props.notebook.cells.length === 0 ? (
-        <p className="flex flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
-          <T>This notebook is empty.</T>
-        </p>
-      ) : (
+      <div
+        ref={scroll}
+        className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto"
+        onKeyDown={selectRenderedContentOnSelectAll}
+        onScroll={(event) => savePosition(event.currentTarget, visible)}
+      >
         <div
-          ref={scroll}
-          className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto"
-          onKeyDown={selectRenderedContentOnSelectAll}
-          onScroll={(event) => savePosition(event.currentTarget, visible)}
+          tabIndex={-1}
+          aria-keyshortcuts="Space Shift+Space"
+          className="min-h-full outline-none"
         >
-          <div
-            tabIndex={-1}
-            aria-keyshortcuts="Space Shift+Space"
-            className="min-h-full outline-none"
-          >
-            <div className="mx-auto max-w-4xl space-y-5 px-5 py-6">
-              {props.notebook.cells.slice(0, visible).map((cell, index) => (
-                <section
-                  key={index}
-                  aria-label={gt`Cell ${{ number: String(index + 1) }}`}
-                  className="min-w-0 overflow-hidden rounded-md border border-border"
-                >
-                  <div className="border-b border-border bg-muted px-3 py-1.5 text-xs text-muted-foreground">
-                    {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
-                  </div>
-                  {cell.kind === "markdown" ? (
-                    <ChatMarkdown
-                      text={lineCappedText(cell.source, more)}
-                      cwd={undefined}
-                      parseRawHtml={false}
-                      extensions={NOTEBOOK_MARKDOWN}
-                      className="px-4 py-3"
-                    />
-                  ) : cell.source.trim() ? (
-                    <NotebookSource
-                      name={notebookCellFileName(cell.kind, props.notebook.language)}
-                      text={cell.source}
-                    />
-                  ) : null}
-                  {cell.outputs.map((output, outputIndex) => {
-                    const key = `${index}-${outputIndex}`;
-                    const mounted = outputView.mounted.has(key);
-                    const estimatedHeight = outputView.heights.get(key) ?? 80;
-                    return (
-                      <div
-                        key={outputIndex}
-                        data-notebook-output={output.kind === "html" ? key : undefined}
-                        className="box-content border-t border-border"
-                        style={{
-                          minHeight:
-                            output.kind === "html" && !mounted ? estimatedHeight : undefined,
-                        }}
-                      >
-                        {output.kind === "html" ? (
-                          mounted ? (
-                            <DocumentPages
-                              html={output.text}
-                              name={gt`Cell ${{ number: String(index + 1) }} HTML output`}
-                              output
-                              estimatedOutputHeight={estimatedHeight}
-                            />
-                          ) : null
-                        ) : output.kind === "image" ? (
-                          <img
-                            src={output.text}
-                            alt={gt`Cell ${{ number: String(index + 1) }} output`}
-                            loading="lazy"
-                            className="max-h-96 max-w-full p-4 object-contain"
-                          />
-                        ) : (
-                          <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">
-                            <LineCappedText text={output.text} more={more} />
-                          </pre>
-                        )}
-                      </div>
-                    );
-                  })}
-                </section>
-              ))}
-              {visible < props.notebook.cells.length ? (
-                <div className="select-none">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      if (scroll.current) savePosition(scroll.current, visible + 20);
-                      setVisible(visible + 20);
-                    }}
-                  >
-                    {gt`${plural({ count: props.notebook.cells.length - visible }, { one: part`Show more cells (${{ count: props.notebook.cells.length - visible }} remaining)`, other: part`Show more cells (${{ count: props.notebook.cells.length - visible }} remaining)` })}`}
-                  </Button>
+          <div className="mx-auto max-w-4xl space-y-5 px-5 py-6">
+            {props.notebook.cells.slice(0, visible).map((cell, index) => (
+              <section
+                key={index}
+                aria-label={gt`Cell ${{ number: String(index + 1) }}`}
+                className="min-w-0 overflow-hidden rounded-md border border-border/60"
+              >
+                <div className="border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+                  {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
                 </div>
-              ) : null}
-            </div>
+                {cell.kind === "markdown" ? (
+                  <ChatMarkdown
+                    text={cell.source}
+                    cwd={undefined}
+                    parseRawHtml={false}
+                    extensions={NOTEBOOK_MARKDOWN}
+                    className="px-4 py-3"
+                  />
+                ) : cell.source.trim() ? (
+                  <NotebookSource
+                    name={notebookCellFileName(cell.kind, props.notebook.language)}
+                    text={cell.source}
+                  />
+                ) : null}
+                {cell.outputs.map((output, outputIndex) => {
+                  const key = `${index}-${outputIndex}`;
+                  const mounted = outputView.mounted.has(key);
+                  const estimatedHeight = outputView.heights.get(key) ?? 80;
+                  return (
+                    <div
+                      key={outputIndex}
+                      data-notebook-output={output.kind === "html" ? key : undefined}
+                      className="box-content border-t border-border/60"
+                      style={{
+                        minHeight: output.kind === "html" && !mounted ? estimatedHeight : undefined,
+                      }}
+                    >
+                      {output.kind === "html" ? (
+                        mounted ? (
+                          <DocumentPages
+                            html={output.text}
+                            name={gt`Cell ${{ number: String(index + 1) }} HTML output`}
+                            output
+                            estimatedOutputHeight={estimatedHeight}
+                          />
+                        ) : null
+                      ) : output.kind === "image" ? (
+                        <img
+                          src={output.text}
+                          alt={gt`Cell ${{ number: String(index + 1) }} output`}
+                          loading="lazy"
+                          className="max-h-96 max-w-full p-4 object-contain"
+                        />
+                      ) : (
+                        <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">
+                          {output.text}
+                        </pre>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+            ))}
+            {props.notebook.cells.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                <T>This notebook is empty.</T>
+              </p>
+            ) : null}
+            {visible < props.notebook.cells.length ? (
+              <div className="select-none">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (scroll.current) savePosition(scroll.current, visible + 20);
+                    setVisible(visible + 20);
+                  }}
+                >
+                  {gt`${plural(
+                    { count: props.notebook.cells.length - visible },
+                    {
+                      one: part`Show more cells (${{ count: props.notebook.cells.length - visible }} remaining)`,
+                      other: part`Show more cells (${{ count: props.notebook.cells.length - visible }} remaining)`,
+                    },
+                  )}`}
+                </Button>
+              </div>
+            ) : null}
           </div>
         </div>
-      )}
+      </div>
     </>
   );
 }

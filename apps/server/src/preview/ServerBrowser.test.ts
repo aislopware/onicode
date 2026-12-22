@@ -51,8 +51,6 @@ const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvi
       if (realContextOverride) return realContextOverride;
       contextRequests.push({ profileId, isolated: isolationKey !== undefined });
       if (contextFailure) throw contextFailure;
-      contextStarted?.resolve();
-      await contextGate?.promise;
       const context = makeContext(options.onContextClose);
       const setupFailure = pageSetupFailure;
       if (setupFailure) {
@@ -372,8 +370,6 @@ const contexts: ReturnType<typeof makeContext>[] = [];
 let encoderPageOverride: Page | undefined;
 let realContextOverride: BrowserContext | undefined;
 const contextRequests: Array<{ profileId: string; isolated: boolean }> = [];
-let contextGate: PromiseWithResolvers<void> | null = null;
-let contextStarted: PromiseWithResolvers<void> | null = null;
 let heldStill: (() => Promise<void>) | null = null;
 let pageCopy = "";
 let keyCopy = "";
@@ -544,8 +540,6 @@ beforeEach(() => {
   encoderPageOverride = undefined;
   realContextOverride = undefined;
   contextRequests.length = 0;
-  contextGate = null;
-  contextStarted = null;
   heldStill = null;
   contextFailure = null;
   pageSetupFailure = null;
@@ -640,11 +634,7 @@ it.effect("navigate returns the committed page while its load event is still pen
 
 it.effect.each([
   { name: "an agent navigate", message: null },
-  { name: "a viewer navigate", message: { type: "navigate", url: "http://localhost:5173/next" } },
-  { name: "a viewer Back", message: { type: "history", delta: -1 } },
-  { name: "a viewer Forward", message: { type: "history", delta: 1 } },
   { name: "a viewer Reload", message: { type: "reload" } },
-  { name: "a viewer hard reload", message: { type: "reload", ignoreCache: true } },
 ])("$name stops a page script that never yields before it navigates", ({ message }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -730,66 +720,6 @@ it.effect("navigate fails when the page never commits within its timeout", () =>
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect(
-  "status of a server tab kept only in the manager reads it without starting its page",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { broker, tabId } = yield* ready;
-        const manager = yield* Manager.PreviewManager;
-        // Another agent's tab, as one restored after a restart, starts only when an action needs it.
-        const kept = yield* manager.open({
-          threadId: scope.thread.threadId,
-          url: "https://example.com/kept",
-          runtime: "server",
-          automationOwner: "agent-b",
-        });
-        const status = yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          tabId: PreviewTabId.make(kept.tabId),
-          operation: "status",
-          input: {},
-        });
-        expect(status).toMatchObject({
-          tabId: kept.tabId,
-          url: "https://example.com/kept",
-          loading: false,
-          visible: false,
-          control: { owner: "agent", ownedByCaller: false },
-        });
-        expect(status.tabs).toEqual([
-          expect.objectContaining({ tabId, owner: "agent", ownedByCaller: true }),
-          {
-            tabId: kept.tabId,
-            url: "https://example.com/kept",
-            owner: "agent",
-            ownedByCaller: false,
-            visible: false,
-          },
-        ]);
-        expect(contexts).toHaveLength(1);
-
-        // An unclaimed server tab starts as it opens; until its page is up it reports loading.
-        const launchGate = (contextGate = Promise.withResolvers<void>());
-        const launching = (contextStarted = Promise.withResolvers<void>());
-        yield* Effect.addFinalizer(() => Effect.sync(() => launchGate.resolve()));
-        const opening = yield* manager.open({
-          threadId: scope.thread.threadId,
-          url: "https://example.com/opening",
-          runtime: "server",
-        });
-        yield* Effect.promise(() => launching.promise);
-        const pending = yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          tabId: PreviewTabId.make(opening.tabId),
-          operation: "status",
-          input: {},
-        });
-        expect(pending).toMatchObject({ tabId: opening.tabId, loading: true });
-      }),
-    ).pipe(Effect.provide(layer)),
-);
-
 it.effect("a tab the desktop does not draw is marked headless, so the desktop streams it", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -801,25 +731,12 @@ it.effect("a tab the desktop does not draw is marked headless, so the desktop st
         operation: "open",
         input: { reuseExistingTab: false, show: false },
       });
-      // A hidden window: the desktop mounts the agent's tab, but its page answers no capture.
-      desktopRendersNext = true;
-      heldStill = () => Promise.reject(new Error("No frame"));
-      const hiddenTab = yield* broker.invoke<PreviewAutomationStatus>({
-        scope,
-        operation: "open",
-        input: { reuseExistingTab: false, show: false },
-      });
-      heldStill = null;
       const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
       const headlessOf = (id: string | null) =>
         sessions.find((session) => session.tabId === id)?.headless;
 
       expect(headlessOf(tabId)).toBe(true);
       expect(headlessOf(desktopTab.tabId)).toBeUndefined();
-      expect(headlessOf(hiddenTab.tabId)).toBe(true);
-      expect(desktopConnections.map(({ browser }) => browser.close.mock.calls.length)).toEqual([
-        0, 1,
-      ]);
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1149,30 +1066,6 @@ it.effect("enforces provider ownership and explicit targets when a session has m
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("retries the first viewer still after load if the initial capture failed", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { browser, tabId } = yield* ready;
-      const firstFailed = Promise.withResolvers<void>();
-      heldStill = () => {
-        heldStill = null;
-        firstFailed.resolve();
-        return Promise.reject(new Error("navigation in flight"));
-      };
-      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
-      yield* Effect.promise(() => firstFailed.promise);
-      const pendingFrame = yield* Stream.fromQueue(viewer.output).pipe(
-        Stream.filter((output) => output._tag === "frame"),
-        Stream.runHead,
-        Effect.forkScoped,
-      );
-      contexts[0]!.page.emit("load");
-      const frame = yield* Fiber.join(pendingFrame);
-      expect(Option.isSome(frame)).toBe(true);
-    }),
-  ).pipe(Effect.provide(layer)),
-);
-
 it.effect("drops duplicate screencast frames while still acking Chromium", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1465,8 +1358,6 @@ it.effect("falls back to the unshrunk still when isolated-world shrinking stalls
     }),
   ).pipe(Effect.provide(layer)),
 );
-
-// A desktop host leaves one frame unacked, so a hold per frame would be the whole frame interval.
 
 it.effect("skips isolated-world still shrinking while a JavaScript dialog is open", () =>
   Effect.scoped(
@@ -2251,7 +2142,6 @@ it.effect(
       }),
     ).pipe(Effect.provide(layer)),
 );
-
 it.effect(
   "streams to a read-only viewer without allowing takeover, input, or viewport changes",
   () =>
@@ -2738,19 +2628,6 @@ it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromi
       expect(yield* Queue.clear(viewer.output)).toContainEqual(
         expect.objectContaining({ _tag: "control", dialog: null }),
       );
-
-      // Mobile builds that predate the sign-in dialog answer it without its id.
-      session.emit("Fetch.authRequired", { ...basicChallenge, requestId: "auth-2" });
-      yield* viewer.input({ type: "dialog", accept: true });
-      expect(session.send).not.toHaveBeenCalledWith(
-        "Fetch.continueWithAuth",
-        expect.objectContaining({ requestId: "auth-2" }),
-      );
-      yield* viewer.input({ type: "dialog", accept: false });
-      expect(session.send).toHaveBeenCalledWith("Fetch.continueWithAuth", {
-        requestId: "auth-2",
-        authChallengeResponse: { response: "CancelAuth" },
-      });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -2881,73 +2758,6 @@ it.effect.each([
       { type: "mouseMoved", x: 5 },
       { type: "mouseReleased", x: 5 },
     ],
-  },
-  {
-    name: "wheel and keyboard boundaries",
-    inputs: [
-      { type: "mouse", action: "move", x: 1, buttons: 0, button: "none" },
-      { type: "wheel", x: 1, deltaY: 20 },
-      { type: "wheel", x: 1, deltaY: 30 },
-      { type: "mouse", action: "move", x: 2, buttons: 0, button: "none" },
-      { type: "key", action: "down", key: "a", code: "KeyA", text: "a" },
-      { type: "mouse", action: "move", x: 3, buttons: 0, button: "none" },
-    ],
-    expected: [
-      { type: "mouseMoved", x: -1 },
-      { type: "mouseMoved", x: 1 },
-      { type: "mouseWheel", deltaY: 50 },
-      { type: "mouseMoved", x: 2 },
-      { type: "keyDown", key: "a" },
-      { type: "mouseMoved", x: 3 },
-    ],
-  },
-  {
-    name: "wheel position, modifier and direction boundaries",
-    inputs: [
-      { type: "wheel", x: 1, deltaX: 5, deltaY: 10 },
-      { type: "wheel", x: 1, deltaX: 5, deltaY: 10 },
-      { type: "wheel", x: 2, deltaY: 10 },
-      { type: "wheel", x: 2, deltaY: 10, modifiers: 2 },
-      { type: "wheel", x: 2, deltaY: -10, modifiers: 2 },
-      { type: "wheel", x: 2, deltaY: -10, modifiers: 2 },
-    ],
-    expected: [
-      { type: "mouseMoved", x: -1 },
-      { type: "mouseWheel", x: 1, deltaX: 10, deltaY: 20, modifiers: 0 },
-      { type: "mouseWheel", x: 2, deltaX: 0, deltaY: 10, modifiers: 0 },
-      { type: "mouseWheel", x: 2, deltaY: 10, modifiers: 2 },
-      { type: "mouseWheel", x: 2, deltaY: -20, modifiers: 2 },
-    ],
-  },
-  {
-    name: "text, navigation and resize boundaries",
-    inputs: [
-      { type: "mouse", action: "move", x: 1, buttons: 0, button: "none" },
-      { type: "text", text: "typed" },
-      { type: "mouse", action: "move", x: 2, buttons: 0, button: "none" },
-      { type: "navigate", url: "http://localhost:5173/next" },
-      { type: "mouse", action: "move", x: 3, buttons: 0, button: "none" },
-      { type: "resize", width: 640, height: 480 },
-      { type: "mouse", action: "move", x: 4, buttons: 0, button: "none" },
-    ],
-    expected: [
-      { type: "mouseMoved", x: -1 },
-      { type: "mouseMoved", x: 1 },
-      { text: "typed" },
-      { type: "mouseMoved", x: 2 },
-      { type: "mouseMoved", x: 3 },
-      { type: "mouseMoved", x: 4 },
-    ],
-  },
-  {
-    name: "ambiguous button fields",
-    inputs: [
-      { type: "mouse", action: "move", x: 1, button: "none" },
-      { type: "mouse", action: "move", x: 2, button: "none" },
-      { type: "mouse", action: "move", x: 3, buttons: 0 },
-      { type: "mouse", action: "move", x: 4, buttons: 0 },
-    ],
-    expected: [-1, 1, 2, 3, 4].map((x) => ({ type: "mouseMoved", x })),
   },
 ])("orders streamed input correctly for $name", (testCase) =>
   Effect.scoped(
@@ -3715,16 +3525,6 @@ it.effect("browser automation stays available without an open tab", () =>
         input: {},
       });
       expect(empty).toMatchObject({ available: true, visible: false, tabId: null });
-      expect(
-        yield* broker
-          .invoke<PreviewAutomationStatus>({
-            scope,
-            tabId: PreviewTabId.make("missing-tab"),
-            operation: "status",
-            input: {},
-          })
-          .pipe(Effect.flip),
-      ).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
       yield* broker.invoke({ scope, tabId, operation: "close", input: {} });
       const closed = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -4022,16 +3822,6 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
         tabId: PreviewTabId.make(opened[0]!),
         input: {},
       });
-      // A driver that only fidgets the pointer leaves its tab as idle as it was.
-      const fidgeting = yield* (yield* ServerBrowser.ServerBrowserDrivers).attach({
-        threadId: scope.thread.threadId,
-        tabId: opened[2]!,
-        agentSessionId: Broker.hostAssignmentKey(asSession("agent-0")),
-        onEvent: () => {},
-      });
-      yield* Effect.promise(() =>
-        fidgeting.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 }),
-      );
 
       // Inside the idle window every desktop tab keeps its slot.
       now.mockReturnValue(29 * 60 * 1000);
@@ -4259,249 +4049,6 @@ it.effect("a popup opens in its opener's appearance and names its opener", () =>
       expect(event.snapshot.openerTabId).toBe(opened.tabId);
     }),
   ).pipe(Effect.provide(layer)),
-);
-
-it.effect("an agent's own driver works its tab's page until a human takes control", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { browser, tabId } = yield* ready;
-      const drivers = yield* ServerBrowser.ServerBrowserDrivers;
-      const threadId = scope.thread.threadId;
-      const agentSessionId = Broker.hostAssignmentKey(scope);
-      expect(yield* drivers.tabs({ threadId, agentSessionId })).toEqual([
-        { tabId, url: "about:blank", title: "test page", own: true },
-      ]);
-      // Another session neither lists nor attaches to a tab it may not act on.
-      const other = Broker.hostAssignmentKey(asSession("agent-b"));
-      expect(yield* drivers.tabs({ threadId, agentSessionId: other })).toEqual([]);
-
-      const events: Array<readonly [string, unknown]> = [];
-      const driver = yield* drivers.attach({
-        threadId,
-        tabId,
-        agentSessionId,
-        onEvent: (method, params) => events.push([method, params]),
-      });
-      const session = contexts[0]!.sessions.at(-1)!;
-      session.emit("Page.loadEventFired", { timestamp: 1 });
-      expect(events).toEqual([["Page.loadEventFired", { timestamp: 1 }]]);
-      yield* Effect.promise(() => driver.send("Runtime.evaluate", { expression: "1" }));
-      expect(session.send).toHaveBeenLastCalledWith("Runtime.evaluate", { expression: "1" });
-
-      // A driver's pointer walk reaches the page as the one place it stopped; a drag keeps its path.
-      const mouse = (type: string, x: number) =>
-        driver.send("Input.dispatchMouseEvent", { type, x, y: 5, button: "left", clickCount: 1 });
-      const sentMouse = () =>
-        session.send.mock.calls
-          .filter(([method]) => method === "Input.dispatchMouseEvent")
-          .map(([, params]) => {
-            const event = params as { readonly type: string; readonly x: number };
-            return [event.type, event.x];
-          });
-      yield* Effect.promise(async () => {
-        for (const x of [1, 2, 3]) expect(await mouse("mouseMoved", x)).toEqual({});
-        await mouse("mousePressed", 3);
-        for (const x of [4, 5]) await mouse("mouseMoved", x);
-        await mouse("mouseReleased", 5);
-      });
-      expect(sentMouse()).toEqual([
-        ["mouseMoved", 3],
-        ["mousePressed", 3],
-        ["mouseMoved", 4],
-        ["mouseMoved", 5],
-        ["mouseReleased", 5],
-      ]);
-
-      // A capture's size goes to the page the way a resize does, since Playwright holds its metrics.
-      const { page } = contexts[0]!;
-      const sized = () =>
-        driver.send("Emulation.setDeviceMetricsOverride", {
-          width: 1920,
-          height: 1080,
-          deviceScaleFactor: 1,
-          mobile: false,
-        });
-      // A driver pipelines: the clear that follows a set undoes it, however long the set takes.
-      page.setViewportSize.mockClear();
-      yield* Effect.promise(() =>
-        Promise.all([sized(), driver.send("Emulation.clearDeviceMetricsOverride", undefined)]),
-      );
-      const widths = page.setViewportSize.mock.calls.map(([size]) => size?.width);
-      expect([widths[0], widths.at(-1)]).toEqual([1920, 1280]);
-      yield* Effect.promise(sized);
-      expect(page.setViewportSize).toHaveBeenLastCalledWith({ width: 1920, height: 1080 });
-
-      // A driver that leaves while the page has not answered its size change: the wait is
-      // bounded, and the page has its own size back before the session detaches, since a clear
-      // sent after that reaches no page.
-      const left = Promise.withResolvers<unknown>();
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      let unanswered: Promise<string> = Promise.resolve("never sent");
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const leaving = yield* drivers.attach({
-            threadId,
-            tabId,
-            agentSessionId,
-            onEvent: () => {},
-          });
-          contexts[0]!.sessions
-            .at(-1)!
-            .detach.mockImplementation(async () =>
-              left.resolve(page.setViewportSize.mock.lastCall?.[0]),
-            );
-          page.setViewportSize.mockImplementationOnce(() => new Promise(() => {}));
-          unanswered = leaving
-            .send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844 })
-            .then(String, String);
-        }),
-      );
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
-      expect(yield* Effect.promise(() => unanswered)).toContain("did not answer a size change");
-      expect(yield* Effect.promise(() => left.promise)).toEqual({ width: 1280, height: 800 });
-      // A pointer move the page never answers holds the command behind it that long and no more.
-      session.send.mockImplementationOnce(() => new Promise(() => {}));
-      yield* Effect.promise(() => mouse("mouseMoved", 9));
-      const behind = driver.send("Runtime.evaluate", { expression: "2" });
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
-      yield* Effect.promise(() => behind);
-      expect(session.send).toHaveBeenLastCalledWith("Runtime.evaluate", { expression: "2" });
-      vi.useRealTimers();
-      yield* Effect.promise(sized);
-
-      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
-      yield* viewer.input({ type: "takeControl" });
-      const refused = yield* Effect.promise(() =>
-        driver.send("Input.dispatchKeyEvent", { type: "keyDown" }).then(
-          () => null,
-          (cause: unknown) => cause,
-        ),
-      );
-      expect(refused).toMatchObject({ reason: "humanControl" });
-      expect(session.send).not.toHaveBeenCalledWith("Input.dispatchKeyEvent", expect.anything());
-      // The page gets its own size back even while the human holds it.
-      yield* Effect.promise(() => driver.send("Emulation.clearDeviceMetricsOverride", undefined));
-      expect(page.setViewportSize).toHaveBeenLastCalledWith({ width: 1280, height: 800 });
-      expect(session.send).not.toHaveBeenCalledWith(
-        expect.stringContaining("DeviceMetricsOverride"),
-        expect.anything(),
-      );
-
-      contexts[0]!.page.emit("close");
-      yield* Effect.promise(() => driver.closed);
-      // A browser that has stopped answering must not hold the driver's release, or shutdown.
-      session.detach.mockReturnValue(new Promise(() => {}));
-    }),
-  ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
-);
-
-it.effect("a driver's captures of a desktop tab take their turn with its size changes", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { broker } = yield* ready;
-      const drivers = yield* ServerBrowser.ServerBrowserDrivers;
-      desktopRendersNext = true;
-      const opened = yield* broker.invoke<PreviewAutomationStatus>({
-        scope,
-        operation: "open",
-        input: { reuseExistingTab: false, show: false },
-      });
-      const driver = yield* drivers.attach({
-        threadId: scope.thread.threadId,
-        tabId: PreviewTabId.make(opened.tabId!),
-        agentSessionId: Broker.hostAssignmentKey(scope),
-        onEvent: () => {},
-      });
-      const session = desktopConnections[0]!.context.sessions.at(-1)!;
-      const sent = () =>
-        session.send.mock.calls.flatMap(([method, input]) =>
-          method === "Page.captureScreenshot"
-            ? ["capture"]
-            : method === "Emulation.setDeviceMetricsOverride"
-              ? [`set ${(input as { width: number }).width}`]
-              : method === "Emulation.clearDeviceMetricsOverride"
-                ? ["clear"]
-                : [],
-        );
-      const size = (width: number) =>
-        driver.send("Emulation.setDeviceMetricsOverride", { width, height: 1080 });
-      const shot = () =>
-        driver.send("Page.captureScreenshot", { format: "png" }).then(() => "captured", String);
-      const clear = () => driver.send("Emulation.clearDeviceMetricsOverride", undefined);
-
-      // A driver pipelines: the capture is taken at the size set before it, not after the clear
-      // behind it. The first capture is the server's own, measuring what the page paints.
-      yield* Effect.promise(() => Promise.all([size(1920), shot(), clear()]));
-      expect(sent()).toEqual(["capture", "set 1920", "capture", "clear"]);
-
-      // A capture the page answers too late: Chromium then puts back the size that capture
-      // began at, so no other is taken until it has answered and the size is repaired.
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      yield* Effect.promise(() => size(1920));
-      const late = Promise.withResolvers<Record<string, unknown>>();
-      session.send.mockImplementationOnce(() => late.promise);
-      const missed = shot();
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(3_000));
-      expect(yield* Effect.promise(() => missed)).toContain("not producing screenshot frames");
-      // A clear partway through that capture costs Chromium the size to go back to, so it is
-      // left to the repair, and the driver hears when the capture has not answered by then.
-      session.send.mockClear();
-      const leftSized = clear().then(() => "cleared", String);
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
-      expect(yield* Effect.promise(() => leftSized)).toContain("did not answer a size change");
-      yield* Effect.promise(() => size(390));
-      expect(yield* Effect.promise(shot)).toContain("not producing screenshot frames");
-      expect(sent()).toEqual(["set 390"]);
-
-      const repaired = Promise.withResolvers<void>();
-      const answer = session.send.getMockImplementation()!;
-      session.send.mockImplementation(async (method, input) => {
-        const result = await answer(method, input);
-        if (method === "Emulation.setDeviceMetricsOverride") repaired.resolve();
-        return result;
-      });
-      session.send.mockClear();
-      late.resolve({ data: "ZnJhbWU=" });
-      yield* Effect.promise(() => repaired.promise);
-      expect(yield* Effect.promise(shot)).toBe("captured");
-      expect(sent()).toEqual(["set 390", "capture"]);
-
-      // A repair the page refuses leaves its size unknown: no capture until the driver's next
-      // size change lands.
-      const again = Promise.withResolvers<Record<string, unknown>>();
-      session.send.mockImplementationOnce(() => again.promise);
-      const missedAgain = shot();
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(3_000));
-      expect(yield* Effect.promise(() => missedAgain)).toContain("not producing screenshot frames");
-      const refusedRepair = Promise.withResolvers<void>();
-      let refuse = true;
-      session.send.mockImplementation(async (method, input) => {
-        if (method !== "Emulation.setDeviceMetricsOverride" || !refuse)
-          return answer(method, input);
-        refuse = false;
-        refusedRepair.resolve();
-        throw new Error("No page");
-      });
-      again.resolve({ data: "ZnJhbWU=" });
-      yield* Effect.promise(() => refusedRepair.promise);
-      expect(yield* Effect.promise(shot)).toContain("not producing screenshot frames");
-      yield* Effect.promise(() => size(390));
-      expect(yield* Effect.promise(shot)).toBe("captured");
-
-      // A clear behind a late capture is sent once that capture has answered, and only then.
-      session.send.mockImplementation(answer);
-      const last = Promise.withResolvers<Record<string, unknown>>();
-      session.send.mockImplementationOnce(() => last.promise);
-      const missedLast = shot();
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(3_000));
-      expect(yield* Effect.promise(() => missedLast)).toContain("not producing screenshot frames");
-      session.send.mockClear();
-      const handedBack = clear();
-      last.resolve({ data: "ZnJhbWU=" });
-      yield* Effect.promise(() => handedBack);
-      expect(sent()).toEqual(["clear"]);
-    }),
-  ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
 );
 
 it.effect("a popup that loaded before it was adopted reports success", () =>

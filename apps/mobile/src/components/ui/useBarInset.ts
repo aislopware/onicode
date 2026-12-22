@@ -8,8 +8,7 @@ import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-
 import type { AppBarSearch } from "./AppBar.types";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useNativeColumnEstimatedTop } from "../../native/column-bar";
-import { IOS_NAV_BAR_HEIGHT } from "../../native/native-glass";
+import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useToolbarLayout } from "./useToolbarLayout";
 
@@ -21,15 +20,12 @@ import { useToolbarLayout } from "./useToolbarLayout";
 export function useBarInset(): number {
   const headerHeight = use(HeaderHeightContext);
   const columnMetrics = useNativeColumnLayoutMetrics();
-  const estimatedTop = useNativeColumnEstimatedTop();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
   if (Platform.OS === "android") {
     return toolbar.paddingTop + toolbar.height + toolbar.paddingBottom;
   }
-  return (
-    headerHeight ?? columnMetrics?.safeArea.top ?? estimatedTop ?? insets.top + IOS_NAV_BAR_HEIGHT
-  );
+  return headerHeight ?? columnMetrics?.safeArea.top ?? insets.top + IOS_NAV_BAR_HEIGHT;
 }
 
 /**
@@ -49,8 +45,7 @@ export function useBarOverlap(): number {
 export function useContentTopInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
-  const estimatedTop = useNativeColumnEstimatedTop();
-  return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? estimatedTop ?? insets.top) : 0;
+  return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0;
 }
 
 /** The content's bottom safe area on iOS, which a list with manual insets must add itself. */

@@ -18,7 +18,6 @@ import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
-import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const COMPOSER_TOOLBAR_GAP = 8;
@@ -292,7 +291,6 @@ export function ComposerActionButton(props: {
   readonly icon: ComponentProps<typeof SymbolView>["name"];
   readonly onPress: () => void;
   readonly variant?: "primary" | "danger";
-  readonly busy?: boolean;
   // Menu injects onLongPress on Android and onTouchStart/onPress on iOS.
   readonly onLongPress?: PressableProps["onLongPress"];
   readonly onTouchStart?: PressableProps["onTouchStart"];
@@ -304,7 +302,7 @@ export function ComposerActionButton(props: {
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
-      accessibilityState={{ disabled: props.disabled, busy: props.busy }}
+      accessibilityState={{ disabled: props.disabled }}
       className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
       style={props.size === "large" ? { width: 62 } : undefined}
       disabled={props.disabled}
@@ -325,28 +323,24 @@ export function ComposerActionButton(props: {
       >
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
             copies it onto every path), stacks where the SVG strokes overlap. */}
-        {props.busy ? (
-          <AppActivityIndicator size="small" colorClassName="accent-foreground" />
-        ) : (
-          <View
-            className={fadeIcon ? "opacity-38" : undefined}
-            needsOffscreenAlphaCompositing={fadeIcon}
-          >
-            <SymbolView
-              name={props.icon}
-              size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
-              weight="semibold"
-              tintColorClassName={
-                props.variant === "danger"
-                  ? "accent-danger-foreground"
-                  : props.disabled
-                    ? "accent-foreground"
-                    : "accent-primary-foreground"
-              }
-              type="monochrome"
-            />
-          </View>
-        )}
+        <View
+          className={fadeIcon ? "opacity-38" : undefined}
+          needsOffscreenAlphaCompositing={fadeIcon}
+        >
+          <SymbolView
+            name={props.icon}
+            size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
+            weight="semibold"
+            tintColorClassName={
+              props.variant === "danger"
+                ? "accent-danger-foreground"
+                : props.disabled
+                  ? "accent-foreground"
+                  : "accent-primary-foreground"
+            }
+            type="monochrome"
+          />
+        </View>
       </View>
     </Pressable>
   );
@@ -358,8 +352,6 @@ export function ComposerToolbarButton(props: {
   readonly label?: string;
   readonly accessibilityLabel?: string;
   readonly active?: boolean;
-  /** Announced as selected without the active look; defaults to `active`. */
-  readonly selected?: boolean;
   readonly disabled?: boolean;
   readonly maxWidth?: number;
   readonly minWidth?: number;
@@ -371,7 +363,6 @@ export function ComposerToolbarButton(props: {
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const variant = props.variant ?? "default";
-  const selected = props.selected ?? props.active;
   const isCircle = !props.label && props.showChevron === false;
   const iconTintClassName =
     variant === "primary"
@@ -386,7 +377,7 @@ export function ComposerToolbarButton(props: {
     <Pressable
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityRole="button"
-      accessibilityState={selected === undefined ? undefined : { selected }}
+      accessibilityState={props.active === undefined ? undefined : { selected: props.active }}
       disabled={props.disabled}
       onPress={props.onPress}
       className={cn(

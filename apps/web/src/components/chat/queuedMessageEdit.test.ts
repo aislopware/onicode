@@ -1,9 +1,6 @@
 import {
-  ChatAttachmentId,
-  ComposerContextId,
   EnvironmentId,
   MessageId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
@@ -19,12 +16,7 @@ import {
 } from "../../composerDraftStore";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { environmentContextRecord, responseContextRecord } from "../../lib/composerContextRecords";
-import {
-  matchRestorableQueuedAttachment,
-  prepareQueuedEditAttachments,
-  recoverQueuedMessageEdit,
-  trackPastedRestores,
-} from "./queuedMessageEdit";
+import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
 
 const environmentId = EnvironmentId.make("remote-environment");
 const threadTarget = scopeThreadRef(environmentId, ThreadId.make("thread:edit"));
@@ -85,25 +77,25 @@ describe("queued message file edits", () => {
     useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   });
 
-  it.each([
-    { images: [], label: "file-only" },
-    { images: [image], label: "mixed" },
-  ])("preserves a generic file in a $label save", async ({ images }) => {
-    const attachments = await prepareQueuedEditAttachments({
-      existingAttachments: [],
-      images,
-      files: [file],
-      uploadFiles: async () => [uploadedFile],
-      readImage: async () => "data:image/png;base64,aW1hZ2U=",
-    });
-    expect(attachments.at(-1)).toEqual(uploadedFile);
-    expect(attachments.length).toBe(images.length + 1);
-    if (images.length > 0)
-      expect(attachments[0]).toMatchObject({
-        type: "image",
-        dataUrl: "data:image/png;base64,aW1hZ2U=",
+  it.each([{ images: [image], label: "mixed" }])(
+    "preserves a generic file in a $label save",
+    async ({ images }) => {
+      const attachments = await prepareQueuedEditAttachments({
+        existingAttachments: [],
+        images,
+        files: [file],
+        uploadFiles: async () => [uploadedFile],
+        readImage: async () => "data:image/png;base64,aW1hZ2U=",
       });
-  });
+      expect(attachments.at(-1)).toEqual(uploadedFile);
+      expect(attachments.length).toBe(images.length + 1);
+      if (images.length > 0)
+        expect(attachments[0]).toMatchObject({
+          type: "image",
+          dataUrl: "data:image/png;base64,aW1hZ2U=",
+        });
+    },
+  );
 
   it("keeps the mentions and reply of a kept edit in the thread draft", () => {
     const store = useComposerDraftStore.getState();
@@ -183,56 +175,6 @@ describe("queued message file edits", () => {
       );
     },
   );
-
-  it("matches a removed queued SnapShot from a chip copied without its source", () => {
-    const imageId = ChatAttachmentId.make("server-shot-1");
-    const contextId = ComposerContextId.make("image_local-shot");
-    const removedAttachment = {
-      type: "image" as const,
-      id: imageId,
-      name: "shot.png",
-      mimeType: "image/png",
-      sizeBytes: 12,
-      source: {
-        kind: "snap-shot" as const,
-        capturedAt: "2026-11-22T14:00:00.000Z",
-        appName: "Safari",
-        windowTitle: "Example",
-      },
-    };
-    const record = {
-      version: 1 as const,
-      kind: "image" as const,
-      contextId,
-      label: "shot.png",
-      attachmentId: imageId,
-      name: "shot.png",
-      mimeType: "image/png",
-      sizeBytes: 12,
-    };
-
-    expect(
-      matchRestorableQueuedAttachment({
-        environmentId,
-        sourceEnvironmentId: environmentId,
-        record,
-        removedQueuedAttachments: [{ attachment: removedAttachment, contextIds: [contextId] }],
-      }),
-    ).toEqual({ attachment: removedAttachment, contextId });
-  });
-
-  it("counts an attachment one paste restores once, against its later restores and imports", () => {
-    const restores = trackPastedRestores();
-    const reserved = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1;
-    const notes = { id: ChatAttachmentId.make("notes") };
-
-    expect(restores.hasRoom(reserved)).toBe(true);
-    expect(restores.restore(notes, reserved)).toBe(true);
-    // A second chip of the same attachment takes no slot of its own.
-    expect(restores.restore(notes, reserved)).toBe(true);
-    expect(restores.restore({ id: ChatAttachmentId.make("other") }, reserved)).toBe(false);
-    expect(restores.hasRoom(reserved)).toBe(false);
-  });
 
   it("does not overwrite a separate draft when the queued run leaves", () => {
     const store = useComposerDraftStore.getState();

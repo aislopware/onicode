@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "~/icons";
+import { HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -12,7 +12,6 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { TooltipRow } from "../ui/tooltip";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuItemLabel, MenuSeparator } from "../ui/menu";
 import { textDirection } from "~/textDirection";
 import { useSearchQueryHistoryStore } from "../../searchQueryHistoryStore";
@@ -57,16 +56,18 @@ export function SidebarThreadHeader({
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
+  const newThreadLabel = newThreadShortcutLabel
+    ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
+    : gt`New thread`;
 
   return (
     <div className="isolate flex items-center gap-1">
-      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground has-focus-visible:outline-ring-inset">
+      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
-        {/* Native search inputs clear on Escape even during IME composition. */}
         <SidebarInput
           ref={searchInputRef}
           nativeInput
-          type="text"
+          type="search"
           dir={textDirection(searchQuery) ?? "auto"}
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
@@ -131,16 +132,19 @@ export function SidebarThreadHeader({
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}
-          shortcut={showNewThreadInProjectHint ? null : newThreadShortcutLabel}
           tooltip={
             showNewThreadInProjectHint ? (
-              <>
-                <TooltipRow shortcut={newThreadShortcutLabel}>{gt`New thread`}</TooltipRow>
-                <TooltipRow shortcut={newThreadInProjectShortcutLabel}>
-                  {gt`New thread in current project: Shift+click`}
-                </TooltipRow>
-              </>
-            ) : undefined
+              <span className="flex flex-col gap-0.5">
+                <span>{newThreadLabel}</span>
+                <span className="text-muted-foreground">
+                  {newThreadInProjectShortcutLabel
+                    ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
+                    : gt`New thread in current project: Shift+click`}
+                </span>
+              </span>
+            ) : (
+              newThreadLabel
+            )
           }
           disabled={newThreadDisabled}
           onClick={onNewThread}
@@ -155,14 +159,12 @@ export function SidebarThreadHeader({
 export function SidebarHeaderIconButton({
   label,
   tooltip = label,
-  shortcut,
   className,
   children,
   ...rest
 }: {
   label: string;
   tooltip?: ReactNode;
-  shortcut?: string | null | undefined;
   className?: string | undefined;
   children?: ReactNode;
 } & Omit<
@@ -181,7 +183,6 @@ export function SidebarHeaderIconButton({
         />
       }
       label={tooltip}
-      shortcut={shortcut}
     >
       {children}
       <span

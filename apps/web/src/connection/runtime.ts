@@ -1,6 +1,6 @@
 import * as ClientState from "@onicode/client-runtime/state/client-state";
 import { Connection, type ConnectionTarget } from "@onicode/client-runtime/connection";
-import { ClientCapabilities, ClientDiagnostics } from "@onicode/client-runtime/platform";
+import { ClientCapabilities } from "@onicode/client-runtime/platform";
 import type { ServerConfigSubscriptionOptions } from "@onicode/client-runtime/state/server";
 import { ShellSnapshotLoader } from "@onicode/client-runtime/state/shell";
 import {
@@ -8,13 +8,15 @@ import {
   ThreadHistoryController,
 } from "@onicode/client-runtime/state/threads";
 import { PullRequestDiffLoader } from "@onicode/client-runtime/state/pull-requests";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
+import { isGuestPage } from "../guestPage";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
-import { reportDiagnostic } from "../observability/crashReportingStartup";
 import * as ConnectionPlatform from "./platform";
 
 /** Only the local machine's environment feeds theme palettes; skip remote theme streams unless local is off and host lookup runs asynchronously. */
@@ -32,13 +34,10 @@ export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
-  editorUpdates: true,
   modelCapabilityProfiles: true,
 } satisfies ServerConfigSubscriptionOptions;
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
-
-const layerDiagnostics = Layer.succeed(ClientDiagnostics, { report: reportDiagnostic });
 
 const layerSnapshotLoader = Layer.mergeAll(
   BoundedThreadSnapshotLoader.layer,
@@ -57,7 +56,6 @@ type ConnectionLayerSource =
   | typeof Runtime.layer
   | typeof ConnectionPlatform.layer
   | typeof BackgroundActivityReporter.layerObserver
-  | typeof layerDiagnostics
   | typeof BackgroundActivityReporter.layer;
 
 const layerProvidedClientConnection = layerClientState.pipe(
@@ -73,7 +71,6 @@ const layerProvidedClientConnection = layerClientState.pipe(
       Runtime.layer,
       layerProvidedConnectionPlatform,
       BackgroundActivityReporter.layerObserver,
-      layerDiagnostics,
     ),
   ),
 );
@@ -82,7 +79,20 @@ const layerConnection = BackgroundActivityReporter.layer.pipe(
   Layer.provideMerge(layerProvidedClientConnection),
 );
 
+/**
+ * A guest has no session here. Building the connection would open the page origin's environment
+ * with whatever cookie this browser holds, plus every environment saved in it, so on the guest
+ * page the runtime fails to build and every atom on it keeps its empty value.
+ */
+const layerForPage = Layer.unwrap(
+  Effect.suspend((): Effect.Effect<typeof layerConnection> =>
+    isGuestPage()
+      ? Effect.die(new Error("The guest page has no environment connection."))
+      : Effect.succeed(layerConnection),
+  ),
+);
+
 export const connectionAtomRuntime: Atom.AtomRuntime<
   Layer.Success<ConnectionLayerSource>,
   Layer.Error<ConnectionLayerSource>
-> = Atom.runtime(layerConnection);
+> = Atom.runtime(layerForPage);

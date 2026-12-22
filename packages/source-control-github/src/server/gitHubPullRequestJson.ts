@@ -1,4 +1,3 @@
-import { rendersEmptyMarkdown } from "@onicode/shared/markdownComments";
 import { trimOptionalString as trimmed } from "@onicode/source-control-core/server/pullRequestUtils";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
@@ -697,12 +696,8 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
   for (const check of raw ?? []) {
     const run = check.workflowRun;
     if (run == null || !PULL_REQUEST_EVENTS.has(run.event)) continue;
-    const name = trimmed(check.name) ?? "";
     note(lineageOf(run), run.runNumber);
-    note(`${lineageOf(run)} ${name}`, run.runNumber);
-    // A default-named matrix job reports `job (values)`, or `job` if cancelled before it expanded.
-    const matrixJob = /^(.+) \([^()]*\)$/u.exec(name)?.[1];
-    if (matrixJob !== undefined) note(`${lineageOf(run)} ${matrixJob} (matrix)`, run.runNumber);
+    note(`${lineageOf(run)} ${trimmed(check.name) ?? ""}`, run.runNumber);
   }
   return (raw ?? []).flatMap((check) => {
     const name = trimmed(check.name) ?? trimmed(check.context);
@@ -711,20 +706,8 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
     const run = check.workflowRun;
     if (status === "cancelled" && run != null) {
       // Branch protection names required checks, so only a newer same-name check replaces one.
-      // GitHub Enterprise reads omit isRequired; an unexpanded matrix name is never required, and
-      // its expansion replaces a matrix job cancelled before it expanded.
-      const anyNameReplaces =
-        check.isRequired === false || (check.isRequired == null && name.includes("${{"));
-      const replacedBy = anyNameReplaces ? lineageOf(run) : `${lineageOf(run)} ${name}`;
-      const expandedBy =
-        check.isRequired == null
-          ? newestRunNumber.get(`${lineageOf(run)} ${name} (matrix)`)
-          : undefined;
-      const newest = Math.max(
-        newestRunNumber.get(replacedBy) ?? run.runNumber,
-        expandedBy ?? run.runNumber,
-      );
-      if (run.runNumber < newest) return [];
+      const replacedBy = check.isRequired === true ? `${lineageOf(run)} ${name}` : lineageOf(run);
+      if (run.runNumber < (newestRunNumber.get(replacedBy) ?? run.runNumber)) return [];
     }
     return [
       {
@@ -994,8 +977,6 @@ function toRow(
   };
 }
 
-// Rows and summaries are batched reads, so they take GitHub's own rollup, as github.com shows it.
-// It can count a cancelled check a newer run replaced; detail and the watch filter those out.
 function rollupStates(commits: {
   readonly nodes: ReadonlyArray<{
     readonly commit: { readonly statusCheckRollup: { readonly state: string } | null };
@@ -1536,7 +1517,7 @@ function toReviewThreadEntries(
 ) {
   const threadNodes = nodesOf(threads);
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
-    const path = thread.path && thread.path.trim().length > 0 ? thread.path : null;
+    const path = thread.path || null;
     const id = trimmed(thread.id);
     const loaded = nodesOf(thread.comments);
     // Hidden comments are left out, as in `toComments`; a thread with none left is dropped.
@@ -1677,7 +1658,7 @@ export function reviewBody(comment: PullRequestComment, dismissals: ReadonlyMap<
   // GitHub stores dismissal reasons on timeline events. Some bot reviews contain only HTML comments.
   return comment.kind === "review" &&
     comment.reviewState?.toUpperCase() === "DISMISSED" &&
-    rendersEmptyMarkdown(comment.body)
+    comment.body.replace(/<!--[\s\S]*?-->/g, "").trim().length === 0
     ? (dismissals.get(comment.id) ?? comment.body)
     : comment.body;
 }

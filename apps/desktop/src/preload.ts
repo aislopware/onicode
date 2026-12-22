@@ -8,11 +8,13 @@ import type {
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
 } from "@onicode/contracts";
+import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
-import { createLocalEnvironmentBootstrapsBridge } from "./localEnvironmentBootstraps.ts";
+
+declare const __ONICODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",
@@ -30,6 +32,8 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
     (id === undefined || typeof id === "string")
   );
 }
+
+exposeClerkBridge({ passkeys: true });
 
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
@@ -104,32 +108,11 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
 let cachedLocalEnvironmentEnabled: boolean | undefined;
 
-// Subscribe before exposing the bridge so any bootstrap change invalidates cached reads.
-// Capture-phase DOM listeners clear the cache before renderer sleep/wake handlers re-read.
-const localEnvironmentBootstraps = createLocalEnvironmentBootstrapsBridge({
-  readSync: () => ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL),
-  subscribeChanged: (listener) => {
-    ipcRenderer.on(IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL, () => {
-      listener();
-    });
-  },
-  addFocusListener: (listener) => {
-    window.addEventListener("focus", listener, true);
-  },
-  addVisibilityListener: (listener) => {
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (!document.hidden) listener();
-      },
-      true,
-    );
-  },
-});
-
 contextBridge.exposeInMainWorld("desktopBridge", {
+  connectConfig: __ONICODE_BUILD_CONNECT_CONFIG__,
   isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,
   restoreBundledFrontend: () => ipcRenderer.invoke(IpcChannels.RESTORE_BUNDLED_FRONTEND_CHANNEL),
+  chooseCustomFrontend: () => ipcRenderer.invoke(IpcChannels.CHOOSE_CUSTOM_FRONTEND_CHANNEL),
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {
@@ -138,6 +121,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return null;
     }
     return result as ReturnType<DesktopBridge["getAppBranding"]>;
+  },
+  getRelayTelemetryEnabled: () => {
+    const enabled = ipcRenderer.sendSync(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL);
+    return enabled === null ? null : enabled === true;
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,
@@ -168,15 +155,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
-  getErrorReporting: () => {
-    const result: unknown = ipcRenderer.sendSync(IpcChannels.GET_ERROR_REPORTING_CHANNEL);
-    return typeof result === "object" && result !== null
-      ? (result as { running: boolean; saved: boolean })
-      : null;
-  },
-  setErrorReportingEnabled: (enabled) =>
-    ipcRenderer.invoke(IpcChannels.SET_ERROR_REPORTING_ENABLED_CHANNEL, enabled),
-  captureWindowScreenshot: () => ipcRenderer.invoke(IpcChannels.CAPTURE_WINDOW_SCREENSHOT_CHANNEL),
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
     return typeof result === "string" ? result : null;
@@ -187,9 +165,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     );
     return Array.isArray(result) ? result.filter((tag) => typeof tag === "string") : [];
   },
-  getLocalEnvironmentBootstraps: localEnvironmentBootstraps.getLocalEnvironmentBootstraps,
-  onLocalEnvironmentBootstrapsChanged:
-    localEnvironmentBootstraps.onLocalEnvironmentBootstrapsChanged,
+  getLocalEnvironmentBootstraps: () => {
+    const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
+    if (!Array.isArray(result)) {
+      return [];
+    }
+    return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
+  },
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
   getLocalEnvironmentEnabled: () => {
@@ -205,33 +187,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>
     ipcRenderer.invoke(IpcChannels.SET_CLIENT_SETTINGS_CHANNEL, settings),
-  getSyncPolicy: () => ipcRenderer.invoke(IpcChannels.GET_SYNC_POLICY_CHANNEL),
-  profilePipe: {
-    connect: (input) => ipcRenderer.invoke(IpcChannels.PROFILE_PIPE_CONNECT_CHANNEL, input),
-    disconnect: (pipeId) => ipcRenderer.invoke(IpcChannels.PROFILE_PIPE_DISCONNECT_CHANNEL, pipeId),
-    list: () => ipcRenderer.invoke(IpcChannels.PROFILE_PIPE_LIST_CHANNEL),
-  },
-  remoteDesktop: {
-    capabilities: () => ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_CAPABILITIES_CHANNEL),
-    requestPermissions: () =>
-      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_REQUEST_PERMISSIONS_CHANNEL),
-    setHosting: (active) =>
-      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_SET_HOSTING_CHANNEL, active),
-    armCapture: (displayId) =>
-      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_ARM_CAPTURE_CHANNEL, displayId),
-    input: (batch) => ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_INPUT_CHANNEL, batch),
-    endSession: (sessionId) =>
-      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_END_SESSION_CHANNEL, sessionId),
-    captureKeyboard: (capture) =>
-      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_CAPTURE_KEYBOARD_CHANNEL, capture),
-    setViewers: (count) =>
-      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_SET_VIEWERS_CHANNEL, count),
-    readClipboard: () => ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_READ_CLIPBOARD_CHANNEL),
-    writeClipboard: (text) =>
-      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_WRITE_CLIPBOARD_CHANNEL, text),
-    pointer: (displayId) =>
-      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_POINTER_CHANNEL, displayId),
-  },
   requestSnapShotPermissions: (includeAccessibility) =>
     ipcRenderer.invoke(IpcChannels.REQUEST_SNAP_SHOT_PERMISSIONS_CHANNEL, includeAccessibility),
   getSnapShotState: () => ipcRenderer.invoke(IpcChannels.GET_SNAP_SHOT_STATE_CHANNEL),
@@ -256,8 +211,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,
       sshTunnelClaim === undefined ? catalog : { catalog, sshTunnelClaim },
     ),
-  takeConnectionCatalogReset: () =>
-    ipcRenderer.invoke(IpcChannels.TAKE_CONNECTION_CATALOG_RESET_CHANNEL),
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),
   resolveSshHost: (alias) => ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_HOST_CHANNEL, alias),
   ensureSshEnvironment: async (target, options) =>
@@ -332,10 +285,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   cancelProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
-  receiveMcpOAuthCallback: (url: string) =>
-    ipcRenderer.invoke(IpcChannels.RECEIVE_MCP_OAUTH_CALLBACK_CHANNEL, url),
-  cancelMcpOAuthCallback: (url: string) =>
-    ipcRenderer.invoke(IpcChannels.CANCEL_MCP_OAUTH_CALLBACK_CHANNEL, url),
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
@@ -418,6 +367,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   getUpdateState: () => ipcRenderer.invoke(IpcChannels.UPDATE_GET_STATE_CHANNEL),
+  setUpdateChannel: (channel, minimumVersion) =>
+    ipcRenderer.invoke(IpcChannels.UPDATE_SET_CHANNEL_CHANNEL, { channel, minimumVersion }),
   checkForUpdate: () => ipcRenderer.invoke(IpcChannels.UPDATE_CHECK_CHANNEL),
   downloadUpdate: () => ipcRenderer.invoke(IpcChannels.UPDATE_DOWNLOAD_CHANNEL),
   installUpdate: (expectedVersion) =>
@@ -454,8 +405,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   appActivation: {
     setReady: (ready) =>
       ipcRenderer.invoke(IpcChannels.DESKTOP_APP_ACTIVATION_READY_CHANNEL, ready),
-    claim: (requestId) =>
-      ipcRenderer.invoke(IpcChannels.DESKTOP_APP_ACTIVATION_CLAIM_CHANNEL, requestId),
     complete: (response) =>
       ipcRenderer.invoke(IpcChannels.DESKTOP_APP_ACTIVATION_COMPLETE_CHANNEL, response),
     onRequest: (listener) => {
@@ -473,11 +422,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
   },
   preview: {
-    setForwardedShortcuts: (shortcuts, keyboardLayout) =>
-      ipcRenderer.invoke(IpcChannels.PREVIEW_SET_FORWARDED_SHORTCUTS_CHANNEL, {
-        shortcuts,
-        keyboardLayout,
-      }),
+    setForwardedShortcuts: (shortcuts) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_SET_FORWARDED_SHORTCUTS_CHANNEL, shortcuts),
     createTab: (tabId, defaults) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_CREATE_TAB_CHANNEL, {
         tabId,
@@ -546,18 +492,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
     resolveTunnelAccess: (requestId, url) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_TUNNEL_ACCESS_RESOLVE_CHANNEL, { requestId, url }),
-    onAuthRequests: (listener) => {
-      const wrappedListener = (_event: Electron.IpcRendererEvent, requests: unknown) => {
-        if (!Array.isArray(requests)) return;
-        listener(requests as Parameters<typeof listener>[0]);
-      };
-      ipcRenderer.on(IpcChannels.PREVIEW_AUTH_REQUESTS_CHANNEL, wrappedListener);
-      return () =>
-        ipcRenderer.removeListener(IpcChannels.PREVIEW_AUTH_REQUESTS_CHANNEL, wrappedListener);
-    },
-    listAuthRequests: () => ipcRenderer.invoke(IpcChannels.PREVIEW_AUTH_LIST_CHANNEL),
-    resolveAuthRequest: (requestId, credentials) =>
-      ipcRenderer.invoke(IpcChannels.PREVIEW_AUTH_RESOLVE_CHANNEL, { requestId, credentials }),
     forwardPort: (environmentId, remotePort) =>
       ipcRenderer.invoke(IpcChannels.PORT_FORWARD_START_CHANNEL, { environmentId, remotePort }),
     stopPortForward: (environmentId, remotePort) =>

@@ -288,6 +288,11 @@ describe("workflowSaidStart", () => {
     expect(workflowSaidStart(`${first}\r\n\r\n${rest}`, 30)).toBe(first);
     expect(workflowSaidStart(`${first}\r\r${rest}`, 30)).toBe(first);
   });
+
+  it("keeps a skin tone just past the limit with its emoji", () => {
+    const said = `${"字".repeat(8)}👍🏽${"字".repeat(40)}`;
+    expect(workflowSaidStart(said, 10)).toBe(`${"字".repeat(8)}…`);
+  });
 });
 
 describe("buildWorkflowTimeline", () => {
@@ -445,9 +450,6 @@ describe("workflowOneLine", () => {
     );
     expect(workflowOneLine("- See [the issue](https://x.test/2) first")).toBe(
       "See the issue first",
-    );
-    expect(workflowOneLine("Compare [ this with [the issue](https://x.test/2) first")).toBe(
-      "Compare [ this with the issue first",
     );
     expect(workflowOneLine("See [the issue](https://example.com/file(test)). Fixed.")).toBe(
       "See the issue.",

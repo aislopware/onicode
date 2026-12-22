@@ -7,7 +7,6 @@ final class OniLayoutMetricsView: ExpoView {
   let onMetricsChange = EventDispatcher()
   private var lastMetrics: NSDictionary?
   private var hasHinge: Bool? = false
-  private var lastHingeStatus: Int?
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -22,15 +21,10 @@ final class OniLayoutMetricsView: ExpoView {
       hasHinge = nil
       addInteraction(UIHingeInteraction { [weak self] _, update in
         guard let self, self.window != nil else { return }
-        let next = Self.nextHingeState(
-          currentHasHinge: self.hasHinge,
-          currentStatus: self.lastHingeStatus,
-          updateStatus: update.hinge?.status.rawValue
-        )
-        guard next.changed else { return }
-        self.hasHinge = next.hasHinge
-        self.lastHingeStatus = next.status
-        self.setNeedsLayout()
+        // Capability survives temporary detachment and does not follow the hinge angle.
+        let hasHinge = self.hasHinge == true || update.hinge != nil
+        guard self.hasHinge != hasHinge else { return }
+        self.hasHinge = hasHinge
         self.publishMetrics()
       })
       registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (view: OniLayoutMetricsView, _: UITraitCollection) in
@@ -40,27 +34,9 @@ final class OniLayoutMetricsView: ExpoView {
     #endif
   }
 
-  struct HingeStateUpdate {
-    let hasHinge: Bool
-    let status: Int?
-    let changed: Bool
-  }
-
-  static func nextHingeState(
-    currentHasHinge: Bool?,
-    currentStatus: Int?,
-    updateStatus: Int?
-  ) -> HingeStateUpdate {
-    // Capability survives temporary detachment and does not follow the hinge angle.
-    let nextHasHinge = currentHasHinge == true || updateStatus != nil
-    let changed = currentHasHinge != nextHasHinge || currentStatus != updateStatus
-    return HingeStateUpdate(hasHinge: nextHasHinge, status: updateStatus, changed: changed)
-  }
-
   override func didMoveToWindow() {
     super.didMoveToWindow()
     lastMetrics = nil
-    if window == nil { lastHingeStatus = nil }
     assumeNoHingeIfSilent()
     publishMetrics()
   }

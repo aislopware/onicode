@@ -17,7 +17,7 @@ import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
 import type { MarkdownExtensions } from "../../markdown/wordsHast";
 import { reviewCommentRangeText, reviewCommentSectionText } from "~/lib/composerContextRecords";
-import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
+import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import {
   buildReviewCommentRenderablePatch,
   formatReviewCommentFence,

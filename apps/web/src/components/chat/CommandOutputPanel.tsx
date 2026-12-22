@@ -3,7 +3,7 @@ import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@onicode/shared/terminalOutput";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { T, Var, useGT, useMessages } from "gt-react";
+import { T, Var, useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useViewportSize } from "../../hooks/useViewportSize";
@@ -18,9 +18,11 @@ import type { TurnItemSource } from "./timelineRowContext";
 const FOLLOW_SLACK_PX = 8;
 
 const commandOutputStreamingAtomFamily = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => get(serverEnvironment.configValueAtom(environmentId)) != null).pipe(
-    Atom.withLabel(`web-command-output-streaming:${environmentId}`),
-  ),
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .commandOutputStreaming === true,
+  ).pipe(Atom.withLabel(`web-command-output-streaming:${environmentId}`)),
 );
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
@@ -45,7 +47,6 @@ export function CommandOutputPanel(props: {
     props.source
       ? props.source(input)
       : orchestrationEnvironment.v2.commandOutput({ environmentId: props.environmentId, input }),
-    useMessages(),
   );
   const [height, setHeight] = useState<number>();
   const scrollRef = useRef<HTMLDivElement>(null);

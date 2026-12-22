@@ -70,7 +70,7 @@
  * }
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -108,7 +108,7 @@ const sourceFields = Object.keys(Source.fields) as ReadonlyArray<keyof Source>
  *   it shows, so a fast image doesn't flash it. `0` by default. Once it
  *   has passed, the fallback shows whenever the image isn't loaded.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -120,7 +120,7 @@ export const AvatarProps = Schema.Struct({
 /**
  * The props of an `Avatar`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -131,7 +131,7 @@ export type AvatarProps = typeof AvatarProps.Type
  * `"loaded"` or `"error"`. An image without a `src` or a `srcSet` is
  * `"error"`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -212,7 +212,7 @@ const imageAttributes = [
  * A `<span>` the avatar's root and fallback accept, from the consumer's
  * `h.span`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -227,7 +227,7 @@ export type AvatarSpan<Msg, R = never> = Html.Element<
 /**
  * An `<img>` the avatar's image accepts, from the consumer's `h.img`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -260,7 +260,7 @@ export type AvatarImg<Msg, R = never> = Html.VoidElement<
  * loaded. They come after the consumer's attributes, with `src` last,
  * because a browser may start fetching as soon as `src` is set.
  *
- * @stability experimental
+ * @stability unstable
  * @category components
  * @since 4.2.0
  */

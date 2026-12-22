@@ -2,7 +2,6 @@ import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
 
 import {
   type CommandId,
-  MessageId,
   type ProviderUserInputAnswers,
   type RuntimeRequestId,
   ThreadId,
@@ -20,8 +19,6 @@ import { topOfPinnedRunOrderKey } from "@onicode/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
-import { listThreadAgentTools, withThreadToolSwitches } from "../../resolveAgentTools.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -29,43 +26,17 @@ import {
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
-import { firstLineTitle } from "@onicode/shared/firstLineTitle";
-import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
-import * as ServerSettings from "../../../serverSettings.ts";
+import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
+import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
-import * as Project from "../../../project/ProjectService.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
-const threadConfiguration = Effect.fn("ThreadToolkit.threadConfiguration")(function* (
-  thread: OrchestrationV2ThreadProjection["thread"],
-) {
-  const tools = yield* listThreadAgentTools({ projectId: thread.projectId, thread }).pipe(
-    Effect.mapError(unavailable),
-  );
-  return {
-    threadId: thread.id,
-    modelSelection: thread.modelSelection,
-    ...(thread.accountRouting == null ? {} : { accountRouting: thread.accountRouting }),
-    runtimeMode: thread.runtimeMode,
-    interactionMode: thread.interactionMode,
-    tools: {
-      mcpServers: tools.mcpServers.map(
-        ({ summary: _summary, definedBy: _definedBy, ...server }) => server,
-      ),
-      skills: tools.skills.map(({ name, settingsEnabled, enabled }) => ({
-        name,
-        settingsEnabled,
-        enabled,
-      })),
-    },
-  };
-});
 const MARK = /^\p{M}/u;
 
 // Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
@@ -182,12 +153,12 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   );
   if (request === undefined || item?.type !== "user_input_request")
     return yield* new OrchestratorMcpFailure({
-      code: "not_found",
+      code: "invalid_request",
       message: "The pending user-input request was not found.",
     });
   if (request.status !== "pending")
     return yield* new OrchestratorMcpFailure({
-      code: "conflict",
+      code: "invalid_request",
       message:
         request.status === "resolved"
           ? "The user-input request was already answered."
@@ -231,7 +202,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
       if (!tasks.some((task) => task.id === input.taskId))
         return yield* new OrchestratorMcpFailure({
-          code: "not_found",
+          code: "invalid_request",
           message: "The scheduled task was not found.",
         });
       const { task, threadId } = yield* scheduler
@@ -338,137 +309,44 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   oni_thread_configure: McpToolAccess.either(
-    (input) =>
-      input.modelSelection === undefined &&
-      input.accountRouting === undefined &&
-      input.toolOverrides === undefined,
+    (input) => input.modelSelection === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
           projection: { thread },
         } = yield* readThread(input.threadId);
-        return yield* threadConfiguration(thread);
+        return {
+          threadId: thread.id,
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+        };
       }),
     ),
     writesThread((input) =>
       Effect.gen(function* () {
+        const modelSelection = yield* required(input.modelSelection, "modelSelection");
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
-        let sequence: number | undefined;
-        if (input.toolOverrides !== undefined) {
-          const listed = yield* listThreadAgentTools({ projectId: thread.projectId, thread }).pipe(
-            Effect.mapError(unavailable),
-          );
-          const next = withThreadToolSwitches(listed, thread.toolOverrides, input.toolOverrides);
-          if ("unknown" in next) {
-            return yield* new OrchestratorMcpFailure({
-              code: "not_found",
-              message: `This thread has no MCP server or skill named ${next.unknown}.`,
-            });
-          }
-          sequence = (yield* threads
-            .dispatch({
-              type: "thread.tool-overrides.set",
-              threadId: thread.id,
-              commandId: yield* newCommandId(),
-              toolOverrides: next.overrides,
-            })
-            .pipe(Effect.mapError(dispatchFailure))).sequence;
-        }
-        if (input.modelSelection !== undefined || input.accountRouting !== undefined) {
-          // The thread runs in this folder, whose own provider config can add models.
-          const cwd =
-            thread.worktreePath ??
-            (yield* Project.ProjectService.pipe(
-              Effect.flatMap((projects) => projects.getById(thread.projectId)),
-              Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-              Effect.orElseSucceed(() => undefined),
-            ));
-          const requested = input.modelSelection ?? thread.modelSelection;
-          const modelSelection =
-            input.modelSelection === undefined
-              ? thread.modelSelection
-              : yield* OrchestrationMcp.validateModelSelection(requested, cwd, {
-                  agentMode: {
-                    callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
-                    held:
-                      thread.modelSelection.instanceId === requested.instanceId
-                        ? thread.modelSelection.options
-                        : undefined,
-                  },
-                });
-          if (input.accountRouting != null) {
-            const settings = yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((svc) => svc.getSettings),
-              Effect.mapError(unavailable),
-            );
-            const providers = yield* ProviderRegistry.ProviderRegistry.pipe(
-              Effect.flatMap((registry) => registry.getProviders),
-            );
-            const pools = resolveEffectiveProviderPools({
-              settings,
-              providers,
-              projectId: thread.projectId,
-            });
-            const pool = pools.find(
-              (candidate) => candidate.poolId === input.accountRouting?.poolId,
-            );
-            if (pool === undefined) {
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: `Unknown provider pool "${input.accountRouting.poolId}".`,
-              });
-            }
-            const targetProvider = providers.find(
-              (provider) => provider.instanceId === modelSelection.instanceId,
-            );
-            if (targetProvider === undefined || targetProvider.driver !== pool.driver) {
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: `Provider pool "${pool.poolId}" (${pool.driver}) does not match modelSelection provider "${modelSelection.instanceId}" (${targetProvider?.driver ?? "unknown"}).`,
-              });
-            }
-            if (
-              input.accountRouting.mode === "pinned" &&
-              !pool.members.some((member) => member.instanceId === modelSelection.instanceId)
-            ) {
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: `Provider instance "${modelSelection.instanceId}" is not a member of pool "${pool.poolId}".`,
-              });
-            }
-          }
-          if (input.modelSelection === undefined) {
-            sequence = (yield* threads
-              .dispatch({
-                type: "thread.model-selection.set",
-                threadId: thread.id,
-                commandId: yield* newCommandId(),
-                modelSelection: thread.modelSelection,
-                keepModelSelection: true,
-                ...(input.accountRouting === undefined
-                  ? {}
-                  : { accountRouting: input.accountRouting }),
-              })
-              .pipe(Effect.mapError(dispatchFailure))).sequence;
-          } else {
-            const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
-            sequence = (yield* threads
-              .dispatch({
-                type,
-                threadId: thread.id,
-                commandId: yield* newCommandId(),
-                modelSelection,
-                ...(input.accountRouting === undefined
-                  ? {}
-                  : { accountRouting: input.accountRouting }),
-              })
-              .pipe(Effect.mapError(dispatchFailure))).sequence;
-          }
-        }
-        return sequence === undefined ? yield* threadConfiguration(thread) : { sequence };
+        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        yield* refuseAgentModePick({
+          callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
+          picked: modelSelection.options,
+          descriptors: providerOptionDescriptors(
+            providers.find((provider) => provider.instanceId === modelSelection.instanceId),
+          ),
+          held:
+            thread.modelSelection.instanceId === modelSelection.instanceId
+              ? thread.modelSelection.options
+              : undefined,
+        });
+        const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+        const result = yield* threads
+          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
+          .pipe(Effect.mapError(dispatchFailure));
+        return { sequence: result.sequence };
       }),
     ),
   ),
@@ -493,7 +371,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
-        const { threads, projection, request, item } = yield* readQuestion({
+        const { threads, projection, item } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
         });
@@ -509,47 +387,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             creationSource: "mcp",
           })
           .pipe(Effect.mapError(dispatchFailure));
-        const answerMessageId = MessageId.make(`async-answer:${requestId}`);
-        let answeredRunId: RunId | undefined;
-        if (request.responseCapability.type === "message") {
-          for (const { event } of result.storedEvents) {
-            if (event.type === "run.updated" && event.payload.userMessageId === answerMessageId) {
-              answeredRunId = event.payload.id;
-              break;
-            }
-          }
-          if (answeredRunId === undefined) {
-            for (const { event } of result.storedEvents) {
-              if (
-                event.type === "message.updated" &&
-                event.payload.id === answerMessageId &&
-                event.payload.runId !== null
-              ) {
-                answeredRunId = event.payload.runId;
-                break;
-              }
-            }
-          }
-        } else {
-          answeredRunId = item.runId ?? undefined;
-          if (answeredRunId === undefined) {
-            for (const { event } of result.storedEvents) {
-              if (
-                (event.type === "runtime-request.updated" ||
-                  event.type === "node.updated" ||
-                  event.type === "turn-item.updated") &&
-                event.runId !== undefined
-              ) {
-                answeredRunId = event.runId;
-                break;
-              }
-            }
-          }
-        }
-        return {
-          sequence: result.sequence,
-          ...(answeredRunId === undefined ? {} : { runId: answeredRunId }),
-        };
+        return { sequence: result.sequence };
       }),
     ),
   ),
@@ -606,7 +444,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return (
           queueEntry(projection, queuedRunId, 16000) ??
           (yield* new OrchestratorMcpFailure({
-            code: "not_found",
+            code: "invalid_request",
             message: "The queued message was not found.",
           }))
         );

@@ -35,63 +35,6 @@ describe("pull request review drafts", () => {
     expect(usePullRequestReviewStore.getState().summaries["review-a"]).toBe("Revised body");
   });
 
-  it("forgets a summary erased to empty without writing when nothing changed", () => {
-    const listener = vi.fn();
-    const unsubscribe = usePullRequestReviewStore.subscribe(listener);
-    try {
-      usePullRequestReviewStore.getState().setSummary("review-a", "");
-      expect(listener).not.toHaveBeenCalled();
-
-      usePullRequestReviewStore.getState().setSummary("review-a", "Draft");
-      expect(listener).toHaveBeenCalledTimes(1);
-
-      usePullRequestReviewStore.getState().setSummary("review-a", "Draft");
-      expect(listener).toHaveBeenCalledTimes(1);
-
-      usePullRequestReviewStore.getState().setSummary("review-a", "");
-      expect(listener).toHaveBeenCalledTimes(2);
-      expect(usePullRequestReviewStore.getState().summaries).toEqual({});
-
-      usePullRequestReviewStore.getState().setSummary("review-a", "");
-      expect(listener).toHaveBeenCalledTimes(2);
-    } finally {
-      unsubscribe();
-    }
-  });
-
-  it("restores only well-formed drafts and summaries", async () => {
-    const storage = createMemoryStorage();
-    storage.setItem(
-      "onicode:pull-request-review-drafts:v1",
-      JSON.stringify({
-        state: {
-          drafts: [[comment("from-array")]],
-          summaries: { "review-a": "Kept", "review-b": "", "review-c": 3 },
-        },
-        version: 0,
-      }),
-    );
-    vi.stubGlobal("localStorage", storage);
-    vi.resetModules();
-    try {
-      const restored = await import("./pullRequestReviewStore");
-      expect(restored.usePullRequestReviewStore.getState().drafts).toEqual({});
-      expect(restored.usePullRequestReviewStore.getState().summaries).toEqual({
-        "review-a": "Kept",
-      });
-
-      storage.setItem(
-        "onicode:pull-request-review-drafts:v1",
-        JSON.stringify({ state: { drafts: {}, summaries: "hi" }, version: 0 }),
-      );
-      await restored.usePullRequestReviewStore.persist.rehydrate();
-      expect(restored.usePullRequestReviewStore.getState().summaries).toEqual({});
-    } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
-  });
-
   // regression: #42078 line comments and the summary were lost when the window reloaded
   it("keeps unsubmitted line comments, the summary and a comment across a reload", async () => {
     vi.stubGlobal("localStorage", createMemoryStorage());
@@ -129,7 +72,6 @@ describe("pull request review drafts", () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
     vi.stubGlobal("window", new EventTarget());
-    vi.useFakeTimers();
     vi.resetModules();
     try {
       const thisTab = await import("./pullRequestReviewStore");
@@ -139,11 +81,9 @@ describe("pull request review drafts", () => {
       otherTab.usePullRequestReviewStore.getState().addComment("review-b", comment("from-b"));
       otherTab.usePullRequestReviewStore.getState().setSummary("review-b", "Summary B");
       otherTab.usePullRequestReviewStore.getState().setCommentBody("review-b", "Comment B");
-      await vi.runAllTimersAsync();
       window.dispatchEvent(Object.assign(new Event("storage"), { key: storageKey }));
 
       thisTab.usePullRequestReviewStore.getState().setCommentBody("review-a", "Comment A");
-      await vi.runAllTimersAsync();
 
       const saved = JSON.parse(String(sharedStorage.getItem(storageKey))) as {
         state: unknown;
@@ -154,11 +94,8 @@ describe("pull request review drafts", () => {
         commentBodies: { "review-b": "Comment B", "review-a": "Comment A" },
       });
 
-      // A pending debounced write in this tab must not overwrite another tab's clear.
-      thisTab.usePullRequestReviewStore.getState().setCommentBody("review-a", "Stale edit");
       sharedStorage.removeItem(storageKey);
       window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
-      await vi.runAllTimersAsync();
       const cleared = thisTab.usePullRequestReviewStore.getState();
       expect({
         drafts: cleared.drafts,
@@ -167,7 +104,6 @@ describe("pull request review drafts", () => {
       }).toEqual({ drafts: {}, summaries: {}, commentBodies: {} });
       expect(sharedStorage.getItem(storageKey)).toBeNull();
     } finally {
-      vi.useRealTimers();
       vi.unstubAllGlobals();
       vi.resetModules();
     }

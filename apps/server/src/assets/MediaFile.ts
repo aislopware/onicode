@@ -4,7 +4,6 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeStream from "@effect/platform-node/NodeStream";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -107,17 +106,10 @@ export const openMediaFile = Effect.fn("openMediaFile")(function* (
 export const mediaFileRevision = (info: NodeFS.BigIntStats) =>
   `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 
-export const MediaFileStat = Context.Reference<(filePath: string) => Promise<NodeFS.BigIntStats>>(
-  "onicode/assets/MediaFileStat",
-  {
-    defaultValue: () => (filePath: string) => NodeFSP.stat(filePath, { bigint: true }),
-  },
-);
-
 /** Follows links, as serving the path does. Null when nothing can be read there. */
 export const readFileRevision = (filePath: string) =>
-  Effect.flatMap(MediaFileStat, (stat) =>
-    Effect.promise(() => stat(filePath).then(mediaFileRevision, () => null)),
+  Effect.promise(() =>
+    NodeFSP.stat(filePath, { bigint: true }).then(mediaFileRevision, () => null),
   );
 
 const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteCount: number) =>

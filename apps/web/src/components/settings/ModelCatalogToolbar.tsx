@@ -1,6 +1,6 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { foldSearchText } from "@onicode/shared/path";
-import { ArrowDownUpIcon, LanguagesIcon, SearchIcon } from "~/icons";
+import { ArrowDownUpIcon, LanguagesIcon, SearchIcon } from "lucide-react";
 import { T, useGT, useLocale } from "gt-react";
 import { useState } from "react";
 import { Button } from "../ui/button";

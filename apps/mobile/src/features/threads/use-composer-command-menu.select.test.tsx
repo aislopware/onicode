@@ -21,7 +21,6 @@ vi.mock("../../state/threads", async () => {
   };
 });
 vi.mock("../../state/queries", () => ({
-  useComposerFolderSearch: () => ({ entries: [], isPending: false }),
   useComposerPathSearch: () => ({ entries: [], isPending: false }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
   useThreadSearch: () => undefined,
@@ -39,14 +38,11 @@ vi.mock("../../state/use-composer-drafts", async () => {
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn() } }));
 vi.mock("../../state/server", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const config = Atom.make(null);
-  const providers = Atom.make(null);
+  const { Atom: ReactivityAtom } = await import("effect/reactivity");
   return {
-    environmentServerConfigsAtom: Atom.make(new Map()),
+    environmentServerConfigsAtom: ReactivityAtom.make(new Map()),
     serverEnvironment: {
-      configValueAtom: vi.fn(() => config),
-      providersValueAtom: vi.fn(() => providers),
+      providersValueAtom: vi.fn(),
       refreshProviders: {
         label: "refresh-providers",
         run: () => Effect.succeed({ providers: [] }),
@@ -80,7 +76,7 @@ it.each([":", "$", ":range", ":timeout"])(
       appAtomRegistry.set(composerContextImportsAtom, pending ? { [key]: true } : {});
       if (!pending) importFinished.resolve();
     });
-    vi.mocked(serverEnvironment.configValueAtom).mockReturnValue(Atom.make(null));
+    vi.mocked(serverEnvironment.providersValueAtom).mockReturnValue(Atom.make(null));
     vi.mocked(getComposerDraftSnapshot).mockReturnValue({ text: draftMessage, attachments: [] });
     const file = Promise.withResolvers<void>();
     vi.mocked(projectEnvironment.readFile).mockReturnValue(

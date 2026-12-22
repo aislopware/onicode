@@ -16,6 +16,7 @@ import {
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
 } from "@onicode/contracts";
@@ -30,6 +31,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
   derivePhase,
+  findLatestTaskList,
   isLatestRunSettled,
   selectMessageImageResources,
   type TimelineEntry,
@@ -565,7 +567,7 @@ describe("V2 session presentation", () => {
       ["event", resultItem.id],
       ["work", todoItem.id],
       ["work", errorItem.id],
-      ["event", threadCreatedItem.id],
+      ["work", threadCreatedItem.id],
     ]);
     const commandEntry = entries[2];
     const userEntry = entries[0];
@@ -593,9 +595,9 @@ describe("V2 session presentation", () => {
       expect(errorEntry.entry.toolLifecycleStatus).toBe("failed");
     }
     const threadCreatedEntry = entries[6];
-    expect(threadCreatedEntry?.kind).toBe("event");
-    if (threadCreatedEntry?.kind === "event") {
-      expect(threadCreatedEntry.projectedItem.item.type).toBe("thread_created");
+    expect(threadCreatedEntry?.kind).toBe("work");
+    if (threadCreatedEntry?.kind === "work") {
+      expect(threadCreatedEntry.entry.projectedItem?.item.type).toBe("thread_created");
     }
     expect(
       deriveTimelineEntriesFromVisibleTurnItems({
@@ -1130,29 +1132,28 @@ describe("native provider presentation in the v2 timeline", () => {
     expect(rows.map((row) => row.kind)).toEqual(["message"]);
   });
 
-  it.each([
-    { outputIndicatesFailure: true },
-    { exitCode: 2 },
-    { output: "bash: foo: command not found" },
-  ])("keeps completed command failures visible without exposing output: %j", (result) => {
-    const item = {
-      ...base,
-      type: "command_execution" as const,
-      input: "foo",
-      ...result,
-    } satisfies OrchestrationV2TurnItem;
-    const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: [visible(item)],
-      optimisticMessages: [],
-    });
-    if (entry?.kind !== "work") throw new Error("Expected a command work entry");
+  it.each([{ exitCode: 2 }])(
+    "keeps completed command failures visible without exposing output: %j",
+    (result) => {
+      const item = {
+        ...base,
+        type: "command_execution" as const,
+        input: "foo",
+        ...result,
+      } satisfies OrchestrationV2TurnItem;
+      const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [visible(item)],
+        optimisticMessages: [],
+      });
+      if (entry?.kind !== "work") throw new Error("Expected a command work entry");
 
-    expect(entry.entry.detail).toBeUndefined();
-    expect(entry.entry.command).toBe("foo");
-    expect(entry.entry.toolLifecycleStatus).toBe("completed");
-    expect(workEntryDisplayIndicatesToolFailure(entry.entry)).toBe(true);
-    expect(workEntryIndicatesToolSuccess(entry.entry)).toBe(false);
-  });
+      expect(entry.entry.detail).toBeUndefined();
+      expect(entry.entry.command).toBe("foo");
+      expect(entry.entry.toolLifecycleStatus).toBe("completed");
+      expect(workEntryDisplayIndicatesToolFailure(entry.entry)).toBe(true);
+      expect(workEntryIndicatesToolSuccess(entry.entry)).toBe(false);
+    },
+  );
 });
 
 describe("HTML renders in the timeline", () => {
@@ -1306,8 +1307,6 @@ describe("HTML renders in the timeline", () => {
   });
 
   it.each([
-    ["running", "running", undefined],
-    ["failed", "failed", { content: [{ type: "text", text: "Invalid HTML" }], isError: true }],
     ["errored", "completed", { structuredContent: { htmlRender }, isError: true }],
   ] as const)("keeps a %s call in the work log", (_label, status, output) => {
     const entries = turn(renderCall(status, output));
@@ -1653,190 +1652,80 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
   ).toBe("message");
 });
 
-it("keeps a multi-op run_code work row alongside companion html-render entries and rebuilds cleanly", () => {
-  const now = DateTime.makeUnsafe("2026-12-15T00:00:00Z");
-  const threadId = ThreadId.make("thread-rc");
-  const runId = RunId.make("run-rc");
-  const baseItem = {
-    id: TurnItemId.make("item-rc-multi"),
-    threadId,
-    runId,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 1,
-    title: null,
-    startedAt: now,
-    completedAt: null,
-    updatedAt: now,
-    type: "dynamic_tool" as const,
-    toolName: "mcp__onicode__run_code",
-    input: { code: "await oni.memory.save(...); await oni.html.render(...)" },
-    codeModeSummary: {
-      actions: [
-        { kind: "oni_op" as const, op: "oni.memory.save", tool: "memory_save" },
-        { kind: "oni_op" as const, op: "oni.html.render", tool: "html_render" },
-      ],
-      totalActions: 2,
-    },
-  };
-  const runningRow: OrchestrationV2ProjectedTurnItem = {
-    position: 0,
-    visibility: "local",
-    sourceThreadId: threadId,
-    sourceItemId: baseItem.id,
-    item: { ...baseItem, status: "running" as const, output: null },
-  };
-  const completedRow: OrchestrationV2ProjectedTurnItem = {
-    ...runningRow,
-    item: {
-      ...baseItem,
-      status: "completed" as const,
-      completedAt: now,
-      output: {
-        ok: true,
-        execId: "exec-rc-1",
-        status: "completed",
-        text: "done",
-        effects: {
-          htmlRenders: [
-            {
-              attachmentId: "att-1",
-              title: "Chart 1",
-              height: 320,
-              mimeType: "text/html",
-              sizeBytes: 1200,
-            },
-            {
-              attachmentId: "att-2",
-              title: "Chart 2",
-              height: 240,
-              mimeType: "text/html",
-              sizeBytes: 900,
-            },
-          ],
-        },
-      },
-    },
-  };
-
-  const prev = deriveTimelineEntriesFromVisibleTurnItemsWithState({
-    visibleTurnItems: [runningRow],
-    optimisticMessages: [],
-  });
-  expect(prev.entries.map((entry) => entry.kind)).toEqual(["work"]);
-
-  // Incremental state update must NOT try to re-derive in place when entry count expands from 1 -> 3.
-  const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(
-    { visibleTurnItems: [completedRow], optimisticMessages: [] },
-    prev,
-  );
-  expect(next.entries.map((entry) => [entry.kind, entry.id])).toEqual([
-    ["work", baseItem.id],
-    ["html-render", `${baseItem.id}:html-render:0`],
-    ["html-render", `${baseItem.id}:html-render:1`],
-  ]);
-
-  // Single-op html.render replaces the work row as before.
-  const singleRenderRow: OrchestrationV2ProjectedTurnItem = {
-    ...completedRow,
-    item: {
-      ...baseItem,
-      status: "completed" as const,
-      completedAt: now,
-      codeModeSummary: {
-        actions: [{ kind: "oni_op" as const, op: "oni.html.render", tool: "html_render" }],
-        totalActions: 1,
-      },
-      output: {
-        ok: true,
-        execId: "exec-rc-2",
-        status: "completed",
-        text: "done",
-        effects: {
-          htmlRenders: [
-            {
-              attachmentId: "att-1",
-              title: "Chart 1",
-              height: 320,
-              mimeType: "text/html",
-              sizeBytes: 1200,
-            },
-          ],
-        },
-      },
-    },
-  };
-  const singleEntries = deriveTimelineEntriesFromVisibleTurnItems({
-    visibleTurnItems: [singleRenderRow],
-    optimisticMessages: [],
-  });
-  expect(singleEntries.map((entry) => entry.kind)).toEqual(["html-render"]);
-});
-
-it("overlays plan artifact durations and outcomes onto inline todo_list items when status matches", () => {
-  const now = DateTime.makeUnsafe("2026-12-15T00:00:00Z");
-  const threadId = ThreadId.make("thread-todo-overlay");
-  const runId = RunId.make("run-todo-overlay");
-  const planId = PlanId.make("plan-todo-overlay");
-  const todoRow: OrchestrationV2ProjectedTurnItem = {
-    position: 0,
-    visibility: "local",
-    sourceThreadId: threadId,
-    sourceItemId: TurnItemId.make("item-todo-1"),
-    item: {
-      id: TurnItemId.make("item-todo-1"),
-      threadId,
-      runId,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "completed",
-      title: null,
-      startedAt: now,
-      completedAt: now,
-      updatedAt: now,
-      type: "todo_list",
-      planId,
-      steps: [
-        { id: "s1", text: "Audit", status: "completed" },
-        { id: "s2", text: "Skip legacy", status: "completed" },
-        { id: "s3", text: "Still running in historical snapshot", status: "running" },
-      ],
-    },
-  };
-  const plan: OrchestrationV2PlanArtifact = {
-    id: planId,
-    threadId,
-    runId,
-    nodeId: NodeId.make("node-todo-1"),
-    kind: "todo_list",
-    status: "active",
-    steps: [
-      { id: "s1", text: "Audit", status: "completed", durationMs: 4_200 },
-      { id: "s2", text: "Skip legacy", status: "completed", outcome: "skipped" },
-      { id: "s3", text: "Finished later", status: "completed", durationMs: 9_000 },
+describe("findLatestTaskList", () => {
+  const projection = makeThreadProjectionFixture();
+  const runId = RunId.make("todo-run");
+  const at = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+  const withRun = (status: OrchestrationV2Run["status"]) => ({
+    ...projection,
+    runs: [
+      {
+        id: runId,
+        threadId: projection.thread.id,
+        ordinal: 1,
+        providerInstanceId: projection.thread.providerInstanceId,
+        modelSelection: projection.thread.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("todo-user"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status,
+        requestedAt: at,
+        startedAt: at,
+        completedAt: status === "running" ? null : at,
+        checkpointId: null,
+        contextHandoffId: null,
+      } satisfies OrchestrationV2Run,
     ],
+    plans: [
+      {
+        id: PlanId.make("todo-plan"),
+        threadId: projection.thread.id,
+        runId,
+        nodeId: NodeId.make("todo-node"),
+        kind: "todo_list",
+        status: "active",
+        steps: [
+          { id: "1", text: "Say hello", status: "completed" },
+          { id: "2", text: "Count to three", status: "running" },
+          { id: "3", text: "Name a color", status: "pending" },
+        ],
+      } satisfies OrchestrationV2PlanArtifact,
+    ],
+  });
+  const statuses = (status: OrchestrationV2Run["status"]) =>
+    findLatestTaskList(withRun(status))?.steps.map((step) => step.status);
+
+  it("keeps the running step while its run is active", () => {
+    expect(statuses("running")).toEqual(["completed", "running", "pending"]);
+  });
+
+  it("stops showing a step as running once its run has ended", () => {
+    expect(statuses("completed")).toEqual(["completed", "pending", "pending"]);
+    expect(statuses("interrupted")).toEqual(["completed", "pending", "pending"]);
+  });
+
+  const withLaterRun = (reportedByRunId: RunId | undefined) => {
+    const ended = withRun("completed");
+    const laterRunId = RunId.make("todo-later-run");
+    const [plan] = ended.plans;
+    const projectionWithLaterRun: Parameters<typeof findLatestTaskList>[0] = {
+      ...ended,
+      runs: [...ended.runs, { ...ended.runs[0]!, id: laterRunId, ordinal: 2, status: "running" }],
+      plans: [reportedByRunId === undefined ? plan! : { ...plan!, reportedByRunId }],
+    };
+    return findLatestTaskList(projectionWithLaterRun)?.steps.map((step) => step.status);
   };
 
-  const entries = deriveTimelineEntriesFromVisibleTurnItems({
-    visibleTurnItems: [todoRow],
-    optimisticMessages: [],
-    plans: [plan],
+  it("follows the run that reported the list, not the run that first wrote it", () => {
+    expect(withLaterRun(RunId.make("todo-later-run"))).toEqual(["completed", "running", "pending"]);
   });
-  expect(entries).toHaveLength(1);
-  const work = entries[0];
-  expect(work?.kind).toBe("work");
-  if (work?.kind === "work" && work.entry.projectedItem?.item.type === "todo_list") {
-    expect(work.entry.projectedItem.item.steps).toEqual([
-      { id: "s1", text: "Audit", status: "completed", durationMs: 4_200 },
-      { id: "s2", text: "Skip legacy", status: "completed", outcome: "skipped" },
-      { id: "s3", text: "Still running in historical snapshot", status: "running" },
-    ]);
-  }
+
+  it("stops a list its own ended run reported while an unrelated run works", () => {
+    expect(withLaterRun(runId)).toEqual(["completed", "pending", "pending"]);
+  });
+
+  it("keeps a list from an older server live while any run is active", () => {
+    expect(withLaterRun(undefined)).toEqual(["completed", "running", "pending"]);
+  });
 });

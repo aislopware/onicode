@@ -33,12 +33,11 @@ import {
   type Attachment,
   type IssueHistory,
   type LinearComment,
-  type LinearIssueSummary,
+  type LinearIssue,
   type LinearReaction,
   type LinearTeamLabel,
   type LinearUser,
   type OniIssue,
-  type OniIssueSummary,
   type OniTeam,
   type Template,
 } from "./LinearApi.graphql.ts";
@@ -47,7 +46,6 @@ export type { IssueFilter } from "../../schema/linear.graphql.ts";
 export type {
   LinearComment,
   LinearIssue,
-  LinearIssueSummary,
   LinearReaction,
   LinearUser,
 } from "./LinearApi.graphql.ts";
@@ -81,7 +79,6 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
 
 type LinearTeamDetail = OniTeam.Result["teams"]["nodes"][number];
 type LinearIssueDetail = Omit<NonNullable<OniIssue.Result["issue"]>, "allLabels">;
-type LinearIssueRow = NonNullable<OniIssueSummary.Result["issue"]>;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
 export interface LinearTeamScope {
@@ -110,18 +107,13 @@ export class LinearApi extends Context.Service<
       },
       IssueTrackerError
     >;
-    /** The credential's workspace key, and the keys it was renamed from that Linear redirects. */
-    readonly workspace: () => Effect.Effect<
-      { readonly current: string; readonly previous: ReadonlyArray<string> },
-      IssueTrackerError
-    >;
     readonly listIssues: (input: {
       readonly filter: IssueFilter;
       readonly first: number;
       readonly after?: string | undefined;
       readonly orderBy: "updatedAt" | "createdAt";
     }) => Effect.Effect<
-      { readonly nodes: ReadonlyArray<LinearIssueSummary>; readonly nextCursor: string | null },
+      { readonly nodes: ReadonlyArray<LinearIssue>; readonly nextCursor: string | null },
       IssueTrackerError
     >;
     /** Null when Linear has no issue by that identifier, or the credential cannot see it. */
@@ -129,31 +121,20 @@ export class LinearApi extends Context.Service<
       identifier: string,
       comments: number,
     ) => Effect.Effect<LinearIssueDetail | null, IssueTrackerError>;
-    /** The issue without its conversation, with the ids of up to `comments` of its comments. */
-    readonly getIssueSummary: (
-      identifier: string,
-      comments: number,
-    ) => Effect.Effect<LinearIssueRow | null, IssueTrackerError>;
     readonly getComments: (input: {
       readonly identifier: string;
       readonly first: number;
       readonly after: string;
     }) => Effect.Effect<
-      {
-        /** The issue's canonical URL, which names its workspace. */
-        readonly url: string;
-        readonly nodes: ReadonlyArray<LinearComment>;
-        readonly nextCursor: string | null;
-      },
+      { readonly nodes: ReadonlyArray<LinearComment>; readonly nextCursor: string | null },
       IssueTrackerError
     >;
     readonly getTeam: (key: string) => Effect.Effect<LinearTeamScope | null, IssueTrackerError>;
     readonly createIssue: (
       input: IssueCreateInput,
     ) => Effect.Effect<{ readonly identifier: string; readonly url: string }, IssueTrackerError>;
-    /** `id` is the issue's id, which unlike its key names one issue in every workspace. */
     readonly updateIssue: (
-      id: string,
+      identifier: string,
       input: IssueUpdateInput,
     ) => Effect.Effect<void, IssueTrackerError>;
     readonly createComment: (input: CommentCreateInput) => Effect.Effect<void, IssueTrackerError>;
@@ -322,14 +303,6 @@ export const make = Effect.gen(function* () {
       })),
     );
 
-  const workspace: LinearApi["Service"]["workspace"] = () =>
-    call("workspace", (linear) => linear.OniWorkspace()).pipe(
-      Effect.map((data) => ({
-        current: data.organization.urlKey,
-        previous: data.organization.previousUrlKeys,
-      })),
-    );
-
   const listIssues: LinearApi["Service"]["listIssues"] = (input) =>
     call("listIssues", (linear) =>
       linear.OniIssues({
@@ -345,26 +318,15 @@ export const make = Effect.gen(function* () {
       })),
     );
 
-  // Linear answers an unknown identifier with an error and no data, not with null.
-  const missingAsNull = <A, R>(read: Effect.Effect<A, IssueTrackerError, R>) =>
-    read.pipe(
-      Effect.catchIf(
-        (error) => error.reason === "failed" && /not found/i.test(error.detail),
-        () => Effect.succeed(null),
-      ),
-    );
-
   const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
     call("getIssue", (linear) => linear.OniIssue({ id: identifier, comments })).pipe(
       // Label edits replace the whole set, so the detail carries every label, not the first 50.
       Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
-      missingAsNull,
-    );
-
-  const getIssueSummary: LinearApi["Service"]["getIssueSummary"] = (identifier, comments) =>
-    call("getIssueSummary", (linear) => linear.OniIssueSummary({ id: identifier, comments })).pipe(
-      Effect.map((data) => data.issue),
-      missingAsNull,
+      // Linear answers an unknown identifier with an error and no data, not with null.
+      Effect.catchIf(
+        (error) => error.reason === "failed" && /not found/i.test(error.detail),
+        () => Effect.succeed(null),
+      ),
     );
 
   const getComments: LinearApi["Service"]["getComments"] = (input) =>
@@ -375,7 +337,6 @@ export const make = Effect.gen(function* () {
         data.issue === null
           ? Effect.fail(fail("getComments", "not-found", "This issue no longer exists."))
           : Effect.succeed({
-              url: data.issue.url,
               nodes: data.issue.comments.nodes,
               nextCursor: nextCursor(data.issue.comments.pageInfo),
             }),
@@ -419,8 +380,8 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const updateIssue: LinearApi["Service"]["updateIssue"] = (id, input) =>
-    call("updateIssue", (linear) => linear.OniIssueUpdate({ id, input })).pipe(
+  const updateIssue: LinearApi["Service"]["updateIssue"] = (identifier, input) =>
+    call("updateIssue", (linear) => linear.OniIssueUpdate({ id: identifier, input })).pipe(
       Effect.flatMap(({ issueUpdate }) => applied("updateIssue", issueUpdate)),
     );
 
@@ -465,10 +426,8 @@ export const make = Effect.gen(function* () {
 
   return LinearApi.of({
     viewer,
-    workspace,
     listIssues,
     getIssue,
-    getIssueSummary,
     getComments,
     getTeam,
     createIssue,

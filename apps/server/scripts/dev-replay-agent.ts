@@ -287,8 +287,7 @@ function runAgent(): void {
           protocolVersion: 1,
           agentCapabilities: {
             loadSession: true,
-            // Prompts are ignored, so it takes images too; image sends test for free.
-            promptCapabilities: { image: true, audio: false, embeddedContext: true },
+            promptCapabilities: { image: false, audio: false, embeddedContext: true },
           },
           authMethods: [],
           agentInfo: { name: "oni-dev-replay", version: "1" },
@@ -383,20 +382,7 @@ function runAgent(): void {
     }
     const id = message.id;
     handleRequest(message).then(
-      (result) => {
-        send({ id, result });
-        // Onicode's probe waits a few seconds for commands an agent never advertises.
-        if (message.method === "session/new") {
-          const { sessionId } = result as { sessionId: string };
-          send({
-            method: "session/update",
-            params: {
-              sessionId,
-              update: { sessionUpdate: "available_commands_update", availableCommands: [] },
-            },
-          });
-        }
-      },
+      (result) => send({ id, result }),
       (error: Error & { code?: number }) =>
         send({ id, error: { code: error.code ?? -32603, message: error.message } }),
     );

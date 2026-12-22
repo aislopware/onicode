@@ -9,18 +9,14 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
-  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
-  ProfileId,
   ProjectId,
   ProviderThreadId,
   ThreadId,
-  NonBlankString,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { ProviderPoolHealthMarkSummary } from "./providerPool.ts";
 import {
   KeybindingCommand,
   KeybindingValue,
@@ -41,10 +37,12 @@ import {
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
   ServerSettings,
+  ServerSettingsFullWire,
   ServerSettingsWirePatch,
   SparseServerSettings,
   decodeSparseServerSettings,
 } from "./settings.ts";
+import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -87,10 +85,6 @@ export const ServerProviderAuth = Schema.Struct({
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** Origin of the custom endpoint the instance sends its requests to. */
   endpoint: Schema.optional(TrimmedNonEmptyString),
-  /** Origin and base path of that endpoint; `endpoint` stays the origin for older clients. */
-  endpointUrl: Schema.optional(TrimmedNonEmptyString),
-  /** True when the instance currently relies on a shared OS keyring instead of an isolated profile token. */
-  usesSharedKeyring: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerProviderAuth = typeof ServerProviderAuth.Type;
 
@@ -223,17 +217,6 @@ export const ServerProviderContinuation = Schema.Struct({
 });
 export type ServerProviderContinuation = typeof ServerProviderContinuation.Type;
 
-export const ServerProviderManagedPool = Schema.Struct({
-  serverUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
-  pool: TrimmedNonEmptyString,
-  egressZone: Schema.optionalKey(TrimmedNonEmptyString),
-  countryCode: Schema.optionalKey(TrimmedNonEmptyString),
-  kind: Schema.optionalKey(Schema.Literals(["personal", "team"])),
-  activeAccounts: Schema.optionalKey(NonNegativeInt),
-  launcherVersion: Schema.optionalKey(TrimmedNonEmptyString),
-});
-export type ServerProviderManagedPool = typeof ServerProviderManagedPool.Type;
-
 export const ServerProviderCompatibilityStatus = Schema.Literals([
   "unknown",
   "supported",
@@ -311,17 +294,8 @@ export const ServerProvider = Schema.Struct({
   iconUrl: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
   badgeLabel: Schema.optional(TrimmedNonEmptyString),
   continuation: Schema.optional(ServerProviderContinuation),
-  managedPool: Schema.optionalKey(ServerProviderManagedPool),
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
-  /** The live session answers `providerSession.contextUsage` with a per-category breakdown. */
-  reportsContextUsage: Schema.optional(Schema.Boolean),
-  /** The live session lists and manages its MCP servers through `providerSession.mcp*`. */
-  managesMcpServers: Schema.optional(Schema.Boolean),
-  /** The live session answers `providerSession.info` and `providerSession.memoryFile`. */
-  managesSessionSettings: Schema.optional(Schema.Boolean),
-  /** The live session takes `providerSession.draftActivity` while the user types the next prompt. */
-  acceptsDraftActivity: Schema.optional(Schema.Boolean),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
@@ -368,8 +342,6 @@ export const ServerProvider = Schema.Struct({
   modelsRetained: Schema.optionalKey(Schema.Boolean),
   // Set by a ready check whose `models` may lack some the provider still offers, so they are kept.
   modelsIncomplete: Schema.optionalKey(Schema.Boolean),
-  // Set until the server's first check since it started; the status until then may be cached.
-  checking: Schema.optionalKey(Schema.Boolean),
   // Kept apart from `models` so clients that predate it never offer them.
   updateRequiredModels: Schema.optionalKey(Schema.Array(ServerProviderUpdateRequiredModel)),
   slashCommands: Schema.Array(ServerProviderSlashCommand).pipe(
@@ -383,8 +355,6 @@ export const ServerProvider = Schema.Struct({
    */
   workspaceRescannedAt: Schema.optionalKey(IsoDateTime),
   usageLimits: Schema.optional(ServerProviderUsageLimits),
-  /** Live pool health/refusal/sniper marks projected by PoolHealthTracker (read-only). */
-  poolHealth: ForwardCompatibleOptional(Schema.Array(ProviderPoolHealthMarkSummary)),
   versionAdvisory: Schema.optionalKey(ServerProviderVersionAdvisory),
   compatibilityAdvisory: Schema.optionalKey(ServerProviderCompatibilityAdvisory),
   updateState: Schema.optionalKey(ServerProviderUpdateState),
@@ -805,8 +775,6 @@ export const ServerObservability = Schema.Struct({
   otlpLogsSource: Schema.optional(OtlpEndpointSource),
   otlpLogsVariable: Schema.optional(TrimmedNonEmptyString),
   otlpLogsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Present when this server build can send error reports to Sentry: whether it does now. */
-  errorReporting: Schema.optionalKey(Schema.Boolean),
   /** Older servers accept plain JSON only. External collectors and verbose logs need all spans. */
   browserTraceUpload: Schema.optionalKey(
     Schema.Struct({
@@ -814,6 +782,8 @@ export const ServerObservability = Schema.Struct({
       sampleRoutineSpans: Schema.Boolean,
     }),
   ),
+  /** Relay tracing policy for browsers opened from this server. */
+  relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 
@@ -1074,7 +1044,7 @@ const EnvironmentThemeColors = Schema.Record(
   TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
 );
 
-export const THEME_CSS_MAX_LENGTH = 50_000;
+export const THEME_CSS_MAX_LENGTH = 100_000;
 
 const environmentThemeFields = {
   version: Schema.optional(Schema.Literal(1)),
@@ -1090,7 +1060,7 @@ const environmentThemeFields = {
       dark: Schema.optional(EnvironmentThemeColors),
     }),
   ),
-  /** Custom styles for the desktop app. */
+  /** Custom styles for web and desktop clients. */
   css: Schema.optional(Schema.String.check(Schema.isMaxLength(THEME_CSS_MAX_LENGTH))),
 };
 
@@ -1112,44 +1082,6 @@ export function environmentThemeFileHasColors(file: EnvironmentThemeFile): boole
   );
 }
 
-export const ServerUpsertEnvironmentThemeInput = Schema.Struct({
-  themeId: EnvironmentThemeId,
-  theme: EnvironmentThemeFile,
-  /** When true, also select this theme as the environment default. */
-  select: Schema.optionalKey(Schema.Boolean),
-});
-export type ServerUpsertEnvironmentThemeInput = typeof ServerUpsertEnvironmentThemeInput.Type;
-
-export const ServerUpsertEnvironmentThemeResult = Schema.Struct({
-  themeId: EnvironmentThemeId,
-  themes: Schema.Array(EnvironmentTheme),
-});
-export type ServerUpsertEnvironmentThemeResult = typeof ServerUpsertEnvironmentThemeResult.Type;
-
-export const ServerRemoveEnvironmentThemeInput = Schema.Struct({
-  themeId: EnvironmentThemeId,
-});
-export type ServerRemoveEnvironmentThemeInput = typeof ServerRemoveEnvironmentThemeInput.Type;
-
-export const ServerRemoveEnvironmentThemeResult = Schema.Struct({
-  themeId: EnvironmentThemeId,
-  removed: Schema.Boolean,
-  themes: Schema.Array(EnvironmentTheme),
-});
-export type ServerRemoveEnvironmentThemeResult = typeof ServerRemoveEnvironmentThemeResult.Type;
-
-export class ServerEnvironmentThemeError extends Schema.TaggedError<ServerEnvironmentThemeError>()(
-  "ServerEnvironmentThemeError",
-  {
-    themeId: Schema.String,
-    detail: Schema.String,
-  },
-) {
-  override get message(): string {
-    return this.detail;
-  }
-}
-
 /** tailnet means this machine's Tailscale interface; other private addresses are lan. */
 export const ServerDirectEndpointKind = Schema.Literals(["lan", "tailnet"]);
 export type ServerDirectEndpointKind = typeof ServerDirectEndpointKind.Type;
@@ -1167,18 +1099,22 @@ export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
 export const ServerEventLoopStall = Schema.Struct({
   detectedAt: IsoDateTime,
   durationMs: NonNegativeInt,
-  /** The lower of the 1- and 5-minute load averages. Absent on Windows, which has none. */
+  /** One-minute load average when the stall was seen. Absent on Windows, which has none. */
   loadAverage: Schema.optionalKey(Schema.Number),
-  /** The host's logical CPUs, which the load average counts whatever a container's quota. */
   cpuCount: PositiveInt,
 });
 export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
+/** The boolean `ONICODE_FEATURE_FLAGS` a server started with. Unset flags are off. */
+export const ServerFeatureFlags = Schema.Struct({
+  secretProviders: Schema.optionalKey(Schema.Boolean),
+});
+export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
-  // The server's working directory as is; a folder name can end in a space.
-  cwd: NonBlankString,
+  cwd: TrimmedNonEmptyString,
   /** The machine's own name, which file URIs from its shells may carry. Older servers omit it. */
   hostname: Schema.optionalKey(Schema.String),
   /** The server user's home folder, which `~/` file links name. Older servers omit it. */
@@ -1192,18 +1128,37 @@ export const ServerConfig = Schema.Struct({
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
-  settings: ServerSettings,
+  settings: ServerSettingsFullWire,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+  shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
+   * `getThreadFamily` and `getWorktreeThreadIds` serve the rows it leaves out.
+   */
+  shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
+  threadLinkMetadata: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The shell can leave older settled threads out of snapshots (`omitOlderSettled`), and
+   * `getOlderSettledThreads` serves them. Only servers that also advertise `shellThreadFamilies`.
+   */
+  shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
-  /** Serves `filesystem.findDirectories`; set only when zoxide runs on the host. */
-  findDirectories: Schema.optionalKey(Schema.Boolean),
-  /** Server supports zero-exposure broker leases, deferred Morning Digest, and Overnight Passes. */
-  secretLeases: Schema.optionalKey(Schema.Boolean),
-  secretBroker: Schema.optionalKey(Schema.Boolean),
-  /** A registered phone is alerted when a thread waits on the person. Read when the config is built. */
-  phoneAlertedOnInput: Schema.optionalKey(Schema.Boolean),
+  threadResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
+  /** Send window fields only when advertised. */
+  threadSnapshotPagination: Schema.optionalKey(Schema.Boolean),
+  threadFind: Schema.optionalKey(Schema.Boolean),
+  threadFindProgressive: Schema.optionalKey(Schema.Boolean),
+  /** Server resolves skill labels from its provider catalog when `searchThread` omits `skills`. */
+  threadFindServerSkills: Schema.optionalKey(Schema.Boolean),
+  featureFlags: Schema.optionalKey(ServerFeatureFlags),
+  /** Settings patches may carry `secretProviders`; older servers drop the key without an error. */
+  secretProviderSettings: Schema.optionalKey(Schema.Boolean),
+  /** Secret settings may point at a secret provider; older servers drop the reference. */
+  secretReferences: Schema.optionalKey(Schema.Boolean),
+  /** A secret request card may be answered with a secret provider reference. */
+  secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
@@ -1226,8 +1181,6 @@ export const ServerConfig = Schema.Struct({
   environmentThemes: Schema.optional(Schema.Array(EnvironmentTheme)),
   /** Stream-only and opt-in; the source stream emits the current set on subscribe. */
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
-  /** Sync Profile ID this environment currently belongs to; absent when not in a profile. */
-  profileId: Schema.optionalKey(ProfileId),
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
   hostPressure: Schema.optional(HostPressure),
 });
@@ -1315,7 +1268,7 @@ export type ServerRemoveKeybindingResult = typeof ServerRemoveKeybindingResult.T
 export const ServerConfigUpdatedPayload = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviders,
-  settings: Schema.optional(ServerSettings),
+  settings: Schema.optional(ServerSettingsFullWire),
 });
 export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 
@@ -1342,7 +1295,7 @@ export type ServerConfigProviderStatusDeltasPayload =
   typeof ServerConfigProviderStatusDeltasPayload.Type;
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
-  settings: ServerSettings,
+  settings: ServerSettingsFullWire,
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 
@@ -1437,21 +1390,6 @@ export const ServerConfigStreamHostPressureUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamHostPressureUpdatedEvent =
   typeof ServerConfigStreamHostPressureUpdatedEvent.Type;
 
-export const ServerConfigEditorsUpdatedPayload = Schema.Struct({
-  availableEditors: ForwardCompatibleArray(EditorId),
-  shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
-  shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
-});
-export type ServerConfigEditorsUpdatedPayload = typeof ServerConfigEditorsUpdatedPayload.Type;
-
-export const ServerConfigStreamEditorsUpdatedEvent = Schema.Struct({
-  version: Schema.Literal(1),
-  type: Schema.Literal("editorsUpdated"),
-  payload: ServerConfigEditorsUpdatedPayload,
-});
-export type ServerConfigStreamEditorsUpdatedEvent =
-  typeof ServerConfigStreamEditorsUpdatedEvent.Type;
-
 export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   availableEditors: Schema.optionalKey(ForwardCompatibleArray(EditorId)),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
@@ -1495,7 +1433,6 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,
-  ServerConfigStreamEditorsUpdatedEvent,
   ServerConfigStreamDiscoveryUpdatedEvent,
   ServerConfigStreamCheckStampsUpdatedEvent,
 ]);
@@ -1580,12 +1517,6 @@ export const ServerProviderUpdateInput = Schema.Struct({
 });
 export type ServerProviderUpdateInput = typeof ServerProviderUpdateInput.Type;
 
-export const ServerProviderCancelUpdateInput = Schema.Struct({
-  provider: ProviderDriverKind,
-  instanceId: Schema.optionalKey(ProviderInstanceId),
-});
-export type ServerProviderCancelUpdateInput = typeof ServerProviderCancelUpdateInput.Type;
-
 export class ServerProviderUpdateError extends Schema.TaggedError<ServerProviderUpdateError>()(
   "ServerProviderUpdateError",
   {
@@ -1612,9 +1543,36 @@ export const ServerStartupStatus = Schema.Struct({
 });
 export type ServerStartupStatus = typeof ServerStartupStatus.Type;
 
+export const ServerNpmReleaseInput = Schema.Struct({
+  spec: Schema.String.check(
+    Schema.isMaxLength(64),
+    Schema.isPattern(/^(?:latest|nightly|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/),
+  ),
+});
+export type ServerNpmReleaseInput = typeof ServerNpmReleaseInput.Type;
+
+export const ServerNpmRelease = Schema.Struct({
+  version: Schema.String,
+  databaseMigration: Schema.optionalKey(Schema.Int),
+});
+export type ServerNpmRelease = typeof ServerNpmRelease.Type;
+
+export class ServerNpmReleaseError extends Schema.TaggedError<ServerNpmReleaseError>()(
+  "ServerNpmReleaseError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return `Could not check the configured npm registry: ${this.reason}`;
+  }
+}
+
 export const ServerSelfUpdateInput = Schema.Struct({
   /** Exact npm version, never a dist-tag, so server and client agree on the request. */
   targetVersion: TrimmedNonEmptyString,
+  /** Desktop-managed hosts move their app to this update track first. Sent only for a track switch. */
+  channel: Schema.optionalKey(DesktopUpdateChannelSchema),
+  /** The target release's highest migration; the host refuses to leave Nightly without it. */
+  targetDatabaseMigration: Schema.optionalKey(Schema.Int),
   stageOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerSelfUpdateInput = typeof ServerSelfUpdateInput.Type;
@@ -1651,6 +1609,13 @@ export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateEr
   "ServerSelfUpdateError",
   {
     reason: TrimmedNonEmptyString,
+    /** Set when the host's desktop app refused only because its build and saved tracks differ. */
+    trackMismatch: Schema.optionalKey(
+      Schema.Struct({
+        buildChannel: DesktopUpdateChannelSchema,
+        savedChannel: DesktopUpdateChannelSchema,
+      }),
+    ),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {

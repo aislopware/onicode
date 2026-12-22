@@ -4,15 +4,15 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeTimers from "node:timers";
 import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
-import { parseSync } from "vite-plus";
+import { parse } from "acorn";
 
 const expectedDesktopBridgeApis = [
   "getClientPlatform",
   "getLocalEnvironmentBootstraps",
-  "onLocalEnvironmentBootstrapsChanged",
   "getPathForFile",
   "pickFolder",
 ];
+const clerkPasskeysGlobal = "__clerk_internal_electron_passkeys";
 const preloadExecutionTimeoutMs = 1_000;
 const desktopPackage = JSON.parse(
   NodeFS.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -53,14 +53,7 @@ const inspectBundle = (source) => {
     }
   };
 
-  const { program, errors } = parseSync("preload.cjs", source, {
-    sourceType: "script",
-    lang: "js",
-  });
-  if (errors.length > 0) {
-    throw new Error(`Desktop preload bundle failed to parse: ${errors[0].message}`);
-  }
-  visit(program);
+  visit(parse(source, { ecmaVersion: "latest", sourceType: "script" }));
   return runtimeImports;
 };
 
@@ -150,6 +143,7 @@ export const verifyPreloadBundle = (source) => {
     (api) => typeof desktopBridge?.[api] !== "function",
   );
   if (!exposedGlobals.has("desktopBridge")) missingApis.unshift("desktopBridge exposure");
+  if (!exposedGlobals.has(clerkPasskeysGlobal)) missingApis.push(`${clerkPasskeysGlobal} exposure`);
 
   if (missingApis.length > 0) {
     throw new Error(`Desktop preload bundle is missing executable APIs: ${missingApis.join(", ")}`);

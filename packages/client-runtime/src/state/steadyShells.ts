@@ -55,8 +55,6 @@ export interface SteadyShellInput {
   readonly rowActions: number;
   /** The supervisor's `confirmedResumes`: it grows when the socket answers a resume probe. */
   readonly confirmedResumes: number;
-  /** The RPC session that last synchronized this shell; a new session proves a replacement caught up. */
-  readonly synchronizedSession?: unknown;
 }
 
 /** Signals from outside the shells that decide when rows show. */
@@ -103,8 +101,6 @@ interface SteadyShell {
   readonly shown: OrchestrationV2ShellSnapshot | null;
   readonly shownSequence: number | null;
   readonly shownGeneration: number;
-  /** The input's `generation` at the last step (moves even while rows are held). */
-  readonly seenGeneration: number;
   readonly held: HeldRows | null;
   readonly mode: SteadyShellMode;
   /** A server snapshot came while the connection synchronizes, so the rows are current. */
@@ -118,8 +114,6 @@ interface SteadyShell {
   readonly rowActions: number;
   /** The input's `confirmedResumes` at the last step. */
   readonly confirmedResumes: number;
-  /** The input's `synchronizedSession` at the last step. */
-  readonly synchronizedSession: unknown;
 }
 
 export interface SteadyShellsState {
@@ -150,14 +144,12 @@ function sameShell(a: SteadyShell, b: SteadyShell): boolean {
     a.shown === b.shown &&
     a.shownSequence === b.shownSequence &&
     a.shownGeneration === b.shownGeneration &&
-    a.seenGeneration === b.seenGeneration &&
     a.held === b.held &&
     a.mode === b.mode &&
     a.caughtUp === b.caughtUp &&
     a.unconfirmed === b.unconfirmed &&
     a.rowActions === b.rowActions &&
-    a.confirmedResumes === b.confirmedResumes &&
-    a.synchronizedSession === b.synchronizedSession
+    a.confirmedResumes === b.confirmedResumes
   );
 }
 
@@ -292,22 +284,14 @@ export function stepSteadyShells(
     input: SteadyShellInput,
     rest: Omit<
       SteadyShell,
-      | "shown"
-      | "shownSequence"
-      | "shownGeneration"
-      | "seenGeneration"
-      | "held"
-      | "confirmedResumes"
-      | "synchronizedSession"
+      "shown" | "shownSequence" | "shownGeneration" | "held" | "confirmedResumes"
     >,
     view: ShellView = { shown: input.snapshot, held: null },
   ): SteadyShell => ({
     ...view,
     shownSequence: input.serverSequence,
     shownGeneration: input.generation,
-    seenGeneration: input.generation,
     confirmedResumes: input.confirmedResumes,
-    synchronizedSession: input.synchronizedSession,
     ...rest,
   });
   // Ready and held rows of each environment, for the update below.
@@ -334,17 +318,10 @@ export function stepSteadyShells(
       continue;
     }
     const newSnapshot = input.generation > current.shownGeneration;
-    // A replacement socket synchronizes on a new session or authoritative snapshot. Comparing
-    // against `seenGeneration` (rather than `shownGeneration`) ensures a held snapshot's earlier
-    // generation bump cannot falsely confirm an unconfirmed socket on a subsequent resume.
-    const replacedSession =
-      input.generation > current.seenGeneration ||
-      (input.synchronizedSession !== undefined &&
-        input.synchronizedSession !== current.synchronizedSession);
-    // Only the probe's answer or a replacement session confirms a socket after a resume.
+    // Only the probe's answer confirms a socket. Server data does not: a socket the supervisor
+    // gave up on can still deliver some while it closes. A replacement's shell synchronizes.
     const unconfirmed =
       input.status === "live" &&
-      !replacedSession &&
       input.confirmedResumes === current.confirmedResumes &&
       (resumed ? input.active : current.unconfirmed);
     const live = input.status === "live" && !unconfirmed;
@@ -400,9 +377,7 @@ export function stepSteadyShells(
         mode,
         caughtUp,
         unconfirmed,
-        seenGeneration: input.generation,
         confirmedResumes: input.confirmedResumes,
-        synchronizedSession: input.synchronizedSession,
       };
     }
     if (isReady) ready.add(input.environmentId);
@@ -484,6 +459,7 @@ export function stepSteadyShells(
  */
 function activeConnection(connection: SupervisorConnectionState, alwaysOn: boolean): boolean {
   if (connection === AVAILABLE_CONNECTION_STATE) return alwaysOn;
+  if (connection.lastFailure?.reason === "approval-pending") return false;
   return connection.phase === "connected" || (connection.phase === "connecting" && alwaysOn);
 }
 
@@ -495,25 +471,29 @@ function activeConnection(connection: SupervisorConnectionState, alwaysOn: boole
 function checkingIn(connection: SupervisorConnectionState): boolean {
   return (
     connection.phase === "connected" ||
-    (connection.phase === "connecting" && connection.attempt <= 1)
+    (connection.phase === "connecting" &&
+      connection.attempt <= 1 &&
+      connection.lastFailure?.reason !== "approval-pending")
   );
 }
 
 /**
  * The connection is checking in or retrying, so rows it has not refreshed can be out of date.
- * Offline and blocked hosts keep their own statuses.
+ * Offline, blocked and approval-pending hosts keep their own statuses.
  */
 function refreshing(connection: SupervisorConnectionState): boolean {
   return (
     connection.phase === "connected" ||
-    connection.phase === "connecting" ||
-    connection.phase === "backoff"
+    ((connection.phase === "connecting" || connection.phase === "backoff") &&
+      connection.lastFailure?.reason !== "approval-pending")
   );
 }
 
-/** When a retry that waits out its delay connects again. */
+/** When a retry that waits out its delay connects again. Not for a host that must approve it. */
 function retryingAt(connection: SupervisorConnectionState): number | null {
-  return connection.phase === "backoff" ? connection.retryAt : null;
+  return connection.phase === "backoff" && connection.lastFailure?.reason !== "approval-pending"
+    ? connection.retryAt
+    : null;
 }
 
 /**
@@ -572,7 +552,6 @@ export function createSteadyShellAtoms<E>(input: {
         retryAt: alwaysOn ? retryingAt(connection) : null,
         rowActions: get(input.rowActionsAtom(environmentId)),
         confirmedResumes: connection.confirmedResumes ?? 0,
-        synchronizedSession: shell.commandHistory?.synchronizedSession,
       });
     }
     state = stepSteadyShells(state, inputs, now(), {

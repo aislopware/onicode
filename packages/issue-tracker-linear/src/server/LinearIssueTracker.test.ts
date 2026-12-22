@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -142,59 +141,6 @@ function fakeLinear(
 const target = { cwd: "/w/web", host: "linear.app", scope: "ENG" };
 
 describe("LinearIssueTracker", () => {
-  it.effect(
-    "cancels the in-flight viewer read when the issue is missing or in another workspace",
-    () =>
-      Effect.forEach(
-        [
-          {
-            key: "ENG-1",
-            workspace: undefined,
-            answer: () =>
-              new Response(JSON.stringify({ errors: [{ message: "Issue not found" }] }), {
-                headers: { "content-type": "application/json" },
-              }),
-          },
-          // Team keys repeat across workspaces: a link naming another one is not this issue.
-          {
-            key: "ENG-7",
-            workspace: "othercorp",
-            answer: () => ({ issue: bareDetail("ENG-7") }),
-          },
-        ],
-        (row) =>
-          Effect.gen(function* () {
-            const viewerStarted = yield* Deferred.make<void>();
-            const viewerCanceled = yield* Deferred.make<void>();
-            const { tracker } = fakeLinear(
-              {
-                OniIssue: row.answer,
-                OniWorkspace: () => ({ organization: { urlKey: "acme", previousUrlKeys: [] } }),
-              },
-              "lin_api_stored",
-              (operation) =>
-                operation === "OniViewer"
-                  ? Deferred.succeed(viewerStarted, undefined).pipe(
-                      Effect.andThen(Effect.never),
-                      Effect.onInterrupt(() => Deferred.succeed(viewerCanceled, undefined)),
-                    )
-                  : Deferred.await(viewerStarted),
-            );
-
-            const api = yield* tracker;
-            const error = yield* Effect.flip(
-              api.getIssue({
-                ...target,
-                key: row.key,
-                ...(row.workspace === undefined ? {} : { workspace: row.workspace }),
-              }),
-            );
-            expect(error.reason).toBe("not-found");
-            expect(yield* Deferred.isDone(viewerCanceled)).toBe(true);
-          }),
-      ),
-  );
-
   it.effect("parses Linear issue links with their workspace and team", () =>
     Effect.gen(function* () {
       const api = yield* fakeLinear({}).tracker;
@@ -328,7 +274,6 @@ describe("LinearIssueTracker", () => {
           organization: { urlKey: "acme" },
           teams: { nodes: [] },
         }),
-        OniWorkspace: () => ({ organization: { urlKey: "acme", previousUrlKeys: [] } }),
         OniIssue: () => ({
           issue: issue("ENG-7", {
             comments: {
@@ -420,58 +365,6 @@ describe("LinearIssueTracker", () => {
 
       const missing = yield* Effect.flip(api.getIssue({ ...target, key: "123" }));
       expect(missing.reason).toBe("not-found");
-      // Team keys repeat across workspaces: a link naming another one is not this issue.
-      const elsewhere = yield* Effect.flip(
-        api.getIssue({ ...target, key: "ENG-7", workspace: "othercorp" }),
-      );
-      expect(elsewhere.reason).toBe("not-found");
-      expect((yield* api.getIssue({ ...target, key: "ENG-7", workspace: "Acme" })).key).toBe(
-        "ENG-7",
-      );
-    }),
-  );
-
-  it.effect("reads a hover summary without the conversation, in the link's workspace", () =>
-    Effect.gen(function* () {
-      const { tracker, requests } = fakeLinear({
-        OniIssueSummary: () => ({
-          issue: issue("ENG-7", { comments: { nodes: [{ id: "cmt_1" }, { id: "cmt_2" }] } }),
-        }),
-        OniComments: () => ({
-          issue: {
-            url: "https://linear.app/acme/issue/ENG-7",
-            comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-          },
-        }),
-        OniWorkspace: () => ({
-          organization: { urlKey: "acme", previousUrlKeys: ["acme-old"] },
-        }),
-      });
-      const api = yield* tracker;
-      expect(yield* api.getIssueSummary({ ...target, key: "ENG-7" })).toMatchObject({
-        key: "ENG-7",
-        title: "Issue ENG-7",
-        url: "https://linear.app/acme/issue/ENG-7",
-        state: { category: "open", name: "In Progress" },
-        commentCount: 2,
-      });
-      expect(requests.map((request) => request.operation)).toEqual(["OniIssueSummary"]);
-      const elsewhere = yield* Effect.flip(
-        api.getIssueSummary({ ...target, key: "ENG-7", workspace: "othercorp" }),
-      );
-      expect(elsewhere.reason).toBe("not-found");
-      const olderElsewhere = yield* Effect.flip(
-        api.getComments({ ...target, key: "ENG-7", cursor: "c", workspace: "othercorp" }),
-      );
-      expect(olderElsewhere.reason).toBe("not-found");
-      // A link saved before the workspace was renamed names its old key, which Linear redirects.
-      expect(
-        (yield* api.getIssueSummary({ ...target, key: "ENG-7", workspace: "Acme-Old" })).key,
-      ).toBe("ENG-7");
-      expect(
-        (yield* api.getComments({ ...target, key: "ENG-7", cursor: "c", workspace: "acme-old" }))
-          .comments,
-      ).toEqual([]);
     }),
   );
 
@@ -577,7 +470,6 @@ describe("LinearIssueTracker", () => {
       expect(unauthenticated.reason).toBe("unauthenticated");
 
       const connected = fakeLinear({
-        OniWorkspace: () => ({ organization: { urlKey: "acme", previousUrlKeys: [] } }),
         OniTeam: () => ({
           teams: {
             nodes: [
@@ -611,19 +503,6 @@ describe("LinearIssueTracker", () => {
       // An identifier from another team resolves in Linear, so the team is checked before writing.
       const foreign = yield* Effect.flip(live.setState({ ...target, key: "OPS-3", state: "Done" }));
       expect(foreign.detail).toContain("OPS");
-      // So is the workspace: the same key in another one is another issue.
-      const elsewhere = yield* Effect.flip(
-        live.setState({ ...target, key: "ENG-1", state: "Done", workspace: "othercorp" }),
-      );
-      expect(elsewhere.reason).toBe("not-found");
-      // And a team's people: another workspace's team of the same key is another team.
-      const peopleElsewhere = yield* Effect.flip(
-        live.listCandidates({ ...target, workspace: "othercorp" }),
-      );
-      expect(peopleElsewhere.reason).toBe("not-found");
-      expect(yield* live.listCandidates({ ...target, workspace: "Acme" })).toMatchObject({
-        assignees: [],
-      });
       // A move names one of the team's own states; nothing is asked for as "open" or "closed".
       yield* live.setState({ ...target, key: "ENG-1", state: "Canceled" });
       yield* live.setState({ ...target, key: "ENG-1", state: "Todo" });
@@ -635,9 +514,6 @@ describe("LinearIssueTracker", () => {
         { stateId: "st_canceled" },
         { stateId: "st_todo" },
       ]);
-      // By the checked issue's id, not its key: a credential moved to another workspace since the
-      // check would find a different issue under the same key.
-      expect(updates.map((update) => update.id)).toEqual(["iss_ENG-1", "iss_ENG-1"]);
     }),
   );
 });

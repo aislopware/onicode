@@ -2,56 +2,21 @@
 
 import type { DesktopBridge, ThreadId } from "@onicode/contracts";
 
-export interface DesktopSyncPolicyState {
-  readonly enabled: boolean;
-  readonly allowRelay: boolean;
-  readonly allowSkillAutoAccept: boolean;
-  readonly organization?: string;
-  readonly reason?: string;
-}
-
-export interface DesktopProfilePipeEndpoint {
-  readonly environmentId: string;
-  readonly memberId: string;
-  readonly wsUrl: string;
-}
-
-export interface DesktopProfilePipeConnectInput {
-  readonly profileId: string;
-  readonly endpointA: DesktopProfilePipeEndpoint;
-  readonly endpointB: DesktopProfilePipeEndpoint;
-}
-
-export interface DesktopProfilePipeStatus {
-  readonly pipeId: string;
-  readonly profileId: string;
-  readonly environmentIdA: string;
-  readonly environmentIdB: string;
-  readonly connectedAt: string;
-  readonly framesForwarded: number;
-  readonly bytesForwarded: number;
-}
-
-declare module "@onicode/contracts" {
-  interface DesktopBridge {
-    getSyncPolicy?: () => Promise<DesktopSyncPolicyState>;
-    profilePipe?: {
-      readonly connect: (
-        input: DesktopProfilePipeConnectInput,
-      ) => Promise<DesktopProfilePipeStatus>;
-      readonly disconnect: (pipeId: string) => Promise<void>;
-      readonly list: () => Promise<ReadonlyArray<DesktopProfilePipeStatus>>;
-    };
-  }
-}
-
 interface ImportMetaEnv {
   readonly VITE_HTTP_URL: string;
   readonly VITE_WS_URL: string;
+  readonly VITE_HOSTED_APP_URL: string;
+  readonly VITE_HOSTED_APP_CHANNEL: string;
   readonly VITE_RELEASE_CHANNEL: string;
+  readonly VITE_CLERK_PUBLISHABLE_KEY: string;
+  readonly VITE_CLERK_JWT_TEMPLATE: string;
+  readonly VITE_CLERK_CLI_OAUTH_CLIENT_ID: string;
+  readonly VITE_ONICODE_RELAY_URL: string;
+  readonly VITE_RELAY_OTLP_TRACES_URL: string;
+  readonly VITE_RELAY_OTLP_TRACES_DATASET: string;
+  readonly VITE_RELAY_OTLP_TRACES_TOKEN: string;
   readonly ONICODE_DESKTOP_UPDATE_REPOSITORY: string;
   readonly APP_VERSION: string;
-  readonly ONICODE_SENTRY_BUILD: boolean;
 }
 
 interface ImportMeta {

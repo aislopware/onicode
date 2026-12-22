@@ -22,7 +22,7 @@ import {
   SquareDashedIcon,
   TerminalIcon,
   TypeIcon,
-} from "~/icons";
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -38,7 +38,6 @@ import { ProviderInstanceId } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
-import { usePortalContainer } from "../ui/portal-container";
 import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
@@ -200,7 +199,6 @@ function SidebarRowLayoutEditor({
 }) {
   const gt = useGT();
   const label = useItemLabel();
-  const portalContainer = usePortalContainer();
   const layout = resolveSidebarRowLayout(
     useClientSettings((settings) => settings.sidebarRowLayout),
   );
@@ -436,7 +434,7 @@ function SidebarRowLayoutEditor({
         <DragOverlay className="pointer-events-none" dropAnimation={null} zIndex={100}>
           {draggedToken ? <ItemChip token={draggedToken} lifted /> : null}
         </DragOverlay>,
-        portalContainer ?? document.body,
+        document.body,
       )}
     </DndContext>
   );
@@ -635,7 +633,6 @@ function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: bo
 
 const noop = () => {};
 const EMPTY_PROVIDER_ENTRIES = new Map<string, never>();
-const NO_PROJECT_ICON_FALLBACKS: ReadonlyArray<never> = [];
 
 const PREVIEW_MIN_WIDTH = 13 * 16;
 
@@ -758,7 +755,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
         </span>
       </div>
       {/* The whole box scrolls, so the wheel works anywhere over the preview. */}
-      <div className="flex max-h-96 justify-center overflow-y-auto overscroll-contain rounded-lg border border-border bg-muted/60 px-4 py-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex max-h-96 justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/60 px-4 py-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div
           className="relative h-fit max-w-full shrink-0 rounded-md bg-sidebar text-sidebar-foreground"
           style={{ width }}
@@ -817,7 +814,6 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                     : (machines.get(environmentId) ?? "server")
                 }
                 project={sample.project}
-                projectIconFallbacks={NO_PROJECT_ICON_FALLBACKS}
                 projectDisplayName={sample.project.title}
                 providerEntryByInstanceId={entries}
                 timestampFormat={timestampFormat}
@@ -937,7 +933,7 @@ function HeightSketch(props: { same: boolean }) {
       {SKETCH_ROWS.map(({ key, lines }) => (
         <span
           key={key}
-          className="flex flex-col gap-1 rounded-sm bg-background px-2 py-1.5 ring-1 ring-border"
+          className="flex flex-col gap-1 rounded-sm bg-background px-2 py-1.5 ring-1 ring-border/70"
         >
           {SKETCH_LINES.map((name, line) =>
             lines[line] || props.same ? (

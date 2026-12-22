@@ -1,9 +1,8 @@
 import * as Schema from "effect/Schema";
-import { panelTabVariants } from "~/components/ui/panel-tab";
 import { observeResize } from "~/lib/observeResize";
-import { cn } from "~/lib/utils";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
+
 import { textDirection } from "~/textDirection";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
@@ -131,7 +130,13 @@ export default function Spreadsheet(props: {
         setPreview({ opened, error });
         onDetails(
           readMessages()(
-            msg`${plural({ count: value.tabs.length }, { one: part`${{ count: value.tabs.length }} sheet`, other: part`${{ count: value.tabs.length }} sheets` })}`,
+            msg`${plural(
+              { count: value.tabs.length },
+              {
+                one: part`${{ count: value.tabs.length }} sheet`,
+                other: part`${{ count: value.tabs.length }} sheets`,
+              },
+            )}`,
           ),
         );
       })
@@ -230,10 +235,7 @@ export default function Spreadsheet(props: {
             tabIndex={tab.index === opened.layout.info.activeSheet ? 0 : -1}
             onClick={() => show(tab.index)}
             dir={textDirection(tab.name)}
-            className={cn(
-              panelTabVariants({ active: tab.index === opened.layout.info.activeSheet }),
-              "px-2.5 forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:focus-visible:outline-4 forced-colors:aria-selected:focus-visible:-outline-offset-4",
-            )}
+            className="h-7 shrink-0 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:focus-visible:outline-4 forced-colors:aria-selected:focus-visible:-outline-offset-4"
           >
             {tab.name}
           </button>
@@ -654,7 +656,7 @@ function SpreadsheetGrid(props: {
         schedule();
         if (track.delta === 0) return;
         resizingPending = true;
-        setNotice(readMessages()(msg("Resizing preview…")));
+        setNotice(readMessages()(msg("Resizing preview...")));
         void engine
           .call(
             "resize",
@@ -731,7 +733,7 @@ function SpreadsheetGrid(props: {
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
         .then((text) => {
           if (text === undefined) throw new Error("No cells");
-          return writeTextToClipboard(text, undefined, undefined, { allowEmpty: true });
+          return writeTextToClipboard(text);
         })
         .catch(() => {
           if (!controller.signal.aborted)
@@ -868,7 +870,7 @@ function SpreadsheetGrid(props: {
       {notice ? (
         <div
           role="status"
-          className="absolute inset-x-3 bottom-3 rounded-md bg-background p-2 text-xs text-foreground shadow-popup dark:shadow-popup-dark"
+          className="absolute inset-x-3 bottom-3 rounded-md bg-background p-2 text-xs text-foreground shadow-md"
         >
           {notice}
         </div>

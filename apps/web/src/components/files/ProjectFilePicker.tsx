@@ -14,7 +14,6 @@ import { CommandPaletteContent } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
 import {
-  fileMatchesQuery,
   getProjectFilePickerMatches,
   groupMatchRanges,
   PROJECT_FILE_PICKER_RESULT_LIMIT,
@@ -124,12 +123,6 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     },
   }));
 
-  // Rows kept from an earlier search open only while the newer query still matches them.
-  const openable = new Set(
-    matches
-      .filter((match) => !result.isPending || fileMatchesQuery(match.path, query))
-      .map((match) => `file:${match.path}`),
-  );
   // Kept rows never re-trigger the primitive's auto-highlight event, so default to the first row.
   const activeItemValue = items.some((item) => item.value === highlightedItemValue)
     ? highlightedItemValue
@@ -165,7 +158,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
         isActionsOnly={false}
         keybindings={keybindings}
         onExecuteItem={(item) => {
-          if (item.kind !== "action" || !openable.has(item.value)) return;
+          if (item.kind !== "action" || result.isPending) return;
           props.setOpen(false);
           void item.run();
         }}

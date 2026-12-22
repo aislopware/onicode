@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -165,28 +165,12 @@ const trustCertificateButton = (options: Electron.MessageBoxOptions): number => 
   return index;
 };
 
-// Node has no `process.versions.chrome`; the layer reads it as Electron's engine version.
-const CHROME_VERSION = "146.0.7680.216";
-
 describe("BrowserSession", () => {
   beforeEach(() => {
     sessions.clear();
     appListeners.clear();
     storage.root = "";
-    electronApp.userAgentFallback = "";
-    electronApp.preferredSystemLanguages = [];
-    defaultSession.setUserAgent.mockReset();
-    const chromeVersion = Object.getOwnPropertyDescriptor(process.versions, "chrome");
-    Object.defineProperty(process.versions, "chrome", {
-      value: CHROME_VERSION,
-      configurable: true,
-      enumerable: true,
-    });
     showErrorBox.mockReset();
-    showMessageBox.mockReset();
-    getMediaAccessStatus.mockReset();
-    askForMediaAccess.mockReset();
-    fromWebContents.mockReset();
     fromPartition.mockReset();
     fromPartition.mockImplementation((partition: string) => {
       const browserSession = {
@@ -211,10 +195,6 @@ describe("BrowserSession", () => {
       sessions.set(partition, browserSession);
       return browserSession;
     });
-    return () => {
-      if (chromeVersion === undefined) Reflect.deleteProperty(process.versions, "chrome");
-      else Object.defineProperty(process.versions, "chrome", chromeVersion);
-    };
   });
 
   it.effect("derives deterministic partitions and memoizes sessions", () =>
@@ -250,9 +230,12 @@ describe("BrowserSession", () => {
     Effect.gen(function* () {
       const nativeUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Onicode(Alpha)/0.0.33 Chrome/146.0.7680.216 Electron/41.5.0 Safari/537.36";
-      const chromeUserAgent =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
+      const chromeUserAgent = BrowserSession.chromeUserAgent(
+        nativeUserAgent,
+        process.versions.chrome ?? "",
+      );
       electronApp.userAgentFallback = nativeUserAgent;
+      defaultSession.setUserAgent.mockReset();
       fromPartition.mockReset();
       fromPartition.mockImplementation((partition: string) => {
         // Like Electron, a new session starts from the app-wide fallback.
@@ -338,7 +321,7 @@ describe("BrowserSession", () => {
         return response;
       };
       const hints = BrowserSession.lowEntropyClientHints(
-        CHROME_VERSION,
+        process.versions.chrome ?? "",
         yield* HostProcess.Platform,
       );
 
@@ -453,7 +436,6 @@ describe("BrowserSession", () => {
       permission: "clipboard-read",
       description: "see text and images copied to the clipboard",
     },
-    { permission: "geolocation", description: "know your location" },
   ])("asks once per origin before granting $permission", ({ permission, description }) =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;
@@ -641,37 +623,6 @@ describe("BrowserSession", () => {
         storages: ["cookies", "localstorage", "indexdb", "serviceworkers", "cachestorage"],
       });
       assert.strictEqual(vi.mocked(other.clearStorageData).mock.calls.length, 0);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("cuts a long certificate name without splitting an emoji sequence", () =>
-    Effect.gen(function* () {
-      const browserSessions = yield* BrowserSession.BrowserSession;
-      const partition = yield* browserSessions.getPartition("scope-a");
-      yield* browserSessions.getSession("scope-a");
-      const browserSession = sessions.get(partition);
-
-      // Each sequence's first code point fits under the cut and the rest does not.
-      const cases: ReadonlyArray<readonly [number, string]> = [
-        [119, "\u{1F600}"],
-        [118, "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"],
-        [118, "\u{1F1FB}\u{1F1F3}"],
-        [118, "\u{1F44D}\u{1F3FD}"],
-        [119, "\u2764\uFE0F"],
-      ];
-      for (const [kept, emoji] of cases) {
-        showMessageBox.mockReset();
-        showMessageBox.mockReturnValue(1);
-        const longName = `${"a".repeat(kept)}${emoji} dev certificate`;
-        const prompt = certificateError(browserSession, {
-          url: "https://localhost:18443/",
-          certificate: { ...selfSignedCertificate, subjectName: longName },
-        });
-        assert.isFalse(yield* prompt.trusted);
-        const detail = showMessageBox.mock.calls[0]?.[0].detail ?? "";
-        const issuedTo = detail.split("\n").find((line) => line.startsWith("Issued to: "));
-        assert.strictEqual(issuedTo, `Issued to: ${"a".repeat(kept)}…`);
-      }
     }).pipe(Effect.provide(layer)),
   );
 

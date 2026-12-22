@@ -396,8 +396,10 @@ export const Server = {
     return Host.define(id, {
       label: `Update Host (${id})`,
       httpBaseUrl: `https://${id}.example.test`,
-      serverVersion: "0.0.30-dev",
+      serverVersion: "0.0.30",
       capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
         serverSelfUpdate,
         serverSelfUpdateProgress,
       },
@@ -707,7 +709,7 @@ export const Server = {
             {
               encode: encodeLifecycleEvent,
               onSub: (sub) => {
-                if (!requested) sub.send(makeReadyEvent(h.descriptor, "0.0.30-dev", baselineAt));
+                if (!requested) sub.send(makeReadyEvent(h.descriptor, "0.0.30", baselineAt));
                 else Deferred.doneUnsafe(observing, Exit.void);
               },
             },

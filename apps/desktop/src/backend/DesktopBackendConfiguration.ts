@@ -2,15 +2,12 @@ import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@onicode/shared/serverSettings";
 import { currentDesktopBootstrapToken } from "@onicode/shared/desktopBootstrapToken";
-import { routineSpan } from "@onicode/shared/routineSpan";
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@onicode/shared/desktopReadinessProof";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { mergePathValues } from "@onicode/shared/shell";
-import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -83,21 +80,21 @@ const emptyBackendObservabilitySettings: BackendObservabilitySettings = {
 const DESKTOP_BACKEND_ENV_NAMES = [
   "ONICODE_PORT",
   "ONICODE_MODE",
+  "ONICODE_NO_BROWSER",
   "ONICODE_HOST",
   "ONICODE_DESKTOP_WS_URL",
   "ONICODE_DESKTOP_LAN_HOST",
   "ONICODE_DESKTOP_HTTPS_ENDPOINTS",
   "ONICODE_TAILSCALE_SERVE",
   "ONICODE_TAILSCALE_SERVE_PORT",
-  // The renderer's dev server is the desktop's concern; the backend learns dev mode from `--dev`.
-  "VITE_DEV_SERVER_URL",
-  "ONICODE_DEV",
 ] as const;
 
 // Windows forwards these variables into WSL only through WSLENV.
 const WSL_FORWARDED_ENV_NAMES = [
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
+  "ONICODE_TELEMETRY_ENABLED",
+  "DO_NOT_TRACK",
   "ONICODE_FEATURE_FLAGS",
   // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
   "ONICODE_OTEL_SDK_DISABLED",
@@ -210,117 +207,6 @@ const resolveResourceMonitorPath = Effect.fn(
   }
 
   return Option.none<string>();
-});
-
-interface ResolvedSecretBrokerBinaries {
-  readonly secretBrokerPath: Option.Option<string>;
-  readonly secretShimPath: Option.Option<string>;
-  readonly secretApproverPath: Option.Option<string>;
-}
-
-const resolveFirstExisting = Effect.fn("desktop.backendConfiguration.resolveFirstExisting")(
-  function* (candidates: ReadonlyArray<string>) {
-    const fileSystem = yield* FileSystem.FileSystem;
-    for (const candidate of candidates) {
-      if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
-        return Option.some(candidate);
-      }
-    }
-    return Option.none<string>();
-  },
-);
-
-const resolveSecretBrokerBinaries = Effect.fn(
-  "desktop.backendConfiguration.resolveSecretBrokerBinaries",
-)(function* (): Effect.fn.Return<
-  ResolvedSecretBrokerBinaries,
-  never,
-  DesktopEnvironment.DesktopEnvironment | FileSystem.FileSystem
-> {
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  if (environment.platform !== "darwin" && environment.platform !== "linux") {
-    return {
-      secretBrokerPath: Option.none(),
-      secretShimPath: Option.none(),
-      secretApproverPath: Option.none(),
-    };
-  }
-  const brokerCandidates = environment.isDevelopment
-    ? [
-        environment.path.join(
-          environment.rootDir,
-          "native/onicode-broker/target/release/onicode-broker",
-        ),
-        environment.path.join(
-          environment.rootDir,
-          "native/onicode-broker/target/debug/onicode-broker",
-        ),
-      ]
-    : environment.isPackaged
-      ? [environment.path.join(environment.resourcesPath, "secret-broker", "onicode-broker")]
-      : environment.resolveResourcePathCandidates(
-          environment.path.join("secret-broker", "onicode-broker"),
-        );
-
-  const shimCandidates = environment.isDevelopment
-    ? [
-        environment.path.join(
-          environment.rootDir,
-          "native/onicode-broker/target/release/oni-secret",
-        ),
-        environment.path.join(environment.rootDir, "native/onicode-broker/target/debug/oni-secret"),
-      ]
-    : environment.isPackaged
-      ? [environment.path.join(environment.resourcesPath, "secret-broker", "oni-secret")]
-      : environment.resolveResourcePathCandidates(
-          environment.path.join("secret-broker", "oni-secret"),
-        );
-
-  const approverCandidates =
-    environment.platform !== "darwin"
-      ? []
-      : environment.isDevelopment
-        ? [
-            environment.path.join(
-              environment.rootDir,
-              "native/onicode-approver/build/Onicode Approver.app/Contents/MacOS/Onicode Approver",
-            ),
-            environment.path.join(
-              environment.rootDir,
-              "native/onicode-approver/.build/release/onicode-approver",
-            ),
-            environment.path.join(
-              environment.rootDir,
-              "native/onicode-approver/.build/debug/onicode-approver",
-            ),
-          ]
-        : environment.isPackaged
-          ? [
-              environment.path.join(
-                environment.resourcesPath,
-                "approver",
-                "Onicode Approver.app",
-                "Contents",
-                "MacOS",
-                "Onicode Approver",
-              ),
-            ]
-          : environment.resolveResourcePathCandidates(
-              environment.path.join(
-                "approver",
-                "Onicode Approver.app",
-                "Contents",
-                "MacOS",
-                "Onicode Approver",
-              ),
-            );
-
-  const [secretBrokerPath, secretShimPath, secretApproverPath] = yield* Effect.all([
-    resolveFirstExisting(brokerCandidates),
-    resolveFirstExisting(shimCandidates),
-    resolveFirstExisting(approverCandidates),
-  ]);
-  return { secretBrokerPath, secretShimPath, secretApproverPath };
 });
 
 const readPersistedBackendObservabilitySettings = Effect.gen(function* () {
@@ -642,7 +528,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   function* (
     input: SharedBootstrapInput & {
       readonly resourceMonitorPath: Option.Option<string>;
-      readonly secretBrokerBinaries: ResolvedSecretBrokerBinaries;
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
@@ -654,11 +539,11 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   > {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-    const hostEnv = yield* HostProcess.Environment;
     const backendExposure = yield* serverExposure.backendConfig;
 
     const bootstrap = {
       mode: "desktop" as const,
+      noBrowser: true,
       port: backendExposure.port,
       oniHome: environment.baseDir,
       host: backendExposure.bindHost,
@@ -667,7 +552,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       shellEnvironmentPrepared: input.shellEnvironmentPrepared,
       tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
       tailscaleServePort: backendExposure.tailscaleServePort,
-      ...(backendExposure.tailnetOnly ? { tailnetOnly: true } : {}),
       desktopTelemetryFd: 4,
       desktopTelemetryControlFd: 5,
       desktopAppUpdate: input.desktopAppUpdate,
@@ -677,39 +561,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         onNone: () => ({}),
         onSome: (resourceMonitorPath) => ({ resourceMonitorPath }),
       }),
-      ...Option.match(input.secretBrokerBinaries.secretBrokerPath, {
-        onNone: () => ({}),
-        onSome: (secretBrokerPath) => ({ secretBrokerPath }),
-      }),
-      ...Option.match(input.secretBrokerBinaries.secretShimPath, {
-        onNone: () => ({}),
-        onSome: (secretShimPath) => ({ secretShimPath }),
-      }),
-      ...Option.match(input.secretBrokerBinaries.secretApproverPath, {
-        onNone: () => ({}),
-        onSome: (secretApproverPath) => ({ secretApproverPath }),
-      }),
       ...buildObservabilityFragment(input.observabilitySettings),
     };
-
-    const isAppImage = Option.isSome(environment.appImagePath);
-    // On AppImage, keep `~/.onicode/bin` on ONICODE_PREPEND_PATH so agents find the persistent
-    // `oni-secret` launcher, but NEVER export ONICODE_SECRET_SHIM pointing to that CLI-delegating
-    // wrapper (doing so would make `onicode secret` inside the mounted AppImage recurse into it).
-    const nativeSecretShimPath = isAppImage
-      ? undefined
-      : Option.getOrUndefined(input.secretBrokerBinaries.secretShimPath);
-    const shimBinDir = isAppImage
-      ? Option.isSome(input.cliPath)
-        ? environment.path.dirname(DesktopCliShim.secretShimLauncherPath(environment))
-        : undefined
-      : nativeSecretShimPath !== undefined
-        ? environment.path.dirname(nativeSecretShimPath)
-        : undefined;
-    const prependedPath =
-      shimBinDir !== undefined && environment.platform !== "win32"
-        ? mergePathValues(shimBinDir, hostEnv.ONICODE_PREPEND_PATH, environment.platform)
-        : undefined;
 
     return {
       executablePath: process.execPath,
@@ -719,7 +572,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         environment.backendEntryPath,
         "--bootstrap-fd",
         "3",
-        ...(environment.isDevelopment ? ["--dev"] : []),
       ],
       entryPath: environment.backendEntryPath,
       cwd: environment.backendCwd,
@@ -728,10 +580,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ELECTRON_RUN_AS_NODE: "1",
         ONICODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         ONICODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
-        ...(nativeSecretShimPath !== undefined
-          ? { ONICODE_SECRET_SHIM: nativeSecretShimPath }
-          : {}),
-        ...(prependedPath !== undefined ? { ONICODE_PREPEND_PATH: prependedPath } : {}),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
       extendEnv: true,
@@ -774,8 +622,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   const bootstrap = {
     mode: "desktop" as const,
+    noBrowser: true,
     port: input.port,
-    // Never the Windows home, which would share the primary's SQLite file; a ready launch adds the distro's own.
+    // Omit oniHome to keep the Linux backend from sharing the primary's Windows SQLite file.
     host: wslBindHost,
     desktopBootstrapToken: input.bootstrapToken,
     desktopBootstrapSecret: input.bootstrapSecret,
@@ -854,7 +703,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const wslEnv = mergeWslEnv(parentEnvWithoutOniHome.WSLENV, forwardedEnvNames);
 
   const baseConfig = {
-    executablePath: windowsSystem32Path(env, "wsl.exe"),
+    executablePath: "wsl.exe",
     entryPath:
       preflight._tag === "Ready" ? preflight.windowsEntryPath : environment.backendEntryPath,
     cwd: environment.backendCwd,
@@ -878,8 +727,11 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     ...(runningDistro !== null ? { runningDistro } : {}),
   };
 
-  // Keeps WSL state in dev/ rather than userdata/.
-  const devArgs = environment.isDevelopment ? ["--dev"] : [];
+  // Explicit --dev-url keeps WSL state in dev/ rather than userdata/.
+  const devUrlArgs = Option.match(environment.devServerUrl, {
+    onNone: () => [] as ReadonlyArray<string>,
+    onSome: (url) => ["--dev-url", url.href],
+  });
 
   if (preflight._tag === "Failed") {
     const retryLimit =
@@ -897,17 +749,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   // wsl.exe --exec omits the login-shell PATH needed to find provider CLIs and npm.
   const runtime = preflight.runtime;
-  const wslSecretBrokerDirs =
-    runtime.kind === "executable"
-      ? (() => {
-          const lastSlash = runtime.entryPath.lastIndexOf("/");
-          const root = lastSlash > 0 ? runtime.entryPath.slice(0, lastSlash) : "";
-          return `${root}/secret-broker/linux-x64:${root}/secret-broker/linux-arm64:${root}/secret-broker`;
-        })()
-      : undefined;
   const launchPath =
     runtime.kind === "executable"
-      ? `${wslSecretBrokerDirs}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
+      ? `${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
       : `${nodeBinDirOf(runtime.nodePath)}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`;
   const command =
     runtime.kind === "executable"
@@ -924,20 +768,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "--exec",
       "env",
       `PATH=${launchPath}`,
-      ...(wslSecretBrokerDirs !== undefined ? [`ONICODE_PREPEND_PATH=${wslSecretBrokerDirs}`] : []),
-      // ONICODE_HOME counts as an explicit home, which keeps --dev off its dev/ state; the
-      // bootstrap home below does not. Packaged launches pass it on for agents' onicode CLI.
-      ...(preflight.oniHome === null || environment.isDevelopment
-        ? []
-        : [`ONICODE_HOME=${preflight.oniHome}`]),
+      ...(preflight.oniHome === null ? [] : [`ONICODE_HOME=${preflight.oniHome}`]),
       ...command,
       "--bootstrap-fd",
       "0",
-      ...devArgs,
+      ...devUrlArgs,
     ],
-    ...(preflight.oniHome === null
-      ? {}
-      : { bootstrap: { ...bootstrap, oniHome: preflight.oniHome } }),
     preflightFailure: Option.none(),
     ...(preflight.runtimeId === undefined
       ? {}
@@ -1000,7 +836,7 @@ export const make = Effect.gen(function* () {
     const bootstrapToken = yield* currentDesktopBootstrapToken(
       bootstrapSecret,
       yield* Clock.currentTimeMillis,
-    ).pipe(Effect.annotateSpans(routineSpan), Effect.provideService(Mac.Mac, mac));
+    ).pipe(Effect.provideService(Mac.Mac, mac));
     const observabilitySettings = yield* readBackendObservabilitySettings.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -1041,10 +877,6 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
-    const secretBrokerBinaries = yield* resolveSecretBrokerBinaries().pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-    );
     const cliPath = yield* DesktopCliShim.install.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -1053,7 +885,6 @@ export const make = Effect.gen(function* () {
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,
-      secretBrokerBinaries,
       cliPath,
       shellEnvironmentPrepared,
       desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),
@@ -1075,7 +906,6 @@ export const make = Effect.gen(function* () {
   const currentBootstrapToken = Effect.gen(function* () {
     const secret = yield* getOrCreateBootstrapSecret;
     return yield* currentDesktopBootstrapToken(secret, yield* Clock.currentTimeMillis).pipe(
-      Effect.annotateSpans(routineSpan),
       Effect.provideService(Mac.Mac, mac),
     );
   });
@@ -1100,11 +930,7 @@ export const make = Effect.gen(function* () {
         return environment.platform === "win32" ? "Windows" : "Local environment";
       }
       return distro ? `WSL (${distro})` : "WSL";
-    }).pipe(
-      Effect.withSpan("desktop.backendConfiguration.resolvePrimaryLabel", {
-        attributes: routineSpan,
-      }),
-    ),
+    }).pipe(Effect.withSpan("desktop.backendConfiguration.resolvePrimaryLabel")),
     // The span options depend on each request's port and distro.
     resolveWsl: Effect.fnUntraced(
       function* (input) {

@@ -27,7 +27,7 @@ export async function captureDeviceScreenshot(target: DeviceStreamTarget, signal
   );
   const response = await fetch(url, {
     method: "POST",
-    credentials: "omit",
+    credentials: target.access.credentials ? "include" : "omit",
     signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
   });
   if (!response.ok) throw new DeviceScreenshotError({ status: response.status });

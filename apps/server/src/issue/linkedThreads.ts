@@ -2,7 +2,6 @@ import {
   IssueLinkedThreadsResult,
   IssueOperationError,
   threadIssueKeysEqual,
-  type IssueLinkedThreadsInput,
   type ThreadIssueKey,
 } from "@onicode/contracts";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
@@ -12,17 +11,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 const decodeLinkedThreads = Schema.decodeUnknownEffect(IssueLinkedThreadsResult);
 
-/**
- * The threads an issue is linked to; the rows and filters `linkedThreads` uses for pull requests.
- * `workspaceOf` reads the workspace an issue URL names, for trackers whose keys repeat across
- * workspaces. A link's stored workspace wins over its URL's, which may name a renamed one's old
- * key; a link naming none is kept.
- */
+/** The threads an issue is linked to; the rows and filters `linkedThreads` uses for pull requests. */
 export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
-  function* (
-    issue: IssueLinkedThreadsInput,
-    workspaceOf: (url: string) => string | null = () => null,
-  ) {
+  function* (key: ThreadIssueKey) {
     const sql = yield* SqlClient.SqlClient;
     // The CASE stops SQLite hoisting the side-chat check out of the link loop,
     // where it would re-parse every thread's payload, not just matching ones.
@@ -36,8 +27,6 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
       host: string;
       scope: string;
       key: string;
-      url: string | null;
-      workspace: string | null;
     }>`
       SELECT t.thread_id AS id, t.project_id AS "projectId", t.title,
         t.archived_at AS "archivedAt",
@@ -47,8 +36,6 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
         json_extract(link.value, '$.host') AS host,
         json_extract(link.value, '$.scope') AS scope,
         json_extract(link.value, '$.key') AS key,
-        json_extract(link.value, '$.url') AS url,
-        json_extract(link.value, '$.workspace') AS workspace,
         t.updated_at AS "updatedAt"
       FROM orchestration_v2_projection_threads AS t
       JOIN json_each(t.payload_json, '$.issues') AS link
@@ -56,33 +43,23 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
         AND (CASE WHEN json_valid(t.payload_json)
              THEN json_type(t.payload_json, '$.issues[0]')
              END) IS NOT NULL
-        AND CASE WHEN lower(json_extract(link.value, '$.key')) = ${issue.key.trim().toLowerCase()}
+        AND CASE WHEN lower(json_extract(link.value, '$.key')) = ${key.key.trim().toLowerCase()}
           THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
           ELSE 0
         END
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
-    const workspace =
-      issue.workspace?.toLowerCase() ?? (issue.url === undefined ? null : workspaceOf(issue.url));
-    const sameWorkspace = (row: { url: string | null; workspace: string | null }) => {
-      const linked = row.workspace ?? (row.url === null ? null : workspaceOf(row.url));
-      return workspace === null || linked === null || linked.toLowerCase() === workspace;
-    };
-    // A thread may hold one issue twice, spelled `ENG-7` and `eng-7` before keys compared alike.
-    const listed = new Set<string>();
-    const threads = [];
-    for (const row of rows) {
-      if (
-        listed.has(row.id) ||
-        !threadIssueKeysEqual({ ...row, workspace: undefined }, issue) ||
-        !sameWorkspace(row)
-      ) {
-        continue;
-      }
-      listed.add(row.id);
-      const { id, projectId, title, archivedAt, settled } = row;
-      threads.push({ id, projectId, title, archivedAt, settled: settled === 1 });
-    }
+    // A thread can hold the same issue under two letter cases from before keys were canonical.
+    const matching = new Map(
+      rows.filter((row) => threadIssueKeysEqual(row, key)).map((row) => [row.id, row]),
+    );
+    const threads = [...matching.values()].map(({ id, projectId, title, archivedAt, settled }) => ({
+      id,
+      projectId,
+      title,
+      archivedAt,
+      settled: settled === 1,
+    }));
     return yield* decodeLinkedThreads({ threads });
   },
   Effect.mapError(

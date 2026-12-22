@@ -11,7 +11,7 @@ import { filterVisibleThreadListThreads } from "@onicode/client-runtime/state/th
 import type { ThreadGroup } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
-import { ListTreeIcon } from "~/icons";
+import { ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 

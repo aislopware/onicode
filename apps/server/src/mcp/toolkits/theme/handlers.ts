@@ -5,7 +5,7 @@ import {
   sidebarRowLayoutProblem,
 } from "@onicode/shared/sidebarRowLayout";
 import { THEME_GUIDE } from "@onicode/shared/themeCss";
-import { BUILT_IN_THEME_ID } from "@onicode/shared/themePalettes";
+import { MOBILE_THEME_IDS } from "@onicode/shared/themePalettes";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
 import * as EnvironmentTheme from "../../../environmentTheme.ts";
@@ -41,7 +41,7 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
           Object.keys(sidebarRowLayout).length > 0
             ? sidebarRowLayout
             : DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
-        builtIn: [BUILT_IN_THEME_ID],
+        builtIn: MOBILE_THEME_IDS,
         published: published.map(({ id, name, css, background }) => ({
           id,
           name,

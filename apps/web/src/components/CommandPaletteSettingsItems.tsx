@@ -1,7 +1,7 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, useMessages } from "gt-react";
-import { SettingsIcon } from "~/icons";
+import { SettingsIcon } from "lucide-react";
 
 import { composerRequiresModifier } from "../composer-logic";
 import { useClientSettings } from "../hooks/useSettings";

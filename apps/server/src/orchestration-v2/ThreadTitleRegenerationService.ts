@@ -6,8 +6,6 @@ import {
   type MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
   type RunId,
   type ServerSettingsError,
   TextGenerationError,
@@ -16,7 +14,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as DateTime from "effect/DateTime";
+import type * as DateTime from "effect/DateTime";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -25,38 +23,13 @@ import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import {
-  conversationRuns,
-  forkContextSuperseded,
-  readFreshRunUserMessages,
-} from "./contextBoundary.ts";
-import { neverStarted } from "./RestartBackgroundNote.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
+import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
-import { boundedRedactedText } from "@onicode/provider-core/server/failure";
 import { formatThreadTitleContext } from "@onicode/provider-core/server/threadTitleContext";
 import { timeoutResponse } from "@onicode/provider-core/server/textGenerationOperations";
-import { NEW_THREAD_TITLE } from "@onicode/shared/threadTitles";
-
-// A queued message that had not started by the fork never joined its conversation, whether it
-// was cancelled, rewound or is still held.
-const unjoinedRunIds = (
-  runs: ReadonlyArray<OrchestrationV2Run>,
-  forkCreatedAt: DateTime.Utc,
-): ReadonlySet<RunId> =>
-  new Set(
-    runs.flatMap((run) =>
-      neverStarted(run) ||
-      (run.restartContinuationOfRunId === undefined &&
-        run.startedAt !== null &&
-        DateTime.isGreaterThan(run.startedAt, forkCreatedAt))
-        ? [run.id]
-        : [],
-    ),
-  );
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -66,8 +39,7 @@ export class ThreadTitleRegenerationService extends Context.Service<
       readonly requestId: CommandId;
       readonly kind:
         | { readonly type: "initial"; readonly messageId: MessageId }
-        // `refresh` is a regeneration the server started, so it reports no outcome to a client.
-        | { readonly type: "regenerate" | "refresh" };
+        | { readonly type: "regenerate" };
     }) => Effect.Effect<
       void,
       | OrchestratorV2Error
@@ -79,22 +51,15 @@ export class ThreadTitleRegenerationService extends Context.Service<
 >()("onicode/orchestration-v2/ThreadTitleRegenerationService") {}
 
 type Outcome =
-  | { readonly status: "renamed"; readonly title: string; readonly needsRefinement: boolean }
-  | {
-      readonly status: "unchanged";
-      /** The title the generator read and kept, restored over a label that landed meanwhile. */
-      readonly title: string;
-      readonly needsRefinement: boolean;
-    }
+  | { readonly status: "renamed"; readonly title: string }
+  | { readonly status: "unchanged" }
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
 // Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
 const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const isTextGenerationError = Schema.is(TextGenerationError);
-const isProjectionStoreThreadNotFoundError = Schema.is(
-  ProjectionStore.ProjectionStoreThreadNotFoundError,
-);
+const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
 
@@ -111,12 +76,15 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
     : [];
   const detail = lines.at(-1);
   if (detail === undefined) return "Title generation failed.";
-  return boundedRedactedText(detail, MAX_FAILURE_MESSAGE_LENGTH);
+  if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
+  const keep = MAX_FAILURE_MESSAGE_LENGTH - 1;
+  const last = detail.charCodeAt(keep - 1);
+  const end = keep - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
+  return `${detail.slice(0, end)}…`;
 }
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
@@ -125,7 +93,7 @@ const make = Effect.gen(function* () {
   const complete = (input: {
     readonly threadId: ThreadId;
     readonly requestId: CommandId;
-    readonly kind: { readonly type: "initial" | "regenerate" | "refresh" };
+    readonly kind: { readonly type: "initial" | "regenerate" };
     readonly outcome: Outcome;
   }) =>
     threads
@@ -134,15 +102,7 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`${input.requestId}:title-complete`),
         threadId: input.threadId,
         requestId: input.requestId,
-        ...(input.outcome.status === "failed" ? {} : { title: input.outcome.title }),
-        ...(input.outcome.status === "failed"
-          ? {}
-          : {
-              generated: {
-                needsRefinement: input.outcome.needsRefinement,
-                readWholeThread: input.kind.type !== "initial",
-              },
-            }),
+        ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
         ...(input.kind.type === "regenerate"
           ? {
               outcome: {
@@ -154,87 +114,43 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.asVoid);
 
-  const readConversation = (
-    threadId: ThreadId,
-    runs: ReadonlyArray<OrchestrationV2Run>,
-    providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>,
-    forkRun?: OrchestrationV2Run,
-  ) =>
-    readFreshRunUserMessages(threads, threadId, runs).pipe(
-      Effect.map((turnItems) => conversationRuns({ runs, turnItems, providerThreads }, forkRun)),
-    );
-
   const messagesThroughRun = Effect.fn("ThreadTitleRegenerationService.messagesThroughRun")(
-    function* (
-      forkThreadId: ThreadId,
-      threadId: ThreadId,
-      runId: RunId,
-      forkCreatedAt: DateTime.Utc,
-    ) {
-      const source = yield* threads.getThreadRecords(
-        threadId,
-        ["messages", "runs", "contextTransfers", "providerThreads"],
-        { messageRoles: ["user", "assistant"] },
-      );
-      const inheritedRunIds = new Set(yield* projections.getForkSourceRunIds(forkThreadId));
-      const forkRun = source.runs.find((run) => run.id === runId && inheritedRunIds.has(run.id));
-      if (forkRun === undefined) return undefined;
-      const runs = source.runs
-        .filter((run) => run.ordinal <= forkRun.ordinal && inheritedRunIds.has(run.id))
-        .map((run) =>
-          run.status === "rolled_back"
-            ? {
-                ...run,
-                status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
-              }
-            : run,
-        );
-      const conversation = yield* readConversation(
-        threadId,
-        runs,
-        source.providerThreads,
-        runs.find((run) => run.id === runId),
-      );
-      const unjoined = unjoinedRunIds(source.runs, forkCreatedAt);
+    function* (threadId: ThreadId, runId: RunId, forkCreatedAt: DateTime.Utc) {
+      const source = yield* threads.getThreadRecords(threadId, ["messages", "runs"], {
+        messageRoles: ["user", "assistant"],
+      });
+      const ordinals = forkInheritedRunOrdinals(source.runs, forkCreatedAt);
+      const forkOrdinal = ordinals.get(runId);
+      if (forkOrdinal === undefined) return undefined;
       const messages = source.messages.filter((message) => {
         if (message.streaming) return false;
-        if (message.runId === null) {
-          return conversation.boundary === 0 && source.thread.historyOrigin === "v1_import";
-        }
-        return !unjoined.has(message.runId) && conversation.runIds.has(message.runId);
+        if (message.runId === null) return source.thread.historyOrigin === "v1_import";
+        return (ordinals.get(message.runId) ?? Infinity) <= forkOrdinal;
       });
-      return { ...source, messages, boundary: conversation.boundary };
+      return { thread: source.thread, messages };
     },
   );
 
   // A fork starts with no messages of its own, so its subject lives in the history it inherited.
-  // Like a portable fork handoff, it stops where a fresh session discarded the older context.
   const forkSource = Effect.fn("ThreadTitleRegenerationService.forkSource")(function* (
     thread: OrchestrationV2AppThread,
   ) {
-    if (thread.forkedFrom?.type !== "run" || thread.lineage.sideChat === true) return undefined;
-    const own = yield* threads.getThreadRecords(thread.id, ["runs", "contextTransfers"]);
-    if ((yield* readConversation(thread.id, own.runs, [])).boundary > 0) return undefined;
     let title: string | undefined;
     const history: Array<ReadonlyArray<OrchestrationV2ConversationMessage>> = [];
     const seen = new Set([thread.id]);
     let current = thread;
-    let contextTransfers = own.contextTransfers;
     while (
       current.forkedFrom?.type === "run" &&
       current.lineage.sideChat !== true &&
-      !seen.has(current.forkedFrom.threadId) &&
-      !forkContextSuperseded(current.id, contextTransfers)
+      !seen.has(current.forkedFrom.threadId)
     ) {
       const { threadId, runId } = current.forkedFrom;
       seen.add(threadId);
-      const source = yield* messagesThroughRun(current.id, threadId, runId, current.createdAt);
+      const source = yield* messagesThroughRun(threadId, runId, current.createdAt);
       if (source === undefined) break;
       history.push(source.messages);
       title ??= source.thread.title;
-      if (source.boundary > 0) break;
       current = source.thread;
-      contextTransfers = source.contextTransfers;
     }
     const context = formatThreadTitleContext(history.reverse().flat());
     return title === undefined || context.message.length === 0
@@ -316,21 +232,17 @@ const make = Effect.gen(function* () {
         message: context.message,
         projectTitle: project.value.title,
         attachments: context.attachments,
-        ...(input.kind.type === "initial" ? {} : { previousTitle: projection.thread.title }),
-        ...(input.kind.type === "refresh" ? { automatic: true } : {}),
+        ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();
-      // The placeholder is the generator saying it has nothing to name the thread by.
-      const needsRefinement =
-        result.needsRefinement === true || generatedTitle === NEW_THREAD_TITLE;
-      return generatedTitle === NEW_THREAD_TITLE ||
-        (input.kind.type !== "initial" && generatedTitle === projection.thread.title.trim())
-        ? { status: "unchanged" as const, title: projection.thread.title, needsRefinement }
-        : { status: "renamed" as const, title: result.title, needsRefinement };
+      return generatedTitle === "New thread" ||
+        (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
+        ? { status: "unchanged" as const }
+        : { status: "renamed" as const, title: result.title };
     }).pipe(
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,

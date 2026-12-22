@@ -10,19 +10,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import type { ChatAttachment } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { extractedTextPath, hasVersionedText } from "../attachmentPaths.ts";
+import { attachmentFileExtension, resolveAttachmentPath } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 
 const extensions = new Set(["docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ipynb"]);
-// Bump when documentTextWorker.ts output changes, so text an older extractor wrote is extracted again.
-const VERSION = 55;
-
-export const extractedTextPath = (path: string) => `${path}.v${VERSION}.txt`;
-
-/** Every sidecar name an extractor version has used; version 1 wrote `<path>.txt`. */
-export const extractedTextPaths = (path: string) => [
-  `${path}.txt`,
-  ...Array.from({ length: VERSION - 1 }, (_, index) => `${path}.v${index + 2}.txt`),
-];
 
 class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("DocumentTextError", {
   operation: Schema.Literal("extract"),
@@ -35,24 +29,52 @@ class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("Documen
   }
 }
 
-const currentExtractedTextPath = (fs: FileSystem.FileSystem, path: string) => {
-  const extension = path.split(".").at(-1)?.toLowerCase();
-  if (!extension || !extensions.has(extension)) return Effect.undefined;
-  const sidecar = extractedTextPath(path);
-  return fs.exists(sidecar).pipe(
-    Effect.map((exists) => (exists ? sidecar : undefined)),
-    Effect.orElseSucceed(() => undefined),
-  );
-};
+export const resolveExtractedTextPath = Effect.fn("DocumentText.resolveExtractedTextPath")(
+  function* (path: string) {
+    const extension = path.split(".").at(-1)?.toLowerCase();
+    if (!extension || !extensions.has(extension)) return;
+    const fs = yield* FileSystem.FileSystem;
+    const sidecar = extractedTextPath(path);
+    return yield* fs.exists(sidecar).pipe(
+      Effect.map((exists) => (exists ? sidecar : undefined)),
+      Effect.orElseSucceed(() => undefined),
+    );
+  },
+);
 
 export class DocumentText extends Context.Service<
   DocumentText,
   {
     readonly ensure: (path: string) => Effect.Effect<string | undefined>;
-    /** The current text, extracted again only when an older extractor wrote the existing text. */
-    readonly resolve: (path: string) => Effect.Effect<string | undefined>;
   }
 >()("onicode/provider/DocumentText") {}
+
+export const makeAttachmentTextPreparer = Effect.fn("DocumentText.makeAttachmentTextPreparer")(
+  function* () {
+    const storage = yield* Effect.all({
+      config: Effect.serviceOption(ServerConfig.ServerConfig),
+      documents: Effect.serviceOption(DocumentText),
+    }).pipe(Effect.map(Option.all));
+    return (attachments: readonly ChatAttachment[]) => {
+      if (Option.isNone(storage)) return Effect.void;
+      const { config, documents } = storage.value;
+      return Effect.forEach(
+        attachments,
+        (attachment) => {
+          if (
+            attachment.type !== "file" ||
+            !hasVersionedText(attachmentFileExtension(attachment.name))
+          ) {
+            return Effect.void;
+          }
+          const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
+          return path ? documents.ensure(path) : Effect.void;
+        },
+        { discard: true },
+      );
+    };
+  },
+);
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -111,17 +133,13 @@ const make = Effect.gen(function* () {
       }),
     );
     const pending = `${sidecar}.${attempt++}.part`;
-    yield* fs.writeFileString(pending, content).pipe(
-      Effect.andThen(fs.rename(pending, sidecar)),
-      Effect.andThen(
-        Effect.forEach(
-          extractedTextPaths(path).filter((stale) => stale !== sidecar),
-          (stale) => fs.remove(stale, { force: true }).pipe(Effect.ignore),
-        ),
-      ),
-      Effect.ensuring(fs.remove(pending, { force: true }).pipe(Effect.ignore)),
-      Effect.uninterruptible,
-    );
+    yield* fs
+      .writeFileString(pending, content)
+      .pipe(
+        Effect.andThen(fs.rename(pending, sidecar)),
+        Effect.ensuring(fs.remove(pending, { force: true }).pipe(Effect.ignore)),
+        Effect.uninterruptible,
+      );
     return sidecar;
   }, lock.withPermits(1));
   const extracting = yield* Cache.make({ capacity: Infinity, timeToLive: 0, lookup: extract });
@@ -135,31 +153,7 @@ const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => undefined),
   );
-  const resolve = Effect.fn("DocumentText.resolve")(
-    function* (path: string) {
-      const extension = path.split(".").at(-1)?.toLowerCase();
-      if (!extension || !extensions.has(extension)) return;
-      // The current name is published by a rename, so when it exists it is complete.
-      const current = extractedTextPath(path);
-      if (yield* fs.exists(current)) return current;
-      for (const stale of extractedTextPaths(path)) {
-        if (stale !== current && (yield* fs.exists(stale))) return yield* ensure(path);
-      }
-      // An extraction publishes the current name before it removes the old ones.
-      return yield* currentExtractedTextPath(fs, path);
-    },
-    Effect.orElseSucceed(() => undefined),
-  );
-  return DocumentText.of({ ensure, resolve });
+  return DocumentText.of({ ensure });
 });
 
 export const layer = Layer.effect(DocumentText, make);
-
-/** Optional so standalone provider layers in tests, which never extract, need not provide it. */
-export const turnTextResolver = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const documents = yield* Effect.serviceOption(DocumentText);
-  return Option.isSome(documents)
-    ? documents.value.resolve
-    : (path: string) => currentExtractedTextPath(fs, path);
-});

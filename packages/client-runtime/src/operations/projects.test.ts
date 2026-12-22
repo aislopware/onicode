@@ -9,7 +9,7 @@ import {
   getCloneDirectoryName,
   getCloneDirectoryPath,
   normalizePastedCloneUrl,
-  projectSubdirectory,
+  resolveAddProjectEnvironment,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
@@ -76,9 +76,6 @@ describe("add project shared logic", () => {
     expect(getCloneDirectoryName("git@github.com:repo.git")).toBe("repo");
     expect(getCloneDirectoryName("git@forge.example:team/spec#2026.git")).toBe("spec#2026");
     expect(getCloneDirectoryName("forge.example:team#1/spec.git")).toBe("spec");
-    expect(getCloneDirectoryName("git@host:/team/spec#2026.git")).toBe("spec#2026");
-    expect(getCloneDirectoryName("git@host:/team#1/spec.git")).toBe("spec");
-    expect(getCloneDirectoryName("host:/team/spec#2026.git")).toBe("spec#2026");
     expect(getCloneDirectoryName("ssh://git@forge.example/team#1/spec#2026.git")).toBe("spec#2026");
     expect(
       getCloneDirectoryName("ssh://git@forge.example:2222/team#1/spec#2026.git?ref=main"),
@@ -91,8 +88,6 @@ describe("add project shared logic", () => {
     expect(getCloneDirectoryName("~/git/what?.git")).toBe("what?");
     expect(getCloneDirectoryName("../firmware#2.git")).toBe("firmware#2");
     expect(getCloneDirectoryName("C:\\src\\firmware#2.git")).toBe("firmware#2");
-    expect(getCloneDirectoryName("repos/firmware#2.git")).toBe("firmware#2");
-    expect(getCloneDirectoryName("firmware#2")).toBe("firmware#2");
     expect(getCloneDirectoryName("github.com:owner/repo.git?ref=main")).toBe("repo");
   });
 
@@ -106,7 +101,6 @@ describe("add project shared logic", () => {
     );
     expect(getCloneDirectoryPath("https://github.com/owner/../../repo", true)).toBe("repo");
     expect(getCloneDirectoryPath("/srv/git/repo.git", true)).toBe("repo");
-    expect(getCloneDirectoryPath("/srv/git/firmware#2.git", true, "firmware#2")).toBe("firmware#2");
     expect(
       getCloneDirectoryPath(
         "git@ssh.dev.azure.com:v3/org/Project/My%20Repo",
@@ -146,29 +140,6 @@ describe("add project shared logic", () => {
     expect(pick("/")).toBe("/repo");
   });
 
-  it("derives repository-relative subdirectories across Windows separators, drive casing, and POSIX backslashes", () => {
-    expect(projectSubdirectory("/tmp/repo", "/tmp/repo/apps/web")).toBe("apps/web");
-    expect(projectSubdirectory("/tmp/repo/", "/tmp/repo/apps/web/")).toBe("apps/web");
-    expect(projectSubdirectory("/tmp/repo", "/tmp/repo")).toBe("");
-    expect(projectSubdirectory("/tmp/repo", "/tmp/repo-other/apps/web")).toBe("");
-    // Literal backslashes in POSIX directory names must not be rewritten to `/`.
-    expect(projectSubdirectory("/tmp/repo", "/tmp/repo/foo\\bar")).toBe("foo\\bar");
-    // Git on Windows reports forward slashes while workspace roots use backslashes and may differ in drive case.
-    expect(projectSubdirectory("C:/Users/me/repo", "C:\\Users\\me\\repo\\Apps\\Web")).toBe(
-      "Apps/Web",
-    );
-    expect(projectSubdirectory("c:/Users/me/repo", "C:\\Users\\me\\repo\\apps\\web\\")).toBe(
-      "apps/web",
-    );
-    expect(projectSubdirectory("C:/Users/me/repo", "C:\\Users\\me\\repo-other\\apps")).toBe("");
-    expect(projectSubdirectory("//server/share/repo", "\\\\server\\share\\repo\\apps\\web")).toBe(
-      "apps/web",
-    );
-    expect(projectSubdirectory("//SERVER/share/repo", "//server/share/repo/apps/web")).toBe(
-      "apps/web",
-    );
-  });
-
   it("finds existing projects by normalized path in the target environment", () => {
     const env = EnvironmentId.make("env");
     const other = EnvironmentId.make("other");
@@ -200,5 +171,20 @@ describe("add project shared logic", () => {
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
     );
+  });
+});
+
+describe("resolveAddProjectEnvironment", () => {
+  it("does not redirect an explicit unavailable environment to another environment", () => {
+    const offline = {
+      environmentId: EnvironmentId.make("environment-a"),
+      connectionState: "offline" as const,
+    };
+    const connected = {
+      environmentId: EnvironmentId.make("environment-b"),
+      connectionState: "connected" as const,
+    };
+    expect(resolveAddProjectEnvironment([offline, connected], offline.environmentId)).toBeNull();
+    expect(resolveAddProjectEnvironment([offline, connected], null)).toBe(connected);
   });
 });

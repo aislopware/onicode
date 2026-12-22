@@ -24,8 +24,6 @@ const installLock = Semaphore.makeUnsafe(1);
 export interface DeviceToolPaths {
   readonly installDir: string;
   readonly entryPath: string;
-  /** The package's SDK entry, for tools imported in process as well as run as a CLI. */
-  readonly sdkEntryPath?: string;
   readonly sentinelPath: string;
 }
 
@@ -56,7 +54,6 @@ interface ToolSpec {
   readonly name: string;
   readonly version: string;
   readonly entry: ReadonlyArray<string>;
-  readonly sdkEntry?: ReadonlyArray<string>;
 }
 
 const HUB_SPEC: ToolSpec = {
@@ -69,34 +66,16 @@ const AGENT_DEVICE_SPEC: ToolSpec = {
   name: AGENT_DEVICE_PACKAGE,
   version: AGENT_DEVICE_VERSION,
   entry: ["bin", "agent-device.mjs"],
-  sdkEntry: ["dist", "src", "index.js"],
 };
 
 const toolPaths = (path: Path.Path, baseDir: string, spec: ToolSpec): DeviceToolPaths => {
   const installDir = path.join(baseDir, "tools", spec.name, spec.version);
   return {
     installDir,
-    ...entryPaths(path, installDir, spec),
+    entryPath: path.join(installDir, "node_modules", spec.name, ...spec.entry),
     sentinelPath: path.join(installDir, ".install-complete"),
   };
 };
-
-const entryPaths = (path: Path.Path, prefix: string, spec: ToolSpec) => {
-  const packageDir = path.join(prefix, "node_modules", spec.name);
-  return {
-    entryPath: path.join(packageDir, ...spec.entry),
-    ...(spec.sdkEntry ? { sdkEntryPath: path.join(packageDir, ...spec.sdkEntry) } : {}),
-  };
-};
-
-const entriesExist = (
-  fs: FileSystem.FileSystem,
-  paths: Pick<DeviceToolPaths, "entryPath" | "sdkEntryPath">,
-) =>
-  Effect.forEach(
-    paths.sdkEntryPath === undefined ? [paths.entryPath] : [paths.entryPath, paths.sdkEntryPath],
-    (entry) => fs.exists(entry),
-  ).pipe(Effect.map((found) => found.every(Boolean)));
 
 const deviceToolchainPaths = (path: Path.Path, baseDir: string): DeviceToolchainPaths => ({
   hub: toolPaths(path, baseDir, HUB_SPEC),
@@ -112,7 +91,7 @@ const isInstalled = Effect.fn("DeviceToolchain.isInstalled")(function* (
   version: string,
 ) {
   const [entryExists, sentinel] = yield* Effect.all([
-    entriesExist(fs, paths),
+    fs.exists(paths.entryPath),
     fs.readFileString(paths.sentinelPath).pipe(Effect.option),
   ]).pipe(Effect.orElseSucceed(() => [false, Option.none<string>()] as const));
   return entryExists && Option.isSome(sentinel) && sentinel.value.trim() === version;
@@ -187,8 +166,8 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
         cause: result,
       });
     }
-    const staged = entryPaths(path, stagingDir, spec);
-    if (!(yield* entriesExist(fs, staged).pipe(Effect.orElseSucceed(() => false)))) {
+    const stagedEntry = path.join(stagingDir, "node_modules", spec.name, ...spec.entry);
+    if (!(yield* fs.exists(stagedEntry).pipe(Effect.orElseSucceed(() => false)))) {
       return yield* new DeviceToolchainInstallError({
         tool: spec.name,
         step: "verifying the installed entry point",
@@ -252,10 +231,8 @@ export const installedAgentDeviceEntry = Effect.fn("DeviceToolchain.installedAge
   function* (baseDir: string, versions: ReadonlyArray<string>) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    // Only the CLI runs here, and older pins may predate the SDK entry.
-    const { sdkEntry: _sdkEntry, ...cli } = AGENT_DEVICE_SPEC;
     for (const version of versions) {
-      const paths = toolPaths(path, baseDir, { ...cli, version });
+      const paths = toolPaths(path, baseDir, { ...AGENT_DEVICE_SPEC, version });
       if (yield* isInstalled(fs, paths, version)) return paths.entryPath;
     }
     return null;
@@ -287,7 +264,7 @@ export const deviceToolVersions = Effect.fn("DeviceToolchain.versions")(function
                 () => Effect.succeed(null),
               ),
             );
-            return sentinel?.trim() === version && (yield* entriesExist(fs, paths));
+            return sentinel?.trim() === version && (yield* fs.exists(paths.entryPath));
           })
         : Effect.succeed(false),
     );

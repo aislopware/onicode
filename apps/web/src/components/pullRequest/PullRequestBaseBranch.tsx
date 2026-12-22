@@ -1,20 +1,13 @@
 import type { PullRequestUpdateMethod } from "@onicode/contracts";
 import { T, useGT, plural, part } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { TriangleAlertIcon } from "~/icons";
+import { TriangleAlertIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
-import {
-  Popover,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverPopup,
-  PopoverTitle,
-  PopoverTrigger,
-} from "../ui/popover";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "./pullRequestIcons";
 
@@ -43,13 +36,19 @@ function PullRequestBaseFreshnessWarning({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const [open, setOpen] = useState(false);
   if (hidden && open) setOpen(false);
   const summary =
     freshness.behindBy === null
       ? gt`This branch is out-of-date with ${{ baseBranch }}.`
-      : gt`${plural({ count: freshness.behindBy }, { one: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: freshness.behindBy.toLocaleString(locale) }} commit.`, other: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: freshness.behindBy.toLocaleString(locale) }} commits.` })}`;
+      : gt`${plural(
+          { count: freshness.behindBy },
+          {
+            one: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: countFormat.format(freshness.behindBy) }} commit.`,
+            other: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: countFormat.format(freshness.behindBy) }} commits.`,
+          },
+        )}`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -71,12 +70,10 @@ function PullRequestBaseFreshnessWarning({
         <TriangleAlertIcon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
       </PopoverTrigger>
       <PopoverPopup align="start" side="bottom" className="max-w-80" padding="compact">
-        <PopoverHeader>
-          <PopoverTitle>{summary}</PopoverTitle>
-          <PopoverDescription>
-            <T>Changes can be cleanly merged.</T>
-          </PopoverDescription>
-        </PopoverHeader>
+        <p className="text-xs text-foreground">{summary}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          <T>Changes can be cleanly merged.</T>
+        </p>
         {freshness.methods.length > 0 ? (
           <span className="mt-2 flex flex-wrap items-center gap-1.5">
             {freshness.methods.map((method) => (

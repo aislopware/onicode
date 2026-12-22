@@ -3,7 +3,7 @@ import {
   translatableMessage,
   thrownErrorMessage,
 } from "@onicode/client-runtime/errors";
-import { ChevronRightIcon, ExternalLinkIcon, SearchIcon } from "~/icons";
+import { ChevronRightIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -26,7 +26,6 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 class LicenseManifestLoadError extends Schema.TaggedError<LicenseManifestLoadError>()(
@@ -92,7 +91,7 @@ function LicenseNoticeRow({
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <article>
-        <div className="flex min-h-10 items-center hover:bg-accent/60 sm:min-h-9">
+        <div className="flex min-h-10 items-center hover:bg-muted/35 sm:min-h-9">
           <CollapsibleTrigger className="group flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-3 text-left sm:min-h-9 sm:px-4">
             <ChevronRightIcon
               aria-hidden
@@ -146,7 +145,13 @@ function LicenseCount({
   return (
     <p className="whitespace-nowrap text-xs font-normal text-muted-foreground tabular-nums">
       {filteredCount === totalCount
-        ? gt`${plural({ count: totalCount }, { one: part`${{ count: totalCount }} notices`, other: part`${{ count: totalCount }} notices` })}`
+        ? gt`${plural(
+            { count: totalCount },
+            {
+              one: part`${{ count: totalCount }} notices`,
+              other: part`${{ count: totalCount }} notices`,
+            },
+          )}`
         : gt`${{ filtered: String(filteredCount) }} of ${{ total: String(totalCount) }}`}
     </p>
   );
@@ -203,7 +208,6 @@ function LicenseHeaderAction({
         <InputGroupAddon>
           <SearchIcon aria-hidden className="size-3" />
         </InputGroupAddon>
-        {/* Native search inputs clear on Escape even during IME composition. */}
         <InputGroupInput
           aria-label={gt`Search open-source licenses`}
           autoFocus
@@ -212,7 +216,7 @@ function LicenseHeaderAction({
           }}
           onChange={(event) => onQueryChange(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape" || isImeKeyDown(event.nativeEvent)) return;
+            if (event.key !== "Escape") return;
             event.preventDefault();
             event.stopPropagation();
             // Unmounting the focused input lets the dialog move focus to a control whose
@@ -222,9 +226,8 @@ function LicenseHeaderAction({
             onSearchOpenChange(false);
           }}
           placeholder={gt`Search licenses`}
-          role="searchbox"
           size="sm"
-          type="text"
+          type="search"
           value={query}
         />
       </InputGroup>
@@ -239,7 +242,7 @@ function LicenseManifestError({ message, onRetry }: { message: string; onRetry: 
         <h3 className="text-sm font-medium text-foreground">
           <T>Open-source notices are unavailable</T>
         </h3>
-        <p className="max-w-[70ch] text-pretty text-xs leading-normal text-muted-foreground">
+        <p className="max-w-[70ch] text-pretty text-xs leading-normal text-muted-foreground/80">
           {message}
         </p>
       </div>

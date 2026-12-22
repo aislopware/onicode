@@ -6,29 +6,55 @@ import * as Story from "../testkit/story/Story.ts";
 const { Client, Host, Vcs } = Story;
 
 describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
-  it.effect("shares branch subscriptions across reconnects using subscribeVcsBranch", () => {
-    const box = Vcs.box("vcs-branch-capability-flips");
+  it.effect(
+    "shares branch subscriptions and switches streams when vcsBranchStatus flips across reconnects",
+    () => {
+      const box = Vcs.box("vcs-branch-capability-flips", {
+        capabilities: { repositoryIdentity: true, vcsBranchStatus: true },
+      });
 
-    return Story.make({ name: "vcs-branch-capability-flips", hosts: [box] })(
-      Vcs.open(box, { branchStream: { initialRef: "main" } }),
-      Vcs.subscribeBranch(box, { as: "first", cwd: "/repo" }),
-      Vcs.subscribeBranch(box, { as: "second", cwd: "/repo" }),
-      Vcs.expectBranchPull(box, "first", [{ refName: "main", isRepo: true }]),
-      Vcs.expectBranchPull(box, "second", [{ refName: "main", isRepo: true }]),
-      Vcs.expectBranchMethods(box, [WS_METHODS.subscribeVcsBranch]),
+      return Story.make({ name: "vcs-branch-capability-flips", hosts: [box] })(
+        Vcs.open(box, { branchStream: { initialRef: "main" } }),
+        Vcs.subscribeBranch(box, { as: "first", cwd: "/repo" }),
+        Vcs.subscribeBranch(box, { as: "second", cwd: "/repo" }),
+        Vcs.expectBranchPull(box, "first", [{ refName: "main", isRepo: true }]),
+        Vcs.expectBranchPull(box, "second", [{ refName: "main", isRepo: true }]),
+        Vcs.expectBranchMethods(box, [WS_METHODS.subscribeVcsBranch]),
 
-      // Reconnect continues using subscribeVcsBranch (Onicode strict version sync has no legacy subscribeVcsStatus fallback).
-      Vcs.setBranchRef(box, "reconnected"),
-      Client.reconnect(box, { minGeneration: 2 }),
-      Vcs.expectBranchReleased(box, "main"),
-      Vcs.expectBranchPull(box, "first", [{ refName: "reconnected", isRepo: true }]),
-      Vcs.expectBranchPull(box, "second", [{ refName: "reconnected", isRepo: true }]),
-      Vcs.expectBranchMethods(box, [WS_METHODS.subscribeVcsBranch, WS_METHODS.subscribeVcsBranch]),
+        // Drop vcsBranchStatus capability across reconnect -> falls back to subscribeVcsStatus.
+        Vcs.setBranchRef(box, "fallback"),
+        Vcs.setCapabilities(box, { repositoryIdentity: true, connectionProbe: true }),
+        Client.reconnect(box, { minGeneration: 2 }),
+        Vcs.expectBranchReleased(box, "main"),
+        Vcs.expectBranchPull(box, "first", [{ refName: "fallback", isRepo: true }]),
+        Vcs.expectBranchPull(box, "second", [{ refName: "fallback", isRepo: true }]),
+        Vcs.expectBranchMethods(box, [
+          WS_METHODS.subscribeVcsBranch,
+          WS_METHODS.subscribeVcsStatus,
+        ]),
 
-      Vcs.disposeRegistry(box),
-      Vcs.expectBranchReleased(box, "reconnected"),
-    );
-  });
+        // Restore vcsBranchStatus capability across reconnect -> switches back to subscribeVcsBranch.
+        Vcs.setBranchRef(box, "restored"),
+        Vcs.setCapabilities(box, {
+          repositoryIdentity: true,
+          connectionProbe: true,
+          vcsBranchStatus: true,
+        }),
+        Client.reconnect(box, { minGeneration: 3 }),
+        Vcs.expectBranchReleased(box, "fallback"),
+        Vcs.expectBranchPull(box, "first", [{ refName: "restored", isRepo: true }]),
+        Vcs.expectBranchPull(box, "second", [{ refName: "restored", isRepo: true }]),
+        Vcs.expectBranchMethods(box, [
+          WS_METHODS.subscribeVcsBranch,
+          WS_METHODS.subscribeVcsStatus,
+          WS_METHODS.subscribeVcsBranch,
+        ]),
+
+        Vcs.disposeRegistry(box),
+        Vcs.expectBranchReleased(box, "restored"),
+      );
+    },
+  );
 
   it.effect(
     "shares one status stream across modes, defaults omitWorkingTreeFiles, and invalidates refs on refsRevision",

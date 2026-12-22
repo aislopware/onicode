@@ -28,19 +28,13 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as Config from "../config.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
-import { hostCpuLoad } from "./hostCpuLoad.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
@@ -73,7 +67,6 @@ interface HostStatfsSample {
 }
 
 export const HostSystemProbes = Context.Reference<{
-  readonly stat?: (path: string) => Promise<{ readonly dev: number }>;
   readonly statfs: (path: string) => Promise<HostStatfsSample>;
   readonly realpath: (path: string) => Promise<string>;
   readonly cpus: () => ReadonlyArray<HostCpuSample>;
@@ -83,7 +76,6 @@ export const HostSystemProbes = Context.Reference<{
   readonly availableParallelism: () => number;
 }>("onicode/resourceTelemetry/HostResources/HostSystemProbes", {
   defaultValue: () => ({
-    stat: (path) => NodeFSP.stat(path),
     statfs: (path) => NodeFSP.statfs(path),
     realpath: (path) => NodeFSP.realpath(path),
     cpus: () => NodeOS.cpus(),
@@ -133,12 +125,6 @@ function readCpu(getCpus: () => ReadonlyArray<HostCpuSample>) {
   return { ...cpu, count: cpus.length };
 }
 
-interface HostCpu extends ReturnType<typeof readCpu> {
-  readonly at: number;
-  /** Idle and total CPU time, each decayed with the 1-minute load average's time constant. */
-  readonly recent: { readonly idle: number; readonly total: number } | null;
-}
-
 interface CpuLimit {
   /** CPUs the cgroup's cpu.max allows, and the cgroup's usage_usec. */
   readonly quota: number | null;
@@ -152,10 +138,6 @@ type CpuReading = ReturnType<typeof readCpu> &
     readonly ancestors: ReadonlyMap<string, CpuLimit>;
     readonly at: number;
   };
-
-interface ServerCpu extends CpuReading {
-  readonly recent: HostCpu["recent"];
-}
 
 /**
  * Share of CPU time idle between two readings. A cgroup at its quota has none left however idle
@@ -222,12 +204,9 @@ export interface PressureSample {
   /** Linux PSI avg60 percentages; a minute, so a build's burst is not an overload. */
   readonly cpuSome: number | null;
   readonly ioFull: number | null;
-  /** The lower of the 1- and 5-minute load averages per host CPU, where PSI is missing. */
+  /** One-minute load average per CPU, where PSI is missing. */
   readonly loadPerCpu: number | null;
-  /** Where neither PSI nor the macOS level is readable. */
-  readonly availableMemoryBytes: number | null;
-  readonly totalMemoryBytes: number | null;
-  /** Share of CPU time idle, decayed over about a minute like the load average it qualifies. */
+  /** Share of CPU time idle since the previous sample. */
   readonly cpuIdle: number | null;
   readonly diskFreeBytes: number | null;
   readonly diskTotalBytes: number | null;
@@ -284,23 +263,12 @@ function whileCpusBusy(
   return level !== "none" && busy("elevated") ? "elevated" : "none";
 }
 
-function lowLevel(
-  previous: HostPressureLevel,
-  free: number,
-  severe: number,
-  elevated: number,
-): HostPressureLevel {
+function diskLevel(previous: HostPressureLevel, free: number, total: number): HostPressureLevel {
   const below = (level: HostPressureLevel, limit: number) =>
     free < (RANK[previous] >= RANK[level] ? limit * 1.25 : limit);
-  if (below("severe", severe)) return "severe";
-  return below("elevated", elevated) ? "elevated" : "none";
+  if (below("severe", Math.min(5 * GiB, total * 0.05))) return "severe";
+  return below("elevated", Math.min(20 * GiB, total * 0.15)) ? "elevated" : "none";
 }
-
-const diskLevel = (previous: HostPressureLevel, free: number, total: number) =>
-  lowLevel(previous, free, Math.min(5 * GiB, total * 0.05), Math.min(20 * GiB, total * 0.15));
-
-const memoryLevel = (previous: HostPressureLevel, available: number, total: number) =>
-  lowLevel(previous, available, Math.min(2 * GiB, total * 0.05), Math.min(4 * GiB, total * 0.1));
 
 /**
  * `full` means every task waited. The agents slice is throttled first, so it gets looser
@@ -336,9 +304,7 @@ export function nextPressureLevels(
               ? "elevated"
               : "none",
       ])
-    : sample.availableMemoryBytes !== null && sample.totalMemoryBytes !== null
-      ? memoryLevel(previous.memory, sample.availableMemoryBytes, sample.totalMemoryBytes)
-      : previous.memory;
+    : previous.memory;
   const cpu =
     sample.cpuSome !== null
       ? sample.cpuIdle === null
@@ -359,19 +325,13 @@ export function nextPressureLevels(
   return { memory, cpu, io, disk };
 }
 
-const PRESSURE_INTERVAL_ACTIVE = Duration.seconds(5);
-const PRESSURE_INTERVAL_IDLE = Duration.seconds(30);
+const PRESSURE_INTERVAL = "5 seconds";
 const MAC_MEMORY_WARNING_BYTES = 8 * 1024 ** 3;
-// Sampling slows while backgrounded and stops while nobody listens; allow a full idle sample
-// interval before assuming a previous severe episode cleared.
-const EPISODE_GAP_MS = 60_000;
+// Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
+const EPISODE_GAP_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
-// Exceeds PRESSURE_INTERVAL_IDLE (30s spaced after sample completion) so backgrounded samples do
-// not treat every consecutive CPU delta as stale.
-const CPU_SAMPLE_MAX_AGE_MS = 60_000;
-const LOAD_AVERAGE_MS = 60_000;
-const VOLUME_REFRESH_MS = 60_000;
+const CPU_SAMPLE_MAX_AGE_MS = 30_000;
 // Below a quarter core is idle noise (keepalives, epoll wakeups), not CPU overload.
 const MIN_REPORTED_CPU_CORES = 0.25;
 
@@ -418,7 +378,7 @@ const MAX_IN_FLIGHT_OPTIONAL_PROBES = 1;
 export interface DiscoveredMount {
   readonly mount: string;
   readonly label?: string;
-  readonly isOnicodeStorage: boolean;
+  readonly isOniStorage: boolean;
 }
 
 const LINUX_STORAGE_FS_TYPES = new Set([
@@ -577,7 +537,7 @@ export function parseLinuxMounts(
 
   return [...kept.values()].map((entry) => ({
     mount: entry.mount,
-    isOnicodeStorage: oniKeys.has(entry.key),
+    isOniStorage: oniKeys.has(entry.key),
   }));
 }
 
@@ -657,7 +617,7 @@ export function parseDarwinMounts(
     return {
       mount: entry.mount,
       ...(volumeName ? { label: volumeName } : {}),
-      isOnicodeStorage: oniKeys.has(entry.key),
+      isOniStorage: oniKeys.has(entry.key),
     };
   });
 }
@@ -683,7 +643,7 @@ function buildWindowsMounts(
     kept.set(letter, {
       mount: `${letter}:\\`,
       ...(rawLabel ? { label: rawLabel } : {}),
-      isOnicodeStorage: oniLetters.has(letter),
+      isOniStorage: oniLetters.has(letter),
     });
   }
   return [...kept.values()];
@@ -731,10 +691,6 @@ const make = Effect.fn("makeHostResources")(function* () {
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const probes = yield* HostSystemProbes;
   const config = yield* Config.ServerConfig;
-  const path = yield* Path.Path;
-  const home = yield* HostProcess.HomeDirectory;
-  const settings = yield* ServerSettings.ServerSettingsService;
-  const projects = yield* ProjectStore.ProjectStoreV2;
   const scope = yield* Scope.Scope;
   const levels = yield* Ref.make(CALM);
   const severeSince = yield* Ref.make<HostPressureSevereSince>({});
@@ -743,18 +699,26 @@ const make = Effect.fn("makeHostResources")(function* () {
   );
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
-  const lastHostCpu = yield* Ref.make<HostCpu | null>(null);
-  const lastServerCpu = yield* Ref.make<ServerCpu | null>(null);
+  const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
   const lastAgentCpu = yield* Ref.make<{
     readonly at: number;
     readonly usage: ReadonlyMap<string, number>;
   } | null>(null);
 
-  const readFile = (file: string) => fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+  const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
 
   const cgroupRoot = yield* Effect.cached(
     readFile("/proc/self/mountinfo").pipe(Effect.map(cgroup2MountPoint)),
   );
+
+  // cgroup v2 only; the server's own cgroup, which is `/` inside a container.
+  const serverCgroup = Effect.gen(function* () {
+    const path =
+      platform === "linux"
+        ? /^0::(\/.*)$/m.exec(yield* readFile("/proc/self/cgroup"))?.[1]
+        : undefined;
+    return path === undefined ? null : `${yield* cgroupRoot}${path.replace(/\/$/, "")}`;
+  });
 
   const readCpuLimit = Effect.fnUntraced(function* (cgroup: string | null) {
     const cpuMax = cgroup
@@ -801,77 +765,6 @@ const make = Effect.fn("makeHostResources")(function* () {
       at: yield* Clock.currentTimeMillis,
     } satisfies CpuReading;
   });
-
-  // libuv cannot cancel a started `stat`, so a hung mount gets at most one in flight.
-  const pendingCalls = new Set<string>();
-  const onceInFlight = <A>(key: string, call: () => Promise<A>) =>
-    Effect.promise((): Promise<A | null> => {
-      if (pendingCalls.has(key)) return Promise.resolve(null);
-      pendingCalls.add(key);
-      // An unreadable volume is reported as unknown, not as an error.
-      return call()
-        .catch(() => null)
-        .finally(() => pendingCalls.delete(key));
-    }).pipe(
-      // A hung network mount must not hold the sample.
-      Effect.timeoutOption("1 second"),
-      Effect.map((result) => (result._tag === "Some" ? result.value : null)),
-    );
-
-  // One directory per volume that Onicode or its agents write to.
-  const findVolumeDirectories = Effect.gen(function* () {
-    const worktrees = yield* settings.getSettings.pipe(
-      Effect.map((current) =>
-        resolveWorktreesDirectory(current.worktreesDirectory, config.worktreesDir, path, home),
-      ),
-      Effect.orElseSucceed(() => null),
-    );
-    const projectRoots = yield* projects.listShells().pipe(
-      Effect.map((shells) =>
-        shells.flatMap((project) => (project.archivedAt ? [] : [project.workspaceRoot])),
-      ),
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
-    );
-    const directories = [
-      ...new Set([
-        config.baseDir,
-        config.worktreesDir,
-        ...(worktrees === null ? [] : [worktrees]),
-        home,
-        ...projectRoots,
-      ]),
-    ];
-    const devices = yield* Effect.forEach(
-      directories,
-      (directory) =>
-        onceInFlight(`stat:${directory}`, () => (probes.stat ?? NodeFSP.stat)(directory)).pipe(
-          Effect.map((stats) => [stats?.dev, directory] as const),
-        ),
-      { concurrency: 8 },
-    );
-    const byDevice = new Map<number, string>();
-    for (const [device, directory] of devices) {
-      if (device !== undefined && !byDevice.has(device)) byDevice.set(device, directory);
-    }
-    return [...byDevice.values()];
-  });
-  const volumeCache = yield* Ref.make<{
-    readonly at: number;
-    readonly directories: ReadonlyArray<string>;
-  } | null>(null);
-  const volumeLock = yield* Semaphore.make(1);
-  const volumeDirectories = volumeLock.withPermits(1)(
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const cached = yield* Ref.get(volumeCache);
-      if (cached !== null && now - cached.at < VOLUME_REFRESH_MS) return cached.directories;
-      const directories = yield* findVolumeDirectories;
-      // No volume means every stat failed: keep the last list and look again next sample.
-      if (directories.length === 0) return cached?.directories ?? directories;
-      yield* Ref.set(volumeCache, { at: now, directories });
-      return directories;
-    }),
-  );
 
   // libuv cannot cancel started `statfs`/`realpath` calls; keep separate bounded budgets for primary
   // Onicode storage (2) and optional discovery (1) so total probes stay below libuv's 4-worker default.
@@ -943,7 +836,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         if (stats === null) return null;
         const total = Math.round(stats.blocks * stats.bsize);
         const free = Math.min(total, Math.max(0, Math.round(stats.bavail * stats.bsize)));
-        if (!Number.isSafeInteger(total) || !Number.isSafeInteger(free) || total <= 0 || free < 0) {
+        if (!Number.isSafeInteger(total) || !Number.isSafeInteger(free) || total < 0 || free < 0) {
           return null;
         }
         return { free, total };
@@ -974,7 +867,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
   const diskSpace = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
-    const volumes = yield* Effect.forEach(yield* volumeDirectories, (dir) => readDiskSpace(dir), {
+    const volumes = yield* Effect.forEach(oniDiskDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     return pickWorstDiskSpace(previous, volumes);
@@ -1066,9 +959,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const discoverMounts = Effect.gen(function* () {
     if (platform === "linux") {
       // Read Linux mountinfo fresh so unmounted drives disappear immediately instead of probing their parent.
-      const resolvedDirs = yield* Effect.forEach(oniDiskDirs, resolveStorageDir, {
-        concurrency: 1,
-      });
+      const resolvedDirs = yield* Effect.forEach(oniDiskDirs, resolveStorageDir, { concurrency: 1 });
       return parseLinuxMounts(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
     }
     // Await from a scope-owned fiber: the sample deadline would otherwise interrupt the lookup, so a
@@ -1083,17 +974,15 @@ const make = Effect.fn("makeHostResources")(function* () {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     const disk = pickWorstDiskSpace(previous, primaryStats);
-    const statsByPath = new Map(
-      oniDiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]),
-    );
+    const statsByPath = new Map(oniDiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
     let mounts: ReadonlyArray<DiscoveredMount> = [];
     // Reserve primary slots strictly for `oniDiskDirs`; run all optional discovery and mount probes
     // (Onicode-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
     yield* Effect.gen(function* () {
       const discovered = yield* discoverMounts;
       mounts = [
-        ...discovered.filter((entry) => entry.isOnicodeStorage),
-        ...discovered.filter((entry) => !entry.isOnicodeStorage),
+        ...discovered.filter((entry) => entry.isOniStorage),
+        ...discovered.filter((entry) => !entry.isOniStorage),
       ].slice(0, MAX_REPORTED_DISKS);
       const optionalMounts = mounts
         .filter((entry) => !statsByPath.has(entry.mount))
@@ -1120,12 +1009,11 @@ const make = Effect.fn("makeHostResources")(function* () {
         ...(entry.label ? { label: entry.label } : {}),
         freeBytes: stats.free,
         totalBytes: stats.total,
-        ...(entry.isOnicodeStorage ? { isOnicodeStorage: true } : {}),
+        ...(entry.isOniStorage ? { isOniStorage: true } : {}),
       });
     }
     disks.sort((left, right) => {
-      const oniDelta =
-        Number(right.isOnicodeStorage === true) - Number(left.isOnicodeStorage === true);
+      const oniDelta = Number(right.isOniStorage === true) - Number(left.isOniStorage === true);
       if (oniDelta !== 0) return oniDelta;
       if (right.totalBytes !== left.totalBytes) return right.totalBytes - left.totalBytes;
       return left.mount.localeCompare(right.mount);
@@ -1133,133 +1021,14 @@ const make = Effect.fn("makeHostResources")(function* () {
     return { disk, disks };
   });
 
-  // cgroup v2 only; the server's own cgroup, which is `/` inside a container.
-  const ownCgroup = Effect.gen(function* () {
-    if (platform !== "linux") return null;
-    const cgroupPath = /^0::(\/.*)$/m.exec(yield* readFile("/proc/self/cgroup"))?.[1];
-    return cgroupPath === undefined ? null : `${yield* cgroupRoot}${cgroupPath.replace(/\/$/, "")}`;
-  });
-
-  const linuxAvailableMemory = Effect.map(readFile("/proc/meminfo"), (meminfo) => {
-    const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-    return available === undefined ? null : Number(available) * 1024;
-  });
-
-  const withinCgroupMemory = Effect.fnUntraced(function* (
-    cgroup: string | null,
-    total: number,
-    available: number,
-  ) {
-    // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
-    const agents = cgroup ? yield* agentScope.controlGroups : undefined;
-    const agentsOutsideServer =
-      agents !== undefined && !`${yield* cgroupRoot}${agents.slice}/`.startsWith(`${cgroup}/`);
-    const memoryMax =
-      cgroup && !agentsOutsideServer
-        ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
-        : null;
-    const memoryCurrent =
-      memoryMax === null
-        ? null
-        : cgroupNumber(yield* readFile(`${cgroup}/memory.current`), /^(\d+)$/m);
-    // Without usage, a capped total would read as a near-empty cgroup; keep host values instead.
-    if (memoryMax === null || memoryCurrent === null) return { total, available };
-    // inactive_file is page cache the kernel reclaims before hitting memory.max.
-    const stat = yield* readFile(`${cgroup}/memory.stat`);
-    const reclaimable = cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0;
-    return {
-      total: Math.min(total, memoryMax),
-      available: Math.min(available, memoryMax - (memoryCurrent - reclaimable)),
-    };
-  });
-
-  // Not on macOS: os.freemem() leaves out reclaimable pages there, and vm_stat would need a spawn.
-  const fallbackMemory = Effect.gen(function* () {
-    if (platform === "win32") {
-      // libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
-      return { total: probes.totalmem(), available: probes.freemem() };
-    }
-    if (platform !== "linux") return null;
-    const available = yield* linuxAvailableMemory;
-    if (available === null) return null;
-    return yield* withinCgroupMemory(yield* ownCgroup, probes.totalmem(), available);
-  });
-
-  const readHostCpu = Effect.map(Clock.currentTimeMillis, (at): HostCpu => ({
-    ...readCpu(probes.cpus),
-    at,
-    recent: null,
-  }));
-  // Decayed, so one idler window of a bursty build does not end an overload the load still shows.
-  const sampleHostCpu = Effect.gen(function* () {
-    const last = yield* Ref.get(lastHostCpu);
-    // Without a recent reading, as on a one-off read or a new watch, pair one as `sample` does.
-    const before = last ?? (yield* readHostCpu.pipe(Effect.tap(Effect.sleep("200 millis"))));
-    const cpu = yield* readHostCpu;
-    const idle = cpu.idle - before.idle;
-    const total = cpu.total - before.total;
-    const decay = Math.exp(-(cpu.at - before.at) / LOAD_AVERAGE_MS);
-    return {
-      ...cpu,
-      recent:
-        before.count === cpu.count && total > 0 && idle >= 0
-          ? {
-              idle: (before.recent?.idle ?? 0) * decay + idle,
-              total: (before.recent?.total ?? 0) * decay + total,
-            }
-          : null,
-    } satisfies HostCpu;
-  });
-
-  // Decayed like sampleHostCpu; the share idle on the host and under every cpu.max that holds the
-  // server.
-  const sampleServerCpu = Effect.fnUntraced(function* (cgroup: string | null) {
-    const read = readServerCpu(cgroup, { ancestors: true });
-    const last = yield* Ref.get(lastServerCpu);
-    let before: CpuReading | null = last;
-    let cpu = yield* read;
-    let idle = cpuIdleBetween(before, cpu);
-    if (idle === null) {
-      // No recent reading to compare with, as on the first sample: take a second one now.
-      before = cpu;
-      yield* Effect.sleep("200 millis");
-      cpu = yield* read;
-      idle = cpuIdleBetween(before, cpu);
-    }
-    const carried = before === last ? last?.recent : null;
-    const elapsed = before === null ? 0 : cpu.at - before.at;
-    const decay = Math.exp(-elapsed / LOAD_AVERAGE_MS);
-    return {
-      ...cpu,
-      recent:
-        idle === null
-          ? null
-          : {
-              idle: (carried?.idle ?? 0) * decay + idle * elapsed,
-              total: (carried?.total ?? 0) * decay + elapsed,
-            },
-    } satisfies ServerCpu;
-  });
-
   // Untraced: it runs every few seconds while a client listens.
   const samplePressure = Effect.fnUntraced(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
-    const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
-    // After a gap nobody watched, the last watch's levels and CPU reading are stale; grade afresh.
-    if (unwatched) {
-      yield* Ref.set(levels, CALM);
-      yield* Ref.set(lastHostCpu, null);
-      yield* Ref.set(lastServerCpu, null);
-      yield* Ref.set(severeSince, {});
-      yield* Ref.set(unreadSamples, { memory: 0, cpu: 0, io: 0, disk: 0 });
-    }
     const linux = platform === "linux";
     const root = linux ? yield* cgroupRoot : CGROUP_ROOT;
     const agents = linux ? yield* agentScope.controlGroups : undefined;
     // Without the agents slice, agents run in the server's cgroup (the container, in one), and
     // host PSI also counts other cgroups stalled at their own limits, so that cgroup's PSI counts.
-    const serverCgroupPath = linux && agents === undefined ? yield* ownCgroup : null;
+    const serverCgroupPath = linux && agents === undefined ? yield* serverCgroup : null;
     const serverMemoryPsi =
       serverCgroupPath === null ? "" : yield* readFile(`${serverCgroupPath}/memory.pressure`);
     const memoryPsi = linux ? serverMemoryPsi || (yield* readFile("/proc/pressure/memory")) : "";
@@ -1273,66 +1042,73 @@ const make = Effect.fn("makeHostResources")(function* () {
       : "";
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/memory.pressure`);
-    const memoryAvailable = agents === undefined ? null : yield* linuxAvailableMemory;
-    const memoryTotal = NodeOS.totalmem();
+    const meminfo = agents === undefined ? "" : yield* readFile("/proc/meminfo");
+    const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+    const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
     // The running sidecar reads it: under pressure a newly spawned `sysctl` may never start.
     const darwinMemoryLevel =
       platform === "darwin"
         ? yield* nativeTelemetry.memoryPressureLevel.pipe(Effect.orElseSucceed(() => null))
         : null;
-    const memorySome = psiAverage(memoryPsi, "some", "avg10");
-    const memoryFull = psiAverage(memoryPsi, "full", "avg10");
-    const agentsMemoryFull = psiAverage(agentsPsi, "full", "avg10");
-    const memory =
-      memorySome === null &&
-      memoryFull === null &&
-      agentsMemoryFull === null &&
-      darwinMemoryLevel === null
-        ? yield* fallbackMemory
-        : null;
     const cpuSome = psiAverage(cpuPsi, "some", "avg60");
     // Windows reports a zero load average, which would read as calm.
-    const hostLoad = cpuSome === null && platform !== "win32" ? hostCpuLoad(probes) : null;
-    const loadPerCpu = hostLoad === null ? null : hostLoad.load / hostLoad.cpuCount;
+    const loadPerCpu =
+      cpuSome === null && platform !== "win32"
+        ? probes.loadavg()[0]! / Math.max(1, probes.availableParallelism())
+        : null;
     const previous = yield* Ref.get(levels);
     // Host PSI also counts tasks a cgroup outside Onicode holds back at its own cpu.max, so a level it
     // would raise is checked against the CPUs and the quotas the server itself has.
     const cgroup =
       cpuSome !== null && cpuPsiLevel(previous.cpu, cpuSome) !== "none"
-        ? yield* ownCgroup
+        ? yield* serverCgroup
         : undefined;
     // Load can far exceed busy CPUs (Linux counts disk waits; a swapping Mac read 9.6 on 8 cores
     // at 85% idle), so it means work waits for a CPU only while the CPUs are nearly all busy.
-    const hostCpu = loadPerCpu === null ? null : yield* sampleHostCpu;
+    let hostCpu =
+      loadPerCpu !== null
+        ? {
+            ...readCpu(probes.cpus),
+            quota: null,
+            usage: null,
+            ancestors: new Map<string, CpuLimit>(),
+            at: yield* Clock.currentTimeMillis,
+          }
+        : cgroup !== undefined
+          ? yield* readServerCpu(cgroup, { ancestors: true })
+          : null;
+    let cpuIdle = cpuIdleBetween(yield* Ref.get(lastHostCpu), hostCpu);
+    if (cgroup !== undefined && cpuIdle === null) {
+      // No recent reading to compare with, as on the first sample: take a second one now.
+      const earlier = hostCpu;
+      yield* Effect.sleep("200 millis");
+      hostCpu = yield* readServerCpu(cgroup, { ancestors: true });
+      cpuIdle = cpuIdleBetween(earlier, hostCpu);
+    }
     yield* Ref.set(lastHostCpu, hostCpu);
-    const serverCpu = cgroup === undefined ? null : yield* sampleServerCpu(cgroup);
-    yield* Ref.set(lastServerCpu, serverCpu);
-    const recentCpu = hostCpu?.recent ?? serverCpu?.recent;
-    const cpuIdle = recentCpu && recentCpu.total > 0 ? recentCpu.idle / recentCpu.total : null;
     const disk = yield* diskSpace;
     const sample: PressureSample = {
-      memorySome,
-      memoryFull,
-      agentsMemoryFull,
+      memorySome: psiAverage(memoryPsi, "some", "avg10"),
+      memoryFull: psiAverage(memoryPsi, "full", "avg10"),
+      agentsMemoryFull: psiAverage(agentsPsi, "full", "avg10"),
       memoryAvailableShare:
-        memoryAvailable === null || memoryTotal === 0 ? null : memoryAvailable / memoryTotal,
+        memoryAvailable === undefined || memoryTotal === undefined || Number(memoryTotal) === 0
+          ? null
+          : Number(memoryAvailable) / Number(memoryTotal),
       darwinMemoryLevel,
       cpuSome,
       ioFull: psiAverage(ioPsi, "full", "avg60"),
       loadPerCpu,
-      availableMemoryBytes: memory?.available ?? null,
-      totalMemoryBytes: memory?.total ?? null,
       cpuIdle,
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
     };
     const unread = yield* Ref.updateAndGet(unreadSamples, (counts) => ({
       memory:
-        memorySome === null &&
-        memoryFull === null &&
-        agentsMemoryFull === null &&
-        darwinMemoryLevel === null &&
-        memory === null
+        sample.memorySome === null &&
+        sample.memoryFull === null &&
+        sample.agentsMemoryFull === null &&
+        darwinMemoryLevel === null
           ? counts.memory + 1
           : 0,
       cpu: cpuSome === null && (loadPerCpu === null || cpuIdle === null) ? counts.cpu + 1 : 0,
@@ -1348,10 +1124,15 @@ const make = Effect.fn("makeHostResources")(function* () {
       disk: unread.disk >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.disk,
     } satisfies PressureLevels;
     yield* Ref.set(levels, next);
+    const now = yield* Clock.currentTimeMillis;
+    const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
+    const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
     const since = yield* Ref.updateAndGet(severeSince, (previous) =>
       Object.fromEntries(
         HOST_PRESSURE_KINDS.flatMap((kind) =>
-          next[kind] === "severe" ? [[kind, previous[kind] ?? now] as const] : [],
+          next[kind] === "severe"
+            ? [[kind, (unwatched ? undefined : previous[kind]) ?? now] as const]
+            : [],
         ),
       ),
     );
@@ -1451,7 +1232,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   });
 
   const sample = Effect.fn("HostResources.sample")(function* () {
-    const cgroup = yield* ownCgroup;
+    const cgroup = yield* serverCgroup;
     const previousCpu = yield* readServerCpu(cgroup);
     yield* Effect.sleep("200 millis");
     const cpu = yield* readServerCpu(cgroup);
@@ -1480,10 +1261,13 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuUtilization = idle === null ? null : Math.min(1, Math.max(0, 1 - idle / capacity));
     }
 
+    let totalMemoryBytes = probes.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
-    let hostAvailableMemory = probes.freemem();
+    let availableMemoryBytes = probes.freemem();
     if (platform === "linux") {
-      hostAvailableMemory = (yield* linuxAvailableMemory) ?? hostAvailableMemory;
+      const meminfo = yield* readFile("/proc/meminfo");
+      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+      if (available) availableMemoryBytes = Number(available) * 1024;
     } else if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
@@ -1491,19 +1275,38 @@ const make = Effect.fn("makeHostResources")(function* () {
           Effect.timeout("1 second"),
           Effect.orElseSucceed(() => ""),
         );
-      hostAvailableMemory = darwinAvailableMemory(output) ?? hostAvailableMemory;
+      availableMemoryBytes = darwinAvailableMemory(output) ?? availableMemoryBytes;
     }
-    const memory = yield* withinCgroupMemory(cgroup, probes.totalmem(), hostAvailableMemory);
-    // libuv reports zeros on Windows, which keeps no load average.
-    const [oneMinute = 0, fiveMinutes = 0] = probes.loadavg();
+    // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
+    const agents = cgroup ? yield* agentScope.controlGroups : undefined;
+    const agentsOutsideServer =
+      agents !== undefined && !`${yield* cgroupRoot}${agents.slice}/`.startsWith(`${cgroup}/`);
+    const memoryMax =
+      cgroup && !agentsOutsideServer
+        ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
+        : null;
+    const memoryCurrent =
+      memoryMax === null
+        ? null
+        : cgroupNumber(yield* readFile(`${cgroup}/memory.current`), /^(\d+)$/m);
+    // Without usage, a capped total would read as a near-empty cgroup; keep host values instead.
+    if (memoryMax !== null && memoryCurrent !== null) {
+      totalMemoryBytes = Math.min(totalMemoryBytes, memoryMax);
+      // inactive_file is page cache the kernel reclaims before hitting memory.max.
+      const stat = yield* readFile(`${cgroup}/memory.stat`);
+      const reclaimable = cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0;
+      availableMemoryBytes = Math.min(
+        availableMemoryBytes,
+        memoryMax - (memoryCurrent - reclaimable),
+      );
+    }
     const { disk, disks } = yield* sampleDisks;
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,
-      availableMemoryBytes: Math.min(memory.total, Math.max(0, memory.available)),
-      totalMemoryBytes: memory.total,
-      ...(platform === "win32" ? {} : { loadAverage: { oneMinute, fiveMinutes } }),
+      availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
+      totalMemoryBytes,
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
       ...(disks.length > 0 ? { disks } : {}),
@@ -1515,21 +1318,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     lookup: (_key: "host") => sample(),
     timeToLive: "5 seconds",
   });
-  const backgroundPolicy = yield* Effect.serviceOption(BackgroundPolicy.BackgroundPolicy);
-  const nextPressureDelay =
-    backgroundPolicy._tag === "None"
-      ? Effect.succeed(PRESSURE_INTERVAL_ACTIVE)
-      : Effect.map(backgroundPolicy.value.shouldRunOpportunisticWork, (active) =>
-          active ? PRESSURE_INTERVAL_ACTIVE : PRESSURE_INTERVAL_IDLE,
-        );
-  const pressure = yield* Stream.concat(
-    Stream.fromEffect(samplePressure()),
-    Stream.fromEffect(
-      nextPressureDelay.pipe(
-        Effect.flatMap((delay) => Effect.sleep(delay)),
-        Effect.andThen(samplePressure()),
-      ),
-    ).pipe(Stream.forever),
+  const pressure = yield* Stream.fromEffectSchedule(
+    samplePressure(),
+    Schedule.spaced(PRESSURE_INTERVAL),
   ).pipe(
     Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
     Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),

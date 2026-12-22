@@ -18,16 +18,12 @@ import * as Semaphore from "effect/Semaphore";
 import {
   CURSOR_ACCOUNT_CACHE_FILE_NAME,
   CURSOR_ACCOUNT_TTL_MS,
-  CURSOR_MAX_READS_PER_REFRESH,
   CURSOR_MIN_FETCH_SPAN_MS,
   cursorFetchRange,
   decodeCursorAccountCaches,
   encodeCursorAccountCaches,
-  isCursorCacheComplete,
   isCursorCacheFresh,
   mergeCursorFetch,
-  narrowedCursorSpan,
-  widenedCursorSpan,
   type CursorAccountCache,
   type CursorCredentialSource,
 } from "./accountCache.ts";
@@ -35,7 +31,6 @@ import * as CursorAccountReader from "./CursorAccountReader.ts";
 import { readStoredCursorApiKey } from "./credentialStore.ts";
 
 const CURSOR_ACCOUNT_READ_ERROR = "Cursor account usage could not be read.";
-const CURSOR_ACCOUNT_LOADING = "Older Cursor account usage is still loading.";
 
 const decodeCacheFile = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
@@ -70,7 +65,7 @@ const make = Effect.gen(function* () {
   /** Failed refreshes share the cache TTL to prevent repeated requests; null means no login. */
   const failures = new Map<string, { readonly atMs: number; readonly error: string | null }>();
   const refreshes = new Map<string, Deferred.Deferred<void>>();
-  /** Widest range a read asks for: see `narrowedCursorSpan` and `widenedCursorSpan`. */
+  /** Widest range the next read asks for, narrowed after failures until the cache is complete. */
   const fetchSpans = new Map<string, number>();
 
   const ensureLoaded = yield* Effect.cached(
@@ -78,9 +73,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap((raw) => decodeCacheFile(raw)),
       Effect.catchCause(() => Effect.succeed(null)),
       Effect.map((document) => {
-        const decoded = decodeCursorAccountCaches(document);
-        for (const [key, cache] of decoded.caches) caches.set(key, cache);
-        for (const [key, spanMs] of decoded.spans) fetchSpans.set(key, spanMs);
+        for (const [key, cache] of decodeCursorAccountCaches(document)) caches.set(key, cache);
       }),
     ),
   );
@@ -90,7 +83,7 @@ const make = Effect.gen(function* () {
   const persist = Effect.gen(function* () {
     if (!cacheDirty) return;
     cacheDirty = false;
-    yield* Effect.sync(() => encodeCursorAccountCaches(caches, fetchSpans)).pipe(
+    yield* Effect.sync(() => encodeCursorAccountCaches(caches)).pipe(
       Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -114,47 +107,49 @@ const make = Effect.gen(function* () {
   );
   yield* Effect.addFinalizer(() => awaitPersisted);
 
-  // Per read, not per refresh, so a long backfill takes turns with other credentials.
-  const readLock = yield* Semaphore.make(2);
+  const refreshLock = yield* Semaphore.make(2);
   const refreshAccount = Effect.fn("CursorUsageAccounts.refreshAccount")(function* (
     credential: CursorCredentialSource,
     credentialKey: string,
     retentionStartMs: number,
   ) {
     const nowMs = yield* Clock.currentTimeMillis;
-    // Widening stops below a width that ran out of time in this refresh.
-    let failedWidthMs = Number.POSITIVE_INFINITY;
-    for (let reads = 0; reads < CURSOR_MAX_READS_PER_REFRESH; reads++) {
+    let checkedAccount = false;
+    let span = fetchSpans.get(credentialKey) ?? Number.POSITIVE_INFINITY;
+    // Widen after each success so a span narrowed by earlier failures recovers in a few reads.
+    let widening = true;
+    let widened = false;
+    for (;;) {
       const base = caches.get(credentialKey);
-      const spanMs = fetchSpans.get(credentialKey) ?? Number.POSITIVE_INFINITY;
-      const range = cursorFetchRange(base, retentionStartMs, nowMs, spanMs);
-      if (range === null) return;
-      const result = yield* readLock.withPermit(
-        accountReader.read(credential, range.sinceMs, range.untilMs),
-      );
-      const failed = result.missing || result.error !== null || result.accountKey === null;
+      const range = cursorFetchRange(base, retentionStartMs, nowMs, span);
+      const result = yield* accountReader.read(credential, range.sinceMs, range.untilMs);
       if (
+        !checkedAccount &&
         base !== undefined &&
         result.accountKey !== null &&
         result.accountKey !== base.accountKey
       ) {
         caches.delete(credentialKey);
         cacheDirty = true;
-        // The other account's failure still stands; its records start from a fresh range.
-        if (!failed) continue;
+        checkedAccount = true;
+        continue;
       }
-      const widthMs = range.untilMs - range.sinceMs;
-      if (failed) {
-        if (result.rangeTooLarge === true && widthMs > CURSOR_MIN_FETCH_SPAN_MS) {
-          failedWidthMs = widthMs;
-          fetchSpans.set(credentialKey, narrowedCursorSpan(widthMs));
-          cacheDirty = true;
+      checkedAccount = true;
+      if (result.missing || result.error !== null || result.accountKey === null) {
+        // A large account's full history can outlast the read deadlines; try a narrower range.
+        span = Math.max(CURSOR_MIN_FETCH_SPAN_MS, Math.floor((range.untilMs - range.sinceMs) / 2));
+        fetchSpans.set(credentialKey, span);
+        if (widened) {
+          // The span before widening just worked: keep going with it instead of failing.
+          widened = false;
+          widening = false;
           continue;
         }
         failures.set(credentialKey, {
-          atMs: yield* Clock.currentTimeMillis,
+          atMs: nowMs,
           error: result.missing || result.error !== null ? result.error : CURSOR_ACCOUNT_READ_ERROR,
         });
+        yield* schedulePersist;
         return;
       }
       const merged = mergeCursorFetch(
@@ -168,14 +163,16 @@ const make = Effect.gen(function* () {
       caches.set(credentialKey, merged.cache);
       failures.delete(credentialKey);
       if (merged.changed) cacheDirty = true;
-      // A clipped read says nothing about whether the full span would finish.
-      const widenedMs = widenedCursorSpan(spanMs, failedWidthMs);
-      if (widthMs >= spanMs && widenedMs !== spanMs) {
-        fetchSpans.set(credentialKey, widenedMs);
-        cacheDirty = true;
+      yield* schedulePersist;
+      if (merged.cache.sinceMs <= retentionStartMs && merged.cache.untilMs >= nowMs) break;
+      widened = widening && Number.isFinite(span);
+      if (widened) {
+        span *= 2;
+        fetchSpans.set(credentialKey, span);
       }
     }
-  }, Effect.ensuring(schedulePersist));
+    fetchSpans.delete(credentialKey);
+  }, refreshLock.withPermit);
 
   const startRefresh = (
     credential: CursorCredentialSource,
@@ -219,44 +216,35 @@ const make = Effect.gen(function* () {
     yield* ensureLoaded;
     const credentialKey = `api-key:${Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(credential.apiKey)))}`;
     const nowMs = yield* Clock.currentTimeMillis;
-    const needsRefresh = () => {
-      const failure = failures.get(credentialKey);
-      return (
-        (failure === undefined || nowMs - failure.atMs >= CURSOR_ACCOUNT_TTL_MS) &&
-        !isCursorCacheFresh(caches.get(credentialKey), nowMs, retentionStartMs)
-      );
-    };
+    const recentFailure = failures.get(credentialKey);
     let refreshing = false;
-    if (needsRefresh()) {
+    if (
+      (recentFailure === undefined || nowMs - recentFailure.atMs >= CURSOR_ACCOUNT_TTL_MS) &&
+      !isCursorCacheFresh(caches.get(credentialKey), nowMs, retentionStartMs)
+    ) {
       const refresh = yield* startRefresh(credential, credentialKey, retentionStartMs);
       if (awaitRefresh) {
         yield* Deferred.await(refresh);
-        // The awaited refresh may have served a later retention start or stopped at its read cap.
-        if (needsRefresh()) {
-          yield* Deferred.await(yield* startRefresh(credential, credentialKey, retentionStartMs));
+        if (
+          !failures.has(credentialKey) &&
+          !isCursorCacheFresh(caches.get(credentialKey), nowMs, retentionStartMs)
+        ) {
+          const retry = yield* startRefresh(credential, credentialKey, retentionStartMs);
+          yield* Deferred.await(retry);
         }
       } else refreshing = true;
     }
 
     const cache = caches.get(credentialKey);
     const failure = refreshing ? undefined : failures.get(credentialKey);
-    if (failure?.error === null) return null;
-    // A half-read history is partial even while it loads, so another environment's complete
-    // copy of the account wins over it.
-    const failureMessage =
-      failure?.error ??
-      (cache === undefined || isCursorCacheComplete(cache, retentionStartMs)
-        ? undefined
-        : CURSOR_ACCOUNT_LOADING);
+    const failureMessage = failure === undefined ? undefined : failure.error;
+    if (failureMessage === null) return null;
     if (cache === undefined) {
       return {
         dir: "cursor-account",
-        // A refresh whose last read found another account ends with neither a cache nor a failure.
         ...(refreshing
           ? { files: [], refreshing: true }
-          : failure === undefined
-            ? { files: [], status: "partial", message: CURSOR_ACCOUNT_LOADING }
-            : { files: null, message: failure.error ?? CURSOR_ACCOUNT_READ_ERROR }),
+          : { files: null, message: failureMessage ?? CURSOR_ACCOUNT_READ_ERROR }),
       } satisfies ProviderUsageScan;
     }
     // Account history spans machines; a stable fingerprint prevents duplicate environment counts.
@@ -268,10 +256,7 @@ const make = Effect.gen(function* () {
       files: [
         {
           path: source,
-          // The cache can hold history read for a scan that keeps more than this one.
-          records: cache.records.filter(
-            (record) => record.timestampMs >= Math.max(windowStartMs, retentionStartMs),
-          ),
+          records: cache.records.filter((record) => record.timestampMs >= windowStartMs),
         },
       ],
       ...(failureMessage === undefined
@@ -302,8 +287,7 @@ const make = Effect.gen(function* () {
               retentionCutoffMs,
               awaitRefresh,
             ),
-          // `readLock` bounds the reads; a slow key must not hold another key's turn.
-          { concurrency: "unbounded" },
+          { concurrency: 2 },
         );
         // Keys for one account share its source, and a repeated source would count sessions twice.
         // A failed key can hold older records, so a current read wins, then a refresh the client

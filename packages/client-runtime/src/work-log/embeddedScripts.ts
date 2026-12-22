@@ -1,16 +1,13 @@
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import {
-  forEachChild,
   parse,
   type Command,
   type DoubleQuotedChild,
   type HereDoc,
-  type SyntaxNode,
   type Word,
   type WordPart,
 } from "unbash";
-
-import { powerShellParameter, shellOptionValues } from "./commandLabel.ts";
+import { isPowerShellValueOption, powerShellParameter } from "./commandLabel.ts";
 
 /** starts[i]..ends[i] spans the original spelling of text[i], including escapes. */
 export interface EmbeddedScript {
@@ -41,15 +38,15 @@ interface Interpreter {
   readonly optionalInline?: ReadonlySet<string>;
   readonly shortFlags?: RegExp;
   readonly valueOptions?: Pick<ReadonlySet<string>, "has">;
-  readonly scriptFileOptions?: ReadonlySet<string>;
+  readonly scriptFileOptions?: Pick<ReadonlySet<string>, "has">;
   /** A script file named `-` is read from stdin. */
   readonly stdinScriptFile?: boolean;
   readonly stdin: "always" | "without-script-file" | "never";
   readonly positionalScript?: number;
   readonly repeatable?: boolean;
   readonly subcommand?: string;
-  /** Maps a flag to the spelling the lists above use. */
-  readonly canonicalFlag?: (flag: string) => string;
+  /** PowerShell matches parameters case-insensitively; the lists above are lowercase. */
+  readonly ignoreCase?: boolean;
 }
 
 const MAX_DEPTH = 4;
@@ -62,6 +59,7 @@ const flagIn =
 const SHELL: Interpreter = {
   language: "shellscript",
   inline: (flag) => /^-[a-zA-Z]*c[a-zA-Z]*$/u.test(flag),
+  valueOptions: new Set(["-o", "-O", "--rcfile", "--init-file"]),
   stdin: "without-script-file",
 };
 
@@ -93,27 +91,6 @@ const SQL_SHELL = {
   ]),
   stdin: "always",
   repeatable: true,
-} satisfies Omit<Interpreter, "inline">;
-
-// PowerShell takes parameters in any case and as abbreviations; the lists name them in full.
-const POWERSHELL = {
-  language: "powershell",
-  valueOptions: new Set([
-    "-configurationfile",
-    "-configurationname",
-    "-custompipename",
-    "-executionpolicy",
-    "-inputformat",
-    "-outputformat",
-    "-settingsfile",
-    "-windowstyle",
-    "-workingdirectory",
-  ]),
-  stdin: "never",
-  canonicalFlag: (flag: string) => {
-    const parameter = powerShellParameter(flag);
-    return parameter === null ? flag.toLowerCase() : `-${parameter}`;
-  },
 } satisfies Omit<Interpreter, "inline">;
 
 const INTERPRETERS: Record<string, Interpreter> = {
@@ -268,16 +245,17 @@ const INTERPRETERS: Record<string, Interpreter> = {
     repeatable: true,
   },
   pwsh: {
-    ...POWERSHELL,
-    inline: flagIn("-command", "-commandwithargs"),
-    // pwsh -Version prints its version and exits without running anything.
-    scriptFileOptions: new Set(["-file", "-encodedcommand", "-version"]),
-  },
-  powershell: {
-    ...POWERSHELL,
-    inline: flagIn("-command"),
-    valueOptions: new Set([...POWERSHELL.valueOptions, "-version"]),
-    scriptFileOptions: new Set(["-file", "-encodedcommand"]),
+    language: "powershell",
+    inline: (flag) => powerShellParameter(flag) === "command",
+    valueOptions: { has: isPowerShellValueOption },
+    scriptFileOptions: {
+      has: (flag) => {
+        const parameter = powerShellParameter(flag);
+        return parameter === "file" || parameter === "encodedcommand";
+      },
+    },
+    stdin: "never",
+    ignoreCase: true,
   },
   psql: {
     ...SQL_SHELL,
@@ -301,6 +279,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
     positionalScript: 1,
   },
 };
+INTERPRETERS.powershell = INTERPRETERS.pwsh!;
 INTERPRETERS.mariadb = INTERPRETERS.mysql!;
 
 const JXA: Interpreter = { ...INTERPRETERS.osascript!, language: "javascript" };
@@ -399,7 +378,7 @@ function scriptsIn(
   const script = parse(source.text);
   if (script.errors?.length) return [];
   const found: EmbeddedScript[] = [];
-  forEachCommand(script, (command) => {
+  forEachCommand(script.commands, (command) => {
     for (const { language, mapped } of commandScripts(command, source.text)) {
       if (mapped.text.trim() === "") continue;
       const embedded: EmbeddedScript = {
@@ -418,18 +397,41 @@ function scriptsIn(
   return found;
 }
 
-function forEachCommand(node: SyntaxNode, visit: (command: Command) => void): void {
-  if (node.type === "Command") visit(node);
-  if (
-    node.type === "CommandExpansion" ||
-    node.type === "ProcessSubstitution" ||
-    node.type === "ArithmeticCommandExpansion"
-  ) {
-    // A backtick body with escapes parses a decoded copy whose offsets do not map to the source.
-    const { script } = node;
-    if (!script || script.errors?.length || script.source !== undefined) return;
+function isNode(value: unknown): value is { readonly type: string } {
+  return typeof value === "object" && value !== null && "type" in value;
+}
+
+function forEachCommand(
+  node: unknown,
+  visit: (command: Command) => void,
+  seen = new WeakSet<object>(),
+): void {
+  if (Array.isArray(node)) {
+    for (const child of node) forEachCommand(child, visit, seen);
+    return;
   }
-  forEachChild(node, (child) => forEachCommand(child, visit));
+  if (!isNode(node) || seen.has(node)) return;
+  seen.add(node);
+  switch (node.type) {
+    case "Command":
+      visit(node as Command);
+      break;
+    case "CommandExpansion":
+    case "ProcessSubstitution":
+    case "ArithmeticCommandExpansion": {
+      const { script } = node as Extract<WordPart, { type: "CommandExpansion" }>;
+      if (script && !script.errors?.length && script.source === undefined) {
+        forEachCommand(script.commands, visit, seen);
+      }
+      return;
+    }
+  }
+  // unbash builds children like Word.parts and Assignment.value in lazy getters, which
+  // Object.values skips; its node classes list them all in toJSON.
+  const { toJSON } = node as { toJSON?: () => object };
+  for (const value of Object.values(toJSON ? toJSON.call(node) : node)) {
+    if (typeof value === "object") forEachCommand(value, visit, seen);
+  }
 }
 
 function programName(word: Word): string {
@@ -543,7 +545,7 @@ function interpreterArgs(
   let useStdin = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
-    const flag = interpreter.canonicalFlag?.(arg.value) ?? arg.value;
+    const flag = interpreter.ignoreCase ? arg.value.toLowerCase() : arg.value;
     if (!optionsEnded && (flag === "--" || (shellInline && flag === "-"))) {
       optionsEnded = true;
       continue;
@@ -622,6 +624,20 @@ function interpreterArgs(
 }
 
 const LONG_OPTIONS_FIRST = new Set(["bash", "dash", "sh"]);
+
+/** How many following words a shell option consumes as values. */
+function shellOptionValues(program: string, flag: string): number {
+  if (flag.startsWith("--")) {
+    // zsh reads the emulation mode from the word after `--emulate`.
+    if (program === "zsh") return flag === "--emulate" ? 1 : 0;
+    return (program === "bash" || program === "sh") && SHELL.valueOptions?.has(flag) ? 1 : 0;
+  }
+  // zsh and ksh take an `-o` value attached (`-oextendedglob`); other shells read one word per o or O in a bundle (`-oe pipefail`).
+  if (program === "zsh" || program === "ksh") {
+    return /^[-+][a-zA-Z]+$/u.test(flag) && flag.indexOf("o") === flag.length - 1 ? 1 : 0;
+  }
+  return /^[-+][a-zA-Z]+$/u.test(flag) ? (flag.match(/[oO]/gu)?.length ?? 0) : 0;
+}
 
 function sliceMapped(mapped: MappedText, start: number): MappedText {
   if (start === 0) return mapped;

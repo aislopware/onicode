@@ -84,6 +84,9 @@ function bitbucketProviderFailure(
   if (error._tag === "BitbucketAuthenticationError") {
     return { reason: error.credentialed && error.status === 403 ? "forbidden" : "unauthenticated" };
   }
+  if (error._tag === "SettingsSecretUnresolvedError") {
+    return { reason: "unauthenticated" };
+  }
   if (error._tag === "SourceControlRateLimitPausedError") {
     return { reason: "rate-limited", retryAt: error.retryAt };
   }
@@ -155,7 +158,7 @@ export const make = Effect.gen(function* () {
         provider: SourceControlProviderKind.make("bitbucket"),
         operation,
         ...bitbucketProviderFailure(error),
-        detail: error.detail,
+        detail: error._tag === "SettingsSecretUnresolvedError" ? error.message : error.detail,
         cause: error,
       });
 
@@ -343,8 +346,7 @@ export const make = Effect.gen(function* () {
         [
           api.getPullRequest(target),
           recoverRead(api.listComments(target), { comments: [], threads: [], truncated: true }),
-          // Not optional: a commit's diff is read only for a commit this list names.
-          api.listCommits(target),
+          recoverRead(api.listCommits(target), []),
         ],
         { concurrency: 3 },
       ).pipe(

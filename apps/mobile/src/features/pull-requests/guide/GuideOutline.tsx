@@ -1,7 +1,7 @@
 import { Button } from "../../../components/ui/Button";
 import type { PullRequestReviewGuide } from "@onicode/contracts";
-import { stopFilePaths, stopText } from "@onicode/client-runtime/review-guide-tour";
-import { useGT, useMessages, plural, part } from "gt-react-native";
+import { stopFilePaths } from "@onicode/client-runtime/review-guide-tour";
+import { useGT, plural, part } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -20,9 +20,6 @@ export function GuideOutline({
   readonly onRewrite?: () => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
-  const firstStop = guide.stops[0];
-  const intro = firstStop === undefined ? "" : stopText(firstStop, messages).summary;
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const files = new Set(guide.stops.flatMap(stopFilePaths));
   return (
@@ -30,10 +27,22 @@ export function GuideOutline({
       <View className="mb-5 flex-row items-center justify-between">
         <View className="flex-row items-baseline gap-2">
           <Text className="text-base font-oni-semibold">
-            {gt`${plural({ count: guide.stops.length }, { one: part`${{ count: guide.stops.length }} stop`, other: part`${{ count: guide.stops.length }} stops` })}`}
+            {gt`${plural(
+              { count: guide.stops.length },
+              {
+                one: part`${{ count: guide.stops.length }} stop`,
+                other: part`${{ count: guide.stops.length }} stops`,
+              },
+            )}`}
           </Text>
           <Text className="text-sm text-foreground-muted">
-            {gt`${plural({ count: files.size }, { one: part`through ${{ count: files.size }} file`, other: part`through ${{ count: files.size }} files` })}`}
+            {gt`${plural(
+              { count: files.size },
+              {
+                one: part`through ${{ count: files.size }} file`,
+                other: part`through ${{ count: files.size }} files`,
+              },
+            )}`}
           </Text>
         </View>
         <Menu
@@ -64,21 +73,20 @@ export function GuideOutline({
           </Pressable>
         </Menu>
       </View>
-      {intro ? (
+      {guide.stops[0]?.summary ? (
         <View className="mb-6">
-          <PullRequestMarkdown lineBreaks={false} markdown={intro} />
+          <PullRequestMarkdown lineBreaks={false} markdown={guide.stops[0].summary} />
         </View>
       ) : null}
       {guide.stops.map((stop, position) => {
         const paths = stopFilePaths(stop);
-        const title = stopText(stop, messages).title;
         const firstPath = paths[0];
         const filename = firstPath?.split("/").at(-1);
         return (
           <Pressable
             key={`${guide.headSha}:${JSON.stringify(stop)}`}
             accessibilityRole="button"
-            accessibilityLabel={gt`Stop ${{ position: position + 1 }}: ${{ title }}`}
+            accessibilityLabel={gt`Stop ${{ position: position + 1 }}: ${{ title: stop.title }}`}
             onPress={() => onOpen(position)}
             className="flex-row gap-4 active:opacity-60"
           >
@@ -91,7 +99,7 @@ export function GuideOutline({
               ) : null}
             </View>
             <View className="min-w-0 flex-1 gap-2 pb-7 pt-0.5">
-              <Text className="text-base leading-6 font-oni-medium">{title}</Text>
+              <Text className="text-base leading-6 font-oni-medium">{stop.title}</Text>
               <View className="flex-row items-center gap-1.5">
                 {stop.attention ? (
                   <SymbolView name="eye" size={14} tintColorClassName="accent-warning-foreground" />

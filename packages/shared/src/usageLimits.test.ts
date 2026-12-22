@@ -3,36 +3,27 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
-  ProviderPoolId,
   type ServerProvider,
-  type ServerSettings,
   UsageLimitSourceId,
 } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  collectProviderUsageLimits,
+  sameUsageLimitCommandCoverage,
+  withUsageLimitsCommands,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  collectLimitSections,
-  collectProviderUsageLimits,
   elapsedShare,
   exhaustedUsageWindow,
-  instanceHubs,
-  isUsageWindowExhaustedPercent,
-  limitSectionHeading,
-  overlayPoolHealthOnUsageLimits,
   paceOf,
   paceRemainingPercent,
-  remainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
-  sameUsageLimitCommandCoverage,
   unshownFailedHubAccounts,
-  withUsageLimitsCommands,
 } from "./usageLimits.ts";
-import { collectLimitNotices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -85,8 +76,6 @@ describe("new thread model fallback", () => {
   it.each([
     ["exhausted default", {}, fallback],
     ["explicit selection", { explicitSelection: selection }, selection],
-    ["missing default", { defaultSelection: null }, null],
-    ["no fallback", { fallbackSelection: null }, selection],
     ["expired window", { now: Date.parse("2026-09-04T00:00:00Z") }, selection],
     [
       "environment disabled",
@@ -105,61 +94,9 @@ describe("new thread model fallback", () => {
       expected,
     );
   });
-  it("routes through Burn First and returns Auto accountRouting when default belongs to a pool", () => {
-    const models = [
-      { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-    ];
-    const ag1 = provider({
-      instanceId: ProviderInstanceId.make("antigravity"),
-      driver: ProviderDriverKind.make("antigravity"),
-      auth: { status: "authenticated", type: "oauth-personal", label: "personal@example.com" },
-      models,
-      usageLimits: {
-        checkedAt: limited.checkedAt,
-        windows: [{ ...window, id: "gemini-5h", usedPercent: 10 }],
-      },
-    });
-    const ag3 = provider({
-      instanceId: ProviderInstanceId.make("antigravity-3"),
-      driver: ProviderDriverKind.make("antigravity"),
-      auth: { status: "authenticated", type: "oauth-personal", label: "family@example.com" },
-      models,
-      usageLimits: {
-        checkedAt: limited.checkedAt,
-        windows: [{ ...window, id: "gemini-5h", usedPercent: 40 }],
-      },
-    });
-    const poolId = ProviderPoolId.make("antigravity-accounts");
-    const settings: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerPools: {
-        [poolId]: {
-          driver: ProviderDriverKind.make("antigravity"),
-          label: "Antigravity",
-          mode: "priority_drain",
-          autoFailover: true,
-          members: [
-            { instanceId: ag3.instanceId, role: "primary", tier: "burn_first" },
-            { instanceId: ag1.instanceId, role: "primary", tier: "balanced" },
-          ],
-        },
-      },
-    };
-    const resolved = resolveNewThreadModelSelection({
-      defaultSelection: { instanceId: ag1.instanceId, model: "gemini-4-neon" },
-      fallbackSelection: null,
-      providers: [ag1, ag3],
-      settings,
-      now,
-    });
-    expect(resolved.selection).toEqual({ instanceId: ag3.instanceId, model: "gemini-4-neon" });
-    expect(resolved.accountRouting).toEqual({ mode: "auto", poolId });
-  });
   it.each([
     { enabled: false },
-    { installed: false },
     { auth: { status: "unauthenticated" as const } },
-    { availability: "unavailable" as const },
     { usageLimits: limited.usageLimits },
   ])("rejects an unusable fallback: %j", (overrides) => {
     expect(
@@ -169,7 +106,47 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
-  it.each([undefined, "invalid"])("treats an unknown reset as exhausted: %s", (resetsAt) => {
+  const monthlySpend = {
+    id: "monthly_spend",
+    kind: "monthly",
+    label: "Monthly spend",
+    usedPercent: 100,
+  } as const;
+  const spentSession = { ...window, usedPercent: 100 };
+  it.each([
+    [
+      "with room in its plan windows",
+      [
+        { ...window, usedPercent: 18 },
+        { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 4 },
+        monthlySpend,
+      ],
+      undefined,
+      null,
+    ],
+    [
+      "with an exhausted session",
+      [monthlySpend, spentSession],
+      spentSession,
+      spentSession.resetsAt,
+    ],
+    ["with only a monthly spend cap", [monthlySpend], monthlySpend, null],
+  ] as const)("resolves a Claude default %s", (_name, windows, expectedWindow, resetsAt) => {
+    const claude = { ...available, usageLimits: { checkedAt: available.checkedAt, windows } };
+    const result = resolveNewThreadModelSelection({
+      defaultSelection: fallback,
+      fallbackSelection: selection,
+      providers: [claude, provider({})],
+      now,
+    });
+    expect(result).toEqual(
+      expectedWindow
+        ? { selection, fallback: { provider: claude, resetsAt } }
+        : { selection: fallback, fallback: null },
+    );
+    expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
+  });
+  it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(
         provider({
@@ -189,7 +166,6 @@ describe("new thread model fallback", () => {
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
-    ["antigravity", ["gemini-weekly"], "gpt-6-luna", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "antigravity-default", false, undefined, undefined],
     ["antigravity", ["gemini-5h"], "antigravity-default", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
@@ -198,47 +174,13 @@ describe("new thread model fallback", () => {
     ["opencode", ["budget_model"], "opencode/limited", true, ["opencode/limited"], undefined],
     [
       "opencode",
-      ["budget_set"],
-      "other/model",
-      false,
-      ["opencode/limited", "opencode/second"],
-      undefined,
-    ],
-    [
-      "opencode",
-      ["budget_set"],
-      "opencode/second",
-      true,
-      ["opencode/limited", "opencode/second"],
-      undefined,
-    ],
-    ["opencode", ["budget_empty"], "opencode/other", false, [], undefined],
-    [
-      "opencode",
       ["budget_all"],
       "anthropic/claude",
       false,
       undefined,
       ["opencode", "console-custom"],
     ],
-    [
-      "opencode",
-      ["budget_all"],
-      "opencode-go/model",
-      false,
-      undefined,
-      ["opencode", "console-custom"],
-    ],
     ["opencode", ["budget_all"], "opencode/model", true, undefined, ["opencode", "console-custom"]],
-    [
-      "opencode",
-      ["budget_all"],
-      "console-custom/model",
-      true,
-      undefined,
-      ["opencode", "console-custom"],
-    ],
-    ["opencode", ["budget_all"], "opencode/model", false, undefined, []],
   ] as const)(
     "matches %s pools %s to %s",
     (driver, ids, model, usesFallback, modelIds, providerIds) => {
@@ -589,415 +531,6 @@ describe("pools", () => {
     ]);
   });
 
-  it("keeps distinct native instances on one environment separate even when email and workspace match, while still merging matching instances across environments", () => {
-    const personal = provider({
-      driver: claude,
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      displayName: "Claude",
-      auth: { status: "authenticated", email: "user@example.com", workspaceId: "Managed Org" },
-      usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 82 }] },
-    });
-    const team = provider({
-      driver: claude,
-      instanceId: ProviderInstanceId.make("claudeTeam"),
-      displayName: "Claude Team",
-      accentColor: "#2563eb",
-      auth: { status: "authenticated", email: "user@example.com", workspaceId: "Managed Org" },
-      usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 4 }] },
-    });
-    const input = new Map([
-      [
-        EnvironmentId.make("mac-mini"),
-        {
-          entry: { target: { label: "Mac mini" } },
-          serverConfig: { providers: [personal, team] },
-        },
-      ],
-      [
-        EnvironmentId.make("macbook"),
-        {
-          entry: { target: { label: "MacBook Pro" } },
-          serverConfig: {
-            providers: [
-              {
-                ...personal,
-                usageLimits: {
-                  checkedAt: "2026-09-03T11:30:00.000Z",
-                  windows: [{ ...weekly, usedPercent: 80 }],
-                },
-              },
-            ],
-          },
-        },
-      ],
-    ]);
-    const accounts = collectLimitAccounts(input);
-    expect(accounts).toHaveLength(2);
-    expect(accounts[0]).toMatchObject({
-      key: "mac-mini:claudeAgent",
-      displayName: "Claude",
-      environments: [
-        { environmentId: "mac-mini", label: "Mac mini" },
-        { environmentId: "macbook", label: "MacBook Pro" },
-      ],
-    });
-    expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(80);
-    expect(accounts[1]).toMatchObject({
-      key: "mac-mini:claudeTeam",
-      displayName: "Claude Team",
-      accentColor: "#2563eb",
-      environments: [{ environmentId: "mac-mini", label: "Mac mini" }],
-    });
-    expect(accounts[1]?.limits.windows[0]?.usedPercent).toBe(4);
-  });
-
-  it("separates native provider instances into distinct sections while keeping hub-only accounts pooled", () => {
-    const antigravity = ProviderDriverKind.make("antigravity");
-    const input = new Map([
-      [
-        EnvironmentId.make("mac-mini"),
-        {
-          entry: { target: { label: "Mac mini" } },
-          serverConfig: {
-            providers: [
-              provider({
-                driver: claude,
-                instanceId: ProviderInstanceId.make("claudeAgent"),
-                displayName: "Claude",
-                auth: { status: "authenticated", email: "a@example.com", workspaceId: "main" },
-                usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 82 }] },
-              }),
-              provider({
-                driver: claude,
-                instanceId: ProviderInstanceId.make("claudeTeam"),
-                displayName: "Claude Team",
-                accentColor: "#2563eb",
-                auth: { status: "authenticated", email: "a@example.com", workspaceId: "team" },
-                usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 4 }] },
-              }),
-              provider({
-                driver: antigravity,
-                instanceId: ProviderInstanceId.make("antigravity"),
-                displayName: "Antigravity",
-                usageLimits: {
-                  checkedAt,
-                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 56 }],
-                },
-              }),
-            ],
-            usageLimitSources: [
-              {
-                ...source,
-                label: "Team Hub",
-                accounts: [
-                  {
-                    id: "hub-a.json",
-                    driver: claude,
-                    email: "hub-a@example.com",
-                    usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 20 }] },
-                  },
-                  {
-                    id: "hub-b.json",
-                    driver: claude,
-                    email: "hub-b@example.com",
-                    usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 40 }] },
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      ],
-      [
-        EnvironmentId.make("macbook"),
-        {
-          entry: { target: { label: "MacBook Pro" } },
-          serverConfig: {
-            providers: [
-              provider({
-                driver: antigravity,
-                instanceId: ProviderInstanceId.make("antigravity"),
-                displayName: "Antigravity",
-                usageLimits: {
-                  checkedAt,
-                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 10 }],
-                },
-              }),
-            ],
-          },
-        },
-      ],
-    ]);
-
-    const sections = collectLimitSections(collectLimitAccounts(input), now);
-    expect(
-      sections.map((section) => {
-        const driverLabel = section.driver === claude ? "Claude" : "Antigravity";
-        return {
-          key: section.key,
-          pooled: section.pooled,
-          accounts: section.pool.accounts.length,
-          heading: limitSectionHeading(section, sections, driverLabel, "Pooled"),
-        };
-      }),
-    ).toEqual([
-      {
-        key: "native:mac-mini:claudeAgent",
-        pooled: false,
-        accounts: 1,
-        heading: { title: "Claude", subtitle: "Mac mini", isCustomName: false },
-      },
-      {
-        key: "native:mac-mini:claudeTeam",
-        pooled: false,
-        accounts: 1,
-        heading: { title: "Claude Team", subtitle: null, isCustomName: true },
-      },
-      {
-        key: "hub:claudeAgent",
-        pooled: true,
-        accounts: 2,
-        heading: { title: "Claude", subtitle: "Mac mini · Team Hub", isCustomName: false },
-      },
-      {
-        key: "native:mac-mini:antigravity",
-        pooled: false,
-        accounts: 1,
-        heading: { title: "Antigravity", subtitle: "Mac mini", isCustomName: false },
-      },
-      {
-        key: "native:macbook:antigravity",
-        pooled: false,
-        accounts: 1,
-        heading: { title: "Antigravity", subtitle: "MacBook Pro", isCustomName: false },
-      },
-    ]);
-  });
-
-  it("disambiguates pooled hub sections beside custom-named native providers and duplicate titles across environments", () => {
-    const antigravity = ProviderDriverKind.make("antigravity");
-    const input = new Map([
-      [
-        EnvironmentId.make("mac-mini"),
-        {
-          entry: { target: { label: "Mac mini" } },
-          serverConfig: {
-            providers: [
-              provider({
-                driver: claude,
-                instanceId: ProviderInstanceId.make("claudePersonal"),
-                displayName: "Claude Personal",
-                auth: { status: "authenticated", email: "personal@example.com" },
-                usageLimits: { checkedAt, windows: [window] },
-              }),
-              provider({
-                driver: antigravity,
-                instanceId: ProviderInstanceId.make("antigravity"),
-                displayName: "Antigravity",
-                usageLimits: {
-                  checkedAt,
-                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 10 }],
-                },
-              }),
-              provider({
-                driver: antigravity,
-                instanceId: ProviderInstanceId.make("antigravity_2"),
-                displayName: "Antigravity",
-                usageLimits: {
-                  checkedAt,
-                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 10 }],
-                },
-              }),
-            ],
-            usageLimitSources: [
-              {
-                ...source,
-                label: "Team Hub",
-                accounts: [
-                  {
-                    id: "hub-a.json",
-                    driver: claude,
-                    email: "hub-a@example.com",
-                    usageLimits: { checkedAt, windows: [window] },
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      ],
-      [
-        EnvironmentId.make("macbook"),
-        {
-          entry: { target: { label: "MacBook Pro" } },
-          serverConfig: {
-            providers: [
-              provider({
-                driver: antigravity,
-                instanceId: ProviderInstanceId.make("antigravity"),
-                displayName: "Antigravity",
-                usageLimits: {
-                  checkedAt,
-                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 10 }],
-                },
-              }),
-            ],
-          },
-        },
-      ],
-    ]);
-
-    const sections = collectLimitSections(collectLimitAccounts(input), now);
-    expect(
-      sections.map((section) =>
-        limitSectionHeading(
-          section,
-          sections,
-          section.driver === claude ? "Claude" : "Antigravity",
-          "Pooled",
-        ),
-      ),
-    ).toEqual([
-      { title: "Claude Personal", subtitle: null, isCustomName: true },
-      { title: "Claude", subtitle: "Mac mini · Team Hub", isCustomName: false },
-      { title: "Antigravity", subtitle: "Mac mini", isCustomName: false },
-      { title: "Antigravity", subtitle: "MacBook Pro", isCustomName: false },
-    ]);
-    const macMiniAntigravity = sections.find((section) => section.driver === antigravity);
-    expect(macMiniAntigravity?.pooled).toBe(true);
-    expect(macMiniAntigravity?.pool.accounts).toHaveLength(2);
-  });
-
-  it("groups managed Claude pools into one segmented section weighted by activeAccounts", () => {
-    const input = new Map([
-      [
-        EnvironmentId.make("mac-mini"),
-        {
-          entry: { target: { label: "Mac mini" } },
-          serverConfig: {
-            providers: [
-              provider({
-                driver: claude,
-                instanceId: ProviderInstanceId.make("claudeAgent"),
-                displayName: "Main",
-                accentColor: "#d97757",
-                auth: {
-                  status: "authenticated",
-                  type: "customEndpoint",
-                  endpoint: "http://127.0.0.1:4100",
-                },
-                managedPool: {
-                  pool: "main",
-                  kind: "personal",
-                  egressZone: "default",
-                  countryCode: "VN",
-                  activeAccounts: 5,
-                },
-                usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 10 }] },
-              }),
-              provider({
-                driver: claude,
-                instanceId: ProviderInstanceId.make("claudeTeam"),
-                displayName: "Team",
-                accentColor: "#2563eb",
-                auth: {
-                  status: "authenticated",
-                  type: "customEndpoint",
-                  endpoint: "http://127.0.0.1:4100",
-                },
-                managedPool: {
-                  pool: "team",
-                  kind: "team",
-                  egressZone: "default",
-                  countryCode: "VN",
-                  activeAccounts: 1,
-                },
-                usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 60 }] },
-              }),
-              provider({
-                driver: claude,
-                instanceId: ProviderInstanceId.make("claudeAu"),
-                displayName: "AU",
-                accentColor: "#059669",
-                auth: {
-                  status: "authenticated",
-                  type: "customEndpoint",
-                  endpoint: "http://127.0.0.1:4100",
-                },
-                managedPool: {
-                  pool: "au",
-                  kind: "personal",
-                  egressZone: "au",
-                  countryCode: "AU",
-                  activeAccounts: 1,
-                },
-                usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 20 }] },
-              }),
-            ],
-          },
-        },
-      ],
-    ]);
-
-    const sections = collectLimitSections(collectLimitAccounts(input), now);
-    expect(sections).toHaveLength(1);
-    const [section] = sections;
-    expect(section?.pooled).toBe(true);
-    expect(section?.displayName).toBe("Claude Managed");
-    expect(section?.pool.accounts.map((account) => account.displayName)).toEqual([
-      "Main",
-      "AU",
-      "Team",
-    ]);
-    // Weighted average used = (5*10 + 1*60 + 1*20) / 7 = 130 / 7 = 18.57% -> 81% remaining.
-    expect(section?.pool.windows[0]?.remainingPercent).toBe(81);
-    expect(section?.pool.windows[0]?.columns).toHaveLength(3);
-  });
-
-  it("keeps failed hub notices visible when two native instances collide on the same email and workspace", () => {
-    const failedAccount = {
-      id: "hub.json",
-      driver: claude,
-      email: "user@example.com",
-      workspaceId: "Managed Org",
-      usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } },
-    };
-    const input = new Map([
-      [
-        EnvironmentId.make("mac-mini"),
-        {
-          entry: { target: { label: "Mac mini" } },
-          serverConfig: {
-            providers: [
-              provider({
-                driver: claude,
-                instanceId: ProviderInstanceId.make("claudeAgent"),
-                auth: {
-                  status: "authenticated",
-                  email: "user@example.com",
-                  workspaceId: "Managed Org",
-                },
-                usageLimits: { checkedAt, windows: [window] },
-              }),
-              provider({
-                driver: claude,
-                instanceId: ProviderInstanceId.make("claudeTeam"),
-                auth: {
-                  status: "authenticated",
-                  email: "user@example.com",
-                  workspaceId: "Managed Org",
-                },
-                usageLimits: { checkedAt, windows: [window] },
-              }),
-            ],
-            usageLimitSources: [{ ...source, accounts: [failedAccount] }],
-          },
-        },
-      ],
-    ]);
-    expect([...unshownFailedHubAccounts(input).values()]).toEqual(["user@example.com"]);
-  });
-
   it("joins a report without a workspace to the only workspace signed in with its email", () => {
     const native = provider({
       driver: claude,
@@ -1049,50 +582,12 @@ describe("pools", () => {
     ],
     ["two remote hubs under one id", "http://hub:8317", "hub", "http://hub-8317", 2],
     [
-      "two remote hubs under paths of one origin",
-      "https://proxy.example/team-a",
-      "hub-b",
-      "https://proxy.example/team-b",
-      2,
-    ],
-    [
-      "a shared IPv6 tailnet hub",
-      "http://[fd7a:115c:a1e0::1]:8317",
-      "hub",
-      "http://[fd7a:115c:a1e0::1]:8317",
-      1,
-    ],
-    [
       "each machine's own localhost hub",
       "http://localhost:8317",
       "hub",
       "http://localhost:8317",
       2,
     ],
-    ["each machine's own IPv6 loopback hub", "http://[::1]:8317", "hub", "http://[::1]:8317", 2],
-    [
-      "each machine's own localhost subdomain hub",
-      "http://hub.localhost:8317",
-      "hub",
-      "http://hub.localhost:8317",
-      2,
-    ],
-    [
-      "each machine's own trailing-dot localhost subdomain hub",
-      "http://hub.localhost.:8317",
-      "hub",
-      "http://hub.localhost.:8317",
-      2,
-    ],
-    [
-      "each machine's own mapped IPv4 loopback hub",
-      "http://[::ffff:7f00:1]:8317",
-      "hub",
-      "http://[::ffff:7f00:1]:8317",
-      2,
-    ],
-    ["each machine's own wildcard hub", "http://0.0.0.0:8317", "hub", "http://0.0.0.0:8317", 2],
-    ["hubs that report no endpoint", undefined, "hub", undefined, 2],
   ] as const)(
     "keeps email-less hub identity across environments: %s",
     (_, firstEndpoint, secondId, secondEndpoint, count) => {
@@ -1509,7 +1004,6 @@ describe("pooled account columns", () => {
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
   it.each([
     ["claudeAgent", "13:00", 40, "14:00", 100],
-    ["codex", "14:00", 100, "14:00", 100],
     ["claudeAgent", "15:00", 100, "15:00", 100],
     ["codex", "15:00", 40, "14:00", 60],
   ] as const)(
@@ -1562,15 +1056,6 @@ describe("pooled account columns", () => {
     expect.soft(claude?.windows.map((row) => row.remainingPercent)).toEqual([40, 1, 70]);
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
-  });
-
-  it("does not suppress a live session after its weekly reset has already elapsed", () => {
-    const expiredWeekly = account("expired-weekly", [
-      { ...window, usedPercent: 20, resetsAt: "2026-09-03T15:00:00.000Z" },
-      { ...weekly, usedPercent: 99.6, resetsAt: "2026-09-03T11:30:00.000Z" },
-    ]);
-    const [session] = collectLimitPools([expiredWeekly], now)[0]!.windows;
-    expect(session?.remainingPercent).toBe(80);
   });
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
@@ -1660,7 +1145,6 @@ describe("/usage-limits", () => {
       kind: "cliproxy" as const,
       label: "Accounts",
       origin: "http://hub:8317",
-      endpoint: "http://hub:8317",
       checkedAt: limits.checkedAt,
       accounts: [
         {
@@ -1739,154 +1223,6 @@ describe("/usage-limits", () => {
       plan: "Codex OSS",
     });
     expect(report?.notices).toEqual([]);
-  });
-
-  it("keeps same-environment native instances with matching email and workspace separate in /usage-limits without misattributing hub credits", () => {
-    const claudeDriver = ProviderDriverKind.make("claudeAgent");
-    const main = provider({
-      driver: claudeDriver,
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      displayName: "Claude",
-      auth: { status: "authenticated", email: "user@example.com", workspaceId: "Managed Org" },
-      usageLimits: { checkedAt: limits.checkedAt, windows: [{ ...window, usedPercent: 20 }] },
-    });
-    const team = provider({
-      driver: claudeDriver,
-      instanceId: ProviderInstanceId.make("claudeTeam"),
-      displayName: "Claude Team",
-      auth: { status: "authenticated", email: "user@example.com", workspaceId: "Managed Org" },
-      usageLimits: { checkedAt: limits.checkedAt, windows: [{ ...window, usedPercent: 5 }] },
-    });
-    const hubWithCredit = {
-      ...sources[0]!,
-      id: UsageLimitSourceId.make("claude-hub"),
-      accounts: [
-        {
-          id: "shared.json",
-          driver: claudeDriver,
-          email: "user@example.com",
-          workspaceId: "Managed Org",
-          usageLimits: {
-            checkedAt: "2026-09-03T11:30:00.000Z",
-            windows: [{ ...window, usedPercent: 40 }],
-            resetCredits: { availableCount: 2, nextCreditId: "hub-credit-1" },
-          },
-        },
-      ],
-    };
-    const report = collectProviderUsageLimits(team.instanceId, [main, team], [hubWithCredit], now);
-    expect(
-      report?.accounts.map((account) => ({
-        id: account.id,
-        displayName: account.displayName,
-        credits: account.limits.resetCredits?.availableCount ?? 0,
-      })),
-    ).toEqual([
-      { id: "claudeAgent", displayName: "Claude", credits: 0 },
-      { id: "claudeTeam", displayName: "Claude Team", credits: 0 },
-      { id: "claude-hub:shared.json", displayName: undefined, credits: 2 },
-    ]);
-
-    // A broken duplicate still yields to the healthy instance when only one is usable.
-    const brokenTeam = provider({
-      ...team,
-      usageLimits: {
-        checkedAt: "2026-09-03T11:30:00.000Z",
-        windows: [],
-        unavailable: { reason: "probeFailed" },
-      },
-    });
-    const merged = collectProviderUsageLimits(main.instanceId, [main, brokenTeam], [], now);
-    expect(merged?.accounts.map((account) => account.id)).toEqual(["claudeAgent"]);
-  });
-
-  it("follows a proxied instance to the hub at its address path, under any loopback name", () => {
-    const team = (
-      name: string,
-      resetCredits?: { availableCount: number; nextCreditId: string },
-    ) => ({
-      ...sources[0]!,
-      id: UsageLimitSourceId.make(name),
-      origin: "http://127.0.0.1:8317",
-      endpoint: `http://127.0.0.1:8317/${name}`,
-      accounts: [
-        {
-          id: `${name}-seat`,
-          driver: selected.driver,
-          usageLimits: resetCredits ? { ...limits, resetCredits } : limits,
-        },
-      ],
-    });
-    const proxy = provider({
-      instanceId: ProviderInstanceId.make("team-a"),
-      auth: {
-        status: "authenticated",
-        endpoint: "http://localhost:8317",
-        endpointUrl: "http://localhost:8317/team-a/v1",
-      },
-    });
-    const report = collectProviderUsageLimits(
-      proxy.instanceId,
-      [proxy],
-      [team("team-a"), team("team-b", { availableCount: 1, nextCreditId: "b-credit" })],
-      now,
-    );
-    expect(report?.accounts.map((account) => account.id)).toEqual(["team-a:team-a-seat"]);
-    expect(report?.accounts.flatMap((account) => account.resetCreditInput ?? [])).toEqual([]);
-  });
-
-  const hubAt = (id: string, path: string | null) => ({
-    id: UsageLimitSourceId.make(id),
-    kind: "cliproxy" as const,
-    label: id,
-    origin: "http://hub:8317",
-    ...(path === null ? {} : { endpoint: `http://hub:8317${path}` }),
-    checkedAt: limits.checkedAt,
-    accounts: [],
-  });
-  it.each([
-    [
-      "a sibling path that shares a prefix",
-      { endpoint: "http://hub:8317", endpointUrl: "http://hub:8317/team-a/v1" },
-      [hubAt("team", "/team"), hubAt("team-a", "/team-a")],
-      ["team-a"],
-    ],
-    [
-      "the deepest hub over the root",
-      { endpoint: "http://hub:8317", endpointUrl: "http://hub:8317/team/v1" },
-      [hubAt("root", ""), hubAt("team", "/team")],
-      ["team"],
-    ],
-    [
-      "the root hub for another path",
-      { endpoint: "http://hub:8317", endpointUrl: "http://hub:8317/v1" },
-      [hubAt("root", ""), hubAt("team", "/team")],
-      ["root"],
-    ],
-    [
-      "a hub from a server that sends only its origin",
-      { endpoint: "http://hub:8317", endpointUrl: "http://hub:8317/v1" },
-      [hubAt("old", null)],
-      ["old"],
-    ],
-    [
-      "every hub at its origin for an instance from a server that sends only its origin",
-      { endpoint: "http://hub:8317" },
-      [hubAt("root", ""), hubAt("team", "/team")],
-      ["root", "team"],
-    ],
-    [
-      "only the loopback address it names",
-      { endpoint: "http://localhost:8317", endpointUrl: "http://localhost:8317/team/v1" },
-      [
-        { ...hubAt("first", "/team"), endpoint: "http://127.0.0.1:8317/team" },
-        { ...hubAt("second", "/team"), endpoint: "http://127.0.0.2:8317/team" },
-      ],
-      ["first"],
-    ],
-  ])("matches an instance to %s", (_name, endpoints, hubs, expected) => {
-    const proxy = provider({ auth: { status: "authenticated", ...endpoints } });
-    expect(instanceHubs(proxy, hubs).map((hub) => hub.id)).toEqual(expected);
   });
 
   it("supports a source-only provider and keeps duplicates when the native probe failed", () => {
@@ -1980,405 +1316,5 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
-  });
-});
-
-describe("external usage settings", () => {
-  it("names the providers a hub lists when it has no account Onicode reads", () => {
-    const hub = (unreadProviders?: readonly string[]) =>
-      new Map([
-        [
-          EnvironmentId.make("a"),
-          {
-            entry: { target: { label: "Desktop" } },
-            serverConfig: {
-              providers: [],
-              usageLimitSources: [
-                {
-                  id: UsageLimitSourceId.make("hub"),
-                  kind: "cliproxy" as const,
-                  label: "Kimi hub",
-                  checkedAt: "2026-09-03T11:00:00.000Z",
-                  accounts: [],
-                  ...(unreadProviders ? { unreadProviders } : {}),
-                },
-              ],
-            },
-          },
-        ],
-      ]);
-    expect(collectLimitNotices(hub(["antigravity", "kimi-ai"]))).toEqual([
-      "Kimi hub: No Codex, Claude, or Grok accounts. Skipped antigravity, kimi-ai.",
-    ]);
-    expect(collectLimitNotices(hub())).toEqual(["Kimi hub: No accounts reported."]);
-  });
-});
-
-describe("multi-account pool limit grouping & weighting", () => {
-  const checkedAt = "2026-12-12T09:59:00.000Z";
-  const now = Date.parse("2026-12-12T10:00:00.000Z");
-
-  function managedClaudeProvider(
-    instanceId: string,
-    pool: string,
-    activeAccounts: number | undefined,
-    usedPercent: number,
-    serverUrl = "https://scc.example.com",
-  ) {
-    return {
-      instanceId: ProviderInstanceId.make(instanceId),
-      driver: ProviderDriverKind.make("claudeAgent"),
-      displayName: pool,
-      enabled: true,
-      installed: true,
-      version: "2.1.346",
-      status: "ready" as const,
-      auth: { status: "authenticated" as const, type: "customEndpoint" as const, label: "Pro" },
-      checkedAt,
-      managedPool: {
-        serverUrl,
-        pool,
-        egressZone: pool === "au" ? "au" : "default",
-        ...(activeAccounts !== undefined ? { activeAccounts } : {}),
-      },
-      models: [],
-      slashCommands: [],
-      skills: [],
-      usageLimits: {
-        checkedAt,
-        windows: [{ id: "five_hour", kind: "session" as const, label: "5-hour", usedPercent }],
-      },
-    };
-  }
-
-  it("deduplicates Managed Claude pools across two environments pointing at the same server", () => {
-    const presentations = new Map([
-      [
-        EnvironmentId.make("mac-mini"),
-        {
-          entry: { target: { label: "mac-mini" } },
-          serverConfig: {
-            providers: [
-              managedClaudeProvider("claudeAgent", "main", 5, 20),
-              managedClaudeProvider("claudeAu", "au", 1, 80),
-            ],
-            usageLimitSources: [],
-          },
-        },
-      ],
-      [
-        EnvironmentId.make("macbook"),
-        {
-          entry: { target: { label: "macbook" } },
-          serverConfig: {
-            providers: [
-              managedClaudeProvider("claudeAgent", "main", 5, 20),
-              managedClaudeProvider("claudeAu", "au", 1, 80),
-            ],
-            usageLimitSources: [],
-          },
-        },
-      ],
-    ]);
-
-    const accounts = collectLimitAccounts(presentations);
-    expect(accounts).toHaveLength(2);
-    const sections = collectLimitSections(accounts, now);
-    expect(sections).toHaveLength(1);
-    expect(sections[0]!.pooled).toBe(true);
-    expect(sections[0]!.pool.accounts).toHaveLength(2);
-    // Weighted by activeAccounts: (5 * 20 + 1 * 80) / 6 = 30% used -> 70% remaining
-    expect(sections[0]!.pool.windows[0]!.usedPercent).toBe(30);
-  });
-
-  it("keeps managed activeAccounts disjoint from plan multipliers when a pool has 0 or missing accounts", () => {
-    const presentations = new Map([
-      [
-        EnvironmentId.make("mac-mini"),
-        {
-          entry: { target: { label: "mac-mini" } },
-          serverConfig: {
-            providers: [
-              managedClaudeProvider("claudeAgent", "main", 5, 20),
-              managedClaudeProvider("claudeAu", "au", 0, 100),
-            ],
-            usageLimitSources: [],
-          },
-        },
-      ],
-    ]);
-    const sections = collectLimitSections(collectLimitAccounts(presentations), now);
-    // Zero-account pool has weight 0, not planCapacity ("Pro" = 1): (5 * 20 + 0 * 100) / 5 = 20%
-    expect(sections[0]!.pool.windows[0]!.usedPercent).toBe(20);
-  });
-
-  it("scopes non-managed Antigravity implicit pools per environment when accounts differ", () => {
-    const agy = (instanceId: string, email: string, usedPercent: number) => ({
-      instanceId: ProviderInstanceId.make(instanceId),
-      driver: ProviderDriverKind.make("antigravity"),
-      displayName: email,
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready" as const,
-      auth: { status: "authenticated" as const, type: "oauth-personal" as const, email },
-      checkedAt,
-      models: [],
-      slashCommands: [],
-      skills: [],
-      usageLimits: {
-        checkedAt,
-        windows: [{ id: "gemini-5h", kind: "session" as const, label: "Gemini", usedPercent }],
-      },
-    });
-    const presentations = new Map([
-      [
-        EnvironmentId.make("env-a"),
-        {
-          entry: { target: { label: "Env A" } },
-          serverConfig: {
-            providers: [
-              agy("antigravity", "a1@gmail.com", 10),
-              agy("antigravity-2", "a2@gmail.com", 30),
-            ],
-            usageLimitSources: [],
-          },
-        },
-      ],
-      [
-        EnvironmentId.make("env-b"),
-        {
-          entry: { target: { label: "Env B" } },
-          serverConfig: {
-            providers: [
-              agy("antigravity", "b1@gmail.com", 50),
-              agy("antigravity-2", "b2@gmail.com", 70),
-            ],
-            usageLimitSources: [],
-          },
-        },
-      ],
-    ]);
-    const sections = collectLimitSections(collectLimitAccounts(presentations), now);
-    expect(sections).toHaveLength(2);
-    expect(sections.every((section) => section.pooled && section.pool.accounts.length === 2)).toBe(
-      true,
-    );
-  });
-
-  it("excludes claudeAgent monthly_spend and codex individual windows in exhaustedUsageWindow when plan windows exist even if model is omitted", () => {
-    const claudeSpendCap = exhaustedUsageWindow(
-      provider({
-        driver: ProviderDriverKind.make("claudeAgent"),
-        usageLimits: {
-          checkedAt,
-          windows: [
-            { id: "five_hour", kind: "session", label: "Session", usedPercent: 25 },
-            { id: "monthly_spend", kind: "other", label: "Extra usage", usedPercent: 100 },
-          ],
-        },
-      }),
-      now,
-    );
-    expect(claudeSpendCap).toBeUndefined();
-
-    const codexCredits = exhaustedUsageWindow(
-      provider({
-        driver: ProviderDriverKind.make("codex"),
-        usageLimits: {
-          checkedAt,
-          windows: [
-            { id: "primary", kind: "session", label: "5-hour", usedPercent: 30 },
-            { id: "individual", kind: "other", label: "Credits", usedPercent: 100 },
-          ],
-        },
-      }),
-      now,
-    );
-    expect(codexCredits).toBeUndefined();
-  });
-
-  it("overlays claude:<family> poolHealth closed quota marks onto shared and matching family windows only", () => {
-    const claudeLimits = {
-      checkedAt,
-      windows: [
-        { id: "five_hour", kind: "session" as const, label: "5-hour", usedPercent: 15 },
-        { id: "seven_day", kind: "weekly" as const, label: "Weekly", usedPercent: 25 },
-        { id: "seven_day_opus", kind: "other" as const, label: "Opus", usedPercent: 30 },
-        { id: "seven_day_sonnet", kind: "other" as const, label: "Sonnet", usedPercent: 20 },
-      ],
-    };
-    const overlaid = overlayPoolHealthOnUsageLimits(
-      ProviderDriverKind.make("claudeAgent"),
-      claudeLimits,
-      [
-        {
-          scope: "claude:opus",
-          kind: "quota_hard",
-          state: "closed",
-          until: "2026-09-03T16:00:00.000Z",
-          strikes: 1,
-          epoch: 1,
-        },
-      ],
-    );
-    const byId = new Map(overlaid.windows.map((w) => [w.id, w.usedPercent]));
-    expect(byId.get("five_hour")).toBe(100);
-    expect(byId.get("seven_day_opus")).toBe(100);
-    expect(byId.get("seven_day_sonnet")).toBe(20);
-
-    // An expired closed quota mark must not keep windows pinned to 100% once nowMs >= until.
-    const expiredOverlay = overlayPoolHealthOnUsageLimits(
-      ProviderDriverKind.make("claudeAgent"),
-      claudeLimits,
-      [
-        {
-          scope: "claude:opus",
-          kind: "quota_hard",
-          state: "closed",
-          until: "2026-09-03T16:00:00.000Z",
-          strikes: 1,
-          epoch: 1,
-        },
-      ],
-      Date.parse("2026-09-03T16:05:00.000Z"),
-    );
-    expect(expiredOverlay.windows.find((w) => w.id === "seven_day_opus")?.usedPercent).toBe(30);
-
-    // A later refusal reset time supersedes an earlier 5h window.resetsAt (e.g. weekly limit hit).
-    const laterUntilOverlay = overlayPoolHealthOnUsageLimits(
-      ProviderDriverKind.make("claudeAgent"),
-      {
-        checkedAt,
-        windows: [
-          {
-            id: "five_hour",
-            kind: "session",
-            label: "5-hour",
-            usedPercent: 40,
-            resetsAt: "2026-09-03T15:00:00.000Z",
-          },
-        ],
-      },
-      [
-        {
-          scope: "*",
-          kind: "quota_hard",
-          state: "closed",
-          until: "2026-09-08T15:00:00.000Z",
-          strikes: 1,
-          epoch: 1,
-        },
-      ],
-      Date.parse("2026-09-03T12:00:00.000Z"),
-    );
-    expect(laterUntilOverlay.windows[0]?.resetsAt).toBe("2026-09-08T15:00:00.000Z");
-  });
-
-  it("honors explicit auto accountRouting on a manual pool and preserves accountRouting when fallback is unusable", () => {
-    const agy1 = provider({
-      driver: ProviderDriverKind.make("antigravity"),
-      instanceId: ProviderInstanceId.make("antigravity"),
-      auth: { status: "authenticated", email: "one@gmail.com" },
-      usageLimits: {
-        checkedAt,
-        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 100 }],
-      },
-    });
-    const agy2 = provider({
-      driver: ProviderDriverKind.make("antigravity"),
-      instanceId: ProviderInstanceId.make("antigravity-2"),
-      auth: { status: "authenticated", email: "two@gmail.com" },
-      usageLimits: {
-        checkedAt,
-        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 10 }],
-      },
-    });
-    const poolId = ProviderPoolId.make("antigravity-accounts");
-    const manualPoolSettings: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerPools: {
-        [poolId]: {
-          driver: ProviderDriverKind.make("antigravity"),
-          mode: "manual" as const,
-          autoFailover: false,
-          members: [
-            { instanceId: agy1.instanceId, role: "primary" as const, tier: "balanced" as const },
-            { instanceId: agy2.instanceId, role: "primary" as const, tier: "balanced" as const },
-          ],
-        },
-      },
-      projectSettingsOverrides: {},
-    };
-    const explicitAuto = resolveNewThreadModelSelection({
-      defaultSelection: { instanceId: agy1.instanceId, model: "gemini-4-neon" },
-      fallbackSelection: null,
-      providers: [agy1, agy2],
-      settings: manualPoolSettings,
-      accountRouting: { mode: "auto", poolId },
-      now,
-    });
-    expect(explicitAuto.selection?.instanceId).toBe(agy2.instanceId);
-    expect(explicitAuto.accountRouting).toEqual({ mode: "auto", poolId });
-
-    // When both pool members and fallback are exhausted, keep resolvedRouting instead of null.
-    const exhaustedAgy2 = {
-      ...agy2,
-      usageLimits: {
-        checkedAt,
-        windows: [{ id: "gemini-5h", kind: "session" as const, label: "Gemini", usedPercent: 100 }],
-      },
-    };
-    const unusableFallback = resolveNewThreadModelSelection({
-      defaultSelection: { instanceId: agy1.instanceId, model: "gemini-4-neon" },
-      fallbackSelection: { instanceId: exhaustedAgy2.instanceId, model: "gemini-4-neon" },
-      providers: [agy1, exhaustedAgy2],
-      settings: manualPoolSettings,
-      accountRouting: { mode: "auto", poolId },
-      now,
-    });
-    expect(unusableFallback.accountRouting).toEqual({ mode: "auto", poolId });
-  });
-
-  it("treats floating-point residuals at or above 99.5% as exhausted and 0% remaining", () => {
-    expect(isUsageWindowExhaustedPercent(99.4)).toBe(false);
-    expect(isUsageWindowExhaustedPercent(99.5)).toBe(true);
-    expect(isUsageWindowExhaustedPercent(99.96)).toBe(true);
-    expect(isUsageWindowExhaustedPercent(100)).toBe(true);
-    expect(
-      remainingPercent({ id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 99.5 }),
-    ).toBe(0);
-    expect(
-      remainingPercent({ id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 99.4 }),
-    ).toBe(1);
-
-    const testProvider: ServerProvider = {
-      instanceId: ProviderInstanceId.make("antigravity"),
-      driver: ProviderDriverKind.make("antigravity"),
-      enabled: true,
-      installed: true,
-      version: "1.5.32",
-      status: "ready",
-      auth: { status: "authenticated", type: "oauth-personal" },
-      checkedAt,
-      models: [
-        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-      ],
-      slashCommands: [],
-      skills: [],
-      usageLimits: {
-        checkedAt,
-        windows: [
-          {
-            id: "gemini-weekly",
-            kind: "weekly",
-            label: "Weekly",
-            usedPercent: 99.6,
-            resetsAt: "2026-12-15T12:00:00.000Z",
-          },
-        ],
-      },
-    };
-    expect(exhaustedUsageWindow(testProvider, now, "gemini-4-neon")?.id).toBe("gemini-weekly");
   });
 });

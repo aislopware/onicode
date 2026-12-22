@@ -1,34 +1,22 @@
-import type {
-  EnvironmentId,
-  OrchestrationV2ShellSnapshot,
-  ScopedThreadRef,
-  ThreadId,
-} from "@onicode/contracts";
+import type { EnvironmentId, OrchestrationV2ShellSnapshot, ThreadId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import type {
   PendingThreadTriage,
   PendingThreadTriages,
 } from "../platform/threadTriageOutboxStore.ts";
 import { isBranchPullRequestLinkedElsewhere } from "../threadPullRequests.ts";
-import { parseThreadKey, threadKey } from "./entities.ts";
 import { type AtomCommand, provideAtomRuntime } from "./runtime.ts";
 import {
   applyPendingThreadUpdates,
-  type OptimisticThreadUpdateOptions,
   type PendingThreadUpdate,
   pendingThreadIds,
   ThreadCommandQueue,
   type ThreadShellUpdate,
 } from "./threadCommandQueue.ts";
-import {
-  applyQueuedTriages,
-  pendingSyncThreadIds,
-  type ThreadRowSequenceLookup,
-  type ThreadSnapshotSource,
-} from "./threadTriageOutbox.ts";
+import { applyQueuedTriages, queuedThreadIds } from "./threadTriageOutbox.ts";
 
 type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: Input };
 
@@ -66,32 +54,15 @@ export function createOptimisticThreadLifecycle<R, E>(
   sourceSnapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
-  rowSequence?: ThreadRowSequenceLookup,
 ) {
-  const sourceForRegistry = (registry: AtomRegistry.AtomRegistry): ThreadSnapshotSource => ({
-    get: (environmentId) => registry.get(sourceSnapshotAtom(environmentId)),
-    changes: (environmentId) => AtomRegistry.toStream(registry, sourceSnapshotAtom(environmentId)),
-    ...(rowSequence !== undefined ? { rowSequence } : {}),
-  });
-  let currentSource: ThreadSnapshotSource | undefined;
   const streamAtom = <A>(
     stream: (queue: ThreadCommandQueue["Service"]) => Stream.Stream<A>,
     empty: A,
-  ) => {
-    const base = runtime.atom(
-      Stream.unwrap(
-        Effect.map(ThreadCommandQueue, (queue) => {
-          if (currentSource !== undefined) queue.registerSnapshotSource(currentSource);
-          return stream(queue);
-        }),
-      ),
-      { initialValue: empty },
+  ) =>
+    Atom.map(
+      runtime.atom(Stream.unwrap(Effect.map(ThreadCommandQueue, stream)), { initialValue: empty }),
+      (result) => AsyncResult.getOrElse(result, () => empty),
     );
-    return Atom.make((get) => {
-      currentSource = sourceForRegistry(get.registry);
-      return AsyncResult.getOrElse(get(base), () => empty);
-    });
-  };
   const pendingAtom = Atom.family((environmentId: EnvironmentId) =>
     streamAtom((queue) => queue.pending(environmentId), EMPTY_PENDING),
   );
@@ -120,28 +91,9 @@ export function createOptimisticThreadLifecycle<R, E>(
     ),
   );
 
-  const unconfirmedByKindAndThread = Atom.family((compositeKey: string) => {
-    const separator = compositeKey.indexOf("\0");
-    const kind = compositeKey.slice(0, separator);
-    const ref = parseThreadKey(compositeKey.slice(separator + 1));
-    return Atom.make((get): boolean =>
-      get(pendingAtom(ref.environmentId)).some(
-        (update) =>
-          update.threadId === ref.threadId && update.kind === kind && update.sequence === undefined,
-      ),
-    );
-  });
-
-  const hasUnconfirmedUpdateAtom =
-    (kind: string) =>
-    (ref: ScopedThreadRef): Atom.Atom<boolean> =>
-      unconfirmedByKindAndThread(`${kind}\0${threadKey(ref)}`);
-
   /** Threads with a change kept on the device until the environment is reachable. */
   const pendingSyncAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) =>
-      pendingSyncThreadIds(get(sourceSnapshotAtom(environmentId)), get(queuedAtom(environmentId))),
-    ),
+    Atom.make((get) => queuedThreadIds(get(queuedAtom(environmentId)))),
   );
 
   const through = <Input extends { readonly threadId: ThreadId }, A, CE, B, BE>(
@@ -150,16 +102,13 @@ export function createOptimisticThreadLifecycle<R, E>(
       queue: ThreadCommandQueue["Service"],
       target: Target<Input>,
       sent: Effect.Effect<A, CE>,
-      registry: Parameters<AtomCommand<Target<Input>, A, CE>["run"]>[0],
     ) => Effect.Effect<B, BE>,
   ): AtomCommand<Target<Input>, B, BE | E> => ({
     label: command.label,
     run: (registry, target) =>
-      ThreadCommandQueue.use((queue) => {
-        currentSource = sourceForRegistry(registry);
-        queue.registerSnapshotSource(currentSource);
-        return run(queue, target, command.run(registry, target), registry);
-      }).pipe(provideAtomRuntime(registry, runtime)),
+      ThreadCommandQueue.use((queue) => run(queue, target, command.run(registry, target))).pipe(
+        provideAtomRuntime(registry, runtime),
+      ),
   });
   const threadOf = (target: Target<{ readonly threadId: ThreadId }>) => ({
     environmentId: target.environmentId,
@@ -173,10 +122,9 @@ export function createOptimisticThreadLifecycle<R, E>(
   >(
     command: AtomCommand<Target<Input>, A, CE>,
     update: (input: Input) => ThreadShellUpdate,
-    options?: OptimisticThreadUpdateOptions,
   ) =>
     through(command, (queue, target, sent) =>
-      queue.optimistic(threadOf(target), update(target.input), sent, options),
+      queue.optimistic(threadOf(target), update(target.input), sent),
     );
 
   const queueWhenOffline = <
@@ -187,13 +135,8 @@ export function createOptimisticThreadLifecycle<R, E>(
     command: AtomCommand<Target<Input>, A, CE>,
     toAction: (input: Input) => PendingThreadTriage["action"],
   ) =>
-    through(command, (queue, target, sent, registry) =>
-      queue.queueWhenOffline(
-        threadOf(target),
-        toAction(target.input),
-        sent,
-        registry.get(sourceSnapshotAtom(target.environmentId)),
-      ),
+    through(command, (queue, target, sent) =>
+      queue.queueWhenOffline(threadOf(target), toAction(target.input), sent),
     );
 
   const cancelQueued = <
@@ -209,7 +152,6 @@ export function createOptimisticThreadLifecycle<R, E>(
   return {
     snapshotAtom,
     pendingThreadIdsAtom,
-    hasUnconfirmedUpdateAtom,
     pendingSyncAtom,
     wrap,
     queueWhenOffline,

@@ -2,9 +2,7 @@
 // References outside the project's own repositories (upstream and fork) may be read on the host,
 // but every write must pass through requireWritable.
 import * as Cache from "effect/Cache";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -12,7 +10,6 @@ import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Scheduler from "effect/Scheduler";
 import {
   IssueOperationError,
   IssueTrackerKind,
@@ -40,7 +37,6 @@ import {
   type IssueSummariesInput,
   type IssueSummary,
   type IssueTemplateList,
-  type IssueTemplatesInput,
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
   issueTrackerBindingScopes,
@@ -56,12 +52,9 @@ import {
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
   type TrackerIssueDetail,
-  type TrackerIssueSummary,
+  type TrackerIssueLink,
 } from "@onicode/source-control-core/server/IssueTracker";
-import {
-  asIssueTrackerAccount,
-  IssueTrackerAccount,
-} from "@onicode/source-control-core/server/IssueTrackerHost";
+import { asIssueTrackerAccount } from "@onicode/source-control-core/server/IssueTrackerHost";
 import { parseUrl } from "@onicode/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -77,28 +70,24 @@ const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
-class TrackerRead<A> implements Equal.Equal {
+class DetailRead implements Equal.Equal {
   readonly key: string;
-  readonly lookup: Effect.Effect<A, IssueError>;
-  constructor(key: string, lookup: Effect.Effect<A, IssueError>) {
+  readonly lookup: Effect.Effect<TrackerIssueDetail, IssueError>;
+  constructor(key: string, lookup: Effect.Effect<TrackerIssueDetail, IssueError>) {
     this.key = key;
     this.lookup = lookup;
   }
   [Equal.symbol](that: unknown): boolean {
-    return that instanceof TrackerRead && that.key === this.key;
+    return that instanceof DetailRead && that.key === this.key;
   }
   [Hash.symbol](): number {
     return Hash.string(this.key);
   }
 }
 
-/**
- * One issue as one tracker account sees it; the host's credential is the server's own. The
- * workspace keeps two Linear workspaces' `ENG-7` apart.
- */
-function detailCacheKey(project: ProjectTrackerBinding, input: IssueRef): string {
-  return [project.tracker, project.host, project.accountId ?? "", project.scope, input.key]
-    .concat(input.workspace ?? "")
+/** One issue as one tracker account sees it; the host's credential is the server's own. */
+function detailCacheKey(project: ProjectTrackerBinding, key: string): string {
+  return [project.tracker, project.host, project.accountId ?? "", project.scope, key]
     .map((part) => part.toLowerCase())
     .join(" ");
 }
@@ -157,77 +146,6 @@ function findStandaloneIssueUrl(trackers: ReadonlyArray<StandaloneIssueTrackerAp
   return null;
 }
 
-/** A failure that wrote nothing: the account does not reach the issue, or has no credential. */
-const isAccountMiss = (error: IssueTrackerError) =>
-  error.reason === "not-found" || error.reason === "unauthenticated";
-
-/**
- * The tracker with each call made as the first of the accounts that reaches the issue, for a
- * reference no binding names an account for: keys repeat across workspaces, and each account
- * reaches one.
- */
-function asFirstReachingAccount(
-  api: IssueTrackerApi,
-  accountIds: ReadonlyArray<IssueTrackerAccountId | null>,
-): IssueTrackerApi {
-  if (accountIds.length === 1) return asIssueTrackerAccount(api, accountIds[0] ?? null);
-  // Untraced: each tracker call already opens its own span.
-  const reaching = Effect.fnUntraced(function* <A>(effect: Effect.Effect<A, IssueTrackerError>) {
-    let miss: IssueTrackerError | null = null;
-    for (const accountId of accountIds) {
-      const result = yield* Effect.result(
-        Effect.provideService(effect, IssueTrackerAccount, accountId),
-      );
-      if (result._tag === "Success") return result.success;
-      if (!isAccountMiss(result.failure)) return yield* result.failure;
-      // An account that lacks the issue says more than one that is signed out.
-      if (miss === null || miss.reason === "unauthenticated") miss = result.failure;
-    }
-    return yield* (
-      miss ??
-      new IssueTrackerError({
-        tracker: api.kind,
-        operation: "read",
-        reason: "not-found",
-        detail: "No connected account reaches this issue.",
-      })
-    );
-  });
-  const {
-    getIssueSummary,
-    getIssueSummaries,
-    create,
-    comment,
-    update,
-    setState,
-    setReaction,
-    listTemplates,
-    listCandidates,
-  } = api;
-  // Every key is required here, so a method added to IssueTrackerApi fails to compile until it
-  // is wrapped instead of silently running as the first account.
-  const wrapped: { readonly [K in keyof IssueTrackerApi]-?: IssueTrackerApi[K] | undefined } = {
-    kind: api.kind,
-    capabilities: api.capabilities,
-    getViewer: (input) => reaching(api.getViewer(input)),
-    listIssues: (input) => reaching(api.listIssues(input)),
-    getIssue: (input) => reaching(api.getIssue(input)),
-    getComments: (input) => reaching(api.getComments(input)),
-    getIssueSummary: getIssueSummary && ((input) => reaching(getIssueSummary(input))),
-    getIssueSummaries: getIssueSummaries && ((input) => reaching(getIssueSummaries(input))),
-    create: create && ((input) => reaching(create(input))),
-    comment: comment && ((input) => reaching(comment(input))),
-    update: update && ((input) => reaching(update(input))),
-    setState: setState && ((input) => reaching(setState(input))),
-    setReaction: setReaction && ((input) => reaching(setReaction(input))),
-    listTemplates: listTemplates && ((input) => reaching(listTemplates(input))),
-    listCandidates: listCandidates && ((input) => reaching(listCandidates(input))),
-  };
-  return Object.fromEntries(
-    Object.entries(wrapped).filter(([, value]) => value !== undefined),
-  ) as unknown as IssueTrackerApi;
-}
-
 /** Lower case, so a scope keeps its cursor whichever project's spelling is read. Clients group by the leading host. */
 function listCursorKey(project: ProjectTrackerBinding): string {
   const scope = project.scope.toLowerCase();
@@ -266,16 +184,6 @@ function toIssueError(operation: string): (error: IssueTrackerError) => IssueErr
 const isNotFound = (error: IssueError) =>
   error._tag === "IssueOperationError" && error.reason === "not-found";
 
-/**
- * Why a link failed across accounts: a refusal such as a rate limit over a miss, and an account
- * that lacks the issue over one that is signed out. The first of equals stays.
- */
-const moreTelling = (kept: IssueError | null, next: IssueError): IssueError => {
-  const weight = (error: IssueError) =>
-    error._tag === "IssueUnavailableError" ? 0 : isNotFound(error) ? 1 : 2;
-  return kept === null || weight(next) > weight(kept) ? next : kept;
-};
-
 const readOnly = (operation: string) =>
   new IssueOperationError({
     operation,
@@ -295,13 +203,11 @@ export class IssueService extends Context.Service<
       input: IssueSummariesInput,
     ) => Effect.Effect<ReadonlyArray<IssueSummary>, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
-    readonly summary: (input: IssueRef) => Effect.Effect<IssueSummary, IssueError>;
+    readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
       input: IssueCommentsPageInput,
     ) => Effect.Effect<IssueCommentsPage, IssueError>;
-    readonly templates: (
-      input: IssueTemplatesInput,
-    ) => Effect.Effect<IssueTemplateList, IssueError>;
+    readonly templates: (input: IssueScopeRef) => Effect.Effect<IssueTemplateList, IssueError>;
     readonly candidates: (
       input: IssueCandidatesInput,
     ) => Effect.Effect<IssueCandidates, IssueError>;
@@ -311,8 +217,8 @@ export class IssueService extends Context.Service<
     readonly setState: (input: IssueSetStateInput) => Effect.Effect<void, IssueError>;
     readonly react: (input: IssueReactionInput) => Effect.Effect<void, IssueError>;
     /**
-     * The tracker and container a project's own issues live in: the one `key`'s prefix names, else
-     * the bound `scope` named, else the project's default.
+     * The tracker and container a project's own issues live in: the bound `scope` when named, else
+     * the one `key`'s prefix names, else the project's default.
      */
     readonly projectScope: (
       projectId: ProjectId,
@@ -320,8 +226,9 @@ export class IssueService extends Context.Service<
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
     /**
      * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
-     * An unbound `preferredProjectId` serves a standalone link no project binds the team of, if
-     * the issue's canonical URL names the link's workspace; that read comes back as `issue`.
+     * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
+     * and must match the workspace in the issue's canonical URL from the connected tracker; that
+     * read comes back as `issue`, so callers need not read it again.
      */
     readonly resolveUrl: (
       url: string,
@@ -342,43 +249,13 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
-  const cacheOptions = {
+  const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
-    timeToLive: (exit: Exit.Exit<unknown, unknown>) =>
-      Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero,
-  };
-  const details = yield* Cache.makeWith(
-    (read: TrackerRead<TrackerIssueDetail>) => read.lookup,
-    cacheOptions,
-  );
-  // Linked rows and the tab icon poll the summary, so it shares reads the same way.
-  const summaryCache = yield* Cache.makeWith(
-    (read: TrackerRead<TrackerIssueSummary | TrackerIssueDetail>) => read.lookup,
-    cacheOptions,
-  );
-  type InFlightSummaryResult = Option.Option<TrackerIssueSummary> | "retry";
-  const inFlightSummaries = new Map<string, Deferred.Deferred<InFlightSummaryResult, IssueError>>();
-  const activeSummaryReads = new Set<Set<string>>();
-  const invalidateSummaryKey = (key: string) =>
-    Effect.uninterruptible(
-      // Mark active reads and drop in-flight entries BEFORE evicting summaryCache, without
-      // cooperative yields between steps, so a concurrent batch cannot slip in stale data.
-      Effect.sync(() => {
-        inFlightSummaries.delete(key);
-        for (const invalidated of activeSummaryReads) invalidated.add(key);
-      }).pipe(
-        Effect.andThen(Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never))),
-        Effect.provideService(Scheduler.PreventSchedulerYield, true),
-      ),
-    );
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
+  });
   /** After a write, the next read must see it. */
-  const invalidateDetail = (project: ProjectTrackerBinding, input: IssueRef) => {
-    const key = detailCacheKey(project, input);
-    return Effect.all([
-      Cache.invalidate(details, new TrackerRead(key, Effect.never)),
-      invalidateSummaryKey(key),
-    ]);
-  };
+  const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
+    Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
 
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
@@ -496,59 +373,35 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const standaloneAccountIds = (api: StandaloneIssueTrackerApi) =>
-    bindings.listAccounts.pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueOperationError({
-            operation: "listProjects",
-            detail: "The issue tracker accounts could not be read.",
-            cause,
-          }),
-      ),
-      Effect.map((added) => [
-        null,
-        ...added
-          .filter((account) => account.tracker === api.kind)
-          .map((account) => account.accountId),
-      ]),
-    );
-
   /**
    * A project with no binding for a standalone tracker, the No project included, serves its
-   * references with the environment's credentials, as the first account that reaches the issue.
-   * The tracker decides what the account may change.
+   * references with the environment's credential. The tracker decides what the account may change.
    */
   const requireStandaloneProject = (
     ref: IssueScopeRef,
     api: StandaloneIssueTrackerApi,
-    /** The accounts to try, when the caller has already ruled some out. */
-    accountIds?: ReadonlyArray<IssueTrackerAccountId | null>,
   ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> => {
     const host = ref.host?.trim().toLowerCase();
     if (host !== undefined && host !== api.standalone.host) {
       return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
     }
-    return Effect.all([
-      projects.getShell(ref.projectId).pipe(
-        Effect.mapError(
-          (cause) =>
-            new IssueOperationError({
-              operation: "listProjects",
-              detail: "The project list could not be read.",
-              cause,
-            }),
-        ),
+    return projects.getShell(ref.projectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new IssueOperationError({
+            operation: "listProjects",
+            detail: "The project list could not be read.",
+            cause,
+          }),
       ),
-      accountIds === undefined ? standaloneAccountIds(api) : Effect.succeed(accountIds),
-    ]).pipe(
-      Effect.flatMap(([shell, reaching]) =>
-        Option.match(shell, {
+      Effect.flatMap(
+        Option.match({
           onNone: () => Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" })),
           onSome: (project) =>
             Effect.succeed({
               project,
-              api: asFirstReachingAccount(api, reaching),
+              api,
+              // No binding names an account, so the tracker's first one serves.
               accountId: null,
               tracker: ref.tracker,
               host: api.standalone.host,
@@ -783,15 +636,6 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** Where the tracker finds `input`'s issue when `project` serves it. */
-  const issueTarget = (project: SupportedProject, input: IssueRef) => ({
-    cwd: project.project.workspaceRoot,
-    host: project.host,
-    scope: project.scope,
-    key: input.key,
-    workspace: input.workspace,
-  });
-
   const toDetail = (
     project: SupportedProject & { readonly writable: boolean },
     issue: TrackerIssueDetail,
@@ -806,242 +650,56 @@ const make = Effect.gen(function* () {
     capabilities: project.api.capabilities,
   });
 
-  // Named fields, so a tracker's fuller read never rides along to the client.
-  const toIssueSummary = (
-    project: ProjectTrackerBinding,
-    issue: TrackerIssueSummary | TrackerIssueDetail,
-  ): IssueSummary => ({
-    tracker: project.tracker,
-    host: project.host,
-    scope: project.scope,
-    key: issue.key,
-    displayKey: issue.displayKey,
-    title: issue.title,
-    url: issue.url,
-    author: issue.author,
-    state: issue.state,
-    createdAt: issue.createdAt,
-    updatedAt: issue.updatedAt,
-    closedAt: issue.closedAt,
-    assignees: issue.assignees,
-    labels: issue.labels,
-    commentCount: issue.commentCount,
-  });
-
   const summaries = Effect.fn("IssueService.summaries")(function* (input: IssueSummariesInput) {
     const project = yield* requireProject(input);
     const read = project.api.getIssueSummaries;
     if (!read) return yield* unsupported("summaries", "reading linked issues together");
-    const cacheKeyFor = (key: string) => detailCacheKey(project, { ...input, key });
-    // Deduplicate by case-insensitive cache key so variants like ["ENG-1", "eng-1"] cannot
-    // register one in `toFetch` and wait on themselves in `waiting`.
-    const requestedEntries: Array<{ readonly key: string; readonly cacheKey: string }> = [];
-    const seenRequested = new Set<string>();
-    for (const key of input.keys) {
-      const cacheKey = cacheKeyFor(key);
-      if (seenRequested.has(cacheKey)) continue;
-      seenRequested.add(cacheKey);
-      requestedEntries.push({ key, cacheKey });
-    }
-    const resultsByCacheKey = new Map<string, TrackerIssueSummary | TrackerIssueDetail>();
-    let pendingEntries = requestedEntries;
-
-    while (pendingEntries.length > 0) {
-      // Phase 1: check summaryCache for every pending key before mutating inFlightSummaries so an
-      // interruption during cache lookup can never leave an unresolved Deferred in the map.
-      const uncached: Array<{ readonly key: string; readonly cacheKey: string }> = [];
-      for (const entry of pendingEntries) {
-        if (resultsByCacheKey.has(entry.cacheKey)) continue;
-        const cached = yield* Cache.getSuccess(
-          summaryCache,
-          new TrackerRead(entry.cacheKey, Effect.never),
-        );
-        if (Option.isSome(cached)) {
-          resultsByCacheKey.set(entry.cacheKey, cached.value);
-          continue;
-        }
-        uncached.push(entry);
-      }
-      if (uncached.length === 0) break;
-
-      // Phase 2: atomically register all missed keys in inFlightSummaries inside an
-      // uninterruptible mask whose ensuring finalizer guarantees cleanup on any exit path.
-      const waited = yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const waiting: Array<{
-            readonly key: string;
-            readonly cacheKey: string;
-            readonly deferred: Deferred.Deferred<InFlightSummaryResult, IssueError>;
-          }> = [];
-          const toFetch: Array<{
-            readonly key: string;
-            readonly cacheKey: string;
-            readonly deferred: Deferred.Deferred<InFlightSummaryResult, IssueError>;
-          }> = [];
-
-          for (const entry of uncached) {
-            const existing = inFlightSummaries.get(entry.cacheKey);
-            if (existing !== undefined) {
-              waiting.push({ ...entry, deferred: existing });
-              continue;
-            }
-            const deferred = Deferred.makeUnsafe<InFlightSummaryResult, IssueError>();
-            inFlightSummaries.set(entry.cacheKey, deferred);
-            toFetch.push({ ...entry, deferred });
-          }
-
-          const cleanupToFetch = (outcome: "retry" | Cause.Cause<IssueError>) => {
-            for (const entry of toFetch) {
-              if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
-                inFlightSummaries.delete(entry.cacheKey);
-              }
-              Deferred.doneUnsafe(
-                entry.deferred,
-                outcome === "retry" ? Exit.succeed("retry") : Exit.failCause(outcome),
-              );
-            }
-          };
-
-          const fetchMissing =
-            toFetch.length === 0
-              ? Effect.void
-              : Effect.uninterruptibleMask((restoreFetch) =>
-                  Effect.gen(function* () {
-                    const invalidatedDuringRead = new Set<string>();
-                    activeSummaryReads.add(invalidatedDuringRead);
-                    return yield* Effect.gen(function* () {
-                      const exit = yield* Effect.exit(
-                        restoreFetch(
-                          Effect.suspend(() =>
-                            read({
-                              cwd: project.project.workspaceRoot,
-                              host: project.host,
-                              scope: project.scope,
-                              keys: toFetch.map((entry) => entry.key),
-                            }),
-                          ).pipe(Effect.mapError(toIssueError("summaries"))),
-                        ),
-                      );
-                      if (Exit.isSuccess(exit)) {
-                        const byCacheKey = new Map<string, TrackerIssueSummary>();
-                        yield* Effect.gen(function* () {
-                          for (const item of exit.value) {
-                            const itemCacheKey = cacheKeyFor(item.key);
-                            byCacheKey.set(itemCacheKey, item);
-                            resultsByCacheKey.set(itemCacheKey, item);
-                            if (
-                              !invalidatedDuringRead.has(itemCacheKey) &&
-                              !(yield* Cache.has(
-                                summaryCache,
-                                new TrackerRead(itemCacheKey, Effect.never),
-                              ))
-                            ) {
-                              yield* Cache.set(
-                                summaryCache,
-                                new TrackerRead(itemCacheKey, Effect.never),
-                                item,
-                              );
-                            }
-                          }
-                          for (const entry of toFetch) {
-                            if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
-                              inFlightSummaries.delete(entry.cacheKey);
-                            }
-                            Deferred.doneUnsafe(
-                              entry.deferred,
-                              Exit.succeed(Option.fromUndefinedOr(byCacheKey.get(entry.cacheKey))),
-                            );
-                          }
-                        }).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true));
-                        return;
-                      }
-                      cleanupToFetch(Cause.hasInterruptsOnly(exit.cause) ? "retry" : exit.cause);
-                      return yield* Effect.failCause(exit.cause);
-                    }).pipe(
-                      // Keep tracking invalidations until after the Cache.set loop settles.
-                      Effect.ensuring(
-                        Effect.sync(() => {
-                          activeSummaryReads.delete(invalidatedDuringRead);
-                        }),
-                      ),
-                    );
-                  }),
-                );
-
-          const awaitExisting = Effect.forEach(
-            waiting,
-            (entry) =>
-              Deferred.await(entry.deferred).pipe(Effect.map((result) => ({ entry, result }))),
-            { concurrency: "unbounded" },
-          );
-
-          const [, results] = yield* restore(
-            Effect.all([fetchMissing, awaitExisting], { concurrency: "unbounded" }),
-          ).pipe(Effect.ensuring(Effect.sync(() => cleanupToFetch("retry"))));
-          return results;
-        }),
-      );
-
-      const retries: Array<{ readonly key: string; readonly cacheKey: string }> = [];
-      for (const { entry, result } of waited) {
-        if (result === "retry") {
-          retries.push({ key: entry.key, cacheKey: entry.cacheKey });
-        } else if (Option.isSome(result)) {
-          resultsByCacheKey.set(entry.cacheKey, result.value);
-        }
-      }
-      pendingEntries = retries;
-    }
-
-    const ordered: IssueSummary[] = [];
-    for (const entry of requestedEntries) {
-      const item = resultsByCacheKey.get(entry.cacheKey);
-      if (item !== undefined) ordered.push(toIssueSummary(project, item));
-    }
-    return ordered;
+    const { tracker, host, scope } = project;
+    const items = yield* read({
+      cwd: project.project.workspaceRoot,
+      host,
+      scope,
+      keys: input.keys,
+    }).pipe(Effect.mapError(toIssueError("summaries")));
+    return items.map((item) => ({ ...item, tracker, host, scope }));
   });
 
   const detail: IssueService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
       Effect.tap((project) =>
-        input.refresh === true ? invalidateDetail(project, input) : Effect.void,
+        input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
       ),
-      Effect.flatMap((project) => {
-        const key = detailCacheKey(project, input);
-        return Cache.get(
+      Effect.flatMap((project) =>
+        Cache.get(
           details,
-          new TrackerRead(
-            key,
-            project.api.getIssue(issueTarget(project, input)).pipe(
-              Effect.mapError(toIssueError("detail")),
-              // A fresh detail may reflect external changes; evict any older cached summary.
-              Effect.tap(() => invalidateSummaryKey(key)),
-            ),
+          new DetailRead(
+            detailCacheKey(project, input.key),
+            project.api
+              .getIssue({
+                cwd: project.project.workspaceRoot,
+                host: project.host,
+                scope: project.scope,
+                key: input.key,
+              })
+              .pipe(Effect.mapError(toIssueError("detail"))),
           ),
-        ).pipe(Effect.map((issue) => toDetail(project, issue)));
-      }),
+        ).pipe(Effect.map((issue) => toDetail(project, issue))),
+      ),
     );
 
-  const summary: IssueService["Service"]["summary"] = (input) =>
+  const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project) => {
-        const target = issueTarget(project, input);
-        const key = detailCacheKey(project, input);
-        return Cache.get(
-          summaryCache,
-          new TrackerRead(
-            key,
-            (project.api.getIssueSummary?.(target) ?? project.api.getIssue(target)).pipe(
-              Effect.mapError(toIssueError("summary")),
-              // Prevent an older in-flight batch read from overwriting this newer single read.
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  for (const invalidated of activeSummaryReads) invalidated.add(key);
-                }),
-              ),
-            ),
-          ),
-        ).pipe(Effect.map((issue) => toIssueSummary(project, issue)));
+        const read = project.api.getIssueLink ?? project.api.getIssue;
+        return read({
+          cwd: project.project.workspaceRoot,
+          host: project.host,
+          scope: project.scope,
+          key: input.key,
+        }).pipe(
+          Effect.map(({ title, url, displayKey }) => ({ title, url, displayKey })),
+          Effect.mapError(toIssueError("detail")),
+        );
       }),
     );
 
@@ -1050,7 +708,10 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) =>
         project.api
           .getComments({
-            ...issueTarget(project, input),
+            cwd: project.project.workspaceRoot,
+            host: project.host,
+            scope: project.scope,
+            key: input.key,
             cursor: input.cursor,
           })
           .pipe(Effect.mapError(toIssueError("comments"))),
@@ -1067,7 +728,6 @@ const make = Effect.gen(function* () {
                 cwd: project.project.workspaceRoot,
                 host: project.host,
                 scope: project.scope,
-                workspace: input.workspace,
               })
               .pipe(Effect.mapError(toIssueError("templates"))),
       ),
@@ -1084,7 +744,6 @@ const make = Effect.gen(function* () {
                 cwd: project.project.workspaceRoot,
                 host: project.host,
                 scope: project.scope,
-                workspace: input.workspace,
                 ...(input.query?.trim() ? { query: input.query.trim() } : {}),
               })
               .pipe(Effect.mapError(toIssueError("candidates"))),
@@ -1118,28 +777,24 @@ const make = Effect.gen(function* () {
             new IssueOperationError({ operation: "comment", detail: "A comment needs some text." }),
           );
         }
-        if (project.api.comment === undefined || !project.api.capabilities.comment) {
-          return Effect.fail(unsupported("comment", "comments"));
-        }
         if (input.audience === "internal" && project.api.capabilities.internalComments !== true) {
-          return Effect.fail(
-            new IssueOperationError({
-              operation: "comment",
-              detail:
-                "This tracker has no internal notes: everyone who can see the issue sees its comments. Leave the audience out to post one.",
-            }),
-          );
+          return Effect.fail(unsupported("comment", "internal notes"));
         }
-        return project.api
-          .comment({
-            ...issueTarget(project, input),
-            body: input.body,
-            audience: input.audience,
-          })
-          .pipe(
-            Effect.mapError(toIssueError("comment")),
-            Effect.ensuring(invalidateDetail(project, input)),
-          );
+        return project.api.comment === undefined || !project.api.capabilities.comment
+          ? Effect.fail(unsupported("comment", "comments"))
+          : project.api
+              .comment({
+                cwd: project.project.workspaceRoot,
+                host: project.host,
+                scope: project.scope,
+                key: input.key,
+                body: input.body,
+                audience: input.audience,
+              })
+              .pipe(
+                Effect.mapError(toIssueError("comment")),
+                Effect.ensuring(invalidateDetail(project, input.key)),
+              );
       }),
     );
 
@@ -1162,7 +817,10 @@ const make = Effect.gen(function* () {
           return Effect.fail(unsupported("update", "assignees"));
         return project.api
           .update({
-            ...issueTarget(project, input),
+            cwd: project.project.workspaceRoot,
+            host: project.host,
+            scope: project.scope,
+            key: input.key,
             title: input.title,
             body: input.body,
             labels: input.labels,
@@ -1170,7 +828,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.mapError(toIssueError("update")),
-            Effect.ensuring(invalidateDetail(project, input)),
+            Effect.ensuring(invalidateDetail(project, input.key)),
           );
       }),
     );
@@ -1182,12 +840,15 @@ const make = Effect.gen(function* () {
           return Effect.fail(unsupported("setState", "changing an issue's state"));
         return project.api
           .setState({
-            ...issueTarget(project, input),
+            cwd: project.project.workspaceRoot,
+            host: project.host,
+            scope: project.scope,
+            key: input.key,
             state: input.state,
           })
           .pipe(
             Effect.mapError(toIssueError("setState")),
-            Effect.ensuring(invalidateDetail(project, input)),
+            Effect.ensuring(invalidateDetail(project, input.key)),
           );
       }),
     );
@@ -1199,14 +860,17 @@ const make = Effect.gen(function* () {
           ? Effect.fail(unsupported("react", "reactions"))
           : project.api
               .setReaction({
-                ...issueTarget(project, input),
+                cwd: project.project.workspaceRoot,
+                host: project.host,
+                scope: project.scope,
+                key: input.key,
                 subjectId: input.subjectId,
                 content: input.content,
                 reacted: input.reacted,
               })
               .pipe(
                 Effect.mapError(toIssueError("react")),
-                Effect.ensuring(invalidateDetail(project, input)),
+                Effect.ensuring(invalidateDetail(project, input.key)),
               ),
       ),
     );
@@ -1218,29 +882,13 @@ const make = Effect.gen(function* () {
     if (supported.length === 0) {
       return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
     }
-    const requested = select?.scope?.trim().toLowerCase();
-    const key = select?.key?.toLowerCase();
-    // Agents also write a scope as `<tracker>:<scope>`, such as linear:OPS.
-    const separator = requested?.indexOf(":") ?? -1;
-    const tracker = separator > 0 ? requested?.slice(0, separator) : undefined;
-    const prefixed = requested?.slice(separator + 1).trim();
-    const named =
-      requested === undefined
-        ? undefined
-        : (supported.find((candidate) => candidate.scope.toLowerCase() === requested) ??
-          supported.find(
-            (candidate) =>
-              candidate.tracker === tracker && candidate.scope.toLowerCase() === prefixed,
-          ));
-    // A key that names its own scope, such as OPS-12, wins over another scope of the same tracker.
+    const named = select?.scope?.trim().toLowerCase();
+    const prefix = select?.key?.toLowerCase();
     const own =
-      supported.find(
-        (candidate) =>
-          (named === undefined || candidate.tracker === named.tracker) &&
-          key?.startsWith(`${candidate.scope.toLowerCase()}-`),
-      ) ??
-      named ??
-      (requested === undefined ? supported[0] : undefined);
+      named === undefined
+        ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
+          supported[0])
+        : supported.find((candidate) => candidate.scope.toLowerCase() === named);
     if (own === undefined) {
       return yield* new IssueOperationError({
         operation: "scope",
@@ -1256,16 +904,11 @@ const make = Effect.gen(function* () {
     const url = parseUrl(value);
     if (url === null) return Effect.succeed(null);
     return listProjects({ host: url.hostname, authority: url.host.toLowerCase() }).pipe(
-      Effect.map(({ supported, unimplemented }) => {
-        // A tracker not served here still names the link, so it can say why it cannot resolve.
-        const trackers = new Set([
-          ...supported.map((project) => project.tracker),
-          ...[...unimplemented.values()].map((entry) => entry.tracker),
-        ]);
-        for (const tracker of trackers) {
+      Effect.map(({ supported }) => {
+        for (const project of supported) {
           const parsed = sourceControlDefinitions.parseIssueUrl(
             value,
-            SourceControlProviderKind.make(tracker),
+            SourceControlProviderKind.make(project.tracker),
           );
           if (parsed !== null) return parsed;
         }
@@ -1294,7 +937,7 @@ const make = Effect.gen(function* () {
       const { tracker, link } = parsed;
       // A link names its server's port; a binding does only when its remote or web URL did.
       const authority = new URL(url).host.toLowerCase();
-      const { supported, unimplemented } = yield* listProjects({ host: link.host, authority });
+      const { supported } = yield* listProjects({ host: link.host, authority });
       const onHost = supported.filter((project) => project.tracker === tracker);
       const onAuthority = onHost.filter((project) => project.host === authority);
       const onTracker = onAuthority.length > 0 ? onAuthority : onHost;
@@ -1329,10 +972,6 @@ const make = Effect.gen(function* () {
       if (standalone === null) {
         const found = serve(onTracker);
         if (found === null) {
-          // A project is on the host, but no tracker serves it here, as with its feature flag off.
-          if ([authority, link.host].some((host) => unimplemented.get(host)?.tracker === tracker)) {
-            return yield* new IssueUnavailableError({ reason: "tracker-unsupported", tracker });
-          }
           return yield* new IssueOperationError({
             operation: "resolveUrl",
             detail: `No project in Onicode is on ${link.host}. Add any ${link.host} project to read its issues.`,
@@ -1341,71 +980,24 @@ const make = Effect.gen(function* () {
         return found.resolved;
       }
       // Team keys repeat across workspaces, and each account reaches one: try the accounts in
-      // preference order. The tracker refuses an issue outside the workspace the URL names, and
-      // its canonical URL names the workspace by the key later calls should carry.
+      // preference order, and keep the one whose canonical issue URL names the link's workspace.
       // The exact team before a fallback, as `serve` and the client resolver pick it.
       const exact = onTracker.filter((project) => project.scope.toLowerCase() === scope);
       const preferred = (projects: ReadonlyArray<SupportedProject>) => [
         ...projects.filter((project) => project.project.id === preferredProjectId),
         ...projects,
       ];
-      // A bound project lends the tracker read-only for its other teams; a caller with no binding,
-      // the No project included, serves them itself, so only an exact team's binding goes first.
-      const callerUnbound =
-        preferredProjectId !== undefined &&
-        !onTracker.some((project) => project.project.id === preferredProjectId);
-      const lenders = callerUnbound ? exact : onTracker;
-      const ordered = [...preferred(exact), ...preferred(lenders)];
+      const ordered = [...preferred(exact), ...preferred(onTracker)];
       const accounts = [...new Set(ordered.map((project) => project.accountId))];
-      if (accounts.length === 0 && preferredProjectId === undefined) {
-        const { displayName, scopeNoun } = standalone.api.standalone;
-        return yield* new IssueOperationError({
-          operation: "resolveUrl",
-          detail: `No project in Onicode reads ${displayName} issues. Connect a ${displayName} account in Settings and bind a project to one of its ${scopeNoun}s to read this issue.`,
-        });
-      }
-      let failure: IssueError | null = null;
-      const tried = new Set<IssueTrackerAccountId | null>();
-      for (const accountId of accounts) {
-        const found = serve(lenders.filter((project) => project.accountId === accountId));
-        if (found === null) continue;
-        tried.add(accountId);
-        const read = yield* found.lender.api
-          .getIssue({
-            cwd: found.lender.project.workspaceRoot,
-            host: found.lender.host,
-            scope: link.scope,
-            key: link.key,
-            workspace: standalone.link.workspace,
-          })
-          .pipe(Effect.mapError(toIssueError("resolveUrl")), Effect.result);
-        if (read._tag === "Failure") {
-          failure = moreTelling(failure, read.failure);
-          continue;
+      if (accounts.length === 0) {
+        // No project is bound to the tracker: the caller's project, the No project included,
+        // reads the link with the environment's credential.
+        if (preferredProjectId === undefined) {
+          return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
         }
-        const canonicalUrl = parseUrl(read.success.url);
-        const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
-        return {
-          ...found.resolved,
-          workspace: (canonical?.workspace ?? standalone.link.workspace).toLowerCase(),
-          issue: toDetail(found.served, read.success),
-        };
-      }
-      // Only a miss sends the link to the caller's other accounts: a refusal such as a rate limit
-      // is why it failed.
-      const missed =
-        failure === null || isNotFound(failure) || failure._tag === "IssueUnavailableError";
-      const untried =
-        callerUnbound && missed
-          ? (yield* standaloneAccountIds(standalone.api)).filter(
-              (accountId) => !tried.has(accountId),
-            )
-          : [];
-      if (callerUnbound && untried.length > 0) {
         const served = yield* requireStandaloneProject(
           { projectId: preferredProjectId, tracker, scope: link.scope },
           standalone.api,
-          untried,
         );
         const issue = yield* served.api
           .getIssue({
@@ -1413,14 +1005,17 @@ const make = Effect.gen(function* () {
             host: served.host,
             scope: link.scope,
             key: link.key,
-            workspace: standalone.link.workspace,
           })
-          .pipe(
-            Effect.mapError(toIssueError("resolveUrl")),
-            Effect.mapError((error) => moreTelling(failure, error)),
-          );
+          .pipe(Effect.mapError(toIssueError("resolveUrl")));
         const canonicalUrl = parseUrl(issue.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
+        if (canonical === null || canonical.workspace !== standalone.link.workspace) {
+          return yield* new IssueOperationError({
+            operation: "resolveUrl",
+            reason: "not-found",
+            detail: "This issue URL does not belong to the connected workspace.",
+          });
+        }
         return {
           projectId: served.project.id,
           tracker: served.tracker,
@@ -1428,9 +1023,31 @@ const make = Effect.gen(function* () {
           scope: served.scope,
           key: link.key,
           writable: served.writable,
-          workspace: (canonical?.workspace ?? standalone.link.workspace).toLowerCase(),
           issue: toDetail(served, issue),
         };
+      }
+      let failure: IssueError | null = null;
+      for (const accountId of accounts) {
+        const found = serve(onTracker.filter((project) => project.accountId === accountId));
+        if (found === null) continue;
+        const read = yield* found.lender.api
+          .getIssue({
+            cwd: found.lender.project.workspaceRoot,
+            host: found.lender.host,
+            scope: link.scope,
+            key: link.key,
+          })
+          .pipe(Effect.mapError(toIssueError("resolveUrl")), Effect.result);
+        if (read._tag === "Failure") {
+          // Another workspace's account not having the key is a miss, not why the link failed.
+          if (failure === null || isNotFound(failure)) failure = read.failure;
+          continue;
+        }
+        const canonicalUrl = parseUrl(read.success.url);
+        const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
+        if (canonical !== null && canonical.workspace === standalone.link.workspace) {
+          return { ...found.resolved, issue: toDetail(found.served, read.success) };
+        }
       }
       return yield* (
         failure ??
@@ -1447,7 +1064,7 @@ const make = Effect.gen(function* () {
     list,
     summaries,
     detail: traced("detail", detail),
-    summary: traced("summary", summary),
+    linkMetadata: traced("linkMetadata", linkMetadata),
     comments: traced("comments", comments),
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),

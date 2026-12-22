@@ -1,9 +1,8 @@
-import { formatDecimal } from "@onicode/client-runtime/byteSize";
 import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@onicode/contracts";
 import { mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { getFormattingLocale } from "../../i18n/runtime";
+import { formatFixed } from "../../lib/formatBytes";
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
   return `${process.identity.pid}:${process.identity.startTimeMs}`;
@@ -66,42 +65,27 @@ export function resourceHistoryCpuScaleMax(
   return Math.max(1, ...buckets.map((bucket) => bucket.avgCpuPercent));
 }
 
-export function formatCpuPercent(
-  value: number,
-  locale: string | undefined = getFormattingLocale(),
-): string {
+export function formatCpuPercent(value: number): string {
   // Round like toFixed first: ICU rounds ties such as 0.15 up to 0.2.
-  return formatDecimal(Number(value.toFixed(1)), locale, 1);
+  return formatFixed(Number(value.toFixed(1)), 1);
 }
 
-export function formatDurationSeconds(
-  value: number,
-  locale: string | undefined = getFormattingLocale(),
-): string {
+export function formatDurationSeconds(value: number): string {
   const rounded = Number(value.toFixed(2));
-  return formatDecimal(rounded, locale, Number.isInteger(rounded) ? 0 : 2);
+  return formatFixed(rounded, Number.isInteger(rounded) ? 0 : 2);
 }
 
-export function formatDurationMicros(
-  value: number,
-  locale: string | undefined = getFormattingLocale(),
-): string {
+export function formatDurationMicros(value: number): string {
   // Pick the unit after rounding so 999,995 µs never renders as "1000 ms".
   if (Math.round(value) < 1_000) return `${Math.round(value)} µs`;
   const milliseconds = value / 1_000;
-  if (Number(milliseconds.toFixed(2)) < 1_000) {
-    return `${formatDurationSeconds(milliseconds, locale)} ms`;
-  }
-  return `${formatDurationSeconds(value / 1_000_000, locale)} s`;
+  if (Number(milliseconds.toFixed(2)) < 1_000) return `${formatDurationSeconds(milliseconds)} ms`;
+  return `${formatDurationSeconds(value / 1_000_000)} s`;
 }
 
-export function formatCpuTime(
-  seconds: number,
-  resolve: MessageResolver = mSource,
-  locale: string | undefined = getFormattingLocale(),
-): string {
+export function formatCpuTime(seconds: number, resolve: MessageResolver = mSource): string {
   const format = (value: number, digits: number) =>
-    formatDecimal(value, locale, Number.isInteger(value) ? 0 : digits);
+    formatFixed(value, Number.isInteger(value) ? 0 : digits);
   // Pick the unit after rounding so 59.97 seconds never renders as "60s".
   const secondDigits = seconds >= 10 ? 1 : 2;
   const shortSeconds = Number(seconds.toFixed(secondDigits));
@@ -138,7 +122,6 @@ export function formatHistoryWindowLabel(
 
 export function formatSamplingStatus(
   intervalMs: number,
-  locale: string | undefined,
   resolve: MessageResolver = mSource,
 ): string {
   // The server reports 0 while the native monitor is idle and samples only on request.
@@ -148,6 +131,12 @@ export function formatSamplingStatus(
   }
   const seconds = intervalMs / 1_000;
   return resolve(
-    msg`${plural({ count: seconds }, { one: part`Sampling every ${{ seconds: seconds.toLocaleString(locale, { maximumFractionDigits: 1 }) }} second`, other: part`Sampling every ${{ seconds: seconds.toLocaleString(locale, { maximumFractionDigits: 1 }) }} seconds` })}`,
+    msg`${plural(
+      { count: seconds },
+      {
+        one: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} second`,
+        other: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} seconds`,
+      },
+    )}`,
   );
 }

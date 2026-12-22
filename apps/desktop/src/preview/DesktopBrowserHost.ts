@@ -175,6 +175,8 @@ interface AttachedTab {
   /** Input sent to a frame session, waiting to learn if the frame detaches first. */
   readonly frameDetachListeners: Map<string, Set<() => void>>;
   nudging: Fiber.Fiber<void> | null;
+  /** A wait outlasted its first nudge, so the guest is painted and unthrottled like a capture. */
+  frameStalled: boolean;
   /** Whether the client keeps the guest painting, as published on `painting`. */
   painting: boolean;
   /**
@@ -344,7 +346,6 @@ export const make = Effect.gen(function* () {
         if (tab.focusChange === change) tab.focusChange = null;
       });
     tab.focusChange = change;
-    syncPainting(tab);
   };
 
   // Emulating the size through the debugger lays the page out but leaves the guest's surface, and
@@ -385,17 +386,16 @@ export const make = Effect.gen(function* () {
   };
 
   /**
-   * Electron composites no offscreen guest, so its screenshot or screencast waits for a frame
-   * that never comes, and Chromium slows a guest nobody draws to one frame a second. The
-   * client draws the guest while a capture is pending or the server drives it, and puts it
-   * back offscreen after.
+   * Electron composites no offscreen guest, so a screenshot, screencast or stalled command waits for a frame
+   * that never comes. The client paints the guest behind the app while one is pending; the
+   * capture then finishes on its own, and the guest goes back offscreen once none is.
    */
   const syncPainting = (tab: AttachedTab) => {
     const active =
       tabs.get(keyOf(tab.key)) === tab &&
-      (tab.focusEmulated ||
-        tab.screencasts.size > 0 ||
+      (tab.screencasts.size > 0 ||
         tab.capturing.size > 0 ||
+        tab.frameStalled ||
         tab.waitingScreenshots.some((waiting) => waiting.live()));
     if (tab.painting === active) return;
     tab.painting = active;
@@ -406,6 +406,13 @@ export const make = Effect.gen(function* () {
   const nativeCaptures = new WeakMap<Electron.WebContents, number>();
   const startNudging = (tab: AttachedTab) => {
     tab.nudging ??= runFork(nudgePaint(tab, PAINT_NUDGE_FIRST_MS));
+  };
+
+  const endNudging = (tab: AttachedTab) => {
+    tab.nudging = null;
+    if (!tab.frameStalled) return;
+    tab.frameStalled = false;
+    syncPainting(tab);
   };
 
   /**
@@ -423,8 +430,13 @@ export const make = Effect.gen(function* () {
             tabs.get(keyOf(tab.key)) !== tab ||
             webContents.isDestroyed()
           ) {
-            tab.nudging = null;
+            endNudging(tab);
             return Effect.void;
+          }
+          // On Windows a hidden window's throttled guest draws nothing, and capturePage cannot wake it.
+          if (!tab.frameStalled) {
+            tab.frameStalled = true;
+            syncPainting(tab);
           }
           const inFlight = nativeCaptures.get(webContents) ?? 0;
           if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
@@ -439,26 +451,19 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const stopNudgingWithoutLiveWaits = (tab: AttachedTab) => {
-    for (const held of tab.frameWaits) if (!held()) tab.frameWaits.delete(held);
-    if (tab.frameWaits.size > 0 || tab.nudging === null) return;
-    runFork(Fiber.interrupt(tab.nudging));
-    tab.nudging = null;
-  };
-
   /** Prods the guest while `work` is pending and `waits` holds; one loop serves all of a tab's waits. */
   const nudgedUntilSettled = <A>(
     tab: AttachedTab,
     waits: () => boolean,
     work: () => Promise<A>,
   ) => {
-    // A loop left with only dead waits may be sleeping toward a long prod; a new wait starts fresh.
-    stopNudgingWithoutLiveWaits(tab);
     tab.frameWaits.add(waits);
     startNudging(tab);
     return work().finally(() => {
       tab.frameWaits.delete(waits);
-      stopNudgingWithoutLiveWaits(tab);
+      if (tab.frameWaits.size > 0 || tab.nudging === null) return;
+      runFork(Fiber.interrupt(tab.nudging));
+      endNudging(tab);
     });
   };
 
@@ -525,7 +530,6 @@ export const make = Effect.gen(function* () {
     tab.focusPending.clear();
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
-    stopNudgingWithoutLiveWaits(tab);
   };
 
   const dropRelay = (tab: AttachedTab) => {
@@ -551,7 +555,6 @@ export const make = Effect.gen(function* () {
     }
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
-    stopNudgingWithoutLiveWaits(tab);
   };
 
   /** Electron never answers a command sent to a target that went away, such as a removed iframe. */
@@ -560,7 +563,6 @@ export const make = Effect.gen(function* () {
       if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
     }
     releaseFocusWhenIdle(tab);
-    stopNudgingWithoutLiveWaits(tab);
   };
 
   /**
@@ -683,13 +685,8 @@ export const make = Effect.gen(function* () {
             if (tab.screencasts.size > 0) return Promise.resolve({});
           }
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
-          // A driver fidgets the pointer between actions and after its turn; that is not use.
-          const hover =
-            method === "Input.dispatchMouseEvent" &&
-            params["type"] === "mouseMoved" &&
-            !params["buttons"];
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
-          if (!hover && AGENT_INPUT_METHOD.test(method)) {
+          if (AGENT_INPUT_METHOD.test(method)) {
             if (owner === undefined || !streamingOwners.has(owner)) {
               tab.agentUsed = true;
               tab.agentLedAt = performance.now();
@@ -751,7 +748,7 @@ export const make = Effect.gen(function* () {
                     throw cause;
                   },
                 )
-              : !hover && mayWaitOnFrame(tab.frameSessions, method, sessionId)
+              : mayWaitOnFrame(tab.frameSessions, method, sessionId)
                 ? holdFocus(tab, owner, sessionId, forward)
                 : forward();
         },
@@ -859,8 +856,6 @@ export const make = Effect.gen(function* () {
     tab.frameSessions.clear();
     for (const listener of listeners) listener();
     syncPainting(tab);
-    if (tab.nudging !== null) runFork(Fiber.interrupt(tab.nudging));
-    tab.nudging = null;
     setViewerSize(tab, null);
     if (announced) emit({ type: "detached", ...key });
   };
@@ -891,6 +886,7 @@ export const make = Effect.gen(function* () {
       frameSessions: new Map(),
       frameDetachListeners: new Map(),
       nudging: null,
+      frameStalled: false,
       painting: false,
       agentUsed: false,
       focusReleasing: false,

@@ -2,15 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
 vi.mock("./branding", () => branding);
+import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
 
-import {
-  formatVersionMismatchPair,
-  manualServerUpdateCommand,
-  resolveVersionMismatch,
-  versionMismatchHeadline,
-} from "./versionSkew";
-
-const MISMATCH_HINT = "Version mismatch. Sync the client and server to the same Onicode version.";
+const MISMATCH_HINT =
+  "Version mismatch. Try syncing the client and server to the same Onicode version.";
 
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
@@ -52,48 +47,16 @@ describe("versionSkew", () => {
     expect(resolveVersionMismatch("9.9.9")).toBeNull();
   });
 
-  it("does not warn when builds share a core version", () => {
-    expect(resolveVersionMismatch("0.0.34-beta.1")).toBeNull();
-  });
+  it.each(["0.0.34-nightly.20260823.1124"])(
+    "warns when nightly server %s is behind a nightly client on the same release",
+    (serverVersion) => {
+      branding.APP_VERSION = "0.0.34-nightly.20260824.1125";
 
-  // regression: #7579 versions were compared as strings, not semver
-  it("treats a server past the client as ahead, not skew", () => {
-    expect(resolveVersionMismatch("0.0.100")).toBeNull();
-  });
-
-  it("formats directional headlines and version pairs for blocked environments", () => {
-    expect(
-      versionMismatchHeadline({
-        reason: "server_outdated",
-        outdatedSide: "server",
-        action: "update_server",
-        serverVersion: "0.40.0",
-        clientVersion: "0.41.0",
-        minClientVersion: "0.40.0",
-        guidance: "Update server",
-      }),
-    ).toBe("Server update required");
-    expect(
-      versionMismatchHeadline({
-        reason: "client_below_min_version",
-        outdatedSide: "client",
-        action: "update_client",
-        serverVersion: "0.41.0",
-        clientVersion: "0.39.0",
-        minClientVersion: "0.40.0",
-        guidance: "Update app",
-      }),
-    ).toBe("App update required");
-    expect(
-      formatVersionMismatchPair({
-        reason: "client_below_min_version",
-        outdatedSide: "client",
-        action: "update_client",
-        serverVersion: "0.41.0",
-        clientVersion: "0.39.0",
-        minClientVersion: "0.40.0",
-        guidance: "Update app",
-      }),
-    ).toBe("App 0.39.0 · Min 0.40.0");
-  });
+      expect(resolveVersionMismatch(serverVersion)).toEqual({
+        clientVersion: "0.0.34-nightly.20260824.1125",
+        serverVersion,
+        hint: MISMATCH_HINT,
+      });
+    },
+  );
 });

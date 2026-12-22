@@ -77,7 +77,7 @@ describe("AcpClientTerminals", () => {
           command: process.execPath,
           args: [
             "-e",
-            "const env = process.env; process.stdout.write([env.ONICODE_ACP_MCP_AUTHORIZATION ?? '', env.onicode_Acp_Mcp_Endpoint ?? '', env.ONICODE_THREAD_ID ?? '', env.ONICODE_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'ONICODE_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
+            "const env = process.env; process.stdout.write([env.ONICODE_ACP_MCP_AUTHORIZATION ?? '', env.oni_Acp_Mcp_Endpoint ?? '', env.ONICODE_THREAD_ID ?? '', env.ONICODE_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'ONICODE_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
           ],
           ...(sessionId === "unknown"
             ? {}
@@ -97,7 +97,7 @@ describe("AcpClientTerminals", () => {
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
         ONICODE_ACP_MCP_AUTHORIZATION: "launching-thread-token",
-        onicode_Acp_Mcp_Endpoint: "launching-thread-endpoint",
+        oni_Acp_Mcp_Endpoint: "launching-thread-endpoint",
         ONICODE_THREAD_ID: "launching-thread",
         ONICODE_TEST_INHERITED: "kept",
         ONICODE_TEST_OVERRIDE: "inherited",

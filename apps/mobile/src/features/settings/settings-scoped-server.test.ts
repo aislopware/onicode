@@ -4,7 +4,6 @@ import {
   type ProjectId,
   type ServerSettings,
 } from "@onicode/contracts";
-import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SettingsTarget } from "./settings-environment-filter";
@@ -22,7 +21,7 @@ const firstProject = "first-project" as ProjectId;
 const secondProject = "second-project" as ProjectId;
 
 describe("mobile usage-limit settings across environments", () => {
-  it.each(["autoResumeLimitedThreads", "snoozeLimitedThreads"] as const)(
+  it.each(["autoResumeLimitedThreads"] as const)(
     "shows %s as mixed and can enable it everywhere without changing other settings",
     (key) => {
       const targets = resolveMobileSettingsTargets(
@@ -62,11 +61,9 @@ function environment(environmentId: EnvironmentId, settings: ServerSettings): Se
     environmentId,
     serverConfig: {
       settings,
-      environment: {
-        capabilities: {},
-      },
+      environment: { capabilities: { projectSettingsOverrides: true } },
     },
-  } as unknown as SettingsTarget;
+  } as SettingsTarget;
 }
 
 describe("mobile project settings scope", () => {
@@ -96,48 +93,18 @@ describe("mobile project settings scope", () => {
       {
         environmentId: firstId,
         patch: {
-          projectSettingsOverrideKeys: {
-            [firstProject]: { set: { responseStreamingMode: "turn" }, unset: [] },
+          projectSettingsOverrides: {
+            [firstProject]: { defaultAutoPull: true, responseStreamingMode: "turn" },
           },
         },
       },
       {
         environmentId: secondId,
-        patch: {
-          projectSettingsOverrideKeys: {
-            [secondProject]: { set: { responseStreamingMode: "turn" }, unset: [] },
-          },
-        },
+        patch: { projectSettingsOverrides: { [secondProject]: { responseStreamingMode: "turn" } } },
       },
     ]);
-    expect(
-      applyServerSettingsPatch(firstSettings, writes[0]!.patch).projectSettingsOverrides[
-        firstProject
-      ],
-    ).toEqual({ defaultAutoPull: true, responseStreamingMode: "turn" });
     expect(firstSettings.responseStreamingMode).toBe("paragraph");
     expect(secondSettings.responseStreamingMode).toBe("turn");
-  });
-
-  it("keeps a key another device stored after this device's copy, where the server merges keys", () => {
-    const copy: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      projectSettingsOverrides: { [firstProject]: { defaultThreadEnvMode: "worktree" } },
-    };
-    const targets = resolveMobileSettingsTargets(
-      [environment(firstId, copy)],
-      [{ environmentId: firstId, id: firstProject }],
-    );
-    const stored: ServerSettings = {
-      ...copy,
-      projectSettingsOverrides: {
-        [firstProject]: { defaultThreadEnvMode: "worktree", responseStreamingMode: "turn" },
-      },
-    };
-    const [write] = planMobileScopedSettingsPatch(targets, true, { defaultThreadEnvMode: null });
-    expect(
-      applyServerSettingsPatch(stored, write!.patch).projectSettingsOverrides[firstProject],
-    ).toEqual({ responseStreamingMode: "turn" });
   });
 
   it("resets only the selected page's override and rejects environment-wide writes", () => {
@@ -155,11 +122,7 @@ describe("mobile project settings scope", () => {
     expect(planMobileScopedSettingsClear(targets, ["responseStreamingMode"])).toEqual([
       {
         environmentId: firstId,
-        patch: {
-          projectSettingsOverrideKeys: {
-            [firstProject]: { set: {}, unset: ["responseStreamingMode"] },
-          },
-        },
+        patch: { projectSettingsOverrides: { [firstProject]: { defaultAutoPull: true } } },
       },
     ]);
     expect(
@@ -190,43 +153,5 @@ describe("managed settings across environments", () => {
     );
     expect(managedSettingReason(targets, ["defaultAutoPull"])).toBeUndefined();
     expect(managedSettingReason(targets.slice(0, 1), ["storageCleanup"])).toBeUndefined();
-  });
-});
-
-describe("mobile sync profile write deduplication", () => {
-  it("writes a shared setting once per sync profile instead of fanning out to both synced peers", () => {
-    const syncedFirst = {
-      ...environment(firstId, DEFAULT_SERVER_SETTINGS),
-      serverConfig: {
-        ...environment(firstId, DEFAULT_SERVER_SETTINGS).serverConfig,
-        profileId: "prof-shared" as never,
-      },
-    } as SettingsTarget;
-    const syncedSecond = {
-      ...environment(secondId, DEFAULT_SERVER_SETTINGS),
-      serverConfig: {
-        ...environment(secondId, DEFAULT_SERVER_SETTINGS).serverConfig,
-        profileId: "prof-shared" as never,
-      },
-    } as SettingsTarget;
-    const targets = resolveMobileSettingsTargets([syncedFirst, syncedSecond], null);
-
-    const writes = planMobileScopedSettingsPatch(targets, false, { defaultAutoPull: true });
-    expect(writes).toEqual([{ environmentId: firstId, patch: { defaultAutoPull: true } }]);
-
-    // When firstId has a local override for defaultAutoPull (or lacks write scope), prefer secondId.
-    const scoredWrites = planMobileScopedSettingsPatch(
-      targets,
-      false,
-      { defaultAutoPull: true },
-      {
-        writableEnvironmentIds: new Set([firstId, secondId]),
-        machineOverridesByEnvironment: new Map([
-          [firstId, new Set(["settings/defaultAutoPull"])],
-          [secondId, new Set()],
-        ]),
-      },
-    );
-    expect(scoredWrites).toEqual([{ environmentId: secondId, patch: { defaultAutoPull: true } }]);
   });
 });

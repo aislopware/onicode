@@ -5,8 +5,6 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@onicode/contracts";
-import { HTML_COMMENT } from "@onicode/shared/htmlSyntax";
-import { graphemeFloor } from "@onicode/shared/String";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -44,16 +42,9 @@ const isFailedCheck = (check: PullRequestCheck) =>
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
-// GitLab has no CodeRabbit app: it posts as a user or access-token bot made for it, named freely.
-const mayBeCodeRabbit = (author: PullRequestComment["author"]) =>
-  author !== null &&
-  (author.isBot === true ||
-    /coderabbit/i.test(author.login) ||
-    /coderabbit/i.test(author.name ?? ""));
-
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   return (
-    mayBeCodeRabbit(remark.author) &&
+    remark.author?.login.toLowerCase().replace(/\[bot\]$/, "") === "coderabbitai" &&
     /<!-- This is an auto-generated reply by CodeRabbit -->[\s\S]*?<summary>[^\p{L}<]*Actions? performed<\/summary>\s*(?:<dl>\s*<dd>\s*<br>\s*)?(?:Full review|Review) triggered\./u.test(
       remark.body.slice(0, 1_000),
     )
@@ -67,7 +58,6 @@ export function evaluatePullRequestWatch(
     | "capabilities"
     | "headSha"
     | "checks"
-    | "checksTruncated"
     | "mergeability"
     | "viewer"
     | "author"
@@ -81,9 +71,7 @@ export function evaluatePullRequestWatch(
   // A read without a head says nothing about pushes, so it keeps the last known one.
   const headSha = detail.headSha ?? watch.headSha;
   const headMoved = watch.headSha !== null && headSha !== watch.headSha;
-  // A watch that starts from a passing read has its baseline: any failure after it is news.
-  const checksBaseline = watch.awaitingBaseline !== undefined && !headMoved && !watch.passed;
-  const conflictBaseline = watch.awaitingBaseline === "all" && !headMoved;
+  const checksBaseline = watch.awaitingBaseline !== undefined && !headMoved;
 
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
@@ -98,16 +86,11 @@ export function evaluatePullRequestWatch(
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
-  const cutShort = detail.checksTruncated === true;
   const checks = detail.checks.filter((check) => check.placeholder !== true);
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
-  // A failed check a complete read leaves out did not run again: hosts replace and rename checks.
-  // A read cut short may have left it out, and one they could not finish carries a placeholder.
-  const missing = (name: string) => !checks.some((check) => check.name === name);
-  const dropped = cutShort && failedBefore.some(missing);
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
@@ -125,13 +108,7 @@ export function evaluatePullRequestWatch(
       if (!checksBaseline) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
       approvalAnnounced = true;
     }
-    // A read the host could not finish keeps the failures it left out.
-    failedChecks = [
-      ...new Set([
-        ...(unread || cutShort ? failedBefore.filter(missing) : []),
-        ...failed.map((check) => check.name),
-      ]),
-    ];
+    failedChecks = failed.map((check) => check.name);
 
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
     const awaitingNow = [...new Set(awaiting.map(approvalKey))];
@@ -166,18 +143,9 @@ export function evaluatePullRequestWatch(
   }
   const required = checks.filter((check) => check.required === true);
   const gate = required.length > 0 ? required : checks;
-  // Checks that only skipped or wait on a manual job passed nothing until one succeeds on this head.
   const passedNow =
     awaitingApproval.length === 0 &&
-    (passed || checks.some((check) => check.status === "success")) &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
-  // That read settles nothing, but a failed check it shows running again still owes a wake.
-  if (unread && passedNow) {
-    const rerun = failedBefore.filter(
-      (name) => !missing(name) && !failed.some((check) => check.name === name),
-    );
-    if (rerun.length > 0) owedChecks = [...new Set([...owedBefore, ...rerun])];
-  }
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.
@@ -185,75 +153,53 @@ export function evaluatePullRequestWatch(
     const gateFailed = gate.some(isFailedCheck);
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
-    const running =
-      awaitingApproval.length > 0 ||
-      checks.some((check) => check.status === "pending" || check.status === "action-required");
-    const finished = !unread && !running && !dropped;
-    const settled = !running && failed.length === 0;
-    // Once one wake is owed, it stays owed until every check has finished, whatever the checks
-    // do in between. A failed check that runs again owes it too; one that shares its name with
-    // a check still failing, as GitLab's synthetic Pipeline can, says nothing.
-    const reran = failedBefore.some(
-      (name) => !missing(name) && !failed.some((check) => check.name === name),
-    );
-    const owes = owedBefore.length > 0 || reran;
-    // A failure seen while other checks run owes it. A baseline read the host could not finish
-    // cannot tell CI running at the start from a failure from before the watch.
-    const failedWhileRunning = checksBaseline
-      ? running && failed.length > 0
-      : newlyFailed.length > 0;
+    // Other checks still pending when required ones passed are owed one wake when all settle.
+    // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
+    const owed =
+      !gateFailed && told.length > 0
+        ? checks
+            .filter((check) => check.required !== true && owedChecks.includes(check.name))
+            .map((check) => check.name)
+        : [];
+    const settled =
+      failed.length === 0 &&
+      awaitingApproval.length === 0 &&
+      checks.every((check) => check.status !== "pending");
+    owedChecks = owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
       // CI running at the start that has since settled green is news. The start rollup can be
       // pending only on optional checks, so a passed gate alone is not.
       if (!checksBaseline || (watch.checksPending === true && settled)) {
-        changes.push(
-          // A rerun outside the gate passed too, so all of them did.
-          finished && reran && settled && checks.length > gate.length
-            ? { kind: "checks-passed", count: checks.length, required: false }
-            : { kind: "checks-passed", count: gate.length, required: required.length > 0 },
-        );
+        changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
       }
-      if (finished && owes && !settled) {
+      owedChecks =
+        required.length > 0
+          ? checks
+              .filter((check) => check.required !== true && check.status === "pending")
+              .map((check) => check.name)
+          : [];
+    } else if (settled && owed.length > 0) {
+      changes.push({ kind: "checks-passed", count: checks.length, required: false });
+      owedChecks = [];
+    } else if (gateFailed) {
+      // A failed gate never sends the passed wake. A failure seen while other checks run, or a
+      // rerun, owes one wake once all have finished; one first told after the others finished gets
+      // it now. When every check failed, the failed wake lists all of CI. Only emptiness of the
+      // owed list matters, and the failed checks are never empty.
+      const rerun = failedBefore.some((name) => !failedChecks.includes(name));
+      const running =
+        unread ||
+        awaitingApproval.length > 0 ||
+        checks.some((check) => check.status === "pending" || check.status === "action-required");
+      if (running) {
+        if (owedBefore.length > 0 || rerun || newlyFailed.length > 0) owedChecks = failedChecks;
+      } else if (owedBefore.length > 0 || rerun || (toldFailed && failed.length < checks.length)) {
         changes.push({
           kind: "checks-finished",
           passed: checks.filter((check) => check.status === "success").length,
           failing: failed,
         });
       }
-      // Other checks still pending when required ones passed are owed one wake when all finish.
-      // Advisory jobs that start and pass later are not news.
-      const pendingAdvisory =
-        required.length > 0
-          ? checks
-              .filter((check) => check.required !== true && check.status === "pending")
-              .map((check) => check.name)
-          : [];
-      owedChecks =
-        !finished && (owes || failedWhileRunning)
-          ? [...new Set([...owedBefore, ...failedBefore, ...failedChecks, ...pendingAdvisory])]
-          : pendingAdvisory;
-    } else if (finished) {
-      // Skipped-only checks pass nothing, so after a failure they still finish. A failure first
-      // told after the other checks finished gets the summary now; when every check failed, the
-      // failed wake already lists all of CI.
-      if (owes || (toldFailed && failed.length < checks.length && !settled)) {
-        changes.push(
-          settled && passedNow
-            ? { kind: "checks-passed", count: checks.length, required: false }
-            : {
-                kind: "checks-finished",
-                passed: checks.filter((check) => check.status === "success").length,
-                failing: failed,
-              },
-        );
-      }
-      owedChecks = [];
-    } else if (owes || failedWhileRunning) {
-      // Only whether the list is empty matters, and these names never are.
-      owedChecks =
-        owedBefore.length > 0 ? owedBefore : [...new Set([...failedBefore, ...failedChecks])];
-    } else {
-      owedChecks = [];
     }
     passed = passedNow;
     // Without required checks, told names add up, so a varying check list cannot wake twice.
@@ -270,7 +216,7 @@ export function evaluatePullRequestWatch(
   // push. CI can register late on any host, so every host waits, but running out of time is news
   // only where a host always reports checks: elsewhere an empty list can mean there are none.
   const awaitedBefore =
-    headMoved || (watch.awaitingBaseline === "all" && !watch.passed)
+    headMoved || watch.awaitingBaseline === "all"
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
       : (watch.checksAwaitedSince ?? null);
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
@@ -308,15 +254,14 @@ export function evaluatePullRequestWatch(
 
   // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
   const toldConflict = !headMoved && watch.conflicting;
-  if (!conflictBaseline && detail.mergeability === "conflicting" && !toldConflict) {
+  if (watch.awaitingBaseline !== "all" && detail.mergeability === "conflicting" && !toldConflict) {
     changes.push({ kind: "conflicting" });
   }
   const toldRebase = !headMoved && watch.rebaseRequired === true;
-  if (!conflictBaseline && detail.rebaseRequired === true && !toldRebase) {
+  if (watch.awaitingBaseline !== "all" && detail.rebaseRequired === true && !toldRebase) {
     changes.push({ kind: "needs-rebase" });
   }
-  // A new head starts unwarned, so an inconclusive first read must not carry the old warning.
-  const rebaseRequired = detail.rebaseRequired ?? (headMoved ? undefined : watch.rebaseRequired);
+  const rebaseRequired = detail.rebaseRequired ?? watch.rebaseRequired;
   // "unknown" is a host still computing after a push; only a clean answer clears a conflict.
   const conflicting =
     detail.mergeability === "unknown" ? toldConflict : detail.mergeability === "conflicting";
@@ -375,10 +320,10 @@ export function evaluatePullRequestWatch(
 // Lowercase only: `Promise<T>` is a type argument.
 const TAG_NAMES =
   "a|abbr|b|blockquote|br|caption|cite|code|dd|del|details|div|dl|dt|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|picture|pre|q|s|samp|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|ul|var";
-// A code span comes first so its tags stay literal; it cannot cross a blank or quoted blank line.
-// A tag stops at the next `<`, which keeps unclosed openers from rescanning the rest of the body.
+// A code span comes first so its tags stay literal; it cannot cross a blank line. A tag stops at
+// the next `<`, which keeps unclosed openers from rescanning the rest of the body.
 const PROSE_MARKUP = new RegExp(
-  "(?<!`)(?<ticks>`+)(?!`)(?:(?!\\n(?:[ \\t\\r]*| {0,3}>[ \\t\\r>]*)\\n)[\\s\\S])*?(?<!`)\\k<ticks>(?!`)" +
+  "(?<!`)(?<ticks>`+)(?!`)(?:(?!\\n[ \\t\\r]*\\n)[\\s\\S])*?(?<!`)\\k<ticks>(?!`)" +
     `|<(?<closing>/?)(?<name>${TAG_NAMES})(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>`,
   "g",
 );
@@ -448,13 +393,15 @@ function withoutMarkup(body: string): string {
   return parts.join("\n");
 }
 
-const HTML_COMMENT_RE = new RegExp(HTML_COMMENT, "g");
-
 function snippet(body: string): string {
-  const text = withoutMarkup(body.replaceAll(HTML_COMMENT_RE, " ")).replaceAll(/\s+/g, " ").trim();
+  const text = withoutMarkup(body.replaceAll(/<!--[\s\S]*?-->/g, " "))
+    .replaceAll(/\s+/g, " ")
+    .trim();
   if (text.length <= SNIPPET_LENGTH) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  return `${text.slice(0, graphemeFloor(text, SNIPPET_LENGTH - 3))}...`;
+  const last = text.charCodeAt(SNIPPET_LENGTH - 4);
+  const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_LENGTH - 4 : SNIPPET_LENGTH - 3;
+  return `${text.slice(0, end)}...`;
 }
 
 function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<string> {
@@ -474,12 +421,6 @@ function changeLines(
     case "checks-failed":
       return [`- Checks failed${context.commit}:`, ...listed(change.failed, failedCheckLine)];
     case "checks-finished":
-      // Skipped and neutral checks neither pass nor fail.
-      if (change.failing.length === 0) {
-        return [
-          `- Every check has finished${context.commit}: none failed, and each was skipped or neutral.`,
-        ];
-      }
       return [
         `- Every check has finished${context.commit}: ${change.passed} passed, ${change.failing.length} still failing:`,
         ...listed(change.failing, failedCheckLine),
@@ -617,7 +558,7 @@ export function pullRequestWatchMessage(input: {
   const failed = changes.some(
     (change) =>
       change.kind === "checks-failed" ||
-      (change.kind === "checks-finished" && change.failing.length > 0) ||
+      change.kind === "checks-finished" ||
       change.kind === "conflicting" ||
       change.kind === "needs-rebase" ||
       change.kind === "merge-queue-removed",

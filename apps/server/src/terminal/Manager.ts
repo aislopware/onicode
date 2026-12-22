@@ -40,7 +40,6 @@ import {
   type TerminalSessionStatus,
   type TerminalSummary,
   type TerminalWriteInput,
-  type ProjectId,
   ClaudeSettings,
   CodexSettings,
   ProviderInstanceId,
@@ -49,7 +48,6 @@ import { makeKeyedCoalescingWorker } from "@onicode/shared/KeyedCoalescingWorker
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
-import { shouldExcludeChildProcessEnvKey } from "@onicode/shared/childProcessEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@onicode/shared/shell";
 
@@ -141,6 +139,20 @@ const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
 const DEFAULT_OPEN_ROWS = 30;
+// The tmux/screen/Zellij keys name the multiplexer pane that launched the server,
+// so inheriting them points multiplexer-aware tools at that unrelated pane.
+const TERMINAL_ENV_BLOCKLIST = new Set([
+  "PORT",
+  "ELECTRON_RENDERER_PORT",
+  "ELECTRON_RUN_AS_NODE",
+  "TMUX",
+  "TMUX_PANE",
+  "STY",
+  "WINDOW",
+  "ZELLIJ",
+  "ZELLIJ_SESSION_NAME",
+  "ZELLIJ_PANE_ID",
+]);
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const MAX_TERMINAL_LABEL_LENGTH = 128;
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
@@ -263,13 +275,12 @@ export class TerminalManager extends Context.Service<
 
     readonly hasActiveSubprocess: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
 
-    /** Every session the manager holds, exited ones included. */
-    readonly list: Effect.Effect<ReadonlyArray<TerminalListEntry>>;
-
     readonly subscribe: (
       listener: (event: TerminalEvent) => Effect.Effect<void>,
       registerCleanup?: (stop: () => void) => void,
     ) => Effect.Effect<() => void>;
+
+    readonly listMetadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
 
     readonly subscribeMetadata: (
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
@@ -321,11 +332,6 @@ interface TerminalStartInput {
   readonly rows: number;
 }
 
-/** A session as the server sees it; `projectId` stays off the wire summary. */
-export interface TerminalListEntry extends TerminalSummary {
-  readonly projectId: ProjectId | null;
-}
-
 interface TerminalOutputDeltaEntry {
   readonly sequence: number;
   readonly data: string;
@@ -338,7 +344,6 @@ interface TerminalSessionState {
   terminalId: string;
   cwd: string;
   worktreePath: string | null;
-  projectId: ProjectId | null;
   status: TerminalSessionStatus;
   pid: number | null;
   history: BoundedTerminalHistory;
@@ -464,7 +469,10 @@ function terminalWireLabel(session: TerminalSessionState): string {
   return truncateTerminalWireLabel(getTerminalLabel(session.terminalId));
 }
 
-function snapshot(session: TerminalSessionState): TerminalSessionSnapshot {
+function snapshot(
+  session: TerminalSessionState,
+  supportsSnapshotSequenceState = false,
+): TerminalSessionSnapshot {
   return {
     threadId: session.threadId,
     terminalId: session.terminalId,
@@ -472,7 +480,8 @@ function snapshot(session: TerminalSessionState): TerminalSessionSnapshot {
     worktreePath: session.worktreePath,
     status: session.status,
     pid: session.pid,
-    ...snapshotHistory(session),
+    supportsConditionalWrites: true,
+    ...snapshotHistory(session, supportsSnapshotSequenceState),
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     label: terminalWireLabel(session),
@@ -540,6 +549,7 @@ function incrementalSnapshotHistory(
 function snapshotForAttach(
   session: TerminalSessionState,
   input: {
+    readonly supportsSnapshotSequenceState?: boolean | undefined;
     readonly afterSequence?: number | undefined;
     readonly sessionGeneration?: string | undefined;
     readonly maxHistoryBytes?: number | undefined;
@@ -552,7 +562,7 @@ function snapshotForAttach(
     input.maxHistoryBytes,
   );
   if (delta === null) {
-    return snapshot(session);
+    return snapshot(session, input.supportsSnapshotSequenceState);
   }
   return {
     threadId: session.threadId,
@@ -561,6 +571,7 @@ function snapshotForAttach(
     worktreePath: session.worktreePath,
     status: session.status,
     pid: session.pid,
+    supportsConditionalWrites: true,
     history: delta,
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
@@ -867,13 +878,6 @@ const probeShellExecutable = (paths: ReadonlyArray<string>) =>
         ).unref();
       }),
   );
-
-export const ShellExecutableProbe = Context.Reference<typeof probeShellExecutable>(
-  "@onicode/server/terminal/Manager/ShellExecutableProbe",
-  {
-    defaultValue: () => probeShellExecutable,
-  },
-);
 
 const resolveShellCandidates = Effect.fn("terminal.resolveShellCandidates")(function* (
   shellResolver: () => string,
@@ -1673,12 +1677,15 @@ function unfinishedSequenceReplay(held: string): string {
   return introducer + tail;
 }
 
-function snapshotHistory(session: TerminalSessionState) {
+function snapshotHistory(session: TerminalSessionState, supportsSnapshotSequenceState: boolean) {
   const history = session.history.value();
   const held = session.pendingHistoryControlSequence;
   const oversized = held.startsWith(OVERSIZED_SEQUENCE);
   // A long CSI compacts into a faithful replay, so only strings and oversized prefixes are omitted.
-  if (!oversized && (held.length <= MAX_SNAPSHOT_SEQUENCE_LENGTH || held.startsWith("\u001b["))) {
+  if (
+    !supportsSnapshotSequenceState ||
+    (!oversized && (held.length <= MAX_SNAPSHOT_SEQUENCE_LENGTH || held.startsWith("\u001b[")))
+  ) {
     return { history: history + unfinishedSequenceReplay(held) };
   }
   const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, held, oversized ? 1 : 0);
@@ -1916,6 +1923,17 @@ function toSessionKey(threadId: string, terminalId: string): string {
   return `${threadId}\u0000${terminalId}`;
 }
 
+function shouldExcludeTerminalEnvKey(key: string): boolean {
+  const normalizedKey = key.toUpperCase();
+  if (normalizedKey.startsWith("ONICODE_")) {
+    return true;
+  }
+  if (normalizedKey.startsWith("VITE_")) {
+    return true;
+  }
+  return TERMINAL_ENV_BLOCKLIST.has(normalizedKey);
+}
+
 // Unset names are applied as a set (case-insensitively on Windows), so order and duplicates
 // must not count as a change to the shell environment.
 function normalizedRuntimeUnsetEnv(
@@ -1941,7 +1959,7 @@ function createTerminalSpawnEnv(
   const spawnEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
-    if (shouldExcludeChildProcessEnvKey(key)) continue;
+    if (shouldExcludeTerminalEnvKey(key)) continue;
     if (unset.has(envName(key))) continue;
     if (platform === "win32") {
       const normalizedKey = key.toUpperCase();
@@ -2119,7 +2137,9 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     env: Object.fromEntries(
       Object.entries(resolved).filter((entry): entry is [string, string] => entry[1] !== undefined),
     ),
-    unset: [],
+    unset: (instance.environment ?? []).flatMap((variable) =>
+      typeof variable.value === "string" ? [] : [variable.name],
+    ),
   } satisfies ProviderInstanceTerminalEnvironment;
 });
 
@@ -2184,7 +2204,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const architecture = yield* HostProcess.Architecture;
   const agentScope = yield* AgentScope;
   const resolveExecutable = yield* SpawnExecutableResolution;
-  const probeExecutable = yield* ShellExecutableProbe;
   // Inherit the full environment minus createTerminalSpawnEnv's blocklist; allowlists silently drop user tooling variables.
   const baseEnv = options.env ?? process.env;
   const shellResolver = options.shellResolver ?? (() => defaultShellResolver(platform, baseEnv));
@@ -3390,7 +3409,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         : yield* withShellPreparationTimeout(
             // The default resolver's fs promises cannot be aborted; an injected resolver is kept as given.
             resolveExecutable === SpawnExecutableResolution.defaultValue()
-              ? probeExecutable(
+              ? probeShellExecutable(
                   explicitPath
                     ? [shellCommand]
                     : searchDirectories.map((directory) => path.join(directory, shellCommand)),
@@ -3964,7 +3983,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         terminalId,
         cwd: input.cwd,
         worktreePath: input.worktreePath ?? null,
-        projectId: input.projectId ?? null,
         status: "starting",
         pid: null,
         history,
@@ -4027,7 +4045,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     const liveSession = existing;
     if (input.stopOnSettle !== undefined) liveSession.stopOnSettle = input.stopOnSettle;
-    if (input.projectId !== undefined) liveSession.projectId = input.projectId;
     const nextRuntimeEnv = normalizedRuntimeEnv(input.env);
     const nextRuntimeUnsetEnv = normalizedRuntimeUnsetEnv(input.unsetEnv, platform);
     const currentRuntimeEnv = liveSession.runtimeEnv;
@@ -4090,14 +4107,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return liveSession;
   });
 
-  const openLocked = (input: TerminalOpenInput & LaunchEnvironmentUnset) =>
+  const openLocked = (
+    input: TerminalOpenInput & LaunchEnvironmentUnset,
+    supportsSnapshotSequenceState?: boolean,
+  ) =>
     withTerminalLease(
-      fileSystem,
-      path,
-      input.worktreePath ?? input.cwd,
+      path.resolve(input.worktreePath ?? input.cwd),
       openWithWorkspaceLease(input).pipe(
         Effect.scoped,
-        Effect.map((session) => snapshot(session)),
+        Effect.map((session) => snapshot(session, supportsSnapshotSequenceState)),
       ),
     );
 
@@ -4143,11 +4161,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         terminalId,
         cwd: input.cwd,
       });
-      return yield* Effect.uninterruptible(openLocked(resolvedInput));
+      return yield* Effect.uninterruptible(
+        openLocked(resolvedInput, input.supportsSnapshotSequenceState),
+      );
     }
 
     const session = existing.value;
-    if (input.projectId !== undefined) session.projectId = input.projectId;
     const targetCols = input.cols ?? session.cols;
     const targetRows = input.rows ?? session.rows;
 
@@ -4157,7 +4176,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         terminalId,
         cwd: input.cwd,
       });
-      return yield* Effect.uninterruptible(openLocked(resolvedInput));
+      return yield* Effect.uninterruptible(
+        openLocked(resolvedInput, input.supportsSnapshotSequenceState),
+      );
     }
 
     if (
@@ -4188,15 +4209,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     ),
   );
 
-  const list = readManagerState.pipe(
-    Effect.map((state) =>
-      [...state.sessions.values()].map((session): TerminalListEntry => ({
-        ...summary(session),
-        projectId: session.projectId,
-      })),
-    ),
-  );
-
   const subscribe: TerminalManager["Service"]["subscribe"] = (listener, registerCleanup) =>
     Effect.sync(() => {
       terminalEventListeners.add(listener);
@@ -4217,7 +4229,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     registerCleanup?: (stop: () => void) => void,
     delivered?: DeliveredOutput,
   ) => {
-    const { maxHistoryBytes } = input;
+    const { maxHistoryBytes, supportsSnapshotSequenceState } = input;
     const listener =
       maxHistoryBytes === undefined
         ? rawListener
@@ -4230,7 +4242,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               ...event,
               snapshot: {
                 ...event.snapshot,
-                ...retained,
+                ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
               },
             });
           };
@@ -4404,7 +4416,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     streamSession(
       input,
       getSession(input.threadId, input.terminalId).pipe(
-        Effect.map((session) => (Option.isSome(session) ? snapshot(session.value) : null)),
+        Effect.map((session) =>
+          Option.isSome(session)
+            ? snapshot(session.value, input.supportsSnapshotSequenceState)
+            : null,
+        ),
       ),
       listener,
       registerCleanup,
@@ -5014,8 +5030,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     closeIdle,
     closeOnSettle,
     hasActiveSubprocess,
-    list,
     subscribe,
+    listMetadata,
     subscribeMetadata,
   });
 });

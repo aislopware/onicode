@@ -1,9 +1,9 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { DownloadIcon, PlusIcon } from "~/icons";
+import { DownloadIcon, PlusIcon } from "lucide-react";
 import type { ChangeEvent, DragEvent, UIEvent } from "react";
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import { useEffect, useRef, useState } from "react";
-import { formatBytes } from "@onicode/client-runtime/byteSize";
+import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
 import {
   getCustomThemes,
@@ -28,8 +28,7 @@ import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeSearchSection } from "./ThemeSearchSection";
-import { msg, T, useGT, type M, useMessages } from "gt-react";
-import { getFormattingLocale } from "../../i18n/runtime";
+import { type M, useMessages, msg, T, useGT } from "gt-react";
 
 /**
  * The guard runs on the size before the bytes are ever read: a large file
@@ -44,7 +43,7 @@ const MAX_HIGHLIGHTED_JSON_LENGTH = 20_000;
 function describeOversizedThemeFile(bytes: number, m: M): string | null {
   if (bytes <= MAX_THEME_FILE_BYTES) return null;
   return m(
-    msg`That file is ${{ size: formatBytes(bytes, getFormattingLocale(), m) }}. Theme files are only a few KB, so this one was not read (limit ${{ limit: formatBytes(MAX_THEME_FILE_BYTES, getFormattingLocale(), m) }}).`,
+    msg`That file is ${{ size: formatBytes(bytes) }}. Theme files are only a few KB, so this one was not read (limit ${{ limit: formatBytes(MAX_THEME_FILE_BYTES) }}).`,
   );
 }
 
@@ -124,7 +123,7 @@ function ThemeJsonEditor({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-input bg-card focus-within:outline-ring-inset">
+    <div className="relative overflow-hidden rounded-xl border border-input bg-background shadow-xs/5 focus-within:border-ring focus-within:ring-3 focus-within:ring-inset focus-within:ring-ring/24">
       {isPlainText ? null : (
         <pre
           ref={highlightRef}
@@ -506,8 +505,8 @@ function ThemeImportBody({
             type="file"
           />
         );
-        const defaultChooseLabel = gt`Choose files`;
-        const chooseButton = (label = defaultChooseLabel) => (
+        const chooseFiles = gt`Choose files`;
+        const chooseButton = (label = chooseFiles) => (
           <Button disabled={isReading} size="sm" variant="outline" onClick={openFilePicker}>
             <DownloadIcon />
             {isReading ? gt`Reading…` : label}
@@ -526,7 +525,7 @@ function ThemeImportBody({
         if (conflicts) {
           return (
             <div className="space-y-3">
-              <div className="rounded-xl border border-border p-3">
+              <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
                 <p className="text-sm font-medium">
                   <T>Already installed</T>
                 </p>
@@ -556,7 +555,7 @@ function ThemeImportBody({
             <div
               className={cn(
                 "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-3 py-3 transition-colors",
-                isDropTarget ? "border-ring bg-accent/20" : "border-border",
+                isDropTarget ? "border-ring bg-accent/20" : "border-border/80 bg-muted/20",
               )}
               {...dropHandlers}
             >

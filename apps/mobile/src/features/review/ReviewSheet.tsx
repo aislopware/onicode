@@ -4,10 +4,9 @@ import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { reviewRawPatchForFiles, type ReviewSectionItem } from "./reviewModel";
+import type { ReviewSectionItem } from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
 import {
@@ -361,7 +360,6 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
   readonly onSelectFile: (fileId: string | null) => void;
 }) {
   const { file, selected, onSelectFile } = props;
-  const locale = useFormattingLocale();
   const handlePress = () => {
     onSelectFile(selected ? null : file.id);
   };
@@ -382,12 +380,12 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
         <View className="mt-1 flex-row gap-2">
           {file.additions > 0 ? (
             <Text className="text-2xs font-oni-bold text-adaptive-emerald-700-300">
-              +{formatDiffCount(file.additions, locale)}
+              +{formatDiffCount(file.additions)}
             </Text>
           ) : null}
           {file.deletions > 0 ? (
             <Text className="text-2xs font-oni-bold text-adaptive-rose-700-300">
-              −{formatDiffCount(file.deletions, locale)}
+              −{formatDiffCount(file.deletions)}
             </Text>
           ) : null}
         </View>
@@ -972,7 +970,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
                   </Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} bounces={false}>
                     <Text selectable className="font-mono text-xs leading-relaxed text-foreground">
-                      {reviewRawPatchForFiles(selectedSection.diff ?? "", reviewFiles)}
+                      {selectedSection?.diff ?? ""}
                     </Text>
                   </ScrollView>
                 </ContentBand>

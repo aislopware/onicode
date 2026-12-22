@@ -258,9 +258,6 @@ it.layer(layerTest)("PiDriver maintenance", (it) => {
         yield* fileSystem.chmod(wrapper, 0o755);
         const { spawner } = yield* makePiSpawner();
         const instance = yield* create({ binaryPath: wrapper }).pipe(
-          Effect.provideService(HostProcess.Environment, {
-            PI_CODING_AGENT_DIR: path.join(root, ".pi-agent"),
-          }),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 

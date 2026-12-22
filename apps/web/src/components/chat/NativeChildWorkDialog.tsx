@@ -5,8 +5,8 @@ import type {
   OrchestrationV2NativeChildWork,
   ThreadId,
 } from "@onicode/contracts";
-import { T, useGT, useMessages } from "gt-react";
-import { ListTreeIcon } from "~/icons";
+import { T, useGT } from "gt-react";
+import { ListTreeIcon } from "lucide-react";
 import { useState } from "react";
 
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -65,7 +65,6 @@ function NativeChildWorkContent(props: {
       environmentId: props.environmentId,
       input: { threadId: props.threadId },
     }),
-    useMessages(),
   );
   const children = query.data?.children;
   return (

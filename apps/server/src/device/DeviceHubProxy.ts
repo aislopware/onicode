@@ -1,16 +1,10 @@
 import { requestUrl } from "../requestUrl.ts";
-import { declineSocketCompression } from "../socketCompression.ts";
 // Loopback-only hubs expose shell execution or unauthenticated actions.
 // Proxy with environment read scope for streams and operate scope for input and tuning.
-import {
-  AuthOrchestrationReadScope,
-  AuthOrchestrationOperateScope,
-  DeviceId,
-} from "@onicode/contracts";
+import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import {
   HttpClient,
@@ -69,29 +63,15 @@ const DROPPED_REQUEST_HEADERS = new Set([
   "sec-websocket-protocol",
   "cookie",
   "authorization",
+  "dpop",
   "content-length",
   "accept-encoding",
-  // The client's HTTPS hop (such as Tailscale Serve) makes the hub reject our loopback Origin.
+  // The client's HTTPS hop makes the hub reject our loopback Origin over T3 Connect.
   "x-forwarded-proto",
 ]);
 
 const isWebSocketUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
   request.headers.upgrade?.toLowerCase() === "websocket";
-
-const decodeDeviceId = Schema.decodeUnknownOption(DeviceId);
-
-const routeDeviceId = (hubPath: string, search: URLSearchParams): Option.Option<DeviceId> => {
-  const helper = /^\/vendor\/serve-sim\/helper\/([^/]+)\//.exec(hubPath);
-  if (helper) {
-    try {
-      return decodeDeviceId(decodeURIComponent(helper[1]!));
-    } catch {
-      return Option.none();
-    }
-  }
-  const device = search.get("device");
-  return device === null ? Option.none() : decodeDeviceId(device);
-};
 
 const forwardHeaders = (request: HttpServerRequest.HttpServerRequest, origin: string) => {
   const headers: Record<string, string> = {};
@@ -124,7 +104,6 @@ const proxyWebSocket = Effect.fn("DeviceHubProxy.proxyWebSocket")(function* (
   protocols: ReadonlyArray<string> = [],
   headers: Readonly<Record<string, string>> = {},
 ) {
-  declineSocketCompression(request);
   const transport = NodeHttpServerRequest.toIncomingMessage(request).socket;
   const client = yield* request.upgrade;
   const upstream = yield* Socket.makeWebSocket(upstreamUrl, {
@@ -152,19 +131,10 @@ const pumpFrames =
   /* Frame pumping runs continuously; a span per frame stream adds no diagnostic value. */
   Effect.fnUntraced(function* (source: Socket.Socket, sink: Socket.Writer) {
     const { pull } = yield* source.reader;
-    return yield* Effect.forever(Effect.flatMap(pull, sink.writeAll)).pipe(
-      Effect.tapError(({ reason }) =>
-        reason._tag === "SocketCloseError"
-          ? sink.write(new Socket.CloseEvent(sendableCloseCode(reason.code), reason.closeReason))
-          : Effect.void,
-      ),
-    );
+    while (true) {
+      yield* sink.writeAll(yield* pull);
+    }
   });
-
-// 1005, 1006 and 1015 only report a received close and cannot be sent. A received reason
-// already fits the 123-byte limit.
-const sendableCloseCode = (code: number) =>
-  code === 1005 ? 1000 : code === 1006 || code === 1015 ? 1011 : code;
 
 const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
   request: HttpServerRequest.HttpServerRequest,
@@ -277,14 +247,9 @@ const handler = Effect.gen(function* () {
   // Hosts with several upstreams (one per cloud session) route and authenticate requests themselves.
   const routed = ready.upstream ? yield* ready.upstream(hubPath, upstreamSearch) : undefined;
   if (routed === null) {
-    // A host that ends devices itself (e.g. a device lease at its maximum age) may still list a
-    // session on a device it no longer routes; reconcile in the background so the 404 returns now.
-    if (ready.devices.endsDevices) {
-      const deviceId = routeDeviceId(hubPath, upstreamSearch);
-      if (Option.isSome(deviceId)) {
-        yield* devices.reconcileEndedDevices(ready.hostId, deviceId.value);
-      }
-    }
+    // A host that ends devices itself (a Simlock lease at its maximum age) may still list a
+    // session on a device it no longer routes; refresh it so every client drops that session.
+    if (ready.devices.endsDevices) yield* devices.retryHost(ready.hostId).pipe(Effect.ignore);
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
   const upstreamUrl = routed?.url ?? `${ready.hub.origin}${hubPath}${search}`;

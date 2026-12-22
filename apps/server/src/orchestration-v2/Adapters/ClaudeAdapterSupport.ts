@@ -5,8 +5,6 @@ import type {
   Options as ClaudeQueryOptions,
   PermissionMode,
   Query as ClaudeQuery,
-  SDKControlGetContextUsageResponse,
-  SDKControlInitializeResponse,
   SDKMessage,
   SDKUserMessage,
   Settings as ClaudeSdkSettings,
@@ -37,27 +35,18 @@ import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
-import type * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
-import type * as HubExecControl from "../../codeMode/HubExecControl.ts";
 import type * as ServerConfig from "../../config.ts";
 import type * as PortScanner from "../../preview/PortScanner.ts";
 import { claudeLaunchArgParseOptions } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
-import type * as ClaudeSessionSettings from "./ClaudeSessionSettings.ts";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 /** The query exited before the turn attached, so the prompt was never offered. */
 export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
   "Claude provider query ended before the turn could start.";
 export const CLAUDE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CLAUDE_PROVIDER);
-
-export const claudeViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
-  timeoutMs: 10 * 60 * 1000,
-  invalidated,
-});
 
 export const ClaudeProviderCapabilities = {
   sessions: {
@@ -78,7 +67,6 @@ export const ClaudeProviderCapabilities = {
     exposesNativeThreadId: true,
   },
   turns: {
-    supportsNativeGoals: true,
     exposesNativeTurnId: false,
     emitsTurnStarted: true,
     emitsTurnCompleted: true,
@@ -86,7 +74,6 @@ export const ClaudeProviderCapabilities = {
     supportsNativeResume: true,
     supportsActiveSteering: true,
     activeSteeringInterruptsTools: false,
-    activeSteeringConfirmsRead: true,
     // A "next" steer waits in Claude Code until the compaction ends, then joins the same turn.
     activeSteeringDuringCompaction: true,
     supportsSteeringByInterruptRestart: false,
@@ -163,6 +150,12 @@ export const ClaudeProviderCapabilities = {
 
 export type ClaudeFlagSettings = Parameters<ClaudeQuery["applyFlagSettings"]>[0];
 
+export interface ClaudePermissionRule {
+  readonly behavior: "allow" | "deny" | "ask";
+  readonly rule: string;
+  readonly notInEffect?: boolean | undefined;
+}
+
 export type ClaudeAgentSdkThreadIdentity =
   | {
       readonly sessionId: string;
@@ -187,8 +180,6 @@ export interface ClaudeAgentSdkQueryOpenInput {
   /** A helper process beside the thread's agent: Force stop and OOM reports keep the agent's. */
   readonly untracked?: true;
   readonly options: ClaudeAgentSdkQueryOptions;
-  /** Regional transcript home for read-only history workers; never passed to the CLI spawn. */
-  readonly transcriptHome?: string;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
@@ -205,23 +196,23 @@ export interface ClaudeAgentSdkQuerySession {
   readonly applyFlagSettings: (
     settings: ClaudeFlagSettings,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  /** Resolves with the mode now in effect when Claude Code names it; it can differ from `mode`. */
   readonly setPermissionMode: (
     mode: PermissionMode,
-  ) => Effect.Effect<PermissionMode | undefined, ClaudeAgentSdkQueryRunnerError>;
+  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly renameSession: (title: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  /** Tells Claude Code the person is typing the next prompt. Absent when the runner cannot say so. */
-  readonly draftActivity?: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly stopTask: (taskId: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly backgroundTasks: (
     toolUseId: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
-  /** Takes back a prompt Claude queued but has not started. False once Claude is reading it. */
-  readonly cancelQueuedMessage?: (
-    uuid: string,
-  ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
   readonly mcpServerStatus: Effect.Effect<
     ReadonlyArray<ClaudeMcpServerStatus>,
+    ClaudeAgentSdkQueryRunnerError
+  >;
+  readonly readMcpResource: (input: {
+    readonly server: string;
+    readonly uri: string;
+  }) => Effect.Effect<
+    { readonly contents: ReadonlyArray<unknown> },
     ClaudeAgentSdkQueryRunnerError
   >;
   /** Starts an MCP server's sign-in. The CLI never opens a browser; null means none is needed. */
@@ -236,33 +227,20 @@ export interface ClaudeAgentSdkQuerySession {
   readonly reconnectMcpServer: (
     server: string,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  readonly getContextUsage: Effect.Effect<
-    SDKControlGetContextUsageResponse,
-    ClaudeAgentSdkQueryRunnerError
-  >;
+  /** Runs an MCP tool without a model turn and returns the server's raw `CallToolResult`. */
+  readonly callMcpTool: (input: {
+    readonly tool: string;
+    readonly arguments: Record<string, unknown>;
+  }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   /** Where Claude auto-compacts this session, or undefined with auto-compaction off. */
   readonly autoCompactThreshold?: Effect.Effect<number | undefined, ClaudeAgentSdkQueryRunnerError>;
   readonly claimBackgroundCompaction?: Effect.Effect<boolean>;
-  /** Untyped dialog replies; ClaudeSessionSettings decodes them. */
-  readonly sessionDialog: (
-    subtype: ClaudeSessionSettings.ClaudeSessionDialog,
-  ) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
-  readonly initializationResult: Effect.Effect<
-    SDKControlInitializeResponse,
+  readonly listPermissionRules: Effect.Effect<
+    ReadonlyArray<ClaudePermissionRule>,
     ClaudeAgentSdkQueryRunnerError
   >;
-  readonly reloadOutputStyles: Effect.Effect<ReadonlyArray<string>, ClaudeAgentSdkQueryRunnerError>;
-  readonly toggleMcpServer: (
-    server: string,
-    enabled: boolean,
-  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  readonly clearMcpServerAuth: (
-    server: string,
-  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  /** Forcefully terminates the underlying CLI process when graceful close does not finish. */
-  readonly forceKill?: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
   /** User MCP servers left out after Claude never finished registering them. */
@@ -353,9 +331,7 @@ export type ClaudeAdapterDriverEnv =
   | McpProviderSessions.McpProviderSessions
   | Path.Path
   | ProviderInstallationGate.ProviderInstallationGate
-  | ServerConfig.ServerConfig
-  | HubExecControl.HubExecControl
-  | CodeModeDirs.CodeModeDirs;
+  | ServerConfig.ServerConfig;
 
 export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
@@ -364,7 +340,7 @@ export const layerQueryRunner: Layer.Layer<
 > = Layer.effect(
   ClaudeAgentSdkQueryRunner,
   Effect.gen(function* () {
-    const services = yield* Effect.context<ClaudeQueryRunnerLayerEnv | Scope.Scope>();
+    const services = yield* Effect.context<ClaudeQueryRunnerLayerEnv>();
     let loaded: ClaudeAgentSdkQueryRunnerShape | undefined;
 
     const cache = yield* Cache.makeWith(

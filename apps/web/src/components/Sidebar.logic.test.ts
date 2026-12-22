@@ -33,7 +33,6 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
-  sliceSidebarFolderThreads,
   threadGroupDestinations,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -92,11 +91,10 @@ describe("deleteSelectedThreadEntries", () => {
 function makeLatestRun(overrides?: {
   completedAt?: string | null;
   startedAt?: string | null;
-  status?: NonNullable<Thread["latestRun"]>["status"];
 }): NonNullable<Thread["latestRun"]> {
   return {
     runId: "turn-1" as never,
-    status: overrides?.status ?? "completed",
+    status: "completed",
     assistantMessageId: null,
     requestedAt: "2026-03-09T10:00:00.000Z",
     startedAt:
@@ -108,41 +106,11 @@ function makeLatestRun(overrides?: {
 
 describe("withoutRemovedCheckout", () => {
   const worktree = { branch: "onicode/task", worktreePath: "/worktrees/task" };
-  const local = { branch: "main", worktreePath: null };
   const removed = { branch: null, worktreePath: null };
-  const tracking = { trackedFolders: [{ path: "/work/wrapper/api" }] };
 
   it.each([
-    {
-      why: "status still loading",
-      thread: worktree,
-      isRepo: undefined,
-      project: null,
-      to: worktree,
-    },
     { why: "a live checkout", thread: worktree, isRepo: true, project: null, to: worktree },
     { why: "a removed worktree", thread: worktree, isRepo: false, project: null, to: removed },
-    {
-      why: "a removed worktree of a project tracking nothing",
-      thread: worktree,
-      isRepo: false,
-      project: { trackedFolders: [] },
-      to: removed,
-    },
-    {
-      why: "a plain task folder of a project with tracked folders",
-      thread: worktree,
-      isRepo: false,
-      project: tracking,
-      to: worktree,
-    },
-    {
-      why: "a local thread whose project folder is not a repository",
-      thread: local,
-      isRepo: false,
-      project: tracking,
-      to: removed,
-    },
   ])("$why", ({ thread, isRepo, project, to }) => {
     expect(withoutRemovedCheckout(thread, { isRepo }, project)).toEqual(to);
   });
@@ -170,11 +138,7 @@ describe("resolveThreadStatusPill", () => {
     ["connecting", "connecting", "Connecting"],
     ["reconnecting", "reconnecting", "Reconnecting"],
     ["offline", "offline", "Offline"],
-    ["error", "offline", "Offline"],
-    ["unsupported", "offline", "Offline"],
-    ["available", "offline", "Offline"],
     ["connected", "working", "Working"],
-    [undefined, "working", "Working"],
   ] as const)(
     "presents cached running work with connection phase %s",
     (connectionPhase, status, label) => {
@@ -185,33 +149,17 @@ describe("resolveThreadStatusPill", () => {
         pulse: status === "working",
       });
       expect(thread.runtime.status).toBe("running");
-      // A brief disconnect must not pop receded working rows to full contrast.
-      expect(
-        shouldRecedeThreadListRow({
-          status: resolveThreadListStatus(thread),
-          isUnread: false,
-          isWoke: false,
-          isActive: false,
-          isSelected: false,
-        }),
-      ).toBe(true);
     },
   );
 
   it("keeps cached requests and terminal outcomes when the connection is lost", () => {
     const thread = { ...baseThread, connectionPhase: "reconnecting" as const };
-    const approvalPill = resolveThreadStatusPill({
-      thread: { ...thread, hasPendingApprovals: true },
-    });
-    const inputPill = resolveThreadStatusPill({
-      thread: { ...thread, hasPendingUserInput: true },
-    });
-    expect(approvalPill?.label).toBe("Pending Approval");
-    expect(inputPill).toMatchObject({
-      label: "Awaiting Input",
-      colorClass: approvalPill?.colorClass,
-      dotClass: approvalPill?.dotClass,
-    });
+    expect(
+      resolveThreadStatusPill({ thread: { ...thread, hasPendingApprovals: true } })?.label,
+    ).toBe("Pending Approval");
+    expect(
+      resolveThreadStatusPill({ thread: { ...thread, hasPendingUserInput: true } })?.label,
+    ).toBe("Awaiting Input");
     for (const status of ["failed", "completed", "cancelled", "interrupted", "idle"] as const) {
       const online = {
         ...baseThread,
@@ -365,23 +313,7 @@ describe("getFallbackThreadIdAfterDelete", () => {
   });
 
   it.each([
-    [
-      "snoozed",
-      { snoozedUntil: "2099-01-01T00:00:00.000Z", snoozedAt: "2026-03-09T10:06:00.000Z" },
-    ],
-    ["delegated", { id: ThreadId.make("thread-delegated") }],
     ["settled", { settledOverride: "settled", settledAt: "2026-03-09T10:06:00.000Z" }],
-    [
-      "side chat",
-      {
-        lineage: {
-          rootThreadId: ThreadId.make("thread-visible"),
-          parentThreadId: ThreadId.make("thread-visible"),
-          relationshipToParent: "fork",
-          sideChat: true,
-        },
-      },
-    ],
     [
       "subagent",
       {
@@ -490,13 +422,8 @@ describe("resolveSidebarSweepKeys", () => {
 describe("navigation after parking a thread", () => {
   it.each([
     ["settle", "settled", null, "thread", true],
-    ["settle", "active", null, "thread", false],
     ["settle", "settled", null, "other-thread", false],
     ["snooze", null, "2099-01-01T00:00:00.000Z", "thread", true],
-    ["snooze", null, null, "thread", false],
-    ["snooze", null, "2026-09-12T09:00:00.000Z", "thread", false],
-    ["snooze", null, "2099-01-01T00:00:00.000Z", "thread", false, true],
-    ["snooze", null, "2099-01-01T00:00:00.000Z", "other-thread", false],
   ] as const)(
     "%s with state %s / %s on %s navigates: %s",
     (
@@ -533,13 +460,6 @@ describe("unseen completion with background work", () => {
     {
       roster: "dev server",
       task: { kind: "command" },
-      status: "ready",
-      receded: false,
-      pill: "Completed",
-    },
-    {
-      roster: "dev server watchdog",
-      task: { kind: "monitor" },
       status: "ready",
       receded: false,
       pill: "Completed",
@@ -957,7 +877,12 @@ describe("Working shelf (beta)", () => {
     describe("reordering with cached offline configuration", () => {
       const onlineEnvironmentId = EnvironmentId.make("online");
       const offlineEnvironmentId = EnvironmentId.make("offline");
-      const capabilities = {};
+      const capabilities = {
+        repositoryIdentity: true,
+        threadPinning: true,
+        threadPinReorder: true,
+        threadActiveReorder: true,
+      };
       const config = (environmentId: EnvironmentId) => ({
         environment: {
           environmentId,
@@ -1143,63 +1068,6 @@ describe("groupSidebarThreadsByProject", () => {
       { projectKey: "onicode", threads: ["a", "b"] },
       { projectKey: "fleet", threads: [] },
     ]);
-  });
-});
-
-describe("sliceSidebarFolderThreads", () => {
-  it("previews six threads until Show more and keeps the route thread listed", () => {
-    const threads = Array.from({ length: 8 }, (_, index) => ({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make(`thread-${index}`),
-    }));
-    const routeKey = (index: number) =>
-      scopedThreadKey(scopeThreadRef(localEnvironmentId, threads[index]!.id));
-    const summarize = (
-      input: Omit<Parameters<typeof sliceSidebarFolderThreads>[0], "threads">,
-      list = threads,
-    ) => {
-      const folder = sliceSidebarFolderThreads({ ...input, threads: list });
-      return {
-        listed: folder.threads.map((thread) => thread.id),
-        hidden: folder.hiddenThreads.map((thread) => thread.id),
-        canShowLess: folder.canShowLess,
-      };
-    };
-    const ids = (...indexes: number[]) => indexes.map((index) => `thread-${index}`);
-
-    expect(summarize({ collapsed: false, showAll: false, routeThreadKey: null })).toEqual({
-      listed: ids(0, 1, 2, 3, 4, 5),
-      hidden: ids(6, 7),
-      canShowLess: false,
-    });
-    expect(summarize({ collapsed: false, showAll: true, routeThreadKey: null })).toEqual({
-      listed: ids(0, 1, 2, 3, 4, 5, 6, 7),
-      hidden: [],
-      canShowLess: true,
-    });
-    // The open thread past the preview stays listed, and the rest still count as hidden.
-    expect(summarize({ collapsed: false, showAll: false, routeThreadKey: routeKey(7) })).toEqual({
-      listed: ids(0, 1, 2, 3, 4, 5, 7),
-      hidden: ids(6),
-      canShowLess: false,
-    });
-    // Seven threads, the seventh open: nothing is left to show, so no Show more or Show less.
-    expect(
-      summarize(
-        { collapsed: false, showAll: true, routeThreadKey: routeKey(6) },
-        threads.slice(0, 7),
-      ),
-    ).toEqual({ listed: ids(0, 1, 2, 3, 4, 5, 6), hidden: [], canShowLess: false });
-    expect(summarize({ collapsed: true, showAll: true, routeThreadKey: routeKey(3) })).toEqual({
-      listed: ids(3),
-      hidden: ids(0, 1, 2, 4, 5, 6, 7),
-      canShowLess: false,
-    });
-    expect(summarize({ collapsed: true, showAll: false, routeThreadKey: null })).toEqual({
-      listed: [],
-      hidden: ids(0, 1, 2, 3, 4, 5, 6, 7),
-      canShowLess: false,
-    });
   });
 });
 

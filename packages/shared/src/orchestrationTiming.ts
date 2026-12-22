@@ -5,20 +5,15 @@ export function deriveSubagentElapsedMs(
     readonly status: OrchestrationV2Subagent["status"];
     readonly startedAt: string | null;
     readonly completedAt: string | null;
-    /** Fallback end timestamp for legacy idle ACP subagent rows saved without `completedAt`. */
-    readonly updatedAt?: string | null | undefined;
   },
   nowMs: number,
 ): number | null {
   if (agent.startedAt === null) return null;
-  const endIso = isOrchestrationV2WorkActive(agent.status)
-    ? null
-    : (agent.completedAt ?? (agent.status === "idle" ? (agent.updatedAt ?? null) : null));
   const end = isOrchestrationV2WorkActive(agent.status)
     ? nowMs
-    : endIso === null
+    : agent.completedAt === null
       ? null
-      : Date.parse(endIso);
+      : Date.parse(agent.completedAt);
   if (end === null) return null;
   const start = Date.parse(agent.startedAt);
   return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null;

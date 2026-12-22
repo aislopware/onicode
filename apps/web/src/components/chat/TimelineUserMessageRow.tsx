@@ -1,10 +1,8 @@
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
-import { browserCanPlayAudio } from "../files/AudioPreview";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@onicode/shared/filePreview";
-import { markdownMathRanges, type MarkdownExtensions } from "~/markdown/wordsHast";
-import { composerFoldSummary } from "@onicode/shared/composerInlineTokens";
 import { voiceMessageDuration } from "@onicode/shared/speech";
+import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
@@ -12,39 +10,23 @@ import {
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
-  type ScopedThreadRef,
   type ServerProviderSkill,
   ThreadId,
 } from "@onicode/contracts";
-import { useAtomValue } from "@effect/atom-react";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@onicode/client-runtime/state/runtime";
-import {
-  deriveThreadQueueWorkflowState,
-  oldestWaitingSteer,
-} from "@onicode/client-runtime/state/thread-workflows";
-import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@onicode/client-runtime/user-message";
-import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { Link } from "@tanstack/react-router";
-import { useQuietThreadProjection, useQuietThreadShellSelector } from "../../state/entities";
+import { useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
-import { threadEnvironment } from "../../state/threads";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { shortcutLabelForCommand } from "../../keybindings";
-import { toastManager } from "../ui/toast";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@onicode/shared/composerContextReferences";
-import { memo, use, useRef, useState, type ReactNode } from "react";
+import { composerFileLinksToPlainText } from "@onicode/shared/composerInlineTokens";
+import { memo, use, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -58,19 +40,17 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import {
   ArrowRightIcon,
-  ArrowUpIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
-  HourglassIcon,
-  type IconComponent,
+  type LucideIcon,
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
   PencilIcon,
   LinkIcon,
-} from "~/icons";
+} from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
@@ -86,9 +66,11 @@ import {
   SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
   SnapShotAttachmentDetails,
 } from "./SnapShotAttachmentDetails";
+import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
+import { formatBytes } from "../../lib/formatBytes";
 import {
   asKnownContextRecord,
   resolveUserMessageContext,
@@ -197,7 +179,6 @@ function UserFileCard({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
   const pastedText = file.source?._tag === "pasted-text";
   const label = userMessageFileLabel(file, m);
   const extension =
@@ -221,7 +202,7 @@ function UserFileCard({
           ) : (
             <>
               {!pastedText && `${extension} · `}
-              {formatAttachmentSize(file.sizeBytes, locale, m)}
+              {formatBytes(file.sizeBytes)}
             </>
           )}
         </span>
@@ -249,7 +230,7 @@ function UserFileCard({
             type="button"
             aria-label={gt`Preview ${{ label }}`}
             onClick={() => ctx.onFileOpen(file)}
-            className="group/file focus-visible:ring-ring flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
+            className="group/file focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
           >
             {identity}
           </button>
@@ -359,7 +340,7 @@ function UserVideoAttachment({
           "flex aspect-[4/3] w-full items-center justify-center bg-black px-2 py-3 text-center text-2xs text-white/70",
           standalone
             ? cn(MEDIA_EDGE_CLASS_NAME, "rounded-2xl", cornerClassName)
-            : "rounded-lg border border-border",
+            : "rounded-lg border border-border/80",
         )}
       >
         {file.name}
@@ -380,10 +361,13 @@ function UserVideoAttachment({
         if (preview) ctx.onImageExpand(preview);
       }}
       className="block aspect-[4/3] w-full"
-      videoClassName={cn("aspect-auto size-full", !standalone && "rounded-lg border border-border")}
+      videoClassName={cn(
+        "aspect-auto size-full",
+        !standalone && "rounded-lg border border-border/80",
+      )}
       stateClassName={cn(
         "aspect-auto min-h-full bg-black text-white",
-        !standalone && "rounded-lg border border-border",
+        !standalone && "rounded-lg border border-border/80",
       )}
       onRetry={asset ? refreshAssetUrl : undefined}
       actionsSource={asset ? { kind: "video", name: file.name, src, asset } : undefined}
@@ -492,7 +476,8 @@ function AutomationMessageRow({
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
   const summary =
     useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    composerFoldSummary(text, markdownMathRanges);
+    text.trim().split(/\r?\n/, 1)[0] ??
+    "";
 
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
@@ -505,12 +490,7 @@ function AutomationMessageRow({
       row.message.inputIntent === "promoted_queued_to_steer" ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
-          messageId={row.message.id}
           unread={row.projectedItem?.item.status === "pending"}
-          sentNow={
-            row.projectedItem?.item.type === "user_message" &&
-            row.projectedItem.item.sentNow === true
-          }
         />
       ) : null}
       <div
@@ -553,7 +533,7 @@ function AutomationMessageRow({
               <Link
                 to="/settings/scheduled-tasks"
                 search={{ environmentId: ctx.activeThreadEnvironmentId, taskId: scheduledTaskId }}
-                className="rounded-sm text-xs text-muted-foreground outline-none hover:underline focus-visible:outline-ring-inset"
+                className="rounded-sm text-xs text-muted-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <T>Open automation</T>
               </Link>
@@ -595,7 +575,7 @@ export function useScheduledTaskTitle(
 }
 
 export function FoldedMessageHeader(props: {
-  icon: IconComponent;
+  icon: LucideIcon;
   label: string;
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;
@@ -610,7 +590,7 @@ export function FoldedMessageHeader(props: {
       aria-expanded={props.expanded}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm outline-none focus-visible:outline-ring-inset"
+      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
     >
       <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
       <span
@@ -661,7 +641,6 @@ function UserTimelineRow({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   // A linked environment's agent sent it from a thread there.
@@ -688,9 +667,7 @@ function UserTimelineRow({
   const userAudio = userFiles.filter(
     (file) =>
       voiceMessageDuration(file) !== null ||
-      (file.downloadable !== false &&
-        filePreviewKind(file) === "audio" &&
-        browserCanPlayAudio(file)),
+      (file.downloadable !== false && filePreviewKind(file) === "audio"),
   );
   const otherUserFiles = userFiles.filter(
     (file) => !isVideoAttachment(file) && !userAudio.includes(file),
@@ -755,13 +732,18 @@ function UserTimelineRow({
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
     !folded &&
+    userMessage.attribution !== "guest" &&
     resolvedContext.text.trim() === "" &&
     userAudio.length === 0 &&
     unchippedFiles.length === 0 &&
     unknownAttachments.length === 0 &&
     regularImages.length + userVideos.length > 0;
   // Media sent with words sits above the bubble as its own shape, like a chat app.
-  const mediaAboveText = !folded && !mediaOnly && regularImages.length + userVideos.length > 0;
+  const mediaAboveText =
+    !folded &&
+    userMessage.attribution !== "guest" &&
+    !mediaOnly &&
+    regularImages.length + userVideos.length > 0;
   const standaloneMedia = mediaOnly || mediaAboveText;
   // A lone image keeps its own shape; a 4:3 crop hides most of a wide screenshot.
   const loneImage = standaloneMedia && userVideos.length === 0 && regularImages.length === 1;
@@ -779,6 +761,7 @@ function UserTimelineRow({
   // Files sent without words show as cards, not as a bubble around a name chip.
   const fileCardsOnly =
     !folded &&
+    userMessage.attribution !== "guest" &&
     otherUserFiles.length > 0 &&
     regularImages.length + userVideos.length + userAudio.length + unknownAttachments.length === 0 &&
     replaceComposerContextReferences(resolvedContext.text, (reference) =>
@@ -792,6 +775,7 @@ function UserTimelineRow({
     ).trim() === "";
   const audioOnly =
     !folded &&
+    userMessage.attribution !== "guest" &&
     userAudio.length > 0 &&
     regularImages.length + userVideos.length + otherUserFiles.length + unknownAttachments.length ===
       0 &&
@@ -805,7 +789,12 @@ function UserTimelineRow({
         : reference.label,
     ).trim() === "";
   // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
-  const filesAboveText = !folded && !fileCardsOnly && !audioOnly && otherUserFiles.length > 0;
+  const filesAboveText =
+    !folded &&
+    userMessage.attribution !== "guest" &&
+    !fileCardsOnly &&
+    !audioOnly &&
+    otherUserFiles.length > 0;
   const fileCopyMarkdown = (file: ChatFileAttachment) =>
     attachmentReferences.find((reference) => reference.attachmentId === file.id)?.source;
   const plainText = replaceComposerContextReferences(
@@ -813,6 +802,14 @@ function UserTimelineRow({
     (reference) => reference.label,
   );
   const promptLink = promptLinkFor(plainText);
+  const foldSummary = folded
+    ? composerFileLinksToPlainText(
+        plainText
+          .split(/\r?\n/)
+          .find((line) => line.trim().length > 0)
+          ?.trim() ?? "",
+      ).trim()
+    : "";
   const mediaCopyRecords = mediaOnly
     ? resolvedContext.records.flatMap((record) => {
         const known = asKnownContextRecord(record);
@@ -986,7 +983,7 @@ function UserTimelineRow({
                       )
                     : standaloneMedia
                       ? cn(MEDIA_EDGE_CLASS_NAME, "aspect-[4/3] overflow-hidden rounded-2xl")
-                      : "aspect-[4/3] overflow-hidden rounded-lg border border-border",
+                      : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
             )}
           >
             {image.previewUrl ? (
@@ -1027,7 +1024,7 @@ function UserTimelineRow({
             ) : (
               <div
                 className={cn(
-                  "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground",
+                  "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground/70",
                   loneImage && "h-48 w-64 max-w-full",
                   collage && "h-full",
                 )}
@@ -1133,21 +1130,25 @@ function UserTimelineRow({
       data-user-message-attribution={folded ? "agent" : undefined}
     >
       {userMessage.attribution === "onicode" ? (
-        <p className="me-1 text-2xs text-muted-foreground" data-user-message-attribution="onicode">
+        <p
+          className="me-1 text-2xs text-muted-foreground/70"
+          data-user-message-attribution="onicode"
+        >
           <T>Sent by Onicode</T>
         </p>
+      ) : null}
+      {/* The row's heading already names the guest for screen readers. */}
+      {userMessage.guestName !== undefined ? (
+        <div aria-hidden>
+          <GuestMessageName name={userMessage.guestName} />
+        </div>
       ) : null}
       {(row.message.inputIntent === "steer" ||
         row.message.inputIntent === "promoted_queued_to_steer") &&
       !row.continuesSteer ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
-          messageId={row.message.id}
           unread={row.projectedItem?.item.status === "pending"}
-          sentNow={
-            row.projectedItem?.item.type === "user_message" &&
-            row.projectedItem.item.sentNow === true
-          }
         />
       ) : null}
       {mediaAboveText ? (
@@ -1182,7 +1183,9 @@ function UserTimelineRow({
           (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
           BUBBLE_CHIP_CLASS_NAME,
-          !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
+          userMessage.attribution === "guest"
+            ? guestBubbleClassName(false)
+            : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
           !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
           folded && expanded && "w-full",
         )}
@@ -1191,7 +1194,11 @@ function UserTimelineRow({
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
         {mediaAboveText || filesAboveText ? null : (
           <MessageAuthorHeading>
-            {folded ? senderLabel : gt({ context: "author of the user's own message" })`You`}
+            {folded
+              ? senderLabel
+              : userMessage.guestName === undefined
+                ? gt({ context: "author of the user's own message" })`You`
+                : gt`${{ name: userMessage.guestName }} (guest)`}
           </MessageAuthorHeading>
         )}
         {folded ? (
@@ -1199,7 +1206,7 @@ function UserTimelineRow({
             icon={MessagesSquareIcon}
             label={senderLabel}
             fitLabel={!senderTitle}
-            summary={composerFoldSummary(plainText, markdownMathRanges)}
+            summary={foldSummary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
           />
@@ -1269,7 +1276,7 @@ function UserTimelineRow({
                               {file.downloadable === false ? (
                                 <T>Sending…</T>
                               ) : (
-                                formatAttachmentSize(file.sizeBytes, locale, m)
+                                formatBytes(file.sizeBytes)
                               )}
                             </span>
                           ) : null}
@@ -1283,7 +1290,7 @@ function UserTimelineRow({
                             type="button"
                             aria-label={gt`Preview ${{ label }}`}
                             onClick={() => ctx.onFileOpen(file)}
-                            className="focus-visible:ring-ring flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
+                            className="focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
                           >
                             {fileIdentity}
                             <EyeIcon className="size-4 shrink-0" />
@@ -1381,129 +1388,32 @@ const ACTIONS_REVEAL_CLASS_NAME =
 
 function UserMessageIntentMarker({
   intent,
-  messageId,
   unread,
-  sentNow,
 }: {
   readonly intent: "steer" | "promoted_queued_to_steer";
-  readonly messageId: MessageId;
   readonly unread: boolean;
-  readonly sentNow: boolean;
-}) {
-  const ctx = use(TimelineRowCtx);
-  const gt = useGT();
-  return (
-    <div
-      className="me-1 flex h-4 items-center justify-end gap-1 text-xs leading-none text-muted-foreground"
-      data-user-message-intent={intent}
-    >
-      <SharedTooltipTrigger
-        render={<span className="flex items-center gap-1" />}
-        label={
-          unread
-            ? sentNow
-              ? gt`Making room for the agent to read this now.`
-              : gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
-            : intent === "promoted_queued_to_steer"
-              ? gt`Originally queued, then promoted to steer the active turn`
-              : gt`Steered the active turn`
-        }
-      >
-        <Redo2Icon aria-hidden="true" className="size-3" />
-        <span aria-hidden={unread}>
-          {gt({ context: "noun, a message that steers the running turn" })`Steer`}
-        </span>
-        {unread ? (
-          <span className="sr-only">
-            {sentNow ? gt`Steer · sending now` : gt`Steer · waiting to be read`}
-          </span>
-        ) : null}
-      </SharedTooltipTrigger>
-      {/* Like a queued row: Send now while it can act, otherwise the wait it is in. */}
-      {!unread ? null : !sentNow && ctx.canOperateThread && ctx.threadRef !== null ? (
-        <SendSteerNowButton threadRef={ctx.threadRef} messageId={messageId} />
-      ) : (
-        <span aria-hidden="true" className="flex items-center gap-1 px-1">
-          <HourglassIcon className="size-3" />
-          {sentNow
-            ? gt({ context: "status of a steer the user pushed to the agent" })`Sending now`
-            : gt({ context: "status of a steer the agent has not read yet" })`Waiting`}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function SendSteerNowButton({
-  threadRef,
-  messageId,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly messageId: MessageId;
 }) {
   const gt = useGT();
-  const m = useMessages();
-  const sendSteerNow = useAtomCommand(threadEnvironment.sendSteerNow);
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const projection = useQuietThreadProjection(threadRef)?.projection;
-  const [sending, setSending] = useState(false);
-  const sendingRef = useRef(false);
-  const shortcutLabel =
-    projection &&
-    oldestWaitingSteer(projection.turnItems)?.messageId === messageId &&
-    !deriveThreadQueueWorkflowState(projection).queuedRuns.some((run) => !run.awaitsCompaction)
-      ? shortcutLabelForCommand(keybindings, "thread.steerQueuedMessage", {
-          context: { terminalFocus: false },
-        })
-      : null;
-
-  const send = async () => {
-    if (sendingRef.current) return;
-    sendingRef.current = true;
-    setSending(true);
-    const result = await sendSteerNow({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, messageId },
-    });
-    sendingRef.current = false;
-    setSending(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: gt`Could not send steer now`,
-        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-      });
-    }
-  };
-
   return (
     <SharedTooltipTrigger
       render={
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost-muted"
-          // The marker row stays h-4 so the timeline doesn't shift when the steer is read.
-          className="-my-1"
-          disabled={sending}
-          onClick={() => void send()}
+        <div
+          className="me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground"
+          data-user-message-intent={intent}
         />
       }
       label={
-        <>
-          <div>
-            {gt`Send now`}
-            {shortcutLabel ? ` (${shortcutLabel})` : ""}
-          </div>
-          <div>
-            {gt`Moves running commands and subagents to the background, or stops the current step, so the agent reads this now.`}
-          </div>
-        </>
+        unread
+          ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
+          : intent === "promoted_queued_to_steer"
+            ? gt`Originally queued, then promoted to steer the active turn`
+            : gt`Steered the active turn`
       }
     >
-      <ArrowUpIcon />
-      {gt`Send now`}
+      <Redo2Icon aria-hidden="true" className="size-3" />
+      {unread
+        ? gt`Steer · waiting to be read`
+        : gt({ context: "noun, a message that steers the running turn" })`Steer`}
     </SharedTooltipTrigger>
   );
 }

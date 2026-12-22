@@ -1,17 +1,14 @@
-import { scopedThreadKey } from "@onicode/client-runtime/environment";
-import { issueAssigneesLabel } from "@onicode/client-runtime/issue-presentation";
+import { useAtomValue } from "@effect/atom-react";
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@onicode/contracts";
-import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon, MessageSquareIcon } from "~/icons";
-import { memo, useState, type MouseEvent } from "react";
+import { useGT, useLocale, plural, part } from "gt-react";
+import { MessageSquareIcon } from "lucide-react";
+import { memo, type MouseEvent } from "react";
 
-import { useSeenOnce } from "~/hooks/useSeenOnce";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useThreadIssueLinks } from "~/state/entities";
+import { useLinkedIssueDetail } from "~/state/issues";
 import { environmentPresentations } from "~/state/presentation";
-import { useLinkedIssueSummary } from "~/state/issues";
 import { textDirection } from "~/textDirection";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
@@ -29,37 +26,30 @@ import {
   PullRequestActorAvatar,
   PullRequestActorLabel,
 } from "../pullRequest/pullRequestPresentation";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-type IssueRowMountScope = "thread-details" | "linked-items" | "sidebar-tooltip";
-
-function LinkedIssueRowImpl({
+function LinkedIssueRow({
   link,
   threadRef,
   compact,
   mountScope,
   onOpen,
-  deferRead = false,
 }: {
   link: ThreadIssueLink;
   threadRef: ScopedThreadRef;
   compact: boolean;
-  mountScope: IssueRowMountScope;
+  mountScope: "thread-details" | "linked-items" | "sidebar-tooltip";
   onOpen: (() => void) | undefined;
-  /** Waits to read the summary until the row is on screen. */
-  deferRead?: boolean;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const locale = useLocale();
-  const { seen, ref } = useSeenOnce(deferRead);
-  const detail = useLinkedIssueSummary(
-    threadRef.environmentId,
-    seen ? link : undefined,
-    mountScope,
+  const offersIssues = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) => configs.get(threadRef.environmentId)?.environment.capabilities.issues === true,
   );
+  const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
   const trackerPresentation = issueTrackerPresentation(link.tracker);
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
@@ -74,8 +64,7 @@ function LinkedIssueRowImpl({
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const configs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
-      if (!configs.has(threadRef.environmentId)) return;
+      if (!offersIssues) return;
       event.preventDefault();
       useRightPanelStore.getState().openIssue(threadRef, link);
       onOpen?.();
@@ -93,7 +82,13 @@ function LinkedIssueRowImpl({
     detail !== null && detail.commentCount > 0 ? (
       <span
         role="img"
-        aria-label={gt`${plural({ count: detail.commentCount }, { one: part`${{ count: detail.commentCount }} comment`, other: part`${{ count: detail.commentCount }} comments` })}`}
+        aria-label={gt`${plural(
+          { count: detail.commentCount },
+          {
+            one: part`${{ count: detail.commentCount }} comment`,
+            other: part`${{ count: detail.commentCount }} comments`,
+          },
+        )}`}
         className="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
       >
         <MessageSquareIcon aria-hidden className="size-3" />
@@ -102,7 +97,13 @@ function LinkedIssueRowImpl({
     ) : null;
   const assignedActors = detail?.assignees ?? [];
   const [firstAssignee] = assignedActors;
-  const assigneeLabel = firstAssignee ? issueAssigneesLabel(assignedActors, locale, m) : undefined;
+  const assigneeLabel = firstAssignee
+    ? gt`Assignees: ${{
+        names: new Intl.ListFormat(locale).format(
+          assignedActors.map((assignee) => assignee.name || assignee.login),
+        ),
+      }}`
+    : undefined;
   const assignees = firstAssignee ? (
     <SharedTooltipTrigger
       render={
@@ -158,10 +159,14 @@ function LinkedIssueRowImpl({
     </>
   );
   return compact ? (
-    <div ref={ref} className="pb-1.5">
+    <div className="pb-1.5">
       <SharedTooltipTrigger
         render={<ThreadDetailsControl part="title" render={<a {...anchorProps} />} />}
-        label={<div className="flex min-w-0 items-center gap-2">{lines}</div>}
+        label={
+          <>
+            <div className="flex min-w-0 items-center gap-2">{lines}</div>
+          </>
+        }
         align="start"
         variant="glass"
         className="w-80 max-w-[calc(100vw-2rem)]"
@@ -185,7 +190,6 @@ function LinkedIssueRowImpl({
   ) : (
     <a
       {...anchorProps}
-      ref={ref}
       className={cn(
         PULL_REQUEST_ROW_CLASS,
         "px-2 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
@@ -195,11 +199,6 @@ function LinkedIssueRowImpl({
     </a>
   );
 }
-
-export const LinkedIssueRow = memo(LinkedIssueRowImpl);
-
-// Each row reads its own summary; agents can link dozens of issues to one thread.
-const COLLAPSED_ISSUE_ROWS = 3;
 
 export function ThreadDetailsIssueRows({
   links,
@@ -211,16 +210,11 @@ export function ThreadDetailsIssueRows({
   links: ReadonlyArray<ThreadIssueLink>;
   threadRef: ScopedThreadRef;
   compact?: boolean;
-  mountScope?: Exclude<IssueRowMountScope, "linked-items">;
+  mountScope?: "thread-details" | "linked-items" | "sidebar-tooltip";
   onOpen?: () => void;
 }) {
-  // Keyed by thread: the details card stays mounted when another thread opens.
-  const threadKey = scopedThreadKey(threadRef);
-  const [tooltipExpandedThreadKey, setTooltipExpandedThreadKey] = useState<string | null>(null);
-  const persistedExpanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
-  const expanded = compact ? persistedExpanded : tooltipExpandedThreadKey === threadKey;
-  const hidden = links.length - COLLAPSED_ISSUE_ROWS;
-  const row = (link: ThreadIssueLink, index: number) => (
+  const expanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
+  const row = (link: ThreadIssueLink) => (
     <LinkedIssueRow
       // Legacy threads can hold one issue under two key spellings until it is unlinked.
       key={`${threadIssueKeyOf(link)}\u0000${link.key}`}
@@ -229,49 +223,23 @@ export function ThreadDetailsIssueRows({
       compact={compact}
       mountScope={mountScope}
       onOpen={onOpen}
-      deferRead={index >= COLLAPSED_ISSUE_ROWS}
     />
   );
+  const [first, ...rest] = links;
+  if (first === undefined || !compact || rest.length === 0) return <>{links.map(row)}</>;
   return (
     <>
-      {links.slice(0, COLLAPSED_ISSUE_ROWS).map(row)}
+      {row(first)}
       {expanded ? (
         <div data-thread-details-issue-list className="flex flex-col">
-          {links.map(row).slice(COLLAPSED_ISSUE_ROWS)}
+          {rest.map(row)}
         </div>
       ) : null}
-      {hidden > 0 ? (
-        <ThreadDetailsControl
-          variant="ghost"
-          size="sm"
-          aria-expanded={expanded}
-          onClick={(event) => {
-            // The sidebar badge's preview is portaled inside its thread row, which opens on click.
-            event.stopPropagation();
-            if (compact) {
-              setThreadDetailsExpanded(threadRef, "issues", !expanded);
-            } else {
-              setTooltipExpandedThreadKey(expanded ? null : threadKey);
-            }
-          }}
-          part="row"
-          tone="muted"
-          className="w-full [&:active:not([aria-haspopup])]:scale-100"
-        >
-          {expanded ? (
-            <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
-          ) : (
-            <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-          )}
-          {expanded ? (
-            <T>Show less</T>
-          ) : (
-            <T>
-              Show <Var>{hidden}</Var> more
-            </T>
-          )}
-        </ThreadDetailsControl>
-      ) : null}
+      <ThreadDetailsMoreButton
+        expanded={expanded}
+        remaining={rest.length}
+        onToggle={() => setThreadDetailsExpanded(threadRef, "issues", !expanded)}
+      />
     </>
   );
 }

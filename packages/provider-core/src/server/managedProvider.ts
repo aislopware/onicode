@@ -73,12 +73,9 @@ const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
  * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
  * A provider that also records check results in its own state must leave that failure out of it.
  */
-export const DeferringFailedCheck = Context.Reference<boolean>(
-  "onicode/provider/DeferringFailedCheck",
-  {
-    defaultValue: () => false,
-  },
-);
+export const DeferringFailedCheck = Context.Reference<boolean>("onicode/provider/DeferringFailedCheck", {
+  defaultValue: () => false,
+});
 
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
@@ -148,7 +145,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const initialSettings = yield* input.getSettings;
   const initialSnapshot = yield* input.initialSnapshot(initialSettings);
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
-    snapshot: { ...initialSnapshot, checking: true },
+    snapshot: initialSnapshot,
     enrichmentGeneration: 0,
     usageAuthLabel: undefined,
     checked: false,
@@ -742,15 +739,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.forkScoped,
   );
 
-  const stopChecking = Effect.gen(function* () {
-    const snapshot = yield* Ref.modify(snapshotStateRef, (state) => {
-      if (state.snapshot.checking !== true) return [null, state] as const;
-      const { checking: _checking, ...next } = state.snapshot;
-      return [next, { ...state, snapshot: next }] as const;
-    });
-    if (snapshot !== null) yield* PubSub.publish(changesPubSub, snapshot);
-  });
-
   // Probes spawn provider CLIs; starting them during server startup slows the first client load.
   yield* (host.awaitServerReady ?? Effect.void).pipe(
     Effect.andThen(
@@ -761,8 +749,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ),
       ),
     ),
-    // A failed first check leaves the pre-check snapshot, which must stop saying it is checking.
-    Effect.tapCause(() => stopChecking),
     Effect.ignoreCause({ log: true }),
     Effect.forkScoped,
   );

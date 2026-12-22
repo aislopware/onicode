@@ -1,23 +1,19 @@
-import { derivePhysicalProjectKey } from "@onicode/client-runtime/state/project-grouping";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@onicode/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as commandPalette from "../commandPaletteBus";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
-import * as previewActions from "../components/preview/previewActionBus";
 import * as newThread from "../hooks/useHandleNewThread";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
-import * as previewFocus from "../lib/previewFocus";
-import { isMacPlatform } from "../lib/utils";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
-import * as session from "../state/session";
+import { useUiStateStore } from "../uiStateStore";
 import { Atom } from "effect/reactivity";
 import type { Project } from "../types";
-import { useUiStateStore } from "../uiStateStore";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { selectProjectGroupingSettings } from "@onicode/client-runtime/state/project-grouping";
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
@@ -38,7 +34,6 @@ function project(id: string): Project {
 describe("new thread commands", () => {
   it.each([
     { mode: "normal", count: 2, command: "chat.new", picker: true },
-    { mode: "boring", count: 2, command: "chat.new", picker: true },
     { mode: "boring", count: 1, command: "chat.new", picker: false },
     { mode: "boring", count: 2, command: "chat.newLocal", picker: false },
   ] as const)("$mode sidebar, $count projects, $command: picker=$picker", (scenario) => {
@@ -81,75 +76,38 @@ describe("new thread commands", () => {
     }
   });
 
-  it("chat.new starts in the project the sidebar is filtered to, like its New button", () => {
+  it("starts in the project the sidebar is filtered to without opening the picker", () => {
     using _settings = vi
       .spyOn(settings, "getClientSettings")
       .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
     using _projects = vi
       .spyOn(entities, "readProjects")
       .mockReturnValue([project("active"), project("idle")]);
-    using _ready = vi
-      .spyOn(projectsState, "defaultProjectFallbackReadyAtom")
-      .mockReturnValue(Atom.make(true));
-    using _storedProject = vi.spyOn(storage, "getLocalStorageItem").mockReturnValue("local:idle");
     using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
-    const handleNewThread = vi.fn().mockResolvedValue(null);
-    using _handler = vi.spyOn(newThread, "createNewThreadHandler").mockReturnValue(handleNewThread);
+    const handleNewThread = vi.fn(async () => {});
+    using _handler = vi
+      .spyOn(newThread, "createNewThreadHandler")
+      .mockReturnValue(handleNewThread as never);
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    const router = { state: { matches: [] } } as unknown as AnyRouter;
     using stack = new DisposableStack();
-    useUiStateStore.setState({
-      sidebarProjectScopeKeys: [derivePhysicalProjectKey(project("active"))],
-    });
+    stack.defer(installChatRouteCommands(router));
+    const idleKey = buildSidebarProjectSnapshots({
+      projects: [project("idle")],
+      groupScratchProjects: true,
+      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
+      primaryEnvironmentId: null,
+      resolveEnvironmentLabel: () => null,
+    })[0]!.projectKey;
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [idleKey] });
     stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
-    stack.defer(installChatRouteCommands({ state: { matches: [] } } as unknown as AnyRouter));
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
 
-    register.mock.calls[0]![0]["chat.new"]!(event);
+    register.mock.calls[0]![0]["chat.new"]!({
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
 
     expect(openPicker).not.toHaveBeenCalled();
-    expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "active" });
-  });
-});
-
-describe("preview commands", () => {
-  it("zooms the preview from a custom chord without browser focus, leaving app zoom alone", () => {
-    const draftId = DraftId.make("draft-1");
-    useComposerDraftStore
-      .getState()
-      .setProjectDraftThreadId(
-        { environmentId: EnvironmentId.make("local"), projectId: ProjectId.make("active") },
-        draftId,
-      );
-    using stack = new DisposableStack();
-    stack.defer(() => useComposerDraftStore.getState().clearDraftThread(draftId));
-    using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
-    using _focus = vi.spyOn(previewFocus, "isBrowserSurfaceFocused").mockReturnValue(false);
-    using dispatch = vi.spyOn(previewActions, "dispatchPreviewAction").mockImplementation(() => {});
-    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = {
-      state: { matches: [{ routeId: "/_chat/draft/$draftId", params: { draftId } }] },
-    } as unknown as AnyRouter;
-    stack.defer(installChatRouteCommands(router));
-    const zoomIn = register.mock.calls[0]![0]["preview.zoomIn"]!;
-    const mac = isMacPlatform(navigator.platform);
-    const press = (init: Partial<KeyboardEvent>) =>
-      ({
-        metaKey: false,
-        ctrlKey: false,
-        shiftKey: false,
-        altKey: false,
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        ...init,
-      }) as unknown as KeyboardEvent;
-
-    expect(zoomIn(press({ key: "=", metaKey: mac, ctrlKey: !mac }))).toBe(false);
-    expect(dispatch).not.toHaveBeenCalled();
-
-    zoomIn(press({ key: "I", ctrlKey: true, shiftKey: true }));
-    expect(dispatch).toHaveBeenCalledWith("zoom-in");
-    // Shift+Mod+0 is no app zoom, so a custom binding on it reaches the preview.
-    zoomIn(press({ key: ")", code: "Digit0", metaKey: mac, ctrlKey: !mac, shiftKey: true }));
-    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
   });
 });

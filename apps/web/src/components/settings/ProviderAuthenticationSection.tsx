@@ -15,7 +15,7 @@ import type {
 } from "@onicode/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useRef, useState } from "react";
-import { CopyIcon } from "~/icons";
+import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { isWebUrl } from "../../browser/webUrl";
@@ -39,14 +39,12 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
-  hasMultipleAntigravityInstances = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
-  readonly hasMultipleAntigravityInstances?: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -86,12 +84,6 @@ export function ProviderAuthenticationSection({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
-  const needsKeyringIsolation =
-    signedIn &&
-    !active &&
-    provider.driver === "antigravity" &&
-    provider.auth.usesSharedKeyring === true &&
-    hasMultipleAntigravityInstances;
   const accountDescription = active
     ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
@@ -104,17 +96,15 @@ export function ProviderAuthenticationSection({
           : interaction?.type === "credentials"
             ? gt`Enter your credentials below.`
             : gt`Finish signing in in your browser.`
-    : needsKeyringIsolation
-      ? gt`Signed in using the shared system Keychain. Sign in again to isolate this account from other Google accounts.`
-      : signedIn
-        ? gt`Signed in.`
-        : isDiscovering
-          ? gt`Discovering sign-in methods…`
-          : needsExternalSetup
-            ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-            : usesCredentials
-              ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
-              : gt`Sign in on ${{ environment: environmentLabel }}.`;
+    : signedIn
+      ? gt`Signed in.`
+      : isDiscovering
+        ? gt`Discovering sign-in methods…`
+        : needsExternalSetup
+          ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+          : usesCredentials
+            ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
+            : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
@@ -166,11 +156,19 @@ export function ProviderAuthenticationSection({
       return;
     }
     const requiresConsent = interaction?.type === "browser" && interaction.requiresConsent;
+    // Reserve tabs before awaiting consent; browsers block later opens.
+    const pending = requiresConsent && !window.desktopBridge ? window.open("", "_blank") : null;
+    if (pending) pending.opener = null;
     try {
-      if (requiresConsent && !(await send({ type: "browser", action: "accept" }))) return;
-      await ensureLocalApi().shell.openExternal(url);
+      if (requiresConsent && !(await send({ type: "browser", action: "accept" }))) {
+        pending?.close();
+        return;
+      }
+      if (pending) pending.location.href = url;
+      else await ensureLocalApi().shell.openExternal(url);
       setError(null);
     } catch {
+      pending?.close();
       setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
     }
   }
@@ -184,25 +182,18 @@ export function ProviderAuthenticationSection({
       title={gt`Account`}
       description={
         signedIn && !active && provider.auth.email?.trim() ? (
-          <span className="flex flex-col gap-0.5">
-            <span>
-              <T>
-                Signed in as{" "}
-                <RedactedSensitiveText
-                  key={provider.auth.email}
-                  value={provider.auth.email}
-                  ariaLabel={gt`Toggle account email visibility`}
-                  revealTooltip={gt`Click to reveal email`}
-                  hideTooltip={gt`Click to hide email`}
-                  className="max-w-full truncate"
-                />
-              </T>
-            </span>
-            {needsKeyringIsolation ? (
-              <span role="status" className="text-warning-foreground">
-                {gt`Using shared system Keychain. Sign in again to isolate this account from other Google accounts.`}
-              </span>
-            ) : null}
+          <span>
+            <T>
+              Signed in as{" "}
+              <RedactedSensitiveText
+                key={provider.auth.email}
+                value={provider.auth.email}
+                ariaLabel={gt`Toggle account email visibility`}
+                revealTooltip={gt`Click to reveal email`}
+                hideTooltip={gt`Click to hide email`}
+                className="max-w-full truncate"
+              />
+            </T>
           </span>
         ) : (
           <span role="status">{accountDescription}</span>

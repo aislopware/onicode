@@ -19,10 +19,7 @@ import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useImageAssetUrlState } from "../../state/assets";
-import {
-  NO_WORKSPACE_MUTATION_ID_ATOM,
-  WorkspaceMutationIdContext,
-} from "./workspaceMutationIdContext";
+import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
@@ -312,12 +309,12 @@ export function ThreadMarkdownImage(props: {
 }) {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
-  const workspaceMutationIdAtom = useContext(WorkspaceMutationIdContext);
-  // Only a workspace file changes with the workspace; other images never re-render for it.
-  const workspaceMutationId = useAtomValue(
-    props.resource._tag === "media-file" ? workspaceMutationIdAtom : NO_WORKSPACE_MUTATION_ID_ATOM,
+  const workspaceMutationId = useContext(WorkspaceMutationIdContext);
+  const assetUrl = useImageAssetUrlState(
+    props.environmentId,
+    props.resource,
+    props.resource._tag === "media-file" ? workspaceMutationId : undefined,
   );
-  const assetUrl = useImageAssetUrlState(props.environmentId, props.resource, workspaceMutationId);
   const resourceKey =
     props.resource._tag === "attachment"
       ? `attachment:${props.resource.attachmentId}`

@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- this test substitutes real stalled children for selected probes.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
@@ -16,7 +14,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 import * as ProcessRunner from "../processRunner.ts";
-import { makeWithOptions, ShellExecutableProbe } from "./Manager.ts";
+import { makeWithOptions } from "./Manager.ts";
 
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const services = Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node)));
@@ -39,70 +37,6 @@ function fakePtyProcess(): PtyProcess {
 }
 
 it.layer(services, { excludeTestServices: true })("terminal startup deadlines", (it) => {
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "starts local fallbacks while concurrent shell probes time out",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-terminal-probes-" });
-        const first = yield* Deferred.make<void>();
-        const second = yield* Deferred.make<void>();
-        const stalled: NodeChildProcess.ChildProcess[] = [];
-        const configured = path.join(root, "configured");
-        const preferred = path.join(root, "preferred");
-        const fallback = path.join(root, "local-shell");
-        yield* fs.writeFileString(fallback, "#!/bin/sh\nexit 0\n");
-        yield* fs.chmod(fallback, 0o755);
-        const defaultProbe = ShellExecutableProbe.defaultValue();
-        const manager = yield* makeWithOptions({
-          logsDir: path.join(root, "logs"),
-          env: { ONICODE_TERMINAL_SHELL: configured, SHELL: fallback },
-          shellResolver: () => preferred,
-          ptyAdapter: { spawn: () => Effect.sync(fakePtyProcess) },
-        }).pipe(
-          Effect.provideService(ShellExecutableProbe, (paths) =>
-            paths.includes(configured) || paths.includes(preferred)
-              ? Effect.promise(
-                  (signal) =>
-                    new Promise<string | undefined>((resolve) => {
-                      const child = NodeChildProcess.execFile(
-                        "/bin/sh",
-                        ["-c", "exec /bin/sleep 60"],
-                        { env: {}, signal, killSignal: "SIGKILL" },
-                        () => resolve(undefined),
-                      );
-                      child.unref();
-                      stalled.push(child);
-                      if (stalled.length === 2) Deferred.doneUnsafe(first, Effect.void);
-                      if (stalled.length === 4) Deferred.doneUnsafe(second, Effect.void);
-                    }),
-                )
-              : defaultProbe(paths),
-          ),
-        );
-        const openings = yield* Effect.forEach(["first", "second"], (threadId) =>
-          Effect.gen(function* () {
-            const cwd = path.join(root, threadId);
-            yield* fs.makeDirectory(cwd);
-            return yield* manager
-              .open({ cwd, threadId, terminalId: DEFAULT_TERMINAL_ID })
-              .pipe(Effect.forkChild({ startImmediately: true }));
-          }),
-        );
-        yield* Deferred.await(first);
-        yield* TestClock.adjust("2 seconds");
-        yield* Deferred.await(second);
-        yield* TestClock.adjust("2 seconds");
-
-        const sessions = yield* Effect.forEach(openings, Fiber.join);
-        expect(sessions.map((session) => session.status)).toEqual(["running", "running"]);
-        const shells = yield* Effect.forEach(sessions, (session) => manager.getShell(session));
-        expect(shells).toEqual([fallback, fallback]);
-        expect(stalled.every((child) => child.killed)).toBe(true);
-      }).pipe(Effect.provide(TestClock.layer())),
-  );
-
   it.effect.each([
     { name: "reports a timeout when no shell resolves", stalled: "lookup", fallback: false },
     { name: "starts a fallback shell after a lookup stalls", stalled: "lookup", fallback: true },

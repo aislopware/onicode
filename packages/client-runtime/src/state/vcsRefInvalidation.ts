@@ -98,48 +98,24 @@ const refsDigestsByEnvironment = Atom.family((environmentId: EnvironmentId) =>
   ),
 );
 
-/**
- * Skips reloading when the digest matches. `force` reloads anyway; `clearIfUnset = false` reloads
- * on an unset digest without clearing persisted refs first.
- */
+/** Skips the branch list reload when a status refresh saw the same refs as the last one. */
 export const invalidateCachedVcsRefsIfChanged = Effect.fn("VcsRefsState.invalidateCachedIfChanged")(
   function* (
     registry: AtomRegistry.AtomRegistry,
     target: CachedVcsRefsInvalidationTarget,
     refsDigest: string | undefined,
     startedAtRevision?: number,
-    force = false,
-    clearIfUnset = true,
   ) {
     const digestsAtom = refsDigestsByEnvironment(target.environmentId);
     const isStale = () =>
       startedAtRevision !== undefined &&
       registry.get(vcsRefsCacheStateAtom(target)).revision !== startedAtRevision;
-    if (!force && refsDigest !== undefined && !isStale()) {
-      const previous = registry.get(digestsAtom).get(target.cwd);
-      if (previous === refsDigest) {
-        return;
-      }
-      if (previous === undefined && !clearIfUnset) {
-        const seeded = yield* withVcsRefsPersistenceLock(
-          target.environmentId,
-          Effect.sync(() => {
-            if (isStale()) return false;
-            const current = registry.get(digestsAtom).get(target.cwd);
-            if (current === undefined) {
-              registry.update(digestsAtom, (digests) => {
-                const next = new Map(digests);
-                next.set(target.cwd, refsDigest);
-                return next;
-              });
-              invalidateVcsRefs(registry, target);
-              return true;
-            }
-            return current === refsDigest;
-          }),
-        );
-        if (seeded) return;
-      }
+    if (
+      refsDigest !== undefined &&
+      registry.get(digestsAtom).get(target.cwd) === refsDigest &&
+      !isStale()
+    ) {
+      return;
     }
     yield* clearCachedVcsRefs(registry, target, () => {
       registry.update(digestsAtom, (digests) => {

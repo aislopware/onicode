@@ -23,7 +23,6 @@ import {
   createNativeReviewDiffTheme,
   NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
   reviewCommentDiffText,
-  withDynamicReviewDiffGutterWidth,
 } from "./nativeReviewDiffAdapter";
 import { buildReviewParsedDiff } from "./reviewModel";
 import { reviewCommentSectionText, type ReviewInlineComment } from "./reviewCommentSelection";
@@ -58,7 +57,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
   const { codeSurface, nativeReviewDiffStyle } = useAppearanceCodeSurface();
   const messages = useMessages();
   const markdownStyles = useMarkdownPreviewStyles();
-  const { themeAppearance: appearanceScheme } = useAppearancePreferences();
+  const { themeAppearance: appearanceScheme, themeId } = useAppearancePreferences();
   const appTheme = useUniwindTheme();
   const [NativeReviewDiffView] = useState(() => resolveNativeReviewDiffView());
   const patch = useMemo(() => buildReviewCommentPatch(props.comment), [props.comment]);
@@ -122,24 +121,15 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
     [addedRows, deletedRows, addedTokens, deletedTokens],
   );
   const nativeReviewDiffTheme = useMemo(
-    () => createNativeReviewDiffTheme(appearanceScheme, appTheme),
-    [appearanceScheme, appTheme],
+    () => createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme),
+    [appearanceScheme, appTheme, themeId],
   );
   const nativeRowsJson = useMemo(() => JSON.stringify(compactNativeRows), [compactNativeRows]);
   const nativeThemeJson = useMemo(
     () => JSON.stringify(nativeReviewDiffTheme),
     [nativeReviewDiffTheme],
   );
-  const nativeStyleJson = useMemo(
-    () =>
-      JSON.stringify(
-        withDynamicReviewDiffGutterWidth(
-          { ...nativeReviewDiffStyle, wordWrap: false },
-          compactNativeRows,
-        ),
-      ),
-    [compactNativeRows, nativeReviewDiffStyle],
-  );
+  const nativeStyleJson = JSON.stringify({ ...nativeReviewDiffStyle, wordWrap: false });
   const nativeDiffHeight = useMemo(
     () =>
       Math.min(

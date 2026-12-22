@@ -1,8 +1,6 @@
 import { isMsg, mSource, type M, type Msg } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
-import { gitCommandErrorMessage } from "./git.ts";
-
 /** What `msg()` returns: plain text, or an object that carries the text's values or context. */
 export type Marked = string | Msg;
 export const Marked = Schema.Union([Schema.String, Schema.declare(isMsg)]);
@@ -22,29 +20,6 @@ export function markedTextEnglish(text: MarkedText): string {
 
 export function resolveMarkedText(text: MarkedText, resolve: M = mSource): string {
   return text.map((sentence) => resolve(sentence)).join(" ");
-}
-
-function resolveMarkedValues(marked: Msg, resolve: M): string {
-  const entries = Object.entries(marked.values);
-  if (entries.length === 0) return resolve(marked);
-  return resolve({
-    ...marked,
-    values: Object.fromEntries(
-      entries.map(([key, value]) => [
-        key,
-        typeof value === "object" && isMsg(value) ? resolveMarkedValues(value, resolve) : value,
-      ]),
-    ),
-  });
-}
-
-/**
- * Resolves a whole `msg()` value a resolver left marked, including marked values inside it.
- * `msg()` without options returns its plain text, so an unencoded string is resolved too: raw
- * text must arrive wrapped in a marked message. Unencoded values stay as they are.
- */
-export function resolveMarkedString(marked: Marked, resolve: M = mSource): string {
-  return isMsg(marked) ? resolveMarkedValues(marked, resolve) : resolve(marked);
 }
 
 /** `detail` in English plus the marked text, for errors whose `message` reads `detail`. */
@@ -71,11 +46,9 @@ export function errorI18nMessage(error: unknown): MarkedText | undefined {
 
 /**
  * What to show for an error: its marked text in the active language when it has one,
- * otherwise its non-empty `message`, otherwise null. Git failures read as `gitCommandErrorMessage`.
+ * otherwise its non-empty `message`, otherwise null.
  */
 export function errorDisplayMessage(error: unknown, resolve: M = mSource): string | null {
-  const git = gitCommandErrorMessage(error, resolve);
-  if (git !== null) return git.trim().length > 0 ? git : null;
   const text = errorI18nMessage(error);
   if (text !== undefined) return resolveMarkedText(text, resolve);
   if (typeof error !== "object" || error === null || !("message" in error)) return null;
@@ -86,13 +59,10 @@ export function errorDisplayMessage(error: unknown, resolve: M = mSource): strin
 
 /**
  * A thrown `Error`'s text in the active language, its plain `message` (even empty) when it has no
- * marked text, and null for anything that is not an `Error`. Git failures read as
- * `gitCommandErrorMessage`.
+ * marked text, and null for anything that is not an `Error`.
  */
 export function thrownErrorMessage(error: unknown, resolve: M = mSource): string | null {
   if (!(error instanceof Error)) return null;
-  const git = gitCommandErrorMessage(error, resolve);
-  if (git !== null) return git.trim().length > 0 ? git : error.message;
   const text = errorI18nMessage(error);
   return text === undefined ? error.message : resolveMarkedText(text, resolve);
 }

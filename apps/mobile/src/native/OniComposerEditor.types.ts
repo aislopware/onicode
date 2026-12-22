@@ -23,10 +23,7 @@ export interface ComposerEditorHandle {
   focus: () => void;
   blur: () => void;
   setSelection: (selection: ComposerEditorSelection) => void;
-  /**
-   * Resolves once a native edit still in flight has reached `onChangeText`, or false
-   * while a paste native recorded has not, since the text is not final yet.
-   */
+  /** False when a native paste still needs to deliver its payload before the draft can be read. */
   flushPendingInput: () => Promise<boolean>;
 }
 
@@ -82,13 +79,8 @@ export interface ComposerEditorProps {
   };
   readonly onSelectionChange?: (selection: ComposerEditorSelection) => void;
   readonly onPasteImages?: (uris: ReadonlyArray<string>) => void;
-  /**
-   * iOS: a pasted or dropped image started loading, which can outlast a tap on Send. The returned
-   * callback gets its files, none if no image loaded; without one they go to `onPasteImages`.
-   */
-  readonly onPasteImagesRead?: (
-    images: number,
-  ) => ((uris: ReadonlyArray<string>) => void) | undefined;
+  /** iOS: change in pasted images still loading natively, +n on paste and -n once they settle. */
+  readonly onPasteImagesPending?: (delta: number) => void;
   readonly onContextPress?: (reference: {
     readonly source: string;
     readonly start: number;
@@ -111,9 +103,4 @@ export interface ComposerEditorProps {
   readonly alternateSubmitTitle?: string;
   /** Command chords (Ctrl on Android) reverse the configured follow-up behavior. */
   readonly onSubmit?: (alternate: boolean) => void;
-  /**
-   * Hardware keyboards: Up on the first line asks for an earlier prompt and Down on the last
-   * for a later one. Pass it only while the draft may be replaced; otherwise arrows move the caret.
-   */
-  readonly onRecallPrompt?: (direction: "backward" | "forward") => void;
 }

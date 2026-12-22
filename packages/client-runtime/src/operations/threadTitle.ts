@@ -1,12 +1,11 @@
-import { mSource, msg, type M } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 import type { ChatAttachment } from "@onicode/contracts";
 import { assistantCitationsToPlainText } from "@onicode/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@onicode/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@onicode/shared/composerInlineTokens";
-import { markdownMathRanges } from "@onicode/shared/markdownMath";
 import { voiceMessageDuration } from "@onicode/shared/speech";
 import { truncate } from "@onicode/shared/String";
-import { NEW_THREAD_TITLE, UNTITLED_THREAD_TITLE } from "@onicode/shared/threadTitles";
 
 import { collectComposerModelMentions } from "../composerModelMentions.ts";
 
@@ -33,14 +32,6 @@ function modelMentionsAsSlugs(value: string): string {
   return result + value.slice(cursor);
 }
 
-/** A thread's title as shown. The server's own placeholders arrive in English. */
-export function threadTitleText(title: string, resolve: M = mSource): string {
-  const trimmed = title.trim();
-  if (trimmed === NEW_THREAD_TITLE) return resolve(msg("New thread"));
-  if (trimmed === "" || trimmed === UNTITLED_THREAD_TITLE) return resolve(msg("Untitled thread"));
-  return title;
-}
-
 function attachedImagesTitle(count: number, resolve: M): string {
   return count === 1 ? resolve(msg("Attached image")) : resolve(msg("Attached images"));
 }
@@ -55,9 +46,8 @@ export function threadTitleTextFromPrompt(value: string, resolve: M = mSource): 
     return reference.label;
   });
   return (
-    normalizeTitleSeed(
-      modelMentionsAsSlugs(composerFileLinksToPlainText(prose, markdownMathRanges)),
-    ) || (imageIds.size > 0 ? attachedImagesTitle(imageIds.size, resolve) : "")
+    normalizeTitleSeed(modelMentionsAsSlugs(composerFileLinksToPlainText(prose))) ||
+    (imageIds.size > 0 ? attachedImagesTitle(imageIds.size, resolve) : "")
   );
 }
 

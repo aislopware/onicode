@@ -3,13 +3,9 @@ import { scopeThreadRef, scopedThreadKey } from "@onicode/client-runtime/environ
 import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
-  threadCanMarkUnread,
 } from "@onicode/client-runtime/state/models";
 import { isShownUnderParent } from "@onicode/client-runtime/state/threads";
-import {
-  PROJECT_FOLDER_PREVIEW_COUNT,
-  type ThreadListSection,
-} from "@onicode/client-runtime/state/thread-list";
+import { type ThreadListSection } from "@onicode/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
@@ -58,6 +54,7 @@ import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@onicode/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
+import { isElectron } from "../env";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -868,28 +865,6 @@ export function buildBulkTitleRegenerationContextMenuItem(
   };
 }
 
-/** The server refuses a thread with no completed run, and a running one is not offered either. */
-export function selectMarkUnreadThreads<
-  T extends Pick<SidebarThreadSummary, "latestRun" | "runtime"> & {
-    readonly source?: SidebarThreadSummary["source"] | undefined;
-  },
->(threads: readonly T[]): T[] {
-  return threads.filter((thread) => threadCanMarkUnread(thread));
-}
-
-export function buildBulkMarkUnreadContextMenuItem(
-  input: {
-    markableCount: number;
-  },
-  m: M,
-): ContextMenuItem<"mark-unread"> | null {
-  if (input.markableCount === 0) return null;
-  return {
-    id: "mark-unread",
-    label: m(msg`Mark unread (${{ count: input.markableCount }})`),
-  };
-}
-
 export function buildBulkUnpinContextMenuItem(
   input: {
     pinnedCount: number;
@@ -914,6 +889,7 @@ type ThreadStatusInput = Pick<
   | "hasPendingApprovals"
   | "hasPendingUserInput"
   | "pendingSubagentRequest"
+  | "pendingGuestMessageCount"
   | "interactionMode"
   | "latestRun"
   | "runtime"
@@ -944,6 +920,8 @@ export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {
       "preview",
     rightPanelOpen: isRightPanelOpen(routeThreadRef),
     modelPickerOpen: isModelPickerOpen(),
+    isWeb: !isElectron,
+    isDesktop: isElectron,
   };
 }
 
@@ -1173,7 +1151,8 @@ export function resolveWindowTitleThreadStatus(
   thread: ThreadListStatusInput,
   resolve: MessageResolver = mSource,
 ): string | null {
-  switch (resolveThreadListStatus(thread)) {
+  // A guest waiting doesn't hide that the agent is still working.
+  switch (resolveThreadListStatus({ ...thread, pendingGuestMessageCount: 0 })) {
     case "approval":
       return resolve(THREAD_STATUS_TEXT.approval);
     case "input":
@@ -1241,51 +1220,13 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
-const NO_HIDDEN_FOLDER_THREADS: readonly never[] = [];
-
-/**
- * What a boring-sidebar folder lists: an open folder previews its first threads until
- * Show more, a closed one none, and the route thread stays listed either way. The
- * threads left out feed Show more, the closed folder's count and the header dot.
- */
-export function sliceSidebarFolderThreads<
-  TThread extends Pick<SidebarThreadSummary, "environmentId" | "id">,
->(input: {
-  readonly threads: readonly TThread[];
-  readonly collapsed: boolean;
-  readonly showAll: boolean;
-  readonly routeThreadKey: string | null;
-}): {
-  readonly threads: readonly TThread[];
-  readonly hiddenThreads: readonly TThread[];
-  readonly canShowLess: boolean;
-} {
-  const showAll = input.showAll && !input.collapsed;
-  const previewCount = input.collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
-  const isRouteThread = (thread: TThread) =>
-    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === input.routeThreadKey;
-  const tail = input.threads.slice(previewCount);
-  const hidden = tail.filter((thread) => !isRouteThread(thread));
-  if (showAll || hidden.length === 0) {
-    return {
-      threads: input.threads,
-      hiddenThreads: NO_HIDDEN_FOLDER_THREADS,
-      canShowLess: showAll && hidden.length > 0,
-    };
-  }
-  return {
-    threads: [...input.threads.slice(0, previewCount), ...tail.filter(isRouteThread)],
-    hiddenThreads: hidden,
-    canShowLess: false,
-  };
-}
-
 export type SidebarTopStatusKind =
   | "approval"
   | "done"
   | "failed"
   | "limited"
   | "input"
+  | "request"
   | "waiting"
   | "woke"
   | "working";
@@ -1350,15 +1291,19 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
-    const isUserAction = waitsOnlyOnUserAction(thread);
     return {
-      label: isUserAction ? msg("Needs you") : msg("Awaiting Input"),
-      colorClass: isUserAction
-        ? "text-indigo-600 dark:text-indigo-300/90"
-        : "text-amber-600 dark:text-amber-300/90",
-      dotClass: isUserAction
-        ? "bg-indigo-500 dark:bg-indigo-300/90"
-        : "bg-amber-500 dark:bg-amber-300/90",
+      label: waitsOnlyOnUserAction(thread) ? msg("Needs you") : msg("Awaiting Input"),
+      colorClass: "text-indigo-600 dark:text-indigo-300/90",
+      dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
+      pulse: false,
+    };
+  }
+
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
+    return {
+      label: msg("Guest Request"),
+      colorClass: "text-guest-foreground",
+      dotClass: "bg-guest",
       pulse: false,
     };
   }

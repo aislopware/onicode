@@ -3,7 +3,6 @@ import {
   OrchestrationV2ShellHttpSnapshot,
   ProjectId,
   ProviderInstanceId,
-  RunId,
   ThreadId,
   type ThreadPullRequestLink,
 } from "@onicode/contracts";
@@ -67,16 +66,10 @@ describe("applyShellStreamEvent", () => {
     const withoutIdentity = applyShellStreamEvent(withIdentity, {
       kind: "project.updated",
       sequence: 2,
-      project: {
-        ...v2Project,
-        title: "Still same root",
-        repositoryIdentity: null,
-        repositoryIdentityPending: true,
-      },
+      project: { ...v2Project, title: "Still same root", repositoryIdentity: null },
     });
     expect(withoutIdentity.projects[0]?.title).toBe("Still same root");
     expect(withoutIdentity.projects[0]?.repositoryIdentity).toEqual(repositoryIdentity);
-    expect(withoutIdentity.projects[0]?.repositoryIdentityPending).toBeUndefined();
   });
 
   it("authoritative lower-sequence reset replaces client-ahead structural state", () => {
@@ -129,37 +122,6 @@ describe("applyShellStreamEvent", () => {
     expect(next.snapshotSequence).toBe(5);
     expect(next.threads[0]?.title).toBe("Newest title");
     expect(next.projects[0]?.repositoryIdentity).toEqual(repositoryIdentity);
-  });
-
-  it("ends a pending lookup only for the marked root, even when it finds no identity", () => {
-    const otherProject = {
-      ...v2Project,
-      id: ProjectId.make("project-other"),
-      workspaceRoot: "/workspace/other",
-    };
-    const previous = {
-      ...v2ShellSnapshot,
-      snapshotSequence: 5,
-      projects: [
-        { ...v2Project, repositoryIdentity: null, repositoryIdentityPending: true },
-        { ...otherProject, repositoryIdentity: null },
-      ],
-    };
-    const next = mergeShellSnapshotProjects(
-      previous,
-      {
-        ...v2ShellSnapshot,
-        snapshotSequence: 4,
-        projects: [
-          { ...v2Project, repositoryIdentity: null },
-          { ...otherProject, repositoryIdentity: null, repositoryIdentityPending: true },
-        ],
-      },
-      { resolvedRepositoryIdentityRoots: [v2Project.workspaceRoot] },
-    );
-
-    expect(next.projects[0]?.repositoryIdentityPending).toBeUndefined();
-    expect(next.projects[1]?.repositoryIdentityPending).toBe(true);
   });
 });
 
@@ -385,45 +347,6 @@ describe("applyShellStreamEvents", () => {
     expect(multi.missingPatchTarget).toBe(true);
     expect(multi.snapshot.snapshotSequence).toBe(5);
     expect(multi.snapshot.threads[0]?.title).toBe("Applied before gap");
-  });
-
-  it("merges cursor-neutral enrichment waiting-edge updates without advancing snapshotSequence or reverting live fields", () => {
-    const runningA = { ...a, activeRunId: RunId.make("run-waiting-1") };
-    const seed = { ...v2ShellSnapshot, snapshotSequence: 12, threads: [runningA] };
-    const updatedA = { ...runningA, title: "Stale title", blockedOnThreadWait: true };
-    const merged = mergeShellSnapshotProjects(
-      seed,
-      {
-        ...v2ShellSnapshot,
-        snapshotSequence: 0,
-        projects: [],
-        threads: [updatedA, b],
-        archivedThreads: [],
-      },
-      { resolvedRepositoryIdentityRoots: [] },
-    );
-    expect(merged.snapshotSequence).toBe(12);
-    expect(merged.threads).toHaveLength(1);
-    expect(merged.threads[0]?.blockedOnThreadWait).toBe(true);
-    expect(merged.threads[0]?.title).toBe(runningA.title);
-    expect(merged.projects).toBe(seed.projects);
-    // A stale waiting-edge snapshot for a different run must not overwrite the live run.
-    const staleRun = mergeShellSnapshotProjects(
-      merged,
-      {
-        ...v2ShellSnapshot,
-        snapshotSequence: 0,
-        projects: [],
-        threads: [{ ...runningA, activeRunId: RunId.make("run-old"), blockedOnThreadWait: false }],
-        archivedThreads: [],
-      },
-      { resolvedRepositoryIdentityRoots: [] },
-    );
-    expect(staleRun).toBe(merged);
-    // An unrelated delta at sequence 13 still applies cleanly because snapshotSequence stayed at 12.
-    const next = applyShellStreamEvent(merged, update(13, b));
-    expect(next.snapshotSequence).toBe(13);
-    expect(next.threads).toHaveLength(2);
   });
 });
 

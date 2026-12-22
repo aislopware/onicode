@@ -1,4 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -19,12 +18,9 @@ import {
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -34,7 +30,6 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
-import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -656,63 +651,6 @@ const makeLinkedProbeServer = () => {
   );
 };
 
-it.effect("records a linked call's answer here when its caller goes away as it returns", () =>
-  Effect.gen(function* () {
-    const answered = yield* Deferred.make<void>();
-    const recorded: Array<string> = [];
-    let callerGoesAway = () => {};
-    const ForwardedToolkit = Toolkit.make(Tool.make("writes", linkedProbe));
-    const handlers = McpToolAccess.toLayer(ForwardedToolkit, {
-      writes: McpToolAccess.afterForwarding(
-        McpToolAccess.writes(ranHere),
-        (_params, environmentId, result) => {
-          // The answer is here, and the caller leaves before it is recorded.
-          callerGoesAway();
-          return Effect.sync(() => {
-            recorded.push(environmentId);
-            return result;
-          });
-        },
-      ),
-    });
-    const layerThreads = makeSeededThreadsLayer();
-    const layerPeerClient = Layer.succeed(
-      PeerMcpClient.PeerMcpClient,
-      PeerMcpClient.PeerMcpClient.of({
-        call: (input) =>
-          Deferred.await(answered).pipe(
-            Effect.andThen(
-              // oxlint-disable-next-line onicode/no-inline-schema-compile -- each tool call carries its own response schema
-              Schema.decodeEffect(input.success)({ ran: "sent" }).pipe(Effect.orDie),
-            ),
-          ),
-      }),
-    );
-    const layerPeerForwarding = PeerForwarding.layer.pipe(
-      Layer.provide(layerPeerClient),
-      Layer.provide(layerThreads),
-    );
-    yield* Effect.gen(function* () {
-      const built = yield* ForwardedToolkit;
-      const caller = yield* built
-        .handle("writes", { environmentId: box })
-        .pipe(Stream.unwrap, Stream.runDrain, Effect.forkChild);
-      callerGoesAway = () => caller.interruptUnsafe();
-      yield* Deferred.succeed(answered, undefined);
-      yield* Fiber.await(caller);
-    }).pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(handlers).pipe(
-          Layer.provideMerge(layerPeerForwarding),
-          Layer.provideMerge(layerThreads),
-        ),
-      ),
-    );
-
-    expect(recorded).toEqual([box]);
-  }).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, supervised)),
-);
-
 it.layer(makeLinkedProbeServer())("linked tool access", (it) => {
   it.effect.each([
     ["reads", supervised, { environmentId: box }, "reads in environment-box"],
@@ -768,199 +706,6 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
     ).pipe(Effect.scoped, Effect.exit);
     expect(Exit.isFailure(built) && Cause.pretty(built.cause)).toContain(
       "reads_as_caller acts as its calling thread",
-    );
-  }),
-);
-
-it.effect(
-  "withRemote runs remoteHandle locally for linked targets and enforces requireFullAccessThread",
-  () =>
-    Effect.gen(function* () {
-      const mode = yield* Ref.make<"full-access" | "auto">("full-access");
-      let rechecked = false;
-      const RemoteCardToolkit = Toolkit.make(
-        Tool.make("propose_remote", {
-          ...probe,
-          parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
-        }).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
-      );
-      const handlers = McpToolAccess.toLayer(RemoteCardToolkit, {
-        propose_remote: McpToolAccess.withRemote(
-          McpToolAccess.actsAsCaller(() => Effect.succeed({ ran: "local" })),
-          (_params, remote) =>
-            Effect.gen(function* () {
-              yield* remote.check;
-              rechecked = true;
-              return { ran: `remote:${remote.environmentId}` };
-            }),
-          { requireFullAccessThread: true },
-        ),
-      });
-      const baseThreads = makeSeededThreadsLayer();
-      const threadLayer = Layer.effect(
-        ThreadManagement.ThreadManagementService,
-        Effect.map(ThreadManagement.ThreadManagementService, (real) =>
-          ThreadManagement.ThreadManagementService.of({
-            ...real,
-            getThreadShell: (threadId) =>
-              threadId === fullAccessThreadId
-                ? Effect.all([real.getThreadShell(threadId), Ref.get(mode)]).pipe(
-                    Effect.map(([shell, runtimeMode]) =>
-                      shell === null ? null : { ...shell, runtimeMode },
-                    ),
-                  )
-                : real.getThreadShell(threadId),
-          }),
-        ),
-      ).pipe(Layer.provide(baseThreads));
-      const noForwardingLayer = PeerForwarding.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            PeerMcpClient.PeerMcpClient,
-            PeerMcpClient.PeerMcpClient.of({
-              call: () => Effect.die("withRemote must not forward verbatim"),
-            }),
-          ),
-        ),
-        Layer.provide(
-          Layer.succeed(
-            PeerLinks.PeerLinks,
-            PeerLinks.PeerLinks.of({
-              disabled: undefined,
-              link: () => Effect.die("unused"),
-              linkUnlessLinked: () => Effect.die("unused"),
-              list: Effect.succeed([]),
-              names: Effect.succeed([]),
-              get: () => Effect.die("unused"),
-              unlink: () => Effect.die("unused"),
-              resolve: () => Effect.die("unused"),
-              recordOutcome: () => Effect.void,
-              recordExpiry: () => Effect.void,
-            }),
-          ),
-        ),
-        Layer.provide(threadLayer),
-        Layer.provide(NodeCrypto.layer),
-      );
-      const layer = McpHttpServer.toolkitRegistration(RemoteCardToolkit, handlers).pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provideMerge(noForwardingLayer),
-        Layer.provideMerge(threadLayer),
-      );
-      const here = EnvironmentId.make("environment");
-      const box = EnvironmentId.make("environment-box");
-      yield* Effect.gen(function* () {
-        // Locally, actsAsCaller still admits supervised threads.
-        expect(yield* call("propose_remote", supervised, {})).toBe("local");
-        expect(yield* call("propose_remote", supervised, { environmentId: here })).toBe("local");
-        // Remotely, requireFullAccessThread refuses supervised, plan, and off-beta callers.
-        expect(yield* call("propose_remote", supervised, { environmentId: box })).toBe(
-          "capability_denied",
-        );
-        expect(yield* call("propose_remote", plan, { environmentId: box })).toBe(
-          "capability_denied",
-        );
-        expect(
-          yield* call(
-            "propose_remote",
-            { ...fullAccess, linkedEnvironments: false },
-            { environmentId: box },
-          ),
-        ).toBe("capability_denied");
-        // A live full-access thread runs remoteHandle locally and can recheck caller state.
-        expect(yield* call("propose_remote", fullAccess, { environmentId: box })).toBe(
-          `remote:${box}`,
-        );
-        expect(rechecked).toBe(true);
-        // Once downgraded away from full-access, the remote path refuses.
-        yield* Ref.set(mode, "auto");
-        expect(yield* call("propose_remote", fullAccess, { environmentId: box })).toBe(
-          "capability_denied",
-        );
-      }).pipe(Effect.provide(layer));
-      // Discovery hides this tool from outside clients; behind discovery, withRemote refuses too.
-      const behindDiscoveryLayer = Layer.mergeAll(
-        McpToolAccess.HandlersLayer.layer(handlers),
-        noForwardingLayer,
-        threadLayer,
-      );
-      const { result } = yield* RemoteCardToolkit.pipe(
-        Effect.flatMap((built) =>
-          built
-            .handle("propose_remote", { environmentId: box })
-            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
-        ),
-        Effect.provide(behindDiscoveryLayer),
-        Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
-      );
-      expect(result).toMatchObject({ code: "thread_credential_required" });
-    }),
-);
-
-it.effect("refuses misconfigured withRemote declarations at toolkit build time", () =>
-  Effect.gen(function* () {
-    const ExposedThreadRemote = Toolkit.make(
-      Tool.make("propose_exposed", {
-        ...probe,
-        parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
-      }),
-    );
-    const exposedBuilt = yield* Layer.build(
-      McpToolAccess.HandlersLayer.layer(
-        McpToolAccess.toLayer(ExposedThreadRemote, {
-          propose_exposed: McpToolAccess.withRemote(
-            McpToolAccess.actsAsCaller(() => ran),
-            () => ran,
-            { requireFullAccessThread: true },
-          ),
-        }),
-      ),
-    ).pipe(Effect.scoped, Effect.exit);
-    expect(Exit.isFailure(exposedBuilt) && Cause.pretty(exposedBuilt.cause)).toContain(
-      "propose_exposed acts as its calling thread",
-    );
-
-    const NoEnvTarget = Toolkit.make(
-      Tool.make("no_env", probe).annotate(
-        McpSchema.EnabledWhen,
-        McpInvocationContext.hiddenFromOutsideClients,
-      ),
-    );
-    const noEnvBuilt = yield* Layer.build(
-      McpToolAccess.HandlersLayer.layer(
-        McpToolAccess.toLayer(NoEnvTarget, {
-          no_env: McpToolAccess.withRemote(
-            McpToolAccess.writesEnvironment(() => ran),
-            () => ran,
-          ),
-        }),
-      ),
-    ).pipe(Effect.scoped, Effect.exit);
-    expect(Exit.isFailure(noEnvBuilt) && Cause.pretty(noEnvBuilt.cause)).toContain(
-      "no_env declares a remote handler",
-    );
-
-    const BothHooks = Toolkit.make(
-      Tool.make("both_hooks", {
-        ...probe,
-        parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
-      }),
-    );
-    const bothBuilt = yield* Layer.build(
-      McpToolAccess.HandlersLayer.layer(
-        McpToolAccess.toLayer(BothHooks, {
-          both_hooks: McpToolAccess.afterForwarding(
-            McpToolAccess.withRemote(
-              McpToolAccess.writesEnvironment(() => ran),
-              () => ran,
-            ),
-            (_params, _env, res) => Effect.succeed(res),
-          ),
-        }),
-      ),
-    ).pipe(Effect.scoped, Effect.exit);
-    expect(Exit.isFailure(bothBuilt) && Cause.pretty(bothBuilt.cause)).toContain(
-      "both_hooks cannot combine withRemote and afterForwarding",
     );
   }),
 );

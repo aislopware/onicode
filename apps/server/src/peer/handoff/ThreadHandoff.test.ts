@@ -285,7 +285,6 @@ const serveBox = (
     );
     return {
       ...served,
-      settings: Context.get(core, ServerSettings.ServerSettingsService),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
     };
   });
@@ -642,54 +641,6 @@ it.live.each([
           })
           .pipe(Effect.flip);
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
-        const [checkpoint] = here.checkpoints;
-        if (checkpoint === undefined) return yield* Effect.die("no checkpoint to rewind to");
-        const rewind = yield* a.orchestrator
-          .dispatch({
-            type: "checkpoint.rollback",
-            commandId: CommandId.make("command:rewind:after-move"),
-            threadId,
-            scopeId: checkpoint.scopeId,
-            checkpointId: checkpoint.id,
-          })
-          .pipe(Effect.flip);
-        expect(rewind.message).toBe("This thread moved to Box. Continue it there.");
-      }),
-    ).pipe(Effect.provide(layerTestHost)),
-);
-
-it.live(
-  "a moved thread lands on its branch, one ending in a nonbreaking space too, with its tool switches",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const { root, laptopRepo, boxRepo } = yield* makeRepos;
-        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-        const a = yield* makeLaptop(laptopRepo, turns);
-        yield* linkTo(a.links, b, "full-access");
-        yield* seedThread(a, laptopRepo);
-        const branch = "topic\u00a0";
-        yield* git(laptopRepo, ["checkout", "--quiet", "-b", branch]);
-        const toolOverrides = { mcpServers: { docs: false }, skills: { deploy: true } };
-        yield* a.orchestrator.dispatch({
-          type: "thread.tool-overrides.set",
-          commandId: CommandId.make("command:tool-overrides:laptop-login"),
-          threadId,
-          toolOverrides,
-        });
-
-        yield* a.handoff.start({ threadId, environmentId: box.environmentId });
-        const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-        if (moved?.state !== "departed") return expect.fail(`not departed: ${moved?.state}`);
-
-        const there = yield* idle(b.orchestrator, moved.threadId);
-        expect(there.thread.branch).toBe(branch);
-        expect(there.thread.toolOverrides).toEqual(toolOverrides);
-        expect(yield* git(there.thread.worktreePath!, ["symbolic-ref", "--short", "HEAD"])).toBe(
-          `${branch}\n`,
-        );
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
@@ -1120,68 +1071,56 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each(["branch diverged", "worktree unavailable"] as const)(
-  "a move refused because the %s releases the source thread",
-  (reason) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { root, laptopRepo, boxRepo } = yield* makeRepos;
-        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-        const a = yield* makeLaptop(laptopRepo, turns);
-        yield* linkTo(a.links, b, "full-access");
-        yield* seedThread(a, laptopRepo);
-        if (reason === "branch diverged") {
-          // The box has its own commit on the branch the laptop's thread is on.
-          yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-          yield* fileSystem.writeFileString(
-            path.join(laptopRepo, "app.ts"),
-            "export const version = 2;\n",
-          );
-          yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
-          yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-          yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
-          yield* git(boxRepo, ["add", "."]);
-          yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
-          yield* git(boxRepo, ["checkout", "--quiet", "main"]);
-        } else {
-          const checkoutParent = path.join(root, "blocked-checkout");
-          yield* fileSystem.writeFileString(checkoutParent, "not a directory");
-          yield* b.settings.updateSettings({ worktreesDirectory: checkoutParent });
-        }
+it.live("a move refused because the branch diverged releases the source thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      // The box has its own commit on the branch the laptop's thread is on.
+      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(
+        path.join(laptopRepo, "app.ts"),
+        "export const version = 2;\n",
+      );
+      yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
+      yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
+      yield* git(boxRepo, ["add", "."]);
+      yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
+      yield* git(boxRepo, ["checkout", "--quiet", "main"]);
 
-        const failed = yield* a.handoff
-          .start({ threadId, environmentId: box.environmentId })
-          .pipe(Effect.flip);
-        expect(failed.message).toContain(
-          reason === "branch diverged"
-            ? "commits the handed-off work lacks"
-            : "A checkout already sits where this one would go.",
-        );
-        const here = yield* a.orchestrator.getThreadProjection(threadId);
-        expect(here.thread.handoff).toMatchObject({ state: "failed" });
-        // Released: the thread takes turns here again.
-        yield* a.orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:send:after-failure"),
-          threadId,
-          messageId: MessageId.make("message:after-failure"),
-          text: "Keep going here then.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        // Nothing was created on the box.
-        expect(
-          (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
-            shell.title.includes("Flaky"),
-          ),
-        ).toEqual([]);
-      }),
-    ).pipe(Effect.provide(layerTestHost)),
+      const failed = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(failed.message).toContain("commits the handed-off work lacks");
+      const here = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      // Released: the thread takes turns here again.
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:after-failure"),
+        threadId,
+        messageId: MessageId.make("message:after-failure"),
+        text: "Keep going here then.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      // Nothing was created on the box.
+      expect(
+        (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+          shell.title.includes("Flaky"),
+        ),
+      ).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a refused retry of a move whose import reply was lost releases the source thread", () =>
@@ -1573,111 +1512,6 @@ it.live(
         yield* idle(b.orchestrator, moved.threadId);
         // The box's first turn is the agent's own continuation.
         expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
-      }),
-    ).pipe(Effect.provide(layerTestHost)),
-);
-
-it.live(
-  "settles a pending move whose turn ends while startup is still settling another thread",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { root, laptopRepo, boxRepo } = yield* makeRepos;
-        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const releases = yield* Queue.unbounded<void>();
-        const packing = yield* Deferred.make<void>();
-        const releasePack = yield* Deferred.make<void>();
-        const b = yield* serveBox(boxRepo, `${root}/box-state`, turns);
-        const a = yield* makeLaptop(
-          laptopRepo,
-          turns,
-          Queue.take(releases),
-          undefined,
-          Deferred.succeed(packing, undefined).pipe(Effect.andThen(Deferred.await(releasePack))),
-        );
-        yield* linkTo(a.links, b, "full-access");
-
-        // Thread A was already departing before restart; thread B is mid-turn.
-        yield* Queue.offer(releases, undefined);
-        yield* seedThread(a, laptopRepo);
-        yield* a.orchestrator.dispatch({
-          type: "thread.handoff.update",
-          commandId: CommandId.make("command:handoff:startup-departing"),
-          threadId,
-          expected: null,
-          handoff: {
-            state: "departing",
-            handoffId: "startup-a",
-            environmentId: box.environmentId,
-            label: "Box",
-            projectId: ProjectId.make("project:box"),
-          },
-        });
-
-        const waitingThreadId = ThreadId.make("thread:handoff:waiting");
-        yield* a.orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:create:waiting"),
-          threadId: waitingThreadId,
-          projectId: ProjectId.make("project:laptop"),
-          title: "Waiting thread",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: laptopRepo,
-        });
-        yield* a.orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:send:waiting"),
-          threadId: waitingThreadId,
-          messageId: MessageId.make("message:waiting:1"),
-          text: "Finish while another move departs.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        yield* until(a.orchestrator, waitingThreadId, (projection) =>
-          projection.runs.some((run) => run.status === "running"),
-        );
-
-        yield* a.handoff.start_();
-        // Startup is now blocked mid-depart on thread A before subscribing to live events.
-        yield* Deferred.await(packing);
-
-        // Thread B's move is accepted and its turn finishes while startup settle is still running.
-        yield* a.orchestrator.dispatch({
-          type: "thread.handoff.update",
-          commandId: CommandId.make("command:handoff:waiting-pending"),
-          threadId: waitingThreadId,
-          expected: null,
-          handoff: {
-            state: "pending",
-            handoffId: "startup-b",
-            environmentId: box.environmentId,
-            label: "Box",
-            projectId: ProjectId.make("project:box"),
-            acceptedAt: "2099-01-01T00:00:00.000Z",
-          },
-        });
-        yield* Queue.offer(releases, undefined);
-        yield* idle(a.orchestrator, waitingThreadId);
-
-        // Let thread A's startup depart finish; thread B's already-ended turn must still settle.
-        yield* Deferred.succeed(releasePack, undefined);
-        yield* until(
-          a.orchestrator,
-          threadId,
-          (projection) => projection.thread.handoff?.state === "departed",
-        );
-        yield* until(
-          a.orchestrator,
-          waitingThreadId,
-          (projection) => projection.thread.handoff?.state === "departed",
-        );
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );

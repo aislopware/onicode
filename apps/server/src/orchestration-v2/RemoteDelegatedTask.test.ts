@@ -18,9 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -48,25 +46,14 @@ const adapter = {
   openSession: () => Effect.die("No provider process needed for delegated task records"),
 } as ProviderAdapter.ProviderAdapter["Service"];
 
-type Wake = ProviderContinuationRequests.ProviderContinuationRequest;
-/** Every parent wake the orchestrator offers, for the tests to read; `refusing` wakes fail. */
+/** Every parent wake the orchestrator offers, for the tests to read. */
 class Offers extends Context.Service<
   Offers,
-  {
-    readonly seen: Ref.Ref<ReadonlyArray<Wake>>;
-    readonly next: Queue.Queue<Wake>;
-    readonly refusing: Ref.Ref<number>;
-    readonly refused: Queue.Queue<Wake>;
-  }
+  Ref.Ref<ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>>
 >()("onicode/orchestration-v2/RemoteDelegatedTask.test/Offers") {}
 const layerOffers = Layer.effect(
   Offers,
-  Effect.all({
-    seen: Ref.make<ReadonlyArray<Wake>>([]),
-    next: Queue.unbounded<Wake>(),
-    refusing: Ref.make(0),
-    refused: Queue.unbounded<Wake>(),
-  }),
+  Ref.make<ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>>([]),
 );
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
@@ -82,22 +69,8 @@ const layerTest = Layer.mergeAll(
         ProviderContinuationRequests.ProviderContinuationRequests,
         Offers.pipe(
           Effect.map((offers) => ({
-            offer: (request: Wake) =>
-              Ref.modify(
-                offers.refusing,
-                (left) => [left > 0, Math.max(0, left - 1)] as const,
-              ).pipe(
-                Effect.flatMap((refuse) =>
-                  refuse
-                    ? Queue.offer(offers.refused, request).pipe(
-                        Effect.andThen(Effect.die("wake offer failed")),
-                      )
-                    : Ref.update(offers.seen, (seen) => [...seen, request]).pipe(
-                        Effect.andThen(Queue.offer(offers.next, request)),
-                        Effect.asVoid,
-                      ),
-                ),
-              ),
+            offer: (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
+              Ref.update(offers, (seen) => [...seen, request]),
             take: Effect.never,
           })),
         ),
@@ -258,7 +231,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       const index = yield* (yield* ProjectionStore.ProjectionStoreV2).listActiveShellIndex();
       assert.isTrue(index.find((entry) => entry.id === parent.threadId)?.hasRemoteTasks);
       assert.isFalse(index.find((entry) => entry.id === other.threadId)?.hasRemoteTasks);
-      // A peer may never answer a stop, so a task there must not block archiving.
+      // Nothing here can cancel the task there, so it must not block archiving.
       yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: CommandId.make("command:archive:records"),
@@ -271,124 +244,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     }),
   );
 
-  it.effect("keeps a newer stop recoverable after an older acknowledgement", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const parent = yield* seedLiveThread("stop-generation");
-      yield* orchestrator.dispatch({
-        type: "delegated_task.remote.request",
-        commandId: CommandId.make("command:remote-delegate:stop-generation"),
-        parentThreadId: parent.threadId,
-        parentRunId: parent.runId,
-        parentNodeId: parent.rootNodeId,
-        task: "Run a check.",
-        driver: ProviderDriverKind.make("remote"),
-        modelSelection,
-        remoteChild,
-      });
-      const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      const openFor = projections.getOpenRemoteDelegatedTasks.pipe(
-        Effect.map((open) => open.filter((entry) => entry.parentThreadId === parent.threadId)),
-      );
-      const complete = {
-        type: "delegated_task.remote.complete" as const,
-        parentThreadId: parent.threadId,
-        taskId: task.id,
-        status: "completed" as const,
-        result: "Original result.",
-      };
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:result:stop-generation"),
-        stoppedThere: "ran-out",
-      });
-      for (const count of [1, 2]) {
-        yield* orchestrator.dispatch({
-          type: "delegated_task.remote.stop",
-          parentThreadId: parent.threadId,
-          taskId: task.id,
-          commandId: CommandId.make(`command:stop-generation:${count}`),
-        });
-      }
-      // Reports from before generation tracking cannot clear a later numbered Stop either.
-      for (const stopCount of [undefined, 1]) {
-        const rejected = yield* orchestrator
-          .dispatch({
-            ...complete,
-            commandId: CommandId.make(`command:stale-stop:${stopCount}`),
-            stoppedThere: "stopped",
-            ...(stopCount === undefined ? {} : { stopCount }),
-          })
-          .pipe(Effect.flip);
-        assert.equal(rejected._tag, "OrchestratorDispatchError");
-        assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: task.id }]);
-      }
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:current-stop:2"),
-        stoppedThere: "stopped",
-        stopCount: 2,
-      });
-      const settled = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      assert.equal(settled.result, "Original result.");
-      assert.equal(settled.status, "completed");
-      assert.equal(settled.remoteChild?.stoppedThere, true);
-      assert.deepEqual(yield* openFor, []);
-    }),
-  );
-
-  it.effect("owes a stop there for a Stop here that loses the race to its result", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const parent = yield* seedLiveThread("stop-after-result");
-      yield* orchestrator.dispatch({
-        type: "delegated_task.remote.request",
-        commandId: CommandId.make("command:remote-delegate:stop-after-result"),
-        parentThreadId: parent.threadId,
-        parentRunId: parent.runId,
-        parentNodeId: parent.rootNodeId,
-        task: "Run a check.",
-        driver: ProviderDriverKind.make("remote"),
-        modelSelection,
-        remoteChild,
-      });
-      const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      const complete = {
-        type: "delegated_task.remote.complete" as const,
-        parentThreadId: parent.threadId,
-        taskId: task.id,
-      };
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:result:stop-after-result"),
-        status: "completed",
-        result: "Done there.",
-        stoppedThere: "ran-out",
-      });
-      // The parent's Stop read the task before its result landed.
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:parent-stop:stop-after-result"),
-        status: "interrupted",
-        result: "Stopped with its parent.",
-      });
-
-      const stopped = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      assert.equal(stopped.status, "completed");
-      assert.equal(stopped.result, "Done there.");
-      assert.equal(stopped.remoteChild?.stoppedThere, false);
-      assert.equal(stopped.remoteChild?.stopCount, 1);
-      const open = yield* projections.getOpenRemoteDelegatedTasks;
-      assert.deepEqual(
-        open.filter((entry) => entry.parentThreadId === parent.threadId),
-        [{ parentThreadId: parent.threadId, taskId: task.id }],
-      );
-    }),
-  );
-
-  it.effect("wakes its parent once with the result when it completes there", () =>
+  it.effect("wakes its parent with the result when it completes there", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const parent = yield* seedLiveThread("completes");
@@ -417,7 +273,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       );
       assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: taskId! }]);
       const offers = yield* Offers;
-      yield* Ref.set(offers.seen, []);
+      yield* Ref.set(offers, []);
       const complete = (result: string) =>
         orchestrator.dispatch({
           type: "delegated_task.remote.complete",
@@ -428,15 +284,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           result,
           stoppedThere: "ran-out",
         });
-      // The result commits before its wake is offered. The offer fails there and in the
-      // retry that follows at once; the next retry, a second later, offers it once.
-      yield* Ref.set(offers.refusing, 2);
       yield* complete("All 412 tests pass on the box.");
-      yield* Queue.take(offers.refused);
-      yield* Queue.take(offers.refused);
-      yield* TestClock.adjust("1 second");
-      let wake = yield* Queue.take(offers.next);
-      while (wake.threadId !== parent.threadId) wake = yield* Queue.take(offers.next);
       // A second report is refused, so the first result stands.
       const late = yield* complete("A late, different answer.").pipe(Effect.flip);
       assert.equal(late._tag, "OrchestratorDispatchError");
@@ -457,7 +305,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       const delivery = projection.runs.find((run) => run.id === parent.runId)?.delegatedCompletion
         ?.delivery;
       assert.deepEqual(delivery?.taskIds, [taskId]);
-      const offered = yield* Ref.get(offers.seen);
+      const offered = yield* Ref.get(offers);
       assert.equal(offered.length, 1);
       assert.equal(offered[0]?.threadId, parent.threadId);
 
@@ -471,80 +319,6 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.equal(archived.subagents[0]?.result, task?.result);
       assert.equal(archived.subagents[0]?.completionDelivery?.state, "disposed");
       assert.isNull(archived.runs[0]?.delegatedCompletion?.delivery);
-    }),
-  );
-
-  it.effect("stops a running or finished remote task through subagent.stop", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const parent = yield* seedLiveThread("subagent-stop");
-      yield* orchestrator.dispatch({
-        type: "delegated_task.remote.request",
-        commandId: CommandId.make("command:remote-delegate:subagent-stop-running"),
-        parentThreadId: parent.threadId,
-        parentRunId: parent.runId,
-        parentNodeId: parent.rootNodeId,
-        task: "Run a check.",
-        driver: ProviderDriverKind.make("remote"),
-        modelSelection,
-        remoteChild,
-        completionWake: "always",
-      });
-      const running = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      const offers = yield* Offers;
-      yield* Ref.set(offers.seen, []);
-      yield* orchestrator.dispatch({
-        type: "subagent.stop",
-        commandId: CommandId.make("command:subagent-stop:running"),
-        threadId: parent.threadId,
-        runId: parent.runId,
-        subagentId: running.id,
-      });
-
-      const afterRunningStop = yield* orchestrator.getThreadProjection(parent.threadId);
-      const stopped = afterRunningStop.subagents.find((candidate) => candidate.id === running.id);
-      assert.equal(stopped?.status, "interrupted");
-      assert.equal(stopped?.result, "Stopped.");
-      assert.equal(
-        afterRunningStop.turnItems.find(
-          (candidate) => candidate.type === "subagent" && candidate.subagentId === running.id,
-        )?.status,
-        "interrupted",
-      );
-      const openFor = projections.getOpenRemoteDelegatedTasks.pipe(
-        Effect.map((open) => open.filter((entry) => entry.parentThreadId === parent.threadId)),
-      );
-      // Still open until its follower stops the thread in the linked environment.
-      assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: running.id }]);
-      let wake = yield* Queue.take(offers.next);
-      while (wake.threadId !== parent.threadId) wake = yield* Queue.take(offers.next);
-
-      // Once stopped there, a later subagent.stop keeps the result and owes another remote stop.
-      yield* orchestrator.dispatch({
-        type: "delegated_task.remote.complete",
-        commandId: CommandId.make("command:subagent-stop:ack"),
-        parentThreadId: parent.threadId,
-        taskId: running.id,
-        status: "interrupted",
-        result: "Stopped.",
-        stoppedThere: "stopped",
-      });
-      assert.deepEqual(yield* openFor, []);
-      yield* orchestrator.dispatch({
-        type: "subagent.stop",
-        commandId: CommandId.make("command:subagent-stop:finished"),
-        threadId: parent.threadId,
-        runId: parent.runId,
-        subagentId: running.id,
-      });
-      const afterFinishedStop = (yield* orchestrator.getThreadProjection(
-        parent.threadId,
-      )).subagents.find((candidate) => candidate.id === running.id);
-      assert.equal(afterFinishedStop?.result, "Stopped.");
-      assert.equal(afterFinishedStop?.remoteChild?.stoppedThere, false);
-      assert.equal(afterFinishedStop?.remoteChild?.stopCount, 1);
-      assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: running.id }]);
     }),
   );
 });

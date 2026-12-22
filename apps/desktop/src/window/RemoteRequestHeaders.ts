@@ -4,16 +4,11 @@ import type * as Electron from "electron";
 
 // `*://` matches only http and https, so WebSocket schemes are listed separately.
 const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"];
-// Public HTTPS APIs whose CORS middleware emits Access-Control-Allow-Origin only when Origin is sent.
-const ORIGIN_REQUIRED_CORS_HOSTS = new Set([
-  "api.open-meteo.com",
-  "archive-api.open-meteo.com",
-  "geocoding-api.open-meteo.com",
-]);
 
 export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
   readonly mainWebContentsId: number;
+  readonly clerkFrontendApiHostname?: string | undefined;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
 }
@@ -75,10 +70,10 @@ function hasExactDesktopOriginHeader(
 }
 
 function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
+  const hostname = normalizeHostname(url.hostname);
   if (
-    url.protocol === "https:" &&
-    url.port === "" &&
-    ORIGIN_REQUIRED_CORS_HOSTS.has(normalizeHostname(url.hostname))
+    policy.clerkFrontendApiHostname !== undefined &&
+    hostname === normalizeHostname(policy.clerkFrontendApiHostname)
   ) {
     return true;
   }
@@ -86,7 +81,7 @@ function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: 
   if (policy.devServerOrigin !== undefined && toHttpOrigin(url) === policy.devServerOrigin) {
     return true;
   }
-  return isLoopbackHostname(normalizeHostname(url.hostname));
+  return isLoopbackHostname(hostname);
 }
 
 /**

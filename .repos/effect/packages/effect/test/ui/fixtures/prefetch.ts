@@ -91,7 +91,7 @@ export const Walked = Component.define({
   model: Schema.Struct({}),
   message: Schema.Never,
   queries: { person: { query: GetPerson, args: () => ({ id: 1 }) } },
-  reads: { bar: { provider: BarKey, optional: true } }
+  reads: { bar: { owner: BarKey, optional: true } }
 }).make({
   init: () => ({}),
   update: ($) => $.model,

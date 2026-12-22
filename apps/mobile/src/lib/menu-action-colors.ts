@@ -1,6 +1,6 @@
 import type { MenuAction } from "@react-native-menu/menu";
 
-// Menu icons take the app theme's colours; an omitted imageColor falls back to the system tint.
+// MenuView's iOS bridge treats an omitted imageColor as transparent.
 export function withMenuActionIconColors(
   actions: readonly MenuAction[],
   colors: {

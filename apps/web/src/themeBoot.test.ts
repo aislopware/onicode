@@ -3,9 +3,15 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import indexHtml from "../index.html?raw";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
+  getThemeColorsForMode,
   invalidateCustomThemes,
   isKnownThemePreference,
   resolveThemeAppearance,
+  T3_CHAT_THEME,
+  EMBER_THEME,
+  GROVE_THEME,
+  IRIS_THEME,
+  OCEAN_THEME,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
   THEME_FOLLOW_SYSTEM_STORAGE_KEY,
   toCanonicalThemeColor,
@@ -25,6 +31,7 @@ type BootResult = {
   themeSelected: string | undefined;
   backgroundColor: string;
   bootVariables: Record<string, string>;
+  metaContent: string | null;
 };
 
 function runBootScript(options: {
@@ -34,6 +41,12 @@ function runBootScript(options: {
 }): BootResult {
   const classes = new Set<string>();
   const bootVariables: Record<string, string> = {};
+  const meta = {
+    content: null as string | null,
+    setAttribute(_name: string, value: string) {
+      this.content = value;
+    },
+  };
   const documentElement = {
     dataset: {} as Record<string, string | undefined>,
     classList: {
@@ -53,7 +66,10 @@ function runBootScript(options: {
       },
     },
   };
-  const fakeDocument = { documentElement };
+  const fakeDocument = {
+    documentElement,
+    querySelectorAll: (selector: string) => (selector === 'meta[name="theme-color"]' ? [meta] : []),
+  };
   const fakeWindow = {
     localStorage: {
       getItem: (key: string): string | null => {
@@ -77,6 +93,7 @@ function runBootScript(options: {
     themeSelected: documentElement.dataset.themeSelected,
     backgroundColor: documentElement.style.backgroundColor,
     bootVariables,
+    metaContent: meta.content,
   };
 }
 
@@ -134,9 +151,14 @@ describe("index.html boot script", () => {
   }> = [
     { name: "no stored preference on a dark OS", storage: {}, prefersDark: true },
     {
-      name: "a removed preset keeps the stored dark mode",
+      name: "T3 Chat follows a dark OS",
+      storage: { [THEME_STORAGE_KEY]: "t3-chat", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      prefersDark: true,
+    },
+    {
+      name: "an explicit global dark mode applies to T3 Chat",
       storage: {
-        [THEME_STORAGE_KEY]: "sakura",
+        [THEME_STORAGE_KEY]: "t3-chat",
         [THEME_APPEARANCE_MODE_STORAGE_KEY]: "dark",
         [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "false",
       },
@@ -161,24 +183,6 @@ describe("index.html boot script", () => {
       prefersDark: false,
     },
     {
-      name: "a legacy mode-suffixed preference is treated as unknown",
-      storage: {
-        [THEME_STORAGE_KEY]: "rosewood:dark",
-        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([ROSEWOOD_DUAL]),
-      },
-      prefersDark: true,
-    },
-    {
-      name: "a removed custom theme falls back to system",
-      storage: { [THEME_STORAGE_KEY]: "gone-theme" },
-      prefersDark: true,
-    },
-    {
-      name: "a corrupted follow-system value falls back to inference",
-      storage: { [THEME_STORAGE_KEY]: "system", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "1" },
-      prefersDark: true,
-    },
-    {
       name: "follow-system off keeps an explicit light preference on a dark OS",
       storage: { [THEME_STORAGE_KEY]: "light", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "false" },
       prefersDark: true,
@@ -188,11 +192,6 @@ describe("index.html boot script", () => {
       storage: { [THEME_STORAGE_KEY]: "dark" },
       prefersDark: false,
     },
-    {
-      name: "follow-system off keeps a bare dark preference on a light OS",
-      storage: { [THEME_STORAGE_KEY]: "dark", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "false" },
-      prefersDark: false,
-    },
   ];
 
   it.each(parityCases)("matches the runtime appearance: $name", ({ storage, prefersDark }) => {
@@ -200,20 +199,27 @@ describe("index.html boot script", () => {
     expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
   });
 
-  it("paints the standard look when stored ids name removed presets", () => {
-    const boot = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "sakura",
-        [THEME_APPEARANCE_MODE_STORAGE_KEY]: "dark",
-        "onicode:theme-halves:v1": JSON.stringify({ light: "grove", dark: "ocean" }),
-      },
-      prefersDark: false,
-    });
-
-    expect(boot.isDark).toBe(true);
-    expect(boot.themeId).toBeUndefined();
-    expect(boot.themeSelected).toBeUndefined();
-    expect(boot.bootVariables).toEqual({});
-    expect(boot.backgroundColor).toBe("#121213");
+  it("keeps every built-in boot splash in sync with the real palettes", () => {
+    for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
+      expect(theme.appearance).toBe("light");
+      for (const mode of ["light", "dark"] as const) {
+        const colors = getThemeColorsForMode(theme, mode);
+        expect(colors).not.toBeNull();
+        const boot = runBootScript({
+          storage: {
+            [THEME_STORAGE_KEY]: theme.id,
+            [THEME_APPEARANCE_MODE_STORAGE_KEY]: mode,
+          },
+          prefersDark: mode === "dark",
+        });
+        expect(boot.themeId).toBe(theme.id);
+        expect(boot.isDark).toBe(mode === "dark");
+        expect(boot.bootVariables["--boot-background"]).toBe(colors!.canvas);
+        expect(boot.bootVariables["--boot-foreground"]).toBe(colors!.text);
+        expect(boot.bootVariables["--boot-accent"]).toBe(colors!.accent);
+        expect(boot.backgroundColor).toBe(colors!.chrome);
+        expect(boot.metaContent).toBe(colors!.chrome);
+      }
+    }
   });
 });

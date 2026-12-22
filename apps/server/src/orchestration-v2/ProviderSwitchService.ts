@@ -83,33 +83,21 @@ export const layer: Layer.Layer<
           const currentInstance = yield* Effect.option(getMetadata(current.instanceId));
           const targetInstance = yield* Effect.option(getMetadata(targetModelSelection.instanceId));
           const targetAdapter = yield* Effect.option(adapters.get(targetModelSelection.instanceId));
-          const activeProviderThread = projection.providerThreads.find(
-            (thread) =>
-              thread.id === projection.thread.activeProviderThreadId &&
-              thread.providerInstanceId === current.instanceId,
-          );
           const currentSessions = projection.providerSessions
             .filter((session) => session.providerInstanceId === current.instanceId)
             .toSorted(
               (left, right) =>
                 DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
             );
-          const activeThreadLiveSession =
-            activeProviderThread?.providerSessionId != null
-              ? currentSessions.find(
-                  (session) =>
-                    session.id === activeProviderThread.providerSessionId &&
-                    isLiveProviderSession(session),
-                )
-              : undefined;
-          const currentSession =
-            activeThreadLiveSession ?? currentSessions.find(isLiveProviderSession);
+          const currentSession = currentSessions.find(isLiveProviderSession);
           const negotiatedCapabilities =
             currentSession?.capabilities ?? currentSessions[0]?.capabilities;
-          const currentProviderThread =
-            activeProviderThread !== undefined && activeProviderThread.nativeThreadRef !== null
-              ? activeProviderThread
-              : undefined;
+          const currentProviderThread = projection.providerThreads.find(
+            (thread) =>
+              thread.id === projection.thread.activeProviderThreadId &&
+              thread.providerInstanceId === current.instanceId &&
+              thread.nativeThreadRef !== null,
+          );
           const selectionTransition =
             current.instanceId === targetModelSelection.instanceId &&
             !modelSelectionsEqual(current, targetModelSelection) &&
@@ -129,21 +117,6 @@ export const layer: Layer.Layer<
           // workspace of whichever thread opened it, not a move of this thread.
           const workspace =
             projection.thread.worktreePath ?? currentSession?.cwd ?? "<unresolved-workspace>";
-          const currentContinuationKey =
-            activeProviderThread?.continuationKey ??
-            (Option.isSome(currentInstance) ? currentInstance.value.continuationKey : undefined);
-          const targetContinuationKey = Option.isSome(targetInstance)
-            ? targetInstance.value.continuationKey
-            : undefined;
-          const sameInstanceUnknownKey =
-            current.instanceId === targetModelSelection.instanceId &&
-            (currentContinuationKey === undefined || targetContinuationKey === undefined);
-          const resolvedCurrentKey = sameInstanceUnknownKey
-            ? `${current.instanceId}:unknown`
-            : (currentContinuationKey ?? `${current.instanceId}:unknown`);
-          const resolvedTargetKey = sameInstanceUnknownKey
-            ? `${current.instanceId}:unknown`
-            : (targetContinuationKey ?? `${targetModelSelection.instanceId}:unknown`);
           const transition =
             Option.isNone(targetInstance) || Option.isNone(targetAdapter)
               ? ({
@@ -159,7 +132,7 @@ export const layer: Layer.Layer<
                           driver: currentInstance.value.driver,
                           continuationIdentity: {
                             driverKind: currentInstance.value.driver,
-                            continuationKey: resolvedCurrentKey,
+                            continuationKey: currentInstance.value.continuationKey,
                           },
                           modelSelection: current,
                           runtimeMode: projection.thread.runtimeMode,
@@ -170,7 +143,7 @@ export const layer: Layer.Layer<
                     driver: targetInstance.value.driver,
                     continuationIdentity: {
                       driverKind: targetInstance.value.driver,
-                      continuationKey: resolvedTargetKey,
+                      continuationKey: targetInstance.value.continuationKey,
                     },
                     modelSelection: targetModelSelection,
                     runtimeMode: projection.thread.runtimeMode,
@@ -195,10 +168,7 @@ export const layer: Layer.Layer<
                 return session.id === currentSession?.id;
               }
               if (transition.type === "create_with_handoff") {
-                return (
-                  session.id === currentSession?.id ||
-                  session.providerInstanceId !== targetModelSelection.instanceId
-                );
+                return session.providerInstanceId !== targetModelSelection.instanceId;
               }
               return false;
             })

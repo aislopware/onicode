@@ -95,17 +95,6 @@ function sanitizeOptionalKey(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-/** VPN defaults were saved by URL, port included; they are keyed by address now. */
-function migrateEndpointKey(key: string | null): string | null {
-  const legacyUrl = key?.match(/^vpn-ip:(https?:\/\/.+)$/u)?.[1];
-  if (legacyUrl === undefined) return key;
-  try {
-    return `vpn-ip:${new URL(legacyUrl).hostname}`;
-  } catch {
-    return key;
-  }
-}
-
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizeTimestampRecord(value: unknown): Record<string, string> {
@@ -151,9 +140,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     projectExpandedById,
     projectOrder,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
-    defaultAdvertisedEndpointKey: migrateEndpointKey(
-      sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
-    ),
+    defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
     ),

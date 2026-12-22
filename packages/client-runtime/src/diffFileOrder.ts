@@ -141,83 +141,92 @@ function importedPaths(
   return imported;
 }
 
+function pushMinHeap(heap: Array<number>, value: number): void {
+  heap.push(value);
+  let child = heap.length - 1;
+  while (child > 0) {
+    const parent = (child - 1) >> 1;
+    const parentValue = heap[parent]!;
+    if (parentValue <= value) break;
+    heap[child] = parentValue;
+    child = parent;
+  }
+  heap[child] = value;
+}
+
+function popMinHeap(heap: Array<number>): number {
+  const root = heap[0]!;
+  const last = heap.pop()!;
+  if (heap.length === 0) return root;
+  let parent = 0;
+  const half = heap.length >> 1;
+  while (parent < half) {
+    let child = (parent << 1) + 1;
+    let childValue = heap[child]!;
+    const right = child + 1;
+    if (right < heap.length && heap[right]! < childValue) {
+      child = right;
+      childValue = heap[right]!;
+    }
+    if (last <= childValue) break;
+    heap[parent] = childValue;
+    parent = child;
+  }
+  heap[parent] = last;
+  return root;
+}
+
 function orderByImports(
   paths: ReadonlyArray<string>,
   imports: ReadonlyMap<string, ReadonlySet<string>>,
 ): Array<string> {
-  // Each step takes the first path in sorted order whose dependencies are all placed, or the
-  // first unplaced path when a cycle leaves none ready. Nodes are ranks into `sorted`.
-  const sorted = [...new Set(paths)].sort((left, right) => left.localeCompare(right));
-  const rankOf = new Map(sorted.map((path, rank) => [path, rank]));
-  const pending = sorted.map(() => 0);
-  const dependents = sorted.map((): Array<number> => []);
-  sorted.forEach((path, rank) => {
-    for (const dependency of imports.get(path) ?? []) {
-      const dependencyRank = rankOf.get(dependency);
-      if (dependencyRank === undefined) continue;
-      pending[rank] = pending[rank]! + 1;
-      dependents[dependencyRank]!.push(rank);
-    }
-  });
+  const sorted = [...paths].sort((left, right) => left.localeCompare(right));
+  const count = sorted.length;
+  const indexByPath = new Map<string, number>();
+  for (let index = 0; index < count; index++) {
+    indexByPath.set(sorted[index]!, index);
+  }
 
-  const ready = new RankHeap();
-  pending.forEach((count, rank) => {
-    if (count === 0) ready.push(rank);
-  });
-  const placed = sorted.map(() => false);
-  const ordered: Array<string> = [];
-  let lowestUnplaced = 0;
-  while (ordered.length < sorted.length) {
-    let next = ready.pop();
-    if (next === undefined) {
-      while (placed[lowestUnplaced]) lowestUnplaced++;
-      next = lowestUnplaced;
+  const inDegree = new Int32Array(count);
+  const emitted = new Uint8Array(count);
+  const dependents: Array<Array<number>> = Array.from({ length: count }, () => []);
+  for (let index = 0; index < count; index++) {
+    const dependencies = imports.get(sorted[index]!);
+    if (dependencies === undefined) continue;
+    for (const dependency of dependencies) {
+      const dependencyIndex = indexByPath.get(dependency);
+      if (dependencyIndex === undefined) continue;
+      inDegree[index] = inDegree[index]! + 1;
+      dependents[dependencyIndex]!.push(index);
     }
-    placed[next] = true;
-    ordered.push(sorted[next]!);
-    for (const dependent of dependents[next]!) {
-      pending[dependent] = pending[dependent]! - 1;
-      // A path placed to break a cycle reaches zero later and must not be placed twice.
-      if (pending[dependent] === 0 && !placed[dependent]) ready.push(dependent);
+  }
+
+  const ready: Array<number> = [];
+  for (let index = 0; index < count; index++) {
+    if (inDegree[index] === 0) ready.push(index);
+  }
+
+  const ordered: Array<string> = [];
+  let nextRemaining = 0;
+  for (let step = 0; step < count; step++) {
+    let nextIndex: number;
+    if (ready.length > 0) {
+      nextIndex = popMinHeap(ready);
+    } else {
+      while (emitted[nextRemaining] === 1) nextRemaining++;
+      nextIndex = nextRemaining++;
+    }
+    emitted[nextIndex] = 1;
+    ordered.push(sorted[nextIndex]!);
+
+    for (const dependent of dependents[nextIndex]!) {
+      if (emitted[dependent] === 1) continue;
+      const remainingDependencies = inDegree[dependent]! - 1;
+      inDegree[dependent] = remainingDependencies;
+      if (remainingDependencies === 0) pushMinHeap(ready, dependent);
     }
   }
   return ordered;
-}
-
-class RankHeap {
-  private readonly items: Array<number> = [];
-
-  push(rank: number): void {
-    const items = this.items;
-    let index = items.length;
-    items.push(rank);
-    while (index > 0) {
-      const parent = (index - 1) >> 1;
-      if (items[parent]! <= rank) break;
-      items[index] = items[parent]!;
-      index = parent;
-    }
-    items[index] = rank;
-  }
-
-  pop(): number | undefined {
-    const items = this.items;
-    const top = items[0];
-    const last = items.pop();
-    if (top === undefined || last === undefined || items.length === 0) return top;
-    let index = 0;
-    while (true) {
-      const left = 2 * index + 1;
-      if (left >= items.length) break;
-      const right = left + 1;
-      const child = right < items.length && items[right]! < items[left]! ? right : left;
-      if (items[child]! >= last) break;
-      items[index] = items[child]!;
-      index = child;
-    }
-    items[index] = last;
-    return top;
-  }
 }
 
 // `a.logic.test.ts` covers `a.logic.ts` while `a.browser.test.ts` covers `a.ts`, so the longest
@@ -281,9 +290,7 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
   // `./z` also names `z.d.ts` when the diff holds no real `z` module.
   for (const path of sourcePaths) {
     const typed = /^(.+)\.d\.[cm]?ts$/.exec(path)?.[1];
-    if (typed !== undefined && !byModulePath.has(typed) && !byModulePath.has(`${typed}/index`)) {
-      byModulePath.set(typed, path);
-    }
+    if (typed !== undefined && !byModulePath.has(typed)) byModulePath.set(typed, path);
   }
 
   const imports = new Map<string, ReadonlySet<string>>();
@@ -300,8 +307,7 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
   orderedSource.forEach((path, index) => {
     const base = baseName(path);
     if (!sourcePositions.has(base)) sourcePositions.set(base, index);
-    const stem = stripExtension(path);
-    if (!pathPositions.has(stem)) pathPositions.set(stem, index);
+    pathPositions.set(stripExtension(path), index);
   });
   const orderedTests = [...byPath.keys()]
     .filter((path) => tiers.get(path) === "test")

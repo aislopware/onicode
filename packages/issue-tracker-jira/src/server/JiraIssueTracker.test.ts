@@ -9,7 +9,6 @@ import type {
 } from "@onicode/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@onicode/source-control-core/server/IssueTrackerHost";
 
-import { parseJiraIssueUrl } from "../shared/issueUrl.ts";
 import * as JiraApi from "./JiraApi.ts";
 import * as JiraIssueTracker from "./JiraIssueTracker.ts";
 
@@ -357,36 +356,6 @@ describe("JiraIssueTracker", () => {
         .pipe(Effect.flip);
       expect(foreign.detail).toBe("OPS-1 does not belong to Jira project ENG.");
       expect(requests).toHaveLength(before);
-      // So is a link naming another Jira site: its keys repeat, and this credential reads only its own.
-      const elsewhere = "This issue link names another Jira site than the connected one.";
-      expect(
-        yield* api
-          .getIssue({ ...target, key: "ENG-7", workspace: "other-corp.atlassian.net" })
-          .pipe(Effect.flip),
-      ).toMatchObject({ reason: "not-found", detail: elsewhere });
-      expect(
-        (yield* api
-          .setState({
-            ...target,
-            key: "ENG-7",
-            state: "Finish",
-            workspace: "other-corp.atlassian.net",
-          })
-          .pipe(Effect.flip)).detail,
-      ).toBe(elsewhere);
-      // Project keys repeat across sites too, so its people are not this project's.
-      expect(
-        (yield* api.listCandidates!({ ...target, workspace: "other-corp.atlassian.net" }).pipe(
-          Effect.flip,
-        )).reason,
-      ).toBe("not-found");
-      expect(requests).toHaveLength(before);
-      yield* api.setState({
-        ...target,
-        key: "ENG-7",
-        state: "Finish",
-        workspace: "ACME.atlassian.net",
-      });
     }),
   );
 
@@ -476,31 +445,4 @@ describe("JiraIssueTracker", () => {
         });
       }),
   );
-});
-
-describe("parseJiraIssueUrl", () => {
-  const eng7 = {
-    host: "atlassian.net",
-    workspace: "acme.atlassian.net",
-    scope: "ENG",
-    key: "ENG-7",
-  };
-  it.each([
-    ["https://acme.atlassian.net/browse/ENG-7", eng7],
-    ["https://Acme.atlassian.net/browse/ENG-7?focusedCommentId=c9", eng7],
-    ["https://acme.atlassian.net/jira/software/c/projects/ENG/boards/1?selectedIssue=ENG-7", eng7],
-    ["https://acme.atlassian.net/issues/?jql=project%20%3D%20ENG&selectedIssue=ENG-7", eng7],
-    ["https://acme.atlassian.net/jira/software/c/projects/ENG/issues/ENG-7", eng7],
-    ["https://acme.atlassian.net/jira/software/c/projects/ENG/issues", null],
-    ["http://acme.atlassian.net/browse/ENG-7", null],
-    ["https://acme.atlassian.net.evil.example/browse/ENG-7", null],
-    ["https://jira.acme.test/browse/ENG-7", null],
-    ["https://acme.atlassian.net/wiki/spaces/ENG/pages/123/issues/ENG-7", null],
-    ["https://acme.atlassian.net/wiki/spaces/ENG?selectedIssue=ENG-7", null],
-    ["https://.atlassian.net/browse/ENG-7", null],
-    ["https://acme.atlassian.net:8443/browse/ENG-7", null],
-    ["https://acme.atlassian.net/browse/ENG-7/extra", null],
-  ])("reads %s", (url, expected) => {
-    expect(parseJiraIssueUrl(new URL(url))).toEqual(expected);
-  });
 });

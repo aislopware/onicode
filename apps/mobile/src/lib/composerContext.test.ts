@@ -23,8 +23,8 @@ import {
   referencedComposerContext,
   uploadedComposerContext,
   serializeComposerMessageForServer,
-  pullRequestComposerContext,
 } from "./composerContext";
+import { pullRequestComposerContext } from "@onicode/client-runtime/pull-request-agent-tasks";
 
 const terminal = {
   version: 1 as const,

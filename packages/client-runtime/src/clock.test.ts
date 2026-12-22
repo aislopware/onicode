@@ -1,13 +1,6 @@
 import { EnvironmentId } from "@onicode/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  deadlineStore,
-  observeServerTime,
-  onServerClockRaised,
-  recordServerClock,
-  secondTick,
-  toServerClock,
-} from "./clock.ts";
+import { deadlineStore, recordServerClock, secondTick, toServerClock } from "./clock.ts";
 
 describe("deadlineStore", () => {
   afterEach(() => {
@@ -77,29 +70,5 @@ describe("server clock", () => {
       receivedAtMs: HOUR + 1_050,
     });
     expect(toServerClock(environmentId, HOUR + 1_900)).toBe(2_000);
-  });
-
-  it("asks the host again only when an observation raises its offset", () => {
-    const environmentId = EnvironmentId.make("rechecked");
-    const recheck = vi.fn();
-    const stop = onServerClockRaised(environmentId, recheck);
-    recordServerClock(environmentId, {
-      serverTimeMs: 1_000,
-      requestedAtMs: 900,
-      receivedAtMs: 1_050,
-    });
-
-    observeServerTime(environmentId, 1_500, 2_000);
-    expect(recheck).not.toHaveBeenCalled();
-    observeServerTime(environmentId, HOUR, 2_000);
-    expect(recheck).toHaveBeenCalledTimes(1);
-    // A reply faster than the last one raises the offset by its latency alone.
-    observeServerTime(environmentId, HOUR + 1_200, 3_000);
-    expect(toServerClock(environmentId, 3_000)).toBe(HOUR + 1_200);
-    expect(recheck).toHaveBeenCalledTimes(1);
-
-    stop();
-    observeServerTime(environmentId, 2 * HOUR, 2_000);
-    expect(recheck).toHaveBeenCalledTimes(1);
   });
 });

@@ -10,6 +10,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as SecretResolver from "../secrets/SecretResolver.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
@@ -71,7 +72,6 @@ import { formatComposerContextReference } from "@onicode/shared/composerContextR
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -112,7 +112,6 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
-import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -163,7 +162,7 @@ const layerServerEnvironmentTest = Layer.succeed(ServerEnvironment.ServerEnviron
 });
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-orchestration-v2-runtime-layer-",
+  prefix: "oni-orchestration-v2-runtime-layer-",
 }).pipe(Layer.provide(NodeServices.layer));
 
 const modelSelection = {
@@ -209,6 +208,7 @@ const layerPlatformTest = Layer.mergeAll(
   layerWorkspacePathsNoop,
   FeatureFlags.layer,
   FetchHttpClient.layer,
+  WorktreeSetupTracker.layer,
   ProjectCloneTracker.layer.pipe(
     Layer.provide(
       SourceControlRepositoryService.layer.pipe(
@@ -408,7 +408,6 @@ const layerTest = Layer.mergeAll(
   Layer.provide(layerProjectServiceTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(WorktreeSetupTracker.layer),
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
@@ -422,7 +421,6 @@ const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionRep
   Layer.provide(layerProjectServiceTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(WorktreeSetupTracker.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
@@ -511,6 +509,7 @@ const layerScheduledTasksForCleanup = RuntimeLayer.layerScheduledTask.pipe(
     Layer.mergeAll(
       ManagedPolicy.layerTest(),
       ServerSecretStore.layer,
+      SecretResolver.layer,
       Scheduler.layer,
       layerTerminalManagerTest,
       ProviderRegistry.layerEmpty,
@@ -539,7 +538,6 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(WorktreeSetupTracker.layer),
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   // Exposed so tests can reach the attachments directory that resource cleanup removes from.
@@ -550,125 +548,6 @@ const layerProjectDeletionTest = Layer.mergeAll(
 );
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {
-  it.effect("preserves stored attachment sizeBytes when an older client edits a queued run", () =>
-    Effect.gen(function* () {
-      const projects = yield* ProjectService.ProjectService;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const projectId = ProjectId.make("runtime-project-queued-edit-size");
-      const threadId = ThreadId.make("runtime-thread-queued-edit-size");
-      const editModelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-      yield* projects.create({
-        commandId: CommandId.make("runtime-queued-edit-size:project"),
-        projectId,
-        title: "Queued Edit Size",
-        workspaceRoot: "/tmp/runtime-queued-edit-size",
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("runtime-queued-edit-size:thread"),
-        threadId,
-        projectId,
-        title: "Queued Edit Size",
-        createdBy: "user",
-        creationSource: "web",
-        modelSelection: editModelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      });
-      const now = yield* DateTime.now;
-      const runId = RunId.make("runtime-queued-edit-size:run");
-      const messageId = MessageId.make("runtime-queued-edit-size:message");
-      const actualSizeBytes = 60 * 1024 * 1024;
-      const retained = {
-        type: "file" as const,
-        id: "large-file-1",
-        name: "recording.mp4",
-        mimeType: "video/mp4",
-        sizeBytes: actualSizeBytes,
-      };
-      const removed = {
-        type: "file" as const,
-        id: "removed-file-1",
-        name: "drop.txt",
-        mimeType: "text/plain",
-        sizeBytes: 12,
-      };
-      const added = {
-        type: "file" as const,
-        id: "added-file-1",
-        name: "new.txt",
-        mimeType: "text/plain",
-        sizeBytes: 34,
-      };
-      yield* eventSink.write({
-        events: [
-          {
-            id: EventId.make("runtime-queued-edit-size:run"),
-            type: "run.created",
-            threadId,
-            runId,
-            occurredAt: now,
-            payload: {
-              id: runId,
-              threadId,
-              ordinal: 1,
-              providerInstanceId: editModelSelection.instanceId,
-              modelSelection: editModelSelection,
-              providerThreadId: null,
-              userMessageId: messageId,
-              rootNodeId: null,
-              activeAttemptId: null,
-              status: "queued",
-              requestedAt: now,
-              startedAt: null,
-              completedAt: null,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          },
-          {
-            id: EventId.make("runtime-queued-edit-size:message"),
-            type: "message.updated",
-            threadId,
-            runId,
-            occurredAt: now,
-            payload: {
-              id: messageId,
-              threadId,
-              runId,
-              nodeId: null,
-              role: "user",
-              text: "Original queued prompt",
-              attachments: [retained, removed],
-              streaming: false,
-              createdBy: "user",
-              creationSource: "web",
-              createdAt: now,
-              updatedAt: now,
-            },
-          },
-        ],
-      });
-
-      // Older mobile client dropped fullSizeBytes and resends retained capped at 50 MiB.
-      yield* orchestrator.dispatch({
-        type: "queued-run.edit",
-        commandId: CommandId.make("runtime-queued-edit-size:edit"),
-        threadId,
-        runId,
-        text: "Edited queued prompt",
-        attachments: [{ ...retained, sizeBytes: 50 * 1024 * 1024 }, added],
-      });
-
-      const projection = yield* orchestrator.getThreadProjection(threadId);
-      const updated = projection.messages.find((message) => message.id === messageId);
-      assert.deepEqual(updated?.attachments, [retained, added]);
-    }),
-  );
-
   it.effect(
     "cleanupAttachments removes attachment files, extracted sidecars, and orphaned sidecars",
     () =>
@@ -1319,7 +1198,6 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(WorktreeSetupTracker.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
@@ -1347,7 +1225,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
-        worktreePath: `/tmp/t3-${name}`,
+        worktreePath: `/tmp/oni-${name}`,
       });
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -1380,7 +1258,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               parentCheckpointId: null,
               ordinalWithinScope: 0,
               appRunOrdinal: null,
-              ref: CheckpointRef.make(`refs/t3/${name}`),
+              ref: CheckpointRef.make(`refs/onicode/${name}`),
               status: "ready",
               files: [],
               capturedAt: now,
@@ -1443,7 +1321,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-non-git-rewind-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-non-git-rewind-" });
       const threadId = ThreadId.make("runtime-non-git-rewind");
       const rollbackThread = vi.fn(
         ({ providerThread }: ProviderAdapter.ProviderAdapterRollbackThreadInput) =>
@@ -1712,7 +1590,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
                 parentCheckpointId: null,
                 ordinalWithinScope: 0,
                 appRunOrdinal: null,
-                ref: CheckpointRef.make(`refs/t3/runtime-rollback-${status}`),
+                ref: CheckpointRef.make(`refs/onicode/runtime-rollback-${status}`),
                 status,
                 files: [],
                 capturedAt: now,
@@ -1973,10 +1851,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
 
       yield* endRun(busyRun);
       yield* endRun(idleRun);
-      // The queued run must start while the busy lock is still held; a stall here hangs the test.
-      yield* Fiber.join(queuedRunStarted);
       yield* TestClock.adjust("1 minute");
       yield* Fiber.join(busyLock);
+      yield* Fiber.join(queuedRunStarted);
 
       assert.deepEqual(order, ["idle thread's queued run started", "busy thread's lock released"]);
     }),
@@ -2043,10 +1920,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         Stream.runDrain,
         Effect.forkScoped,
       );
-      const captureEffectId = RunExecutionService.checkpointCaptureEffectId(
-        run.id,
-        run.activeAttemptId,
-      );
+      const captureEffectId = `effect:checkpoint.capture:${run.id}`;
       // The run-end reaction must see the capture in flight before it fails.
       const captureSeenInFlight = yield* Deferred.make<void>();
       const readEffect = outbox.get;
@@ -2175,10 +2049,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         Stream.runCollect,
         Effect.forkScoped,
       );
-      const captureEffectId = RunExecutionService.checkpointCaptureEffectId(
-        run.id,
-        run.activeAttemptId,
-      );
+      const captureEffectId = `effect:checkpoint.capture:${run.id}`;
       const captureSeenInFlight = yield* Deferred.make<void>();
       const readEffect = outbox.get;
       const getSpy = vi
@@ -3268,7 +3139,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId,
         title: "Renamed lifecycle thread",
         branch: "feature/v2",
-        worktreePath: "/tmp/t3-v2-worktree",
+        worktreePath: "/tmp/oni-v2-worktree",
       });
       const staleWorkspaceUpdate = yield* orchestrator
         .dispatch({
@@ -3283,7 +3154,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.instanceOf(staleWorkspaceUpdate, Orchestrator.OrchestratorDispatchError);
       const projectionAfterStaleWorkspaceUpdate = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projectionAfterStaleWorkspaceUpdate.thread.branch, "feature/v2");
-      assert.equal(projectionAfterStaleWorkspaceUpdate.thread.worktreePath, "/tmp/t3-v2-worktree");
+      assert.equal(projectionAfterStaleWorkspaceUpdate.thread.worktreePath, "/tmp/oni-v2-worktree");
       const pullRequestSnapshot = yield* orchestrator.getShellSnapshot();
       const pullRequest = {
         projectId,
@@ -3302,7 +3173,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           expected: {
             workspaceRoot: "/workspace/project",
             branch: "feature/v2",
-            worktreePath: "/tmp/t3-v2-worktree",
+            worktreePath: "/tmp/oni-v2-worktree",
             linkedPullRequest: null,
             branchPullRequest: null,
           },
@@ -3327,7 +3198,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         expected: {
           workspaceRoot: "/workspace/project",
           branch: "feature/v2",
-          worktreePath: "/tmp/t3-v2-worktree",
+          worktreePath: "/tmp/oni-v2-worktree",
           linkedPullRequest: null,
           branchPullRequest: null,
         },
@@ -3347,7 +3218,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           expected: {
             workspaceRoot: "/workspace/project",
             branch: "feature/v2",
-            worktreePath: "/tmp/t3-v2-worktree",
+            worktreePath: "/tmp/oni-v2-worktree",
             linkedPullRequest: null,
             branchPullRequest: null,
           },
@@ -3365,7 +3236,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           expected: {
             workspaceRoot: "/workspace/project",
             branch: "feature/v2",
-            worktreePath: "/tmp/t3-v2-worktree",
+            worktreePath: "/tmp/oni-v2-worktree",
             linkedPullRequest: null,
             branchPullRequest: pullRequest,
           },
@@ -3749,7 +3620,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.title, "Renamed lifecycle thread");
       assert.equal(projection.thread.branch, "feature/v2");
-      assert.equal(projection.thread.worktreePath, "/tmp/t3-v2-worktree");
+      assert.equal(projection.thread.worktreePath, "/tmp/oni-v2-worktree");
       assert.equal(projection.thread.runtimeMode, "approval-required");
       assert.equal(projection.thread.interactionMode, "plan");
       assert.equal(projection.thread.modelSelection.model, "gpt-5.5");
@@ -4494,106 +4365,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
       }),
   );
-
-  it.effect(
-    "automatic settlement keeps a remotely delegated thread open while a follow-up is queued",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make("runtime-delegated-held-followup");
-        yield* seedProject({
-          projectId: ProjectId.make("delegated-held-project"),
-          title: "Delegated",
-          workspaceRoot: process.cwd(),
-          defaultModelSelection: null,
-          createdAt: "2026-09-17T00:00:00.000Z",
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "agent",
-          creationSource: "mcp",
-          commandId: CommandId.make("delegated-held-create"),
-          threadId,
-          projectId: ProjectId.make("delegated-held-project"),
-          title: "Delegated task",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          linkOrigin: { sessionId: "peer-session-a", label: "Machine A" },
-          delegatedFrom: {
-            environmentId: EnvironmentId.make("env-machine-a"),
-            threadId: ThreadId.make("parent-on-a"),
-            title: "Parent",
-          },
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "agent",
-          creationSource: "mcp",
-          commandId: CommandId.make("delegated-held-active"),
-          threadId,
-          messageId: MessageId.make("delegated-held-active"),
-          text: "Initial task",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "agent",
-          creationSource: "mcp",
-          commandId: CommandId.make("delegated-held-followup"),
-          threadId,
-          messageId: MessageId.make("delegated-held-followup"),
-          text: "Parent follow-up",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-        });
-        const before = yield* orchestrator.getThreadProjection(threadId);
-        const activeRun = before.runs.find((run) => run.status === "starting");
-        const queuedRun = before.runs.find((run) => run.status === "queued");
-        assert.isDefined(activeRun);
-        assert.isDefined(queuedRun);
-        const now = yield* DateTime.now;
-        yield* eventSink.write({
-          commandId: CommandId.make("command:runtime-reconcile:delegated-held-followup"),
-          events: [
-            {
-              id: EventId.make("delegated-held-failed"),
-              type: "run.updated",
-              threadId,
-              occurredAt: now,
-              payload: { ...activeRun, status: "failed", completedAt: now },
-            },
-            {
-              id: EventId.make("delegated-held-hold"),
-              type: "run.updated",
-              threadId,
-              occurredAt: now,
-              payload: { ...queuedRun, queueHeld: true },
-            },
-          ],
-        });
-        yield* TestClock.adjust(Orchestrator.QUEUED_TURN_START_GRACE_MS);
-        const shell = yield* orchestrator.getThreadShell(threadId);
-        const settled = yield* orchestrator
-          .dispatch({
-            type: "thread.auto-settle",
-            commandId: CommandId.make("delegated-held-auto-settle"),
-            threadId,
-            snapshotAt: shell?.updatedAt ?? now,
-          })
-          .pipe(Effect.exit);
-        assert.equal(settled._tag, "Failure");
-        const after = yield* orchestrator.getThreadProjection(threadId);
-        assert.isNull(after.thread.settledAt);
-        assert.equal(after.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
-      }),
-  );
 });
 
 const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
@@ -4610,11 +4381,6 @@ const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
       layerServerEnvironmentTest,
       layerCheckpointStoreTest,
       layerGitWorkflowTest,
-      WorktreeSetupTracker.layer,
-      Layer.succeed(
-        IssueTrackerRegistry.IssueTrackerRegistry,
-        IssueTrackerRegistry.fromTrackers([]),
-      ),
     ),
   ),
   Layer.provideMerge(
@@ -5177,7 +4943,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const tasks = yield* ScheduledTaskService.ScheduledTaskService;
       const fileSystem = yield* FileSystem.FileSystem;
-      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-move-" });
+      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-thread-move-" });
       const newProjectId = ProjectId.make("move-thread-destination");
       yield* projects.create({
         commandId: CommandId.make("move-thread-project"),
@@ -5241,9 +5007,9 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const eventSink = yield* EventSink.EventSinkV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const fileSystem = yield* FileSystem.FileSystem;
-      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-repair-missing-" });
+      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-repair-missing-" });
       const replacement = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repair-replacement-",
+        prefix: "oni-repair-replacement-",
       });
       const prefix = `repair-${status}`;
       const projectId = ProjectId.make(`${prefix}-project`);
@@ -5300,10 +5066,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const { runs, checkpointScopes } = yield* orchestrator.getThreadProjection(idle);
       const run = runs[0]!;
       const scopeId = checkpointScopes[0]!.id;
-      const captureEffectId = RunExecutionService.checkpointCaptureEffectId(
-        run.id,
-        run.activeAttemptId,
-      );
+      const captureEffectId = `effect:checkpoint.capture:${run.id}`;
       const now = yield* DateTime.now;
       yield* outbox.cancelUnsettled({
         threadId: idle,
@@ -5929,7 +5692,6 @@ const layerQueueResumeDisabledInstanceTest = Layer.mergeAll(
   Layer.provide(layerProjectServiceTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(WorktreeSetupTracker.layer),
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),

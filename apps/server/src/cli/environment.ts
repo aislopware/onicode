@@ -141,10 +141,9 @@ const linkBatchEntryName = (entry: { readonly line: number; readonly url: string
 
 /** One `<url> <pairing-code>` per line; blank lines and `#` comments are skipped. */
 const parseLinkBatch = (text: string) =>
-  text.split(/\r?\n/).flatMap((line, index) => {
-    const raw = line.replace(/(?:^|\s)#.*$/, "");
+  text.split(/\r?\n/).flatMap((raw, index) => {
     const fields = raw.trim().split(/\s+/);
-    if (raw.trim().length === 0) return [];
+    if (raw.trim().length === 0 || raw.trim().startsWith("#")) return [];
     const [url, pairingCode] = fields;
     return [
       url !== undefined && pairingCode !== undefined && fields.length === 2
@@ -212,7 +211,7 @@ const environmentLinkCommand = Command.make("link", {
   ...authLocationFlags,
   url: Argument.String("url").pipe(
     Argument.withDescription(
-      "Where the other environment answers: its Tailscale, LAN or loopback address.",
+      "Where the other environment answers: its T3 Connect, Tailscale, LAN or loopback address.",
     ),
     Argument.optional,
   ),
@@ -226,7 +225,7 @@ const environmentLinkCommand = Command.make("link", {
   ),
   from: Flag.String("from").pipe(
     Flag.withDescription(
-      "Link several environments: a file with one `<url> <pairing-code>` per line, or - for stdin. Environments already linked at that address are left as they are.",
+      "Link several environments: a file with one `<url> <pairing-code>` per line, or - for stdin. Environments already linked are left as they are.",
     ),
     Flag.optional,
   ),
@@ -307,17 +306,13 @@ const environmentUnlinkCommand = Command.make("unlink", {
   Command.withHandler((flags) =>
     runWithPeerLinks(flags, (links) =>
       Effect.gen(function* () {
-        const { removed, endedThere } = yield* links.unlink(
-          flags.environmentId,
-          // This process exits after the command, which would cut a revocation still under way.
-          { waitForPeer: true },
-        );
+        const { removed, endedThere } = yield* links.unlink(flags.environmentId);
         yield* Console.log(
           !removed
             ? `No linked environment ${flags.environmentId}.\n`
             : endedThere
               ? `Forgot ${flags.environmentId} and ended its session there.\n`
-              : `Forgot ${flags.environmentId}. Could not confirm its session there ended, so revoke it in that environment's Sharing & access.\n`,
+              : `Forgot ${flags.environmentId}. It did not answer, so revoke it in that environment's Sharing & access to end its session there.\n`,
         );
       }),
     ),

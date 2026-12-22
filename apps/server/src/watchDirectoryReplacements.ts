@@ -12,33 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-
-/**
- * fs.watch misses changes: macOS starts its event stream after watch() returns, and some mounts
- * report nothing. Emits when `identity` differs from `seen`, the one the caller last read. Every
- * read follows a new watch or an event, so the checks come soon after it, then slow down.
- * `scheduling` runs just before a check soon after a read is scheduled.
- */
-export const pollUnreportedChanges = (
-  identity: Effect.Effect<string>,
-  seen: SubscriptionRef.SubscriptionRef<string>,
-  scheduling: Effect.Effect<unknown> = Effect.void,
-) =>
-  SubscriptionRef.changes(seen).pipe(
-    Stream.switchMap(() =>
-      Stream.fromIterable(["250 millis", "750 millis"] as const).pipe(
-        Stream.mapEffect((delay) => Effect.andThen(scheduling, Effect.sleep(delay))),
-        Stream.concat(Stream.fromSchedule(Schedule.spaced("5 seconds"))),
-      ),
-    ),
-    Stream.filterEffect(() =>
-      Effect.zipWith(identity, SubscriptionRef.get(seen), (current, last) => current !== last),
-    ),
-    Stream.as(undefined),
-  );
 
 interface DirectoryWatchHandle {
   on(event: "error", listener: (error: unknown) => void): unknown;
@@ -57,18 +31,8 @@ interface DirectoryWatchBackendService {
 
 const defaultStatIdentity = (path: string): string | null => {
   try {
-    const info = NodeFS.lstatSync(path, { bigint: true });
-    const entry = `${info.dev}:${info.ino}:${info.birthtimeNs}`;
-    if (!info.isSymbolicLink()) return entry;
-    const link = NodeFS.readlinkSync(path);
-    let target = "dangling";
-    try {
-      const resolved = NodeFS.statSync(path, { bigint: true });
-      target = `${resolved.dev}:${resolved.ino}:${resolved.birthtimeNs}`;
-    } catch {
-      // Keep the link identity when the target is missing.
-    }
-    return `link:${entry}:${link}:${target}`;
+    const info = NodeFS.statSync(path, { bigint: true });
+    return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
   } catch {
     return null;
   }
@@ -119,11 +83,6 @@ export const watchDirectoryReplacements = <R>(
 export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
   const directory = NodePath.dirname(path);
   const name = NodePath.basename(path);
-  // On macOS a directory watch is an FSEvents stream over everything below it, so the root and
-  // its children are never watched.
-  if (NodePath.dirname(NodePath.dirname(directory)) === NodePath.dirname(directory)) {
-    return Stream.unwrap(Deferred.succeed(ready, undefined).pipe(Effect.as(Stream.never)));
-  }
   const watchError = (cause: unknown) =>
     PlatformError.systemError({
       _tag: "Unknown",
@@ -170,111 +129,127 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
 const realPath = (entry: string) =>
   Effect.flatMap(DirectoryWatchBackend, (backend) => backend.realPath(entry));
 
-const resolveWatchTarget = Effect.fn("watchDirectoryReplacements.resolveWatchTarget")(function* (
+const resolveLinkedPath = Effect.fn("watchDirectoryReplacements.resolveLinkedPath")(function* (
   entry: string,
+  link: string,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const link = yield* fs.readLink(entry).pipe(Effect.option);
-  if (Option.isNone(link)) return entry;
-
   const resolved = yield* realPath(entry).pipe(Effect.option);
   if (Option.isSome(resolved)) return resolved.value;
 
   // A dangling link needs a watch on the directory where its target should appear.
-  const rawTarget = path.isAbsolute(link.value)
-    ? link.value
-    : `${path.dirname(entry)}${path.sep}${link.value}`;
+  const rawTarget = path.isAbsolute(link) ? link : `${path.dirname(entry)}${path.sep}${link}`;
   const parent = yield* realPath(path.dirname(rawTarget)).pipe(Effect.option);
-  const unresolved = Option.isSome(parent)
-    ? path.join(parent.value, path.basename(rawTarget))
-    : entry;
+  if (Option.isNone(parent)) return entry;
+
+  const unresolved = path.join(parent.value, path.basename(rawTarget));
   return yield* resolveSymlinkTarget(unresolved).pipe(Effect.orElseSucceed(() => unresolved));
 });
 
-// Past this many links the chain is a loop; its final target is watched as before.
-const MAX_SYMLINK_HOPS = 40;
-
-const linkTarget = Effect.fn("watchDirectoryReplacements.linkTarget")(function* (entry: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const link = yield* fs.readLink(entry).pipe(Effect.option);
-  if (Option.isNone(link)) return undefined;
-  return path.isAbsolute(link.value)
-    ? link.value
-    : `${path.dirname(entry)}${path.sep}${link.value}`;
-});
-
-/** The outermost symlink between `entry`'s target and `below`, such as `release` in `release/assets/themes`. */
-const linkAboveTarget = Effect.fn("watchDirectoryReplacements.linkAboveTarget")(function* (
-  entry: string,
-  below: string | undefined,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const rawTarget = yield* linkTarget(entry);
-  if (rawTarget === undefined) return undefined;
-  let link: string | undefined;
-  for (let parent = path.dirname(rawTarget); parent !== below; parent = path.dirname(parent)) {
-    if (Option.isSome(yield* fs.readLink(parent).pipe(Effect.option))) link = parent;
-    if (path.dirname(parent) === parent) break;
-  }
-  if (link === undefined) return undefined;
-  // Watch through the physical parent, since resolving `a/../link` by text skips the `a` link.
-  const parent = yield* realPath(path.dirname(link)).pipe(Effect.option);
-  return {
-    link,
-    watch: Option.isSome(parent) ? path.join(parent.value, path.basename(link)) : link,
-  };
-});
-
-/** The next link in a chain `entry` starts, when its target is itself a symlink. */
-const nextSymlinkHop = Effect.fn("watchDirectoryReplacements.nextSymlinkHop")(function* (
-  entry: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const rawTarget = yield* linkTarget(entry);
-  if (rawTarget === undefined) return undefined;
-  const name = path.basename(rawTarget);
-  if (name === "." || name === "..") return undefined;
-  const parent = yield* realPath(path.dirname(rawTarget)).pipe(Effect.option);
-  if (Option.isNone(parent)) return undefined;
-  const hop = path.join(parent.value, name);
-  return Option.isSome(yield* fs.readLink(hop).pipe(Effect.option)) ? hop : undefined;
-});
-
-/**
- * Watch replacements of a configured directory, every symlink it reaches the directory through
- * (including symlinks above a link's target), the final target, and the target's parent.
- */
+/** Watch replacements of a configured directory and nearby ancestors of its symlink target. */
 export const watchDirectoryPath = (
   directory: string,
-  watchChild: Stream.Stream<void, never, FileSystem.FileSystem | Path.Path>,
-  hops = 0,
-): Stream.Stream<void, never, FileSystem.FileSystem | Path.Path> => {
+  watchChild: Stream.Stream<void>,
+  consumeMissingObservation: Effect.Effect<boolean>,
+) => {
   const entry = NodePath.resolve(directory);
-  // Each link above the target is watched outermost first; replacing one rediscovers those below.
-  const followLink = (
-    below?: string,
-    depth = hops,
-  ): Stream.Stream<void, never, FileSystem.FileSystem | Path.Path> =>
+  return watchDirectoryReplacements(
+    (ready) => watchDirectoryEntry(entry, ready),
     Stream.unwrap(
       Effect.gen(function* () {
-        const following = depth < MAX_SYMLINK_HOPS;
-        const above = following ? yield* linkAboveTarget(entry, below) : undefined;
-        if (above !== undefined) {
-          return watchDirectoryPath(above.watch, followLink(above.link, depth + 1), depth + 1);
-        }
-        const hop = following ? yield* nextSymlinkHop(entry) : undefined;
-        if (hop !== undefined) return watchDirectoryPath(hop, watchChild, depth + 1);
-        const target = yield* resolveWatchTarget(entry);
-        if (target === entry) return watchChild;
+        const fs = yield* FileSystem.FileSystem;
+        let childEnded = false;
+        const watchContents = Stream.suspend(() => {
+          childEnded = false;
+          return watchChild.pipe(
+            Stream.onEnd(
+              Effect.sync(() => {
+                childEnded = true;
+              }),
+            ),
+          );
+        });
+
+        const fileIdentity = (info: FileSystem.File.Info) =>
+          `${info.dev}:${info.ino.valueOrUndefined}:${info.birthtime.valueOrUndefined?.getTime()}`;
+        // One probe per second catches replacements the watches cannot see: a link target's
+        // ancestors, or the entry becoming a link before macOS has armed the parent watch.
+        // A missing entry probes as null and a link whose target is missing as "".
+        const identity = fs.lstat(entry).pipe(
+          Effect.flatMap((info) => {
+            if (info.type !== "SymbolicLink") return Effect.succeed(`plain:${fileIdentity(info)}`);
+            return fs.readLink(entry).pipe(
+              Effect.flatMap((link) =>
+                fs.stat(entry).pipe(
+                  Effect.map((target) => `link:${fileIdentity(target)}:${link}`),
+                  Effect.orElseSucceed(() => ""),
+                ),
+              ),
+            );
+          }),
+          Effect.orElseSucceed(() => null),
+        );
+        // The identity of the tree the current watches were acquired on.
+        let previous: string | null | undefined;
         return watchDirectoryReplacements(
-          (ready) => watchDirectoryEntry(NodePath.dirname(target), ready),
-          watchDirectoryReplacements((ready) => watchDirectoryEntry(target, ready), watchChild),
+          (ready) => {
+            let retryDelay = 1;
+            let nextRetry = 0;
+            return Stream.tick("1 second").pipe(
+              Stream.mapEffect(() => identity),
+              Stream.zipWithIndex,
+              Stream.mapEffect(([current, tick]) =>
+                Effect.gen(function* () {
+                  // A catalog read can see the path missing even if both probes see the same inode.
+                  const sawMissing = Boolean(current) && (yield* consumeMissingObservation);
+                  const replaced = previous !== undefined && current !== previous;
+                  const firstProbe = previous === undefined;
+                  previous = current;
+
+                  if (replaced || sawMissing || !childEnded) {
+                    retryDelay = 1;
+                    nextRetry = tick + 1;
+                  }
+                  if (firstProbe) return false;
+                  if (replaced || sawMissing) return true;
+                  if (!childEnded || !current || tick < nextRetry) return false;
+
+                  // A stable inode can stay unwatchable due to permissions or OS watch limits.
+                  retryDelay = Math.min(60, retryDelay * 2);
+                  nextRetry = tick + retryDelay;
+                  return true;
+                }),
+              ),
+              Stream.tap(() => Deferred.succeed(ready, undefined)),
+              Stream.filter((rebuild) => rebuild),
+            );
+          },
+          Stream.unwrap(
+            // Probe before resolving so a tree swapped in between reads as a replacement.
+            identity.pipe(
+              Effect.tap((acquired) =>
+                Effect.sync(() => {
+                  previous = acquired;
+                }),
+              ),
+              Effect.andThen(fs.readLink(entry).pipe(Effect.option)),
+              Effect.flatMap((link) =>
+                Option.isSome(link) ? resolveLinkedPath(entry, link.value) : Effect.succeed(entry),
+              ),
+              Effect.map((target) => {
+                if (target === entry || target === NodePath.dirname(target)) return watchContents;
+                return watchDirectoryReplacements(
+                  (ready) => watchDirectoryEntry(NodePath.dirname(target), ready),
+                  watchDirectoryReplacements(
+                    (ready) => watchDirectoryEntry(target, ready),
+                    watchContents,
+                  ),
+                );
+              }),
+            ),
+          ),
         );
       }),
-    );
-  return watchDirectoryReplacements((ready) => watchDirectoryEntry(entry, ready), followLink());
+    ),
+  );
 };

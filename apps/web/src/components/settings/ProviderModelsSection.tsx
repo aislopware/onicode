@@ -1,4 +1,4 @@
-import { ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, StarIcon, XIcon } from "~/icons";
+import { ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, StarIcon, XIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import {
@@ -18,8 +18,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { CustomModelEditor } from "./CustomModelEditor";
-import { clearSearchOnEscape } from "./searchFieldEscape";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, string>> = {
@@ -291,54 +289,21 @@ export function ProviderModelsSection({
     onToggleFavorite(slug);
   };
 
-  const groupIn = (hiddenSet: ReadonlySet<string>) => (model: (typeof displayModels)[number]) =>
+  const groupOf = (model: (typeof displayModels)[number]) =>
     favoriteModelSet.has(model.slug)
       ? "favorite"
-      : !model.isCustom && hiddenSet.has(model.slug)
+      : !model.isCustom && placedHiddenSet.has(model.slug)
         ? "hidden"
         : "visible";
-  const groupOf = groupIn(placedHiddenSet);
-  const membershipOf = groupIn(hiddenModelSet);
-  // The nearest row of the same group by current membership, past rows held in another one.
-  const neighbourOf = (index: number, direction: -1 | 1) => {
-    const membership = membershipOf(displayModels[index]!);
-    let next = index + direction;
-    while (
-      next >= 0 &&
-      next < displayModels.length &&
-      membershipOf(displayModels[next]!) !== membership
-    ) {
-      next += direction;
-    }
-    return displayModels[next];
-  };
   const handleMove = (slug: string, direction: -1 | 1) => {
     if (!canWritePreferences) return;
     const index = displayModels.findIndex((model) => model.slug === slug);
-    if (index < 0) return;
-    const moved = displayModels[index]!;
-    const neighbour = neighbourOf(index, direction);
-    if (neighbour === undefined) return;
-    // Rows held across a section boundary regroup, or the swap would not show.
-    if (groupOf(moved) !== groupOf(neighbour)) {
-      setHeldPlacements((current) => {
-        const released = new Map(current);
-        released.delete(moved.slug);
-        released.delete(neighbour.slug);
-        return released;
-      });
-    }
-    onModelOrderChange(
-      displayModels.flatMap((model) =>
-        model === moved
-          ? []
-          : model === neighbour
-            ? direction < 0
-              ? [moved.slug, model.slug]
-              : [model.slug, moved.slug]
-            : [model.slug],
-      ),
-    );
+    const nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= displayModels.length) return;
+    if (groupOf(displayModels[index]!) !== groupOf(displayModels[nextIndex]!)) return;
+    const next = displayModels.map((model) => model.slug);
+    [next[index], next[nextIndex]] = [next[nextIndex]!, next[index]!];
+    onModelOrderChange(next);
   };
 
   const handleToggleEdit = useStableCallback((slug: string) => {
@@ -357,14 +322,16 @@ export function ProviderModelsSection({
   const renderRow = (model: (typeof displayModels)[number]) => {
     const group = groupOf(model);
     const index = displayModels.indexOf(model);
+    const previousModel = displayModels[index - 1];
+    const nextModel = displayModels[index + 1];
     return (
       <ProviderModelRow
         key={`${instanceId}:${model.slug}`}
         model={model}
         isHidden={!model.isCustom && hiddenModelSet.has(model.slug)}
         isFavorite={group === "favorite"}
-        canMoveUp={!isFiltering && neighbourOf(index, -1) !== undefined}
-        canMoveDown={!isFiltering && neighbourOf(index, 1) !== undefined}
+        canMoveUp={!isFiltering && previousModel !== undefined && groupOf(previousModel) === group}
+        canMoveDown={!isFiltering && nextModel !== undefined && groupOf(nextModel) === group}
         isFiltering={isFiltering}
         flagMissingReasoning={flagMissingReasoning}
         canWritePreferences={canWritePreferences}
@@ -388,7 +355,13 @@ export function ProviderModelsSection({
             dir="auto"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
-            onKeyDown={(event) => clearSearchOnEscape(event, filter, () => setFilter(""))}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+                return;
+              if (!filter && !event.repeat) return;
+              event.stopPropagation();
+              setFilter("");
+            }}
             placeholder={gt`Filter models`}
             size="sm"
             className="w-56 max-w-full"
@@ -414,12 +387,29 @@ export function ProviderModelsSection({
             </Button>
           ) : null}
           <span className="text-xs text-muted-foreground">
-            {gt`${plural({ count: models.length }, { one: part`${{ count: models.length }} model`, other: part`${{ count: models.length }} models` })}`}
+            {gt`${plural(
+              { count: models.length },
+              {
+                one: part`${{ count: models.length }} model`,
+                other: part`${{ count: models.length }} models`,
+              },
+            )}`}
             {favoriteCount > 0
-              ? ` · ${gt`${plural({ count: favoriteCount }, { one: part`${{ count: favoriteCount }} favorite`, other: part`${{ count: favoriteCount }} favorites` })}`}`
+              ? ` · ${gt`${plural(
+                  { count: favoriteCount },
+                  {
+                    one: part`${{ count: favoriteCount }} favorite`,
+                    other: part`${{ count: favoriteCount }} favorites`,
+                  },
+                )}`}`
               : ""}
             {hiddenCount > 0
-              ? ` · ${gt`${plural({ count: hiddenCount }, { other: part`${{ count: hiddenCount }} hidden` })}`}`
+              ? ` · ${gt`${plural(
+                  { count: hiddenCount },
+                  {
+                    other: part`${{ count: hiddenCount }} hidden`,
+                  },
+                )}`}`
               : ""}
           </span>
         </div>
@@ -504,7 +494,7 @@ export function ProviderModelsSection({
               if (error) setError(null);
             }}
             onKeyDown={(event) => {
-              if (isImeKeyDown(event.nativeEvent)) return;
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
@@ -572,7 +562,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   const gt = useGT();
   const m = useMessages();
   const capLabels = describeModelCapabilities(model, flagMissingReasoning, m);
-  const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground");
+  const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground/90");
   const pickerTooltip = model.isCustom
     ? gt`Custom models are always shown in the picker`
     : isHidden
@@ -583,14 +573,14 @@ const ProviderModelRow = memo(function ProviderModelRow({
     <div
       data-model-slug={model.slug}
       className={cn(
-        "grid h-7 grid-cols-[1.5rem_minmax(0,1fr)_auto_minmax(5.5rem,auto)_auto] items-center gap-2 rounded-md px-2 transition-colors hover:bg-accent/60",
+        "grid h-7 grid-cols-[1.5rem_minmax(0,1fr)_auto_minmax(5.5rem,auto)_auto] items-center gap-2 rounded-md px-2 transition-colors hover:bg-muted/30",
         isHidden && "opacity-50",
       )}
     >
       <SharedTooltipTrigger
         render={
           <Button
-            size="icon-xs"
+            size="icon-micro"
             variant="ghost-muted"
             disabled={!canWritePreferences}
             onClick={() => onToggleFavorite(model.slug)}
@@ -610,11 +600,13 @@ const ProviderModelRow = memo(function ProviderModelRow({
           render={
             <span tabIndex={0} className="flex min-w-0 items-baseline gap-2 overflow-hidden" />
           }
-          label={<span dir="auto">{model.name}</span>}
-          description={
-            model.name !== model.slug ? (
-              <code className="font-mono text-2xs">{model.slug}</code>
-            ) : undefined
+          label={
+            <>
+              <div dir="auto">{model.name}</div>
+              {model.name !== model.slug ? (
+                <code className="font-mono text-2xs text-muted-foreground">{model.slug}</code>
+              ) : null}
+            </>
           }
           align="start"
         >
@@ -622,16 +614,18 @@ const ProviderModelRow = memo(function ProviderModelRow({
             {model.name}
           </span>
           {model.name !== model.slug ? (
-            <code className="truncate font-mono text-2xs text-muted-foreground">{model.slug}</code>
+            <code className="truncate font-mono text-2xs text-muted-foreground/70">
+              {model.slug}
+            </code>
           ) : null}
         </SharedTooltipTrigger>
         {model.isCustom ? (
-          <span className="shrink-0 text-2xs text-muted-foreground">
+          <span className="shrink-0 text-2xs text-muted-foreground/70">
             {gt({ context: "badge, user-added model" })`custom`}
           </span>
         ) : null}
       </span>
-      <span className="text-2xs text-muted-foreground">
+      <span className="text-2xs text-muted-foreground/70">
         {capLabels.length > 0 ? (
           <span className="hidden sm:inline">{capLabels.join(" · ")}</span>
         ) : null}
@@ -642,28 +636,36 @@ const ProviderModelRow = memo(function ProviderModelRow({
             <SharedTooltipTrigger
               render={
                 <Button
-                  size="icon-xs"
+                  size="icon-micro"
                   variant="ghost-muted"
                   disabled={!canWritePreferences || !canMoveUp}
                   onClick={() => onMove(model.slug, -1)}
                   aria-label={gt`Move ${{ name: model.name }} up`}
                 />
               }
-              label={<T>Move up</T>}
+              label={
+                <>
+                  <T>Move up</T>
+                </>
+              }
             >
               <ArrowUpIcon className="size-3" />
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
               render={
                 <Button
-                  size="icon-xs"
+                  size="icon-micro"
                   variant="ghost-muted"
                   disabled={!canWritePreferences || !canMoveDown}
                   onClick={() => onMove(model.slug, 1)}
                   aria-label={gt`Move ${{ name: model.name }} down`}
                 />
               }
-              label={<T>Move down</T>}
+              label={
+                <>
+                  <T>Move down</T>
+                </>
+              }
             >
               <ArrowDownIcon className="size-3" />
             </SharedTooltipTrigger>
@@ -674,46 +676,55 @@ const ProviderModelRow = memo(function ProviderModelRow({
             <SharedTooltipTrigger
               render={
                 <Button
-                  size="icon-xs"
+                  size="icon-micro"
                   variant="ghost-muted"
                   disabled={!canManageCustomModels}
                   aria-label={gt`Edit ${{ name: model.slug }}`}
                   onClick={() => onToggleEdit(model.slug)}
                 />
               }
-              label={<T>Edit name and options</T>}
+              label={
+                <>
+                  <T>Edit name and options</T>
+                </>
+              }
             >
               <PencilIcon className="size-3" />
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
               render={
                 <Button
-                  size="icon-xs"
+                  size="icon-micro"
                   variant="ghost-muted"
                   disabled={!canManageCustomModels}
                   aria-label={gt`Remove ${{ name: model.slug }}`}
                   onClick={() => onRemove(model.slug)}
                 />
               }
-              label={<T>Remove custom model</T>}
+              label={
+                <>
+                  <T>Remove custom model</T>
+                </>
+              }
             >
               <XIcon className="size-3" />
             </SharedTooltipTrigger>
           </>
         ) : null}
       </span>
+      {/* Disabled switches receive no pointer events; wrap the tooltip trigger. */}
       <SharedTooltipTrigger
-        render={
-          <Switch
-            size="sm"
-            checked={!isHidden}
-            readOnly={!canWritePreferences || model.isCustom}
-            onCheckedChange={(checked) => onSetHidden(model.slug, !checked)}
-            aria-label={gt`Show ${{ name: model.name }} in the model picker`}
-          />
-        }
+        render={<span className="flex shrink-0 items-center" />}
         label={pickerTooltip}
-      />
+      >
+        <Switch
+          size="sm"
+          checked={!isHidden}
+          disabled={!canWritePreferences || model.isCustom}
+          onCheckedChange={(checked) => onSetHidden(model.slug, !checked)}
+          aria-label={gt`Show ${{ name: model.name }} in the model picker`}
+        />
+      </SharedTooltipTrigger>
     </div>
   );
 });

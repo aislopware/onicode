@@ -1,32 +1,32 @@
 # Built-in browser
 
-Onicode has a preview browser beside your conversation, so you and your agents can check local dev servers, annotate UI issues, record flows, and test your sites without leaving the thread. For how agents browse, see [Browser use](./browser-use.md).
+Onicode includes a built-in preview browser beside your conversation so you and your agents can inspect local dev servers, annotate UI issues, record flows, and test web apps without leaving the thread.
 
 ## Open and navigate
 
-- Open the right panel in a thread and choose **Browser**, or select a running server in the thread details card.
-- **Local and remote**: In the desktop app, tabs for its own environment run in the app. On mobile, and for other environments, tabs stream from the host's headless browser (a one-time download; see [Browser host setup](./remote-access.md#browser-host-setup)). Tabs you open in the desktop app for another environment can also load on your computer ([Browser on a remote environment](./remote-access.md#browser-on-a-remote-environment)).
-- **Find on page**: Press `mod+f` in a desktop browser tab, or use its **⋮** menu when the page handles `mod+f` itself ([details](./keybindings.md#find-in-a-pdf-or-on-a-browser-page)).
-- **Default browser (macOS)**: You can make the desktop app your [default web browser](./default-browser.md).
+- Open the right panel in a thread and choose **Browser** (or click a running dev server in the thread's **Servers** list).
+- **Local vs. remote**: On the desktop app, tabs for your local environment run natively. On web, mobile, or remote environments, tabs stream from the host's headless Chromium (~120 MB one-time download; see [Browser host setup](./remote-access.md#browser-host-setup)). On desktop, tabs you open for a remote environment can also load locally over the [preview tunnel](./remote-access.md#browser-on-a-remote-environment).
+- **Find on page**: Press `mod+f` inside a desktop browser tab (or use its **⋮** menu if the page intercepts `mod+f`).
+- **Default browser (macOS)**: You can set the desktop app as your [default web browser](./default-browser.md).
 - **From the terminal**: On Linux hosts, pages that commands in a thread's terminal open, like sign-in links, can open as tabs here. On the desktop app this follows **Open links in** ([details](./terminal.md#links-that-open-a-browser)).
 
 ## Profiles, viewports, and settings
 
-Set the defaults in **Settings → Browser**:
+Configure defaults in **Settings → Browser**:
 
-- **Browser profiles**: Keep separate cookie and storage profiles and choose a **Default browser profile**. On desktop you can copy sign-ins from your other browsers ([Import browser sessions](./browser-import.md)).
-- **Viewport, zoom, and appearance**: Set **Default browser viewport** (**Fill panel**, **Responsive**, or a fixed size you can rotate), **Default browser zoom**, and **Default browser appearance** (system, light, or dark).
-- **Links and search**: Choose **Open links in** and the **Search engine**.
+- **Browser profiles**: Maintain separate cookie/storage profiles and set a **Default browser profile**. Desktop users can copy signed-in cookies from Chrome, Safari, Firefox, Zen, or Helium ([Import browser sessions](./browser-import.md)).
+- **Viewport, zoom & appearance**: Set **Default browser viewport** (fill, freeform, or phone/tablet presets with portrait/landscape rotation), **Default browser zoom**, and **Default browser appearance** (system/light/dark).
+- **Links & search**: Configure **Open links in** and **Search engine**.
 
 ## Pick elements, annotate, and record
 
-- **Element picker and annotations**: Pick elements or annotate regions on the page to attach them to the composer as context chips.
-- **Recordings**: Record what happens in a tab from its toolbar. **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** are in **Settings → Browser**.
+- **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips.
+- **Screen recordings**: Record browser interactions directly from the tab toolbar. Configure **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** in **Settings → Browser**.
 
-## Agents in the browser
+## Agent browser access
 
-Agents can open tabs, navigate, click, type, read the page, and take screenshots.
+Agents can open tabs, navigate, click, type, inspect accessibility snapshots, and take screenshots using Onicode's `preview_*` tools.
 
-- Turn this on or off with **Settings → Browser → Agent browser access**, for an environment or as a project override. A change reaches the next agent session that starts. When it is off, Onicode also stops turning on [Claude in Chrome](./providers-claude.md#claude-in-chrome) automatically. Your own Claude in Chrome settings, such as `--chrome`, still apply.
-- **Floating preview**: Tabs an agent opens float over the chat by default, and closing the right panel floats its browser or device (**Settings → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel and close the panel without a float.
-- **Take control**: Click **Take control** before you use an agent's tab, and **Release control** to let the agent continue.
+- Toggle **Settings → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts). When it is off, Onicode also stops turning on [Claude in Chrome](./providers-claude.md#claude-in-chrome) automatically. Your own Claude in Chrome settings, such as `--chrome`, still apply.
+- **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab (**Settings → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel instead and to close the panel without a float.
+- **Take control**: Click **Take control** before interacting with an agent's tab, and release control when you want the agent to resume.

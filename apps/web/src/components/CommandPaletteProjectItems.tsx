@@ -98,7 +98,7 @@ export function buildProjectSearchItems(
   });
 }
 
-/** Projects as targets of the "New thread in…" submenu. */
+/** Projects as targets of the "New thread in..." submenu. */
 export function buildNewThreadInProjectItems(
   input: ProjectItemsInput & { readonly currentProjectKey: string | null },
 ) {

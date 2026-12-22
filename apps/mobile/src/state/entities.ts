@@ -8,6 +8,7 @@ import type {
   EnvironmentThreadShell,
 } from "@onicode/client-runtime/state/shell";
 import {
+  allowsPreviewTunnel,
   EnvironmentId,
   ThreadId,
   type ScopedProjectRef,
@@ -175,16 +176,6 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
   );
 }
 
-const shellTitle = (shell: EnvironmentThreadShell | null) => shell?.title ?? null;
-
-/** Null without a shell; re-renders only when the title changes, not on each streaming tick. */
-export function useThreadShellTitle(ref: ScopedThreadRef | null): string | null {
-  return useAtomValue(
-    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
-    shellTitle,
-  );
-}
-
 /** Streaming timestamps, item counts, and the latest message can be stale during a run. */
 export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
   return useAtomValue(
@@ -252,7 +243,7 @@ export function resolveThreadLink(
   messageEnvironmentId: EnvironmentId,
 ): ScopedThreadRef | null {
   const known = threadLinkCandidates(link, messageEnvironmentId).find((ref) => {
-    if (read(environmentThreadShells.quietThreadShellAtom(ref)) !== null) return true;
+    if (read(environmentThreadShells.threadWorkspaceAtom(ref)) !== null) return true;
     const metadata = read(
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,
@@ -277,18 +268,14 @@ export function useEnvironmentServerConfig(
   );
 }
 
-export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
-  return useAtomValue(environmentServerConfigsAtom);
+/** Whether the environment turned its preview tunnel off; false until its config loads. */
+export function useEnvironmentPreviewTunnelOff(environmentId: EnvironmentId | null): boolean {
+  const config = useEnvironmentServerConfig(environmentId);
+  return config !== null && !allowsPreviewTunnel(config);
 }
 
-/** One environment's entry of `useServerConfigs()`; re-renders only when `select` returns anew. */
-export function useServerConfig<A>(
-  environmentId: EnvironmentId | null | undefined,
-  select: (config: ServerConfig | undefined) => A,
-): A {
-  return useAtomValue(environmentServerConfigsAtom, (configs) =>
-    select(environmentId == null ? undefined : configs.get(environmentId)),
-  );
+export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
+  return useAtomValue(environmentServerConfigsAtom);
 }
 
 const selectReportedModelSelection = (thread: EnvironmentThread | null) =>

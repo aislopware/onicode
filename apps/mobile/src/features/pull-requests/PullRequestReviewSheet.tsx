@@ -10,7 +10,7 @@ import { msg, T, useGT, useMessages, plural, part, select } from "gt-react-nativ
 import { useRef, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import { Pressable, View } from "react-native";
-import { clearSubmittedReview } from "./pullRequestReviewDrafts";
+import { clearSubmittedReview } from "@onicode/client-runtime/pull-request-review-drafts";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { reviewPositionLabel } from "./pullRequestDiffComments";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -43,7 +43,6 @@ function useActionSubmission(params: PullRequestParams) {
       await operation();
       refreshDetail();
       refreshActivity();
-      // Dismissed while submitting, goBack would pop the screen underneath.
       if (navigation.isFocused()) navigation.goBack();
     });
     pending.current = false;

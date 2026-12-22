@@ -3,7 +3,6 @@ import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@onicode/contracts";
 import { collectComposerInlineTokens } from "@onicode/shared/composerInlineTokens";
 import { markdownMathRanges } from "@onicode/shared/markdownMath";
 import { fileDisplayName } from "@onicode/shared/path";
-import { useFormattingLocale } from "../i18n/formattingLocale";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
 import { useComposerModelTokens } from "./useComposerModelTokens";
@@ -22,6 +21,7 @@ import {
   contextChipPresentation,
   contextRecordFileName,
 } from "../lib/composerChipPresentation";
+import { useFormattingLocale } from "../i18n/formattingLocale";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useNativePaste } from "../lib/useNativePaste";
@@ -104,10 +104,6 @@ interface NativeComposerEditorProps extends ViewProps {
     event: NativeSyntheticEvent<{ readonly width: number; readonly height: number }>,
   ) => void;
   readonly onComposerSubmit?: (event: NativeSyntheticEvent<{ alternate: boolean }>) => void;
-  readonly promptRecallEnabled: boolean;
-  readonly onComposerRecallPrompt?: (
-    event: NativeSyntheticEvent<{ direction: "backward" | "forward" }>,
-  ) => void;
 }
 
 const NativeView = requireNativeView<NativeComposerEditorProps>(NATIVE_MODULE_NAME);
@@ -129,13 +125,11 @@ export function ComposerEditor({
   onChangeText,
   onSelectionChange,
   onPasteImages,
-  onPasteImagesRead: _onPasteImagesRead,
   onPasteText,
   onFocus,
   onBlur,
   onContentSizeChange,
   onSubmit,
-  onRecallPrompt,
   contentInsetVertical = 0,
   ...props
 }: ComposerEditorProps) {
@@ -162,9 +156,7 @@ export function ComposerEditor({
     setConfirmedTokens({ value: props.value, tokens });
   }
   const theme = useUniwindTheme();
-  const paste = useNativePaste(() => (uris) => {
-    if (uris.length > 0) onPasteImages?.(uris);
-  });
+  const handlePaste = useNativePaste((uris) => onPasteImages?.(uris));
 
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
@@ -207,7 +199,7 @@ export function ComposerEditor({
                   : token.type === "citation"
                     ? token.value
                     : fileDisplayName(token.value),
-          detail: token.type === "context" ? composerChipSizeSuffix(record, locale, messages) : "",
+          detail: token.type === "context" ? composerChipSizeSuffix(record, messages, locale) : "",
           iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
           tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
         };
@@ -222,8 +214,8 @@ export function ComposerEditor({
     modelTokens,
     theme,
     chipTextColor,
-    locale,
     messages,
+    locale,
   ]);
   // Every render resolves against the snapshot history, so a render whose
   // (value, selection) lags the acknowledged native state is stamped behind
@@ -342,7 +334,7 @@ export function ComposerEditor({
   const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
   const regularFontFamily = fontFamilies.regular;
   return (
-    <TextInputWrapper {...paste} style={[{ minHeight: 0 }, style]}>
+    <TextInputWrapper onPaste={handlePaste} style={[{ minHeight: 0 }, style]}>
       <NativeView
         ref={nativeRef}
         controlledDocumentJson={controlledDocumentJson}
@@ -405,12 +397,6 @@ export function ComposerEditor({
           onSubmit === undefined
             ? undefined
             : (event) => onSubmit(event.nativeEvent.alternate === true)
-        }
-        promptRecallEnabled={onRecallPrompt !== undefined}
-        onComposerRecallPrompt={
-          onRecallPrompt === undefined
-            ? undefined
-            : (event) => onRecallPrompt(event.nativeEvent.direction)
         }
       />
     </TextInputWrapper>

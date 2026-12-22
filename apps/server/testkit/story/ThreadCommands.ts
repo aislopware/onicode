@@ -68,21 +68,10 @@ export const projectionOf = (
     .getThreadProjection(threadId)
     .pipe(Effect.mapError((cause) => new StepFailed({ message: `${threadId}: ${cause.message}` })));
 
-const selectActiveOrLatestRun = <R extends { readonly status: string }>(
-  runs: ReadonlyArray<R>,
-): R | undefined =>
-  runs.findLast(
-    (run) =>
-      run.status === "preparing" ||
-      run.status === "starting" ||
-      run.status === "running" ||
-      run.status === "waiting",
-  ) ??
-  runs.findLast((run) => run.status !== "queued") ??
-  runs.at(-1);
-
 const activeRunId = (projection: OrchestrationV2ThreadProjection): RunId | undefined =>
-  selectActiveOrLatestRun(projection.runs)?.id;
+  projection.runs.findLast(
+    (run) => run.status === "running" || run.status === "starting" || run.status === "waiting",
+  )?.id ?? projection.runs.at(-1)?.id;
 
 const queuedRunId = (
   projection: OrchestrationV2ThreadProjection,
@@ -506,9 +495,7 @@ export const Thread = {
       label: `delegated_task.request (${clip(task, 28)})`,
       threadId: parentThreadId,
       build: Effect.fn("Story.Thread.delegate")(function* (ctx, tid) {
-        const parentRun = selectActiveOrLatestRun(
-          (yield* projectionOf(ctx.orchestrator, tid)).runs,
-        );
+        const parentRun = (yield* projectionOf(ctx.orchestrator, tid)).runs.at(-1);
         if (parentRun === undefined || parentRun.rootNodeId === null) {
           return yield* new StepFailed({
             message: `Thread.delegate: ${tid} has no run with a root node`,
@@ -547,7 +534,7 @@ export const Thread = {
   acknowledgeDelegated: (parentThreadId: ThreadId, child: ThreadId | number = 0): CommandBuilder =>
     delegatedTaskCommand("acknowledge", parentThreadId, child, (ctx, projection, taskId) =>
       orFail(
-        selectActiveOrLatestRun(projection.runs)?.id,
+        projection.runs.at(-1)?.id,
         `Thread.acknowledgeDelegated: ${projection.thread.id} has no run`,
       ).pipe(
         Effect.map((observedByRunId) => ({

@@ -10,11 +10,9 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   type CodexSettings,
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ServerProvider,
   TextGenerationError,
 } from "@onicode/contracts";
-import { validateImageBytes } from "@onicode/shared/imageValidation";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
 
@@ -27,10 +25,6 @@ import {
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
 import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/CodexProvider.ts";
-import {
-  boundedRedactedTail,
-  MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
-} from "@onicode/provider-core/server/failure";
 import * as TextGenerationOperations from "@onicode/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -202,19 +196,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       }
       const fileInfo = yield* fileSystem.stat(resolvedPath).pipe(Effect.orElseSucceed(() => null));
       if (!fileInfo || fileInfo.type !== "File") {
-        continue;
-      }
-      const bytes = yield* fileSystem
-        .stream(resolvedPath, { bytesToRead: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 })
-        .pipe(
-          Stream.runCollect,
-          Effect.map((chunks) => Buffer.concat(chunks)),
-          Effect.orElseSucceed(() => null),
-        );
-      if (bytes === null || bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-        continue;
-      }
-      if (!validateImageBytes(bytes, { declaredMimeType: attachment.mimeType }).ok) {
         continue;
       }
       imagePaths.push(resolvedPath);
@@ -452,8 +433,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           operation,
           detail:
             detail.length > 0
-              ? // codex exec writes its banner and the prompt to stderr before the error, so keep the end.
-                `Codex CLI command failed: ${boundedRedactedTail(detail, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH)}`
+              ? `Codex CLI command failed: ${detail}`
               : `Codex CLI command failed with code ${exitCode}.`,
         });
       }

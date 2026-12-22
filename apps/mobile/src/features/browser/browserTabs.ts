@@ -1,6 +1,6 @@
 import type { PreviewSessionSnapshot } from "@onicode/contracts";
-import { isLocalLoopbackHost, normalizeHostname } from "@onicode/shared/hostClassification";
-import { msg, mSource } from "gt-react-native";
+import { isLoopbackHost } from "@onicode/shared/preview";
+import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -32,27 +32,11 @@ export function loopbackUrlForDevice(value: string): string | null {
     if (!/^https?:$/.test(url.protocol)) return null;
     // The unspecified address would name this device's own interfaces, so use localhost instead.
     if (url.hostname === "0.0.0.0" || url.hostname === "[::]") url.hostname = "localhost";
-    // One trailing dot, as the native tunnels and the desktop app's read it.
-    const loopback =
-      !url.hostname.endsWith("..") &&
-      (isLocalLoopbackHost(url.hostname) || normalizeHostname(url.hostname).endsWith(".localhost"));
-    return loopback ? url.toString() : null;
+    if (!isLoopbackHost(url.hostname)) return null;
+    return url.toString();
   } catch {
     return null;
   }
-}
-
-/**
- * Whether this device's webview reaches the environment's server at `value` itself. iOS carries
- * only the environment's `localhost`, which the host dials at 127.0.0.1 and then ::1, so another
- * loopback address there, ::1 included, could reach a different server.
- */
-export function tunnelReaches(value: string, platform: string): boolean {
-  const url = loopbackUrlForDevice(value);
-  if (url === null) return false;
-  const host = normalizeHostname(new URL(url).hostname);
-  const isAddress = /^[\d.]+$/.test(host) || host.includes(":");
-  return platform !== "ios" || !isAddress || host === "127.0.0.1";
 }
 
 /** The address a local preview loads for `value`: an http(s) URL, or null when it is anything else. */

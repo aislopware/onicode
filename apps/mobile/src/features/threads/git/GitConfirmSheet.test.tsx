@@ -16,7 +16,7 @@ vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({ goBack: () => {}, dispatch: () => {}, getState: () => undefined }),
+  useNavigation: () => ({ goBack: () => {} }),
 }));
 vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
 vi.mock("../../../components/ui/FitSheet", () => ({
@@ -58,7 +58,7 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
   }),
 }));
 vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { status: () => null } }));
-vi.mock("../return-to-thread", () => ({ returnToThreadAction: () => ({ type: "noop" }) }));
+vi.mock("../thread-inspector-navigation", () => ({ useReturnToThread: () => () => {} }));
 vi.mock("./gitSheetComponents", () => ({
   SheetActionButton: (props: ActionProps) => {
     state.actions.push(props);

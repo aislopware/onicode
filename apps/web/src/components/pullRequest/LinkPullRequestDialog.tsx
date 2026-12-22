@@ -278,7 +278,7 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
             onClick={() => void submit()}
             disabled={pending || resolved === null || "error" in resolved}
           >
-            {pending ? gt`Linking…` : gt({ context: "verb, button" })`Link`}
+            {pending ? gt`Linking...` : gt({ context: "verb, button" })`Link`}
           </Button>
         </DialogFooter>
       </DialogPopup>

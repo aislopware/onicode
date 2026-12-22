@@ -13,8 +13,8 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessLauncher from "./ProcessLauncher.ts";
@@ -128,41 +128,51 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
     ),
   );
 
-  it.live("registers a CLI spawned through the process launcher, but not the CLI's children", () =>
+  it.live("registers providers spawned through the server's ProcessLauncher", () =>
     Effect.gen(function* () {
-      const { register } = Context.get(
-        yield* Layer.build(ProviderProcesses.layer),
-        ProviderProcesses.ProviderProcesses,
-      );
-      assert(register !== undefined);
+      const config = yield* ServerConfig.ServerConfig;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const cli = yield* spawner.spawn(
-        ChildProcess.make("sh", ["-c", "sleep 1000 & echo $!; wait"]),
-      );
-      const child = Number(
-        yield* cli.stdout.pipe(
-          Stream.decodeText(),
-          Stream.splitLines,
-          Stream.take(1),
-          Stream.mkString,
-        ),
-      );
-      const controller = AcpSessionRuntime.makePosixProcessTreeController("linux");
-      expect(controller.identity(cli.pid)?.ppid, "the launcher spawned the CLI").not.toBe(
-        process.pid,
-      );
-      expect(controller.identity(child)?.ppid).toBe(cli.pid);
+      const directory = NodePath.join(config.stateDir, "provider-processes");
+      const recordedPids = () =>
+        NodeFS.readdirSync(directory)
+          .filter((file) => file.endsWith(".json"))
+          .flatMap(
+            (file) =>
+              (
+                JSON.parse(NodeFS.readFileSync(NodePath.join(directory, file), "utf8")) as {
+                  readonly processes: ReadonlyArray<{ readonly pid: number }>;
+                }
+              ).processes,
+          )
+          .map((entry) => entry.pid);
 
-      register(cli.pid)();
-      expect(() => register(child)).toThrow("Cannot identify spawned provider");
+      const context = yield* Layer.build(ProviderProcesses.layer);
+      const register = Context.get(context, ProviderProcesses.ProviderProcesses).register;
+      assert(register !== undefined);
+
+      const hosted = yield* spawner.spawn(
+        ChildProcess.make(process.execPath, ["-e", "process.stdin.resume()"], {
+          stdin: { stream: "pipe", endOnDone: false },
+        }),
+      );
+      const launcherPid = yield* (yield* ProcessLauncher.ProcessLauncher).currentPid;
+      expect(
+        AcpSessionRuntime.makePosixProcessTreeController("linux").identity(hosted.pid)?.ppid,
+      ).toBe(launcherPid);
+
+      const forget = register(hosted.pid);
+      expect(recordedPids()).toContain(hosted.pid);
+      forget();
+      expect(recordedPids()).not.toContain(hosted.pid);
+      expect(() => register(process.pid)).toThrow("Cannot identify spawned provider");
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
-        Layer.mergeAll(
-          ServerConfig.layerTest(process.cwd(), { prefix: "oni-launcher-ownership-" }),
-          ProcessLauncher.layerServer,
-        ).pipe(Layer.provideMerge(NodeServices.layer)),
+        ServerConfig.layerTest(process.cwd(), { prefix: "oni-register-launcher-" }).pipe(
+          Layer.provideMerge(ProcessLauncher.layerServer),
+          Layer.provideMerge(NodeServices.layer),
+        ),
       ),
     ),
   );

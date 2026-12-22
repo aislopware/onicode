@@ -108,8 +108,12 @@ function getClientId(): string {
     window.localStorage.setItem(CLIENT_ID_STORAGE_KEY, next);
     return next;
   } catch {
-    return "ephemeral-desktop-client";
+    return "ephemeral-browser-client";
   }
+}
+
+function resolveClientKind(): ClientActivityReportInput["clientKind"] {
+  return window.desktopBridge ? "desktop-renderer" : "web";
 }
 
 function wasRecentlyInteracted(lastInteractionAtMs: number, observedAtMs: number): boolean {
@@ -141,7 +145,7 @@ function createActivityReport(
   return {
     environmentId,
     clientId: getClientId(),
-    clientKind: "desktop-renderer",
+    clientKind: resolveClientKind(),
     visible: document.visibilityState === "visible",
     focused: document.hasFocus(),
     recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),

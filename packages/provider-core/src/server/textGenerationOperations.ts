@@ -207,7 +207,6 @@ export function fromRunner(
         message: input.message,
         projectTitle: input.projectTitle,
         previousTitle: input.previousTitle,
-        automatic: input.automatic,
         forkSource: input.forkSource,
         linkedContext: input.linkedContext,
         attachments: input.attachments,

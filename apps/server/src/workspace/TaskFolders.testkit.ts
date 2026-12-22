@@ -31,24 +31,12 @@ export interface TaskFoldersTestState {
   workspaceRoot: string;
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
   thread: { worktreePath: string | null; branch: string | null } | null;
-  /** Runs before each worktree is created, so a test can hold one halfway. */
-  beforeCreateWorktree?: Effect.Effect<void>;
-  /** Runs after each worktree is created, so a test can stop a creation after Git's part. */
-  afterCreateWorktree?: Effect.Effect<void>;
-  /** Runs after a worktree creation fails, once the driver cleaned up after itself. */
-  afterCreateWorktreeFailure?: Effect.Effect<void>;
-  /** Runs after each read of a task folder's record. */
-  afterFindContaining?: Effect.Effect<void>;
   /** Runs after each read of an approval, in the fiber that asked. */
   onApprovalRead?: Effect.Effect<void>;
   /** Runs after each listing of a repository's branches, in the fiber that asked. */
   onBranchListing?: Effect.Effect<void>;
-  /** Runs when project shells are listed during worktree removal checks. */
-  onListShells?: Effect.Effect<void>;
   /** Runs before each worktree checkout reaches Git, in the fiber that asked. */
   onCreateWorktree?: (cwd: string) => Effect.Effect<void>;
-  /** Runs before reading a checkout's current branch during adoption checks. */
-  onCurrentBranch?: (cwd: string) => Effect.Effect<void>;
   /** Runs before each layout command starts, while it holds the project's turn. */
   onLayoutCommand?: Effect.Effect<void>;
   /** Runs in place of forgetting a task folder's record. */
@@ -69,24 +57,13 @@ export const layerTaskFoldersWithGit = (
       GitWorkflowService.GitWorkflowService.of({
         ...workflow,
         createWorktree: (input, options) =>
-          Effect.suspend(() => state.beforeCreateWorktree ?? Effect.void).pipe(
-            Effect.andThen(
-              Effect.suspend(() => state.onCreateWorktree?.(input.cwd) ?? Effect.void),
-            ),
+          (state.onCreateWorktree?.(input.cwd) ?? Effect.void).pipe(
             Effect.andThen(workflow.createWorktree(input, options)),
-            Effect.tap(() => Effect.suspend(() => state.afterCreateWorktree ?? Effect.void)),
-            Effect.tapError(() =>
-              Effect.suspend(() => state.afterCreateWorktreeFailure ?? Effect.void),
-            ),
           ),
         listLocalBranchNames: (cwd) =>
           workflow
             .listLocalBranchNames(cwd)
             .pipe(Effect.tap(() => Effect.suspend(() => state.onBranchListing ?? Effect.void))),
-        currentBranch: (cwd) =>
-          Effect.suspend(() => state.onCurrentBranch?.(cwd) ?? Effect.void).pipe(
-            Effect.andThen(workflow.currentBranch(cwd)),
-          ),
       }),
     ),
   ).pipe(
@@ -120,18 +97,14 @@ export const layerTaskFoldersWithGit = (
         ...store,
         get: () => Effect.succeedSome(project()),
         listShells: () =>
-          Effect.suspend(() => state.onListShells ?? Effect.void).pipe(
-            Effect.andThen(
-              Effect.sync(() =>
-                [state.workspaceRoot, ...(state.otherProjectRoots ?? [])].map((workspaceRoot) => ({
-                  ...project(),
-                  id: taskFoldersTestProjectId,
-                  title: workspaceRoot.split(/[\\/]/).at(-1)!,
-                  workspaceRoot,
-                  repositoryIdentity: null,
-                })),
-              ),
-            ),
+          Effect.sync(() =>
+            [state.workspaceRoot, ...(state.otherProjectRoots ?? [])].map((workspaceRoot) => ({
+              ...project(),
+              id: taskFoldersTestProjectId,
+              title: workspaceRoot.split(/[\\/]/).at(-1)!,
+              workspaceRoot,
+              repositoryIdentity: null,
+            })),
           ),
         findActiveByWorkspaceRoot: (workspaceRoot) =>
           Effect.succeed(
@@ -161,21 +134,18 @@ export const layerTaskFoldersWithGit = (
     Layer.provide(sqlite),
     Layer.provide(NodeCrypto.layer),
   );
-  const layerStore = Layer.effect(
-    TaskFolderStore.TaskFolderStore,
-    Effect.map(TaskFolderStore.TaskFolderStore, (store) =>
-      TaskFolderStore.TaskFolderStore.of({
-        ...store,
-        findContaining: (target) =>
-          store
-            .findContaining(target)
-            .pipe(Effect.tap(() => Effect.suspend(() => state.afterFindContaining ?? Effect.void))),
-        remove: (root) => Effect.suspend(() => state.onForget ?? store.remove(root)),
-      }),
-    ),
-  ).pipe(Layer.provide(TaskFolderStore.layer));
   return TaskFolders.layer.pipe(
-    Layer.provideMerge(layerStore),
+    Layer.provideMerge(
+      Layer.effect(
+        TaskFolderStore.TaskFolderStore,
+        Effect.map(TaskFolderStore.TaskFolderStore, (store) =>
+          TaskFolderStore.TaskFolderStore.of({
+            ...store,
+            remove: (root) => Effect.suspend(() => state.onForget ?? store.remove(root)),
+          }),
+        ),
+      ).pipe(Layer.provide(TaskFolderStore.layer)),
+    ),
     // The write side too: a test approves a command the way a person's client does.
     Layer.provideMerge(
       Layer.merge(

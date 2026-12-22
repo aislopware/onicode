@@ -1,11 +1,7 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import {
   CommandId,
-  GitCommandError,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -13,37 +9,25 @@ import {
   ThreadId,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as SqlClient from "effect/sql/SqlClient";
 
-import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
-import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ProcessRunner from "../processRunner.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as TerminalManager from "../terminal/Manager.ts";
+import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   approveLayoutCommands,
@@ -51,14 +35,12 @@ import {
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
-import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import * as Orchestrator from "./Orchestrator.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -76,24 +58,10 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 
 interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
-  readonly extraProjects?: ReadonlyArray<{
-    readonly id: ProjectId;
-    readonly title: string;
-    readonly workspaceRoot: string;
-  }>;
-  readonly databaseLayer?: NonNullable<
-    Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
-  >["databaseLayer"];
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
-  readonly createWorktree?: GitVcsDriver.GitVcsDriver["Service"]["createWorktree"];
-  readonly fetchWorktreeBaseCommit?: GitVcsDriver.GitVcsDriver["Service"]["fetchWorktreeBaseCommit"];
-  readonly dispatch?: (
-    command: Parameters<Orchestrator.OrchestratorV2Shape["dispatch"]>[0],
-    next: Orchestrator.OrchestratorV2Shape["dispatch"],
-  ) => ReturnType<Orchestrator.OrchestratorV2Shape["dispatch"]>;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -115,186 +83,68 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   } as const;
 
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
-  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const layerDb = options.databaseLayer ?? SqlitePersistence.layerMemory;
-  const layerConfig = ServerConfig.layerTest(options.workspaceRoot, {
-    prefix: "onicode-launch-test-",
-  }).pipe(Layer.provide(layerNode));
-  const layerBaseGit = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(layerConfig),
-    Layer.provide(layerNode),
-  );
-  const layerGit =
-    options.createWorktree !== undefined || options.fetchWorktreeBaseCommit !== undefined
-      ? Layer.effect(
-          GitVcsDriver.GitVcsDriver,
-          Effect.map(GitVcsDriver.GitVcsDriver, (git) => ({
-            ...git,
-            ...(options.createWorktree === undefined
-              ? {}
-              : { createWorktree: options.createWorktree }),
-            ...(options.fetchWorktreeBaseCommit === undefined
-              ? {}
-              : { fetchWorktreeBaseCommit: options.fetchWorktreeBaseCommit }),
-          })),
-        ).pipe(Layer.provideMerge(layerBaseGit))
-      : layerBaseGit;
-  const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(
-    Layer.provide(VcsProcess.layer.pipe(Layer.provide(layerNode))),
-    Layer.provide(layerConfig),
-    Layer.provide(layerNode),
-  );
-  const layerGitWorkflow = GitWorkflow.layerGitOnly.pipe(
-    Layer.provide(layerGit),
-    Layer.provide(layerVcsDriverRegistry),
-    Layer.provide(layerNode),
-  );
-  const layerCheckpointStore = CheckpointStore.layer.pipe(
-    Layer.provide(layerGit),
-    Layer.provide(layerVcsDriverRegistry),
-    Layer.provide(layerNode),
-  );
-  const layerTerminalManager = Layer.effect(
-    TerminalManager.TerminalManager,
-    Effect.flatMap(ServerConfig.ServerConfig, (config) =>
-      TerminalManager.makeWithOptions({
-        logsDir: config.terminalLogsDir,
-        ptyAdapter: { spawn: () => Effect.die("unused pty") },
+  const base = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "oni-launch-test-",
+    name: "thread-launch",
+    baseDir: options.workspaceRoot,
+    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
+  });
+  const overrides = Layer.mergeAll(
+    Layer.effect(
+      ProjectService.ProjectService,
+      Effect.map(ProjectService.ProjectService, (service) =>
+        ProjectService.ProjectService.of({
+          ...service,
+          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+          getByWorkspaceRoot: () => Effect.succeedSome(project),
+        }),
+      ),
+    ),
+    Layer.succeed(
+      ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+      ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+        runForThread: (input) => {
+          setupCalls.push(input);
+          return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
+        },
       }),
     ),
-  ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(layerConfig), Layer.provide(layerNode));
-  const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
-  const layerBaseOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "thread-launch" },
-    ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
-    {
-      databaseLayer: layerDb,
-      runEffectWorker: false,
-      ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
-    },
-  );
-  const layerOrchestrator =
-    options.dispatch !== undefined
-      ? Layer.effect(
-          Orchestrator.OrchestratorV2,
-          Effect.map(Orchestrator.OrchestratorV2, (orchestrator) => ({
-            ...orchestrator,
-            dispatch: (command) => options.dispatch!(command, orchestrator.dispatch),
-          })),
-        ).pipe(Layer.provideMerge(layerBaseOrchestrator))
-      : layerBaseOrchestrator;
-  const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
-  const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(layerDb));
-  const layerProjections = ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layer),
-    Layer.provide(layerDb),
-  );
-  const layerThreadManagement = Layer.fresh(ThreadManagement.layer).pipe(
-    Layer.provide(Layer.mergeAll(layerOrchestrator, layerServerSettings, layerReceipts)),
-  );
-  const layerExternal = Layer.mergeAll(
-    layerGit,
-    layerGitWorkflow,
-    layerCheckpointStore,
-    layerTerminalManager,
-    layerServerSettings,
-    ProviderRegistry.layerEmpty,
-    Layer.succeed(ProjectCloneTracker.ProjectCloneTracker, {
-      start: () => Effect.die("unused"),
-      cancel: () => Effect.succeed(false),
-      retry: () => Effect.succeed(false),
-      discard: () => Effect.void,
-      get: () => Effect.succeed(null),
-      stream: Stream.empty,
-    }),
-    Layer.succeed(ProjectService.ProjectService, {
-      create: () => Effect.die("unused"),
-      bootstrap: () => Effect.die("unused"),
-      update: () => Effect.die("unused"),
-      finishClone: () => Effect.die("unused"),
-      delete: () => Effect.die("unused"),
-      listPage: () => Effect.die("unused"),
-      getById: (id) => {
-        if (id === projectId) return Effect.succeedSome(project);
-        const extra = options.extraProjects?.find((entry) => entry.id === id);
-        return Effect.succeed(
-          extra === undefined
-            ? Option.none()
-            : Option.some({
-                ...project,
-                id: extra.id,
-                title: extra.title,
-                workspaceRoot: extra.workspaceRoot,
-              }),
-        );
-      },
-      getByWorkspaceRoot: () => Effect.succeedSome(project),
-      workspaceScanDirectory: () => Effect.die("unused"),
-      snapshot: Effect.die("unused"),
-      getShell: () => Effect.die("unused"),
-      listShells: () => Effect.die("unused"),
-      topologyRevision: Effect.succeed(0),
-    }),
-    Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
-      runForThread: (input) => {
-        setupCalls.push(input);
-        return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
-      },
-    }),
-    Layer.succeed(TextGeneration.TextGeneration, {
-      generateTranscriptionPostProcessing: () => Effect.die("unused"),
-      generateCommitMessage: () => Effect.die("unused"),
-      generatePrContent: () => Effect.die("unused"),
-      generateReviewGuide: () => Effect.die("unused"),
-      generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
-      generateBranchName:
-        options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
-    }),
-    // Build TaskFolders with its own Layer.MemoMap so its internal :memory: SQLite setup does not
-    // share memoization with a file-backed databaseLayer in restart tests.
-    options.taskFolders ??
-      Layer.effect(
-        TaskFolders.TaskFolders,
-        Layer.build(
-          layerTaskFoldersWithGit({
-            workspaceRoot: options.workspaceRoot,
-            trackedFolders: [],
-            thread: null,
-          }).pipe(Layer.provide(layerGit), Layer.orDie),
-        ).pipe(Effect.map((services) => Context.get(services, TaskFolders.TaskFolders))),
+    Layer.effect(
+      TextGeneration.TextGeneration,
+      Effect.map(TextGeneration.TextGeneration, (service) =>
+        TextGeneration.TextGeneration.of({
+          ...service,
+          generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
+          generateBranchName:
+            options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
+        }),
       ),
-    Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-      scratchRoot: Effect.succeedNone,
-      settledScratchRoot: Effect.succeedNone,
-      ensureScratchProject: Effect.die("unused"),
-      isScratchProject: () => Effect.succeed(false),
-      folderForThread: () => Effect.succeedNone,
-      namedProjectsRoot: "/projects",
-      createNamedProject: () => Effect.die("unused"),
-    }),
-  );
-  const layerLaunch = ThreadLaunch.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerOrchestrator,
-        layerExternal,
-        layerThreadManagement,
-        layerReceipts,
-        layerProjections,
-        IdAllocator.layer,
-      ).pipe(Layer.provideMerge(layerNode)),
     ),
-  );
+    options.taskFolders ??
+      layerTaskFoldersWithGit({
+        workspaceRoot: options.workspaceRoot,
+        trackedFolders: [],
+        thread: null,
+      }).pipe(Layer.orDie),
+    Layer.effect(
+      ManagedProjectFolders.ManagedProjectFolders,
+      Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
+        ManagedProjectFolders.ManagedProjectFolders.of({
+          ...service,
+          scratchRoot: Effect.succeedNone,
+          settledScratchRoot: Effect.succeedNone,
+          isScratchProject: () => Effect.succeed(false),
+          folderForThread: () => Effect.succeedNone,
+          namedProjectsRoot: "/projects",
+        }),
+      ),
+    ),
+  ).pipe(Layer.provideMerge(base));
+  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
   return {
     setupCalls,
-    layer: Layer.mergeAll(
-      layerLaunch,
-      layerThreadManagement,
-      layerOutbox,
-      layerOrchestrator,
-      layerDb,
-      layerExternal,
-    ).pipe(Layer.provideMerge(layerNode)),
+    layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
   };
 };
 
@@ -322,7 +172,7 @@ const withGitRepo = <A, E>(
     readonly tmp: string;
     readonly repo: string;
     readonly git: GitVcsDriver.GitVcsDriver["Service"];
-  }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Scope.Scope>,
+  }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
 ) =>
   Effect.gen(function* () {
     const ctx = yield* makeGitRepo(prefix);
@@ -621,7 +471,7 @@ it.live(
           thread: null,
         };
         const layerGit = GitVcsDriver.layer.pipe(
-          Layer.provideMerge(ServerConfig.layerTest(repo, { prefix: "onicode-launch-layout-" })),
+          Layer.provideMerge(ServerConfig.layerTest(repo, { prefix: "oni-launch-layout-" })),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         );
         const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
@@ -844,464 +694,6 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
           "feature/taken",
           "ThreadLaunchBranchExistsError",
         ]);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
-  ),
-);
-
-it.live("leaves delegated tasks out of the top-level project list", () =>
-  withGitRepo("launch-list-filter-", ({ repo }) => {
-    const fixture = makeLaunchFixture({ workspaceRoot: repo });
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const parent = yield* launches.launch(
-        launchInput({
-          command: "command:list:parent",
-          thread: "thread:list-parent",
-          message: "Hi",
-        }),
-      );
-      const firstRun = (yield* threads.getThreadProjection(parent.threadId)).runs[0]!;
-      yield* threads.dispatch({
-        type: "delegated_task.request",
-        commandId: CommandId.make("command:list:delegate"),
-        parentThreadId: parent.threadId,
-        parentRunId: firstRun.id,
-        parentNodeId: firstRun.rootNodeId!,
-        task: "Subtask",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-        createdBy: "agent",
-        creationSource: "mcp",
-      });
-      const listed = yield* threads.listProjectThreads({ projectId, includeSubagents: false });
-      assert.deepEqual(
-        listed.map((row) => row.id),
-        [parent.threadId],
-      );
-    }).pipe(Effect.provide(fixture.layer));
-  }),
-);
-
-it.live("renames the branch of a thread that stores the worktree path with a trailing slash", () =>
-  withGitRepo("launch-alias-rename-", ({ repo }) => {
-    const siblingId = ThreadId.make("thread:launch:alias-sibling");
-    const siblingRenamed = Deferred.makeUnsafe<boolean>();
-    const fixture = makeLaunchFixture({
-      workspaceRoot: repo,
-      generateBranchName: () => Effect.succeed({ branch: "fix-alias" }),
-      dispatch: (command, dispatch) =>
-        command.commandId === "alias-rename:workspace" && command.type === "thread.metadata.update"
-          ? dispatch(command).pipe(
-              // A thread sharing the new worktree records its path in another spelling.
-              Effect.tap(() =>
-                dispatch({
-                  type: "thread.create",
-                  commandId: CommandId.make("command:launch:alias-sibling"),
-                  threadId: siblingId,
-                  projectId,
-                  title: "Sibling",
-                  modelSelection,
-                  runtimeMode: "full-access",
-                  interactionMode: "default",
-                  branch: command.branch ?? null,
-                  worktreePath: `${command.worktreePath}/`,
-                  createdBy: "user",
-                  creationSource: "web",
-                }),
-              ),
-            )
-          : command.commandId === `alias-rename:branch-rename:${siblingId}`
-            ? dispatch(command).pipe(
-                Effect.onExit((exit) => Deferred.succeed(siblingRenamed, Exit.isSuccess(exit))),
-              )
-            : dispatch(command),
-    });
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const launched = yield* launches.launch(
-        launchInput({
-          command: "alias-rename",
-          thread: "alias-rename-thread",
-          message: "Fix the alias",
-          workspace: { type: "worktree", baseRef: "main" },
-        }),
-      );
-      assert.isTrue(yield* Deferred.await(siblingRenamed));
-      assert.equal(
-        (yield* threads.getThreadProjection(launched.threadId)).thread.branch,
-        "fix-alias",
-      );
-      assert.equal((yield* threads.getThreadProjection(siblingId)).thread.branch, "fix-alias");
-    }).pipe(Effect.provide(fixture.layer));
-  }),
-);
-
-it.live(
-  "still refuses a message in the project root after a server restart when an empty worktree launch failed",
-  () =>
-    withGitRepo("launch-empty-wt-restart-", ({ repo }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({
-          prefix: "empty-worktree-failure-restart-",
-        });
-        const databaseLayer = SqlitePersistence.layerFromPath(
-          path.join(directory, "statev2.sqlite"),
-        ).pipe(Layer.provide(NodeServices.layer));
-        const beforeRestart = makeLaunchFixture({
-          workspaceRoot: repo,
-          databaseLayer,
-          createWorktree: (input) =>
-            Effect.fail(
-              new GitCommandError({
-                operation: "GitVcsDriver.createWorktree",
-                command: "git worktree add",
-                cwd: input.cwd,
-                detail: "fatal: could not create work tree dir",
-                exitCode: 128,
-              }),
-            ),
-        });
-        const threadId = ThreadId.make("thread:launch:empty-worktree-failure-restart");
-        yield* Effect.gen(function* () {
-          const launches = yield* ThreadLaunch.ThreadLaunchService;
-          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-          yield* launches.launch({
-            ...launchInput({
-              command: "command:launch:empty-worktree-failure-restart",
-              thread: threadId,
-              workspace: { type: "worktree", baseRef: "main", branch: "feature/failed-restart" },
-            }),
-            createdBy: "agent",
-            creationSource: "mcp",
-          });
-          yield* tracker.awaitWorkspaceRelease(threadId);
-        }).pipe(Effect.provide(beforeRestart.layer));
-
-        const afterRestart = makeLaunchFixture({ workspaceRoot: repo, databaseLayer });
-        yield* Effect.gen(function* () {
-          const threads = yield* ThreadManagement.ThreadManagementService;
-          const sent = yield* Effect.exit(
-            threads.sendToThread({
-              commandId: CommandId.make("command:send:empty-worktree-failure-restart"),
-              projectId,
-              threadId,
-              messageId: MessageId.make("message:empty-worktree-failure-restart"),
-              text: "Work on the feature after restart",
-              attachments: [],
-              mode: "queue",
-              createdBy: "agent",
-              creationSource: "mcp",
-            }),
-          );
-          assert.isTrue(Exit.isFailure(sent));
-          const { thread, runs } = yield* threads.getThreadProjection(threadId);
-          assert.isNull(thread.worktreePath);
-          assert.deepEqual(runs, []);
-        }).pipe(Effect.provide(afterRestart.layer));
-      }),
-    ),
-);
-
-it.live(
-  "evicts a failed empty worktree launch from memory and persistence on thread deletion and worktree bind",
-  () =>
-    withGitRepo("launch-empty-wt-evict-", ({ repo }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({
-          prefix: "empty-worktree-failure-eviction-",
-        });
-        const databaseLayer = SqlitePersistence.layerFromPath(
-          path.join(directory, "statev2.sqlite"),
-        ).pipe(Layer.provide(NodeServices.layer));
-        const failCreateWorktree: GitVcsDriver.GitVcsDriver["Service"]["createWorktree"] = (
-          input,
-        ) =>
-          Effect.fail(
-            new GitCommandError({
-              operation: "GitVcsDriver.createWorktree",
-              command: "git worktree add",
-              cwd: input.cwd,
-              detail: "fatal: could not create work tree dir",
-              exitCode: 128,
-            }),
-          );
-        const deletedThreadId = ThreadId.make("thread:launch:empty-worktree-failure-delete");
-        const boundThreadId = ThreadId.make("thread:launch:empty-worktree-failure-bind");
-        const beforeRestart = makeLaunchFixture({
-          workspaceRoot: repo,
-          databaseLayer,
-          createWorktree: failCreateWorktree,
-        });
-        yield* Effect.gen(function* () {
-          const launches = yield* ThreadLaunch.ThreadLaunchService;
-          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-          const threads = yield* ThreadManagement.ThreadManagementService;
-          for (const [suffix, id] of [
-            ["delete", deletedThreadId],
-            ["bind", boundThreadId],
-          ] as const) {
-            yield* launches.launch({
-              ...launchInput({
-                command: `command:launch:empty-worktree-failure-${suffix}`,
-                thread: id,
-                workspace: {
-                  type: "worktree",
-                  baseRef: "main",
-                  branch: `feature/failed-${suffix}`,
-                },
-              }),
-              createdBy: "agent",
-              creationSource: "mcp",
-            });
-            yield* tracker.awaitWorkspaceRelease(id);
-            assert.isNotNull(yield* tracker.workspaceFailure(id));
-          }
-          yield* threads.dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make("command:delete:empty-worktree-failure"),
-            threadId: deletedThreadId,
-          });
-          assert.isNull(yield* tracker.workspaceFailure(deletedThreadId));
-          yield* threads.dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make("command:bind:empty-worktree-failure"),
-            threadId: boundThreadId,
-            worktreePath: "/repo-worktrees/manually-bound",
-            branch: "feature/bound",
-          });
-          assert.isNull(yield* tracker.workspaceFailure(boundThreadId));
-        }).pipe(Effect.provide(beforeRestart.layer));
-
-        const afterRestart = makeLaunchFixture({ workspaceRoot: repo, databaseLayer });
-        yield* Effect.gen(function* () {
-          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-          assert.isNull(yield* tracker.workspaceFailure(deletedThreadId));
-          assert.isNull(yield* tracker.workspaceFailure(boundThreadId));
-        }).pipe(Effect.provide(afterRestart.layer));
-      }),
-    ),
-);
-
-it.live("does not record a workspace failure if the thread was deleted before setup failed", () =>
-  withGitRepo("launch-empty-wt-delete-", ({ repo }) =>
-    Effect.gen(function* () {
-      const createEntered = yield* Deferred.make<void>();
-      const failCreate = yield* Deferred.make<void>();
-      const fixture = makeLaunchFixture({
-        workspaceRoot: repo,
-        createWorktree: (input) =>
-          Deferred.succeed(createEntered, undefined).pipe(
-            Effect.andThen(Deferred.await(failCreate)),
-            Effect.andThen(
-              Effect.fail(
-                new GitCommandError({
-                  operation: "GitVcsDriver.createWorktree",
-                  command: "git worktree add",
-                  cwd: input.cwd,
-                  detail: "fatal: could not create work tree dir",
-                  exitCode: 128,
-                }),
-              ),
-            ),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const threadId = ThreadId.make("thread:launch:empty-worktree-delete-mid-setup");
-        yield* launches.launch({
-          ...launchInput({
-            command: "command:launch:empty-worktree-delete-mid-setup",
-            thread: threadId,
-            workspace: { type: "worktree", baseRef: "main", branch: "feature/delete-mid-setup" },
-          }),
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
-        yield* Deferred.await(createEntered);
-        yield* threads.dispatch({
-          type: "thread.delete",
-          commandId: CommandId.make("command:delete:empty-worktree-delete-mid-setup"),
-          threadId,
-        });
-        yield* Deferred.succeed(failCreate, undefined);
-        yield* tracker.awaitWorkspaceRelease(threadId);
-        assert.isNull(yield* tracker.workspaceFailure(threadId));
-      }).pipe(Effect.provide(fixture.layer));
-    }),
-  ),
-);
-
-it.live(
-  "clears a persisted workspace failure when thread.workspace.move moves the thread to a project root",
-  () =>
-    withGitRepo("launch-empty-wt-move-", ({ repo }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({
-          prefix: "empty-worktree-failure-move-",
-        });
-        const databaseLayer = SqlitePersistence.layerFromPath(
-          path.join(directory, "statev2.sqlite"),
-        ).pipe(Layer.provide(NodeServices.layer));
-        const otherProjectId = ProjectId.make("project:launch-other");
-        const threadId = ThreadId.make("thread:launch:empty-worktree-failure-move");
-        const beforeRestart = makeLaunchFixture({
-          workspaceRoot: repo,
-          extraProjects: [{ id: otherProjectId, title: "Other repo", workspaceRoot: directory }],
-          databaseLayer,
-          createWorktree: (input) =>
-            Effect.fail(
-              new GitCommandError({
-                operation: "GitVcsDriver.createWorktree",
-                command: "git worktree add",
-                cwd: input.cwd,
-                detail: "fatal: could not create work tree dir",
-                exitCode: 128,
-              }),
-            ),
-        });
-        yield* Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          const launches = yield* ThreadLaunch.ThreadLaunchService;
-          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-          const threads = yield* ThreadManagement.ThreadManagementService;
-          yield* sql`
-            INSERT INTO projection_projects (
-              project_id, title, workspace_root, scripts_json, created_at, updated_at
-            ) VALUES (
-              ${otherProjectId}, 'Other repo', ${directory}, '[]',
-              '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
-            )
-          `;
-          yield* launches.launch({
-            ...launchInput({
-              command: "command:launch:empty-worktree-failure-move",
-              thread: threadId,
-              workspace: { type: "worktree", baseRef: "main", branch: "feature/failed-move" },
-            }),
-            createdBy: "agent",
-            creationSource: "mcp",
-          });
-          yield* tracker.awaitWorkspaceRelease(threadId);
-          assert.isNotNull(yield* tracker.workspaceFailure(threadId));
-          yield* threads.dispatch({
-            type: "thread.workspace.move",
-            commandId: CommandId.make("command:move:empty-worktree-failure-move"),
-            threadId,
-            projectId: otherProjectId,
-            worktreePath: null,
-            expectedProjectId: projectId,
-            expectedWorktreePath: null,
-          });
-          assert.isNull(yield* tracker.workspaceFailure(threadId));
-        }).pipe(Effect.provide(beforeRestart.layer));
-
-        const afterRestart = makeLaunchFixture({
-          workspaceRoot: repo,
-          extraProjects: [{ id: otherProjectId, title: "Other repo", workspaceRoot: directory }],
-          databaseLayer,
-        });
-        yield* Effect.gen(function* () {
-          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-          assert.isNull(yield* tracker.workspaceFailure(threadId));
-        }).pipe(Effect.provide(afterRestart.layer));
-      }),
-    ),
-);
-
-it.live("prepares a retry whose caller goes away after the retry commits", () =>
-  withGitRepo("launch-retry-caller-gone-", ({ tmp, repo, git }) =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const remote = path.join(tmp, "origin.git");
-      yield* git.execute({ operation: "launch-test", cwd: tmp, args: ["init", "--bare", remote] });
-      yield* git.execute({
-        operation: "launch-test",
-        cwd: repo,
-        args: ["remote", "add", "origin", remote],
-      });
-      yield* git.execute({
-        operation: "launch-test",
-        cwd: repo,
-        args: ["push", "-u", "origin", "main"],
-      });
-      const headSha = (yield* git.execute({
-        operation: "launch-test",
-        cwd: repo,
-        args: ["rev-parse", "HEAD"],
-      })).stdout.trim();
-      const retryCommitted = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const refetched = yield* Deferred.make<void>();
-      let fetchAttempts = 0;
-      const fixture = makeLaunchFixture({
-        workspaceRoot: repo,
-        fetchWorktreeBaseCommit: () =>
-          fetchAttempts++ === 0
-            ? Effect.fail(
-                new GitCommandError({
-                  operation: "GitVcsDriver.fetchRemote",
-                  command: "git",
-                  cwd: repo,
-                  detail: "Git could not reach the remote.",
-                  exitCode: 128,
-                }),
-              )
-            : Deferred.succeed(refetched, undefined).pipe(
-                Effect.as({ commitSha: headSha, remoteRefName: "origin/main" }),
-              ),
-        dispatch: (command, dispatch) =>
-          dispatch(command).pipe(
-            Effect.tap(() =>
-              command.type === "prepared-run.retry"
-                ? Deferred.succeed(retryCommitted, undefined).pipe(
-                    Effect.andThen(Deferred.await(release)),
-                  )
-                : Effect.void,
-            ),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const launched = yield* launches.launch(
-          launchInput({
-            command: "command:launch:retry-caller-gone",
-            thread: "thread:launch:retry-caller-gone",
-            message: "Start from origin",
-            workspace: {
-              type: "worktree",
-              baseRef: "origin/main",
-              branch: "feature/retry-caller-gone",
-              startFromOrigin: true,
-            },
-          }),
-        );
-        const failed = yield* preparationSettled(launched.threadId);
-        assert.equal(failed.runs[0]?.status, "failed");
-        const retry = yield* Effect.forkChild(
-          launches.retryPreparation({
-            commandId: CommandId.make("command:launch:retry-caller-gone:retry"),
-            threadId: launched.threadId,
-            runId: launched.projection.runs[0]!.id,
-          }),
-        );
-        yield* Deferred.await(retryCommitted);
-        yield* Effect.sync(() => retry.interruptUnsafe());
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.await(retry);
-        yield* Deferred.await(refetched);
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),

@@ -17,7 +17,6 @@ import { McpSchema, type McpServer } from "effect/ai";
 
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
 // Matches the hub's buffer, so a poll can drain everything it keeps at once.
@@ -54,6 +53,8 @@ const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
   "thread.run_settled": "A thread's turn ended: completed, failed, interrupted or cancelled.",
   "thread.needs_input": "An agent waits on a person to answer a question or approve an action.",
   "thread.input_resolved": "A question or approval an agent waited on was answered, or lapsed.",
+  "thread.guest_request": "A guest on a shared thread asked for something.",
+  "thread.guest_request_resolved": "A guest's request was sent, dismissed, or its link closed.",
   "pr.watch_wake": "A watched pull request changed and woke its thread.",
   "workflow.run_started": "A workflow run started.",
   "workflow.needs_input": "A workflow run asks a person a question.",
@@ -73,28 +74,13 @@ const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
 export const make = Effect.gen(function* () {
   const hub = yield* MilestoneHub.MilestoneHub;
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
-  const settings = yield* ServerSettings.ServerSettingsService;
-  // Ends once the setting that let this caller in is off.
-  const switchedOff = Effect.fnUntraced(function* (scope: McpInvocationContext.McpInvocationScope) {
-    const changes = yield* settings.subscribeChanges;
-    const off = yield* Stream.fromEffect(settings.getSettings).pipe(
-      Stream.catch(() => Stream.empty),
-      Stream.concat(changes),
-      Stream.filter((values) => scope.publicRequest === true && !values.publicAgentsEnabled),
-      Stream.runHead,
-    );
-    if (Option.isNone(off)) return yield* Effect.never;
-  }, Effect.scoped);
-  // A webhook subscription outlives its request, so it ends itself when the client's access does.
+  // A webhook subscription outlives its request, so it ends itself when the client's session does.
   const untilRevoked = Effect.fnUntraced(function* <A>(items: Stream.Stream<A>) {
-    const scope = Option.getOrUndefined(
-      yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
-    );
-    const sessionId = scope?.client?.sessionId;
-    if (scope === undefined || sessionId === undefined || Option.isNone(sessions)) return items;
+    const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    const sessionId = Option.getOrUndefined(scope)?.client?.sessionId;
+    if (sessionId === undefined || Option.isNone(sessions)) return items;
     const revoked = sessions.value.awaitInvalidation(AuthSessionId.make(sessionId)).pipe(
       Effect.ignore,
-      Effect.race(switchedOff(scope)),
       Effect.andThen(
         Effect.fail(
           new McpSchema.Forbidden({
@@ -107,8 +93,9 @@ export const make = Effect.gen(function* () {
     return items.pipe(Stream.interruptWhen(revoked));
   });
   const digest = yield* Digest.Digest;
-  // Clients predating SEP-3415 take eventId as webhook-id ([A-Za-z0-9_-] only), so hash the
-  // milestone id into a stable eventId shared across poll, stream, and webhook delivery.
+  // TODO(#41158): drop this bridge for clients predating SEP-3415 (ChatGPT, @ai-sdk/mcp).
+  // They take an event's eventId as its webhook-id, which allows only [A-Za-z0-9_-], so the
+  // eventId is a hash of the milestone id, the same in every delivery mode.
   const occurrence = ({ event }: MilestoneHub.PositionedMilestone) =>
     Effect.map(digest.digest(Digest.sha256, new TextEncoder().encode(event.id)), (hash) => ({
       eventId: `evt_${Base64Url.encode(hash).slice(0, 22)}`,

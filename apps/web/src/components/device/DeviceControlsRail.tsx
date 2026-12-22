@@ -1,23 +1,23 @@
 import type { DeviceHostSummary, DevicePlatform } from "@onicode/contracts";
 import {
-  CameraIcon as Camera,
-  ChevronLeftIcon as ChevronLeft,
-  HomeIcon as Home,
-  KeyboardIcon as Keyboard,
-  BoxIcon as Box,
-  MaximizeIcon as Maximize,
-  EllipsisIcon as MoreHorizontal,
-  PictureInPicture2Icon as PictureInPicture2,
-  PowerIcon as Power,
-  RotateCcwIcon as RotateCcw,
-  SlidersHorizontalIcon as SlidersHorizontal,
-  SmartphoneIcon as Smartphone,
-  SquareIcon as Square,
-  TypeIcon as Type,
-  XIcon as X,
+  Camera,
+  ChevronLeft,
+  Home,
+  Keyboard,
+  Box,
+  Maximize,
+  MoreHorizontal,
+  PictureInPicture2,
+  Power,
+  RotateCcw,
+  SlidersHorizontal,
+  Smartphone,
+  Square,
+  Type,
+  X,
   MoonIcon,
   SunIcon,
-} from "~/icons";
+} from "lucide-react";
 import { T, useGT, useMessages, msg } from "gt-react";
 import type { ReactNode } from "react";
 import { Button } from "~/components/ui/button";
@@ -64,7 +64,7 @@ export function DeviceControlsRail(props: {
       data-layout="rail"
       className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-14 flex-col items-center gap-2 overflow-y-auto [justify-content:safe_center] py-3 pr-2 [scrollbar-width:none]"
     >
-      <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-full bg-popover p-2 shadow-raised [scrollbar-width:none]">
+      <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-full border border-border/50 bg-background/80 p-2 shadow-sm [scrollbar-width:none]">
         <RailButton
           tooltipSide={popupSide}
           label={gt({ context: "device home button" })`Home`}
@@ -122,7 +122,7 @@ export function DeviceControlsRail(props: {
               </Menu>
             ) : null}
           </>
-        ) : (
+        ) : props.hostKind === "simlock" ? null : (
           <RailButton
             tooltipSide={popupSide}
             label={gt`Rotate device`}
@@ -202,14 +202,16 @@ export function DeviceControlsRail(props: {
             </RailButton>
           </>
         ) : null}
-        <RailButton
-          tooltipSide={popupSide}
-          label={props.screenshotPending ? gt`Capturing screenshot` : gt`Save screenshot`}
-          disabled={!view.streaming || props.screenshotPending}
-          onClick={props.onScreenshot}
-        >
-          <Camera />
-        </RailButton>
+        {props.hostKind === "simlock" ? null : (
+          <RailButton
+            tooltipSide={popupSide}
+            label={props.screenshotPending ? gt`Capturing screenshot` : gt`Save screenshot`}
+            disabled={!view.streaming || props.screenshotPending}
+            onClick={props.onScreenshot}
+          >
+            <Camera />
+          </RailButton>
+        )}
         <Menu>
           <MenuTrigger
             render={
@@ -239,7 +241,7 @@ export function DeviceControlsRail(props: {
             <MenuSeparator />
             <MenuItem variant="destructive" onClick={props.onPowerOff}>
               <Power />
-              {props.hostKind === "farm" ? gt`Return device to farm` : gt`Power off device`}
+              {props.hostKind === "simlock" ? gt`Return device to the pool` : gt`Power off device`}
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -285,7 +287,7 @@ export function DeviceControlsRail(props: {
 }
 
 function RailDivider() {
-  return <div aria-hidden className="my-1 h-px w-5 shrink-0 bg-border" />;
+  return <div aria-hidden className="my-1 h-px w-5 shrink-0 bg-border/70" />;
 }
 
 function RailButton(props: {

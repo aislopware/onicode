@@ -9,7 +9,7 @@ import {
 import type { ScopedThreadRef } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
@@ -18,12 +18,10 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundT
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
-import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
-import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../state/shell";
@@ -299,29 +297,21 @@ function ThreadLoadFailedState({ error }: { error: ThreadSyncError }) {
 }
 
 function UnreachableEnvironmentState() {
-  const gt = useGT();
-  const conversationArea = workspaceAreaProps("conversation", 1, gt`Conversation`);
   return (
-    <div
-      {...conversationArea}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background"
-    >
-      <WorkspacePageHeader />
-      <Empty className="flex-1">
-        <EmptyHeader>
-          <EmptyTitle>
-            <T>Thread unavailable</T>
-          </EmptyTitle>
-          <EmptyDescription>
-            <T>This thread is on an environment this app is not connected to.</T>
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button render={<Link to="/settings/connections" />} size="sm">
-            <T>Open Environments</T>
-          </Button>
-        </EmptyContent>
-      </Empty>
-    </div>
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>Thread unavailable</T>
+        </EmptyTitle>
+        <EmptyDescription>
+          <T>This thread is on an environment this app is not connected to.</T>
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button render={<Link to="/settings/connections" />} size="sm">
+          <T>Open Environments</T>
+        </Button>
+      </EmptyContent>
+    </Empty>
   );
 }

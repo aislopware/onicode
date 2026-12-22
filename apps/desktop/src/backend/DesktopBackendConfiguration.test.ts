@@ -8,7 +8,6 @@ import {
   desktopReadinessProof,
 } from "@onicode/shared/desktopReadinessProof";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { WindowsRegistry } from "@onicode/shared/managedPolicyFile";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -35,6 +34,7 @@ const layerShellEnvironment = (prepared = true) =>
     installIntoProcess: Effect.succeed(prepared),
     awaitDiscovery: Effect.succeed(prepared),
     awaitUserShellDiscovery: Effect.succeed(prepared),
+    discoveryFinished: Effect.succeed(true),
     updates: Stream.empty,
   });
 
@@ -50,7 +50,6 @@ const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExp
     port: 4888,
     bindHost: "0.0.0.0",
     httpBaseUrl: new URL("http://127.0.0.1:4888"),
-    tailnetOnly: true,
     tailscaleServeEnabled: true,
     tailscaleServePort: 8443,
   }),
@@ -58,7 +57,6 @@ const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExp
   setMode: () => Effect.die("unexpected setMode"),
   setTailscaleServeEnabled: () => Effect.die("unexpected setTailscaleServeEnabled"),
   getAdvertisedEndpoints: Effect.succeed([]),
-  reportTailscaleServeProblem: () => Effect.void,
 } satisfies DesktopServerExposure.DesktopServerExposure["Service"]);
 
 function layerEnvironment(
@@ -255,9 +253,9 @@ describe("DesktopBackendConfiguration", () => {
         assert.isUndefined(first.env.ONICODE_DESKTOP_LAN_HOST);
 
         assert.equal(first.bootstrap.mode, "desktop");
+        assert.equal(first.bootstrap.noBrowser, true);
         assert.equal(first.bootstrap.port, 4888);
         assert.equal(first.bootstrap.host, "0.0.0.0");
-        assert.isTrue(first.bootstrap.tailnetOnly);
         assert.equal(first.bootstrap.oniHome, environment.baseDir);
         assert.equal(first.bootstrap.tailscaleServeEnabled, true);
         assert.equal(first.bootstrap.tailscaleServePort, 8443);
@@ -404,7 +402,6 @@ describe("DesktopBackendConfiguration", () => {
             config.entryPath,
             path.join(baseDir, "server.asar/apps/server/dist/bin.mjs"),
           );
-          const expectedWslBrokerDirs = `${linuxAppRoot}/secret-broker/linux-x64:${linuxAppRoot}/secret-broker/linux-arm64:${linuxAppRoot}/secret-broker`;
           assert.deepEqual(config.args, [
             "-d",
             "Ubuntu",
@@ -412,8 +409,7 @@ describe("DesktopBackendConfiguration", () => {
             "~",
             "--exec",
             "env",
-            `PATH=${expectedWslBrokerDirs}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
-            `ONICODE_PREPEND_PATH=${expectedWslBrokerDirs}`,
+            `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
             `ONICODE_HOME=${oniHome}`,
             `${linuxAppRoot}/onicode`,
             "--bootstrap-fd",
@@ -422,7 +418,6 @@ describe("DesktopBackendConfiguration", () => {
           assert.notInclude(config.args, "/usr/bin/node");
           assert.equal(config.wslRuntimeId, `sha256-${archiveHash}`);
           assert.equal(config.wslOniHome, oniHome);
-          assert.equal(config.bootstrap.oniHome, oniHome);
           assert.equal(legacyCleanupCount, 1);
           assert.isTrue(Option.isNone(config.preflightFailure));
         }),
@@ -605,7 +600,7 @@ describe("DesktopBackendConfiguration", () => {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
         const config = yield* configuration.resolveWsl({ port: 5050, distro: null });
 
-        assert.equal(config.executablePath, String.raw`C:\Windows\System32\wsl.exe`);
+        assert.equal(config.executablePath, "wsl.exe");
         assert.equal(config.bootstrap.port, 5050);
         assert.equal(config.bootstrap.host, "0.0.0.0");
         assert.equal(config.bootstrap.tailscaleServeEnabled, false);
@@ -655,14 +650,6 @@ describe("DesktopBackendConfiguration", () => {
         Layer.provideMerge(DesktopWslServerTree.layerTest()),
         Layer.provideMerge(DesktopWslEnvironment.layer),
         Layer.provideMerge(DesktopManagedPolicy.layerTest()),
-        Layer.provideMerge(
-          Layer.succeed(
-            WindowsRegistry,
-            WindowsRegistry.of({
-              readMachineKey: () => Effect.die("no registry without System32\\wsl.exe"),
-            }),
-          ),
-        ),
         Layer.provideMerge(
           Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,

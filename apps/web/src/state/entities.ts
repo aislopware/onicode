@@ -3,7 +3,6 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { delegatedChildIsWorking } from "@onicode/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentServerConfig } from "@onicode/client-runtime/connection";
 import type {
   EnvironmentProject,
   EnvironmentThread,
@@ -23,18 +22,12 @@ import {
   parseThreadKey,
   threadKey,
 } from "@onicode/client-runtime/state/entities";
-import {
-  allowsPreviewTunnel,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-  type ThreadIssueLink,
-} from "@onicode/contracts";
+import type { ScopedProjectRef, ScopedThreadRef, ThreadIssueLink } from "@onicode/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2ThreadShell,
-  OrchestrationV2TurnItem,
   NodeId,
   ThreadId,
   TurnItemId,
@@ -88,10 +81,6 @@ const EMPTY_CHECKPOINT_SUMMARIES_ATOM = Atom.make<ReadonlyArray<ThreadCheckpoint
 const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
   Atom.withLabel("web-assistant-message-text:empty"),
 );
-const EMPTY_TURN_ITEM_OUTPUT_ATOM = Atom.make<Extract<
-  OrchestrationV2TurnItem,
-  { readonly type: "command_execution" | "dynamic_tool" }
-> | null>(null).pipe(Atom.withLabel("web-turn-item-output:empty"));
 const EMPTY_LAST_VISITED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
   Atom.withLabel("web-thread-last-visited:empty"),
 );
@@ -125,27 +114,12 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
 
 /**
  * Providers and host pressure are left out; read them with `useEnvironmentProviders()` and
- * `hostPressuresAtom`.
+ * `environmentHostPressureAtom`.
  */
 export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
 }
 
-/** One environment's entry of `useServerConfigs()`; re-renders only when `select` returns anew. */
-export function useServerConfig<A>(
-  environmentId: EnvironmentId | null | undefined,
-  select: (config: EnvironmentServerConfig | undefined) => A,
-): A {
-  return useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
-    select(environmentId == null ? undefined : configs.get(environmentId)),
-  );
-}
-
-export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(
-    enabled ? environmentThreadShells.threadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
-  );
-}
 /** Whether any connected environment is hiding tagged threads right now. */
 export function useAnyEnvironmentHiding(): boolean {
   return useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
@@ -207,16 +181,6 @@ export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | n
 export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.threadShellAtom(ref),
-  );
-}
-
-const shellTitle = (shell: EnvironmentThreadShell | null) => shell?.title ?? null;
-
-/** Null without a shell; re-renders only when the title changes, not on each streaming tick. */
-export function useThreadShellTitle(ref: ScopedThreadRef | null): string | null {
-  return useAtomValue(
-    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
-    shellTitle,
   );
 }
 
@@ -366,21 +330,6 @@ export function useAssistantMessageText(
   );
 }
 
-/** One running command or dynamic tool item's live state (output / codeModeProgress). */
-export function useTurnItemOutput(
-  ref: ScopedThreadRef | null,
-  itemId: string | undefined,
-): Extract<
-  OrchestrationV2TurnItem,
-  { readonly type: "command_execution" | "dynamic_tool" }
-> | null {
-  return useAtomValue(
-    ref === null || itemId === undefined
-      ? EMPTY_TURN_ITEM_OUTPUT_ATOM
-      : environmentThreadDetails.turnItemOutputAtom(ref, itemId),
-  );
-}
-
 /** Visible turn items without their streamed text; see ThreadStructure. */
 export function useQuietThreadVisibleTurnItems(
   ref: ScopedThreadRef | null,
@@ -505,9 +454,11 @@ export function waitForThreadShellRemoval(
 const FALSE_BOOLEAN_ATOM = Atom.make(false).pipe(Atom.withLabel("web-boolean:false"));
 
 const environmentSupportsServerBrowserAtomFamily = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => get(serverEnvironment.configValueAtom(environmentId)) != null).pipe(
-    Atom.withLabel(`web-env-supports-server-browser:${environmentId}`),
-  ),
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .serverBrowser === true,
+  ).pipe(Atom.withLabel(`web-env-supports-server-browser:${environmentId}`)),
 );
 
 export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId | null): boolean {
@@ -519,13 +470,10 @@ export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId
 }
 
 export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentId): boolean {
-  return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
-}
-
-/** The host serves the tunnel: it has one, and neither its setting nor a policy turns it off. */
-export function readEnvironmentSupportsPreviewTunnel(environmentId: EnvironmentId): boolean {
-  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
-  return config !== undefined && allowsPreviewTunnel(config);
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .serverBrowser === true
+  );
 }
 
 export function readEnvironmentServerConfigLoaded(environmentId: EnvironmentId): boolean {
@@ -533,7 +481,10 @@ export function readEnvironmentServerConfigLoaded(environmentId: EnvironmentId):
 }
 
 export function readEnvironmentSupportsAutoSettleOptOut(environmentId: EnvironmentId): boolean {
-  return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadAutoSettleOptOut === true
+  );
 }
 
 /** Whether the environment's Labs → Thread groups setting is on. */
@@ -606,7 +557,7 @@ const relationshipShellsAtomFamily = Atom.family((key: string) => {
     const next = selectThreadRelationshipShells(
       ref.threadId,
       get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
-      get(environmentThreadShells.quietEnvironmentThreadsAtom(ref.environmentId)),
+      get(environmentThreadShells.environmentThreadsAtom(ref.environmentId)),
     ).map(
       (thread) =>
         get(

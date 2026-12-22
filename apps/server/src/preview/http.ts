@@ -7,6 +7,7 @@ import {
   failEnvironmentInternal,
   requireEnvironmentScope,
 } from "../auth/http.ts";
+import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import * as ThreadBrowser from "./ThreadBrowser.ts";
 
 export const layer = HttpApiBuilder.group(
@@ -21,6 +22,7 @@ export const layer = HttpApiBuilder.group(
         yield* requireEnvironmentScope(AuthPreviewOperateScope);
         return yield* threadBrowser.open(args.payload).pipe(
           Effect.map((target) => ({ target })),
+          traceLocalHandlerWork,
           Effect.catch((cause) => failEnvironmentInternal("preview_open_failed", cause)),
         );
       }),

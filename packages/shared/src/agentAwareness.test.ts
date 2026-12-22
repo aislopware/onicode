@@ -9,13 +9,7 @@ import type {
 import { ProviderInstanceId, RuntimeRequestId } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
-import {
-  childThreadRequest,
-  childThreadRequestDetail,
-  formatUsageLimitFailureDetail,
-  formatUsageLimitFailureHeadline,
-  projectThreadAwarenessV2,
-} from "./agentAwareness.ts";
+import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
 
@@ -37,8 +31,6 @@ describe("projectThreadAwarenessV2", () => {
         | "pendingRuntimeRequest"
         | "lineage"
         | "settledOverride"
-        | "lastVisitedAt"
-        | "latestRunCompletedAt"
       >
     > = {},
   ) => ({
@@ -101,47 +93,44 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
-  it("lets a side chat or completed subagent wait on the user reach its parent", () => {
-    expect(
-      childThreadRequest({
+  it("lets a side chat's wait on the user reach its parent, but not its own cards", () => {
+    const sideChat = (overrides: Parameters<typeof v2Thread>[0]) =>
+      subagentUserWait({
         creationSource: "web",
         ...v2Thread({
-          status: "completed",
-          activityRunStatus: null,
           lineage: {
             rootThreadId: "parent" as ThreadId,
             parentThreadId: "parent" as ThreadId,
             relationshipToParent: "fork",
             sideChat: true,
           },
-          pendingBackgroundTasks: [
-            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
-          ],
+          ...overrides,
         }),
-      }),
-    ).toBe("user_input");
+      });
     expect(
-      childThreadRequest({
-        creationSource: "server",
-        ...v2Thread({
-          status: "completed",
-          activityRunStatus: null,
-          lineage: {
-            rootThreadId: "parent" as ThreadId,
-            parentThreadId: "parent" as ThreadId,
-            relationshipToParent: "subagent",
-          },
-          pendingBackgroundTasks: [
-            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
-          ],
-        }),
+      sideChat({
+        status: "completed",
+        pendingBackgroundTasks: [
+          { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+        ],
       }),
-    ).toBe("user_input");
+    ).toEqual({ id: "background:login", waitsForInput: true });
+    expect(
+      sideChat({
+        activityRunStatus: "running",
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("side-chat-approval"),
+          kind: "command",
+          createdAt: updatedAt,
+          blocking: true,
+        },
+      }),
+    ).toBeNull();
   });
 
   it("keeps a subagent's link card waiting on the user after its run ends", () => {
     const finishedChild = (userOnly: boolean) =>
-      childThreadRequestDetail({
+      subagentUserWait({
         creationSource: "mcp",
         ...v2Thread({
           status: "completed",
@@ -159,7 +148,7 @@ describe("projectThreadAwarenessV2", () => {
           },
         }),
       });
-    expect(finishedChild(true)).toEqual({ id: "request-link-card", request: "user_input" });
+    expect(finishedChild(true)).toEqual({ id: "request-link-card", waitsForInput: true });
     // An ordinary question from a finished subagent still does not reach the user.
     expect(finishedChild(false)).toBeNull();
   });
@@ -176,116 +165,21 @@ describe("projectThreadAwarenessV2", () => {
   });
 
   it.each([
-    ["completed", "completed", false, []],
-    ["monitor-held", "completed", true, [{ taskId: "watch", kind: "monitor" as const }]],
-    ["subagent-held", "completed", false, [{ taskId: "sub-1", kind: "subagent" as const }]],
-    [
-      "PR-watch-held",
-      "completed",
-      false,
-      [
-        {
-          taskId: "pull-request-watch:github.com/org/repo#1",
-          kind: "monitor" as const,
-          awaited: true,
-        },
-      ],
-    ],
-    [
-      "awaited-command-held",
-      "completed",
-      false,
-      [{ taskId: "cmd-1", kind: "command" as const, awaited: true }],
-    ],
-    [
-      "background-task-held",
-      "completed",
-      false,
-      [{ taskId: "bg-1", kind: "background_task" as const }],
-    ],
-  ] as const)(
-    "removes settled %s work",
-    (_, status, latestRunBackgroundWake, pendingBackgroundTasks) => {
-      expect(
-        projectThreadAwarenessV2({
-          environmentId: "env-1" as EnvironmentId,
-          project,
-          thread: v2Thread({
-            status,
-            settledOverride: "settled",
-            latestRunBackgroundWake,
-            pendingBackgroundTasks: [...pendingBackgroundTasks],
-          }),
-        }),
-      ).toBeNull();
-    },
-  );
-
-  it("keeps a settled completed thread when background work needs user action", () => {
+    ["completed", "completed", false],
+    ["monitor-held", "completed", true],
+  ] as const)("removes settled %s work", (_, status, latestRunBackgroundWake) => {
     expect(
       projectThreadAwarenessV2({
         environmentId: "env-1" as EnvironmentId,
         project,
         thread: v2Thread({
-          status: "completed",
+          status,
           settledOverride: "settled",
-          pendingBackgroundTasks: [
-            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
-          ],
+          latestRunBackgroundWake,
+          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" }],
         }),
       }),
-    ).toMatchObject({ phase: "waiting_for_input" });
-  });
-
-  it("never reports a settled thread without an active run or user wait as working or terminal", () => {
-    const statuses = [
-      "idle",
-      "queued",
-      "completed",
-      "failed",
-      "interrupted",
-      "cancelled",
-      "rolled_back",
-    ] as const;
-    const taskSets = [
-      [],
-      [{ taskId: "sub", kind: "subagent" as const }],
-      [{ taskId: "cmd", kind: "command" as const, awaited: true as const }],
-      [{ taskId: "mon", kind: "monitor" as const }],
-      [{ taskId: "pr", kind: "monitor" as const, awaited: true as const }],
-      [{ taskId: "bg", kind: "background_task" as const }],
-    ];
-    for (const status of statuses) {
-      for (const pendingBackgroundTasks of taskSets) {
-        for (const latestRunBackgroundWake of [false, true]) {
-          expect(
-            projectThreadAwarenessV2({
-              environmentId: "env-1" as EnvironmentId,
-              project,
-              thread: v2Thread({
-                status,
-                activityRunStatus: null,
-                settledOverride: "settled",
-                latestRunBackgroundWake,
-                pendingBackgroundTasks,
-              }),
-            }),
-          ).toBeNull();
-        }
-      }
-    }
-  });
-
-  it.each(["completed", "failed"] as const)("marks %s work someone has opened since", (status) => {
-    const seenWhenVisited = (lastVisitedAt: DateTime.Utc | null) =>
-      projectThreadAwarenessV2({
-        environmentId: "env-1" as EnvironmentId,
-        project,
-        thread: v2Thread({ status, latestRunCompletedAt: updatedAt, lastVisitedAt }),
-      })?.seen;
-    expect(seenWhenVisited(null)).toBeUndefined();
-    expect(seenWhenVisited(DateTime.subtract(updatedAt, { milliseconds: 1 }))).toBeUndefined();
-    expect(seenWhenVisited(updatedAt)).toBe(true);
+    ).toBeNull();
   });
 
   it.each(["starting", "running", "waiting"] as const)(
@@ -373,29 +267,6 @@ describe("projectThreadAwarenessV2", () => {
     });
   });
 
-  it("shows what a thread under it asks of the person, an approval first", () => {
-    const phase = (
-      childRequest: "approval" | "user_input",
-      pendingRuntimeRequest: OrchestrationV2ThreadShell["pendingRuntimeRequest"] = null,
-    ) =>
-      projectThreadAwarenessV2({
-        environmentId: "env-1" as EnvironmentId,
-        project,
-        thread: v2Thread({ pendingRuntimeRequest }),
-        childRequest,
-      })?.phase;
-    const own = (kind: "user_input" | "command") => ({
-      id: RuntimeRequestId.make("request-own"),
-      kind,
-      createdAt: updatedAt,
-    });
-
-    expect(phase("user_input")).toBe("waiting_for_input");
-    expect(phase("approval")).toBe("waiting_for_approval");
-    expect(phase("approval", own("user_input"))).toBe("waiting_for_approval");
-    expect(phase("user_input", own("command"))).toBe("waiting_for_approval");
-  });
-
   it("does not present authentication refreshes as user approvals", () => {
     expect(
       projectThreadAwarenessV2({
@@ -410,144 +281,5 @@ describe("projectThreadAwarenessV2", () => {
         }),
       }),
     ).toMatchObject({ phase: "running", headline: "Agent is working" });
-  });
-
-  it.each(["completed", "failed"] as const)(
-    "preserves thread.updatedAt and propagates latestRunId for %s threads",
-    (status) => {
-      const completedAt = DateTime.subtract(updatedAt, { minutes: 5 });
-      const projected = projectThreadAwarenessV2({
-        environmentId: "env-1" as EnvironmentId,
-        project,
-        thread: {
-          ...v2Thread({ status, latestRunCompletedAt: completedAt }),
-          latestRunId: "run-42" as never,
-        },
-      });
-      // Held background work releases completion at thread.updatedAt, after latestRunCompletedAt.
-      expect(projected?.updatedAt).toBe(DateTime.formatIso(updatedAt));
-      expect(projected?.latestRunId).toBe("run-42");
-    },
-  );
-});
-
-describe("childThreadRequest", () => {
-  const createdAt = DateTime.makeUnsafe(NOW);
-  const parent = "thread-1" as ThreadId;
-  const request = (kind: "user_input" | "command" | "auth_refresh", userOnly?: true) => ({
-    id: RuntimeRequestId.make("request-1"),
-    kind,
-    createdAt,
-    ...(userOnly ? { userOnly } : {}),
-  });
-  const child = (
-    overrides: Partial<Parameters<typeof childThreadRequest>[0]> & {
-      readonly sideChat?: true;
-    } = {},
-  ) => {
-    const { sideChat, ...rest } = overrides;
-    return childThreadRequest({
-      lineage: {
-        rootThreadId: parent,
-        parentThreadId: parent,
-        relationshipToParent: sideChat ? null : "subagent",
-        ...(sideChat ? { sideChat } : {}),
-      },
-      creationSource: "server",
-      status: "running",
-      activityRunStatus: "running",
-      pendingRuntimeRequest: request("command"),
-      ...rest,
-    });
-  };
-
-  it("is a live subagent's approval or the card only a person can answer", () => {
-    expect(child()).toBe("approval");
-    expect(child({ pendingRuntimeRequest: request("user_input", true) })).toBe("user_input");
-    // The agent above answers its subagent's questions itself.
-    expect(child({ pendingRuntimeRequest: request("user_input") })).toBeNull();
-    expect(child({ pendingRuntimeRequest: request("auth_refresh") })).toBeNull();
-    expect(child({ pendingRuntimeRequest: null })).toBeNull();
-    // Once its run ends, nothing waits on the answer.
-    expect(child({ status: "completed", activityRunStatus: null })).toBeNull();
-    // A provider's own subagent asks on its parent.
-    expect(child({ creationSource: "provider" })).toBeNull();
-  });
-
-  it("is anything a side chat asks, and nothing a listed thread does", () => {
-    expect(child({ sideChat: true, pendingRuntimeRequest: request("user_input") })).toBe(
-      "user_input",
-    );
-    expect(child({ sideChat: true })).toBe("approval");
-    expect(
-      child({
-        lineage: { rootThreadId: parent, parentThreadId: null, relationshipToParent: null },
-      }),
-    ).toBeNull();
-  });
-});
-
-describe("formatUsageLimitFailureHeadline and formatUsageLimitFailureDetail", () => {
-  const baseMs = Date.parse("2026-12-16T10:00:00.000Z");
-
-  it("keeps headline static for Live Activity and formats account-free reset details separately", () => {
-    expect(formatUsageLimitFailureHeadline()).toBe("Usage limit reached");
-    expect(formatUsageLimitFailureDetail(null, baseMs)).toBe(
-      "Open Onicode to switch accounts or retry.",
-    );
-    expect(formatUsageLimitFailureDetail("2026-12-16T09:59:00.000Z", baseMs)).toBe(
-      "Open Onicode to switch accounts or retry.",
-    );
-    expect(formatUsageLimitFailureDetail("2026-12-16T10:00:45.000Z", baseMs)).toBe(
-      "Resets in 45s.",
-    );
-    expect(formatUsageLimitFailureDetail("2026-12-16T10:42:00.000Z", baseMs)).toBe(
-      "Resets in 42m.",
-    );
-    expect(formatUsageLimitFailureDetail("2026-12-16T13:15:00.000Z", baseMs)).toBe(
-      "Resets in 3h 15m.",
-    );
-    expect(formatUsageLimitFailureDetail("2026-12-18T12:00:00.000Z", baseMs)).toBe(
-      "Resets in 2d 2h.",
-    );
-  });
-
-  it("applies distinct sanitized failureHeadline and failureDetail on failed threads without leaking account names", () => {
-    const state = projectThreadAwarenessV2({
-      environmentId: "env-1" as EnvironmentId,
-      project,
-      failureHeadline: formatUsageLimitFailureHeadline(),
-      failureDetail: formatUsageLimitFailureDetail("2026-12-16T10:42:00.000Z", baseMs),
-      thread: {
-        id: "thread-limit" as ThreadId,
-        title: "Investigate pools",
-        lineage: {
-          rootThreadId: "thread-limit" as ThreadId,
-          parentThreadId: null,
-          relationshipToParent: null,
-        },
-        modelSelection: {
-          instanceId: ProviderInstanceId.make("antigravity-3"),
-          model: "gemini-4-neon",
-        },
-        status: "failed",
-        activityRunStatus: null,
-        lastVisitedAt: null,
-        latestRunCompletedAt: DateTime.makeUnsafe(NOW),
-        latestRunStopRequested: false,
-        latestRunBackgroundWake: false,
-        latestRunQuiet: false,
-        pendingRuntimeRequest: null,
-        pendingBackgroundTasks: [],
-        settledOverride: null,
-        updatedAt: DateTime.makeUnsafe(NOW),
-      },
-    });
-    expect(state?.phase).toBe("failed");
-    expect(state?.headline).toBe("Usage limit reached");
-    expect(state?.detail).toBe("Resets in 42m.");
-    expect(state?.detail).not.toBe(state?.headline);
-    expect(state?.headline).not.toContain("antigravity");
-    expect(state?.detail).not.toContain("antigravity");
   });
 });

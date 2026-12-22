@@ -7,12 +7,8 @@ if (requiredCwd && process.cwd() !== NodeFS.realpathSync(requiredCwd)) {
   process.exit(1);
 }
 if (process.argv.includes("--version")) {
-  process.stdout.write("claude 2.1.317\n");
+  process.stdout.write("claude 2.1.219\n");
   process.exit(0);
-}
-if (process.env.ONICODE_CLAUDE_FAIL_STDERR) {
-  process.stderr.write(process.env.ONICODE_CLAUDE_FAIL_STDERR);
-  process.exit(1);
 }
 const loginMarker = process.env.ONICODE_CLAUDE_LOGIN_MARKER;
 const signedOut = loginMarker !== undefined && !NodeFS.existsSync(loginMarker);
@@ -36,8 +32,12 @@ lines.on("line", (line) => {
     return;
   }
   if (message.request?.subtype === "get_usage") {
+    const marker = process.env.ONICODE_CLAUDE_RESET_MARKER;
     const usageFailsUntil = process.env.ONICODE_CLAUDE_USAGE_FAILS_UNTIL;
-    if (usageFailsUntil && !NodeFS.existsSync(usageFailsUntil)) {
+    if (
+      (usageFailsUntil && !NodeFS.existsSync(usageFailsUntil)) ||
+      (process.env.ONICODE_CLAUDE_USAGE_FAILS_AFTER_CLAIM && marker && NodeFS.existsSync(marker))
+    ) {
       process.stdout.write(
         JSON.stringify({
           type: "control_response",
@@ -58,7 +58,7 @@ lines.on("line", (line) => {
             rate_limits_available: true,
             rate_limits: {
               five_hour: {
-                utilization: 100,
+                utilization: marker && NodeFS.existsSync(marker) ? 0 : 100,
                 resets_at: null,
               },
             },
@@ -68,10 +68,7 @@ lines.on("line", (line) => {
     );
     return;
   }
-  if (
-    message.request?.subtype === "get_settings" &&
-    process.env.ONICODE_CLAUDE_SETTINGS_UNSUPPORTED
-  ) {
+  if (message.request?.subtype === "get_settings" && process.env.ONICODE_CLAUDE_SETTINGS_UNSUPPORTED) {
     process.stdout.write(
       JSON.stringify({
         type: "control_response",
@@ -121,7 +118,6 @@ lines.on("line", (line) => {
           account: signedOut
             ? { tokenSource: "none", apiProvider: "firstParty" }
             : { email: "test@example.com", subscriptionType: "pro", tokenSource: "oauth" },
-          ...JSON.parse(process.env.ONICODE_CLAUDE_INIT_EXTRA ?? "{}"),
         },
       },
     }) + "\n",

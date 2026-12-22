@@ -7,11 +7,6 @@ import {
   reconcileAttachmentContextReferences,
   type RetainedAttachmentContextPayloads,
 } from "./composerContextUndo";
-import {
-  clearAllComposerDraftHistory,
-  getOrCreateComposerDraftPayloads,
-  markComposerDraftMounted,
-} from "./composerDraftHistoryCache";
 
 const binary = new File(["binary"], "context.png", { type: "image/png" });
 const image = {
@@ -92,82 +87,5 @@ describe("reconcileAttachmentContextReferences", () => {
         attachmentId: "uploaded-screenshot",
       }),
     ]);
-  });
-});
-
-describe("composerDraftHistory payload retention", () => {
-  it("preserves payloads when two composers render before their mount effects with 20 drafts already pinned", () => {
-    const unmounts: Array<() => void> = [];
-    const pinnedSets: Array<Set<string>> = [];
-    try {
-      for (let index = 0; index < 20; index += 1) {
-        const key = `pinned-${index}`;
-        pinnedSets.push(
-          getOrCreateComposerDraftPayloads(
-            key,
-            () => new Set([key]),
-            (set) => set.clear(),
-          ),
-        );
-        unmounts.push(markComposerDraftMounted(key));
-      }
-
-      // Two composers render in the same commit before either mount effect runs.
-      const first = getOrCreateComposerDraftPayloads(
-        "new-a",
-        () => new Set(["file-a"]),
-        (set) => set.clear(),
-      );
-      const second = getOrCreateComposerDraftPayloads(
-        "new-b",
-        () => new Set(["file-b"]),
-        (set) => set.clear(),
-      );
-
-      expect(first.has("file-a")).toBe(true);
-      expect(second.has("file-b")).toBe(true);
-      expect(
-        getOrCreateComposerDraftPayloads(
-          "new-a",
-          () => new Set<string>(),
-          (set) => set.clear(),
-        ),
-      ).toBe(first);
-
-      // Once mount effects run, both stay pinned even when 21 unmounted drafts churn through.
-      unmounts.push(markComposerDraftMounted("new-a"));
-      unmounts.push(markComposerDraftMounted("new-b"));
-
-      const oldestUnmounted = getOrCreateComposerDraftPayloads(
-        "unmounted-0",
-        () => new Set(["u-0"]),
-        (set) => set.clear(),
-      );
-      for (let index = 1; index <= 20; index += 1) {
-        getOrCreateComposerDraftPayloads(
-          `unmounted-${index}`,
-          () => new Set([`u-${index}`]),
-          (set) => set.clear(),
-        );
-      }
-
-      expect(oldestUnmounted.size).toBe(0);
-      expect(first.has("file-a")).toBe(true);
-      expect(second.has("file-b")).toBe(true);
-
-      // Unmounting previously pinned drafts still enforces the 20-entry unmounted cap while keeping the most recently unmounted ones.
-      while (unmounts.length > 0) {
-        unmounts.shift()?.();
-      }
-      expect(pinnedSets[0]?.size).toBe(0);
-      expect(pinnedSets[1]?.size).toBe(0);
-      expect(first.has("file-a")).toBe(true);
-      expect(second.has("file-b")).toBe(true);
-    } finally {
-      while (unmounts.length > 0) {
-        unmounts.pop()?.();
-      }
-      clearAllComposerDraftHistory();
-    }
   });
 });

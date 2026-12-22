@@ -1,6 +1,5 @@
 import type {
   GitRunStackedActionInput,
-  GitRunStackedActionResult,
   GitStackedAction,
   VcsStatusResult,
 } from "@onicode/contracts";
@@ -50,44 +49,6 @@ export function changeRequestTerminologyFor(
   gitStatus: VcsStatusResult | null,
 ): ChangeRequestTerminology {
   return sourceControlClients.get(gitStatus?.sourceControlProvider?.kind).changeRequest;
-}
-
-const SHORT_SHA_LENGTH = 7;
-
-/** What a finished action did, in the app's language. The result's own `toast.title` is English. */
-export function gitActionResultTitle(
-  result: Pick<GitRunStackedActionResult, "commit" | "push" | "pr">,
-  terminology: ChangeRequestTerminology,
-  resolve: M = mSource,
-): string {
-  const { shortLabel } = terminology;
-  const number = result.pr.number;
-  if (result.pr.status === "created") {
-    return number === undefined
-      ? resolve(msg`Created ${{ shortLabel }}`)
-      : resolve(msg`Created ${{ shortLabel }} #${{ number }}`);
-  }
-  if (result.pr.status === "opened_existing") {
-    return number === undefined
-      ? resolve(msg`Opened ${{ shortLabel }}`)
-      : resolve(msg`Opened ${{ shortLabel }} #${{ number }}`);
-  }
-  const sha = result.commit.commitSha?.slice(0, SHORT_SHA_LENGTH);
-  if (result.push.status === "pushed") {
-    const branch = result.push.upstreamBranch ?? result.push.branch;
-    if (sha !== undefined && branch !== undefined) {
-      return resolve(msg`Pushed ${{ sha }} to ${{ branch }}`);
-    }
-    if (sha !== undefined) return resolve(msg`Pushed ${{ sha }}`);
-    if (branch !== undefined) return resolve(msg`Pushed to ${{ branch }}`);
-    return resolve(msg("Pushed"));
-  }
-  if (result.commit.status === "created") {
-    return sha === undefined
-      ? resolve(msg("Committed changes"))
-      : resolve(msg`Committed ${{ sha }}`);
-  }
-  return resolve(msg({ context: "a git action finished" })`Done`);
 }
 
 export function buildMenuItems(

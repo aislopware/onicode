@@ -11,7 +11,6 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { ForgeRetryKeys, withCallerForgeRetryKey } from "../../../codeMode/ForgeRetryKeys.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
@@ -61,7 +60,6 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-  const retryKeys = yield* ForgeRetryKeys;
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -121,10 +119,7 @@ const make = Effect.gen(function* () {
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
-    const scope = yield* requireProjectScope(input.projectId, {
-      key: input.key,
-      scope: input.scope,
-    });
+    const scope = yield* requireProjectScope(input.projectId, { key: input.key });
     return {
       ...scope,
       // Every tracker's keys are numbers or case-insensitive like ENG-7; links store them canonical.
@@ -150,7 +145,6 @@ const make = Effect.gen(function* () {
     host: target.host,
     scope: target.scope,
     key: target.key,
-    ...(target.workspace === undefined ? {} : { workspace: target.workspace }),
   });
 
   const readIssue = (target: ResolvedTarget) =>
@@ -231,7 +225,6 @@ const make = Effect.gen(function* () {
             ...(comment.internal === true ? { internal: true } : {}),
           })),
           commentsTruncated: detail.commentsCursor !== null || detail.commentsUnavailable === true,
-          ...(detail.commentAudiences === true ? { commentAudiences: true } : {}),
           linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
             url: pullRequest.url,
             title: pullRequest.title,
@@ -242,39 +235,29 @@ const make = Effect.gen(function* () {
       }),
     ),
     create_issue: McpToolAccess.writesWithCapability((input) =>
-      withCallerForgeRetryKey(
-        retryKeys,
-        "create_issue",
-        input.clientRequestId,
-        Effect.gen(function* () {
-          const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
-          const created = yield* issues.create({
-            ...scope,
-            title: input.title,
-            body: input.body ?? "",
-            labels: input.labels ?? [],
-            assignees: input.assignees ?? [],
-          });
-          return {
-            ...scope,
-            key: created.key,
-            url: created.url,
-            displayKey: created.displayKey,
-          };
-        }),
-      ),
+      Effect.gen(function* () {
+        const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
+        const created = yield* issues.create({
+          ...scope,
+          title: input.title,
+          body: input.body ?? "",
+          labels: input.labels ?? [],
+          assignees: input.assignees ?? [],
+        });
+        return {
+          ...scope,
+          key: created.key,
+          url: created.url,
+          displayKey: created.displayKey,
+        };
+      }),
     ),
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>
-      withCallerForgeRetryKey(
-        retryKeys,
-        "comment_on_issue",
-        input.clientRequestId,
-        Effect.gen(function* () {
-          const target = yield* resolveTarget(input);
-          yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
-          return identityOf(target);
-        }),
-      ),
+      Effect.gen(function* () {
+        const target = yield* resolveTarget(input);
+        yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
+        return identityOf(target);
+      }),
     ),
     set_issue_state: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
@@ -299,8 +282,8 @@ const make = Effect.gen(function* () {
             detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
           });
         }
-        // Reading the issue, without its conversation, proves it exists and names it for the row.
-        const issue = target.issue ?? (yield* issues.summary(refOf(target)));
+        // Reading the issue proves it exists and names it for the thread's row.
+        const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;
         const { alreadyLinked } = yield* threadIssues
           .link({

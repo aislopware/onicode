@@ -25,11 +25,6 @@ import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "../../state/project-icon-fallbacks";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
@@ -49,7 +44,6 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { ProjectMcpServersSection } from "./ProjectMcpServersSection";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -154,7 +148,6 @@ function ProjectOverviewContent(props: {
 }) {
   const m = useMessages();
   const gt = useGT();
-  const navigation = useNavigation();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
   const displayName = deriveProjectGroupLabel({
@@ -164,11 +157,6 @@ function ProjectOverviewContent(props: {
   });
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
-  const iconFallbacks =
-    useProjectIconFallbacksByKey(sidebarProjectGroupingMode).get(
-      `${representative.environmentId}:${representative.id}`,
-    ) ?? NO_PROJECT_ICON_FALLBACKS;
   const allMembers = props.group.members.map((member) => member.project);
   const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canRemoveGroup = props.members.every((member) =>
@@ -188,12 +176,18 @@ function ProjectOverviewContent(props: {
     props.connectedTargets.find((entry) => entry.environmentId === member.environmentId),
   );
   const offline = memberTargets.some((target) => target === undefined);
-  const skillTargets = props.connectedTargets;
+  // Older servers drop pin and archive, so their projects do not offer them.
   // Offline members are checked when the write runs, so their reason can show.
-  const canOrganize = allMembers.every(
-    (member, index) =>
-      memberTargets[index] === undefined || removableEnvironments.has(member.environmentId),
-  );
+  const canOrganize =
+    allMembers.every(
+      (member, index) =>
+        memberTargets[index] === undefined || removableEnvironments.has(member.environmentId),
+    ) &&
+    memberTargets.every(
+      (target) =>
+        target === undefined ||
+        target.serverConfig.environment.capabilities.projectOrganization === true,
+    );
   // One machine at a time, stopping at the first failure, as web does.
   const organize = async (input: { readonly pinned?: boolean; readonly archived?: boolean }) => {
     setIsOrganizing(true);
@@ -347,7 +341,6 @@ function ProjectOverviewContent(props: {
           faviconPath={representative.faviconPath}
           projectIcon={representative.projectIcon}
           size={48}
-          fallbackProjects={iconFallbacks}
         />
         <View className="min-w-0 flex-1">
           <Text className="text-xl font-oni-semibold text-foreground" numberOfLines={2}>
@@ -367,12 +360,7 @@ function ProjectOverviewContent(props: {
 
       <SettingsSection title={gt`Project`}>
         <View className="gap-3 p-4">
-          {/* The input reads its own label; this one is for sighted users. */}
-          <Text
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            className="text-sm font-oni-medium text-foreground-muted"
-          >
+          <Text className="text-sm font-oni-medium text-foreground-muted">
             <T>Name</T>
           </Text>
           <View className="flex-row items-center gap-3">
@@ -464,8 +452,6 @@ function ProjectOverviewContent(props: {
         })}
       </SettingsSection>
       {props.members.map((member) => {
-        // A server that sends no folder list has no repositories to manage.
-        if (member.trackedFolders === undefined) return null;
         const environment = props.environments.find(
           (entry) => entry.environmentId === member.environmentId,
         )?.label;
@@ -481,53 +467,6 @@ function ProjectOverviewContent(props: {
           />
         );
       })}
-      {props.members.map((member) => {
-        const environment = props.environments.find(
-          (entry) => entry.environmentId === member.environmentId,
-        )?.label;
-        return (
-          <ProjectMcpServersSection
-            key={`${member.environmentId}:${member.id}`}
-            member={member}
-            title={
-              props.members.length === 1
-                ? gt`Suggested by repository`
-                : gt`Suggested by repository · ${{ environment: environment ?? gt`Environment` }}`
-            }
-          />
-        );
-      })}
-      {skillTargets.length > 0 ? (
-        <SettingsSection title={gt`Skills`}>
-          {props.members
-            .filter((member) =>
-              skillTargets.some((entry) => entry.environmentId === member.environmentId),
-            )
-            .map((member) => {
-              const environment = props.environments.find(
-                (entry) => entry.environmentId === member.environmentId,
-              )?.label;
-              return (
-                <SettingsActionRow
-                  key={`${member.environmentId}:${member.id}`}
-                  icon="doc.text"
-                  label={
-                    props.members.length === 1
-                      ? gt`Skills for this project`
-                      : gt`Skills · ${{ environment: environment ?? gt`Environment` }}`
-                  }
-                  description={gt`Switch skills on or off for this project.`}
-                  onPress={() =>
-                    navigation.navigate("SettingsEnvironmentSkills", {
-                      environmentId: member.environmentId,
-                      projectId: member.id,
-                    })
-                  }
-                />
-              );
-            })}
-        </SettingsSection>
-      ) : null}
       <SettingsSection title={gt({ context: "section heading for destructive actions" })`Danger`}>
         <SettingsActionRow
           icon="trash"

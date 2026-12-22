@@ -154,17 +154,17 @@ export function immersiveRoute(
      * spans the full width. Where the rail stays, the screen spans it and insets its content.
      */
     readonly fullWidth?: boolean;
-    /** The screen lays out against the side safe areas itself, as one that turns sideways does. */
-    readonly ownsSideInsets?: boolean;
+    /** Keep the side rail and let the screen apply its own safe area. */
+    readonly spansRail?: boolean;
   } = {},
 ) {
   return {
     presentation: "fullScreenModal",
     headerShown: false,
     gestureEnabled: false,
-    ...(options.ownsSideInsets ? { nativeContentInsetHorizontally: false } : undefined),
-    ...(options.fullWidth
-      ? { sheetPrefersHorizontalBars: true, nativeContentInsetHorizontally: false }
+    ...(options.fullWidth ? { sheetPrefersHorizontalBars: true } : undefined),
+    ...(options.fullWidth || options.spansRail
+      ? { nativeContentInsetHorizontally: false }
       : undefined),
     ...(options.hideSystemBars
       ? { autoHideHomeIndicator: true, navigationBarHidden: true, statusBarHidden: true }

@@ -5,25 +5,18 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  CLIENT_VERSION_HEADER,
-  EnvironmentAuthInvalidError,
-  EnvironmentId,
-  ProfileId,
-  ProfileMemberId,
-} from "@onicode/contracts";
+import { EnvironmentAuthInvalidError } from "@onicode/contracts";
+import { hashTelemetryId } from "@onicode/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
-  exchangeProfileSessionVoucher,
+  exchangeRemoteDpopAccessToken,
+  issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
+  resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
-import {
-  RemoteEnvironmentAuthorization,
-  layer as layerRemoteEnvironmentAuthorization,
-} from "./service.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
-import { ClientAppVersion } from "../platform/capabilities.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
@@ -86,6 +79,55 @@ const expectFetchCall = (
 };
 
 describe("remote environment authorization", () => {
+  it.effect("exchanges managed credentials and admits websocket requests with DPoP", () =>
+    Effect.gen(function* () {
+      const fetch = recordedFetch(
+        Response.json({
+          access_token: "dpop-access-token",
+          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          token_type: "DPoP",
+          expires_in: 3600,
+          scope: "orchestration:read orchestration:operate terminal:operate review:write",
+        }),
+        Response.json({
+          ticket: "ws-ticket",
+          expiresAt: "2026-05-01T12:05:00.000Z",
+        }),
+      );
+
+      const token = yield* exchangeRemoteDpopAccessToken({
+        httpBaseUrl: "https://remote.example.com/",
+        credential: "one-time-credential",
+        dpopProof: "token-proof",
+        clientMetadata: {
+          label: "Onicode Mobile",
+          deviceType: "mobile",
+          os: "iOS",
+        },
+      }).pipe(provideRemoteHttp(fetch.fetchFn));
+      yield* issueRemoteDpopWebSocketTicket({
+        httpBaseUrl: "https://remote.example.com/",
+        accessToken: token.access_token,
+        dpopProof: "resource-proof",
+      }).pipe(provideRemoteHttp(fetch.fetchFn));
+
+      expectFetchCall(fetch.calls, 1, {
+        url: "https://remote.example.com/oauth/token",
+        method: "POST",
+        headers: { dpop: "token-proof", "content-type": "application/x-www-form-urlencoded" },
+        body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=one-time-credential&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&client_label=Onicode+Code+Mobile&client_device_type=mobile&client_os=iOS",
+      });
+      expectFetchCall(fetch.calls, 2, {
+        url: "https://remote.example.com/api/auth/websocket-ticket",
+        method: "POST",
+        headers: {
+          authorization: "DPoP dpop-access-token",
+          dpop: "resource-proof",
+        },
+      });
+    }),
+  );
+
   it.effect("allows a client to explicitly narrow a pairing grant", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
@@ -110,7 +152,7 @@ describe("remote environment authorization", () => {
       expectFetchCall(fetch.calls, 1, {
         url: "https://remote.example.com/oauth/token",
         method: "POST",
-        body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=pairing-token&subject_token_type=urn%3Aonicode%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&scope=orchestration%3Aread&client_version=0.0.0",
+        body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=pairing-token&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&scope=orchestration%3Aread",
       });
     }),
   );
@@ -132,7 +174,6 @@ describe("remote environment authorization", () => {
       const error = yield* issueRemoteWebSocketTicket({
         httpBaseUrl: "https://remote.example.com/",
         bearerToken: "expired-token",
-        use: "rpc",
       }).pipe(provideRemoteHttp(fetch.fetchFn), Effect.flip);
 
       expect(isEnvironmentAuthInvalidError(error)).toBe(true);
@@ -143,27 +184,118 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("mints an audience-scoped WebSocket ticket", () =>
+  it.effect("binds a DPoP client's rpc ticket to its key and proves the upgrade", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
-        Response.json({ ticket: "rpc-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+        Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
       );
+      const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
 
-      const url = yield* resolveRemoteWebSocketConnectionUrl({
+      const url = yield* resolveRemoteDpopWebSocketConnectionUrl({
         wsBaseUrl: "wss://remote.example.com/",
         httpBaseUrl: "https://remote.example.com/",
-        bearerToken: "bearer-token",
+        accessToken: "dpop-access-token",
+        createProof: (input) => {
+          proofs.push(input);
+          return Effect.succeed(`proof-${proofs.length}`);
+        },
+        connectionMethod: "relay",
+      }).pipe(provideRemoteHttp(fetch.fetchFn));
+
+      expectFetchCall(fetch.calls, 1, {
+        url: "https://remote.example.com/api/auth/websocket-ticket/rpc",
+        method: "POST",
+        headers: { authorization: "DPoP dpop-access-token", dpop: "proof-1" },
+      });
+      expect(proofs).toEqual([
+        {
+          method: "POST",
+          url: "https://remote.example.com/api/auth/websocket-ticket/rpc",
+          accessToken: "dpop-access-token",
+        },
+        { method: "GET", url: "https://remote.example.com/ws", accessToken: "ws-ticket" },
+      ]);
+      expect(url).toBe(
+        "wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
+      );
+    }),
+  );
+
+  it.effect("falls back to the bare ticket path on a server without the audience route", () =>
+    Effect.gen(function* () {
+      const fetch = recordedFetch(
+        Response.json({ message: "Not Found" }, { status: 404 }),
+        Response.json({ ticket: "old-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+      );
+      const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
+
+      const url = yield* resolveRemoteDpopWebSocketConnectionUrl({
+        wsBaseUrl: "wss://remote.example.com/",
+        httpBaseUrl: "https://remote.example.com/",
+        accessToken: "dpop-access-token",
+        createProof: (input) => {
+          proofs.push(input);
+          return Effect.succeed(`proof-${proofs.length}`);
+        },
       }).pipe(provideRemoteHttp(fetch.fetchFn));
 
       expect(fetch.calls.map(([target]) => String(target))).toEqual([
         "https://remote.example.com/api/auth/websocket-ticket/rpc",
+        "https://remote.example.com/api/auth/websocket-ticket",
       ]);
-      expectFetchCall(fetch.calls, 1, {
-        url: "https://remote.example.com/api/auth/websocket-ticket/rpc",
+      expect(proofs).toEqual([
+        {
+          method: "POST",
+          url: "https://remote.example.com/api/auth/websocket-ticket/rpc",
+          accessToken: "dpop-access-token",
+        },
+        {
+          method: "POST",
+          url: "https://remote.example.com/api/auth/websocket-ticket",
+          accessToken: "dpop-access-token",
+        },
+        { method: "GET", url: "https://remote.example.com/ws", accessToken: "old-ticket" },
+      ]);
+      expectFetchCall(fetch.calls, 2, {
+        url: "https://remote.example.com/api/auth/websocket-ticket",
         method: "POST",
-        headers: { authorization: "Bearer bearer-token" },
+        headers: { dpop: "proof-2" },
       });
-      expect(new URL(url).searchParams.get("wsTicket")).toBe("rpc-ticket");
+      expect(new URL(url).searchParams.get("wsTicket")).toBe("old-ticket");
+      expect(new URL(url).searchParams.get("dpop")).toBe("proof-3");
+    }),
+  );
+
+  it.effect("names the signed-in Connect account and this device by hash only", () =>
+    Effect.gen(function* () {
+      const fetch = recordedFetch(
+        Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+      );
+
+      const url = new URL(
+        yield* resolveRemoteWebSocketConnectionUrl({
+          wsBaseUrl: "wss://remote.example.com/",
+          httpBaseUrl: "https://remote.example.com/",
+          bearerToken: "bearer-token",
+        }).pipe(
+          provideRemoteHttp(fetch.fetchFn),
+          Effect.provideService(
+            ClientCapabilities.CloudSession,
+            ClientCapabilities.CloudSession.of({
+              identity: Effect.succeedSome({ accountId: "user_connect" }),
+              clerkToken: Effect.succeed("clerk-token"),
+            }),
+          ),
+          Effect.provideService(ClientCapabilities.AnalyticsDevice, {
+            id: Effect.succeedSome("device-1"),
+          }),
+        ),
+      );
+
+      expect(url.searchParams.get("clientOwner")).toBe(hashTelemetryId("user_connect"));
+      expect(url.searchParams.get("clientDevice")).toBe(hashTelemetryId("device-1"));
+      expect(url.toString()).not.toContain("user_connect");
+      expect(url.toString()).not.toContain("device-1");
     }),
   );
 
@@ -199,185 +331,5 @@ describe("remote environment authorization", () => {
       );
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
     }),
-  );
-
-  it.effect("enforces HTTPS and redirect:'error' on session voucher exchange", () =>
-    Effect.gen(function* () {
-      const samplePayload = {
-        voucher: {
-          v: 1 as const,
-          profileId: ProfileId.make("prof-1"),
-          voucherMemberId: ProfileMemberId.make("mem-1"),
-          targetMemberId: ProfileMemberId.make("mem-2"),
-          targetEnvironmentId: EnvironmentId.make("env-target"),
-          nonce: "nonce-1234567890",
-          clientLabel: "iPhone",
-          scopes: ["orchestration:read" as const],
-          issuedAtMs: 1_760_000_000_000,
-          expiresAtMs: 1_760_000_300_000,
-        },
-        signatureB64: "sig-b64",
-      };
-
-      const plaintextFetch = recordedFetch();
-      const rejected = yield* exchangeProfileSessionVoucher({
-        httpBaseUrl: "http://192.168.1.20:3773",
-        payload: samplePayload,
-      }).pipe(provideRemoteHttp(plaintextFetch.fetchFn), Effect.flip);
-      expect(rejected._tag).toBe("RemoteEnvironmentAuthVoucherRejectedError");
-      expect(plaintextFetch.calls).toHaveLength(0);
-
-      const httpsFetch = recordedFetch(
-        Response.json({
-          access_token: "bearer-token",
-          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-          token_type: "Bearer",
-          scope: "orchestration:read",
-          expires_in: 3600,
-        }),
-      );
-      yield* exchangeProfileSessionVoucher({
-        httpBaseUrl: "https://remote.ts.net/",
-        payload: samplePayload,
-      }).pipe(provideRemoteHttp(httpsFetch.fetchFn));
-      expect(httpsFetch.calls).toHaveLength(1);
-      expect(httpsFetch.calls[0]?.[1].redirect).toBe("error");
-    }),
-  );
-
-  it.effect(
-    "omits x-oni-client-version on descriptor discovery and legacy pre-version-sync update tickets",
-    () => {
-      const sampleVoucher = {
-        voucher: {
-          v: 1 as const,
-          profileId: ProfileId.make("prof-1"),
-          voucherMemberId: ProfileMemberId.make("mem-1"),
-          targetMemberId: ProfileMemberId.make("mem-2"),
-          targetEnvironmentId: EnvironmentId.make("env-legacy"),
-          nonce: "nonce-1234567890",
-          clientLabel: "Desktop",
-          scopes: ["orchestration:read" as const],
-          issuedAtMs: 1_760_000_000_000,
-          expiresAtMs: 1_760_000_300_000,
-        },
-        signatureB64: "sig-b64",
-      };
-      const tokenOk = () =>
-        Response.json({
-          access_token: "token",
-          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-          token_type: "Bearer",
-          expires_in: 3600,
-          scope: "orchestration:read",
-        });
-      const fetch = recordedFetch(
-        Response.json({
-          environmentId: "env-legacy",
-          label: "Legacy Mac",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.40.0",
-          capabilities: { repositoryIdentity: true },
-        }),
-        Response.json({ ticket: "legacy-rpc-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
-        Response.json({
-          environmentId: "env-current",
-          label: "Current Mac",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.40.5",
-          minClientVersion: "0.40.5",
-          capabilities: { repositoryIdentity: true },
-        }),
-        Response.json({ ticket: "update-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
-        tokenOk(),
-        tokenOk(),
-        tokenOk(),
-        tokenOk(),
-      );
-      return Effect.gen(function* () {
-        const auth = yield* RemoteEnvironmentAuthorization;
-        const legacy = yield* auth.authorizeBearer({
-          expectedEnvironmentId: EnvironmentId.make("env-legacy"),
-          httpBaseUrl: "https://legacy.example.com/",
-          wsBaseUrl: "wss://legacy.example.com/",
-          bearerToken: "legacy-bearer",
-          ticketUse: "update",
-        });
-        expect(legacy.updateOnly).toBe(false);
-
-        const current = yield* auth.authorizeBearer({
-          expectedEnvironmentId: EnvironmentId.make("env-current"),
-          httpBaseUrl: "https://current.example.com/",
-          wsBaseUrl: "wss://current.example.com/",
-          bearerToken: "current-bearer",
-          ticketUse: "update",
-        });
-        expect(current.updateOnly).toBe(true);
-
-        yield* bootstrapRemoteBearerSession({
-          httpBaseUrl: "https://legacy.example.com/",
-          credential: "pairing-code",
-          omitClientVersionHeader: true,
-        });
-        yield* bootstrapRemoteBearerSession({
-          httpBaseUrl: "https://current.example.com/",
-          credential: "pairing-code",
-        });
-        yield* exchangeProfileSessionVoucher({
-          httpBaseUrl: "https://legacy.example.com/",
-          payload: sampleVoucher,
-          omitClientVersionHeader: true,
-        });
-        yield* exchangeProfileSessionVoucher({
-          httpBaseUrl: "https://current.example.com/",
-          payload: sampleVoucher,
-        });
-
-        const headerValue = (index: number) =>
-          new Headers(fetch.calls[index]?.[1].headers).get(CLIENT_VERSION_HEADER);
-
-        expect(String(fetch.calls[0]?.[0])).toBe(
-          "https://legacy.example.com/.well-known/onicode/environment",
-        );
-        expect(headerValue(0)).toBeNull();
-        expect(String(fetch.calls[1]?.[0])).toBe(
-          "https://legacy.example.com/api/auth/websocket-ticket/rpc",
-        );
-        expect(headerValue(1)).toBeNull();
-
-        expect(String(fetch.calls[2]?.[0])).toBe(
-          "https://current.example.com/.well-known/onicode/environment",
-        );
-        expect(headerValue(2)).toBeNull();
-        expect(String(fetch.calls[3]?.[0])).toBe(
-          "https://current.example.com/api/auth/websocket-ticket/update",
-        );
-        expect(headerValue(3)).toBe("0.41.0");
-
-        expect(String(fetch.calls[4]?.[0])).toBe("https://legacy.example.com/oauth/token");
-        expect(headerValue(4)).toBeNull();
-        expectFetchCall(fetch.calls, 5, {
-          url: "https://legacy.example.com/oauth/token",
-          method: "POST",
-          body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=pairing-code&subject_token_type=urn%3Aonicode%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&client_version=0.41.0",
-        });
-
-        expect(String(fetch.calls[5]?.[0])).toBe("https://current.example.com/oauth/token");
-        expect(headerValue(5)).toBe("0.41.0");
-
-        expect(String(fetch.calls[6]?.[0])).toBe(
-          "https://legacy.example.com/api/profile-sync/vouch-exchange",
-        );
-        expect(headerValue(6)).toBeNull();
-        expect(String(fetch.calls[7]?.[0])).toBe(
-          "https://current.example.com/api/profile-sync/vouch-exchange",
-        );
-        expect(headerValue(7)).toBe("0.41.0");
-      }).pipe(
-        Effect.provide(layerRemoteEnvironmentAuthorization),
-        provideRemoteHttp(fetch.fetchFn),
-        Effect.provideService(ClientAppVersion, "0.41.0"),
-      );
-    },
   );
 });

@@ -139,11 +139,6 @@ interface CursorBackgroundShellRef {
   readonly command: string;
 }
 
-/** `Run.steer`'s outcome, without the queued follow-up's `Run` handle: that holds the SDK client. */
-export type CursorSteerOutcome =
-  | Extract<SteerAckOutcome, string>
-  | Extract<SteerAckOutcome, object>["outcome"];
-
 export type CursorBackgroundShellEvent =
   | (CursorBackgroundShellRef & { readonly type: "started"; readonly stop: () => void })
   | (CursorBackgroundShellRef & {
@@ -161,7 +156,7 @@ export interface CursorAgentSdkRun {
   readonly wait: Effect.Effect<RunResult, CursorAgentSdkRunnerError>;
   readonly cancel: Effect.Effect<void, CursorAgentSdkRunnerError>;
   /** Absent on test doubles that never steer. The live runner always sets it. */
-  readonly steer?: (text: string) => Effect.Effect<CursorSteerOutcome, CursorAgentSdkRunnerError>;
+  readonly steer?: (text: string) => Effect.Effect<SteerAckOutcome, CursorAgentSdkRunnerError>;
 }
 
 export interface CursorContextUsage {
@@ -333,7 +328,7 @@ export type CursorAgentSdkProtocolLogEvent =
       readonly payload: {
         readonly type: "run.steered";
         readonly runId: string;
-        readonly outcome: CursorSteerOutcome;
+        readonly outcome: SteerAckOutcome;
       };
     }
   | {
@@ -953,10 +948,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               }).pipe(
                 Effect.andThen(
                   Effect.tryPromise({
-                    try: async () => {
-                      const outcome = await (run.steer?.(text) ?? "revert_to_followup");
-                      return typeof outcome === "string" ? outcome : outcome.outcome;
-                    },
+                    try: () => run.steer?.(text) ?? Promise.resolve("revert_to_followup" as const),
                     catch: (cause) => runnerError(cause, "run.steer"),
                   }),
                 ),

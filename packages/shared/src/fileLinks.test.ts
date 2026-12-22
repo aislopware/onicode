@@ -3,7 +3,6 @@ import {
   buildFileLinkParentSuffixByPath,
   fileLinkLabel,
   fileLinkLabelParts,
-  formatWorkspaceRelativePath,
   parseFileUrlHref,
   splitFilePathPosition,
   resolveMarkdownLinkPath,
@@ -12,11 +11,6 @@ import {
 
 describe("buildFileLinkParentSuffixByPath", () => {
   it.each([
-    {
-      paths: ["", "/", "index.ts", "/repo/src/index.ts"],
-      suffixes: [["/repo/src/index.ts", "repo/src"]],
-    },
-    { paths: ["/repo/a.ts", "/repo/b.ts", "/repo/a.ts"], suffixes: [] },
     {
       paths: ["/repo/src/index.ts", "/repo/test/index.ts"],
       suffixes: [
@@ -29,69 +23,6 @@ describe("buildFileLinkParentSuffixByPath", () => {
       suffixes: [
         ["/repo/a/src/index.ts", "a/src"],
         ["/repo/b/src/index.ts", "b/src"],
-      ],
-    },
-    {
-      paths: ["/a/pkg/src/index.ts", "/b/pkg/src/index.ts"],
-      suffixes: [
-        ["/a/pkg/src/index.ts", "a/pkg/src"],
-        ["/b/pkg/src/index.ts", "b/pkg/src"],
-      ],
-    },
-    {
-      paths: ["src/index.ts", "/repo/src/index.ts"],
-      suffixes: [
-        ["src/index.ts", "src"],
-        ["/repo/src/index.ts", "repo/src"],
-      ],
-    },
-    {
-      paths: ["/repo//src/index.ts", "/repo/src/index.ts"],
-      suffixes: [
-        ["/repo//src/index.ts", "repo/src"],
-        ["/repo/src/index.ts", "repo/src"],
-      ],
-    },
-    { paths: [String.raw`C:\repo\src\index.ts`, "C:/repo/src/index.ts"], suffixes: [] },
-    {
-      paths: [String.raw`C:\repo\src\index.ts`, String.raw`D:\repo\src\index.ts`],
-      suffixes: [
-        ["C:/repo/src/index.ts", "C:/repo/src"],
-        ["D:/repo/src/index.ts", "D:/repo/src"],
-      ],
-    },
-    {
-      paths: [String.raw`\\one\share\src\index.ts`, String.raw`\\two\share\src\index.ts`],
-      suffixes: [
-        ["//one/share/src/index.ts", "one/share/src"],
-        ["//two/share/src/index.ts", "two/share/src"],
-      ],
-    },
-    { paths: [String.raw`/C:/repo/src\index.ts`, "/C:/repo/src/index.ts"], suffixes: [] },
-    {
-      paths: [String.raw`//one/share/src\index.ts`, String.raw`\\one\share\src\index.ts`],
-      suffixes: [],
-    },
-    {
-      paths: [String.raw`/repo/D:\notes/report.md`, "/repo/D:/notes/report.md"],
-      suffixes: [
-        [String.raw`/repo/D:\notes/report.md`, String.raw`repo/D:\notes`],
-        ["/repo/D:/notes/report.md", "D:/notes"],
-      ],
-    },
-    { paths: [String.raw`/repo/a/build\log.txt`, "/repo/b/log.txt"], suffixes: [] },
-    {
-      paths: ["/repo/draft/Café.md", "/repo/published/Cafe\u0301.md"],
-      suffixes: [
-        ["/repo/draft/Café.md", "repo/draft"],
-        ["/repo/published/Cafe\u0301.md", "repo/published"],
-      ],
-    },
-    {
-      paths: ["/repo/one/Caf\u00e9/notes/Caf\u00e9.md", "/repo/two/Cafe\u0301/notes/Cafe\u0301.md"],
-      suffixes: [
-        ["/repo/one/Caf\u00e9/notes/Caf\u00e9.md", "one/Caf\u00e9/notes"],
-        ["/repo/two/Cafe\u0301/notes/Cafe\u0301.md", "two/Caf\u00e9/notes"],
       ],
     },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
@@ -128,19 +59,7 @@ describe("parseFileUrlHref", () => {
       "D:/Programme/onicode/OpenInPicker.tsx",
       "#L69",
     ],
-    [
-      "file://server/share/workspace-image.svg",
-      "\\\\server\\share\\workspace-image.svg",
-      "",
-      "box-node",
-    ],
     ["file://localhost/home/me/notes.md", "/home/me/notes.md", ""],
-    // GNU `ls --hyperlink` names the machine's own hostname.
-    ["file://box-node/var/tmp/report.txt", "/var/tmp/report.txt", "", "Box-Node"],
-    ["file://1234/var/tmp/report.txt", "/var/tmp/report.txt", "", "1234"],
-    ["file://böx/var/tmp/report.txt", "/var/tmp/report.txt", "", "böx"],
-    ["file://server/share/report.txt", "\\\\server\\share\\report.txt", "", "09"],
-    ["file://a/share/report.txt", "\\\\a\\share\\report.txt", "", "a#b"],
   ])("parses %s", (href, path, hash, localHostname?: string) => {
     expect(parseFileUrlHref(href, localHostname)).toEqual({ path, hash });
   });
@@ -150,11 +69,7 @@ describe("splitFilePathPosition", () => {
   it.each([
     ["src/main.ts:12:5", "", { path: "src/main.ts", line: 12, column: 5 }],
     ["src/main.ts", "#L18C2", { path: "src/main.ts", line: 18, column: 2 }],
-    ["src/main.ts:3", "#L18C2", { path: "src/main.ts", line: 3 }],
-    ["src/main.ts:0", "", { path: "src/main.ts" }],
     ["src/main.ts:42-64", "", { path: "src/main.ts", line: 42, endLine: 64 }],
-    ["src/main.ts", "#L42-L64", { path: "src/main.ts", line: 42, endLine: 64 }],
-    ["src/main.ts:42-42", "", { path: "src/main.ts", line: 42 }],
     ["src/main.ts", "#L12C5-L14C2", { path: "src/main.ts", line: 12, column: 5, endLine: 14 }],
   ])("splits %s%s", (path, hash, expected) => {
     expect(splitFilePathPosition(path, hash)).toEqual(expected);
@@ -200,16 +115,8 @@ describe("resolvePathLinkTarget", () => {
       String.raw`C:\Users\Jane Doe\project`,
       String.raw`C:\Users\Jane Doe\project\src\index.ts:12:7`,
     ],
-    [
-      String.raw`.\src\index.ts:12`,
-      String.raw`\\server\share\project`,
-      String.raw`\\server\share\project\.\src\index.ts:12`,
-    ],
     ["src/index.ts:12", "/home/jane/project", "/home/jane/project/src/index.ts:12"],
     ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],
-    ["./note.txt", "/tmp/photos\\", "/tmp/photos\\/note.txt"],
-    ["./note.txt", "/tmp/C:\\files", "/tmp/C:\\files/note.txt"],
-    ["~\\note.txt", "/tmp/C:\\files", "/tmp/C:\\files/~\\note.txt"],
     ["~/notes.md:3", "/root/project", "/root/notes.md:3"],
     ["~/notes.md:3", "/rootfs/project", "~/notes.md:3"],
     // A terminal path keeps `..`: through a symlinked `link` it names a file the text does not.
@@ -225,12 +132,12 @@ describe("resolvePathLinkTarget", () => {
   });
 
   // regression: #19627 Windows home paths match case-insensitively
-  it.each([
-    ["C:\\users\\alice\\project", "C:\\users\\alice\\notes.md:3"],
-    ["C:/uSeRs/alice/project", "C:/uSeRs/alice\\notes.md:3"],
-  ])("resolves home paths against the Windows cwd %s", (cwd, expected) => {
-    expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
-  });
+  it.each([["C:\\users\\alice\\project", "C:\\users\\alice\\notes.md:3"]])(
+    "resolves home paths against the Windows cwd %s",
+    (cwd, expected) => {
+      expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
+    },
+  );
 
   // regression: #56152 a home two levels under /home is not the folder below /home
   it("expands home paths against the host's home folder when it is known", () => {
@@ -241,39 +148,5 @@ describe("resolvePathLinkTarget", () => {
         "/home/acme/alice",
       ),
     ).toBe("/home/acme/alice/.claude/CLAUDE.md:4");
-  });
-});
-
-describe("formatWorkspaceRelativePath", () => {
-  it("labels only relative paths, not Windows paths outside the workspace", () => {
-    const workspaceRoot = "C:\\Users\\mike\\dev-stuff\\onicode";
-    expect(
-      formatWorkspaceRelativePath("C:\\Users\\mike\\.claude\\settings.json:3", workspaceRoot),
-    ).toBe("C:/Users/mike/.claude/settings.json:3");
-    expect(formatWorkspaceRelativePath("D:/data/report.csv", workspaceRoot)).toBe(
-      "D:/data/report.csv",
-    );
-    expect(formatWorkspaceRelativePath("src/app.ts", workspaceRoot)).toBe("onicode/src/app.ts");
-  });
-
-  it("keeps home paths as written instead of labelling them as workspace paths", () => {
-    expect(formatWorkspaceRelativePath("~/.claude/CLAUDE.md", "/workspace/onicode")).toBe(
-      "~/.claude/CLAUDE.md",
-    );
-    expect(formatWorkspaceRelativePath("~\\.claude\\CLAUDE.md:3", "C:\\dev\\onicode")).toBe(
-      "~/.claude/CLAUDE.md:3",
-    );
-  });
-
-  it("keeps backslashes in POSIX file names literal", () => {
-    expect(formatWorkspaceRelativePath(String.raw`/repo/back\slash.txt:4`, "/repo")).toBe(
-      String.raw`repo/back\slash.txt:4`,
-    );
-    expect(formatWorkspaceRelativePath(String.raw`/C:/repo/src\a.ts:2`, String.raw`C:\repo`)).toBe(
-      "repo/src/a.ts:2",
-    );
-    expect(
-      formatWorkspaceRelativePath(String.raw`//server/share/repo/src\a.ts`, "//server/share/repo"),
-    ).toBe("repo/src/a.ts");
   });
 });

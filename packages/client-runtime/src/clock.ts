@@ -70,32 +70,20 @@ export const secondTick: ClockStore<number> = makeTickStore(
 );
 
 /** Live durations show tenths for the first ten seconds, then share the second tick. */
-export function durationClock(
-  startedAtMs: number,
-  environmentId?: EnvironmentId,
-): ClockStore<number> {
+export function durationClock(startedAtMs: number): ClockStore<number> {
   if (!Number.isFinite(startedAtMs)) return secondTick;
   const switchAt = startedAtMs + 10_000;
-  const toClock = (clientMs: number) =>
-    environmentId === undefined ? clientMs : toServerClock(environmentId, clientMs);
   const getSnapshot = () => {
     const second = secondTick.getSnapshot();
     // Between the cutoff and the next whole second, never step back into tenths.
-    return toClock(second) >= switchAt
-      ? second
-      : Math.min(
-          tenthSecondTick.getSnapshot(),
-          environmentId === undefined
-            ? switchAt
-            : switchAt - (serverClockOffsets.get(environmentId) ?? 0),
-        );
+    return second >= switchAt ? second : Math.min(tenthSecondTick.getSnapshot(), switchAt);
   };
   return {
     getSnapshot,
     subscribe(listener) {
-      if (toClock(getSnapshot()) >= switchAt) return secondTick.subscribe(listener);
+      if (getSnapshot() >= switchAt) return secondTick.subscribe(listener);
       let unsubscribe = tenthSecondTick.subscribe(() => {
-        if (toClock(getSnapshot()) >= switchAt) {
+        if (getSnapshot() >= switchAt) {
           unsubscribe();
           unsubscribe = secondTick.subscribe(listener);
         }
@@ -115,9 +103,6 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // How far each environment's clock runs ahead of this one. Timers read it on
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
-const serverClockRechecks = new Map<EnvironmentId, () => void>();
-// Latency jitter raises the offset by milliseconds; clock steps are whole seconds.
-const RECHECK_MIN_RAISE_MS = 1_000;
 
 /**
  * The host stamped `serverTimeMs` between the request and its reply, so the
@@ -148,9 +133,10 @@ export function recordServerClock(
 }
 
 /**
- * A host stamp bounds the host's clock from below, which raises a stale negative
- * offset (a VM or WSL clock catching up after sleep). A stamp from before a
- * backward host step reads ahead too, so each raise asks the host again.
+ * A timestamp stamped by the host is never in its own future, so it gives a
+ * lower bound on the host's clock. Raises a stale negative offset (for example
+ * when a VM or WSL clock catches up after host sleep) without shifting a clock
+ * that already agrees.
  */
 export function observeServerTime(
   environmentId: EnvironmentId,
@@ -165,19 +151,8 @@ export function observeServerTime(
   ) {
     return;
   }
-  const offset = serverTimeMs - receivedAtMs;
-  if (offset <= currentOffset) return;
-  serverClockOffsets.set(environmentId, offset);
-  if (offset - currentOffset >= RECHECK_MIN_RAISE_MS) serverClockRechecks.get(environmentId)?.();
-}
-
-/** Registers how to re-read the environment's clock after an observation raised it. */
-export function onServerClockRaised(environmentId: EnvironmentId, recheck: () => void): () => void {
-  serverClockRechecks.set(environmentId, recheck);
-  return () => {
-    if (serverClockRechecks.get(environmentId) === recheck)
-      serverClockRechecks.delete(environmentId);
-  };
+  if (receivedAtMs + currentOffset >= serverTimeMs) return;
+  serverClockOffsets.set(environmentId, serverTimeMs - receivedAtMs);
 }
 
 /** Converts client epoch milliseconds to the environment's clock. */
@@ -197,6 +172,12 @@ export interface DeadlineStore extends ClockStore<boolean> {
 const neverPassed: DeadlineStore = {
   subscribe: () => () => {},
   getSnapshot: () => false,
+  refresh: () => {},
+};
+
+const alreadyPassed: DeadlineStore = {
+  subscribe: () => () => {},
+  getSnapshot: () => true,
   refresh: () => {},
 };
 
@@ -240,6 +221,7 @@ export function deadlineAfter(delayMs: number): number {
  */
 export function deadlineStore(deadlineMs: number | null): DeadlineStore {
   if (deadlineMs === null || !Number.isFinite(deadlineMs)) return neverPassed;
+  if (deadlineMs <= Date.now()) return alreadyPassed;
   const existing = deadlines.get(deadlineMs);
   if (existing !== undefined) return existing.store;
 

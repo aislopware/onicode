@@ -9,11 +9,9 @@ import {
   OrchestrationV2ShellStreamItem as ShellStreamItemSchema,
   ProjectId,
   ProviderInstanceId,
-  RunId,
   ThreadId,
 } from "@onicode/contracts";
 import type * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -29,7 +27,6 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   applyShellStreamWireOptions,
   bufferShellLiveStream,
-  canSkipStreamingShellRead,
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
@@ -45,7 +42,6 @@ import {
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
-  type TrackedShellEntry,
 } from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
@@ -111,18 +107,6 @@ describe("subagent shell events", () => {
       shouldPublishShellApplicationEvent(stored("new-child", "thread.deleted"), subagents),
     ).toBe(true);
     expect(subagents.has("new-child")).toBe(true);
-    // A workflow run's agent step shows inside the run, so its transcript is the run's too.
-    const step = {
-      event: {
-        threadId: "new-step",
-        type: "thread.created",
-        payload: { lineage: { relationshipToParent: null, workflowStep: true } },
-      },
-    } as ApplicationStoredEvent;
-    expect(shouldPublishShellApplicationEvent(step, subagents)).toBe(true);
-    expect(
-      shouldPublishShellApplicationEvent(stored("new-step", "message.updated"), subagents),
-    ).toBe(false);
   });
 });
 
@@ -228,24 +212,6 @@ describe("omitIdleSubagentShells", () => {
       // Nothing below it is live, so the whole chain waits for a wake to send it.
       row("dormant", "root"),
       row("dormant-child", "dormant"),
-      // A workflow run's agent steps show inside the run, as children do inside their parent.
-      row("step", null, {
-        lineage: {
-          parentThreadId: null,
-          relationshipToParent: null,
-          rootThreadId: ThreadId.make("step"),
-          workflowStep: true,
-        },
-      }),
-      row("working-step", null, {
-        lineage: {
-          parentThreadId: null,
-          relationshipToParent: null,
-          rootThreadId: ThreadId.make("working-step"),
-          workflowStep: true,
-        },
-        activityRunStatus: "running",
-      }),
     ];
     expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
       "root",
@@ -255,7 +221,6 @@ describe("omitIdleSubagentShells", () => {
       "background",
       "middle",
       "grandchild",
-      "working-step",
     ]);
   });
 });
@@ -479,31 +444,6 @@ describe("omitOlderSettledShells", () => {
     expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 5 }]);
   });
 
-  // Clients list a task delegated from a linked environment under its parent there, so an older
-  // one counted here and dropped from the shell is a Settled row "Show N more" never shows.
-  it("does not count or cut at tasks delegated from a linked environment", () => {
-    const delegatedRow = (id: string, settledDaysAgo: number) =>
-      row(id, settledDaysAgo, {
-        delegatedFrom: {
-          environmentId: "environment-a",
-          threadId: ThreadId.make("parent-elsewhere"),
-          title: "Parent",
-        },
-      } as Partial<OrchestrationV2ThreadShell>);
-    const delegated = delegatedRow("delegated", 30);
-    const result = omit([...newest, delegated]);
-    expect(result.olderSettled.counts).toEqual([]);
-    expect(result.threads.map((thread) => thread.id)).toContain("delegated");
-
-    const recentDelegated = Array.from({ length: 25 }, (_, index) =>
-      delegatedRow(`delegated-${index}`, index / 10),
-    );
-    const local = row("local", 30);
-    const withLocal = omit([...recentDelegated, local]);
-    expect(withLocal.threads.map((thread) => thread.id)).toContain("local");
-    expect(withLocal.olderSettled.counts).toEqual([]);
-  });
-
   it.effect(
     "keeps older settled threads that were moved here or host remote tasks, and idle subagents that host them, when trimming",
     () =>
@@ -572,7 +512,7 @@ describe("omitOlderSettledShells", () => {
   );
 });
 
-describe("enrichment snapshot frames", () => {
+describe("shellStreamItemsFromInitialSnapshot", () => {
   it("keeps thread rows out of the metadata-only enrichment frame", () => {
     const snapshot = {
       ...emptyShellSnapshot,
@@ -600,42 +540,6 @@ describe("enrichment snapshot frames", () => {
       resolvedRepositoryIdentityRoots: ["/workspace/a"],
     });
     expect(JSON.stringify(items[1]).length).toBeLessThan(JSON.stringify(items[0]).length);
-  });
-
-  it("sends a root the server stopped looking up unmarked, so its pending state ends", () => {
-    const snapshot = {
-      ...emptyShellSnapshot,
-      projects: [
-        { id: "project-a", workspaceRoot: "/workspace/a", repositoryIdentity: null },
-        { id: "project-b", workspaceRoot: "/workspace/b", repositoryIdentity: null },
-        {
-          id: "project-c",
-          workspaceRoot: "/workspace/c",
-          repositoryIdentity: null,
-          repositoryIdentityPending: true,
-        },
-      ],
-    } as unknown as OrchestrationV2ShellSnapshot;
-    const resolvedAndFailed = {
-      snapshot: { projects: [{ id: "project-a" }, { id: "project-b" }] },
-      resolvedRepositoryIdentityRoots: ["/workspace/a"],
-    };
-
-    expect(
-      shellStreamItemFromEnrichmentRefresh({
-        snapshot,
-        changes: [
-          { workspaceRoot: "/workspace/a", repositoryIdentityResolved: true },
-          { workspaceRoot: "/workspace/b", repositoryIdentityResolved: false },
-        ],
-      }),
-    ).toMatchObject(resolvedAndFailed);
-    expect(
-      shellStreamItemsFromResumeSnapshot({
-        snapshot,
-        resolvedRepositoryIdentityRoots: ["/workspace/a"],
-      }),
-    ).toMatchObject([resolvedAndFailed]);
   });
 
   it("omits duplicate project frames when resolved projects already carry repositoryIdentity", () => {
@@ -921,33 +825,6 @@ describe("skipUnchangedThreadShells", () => {
       Effect.map((items) => Array.from(items, (item) => ("sequence" in item ? item.sequence : -1))),
     );
 
-  it.effect("holds a working thread's item counts and sends everything else", () =>
-    Effect.gen(function* () {
-      const working = (itemCount: number, overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
-        shell("a", {
-          activeRunId: RunId.make("run-a"),
-          itemCount,
-          visibleItemCount: itemCount,
-          updatedAt: at(itemCount),
-          ...overrides,
-        });
-      const sent = yield* run([
-        updated(1, working(0)),
-        updated(2, working(1)),
-        updated(3, working(2)),
-        { advanceMs: 6_000 },
-        updated(4, working(3)),
-        updated(5, working(4, { title: "Renamed" })),
-        { advanceMs: 30_000 },
-        updated(6, working(5, { title: "Renamed" })),
-        updated(7, working(6, { title: "Renamed", activeRunId: null, status: "completed" })),
-        updated(8, working(7, { title: "Renamed", activeRunId: null, status: "completed" })),
-      ]);
-      // 2 starts the thread, 5 renames it, 6 is the resend, 7 ends the run, 8 is no longer working.
-      expect(sent).toEqual([1, 2, 5, 6, 7, 8]);
-    }),
-  );
-
   it.effect("sends the next update after a removal or an authoritative snapshot", () =>
     Effect.gen(function* () {
       const sent = yield* run([
@@ -1044,6 +921,7 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
     lastErrorCode: null,
     usageLimitResetAt: null,
     pendingRuntimeRequest: null,
+    pendingGuestMessageCount: 0,
     latestVisibleMessage: null,
     latestUserMessageAt: null,
     latestUserAuthoredMessageAt: null,
@@ -1483,133 +1361,6 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
             patch: { title: "Leaf progress", updatedAt: at(2_000) },
           },
         ]);
-      }),
-  );
-
-  it.effect(
-    "skips getThreadShell for streaming-only assistant message deltas with an identical wire sequence",
-    () =>
-      Effect.gen(function* () {
-        const threadId = ThreadId.make("thread-stream");
-        const streamingMsg = (sequence: number) =>
-          toShellApplicationEvent({
-            sequence,
-            event: {
-              threadId,
-              type: "message.updated",
-              payload: { role: "assistant", streaming: true },
-            },
-          } as unknown as ApplicationStoredEvent);
-        const finalMsg = (sequence: number) =>
-          toShellApplicationEvent({
-            sequence,
-            event: {
-              threadId,
-              type: "message.updated",
-              payload: { role: "assistant", streaming: false },
-            },
-          } as unknown as ApplicationStoredEvent);
-        const runStarted = (sequence: number) =>
-          toShellApplicationEvent({
-            sequence,
-            event: { threadId, type: "run.updated", payload: {} },
-          } as unknown as ApplicationStoredEvent);
-
-        // Coalescing combines streamingOnly with AND across a batch.
-        const pureStreaming = coalesceShellApplicationEvents([streamingMsg(2), streamingMsg(3)]);
-        expect(pureStreaming).toHaveLength(1);
-        expect("streamingOnly" in pureStreaming[0]! && pureStreaming[0]!.streamingOnly).toBe(true);
-        const mixed = coalesceShellApplicationEvents([runStarted(4), streamingMsg(5)]);
-        expect(mixed).toHaveLength(1);
-        expect("streamingOnly" in mixed[0]!).toBe(false);
-        expect("streamingOnly" in finalMsg(6)).toBe(false);
-
-        const activeShell = (
-          updatedAtMs: number,
-          overrides: Partial<OrchestrationV2ThreadShell> = {},
-        ) =>
-          fullShell("thread-stream", {
-            activeRunId: RunId.make("run-1"),
-            itemCount: 2,
-            visibleItemCount: 2,
-            updatedAt: at(updatedAtMs),
-            ...overrides,
-          });
-
-        type BatchStep =
-          | { readonly advanceMs: number }
-          | {
-              readonly events: ReadonlyArray<ReturnType<typeof toShellApplicationEvent>>;
-              readonly shell: OrchestrationV2ThreadShell;
-            };
-
-        const steps: ReadonlyArray<BatchStep> = [
-          { events: [runStarted(1)], shell: activeShell(0) },
-          { advanceMs: 500 },
-          { events: [streamingMsg(2), streamingMsg(3)], shell: activeShell(500) },
-          { advanceMs: 1_000 },
-          { events: [streamingMsg(4)], shell: activeShell(1_500) },
-          { advanceMs: 4_000 },
-          // Past 5s resend interval: cursor/shell resend MUST still fire identically.
-          { events: [streamingMsg(5)], shell: activeShell(5_500) },
-          { advanceMs: 200 },
-          {
-            events: [finalMsg(6)],
-            shell: activeShell(5_700, { activeRunId: null, status: "completed" }),
-          },
-        ];
-
-        const runPipeline = (options: {
-          readonly useSkip: boolean;
-          readonly acceptShellDeltas: boolean;
-        }) =>
-          Effect.gen(function* () {
-            const lastSent = new Map<ThreadId, TrackedShellEntry>();
-            let reads = 0;
-            const projected = Stream.fromIterable(steps).pipe(
-              Stream.mapEffect((step) => {
-                if ("advanceMs" in step) {
-                  return TestClock.adjust(Duration.millis(step.advanceMs)).pipe(Effect.as([]));
-                }
-                return Effect.gen(function* () {
-                  const coalesced = coalesceShellApplicationEvents(step.events);
-                  const now = yield* Clock.currentTimeMillis;
-                  const retained = options.useSkip
-                    ? coalesced.filter(
-                        (stored) =>
-                          "aggregateKind" in stored ||
-                          !canSkipStreamingShellRead(lastSent, stored, now),
-                      )
-                    : coalesced;
-                  return retained.map((stored) => {
-                    reads += 1;
-                    return shellStreamItemFromThreadShell({
-                      stored: stored as Extract<typeof stored, { readonly event: unknown }>,
-                      shell: step.shell,
-                    });
-                  });
-                });
-              }),
-              Stream.flatMap(Stream.fromIterable),
-            );
-            const stream = options.acceptShellDeltas
-              ? applyShellStreamWireOptions(projected, {
-                  acceptShellDeltas: true,
-                  ...(options.useSkip ? { lastSent } : {}),
-                })
-              : skipUnchangedThreadShells(projected, options.useSkip ? lastSent : undefined);
-            const wire = yield* Stream.runCollect(stream);
-            return { wire, reads };
-          });
-
-        for (const acceptShellDeltas of [false, true]) {
-          const withoutSkip = yield* runPipeline({ useSkip: false, acceptShellDeltas });
-          const withSkip = yield* runPipeline({ useSkip: true, acceptShellDeltas });
-          expect(withSkip.wire).toEqual(withoutSkip.wire);
-          expect(withoutSkip.reads).toBe(5);
-          // Steps 2 & 3 (within 5s window) skipped getThreadShell completely.
-          expect(withSkip.reads).toBe(3);
-        }
       }),
   );
 });

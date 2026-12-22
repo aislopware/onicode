@@ -27,7 +27,6 @@ import { imageMimeType, imageMimeTypeFromBytes } from "@onicode/shared/image";
 import { voiceMessageDuration } from "@onicode/shared/speech";
 import { videoMimeType } from "@onicode/shared/video";
 import {
-  discardRenderedImage,
   fitComposerImage,
   fitComposerImageFile,
   renderPhoto,
@@ -291,51 +290,6 @@ async function ownedComposerImageAttachment(input: {
   }
 }
 
-function jpegFileName(name: string): string {
-  return /\.jpe?g$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.jpg`;
-}
-
-/**
- * Copies a rendered image, such as a drawn-on one, into a new draft attachment, fitted as a pasted
- * photo is: scaled to the attachment edge, then re-rendered as JPEG if still over the byte limit.
- */
-export async function createComposerImageAttachment(input: {
-  readonly uri: string;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly resizeImages?: boolean;
-}): Promise<DraftComposerImageAttachment> {
-  const { File } = await import("expo-file-system");
-  const renderedUris: string[] = [];
-  try {
-    const original = await new File(input.uri).base64();
-    const fitted = await fitComposerImage({
-      ...input,
-      base64: original,
-      resize: input.resizeImages,
-    });
-    if (fitted !== null) renderedUris.push(fitted.uri);
-    let image = { ...input, uri: fitted?.uri ?? input.uri };
-    if (estimateBase64ByteSize(fitted?.base64 ?? original) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-      const jpeg = await renderPhoto(input.uri, "jpeg", { resize: input.resizeImages });
-      renderedUris.push(jpeg.uri);
-      image = { uri: jpeg.uri, name: jpegFileName(input.name), mimeType: "image/jpeg" };
-    }
-    const fileUri = await persistComposerAttachmentFile(
-      image.uri,
-      image.name,
-      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-    );
-    return await ownedComposerImageAttachment({
-      fileUri,
-      name: image.name,
-      mimeType: image.mimeType,
-    });
-  } finally {
-    for (const uri of renderedUris) await discardRenderedImage(uri);
-  }
-}
-
 export async function removePersistedComposerAttachmentFile(uri: string): Promise<void> {
   try {
     const { File, Paths } = await import("expo-file-system");
@@ -480,7 +434,6 @@ export async function pickComposerFiles(input: {
           continue;
         }
         let fileUri = attachment.fileUri;
-        let renderedUri: string | undefined;
         try {
           const candidate = await fitComposerImageFile({
             uri: fileUri,
@@ -489,7 +442,6 @@ export async function pickComposerFiles(input: {
           }).catch(() => {
             throw new Error(m(msg`'${{ name }}' is empty or could not be read.`));
           });
-          renderedUri = candidate?.uri;
           const fitted =
             candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
               ? candidate
@@ -505,8 +457,6 @@ export async function pickComposerFiles(input: {
         } catch (cause) {
           await removePersistedComposerAttachmentFile(attachment.fileUri);
           throw cause;
-        } finally {
-          if (renderedUri !== undefined) await discardRenderedImage(renderedUri);
         }
         attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
       } catch (cause) {
@@ -698,7 +648,6 @@ async function prepareComposerMedia(
         : null;
 
     let image: { sizeBytes: number; mimeType: string; name: string; uri: string };
-    let renderedUri: string | undefined;
     try {
       if (originalMimeType !== null) {
         const fitted = await fitComposerImageFile({
@@ -706,7 +655,6 @@ async function prepareComposerMedia(
           mimeType: originalMimeType,
           resize: resizeImages,
         });
-        renderedUri = fitted?.uri;
         image = {
           sizeBytes: fitted?.sizeBytes ?? sourceBytes!,
           mimeType: originalMimeType,
@@ -717,11 +665,10 @@ async function prepareComposerMedia(
         const rendered = await renderPhotoFile(asset.uri, "jpeg", {
           resize: resizeImages,
         });
-        renderedUri = rendered.uri;
         image = {
           sizeBytes: rendered.sizeBytes,
           mimeType: "image/jpeg",
-          name: jpegFileName(name),
+          name: /\.jpe?g$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.jpg`,
           uri: rendered.uri,
         };
       }
@@ -746,7 +693,7 @@ async function prepareComposerMedia(
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg`Failed to read '${{ name }}'.`);
     } finally {
-      if (renderedUri !== undefined) await discardRenderedImage(renderedUri);
+      if (image.uri !== asset.uri) await removeTemporaryCapture(image.uri);
     }
   }
 
@@ -785,19 +732,6 @@ function isOwnedPastedImageUri(uri: string): boolean {
     return segments.at(-2) === OWNED_PASTED_IMAGE_DIRECTORY;
   } catch {
     return false;
-  }
-}
-
-/** Deletes pasted image files that will not be converted. */
-export async function discardPastedImages(uris: ReadonlyArray<string>): Promise<void> {
-  const { File } = await import("expo-file-system");
-  for (const uri of uris.filter(isOwnedPastedImageUri)) {
-    try {
-      const file = new File(uri);
-      if (file.exists) file.delete();
-    } catch (error) {
-      console.warn("Failed to remove temporary pasted image", uri, error);
-    }
   }
 }
 
@@ -897,7 +831,16 @@ export async function convertPastedImagesToAttachments(input: {
       console.warn("Failed to read pasted image", uri, cause);
       error = m(msg("Could not read a pasted image."));
     } finally {
-      for (const temporaryUri of temporaryUris) await discardRenderedImage(temporaryUri);
+      for (const temporaryUri of temporaryUris) {
+        try {
+          const file = new File(temporaryUri);
+          if (file.exists) {
+            file.delete();
+          }
+        } catch (error) {
+          console.warn("Failed to remove temporary pasted image", temporaryUri, error);
+        }
+      }
     }
   }
 

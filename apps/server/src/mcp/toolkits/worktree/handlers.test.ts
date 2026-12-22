@@ -118,7 +118,7 @@ const handoffFrom = <A, E>(
       label: "Test",
       platform: { os: "linux", arch: "x64" },
       serverVersion: "0.0.0",
-      capabilities: {},
+      capabilities: { repositoryIdentity: false },
     },
     ...(policyDocument === undefined ? {} : { managedPolicy: policyDocument }),
   });

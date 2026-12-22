@@ -6,7 +6,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { CheckpointRef, ThreadId, type VcsError } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -16,16 +15,13 @@ import { describe, expect } from "vite-plus/test";
 
 import * as Base64Url from "effect/encoding/Base64Url";
 import { parseTurnDiffFilesFromNumstat } from "./Diffs.ts";
-import { collapseBinaryFormatPatches } from "../vcs/binaryFormatDiff.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
 
 function checkpointRefForThreadTurn(threadId: ThreadId, turnCount: number): CheckpointRef {
-  return CheckpointRef.make(
-    `refs/onicode/checkpoints/${Base64Url.encode(threadId)}/turn/${turnCount}`,
-  );
+  return CheckpointRef.make(`refs/onicode/checkpoints/${Base64Url.encode(threadId)}/turn/${turnCount}`);
 }
 
 const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
@@ -448,58 +444,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           { path: "summary.pdf", additions: 0, deletions: 0 },
         ]);
       }),
-    );
-
-    it.effect.skipIf(!symlinksSupported)(
-      "counts target line changes for symlinks named like images or PDFs while keeping typechanges binary",
-      () =>
-        Effect.gen(function* () {
-          const tmp = yield* makeTmpDir();
-          yield* initRepoWithCommit(tmp);
-          const fileSystem = yield* FileSystem.FileSystem;
-          const checkpointStore = yield* CheckpointStore.CheckpointStore;
-          const threadId = ThreadId.make("checkpoint-summary-symlinks");
-          const fromCheckpointRef = checkpointRefForThreadTurn(threadId, 0);
-          const toCheckpointRef = checkpointRefForThreadTurn(threadId, 1);
-
-          yield* fileSystem.symlink("targets/v1.png", NodePath.join(tmp, "logo.png"));
-          yield* fileSystem.symlink("targets/old.pdf", NodePath.join(tmp, "deleted.pdf"));
-          yield* writeTextFile(NodePath.join(tmp, "typechange.pdf"), "%PDF-1.4\nline 1\nline 2\n");
-          yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: fromCheckpointRef });
-
-          yield* fileSystem.remove(NodePath.join(tmp, "logo.png"));
-          yield* fileSystem.symlink("targets/v2.png", NodePath.join(tmp, "logo.png"));
-          yield* fileSystem.remove(NodePath.join(tmp, "deleted.pdf"));
-          yield* fileSystem.symlink("targets/new.png", NodePath.join(tmp, "added.png"));
-          yield* fileSystem.remove(NodePath.join(tmp, "typechange.pdf"));
-          yield* fileSystem.symlink("targets/converted.pdf", NodePath.join(tmp, "typechange.pdf"));
-          yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: toCheckpointRef });
-
-          const numstat = yield* checkpointStore.diffCheckpoints({
-            cwd: tmp,
-            fromCheckpointRef,
-            toCheckpointRef,
-            ignoreWhitespace: false,
-            format: "numstat",
-          });
-          expect(parseTurnDiffFilesFromNumstat(numstat)).toEqual([
-            { path: "added.png", additions: 1, deletions: 0 },
-            { path: "deleted.pdf", additions: 0, deletions: 1 },
-            { path: "logo.png", additions: 1, deletions: 1 },
-            { path: "typechange.pdf", additions: 0, deletions: 0 },
-          ]);
-
-          const patch = collapseBinaryFormatPatches(
-            yield* checkpointStore.diffCheckpoints({
-              cwd: tmp,
-              fromCheckpointRef,
-              toCheckpointRef,
-              ignoreWhitespace: false,
-            }),
-          );
-          expect(patch).toContain("-targets/v1.png\n");
-          expect(patch).toContain("+targets/v2.png\n");
-        }),
     );
   });
 

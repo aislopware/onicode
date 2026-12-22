@@ -15,11 +15,7 @@ import {
 import { findRevertCheckpoint } from "@onicode/client-runtime/state/thread-checkpoints";
 import { turnChanges } from "@onicode/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@onicode/client-runtime/state/context-window";
-import { isSlashCommand } from "@onicode/shared/composerTrigger";
-import {
-  derivePendingBackgroundWork,
-  withOwedDelegateHolds,
-} from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import { derivePendingBackgroundWork } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestUnheldRun,
   usageLimitRunPresentedAsLatest,
@@ -119,10 +115,7 @@ import {
   reviewCommentContextLabel,
   terminalContextReference,
 } from "../lib/composerContextRecords";
-import {
-  commandNeverSteers,
-  type ComposerDispatchMode,
-} from "@onicode/client-runtime/state/composer-dispatch";
+import type { ComposerDispatchMode } from "@onicode/client-runtime/state/composer-dispatch";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 import { type ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
@@ -1240,6 +1233,36 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   );
 }
 
+// Window return puts the caret in the composer unless focus or a selection is deliberate: another
+// text field, a terminal, an open dialog, menu, or popup, a region, timeline, or sidebar row reached
+// from the keyboard, a region with its own keys (aria-keyshortcuts), or selected text the composer
+// would clear. A plain focused button or a clicked row yields to the composer.
+export function shouldRefocusComposerOnWindowFocus(
+  activeElement:
+    | (Pick<Element, "tagName" | "closest" | "getAttribute"> & { isContentEditable?: boolean })
+    | null,
+  selection: Pick<Selection, "isCollapsed"> | null,
+): boolean {
+  if (selection !== null && !selection.isCollapsed) return false;
+  if (activeElement === null || activeElement.tagName === "BODY") return true;
+  if (
+    activeElement.tagName === "INPUT" ||
+    activeElement.tagName === "TEXTAREA" ||
+    activeElement.tagName === "SELECT" ||
+    activeElement.tagName === "IFRAME" ||
+    activeElement.tagName === "WEBVIEW" ||
+    activeElement.isContentEditable === true ||
+    activeElement.getAttribute("role") === "textbox"
+  ) {
+    return false;
+  }
+  return (
+    activeElement.closest(
+      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts]',
+    ) === null
+  );
+}
+
 /** Includes the annotation screenshot only within the attachment cap; exceeding it rejects the whole turn. */
 export function mergeDirectPreviewAnnotation(input: {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
@@ -1506,7 +1529,6 @@ export function deriveTimelineWorking(input: {
 /** How a composer send dispatches: where it runs and whether it waits behind other work. */
 export function planComposerTurn(input: {
   readonly messageText: string;
-  readonly attachmentCount: number;
   readonly sendQueuesBehindSetup: boolean;
   readonly isServerThread: boolean;
   readonly activeMessageCount: number;
@@ -1524,8 +1546,6 @@ export function planComposerTurn(input: {
   readonly dispatchMode: ComposerDispatchMode;
   /** The turn starts a new provider session, so it neither compacts first nor steers. */
   readonly freshContext: boolean;
-  /** The provider runs /goal itself; undefined when its server does not say. */
-  readonly nativeGoals?: boolean | undefined;
 }) {
   const isFirstMessage =
     !input.sendQueuesBehindSetup && (!input.isServerThread || input.activeMessageCount === 0);
@@ -1539,13 +1559,8 @@ export function planComposerTurn(input: {
     input.resumeCompactionTokens !== null &&
     !input.keepFullHistory &&
     !COMPACT_COMMAND_PATTERN.test(input.messageText);
-  const message = {
-    text: input.messageText,
-    attachments: Array.from({ length: input.attachmentCount }),
-  };
   const dispatchMode =
-    (input.freshContext && (input.dispatchMode === "steer" || input.dispatchMode === "restart")) ||
-    (input.dispatchMode === "steer" && commandNeverSteers(message, input.nativeGoals))
+    input.freshContext && (input.dispatchMode === "steer" || input.dispatchMode === "restart")
       ? "queue"
       : input.dispatchMode;
   return {
@@ -1568,12 +1583,10 @@ export function planComposerTurn(input: {
       compactBeforeSend || (input.sendQueuesBehindSetup && dispatchMode !== "steer")
         ? ("queue" as const)
         : dispatchMode,
-    // The server queues /goal sent as a steer, so it is shown waiting, not steering.
     shouldQueueBehindActiveRun:
       compactBeforeSend ||
       input.sendQueuesBehindSetup ||
-      ((input.phase === "running" || input.phase === "connecting") &&
-        (dispatchMode === "queue" || (dispatchMode === "steer" && isSlashCommand(message)))),
+      ((input.phase === "running" || input.phase === "connecting") && dispatchMode === "queue"),
   };
 }
 
@@ -1661,47 +1674,6 @@ export function deriveComposerSendTitle(
 }
 
 /**
- * As the server's shell has it: a queued run of the user's own message, unless a usage limit
- * holds the queue.
- */
-function deriveQueuedUserRun(
-  projection: Pick<
-    ThreadStructure,
-    "thread" | "runs" | "messages" | "turnItems" | "providerSessions"
-  >,
-): boolean {
-  // The server's shell reads the most recently updated session; a live upsert can leave the
-  // client's list out of that order.
-  let session: ThreadStructure["providerSessions"][number] | undefined;
-  for (const candidate of projection.providerSessions) {
-    if (candidate.providerInstanceId !== projection.thread.providerInstanceId) continue;
-    if (
-      session === undefined ||
-      DateTime.toEpochMillis(candidate.updatedAt) > DateTime.toEpochMillis(session.updatedAt)
-    ) {
-      session = candidate;
-    }
-  }
-  const sessionError = session?.lastError ?? null;
-  if (
-    usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) !== null
-  ) {
-    return false;
-  }
-  return projection.runs.some(
-    (run) =>
-      run.status === "queued" &&
-      projection.messages.some(
-        (message) =>
-          message.id === run.userMessageId &&
-          message.notification === undefined &&
-          message.delegatedCompletion === undefined &&
-          message.scheduledTaskId === undefined,
-      ),
-  );
-}
-
-/**
  * A thread shell built from its loaded detail, for direct links that hydrate the detail first.
  * `updatedAt` and `lastVisitedAt` are passed live: the thread structure leaves them out.
  */
@@ -1731,7 +1703,6 @@ export function presentThreadShellFromProjection(
       latestVisibleMessage: null,
       latestUserMessageAt:
         projection.messages.findLast((message) => message.role === "user")?.updatedAt ?? null,
-      queuedUserRun: deriveQueuedUserRun(projection),
       hasActionableProposedPlan: projection.plans.some(
         (plan) => plan.kind === "proposed_plan" && plan.status === "active",
       ),
@@ -1788,28 +1759,22 @@ export function deriveThreadPendingBackgroundTasks(
   const latestRun =
     usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
     latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
-  return [
-    ...derivePendingBackgroundWork({
-      latestRun,
-      providerThreads: projection.providerThreads.map((thread) => ({
-        ...thread,
-        pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(
-          (task) => !foregroundTaskIds.has(task.taskId),
-        ),
-      })),
-      turnItems: withOwedDelegateHolds({
-        turnItems: projection.turnItems.filter(
-          (item) => item.runId === null || !liveRunIds.has(item.runId),
-        ),
-        subagents: projection.subagents,
-        runs: projection.runs,
-      }),
-      activeProviderThreadId: projection.thread.activeProviderThreadId,
-      hasActiveRun: false,
-      runs: projection.runs,
-      pullRequests: projection.thread.pullRequests,
-    }),
-  ];
+  return derivePendingBackgroundWork({
+    latestRun,
+    providerThreads: projection.providerThreads.map((thread) => ({
+      ...thread,
+      pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(
+        (task) => !foregroundTaskIds.has(task.taskId),
+      ),
+    })),
+    turnItems: projection.turnItems.filter(
+      (item) => item.runId === null || !liveRunIds.has(item.runId),
+    ),
+    activeProviderThreadId: projection.thread.activeProviderThreadId,
+    hasActiveRun: false,
+    runs: projection.runs,
+    pullRequests: projection.thread.pullRequests,
+  });
 }
 
 export function hasThreadStartCheckpoint(

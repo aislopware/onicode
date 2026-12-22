@@ -2,13 +2,12 @@ import { Spinner } from "~/components/ui/spinner";
 import { AuthFilesystemReadScope, type ProjectContentMatch } from "@onicode/contracts";
 
 import { plural, T, useGT, useMessages } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useState, type ReactNode } from "react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
-import { noteHoveredRow, revealHighlightedRow } from "~/lib/highlightedRow";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjectContentSearch } from "~/state/queries";
 import { readEnvironmentScope } from "~/state/session";
@@ -18,7 +17,6 @@ import { CommandPaletteContent } from "../CommandPaletteContent";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle } from "../ui/toggle";
 import { HighlightedSearchLine } from "./HighlightedSearchLine";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ProjectContentSearchDialogProps {
@@ -101,13 +99,17 @@ function EmptyContentSearchDialog() {
   );
 }
 
+const scrollSelectedRowIntoView = (row: HTMLElement | null) => {
+  row?.scrollIntoView({ block: "nearest" });
+};
+
 function OpenContentSearchDialog(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly target: ActiveProjectTarget;
 }) {
   const { target } = props;
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
@@ -116,6 +118,7 @@ function OpenContentSearchDialog(props: {
   const [wholeWord, setWholeWord] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [scrollSelectionIntoView, setScrollSelectionIntoView] = useState(true);
 
   const [visibleCount, setVisibleCount] = useState(VISIBLE_MATCH_WINDOW);
 
@@ -136,6 +139,7 @@ function OpenContentSearchDialog(props: {
   if (resultsFor !== matches) {
     setResultsFor(matches);
     setSelectedIndex(0);
+    setScrollSelectionIntoView(true);
     setVisibleCount(VISIBLE_MATCH_WINDOW);
   }
   if (selectedIndex >= visibleCount) {
@@ -179,7 +183,7 @@ function OpenContentSearchDialog(props: {
       escapeLabel={gt`Back`}
       footerActionLabel={gt`Open file`}
       inputAccessory={
-        <div className="absolute inset-e-2.5 top-1/2 flex shrink-0 -translate-y-1/2 items-center gap-0.5 rounded-lg border p-0.5">
+        <div className="absolute inset-e-2.5 top-1/2 flex shrink-0 -translate-y-1/2 items-center gap-0.5 rounded-lg border bg-muted/30 p-0.5">
           <SearchOptionButton
             active={caseSensitive}
             disabled={!search.canReadFiles}
@@ -212,12 +216,14 @@ function OpenContentSearchDialog(props: {
         disabled: !search.canReadFiles,
         placeholder: gt`Search in ${{ project: target.projectName }}`,
         onKeyDown: (event) => {
-          if (isImeKeyDown(event.nativeEvent)) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "ArrowDown" && matches.length > 0) {
             event.preventDefault();
+            setScrollSelectionIntoView(true);
             setSelectedIndex((current) => (current + 1) % matches.length);
           } else if (event.key === "ArrowUp" && matches.length > 0) {
             event.preventDefault();
+            setScrollSelectionIntoView(true);
             setSelectedIndex((current) => (current - 1 + matches.length) % matches.length);
           } else if (event.key === "Enter") {
             if (!canOpenMatches) {
@@ -254,9 +260,9 @@ function OpenContentSearchDialog(props: {
               <T>Invalid regular expression</T>
             </span>
           ) : search.truncated ? (
-            gt`${{ results: matches.length.toLocaleString(locale) }}+ results in ${{ files: fileCount.toLocaleString(locale) }} ${plural({ fileCount }, { one: "file", other: "files" })}`
+            gt`${{ results: formatCount(matches.length) }}+ results in ${{ files: formatCount(fileCount) }} ${plural({ fileCount }, { one: "file", other: "files" })}`
           ) : (
-            gt`${{ results: matches.length.toLocaleString(locale) }} ${plural({ resultCount: matches.length }, { one: "result", other: "results" })} in ${{ files: fileCount.toLocaleString(locale) }} ${plural({ fileCount }, { one: "file", other: "files" })}`
+            gt`${{ results: formatCount(matches.length) }} ${plural({ resultCount: matches.length }, { one: "result", other: "results" })} in ${{ files: formatCount(fileCount) }} ${plural({ fileCount }, { one: "file", other: "files" })}`
           )}
         </div>
       ) : null}
@@ -299,21 +305,25 @@ function OpenContentSearchDialog(props: {
                     <button
                       type="button"
                       key={`${match.path}:${match.lineNumber}:${match.resultIndex}`}
-                      ref={match.resultIndex === selectedIndex ? revealHighlightedRow : undefined}
+                      ref={
+                        scrollSelectionIntoView && match.resultIndex === selectedIndex
+                          ? scrollSelectedRowIntoView
+                          : undefined
+                      }
                       className={cn(
                         "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-xs hover:bg-accent/60 disabled:pointer-events-none",
                         match.resultIndex === selectedIndex &&
                           "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                       )}
                       disabled={!canOpenMatches}
-                      onMouseEnter={(event) => {
-                        noteHoveredRow(event.currentTarget);
+                      onMouseEnter={() => {
+                        setScrollSelectionIntoView(false);
                         setSelectedIndex(match.resultIndex);
                       }}
                       onClick={() => openMatch(match)}
                     >
                       <span
-                        className="shrink-0 text-right tabular-nums text-muted-foreground"
+                        className="shrink-0 text-right tabular-nums text-muted-foreground/70"
                         style={{ width: lineNumberWidth }}
                       >
                         {match.lineNumber}

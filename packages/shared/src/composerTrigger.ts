@@ -1,4 +1,3 @@
-import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
@@ -87,7 +86,7 @@ function isPathWord(
 }
 
 // News style writes millions, billions and trillions as `$40mn`, `£1.2bn` and `$3tn`.
-const AMOUNT = String.raw`[0-9][0-9,._]*(?:[kK]|[mMbBtT][nN]?|[eE][0-9]+)?`;
+const AMOUNT = String.raw`[0-9][0-9,._]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
 const CURRENCY_AMOUNT_QUERY = new RegExp(
   String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[A-Za-z]*|%)?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?)*~"'«“‘‹’”»›…]*$`,
   "u",
@@ -102,22 +101,9 @@ function isCurrencyAmountQuery(query: string): boolean {
   return CURRENCY_AMOUNT_QUERY.test(query);
 }
 
-const TRAILING_LINE_REFERENCE_CHAR = /^[^\p{L}\p{N}_/\\]$/u;
-const LINE_REFERENCE_NUMBERS = /^\d+(?:-\d+)?$/;
-
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
 function isLineReferenceQuery(query: string): boolean {
-  const chars = [...query];
-  while (chars.length > 0 && TRAILING_LINE_REFERENCE_CHAR.test(chars.at(-1)!)) {
-    chars.pop();
-  }
-  const trimmed = chars.join("");
-  const colonIndex = trimmed.lastIndexOf(":");
-  return (
-    colonIndex > 0 &&
-    trimmed[colonIndex - 1] !== ":" &&
-    LINE_REFERENCE_NUMBERS.test(trimmed.slice(colonIndex + 1))
-  );
+  return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
 }
 
 function detectComposerPullRequestTrigger(token: string, cursor: number) {
@@ -157,33 +143,24 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
   };
 }
 
-// File chips also start right after full-width punctuation, as in `请看，@src`.
-const SCRIPT_PUNCTUATION_END = new RegExp(String.raw`${SCRIPT_PUNCTUATION.source}$`, "u");
+// File chips also start right after full-width punctuation, as in `请看，@src`, so a later
+// `，@` begins the next mention while full-width marks inside a file name stay in the query.
+const PATH_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
+  "u",
+);
 
 function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
-  let searchFrom = token.length - 1;
-  let checkedEnd = token.length;
-  while (searchFrom >= 0) {
-    const atIndex = token.lastIndexOf("@", searchFrom);
-    if (atIndex < 0) return null;
-    if (/\s/.test(token.slice(atIndex + 1, checkedEnd))) return null;
-    if (
-      atIndex === 0 ||
-      SCRIPT_PUNCTUATION_END.test(token.slice(Math.max(0, atIndex - 2), atIndex))
-    ) {
-      const query = token.slice(atIndex + 1);
-      if (isLineReferenceQuery(query)) return null;
-      return {
-        kind: "path" as const,
-        query,
-        rangeStart: tokenStart + atIndex,
-        rangeEnd: cursor,
-      };
-    }
-    checkedEnd = atIndex;
-    searchFrom = atIndex - 1;
-  }
-  return null;
+  const match = PATH_TRIGGER_PATTERN.exec(token);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  if (isLineReferenceQuery(query)) return null;
+  return {
+    kind: "path" as const,
+    query,
+    rangeStart: tokenStart + match.index,
+    rangeEnd: cursor,
+  };
 }
 
 const WHITESPACE_SCAN_CHUNK = 1024;
@@ -255,25 +232,13 @@ export function isSlashCommand(message: {
   return message.attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim());
 }
 
-/** `/clear` or its Claude Code aliases `/reset` and `/new`, alone, arm a fresh session. */
+/** `/clear` as the whole message arms a fresh session instead of sending. */
 export function isClearComposerCommand(text: string): boolean {
-  return /^\/(?:clear|reset|new)\s*$/i.test(text.trim());
+  return /^\/clear\s*$/i.test(text.trim());
 }
 
-/**
- * `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. Context added to an
- * empty composer lands before the command, so leading references go with the prompt.
- */
+/** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const leading: string[] = [];
-  let commandStart = 0;
-  for (const reference of collectComposerContextReferences(text)) {
-    if (text.slice(commandStart, reference.start).trim() !== "") break;
-    leading.push(reference.source);
-    commandStart = reference.end;
-  }
-  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.slice(commandStart).trim());
-  if (!match) return null;
-  const prompt = trimMessageText(match[1] ?? "");
-  return { prompt: [...leading, prompt].filter(Boolean).join(" ") };
+  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }

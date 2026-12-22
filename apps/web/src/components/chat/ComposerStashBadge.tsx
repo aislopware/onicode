@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { BookmarkIcon } from "~/icons";
+import { BookmarkIcon } from "lucide-react";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";
@@ -22,7 +22,7 @@ export const ComposerStashBadge = memo(function ComposerStashBadge(props: {
       className={cn(
         "text-muted-foreground",
         pulsed &&
-          "animate-stash-pulse-count transition-[opacity,translate] duration-200 ease-out-quint starting:translate-y-0.5 starting:opacity-0 motion-reduce:transition-none",
+          "animate-stash-pulse-count transition-[opacity,translate] duration-180 ease-out starting:translate-y-0.5 starting:opacity-0 motion-reduce:transition-none",
       )}
     >
       {props.count}

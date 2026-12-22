@@ -29,11 +29,7 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "node-addon-api",
   "bufferutil",
   "utf-8-validate",
-  "@oxc-parser/",
 ] as const;
-
-// Code mode: oxc loads its native binding. Exact names, since a prefix would also take others.
-const CODE_MODE_RUNTIME_DEPENDENCIES = ["oxc-parser", "@oxc-project/types"] as const;
 
 // Match Cursor dependency boundaries so zod does not externalize zod-to-json-schema.
 const CURSOR_RUNTIME_DEPENDENCIES = [
@@ -51,9 +47,7 @@ const CURSOR_RUNTIME_DEPENDENCIES = [
 export function isRuntimeExternalCliDependency(id: string): boolean {
   return (
     CLI_RUNTIME_EXTERNAL_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
-    [...CURSOR_RUNTIME_DEPENDENCIES, ...CODE_MODE_RUNTIME_DEPENDENCIES].some(
-      (name) => id === name || id.startsWith(`${name}/`),
-    )
+    CURSOR_RUNTIME_DEPENDENCIES.some((name) => id === name || id.startsWith(`${name}/`))
   );
 }
 

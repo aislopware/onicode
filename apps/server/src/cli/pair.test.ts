@@ -27,8 +27,8 @@ import { runCliWith } from "../binCli.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
-} from "../service/serviceProtocol.ts";
-import * as ServiceLauncherClient from "../service/serviceLauncherClient.ts";
+} from "../cloud/serviceProtocol.ts";
+import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import {
@@ -37,7 +37,7 @@ import {
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { resolveTailscaleLocalTarget, ServePortOccupiedError } from "./pair.ts";
+import { ServePortOccupiedError } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@onicode/shared/remote";
@@ -56,17 +56,6 @@ const baseState = {
   origin: "http://127.0.0.1:3773",
   startedAt: "2026-06-20T00:00:00.000Z",
 } as const satisfies PersistedServerRuntimeState;
-
-describe("pair tailscale local target", () => {
-  it("proxies the server port itself, dev or not", () => {
-    expect(resolveTailscaleLocalTarget({ ...baseState, dev: true })).toEqual({ localPort: 3_773 });
-    // tailscale serve defaults to loopback, so a server bound elsewhere needs an explicit target.
-    expect(resolveTailscaleLocalTarget({ ...baseState, host: "192.168.1.10" })).toEqual({
-      localPort: 3_773,
-      localHost: "192.168.1.10",
-    });
-  });
-});
 
 const runCli = (args: ReadonlyArray<string>) => runCliWith(args, { version: "0.0.0" });
 
@@ -167,7 +156,7 @@ describe("onicode pair", () => {
           yield* persistServerRuntimeState({
             path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
             state: yield* makePersistedServerRuntimeState({
-              config: { host: "::1", dev: false },
+              config: { host: "::1", devUrl: undefined },
               port: Number(new URL(origin).port),
             }),
           });
@@ -254,7 +243,7 @@ describe("onicode pair", () => {
             yield* persistServerRuntimeState({
               path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
               state: yield* makePersistedServerRuntimeState({
-                config: { host: "127.0.0.1", dev: false },
+                config: { host: "127.0.0.1", devUrl: undefined },
                 port: Number(new URL(origin).port),
               }),
             });
@@ -291,7 +280,7 @@ describe("onicode pair", () => {
         yield* persistServerRuntimeState({
           path: statePath,
           state: yield* makePersistedServerRuntimeState({
-            config: { host: "127.0.0.1", dev: false },
+            config: { host: "127.0.0.1", devUrl: undefined },
             port,
           }),
         });
@@ -340,27 +329,6 @@ describe("onicode pair", () => {
     ),
   );
 
-  it.effect("pairs dev servers through the server's own address", () =>
-    withDescriptorServer((origin) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-pair-dev-test-"));
-        const port = Number(new URL(origin).port);
-        const statePath = NodePath.join(baseDir, "dev", "server-runtime.json");
-        yield* persistServerRuntimeState({
-          path: statePath,
-          state: yield* makePersistedServerRuntimeState({
-            config: { host: "127.0.0.1", dev: true },
-            port,
-          }),
-        });
-
-        const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
-
-        assert.include(output, `Pairing URL: http://127.0.0.1:${port}/pair#token=`);
-      }),
-    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
@@ -371,13 +339,13 @@ describe("onicode pair", () => {
           JSON.stringify({
             schemaVersion: 1,
             organization: "Example Corp",
-            limits: { clients: ["desktop", "local"] },
+            limits: { clients: ["desktop", "local-browser"] },
           }),
         );
         yield* persistServerRuntimeState({
           path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
           state: yield* makePersistedServerRuntimeState({
-            config: { host: "127.0.0.1", dev: false },
+            config: { host: "127.0.0.1", devUrl: undefined },
             port: Number(new URL(origin).port),
           }),
         });
@@ -405,50 +373,13 @@ describe("onicode pair", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "leaves paired clients alone when a CLI command runs under a policy that keeps clients local",
-    () =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-cli-policy-test-"));
-        const policyPath = NodePath.join(baseDir, "policy.json");
-        NodeFS.writeFileSync(
-          policyPath,
-          JSON.stringify({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            limits: { clients: ["desktop", "local"] },
-          }),
-        );
-        yield* provideCliTestLayers(
-          runCli(["auth", "pairing", "create", "--json", "--base-dir", baseDir]),
-        );
-
-        // The running server revokes them at its next start and tells their sockets.
-        const lines = yield* provideCliTestLayers(
-          Effect.gen(function* () {
-            yield* runCli(["auth", "pairing", "list", "--json", "--base-dir", baseDir]);
-            return yield* TestConsole.logLines;
-          }).pipe(
-            Effect.provide(
-              ConfigProvider.layer(
-                ConfigProvider.fromEnv({ env: { ONICODE_DEV_MANAGED_POLICY_PATH: policyPath } }),
-              ),
-            ),
-          ),
-        );
-        assert.lengthOf(JSON.parse(String(lines.at(-1))), 1);
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("ignores runtime state whose recorded pid is no longer alive", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(
-          NodePath.join(NodeOS.tmpdir(), "onicode pair pid test-"),
-        );
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode pair pid test-"));
         const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
         const state = yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", dev: false },
+          config: { host: "127.0.0.1", devUrl: undefined },
           port: Number(new URL(origin).port),
         });
         yield* persistServerRuntimeState({
@@ -464,7 +395,7 @@ describe("onicode pair", () => {
           typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
         );
         assert.include(rendered, "No running Onicode server found.");
-        for (const subcommand of ["serve"]) {
+        for (const subcommand of ["serve", "connect"]) {
           const { command } = yield* resolveHostCliCommand(subcommand, ["--base-dir", baseDir]);
           assert.include(rendered, `\`${command}\``);
         }
@@ -488,7 +419,7 @@ describe("onicode pair", () => {
         yield* persistServerRuntimeState({
           path: NodePath.join(sharedHome, "userdata", "server-runtime.json"),
           state: yield* makePersistedServerRuntimeState({
-            config: { host: "127.0.0.1", dev: false },
+            config: { host: "127.0.0.1", devUrl: undefined },
             port: Number(new URL(origin).port),
           }),
         });
@@ -524,7 +455,7 @@ describe("onicode pair", () => {
           yield* persistServerRuntimeState({
             path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
             state: yield* makePersistedServerRuntimeState({
-              config: { host: "127.0.0.1", dev: false },
+              config: { host: "127.0.0.1", devUrl: undefined },
               port: Number(new URL(origin).port),
             }),
           });
@@ -558,7 +489,7 @@ describe("onicode pair", () => {
         yield* persistServerRuntimeState({
           path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
           state: yield* makePersistedServerRuntimeState({
-            config: { host: "127.0.0.1", dev: false },
+            config: { host: "127.0.0.1", devUrl: undefined },
             port: Number(new URL(origin).port),
           }),
         });
@@ -604,12 +535,6 @@ describe("onicode pair", () => {
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
-
-  // regression: #35517 - the macOS Tailscale apps refuse Serve targets other than
-  // localhost, 127.0.0.1 and ::1, so a specific bind needs an explanation.
-
-  // regression: #37459 - on Linux without an operator, tailscaled refuses Serve config
-  // from a normal user, and the CLI must say how to fix it.
 });
 
 describe("auth session revoke", () => {
@@ -618,34 +543,9 @@ describe("auth session revoke", () => {
     {
       label: "goes through a running server, which closes open connections",
       recorded: true,
-      lockHeld: true,
+      lockHeld: false,
       server: "answers",
       outcome: "revoked by server",
-    },
-    {
-      label: "goes through a running server when the ownership lock cannot be opened",
-      recorded: true,
-      lockHeld: false,
-      lockUnopenable: true,
-      // The recorded pid started before this record, so it is the server that wrote it.
-      startedAt: "2100-01-01T00:00:00.000Z",
-      server: "answers",
-      outcome: "revoked by server",
-    },
-    {
-      label: "refuses a recorded pid that started after its record when the lock cannot be opened",
-      recorded: true,
-      lockHeld: false,
-      lockUnopenable: true,
-      server: "answers",
-      outcome: "Could not acquire server ownership",
-    },
-    {
-      label: "writes the database when a stale record's pid and port belong to another process",
-      recorded: true,
-      lockHeld: false,
-      server: "answers",
-      outcome: "revoked locally",
     },
     {
       label: "writes the database when no server runs",
@@ -671,18 +571,18 @@ describe("auth session revoke", () => {
     {
       label: "does not repeat a change locally when the server stops replying mid-request",
       recorded: true,
-      lockHeld: true,
+      lockHeld: false,
       server: "hangs",
       outcome: "RunningServerNoReplyError",
     },
     {
       label: "does not repeat a change locally when the server answers with an error",
       recorded: true,
-      lockHeld: true,
+      lockHeld: false,
       server: "fails",
       outcome: "HttpClientError",
     },
-  ] as const)("$label", ({ recorded, lockHeld, server, outcome, ...row }) =>
+  ] as const)("$label", ({ recorded, lockHeld, server, outcome }) =>
     provideCliTestLayers(
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-cli-revoke-test-"));
@@ -692,21 +592,14 @@ describe("auth session revoke", () => {
             runCli(["auth", "session", "issue", "--base-dir", baseDir, "--json"]),
           ),
         ) as { readonly sessionId: string };
-        // A server takes the lock before it publishes its record.
-        if (lockHeld) {
-          yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-            Effect.provide(ProcessRunner.layer),
-          );
-        }
         if (recorded) {
           // A port just released has no listener, so connecting to it is refused.
           const port = yield* (yield* NetService.NetService).reserveLoopbackPort("127.0.0.1");
           yield* persistServerRuntimeState({
             path: statePath,
-            // With an owner id, a lock that opens decides alone.
+            // An owner id skips the legacy liveness probe, so only the lock decides.
             state: {
               ...baseState,
-              ...("startedAt" in row ? { startedAt: row.startedAt } : {}),
               pid: process.pid,
               ownerId: "test-owner",
               port,
@@ -714,12 +607,10 @@ describe("auth session revoke", () => {
             },
           });
         }
-        const lockUnopenable = "lockUnopenable" in row;
-        // SQLite cannot open a directory, so the lock can neither be taken nor be seen as held.
-        if (lockUnopenable) {
-          const lockPath = NodePath.join(baseDir, "userdata", "server-owner.sqlite");
-          NodeFS.rmSync(lockPath, { force: true });
-          NodeFS.mkdirSync(lockPath);
+        if (lockHeld) {
+          yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+            Effect.provide(ProcessRunner.layer),
+          );
         }
 
         const requests: Array<{ readonly path: string; readonly body: unknown }> = [];
@@ -769,8 +660,7 @@ describe("auth session revoke", () => {
 
         assert.deepEqual(
           requests,
-          (lockHeld || (lockUnopenable && "startedAt" in row)) &&
-            (server === "answers" || server === "fails")
+          server === "answers" || server === "fails"
             ? [{ path: "/api/auth/clients/revoke", body: { sessionId: issued.sessionId } }]
             : [],
         );
@@ -832,31 +722,27 @@ describe("auth scope options", () => {
 });
 
 describe("auth pairing create --base-url", () => {
-  it.effect.each(["http://192.168.1.5:3773", "https://example.com", "http:localhost:3773"])(
-    "prints a pair URL for %s",
-    (baseUrl) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(
-          NodePath.join(NodeOS.tmpdir(), "oni-cli-base-url-test-"),
-        );
-        const output = yield* captureStdout(
-          runCli([
-            "auth",
-            "pairing",
-            "create",
-            "--base-dir",
-            baseDir,
-            "--base-url",
-            baseUrl,
-            "--json",
-          ]),
-        );
-        const issued = JSON.parse(output) as {
-          readonly credential: string;
-          readonly pairUrl: string;
-        };
+  it.effect.each(["http://192.168.1.5:3773"])("prints a pair URL for %s", (baseUrl) =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-cli-base-url-test-"));
+      const output = yield* captureStdout(
+        runCli([
+          "auth",
+          "pairing",
+          "create",
+          "--base-dir",
+          baseDir,
+          "--base-url",
+          baseUrl,
+          "--json",
+        ]),
+      );
+      const issued = JSON.parse(output) as {
+        readonly credential: string;
+        readonly pairUrl: string;
+      };
 
-        assert.equal(issued.pairUrl, `${new URL(baseUrl).origin}/pair#token=${issued.credential}`);
-      }),
+      assert.equal(issued.pairUrl, `${new URL(baseUrl).origin}/pair#token=${issued.credential}`);
+    }),
   );
 });

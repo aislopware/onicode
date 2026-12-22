@@ -15,7 +15,7 @@ import {
 } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
-import { Trash2Icon } from "~/icons";
+import { Trash2Icon } from "lucide-react";
 
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
@@ -222,7 +222,7 @@ function ProviderSetupActions({
   }
 
   return (
-    <div className="divide-y divide-border">
+    <div className="divide-y divide-border/50">
       {/* Keep the live region first so sibling divider rules do not add a divider after the last visible
        * row. */}
       <p className="sr-only" role="status">

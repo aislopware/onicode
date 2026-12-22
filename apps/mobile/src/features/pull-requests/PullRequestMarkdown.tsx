@@ -5,7 +5,6 @@ import {
 import { markdownTaskMarkerOffset } from "@onicode/shared/markdownTaskList";
 import type { ReactNode } from "react";
 import { View } from "react-native";
-import { StackActions, useNavigation } from "@react-navigation/native";
 import { useProject } from "../../state/entities";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import {
@@ -16,9 +15,7 @@ import {
 import { videoMimeType } from "@onicode/shared/video";
 import { createContext, useContext, useMemo, useState } from "react";
 import {
-  changeRequestFileBase,
   changeRequestReferenceAutolinker,
-  resolveChangeRequestFileHref,
   resolveChangeRequestMediaUrl,
   withHttpsScheme,
 } from "@onicode/client-runtime/pull-request-references";
@@ -29,7 +26,6 @@ import {
 import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { pullRequestFileLinkRoute } from "../../lib/pullRequestNavigation";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { markdownImageSources } from "../../lib/markdownImageSources";
@@ -51,23 +47,10 @@ const AutolinksContext = createContext<((text: string) => ReadonlyArray<Referenc
 const LineBreaksContext = createContext(false);
 const GithubEmojiContext = createContext(false);
 const ChangeRequestUrlContext = createContext<string | null>(null);
-const FileLinkCheckoutContext = createContext<Parameters<typeof pullRequestFileLinkRoute>[1]>(null);
-const FileBaseContext = createContext<string | null>(null);
 
 export function PullRequestMarkdownRepository(props: {
   /** The change request the markdown belongs to, whose host decides what its text links. */
-  readonly changeRequest:
-    | {
-        readonly provider: string;
-        readonly url: string;
-        /** The checkout the server read it through, where its file links open. */
-        readonly workspaceRoot?: string | undefined;
-        readonly borrowedCheckout?: boolean | undefined;
-        /** Path links the checkout cannot open show on the forge at this commit. */
-        readonly headSha?: string | undefined;
-      }
-    | null
-    | undefined;
+  readonly changeRequest: { readonly provider: string; readonly url: string } | null | undefined;
   readonly params: PullRequestParams;
   readonly children: ReactNode;
 }) {
@@ -87,29 +70,12 @@ export function PullRequestMarkdownRepository(props: {
   const media = cwd
     ? { environmentId: target.environmentId, cwd, repository: target.input.repository }
     : null;
-  const workspaceRoot = props.changeRequest?.workspaceRoot;
-  const fileLinkCheckout =
-    workspaceRoot === undefined
-      ? null
-      : {
-          environmentId: props.params.environmentId,
-          workspaceRoot,
-          borrowedCheckout: props.changeRequest?.borrowedCheckout,
-        };
-  const fileBase =
-    props.changeRequest && (fileLinkCheckout === null || fileLinkCheckout.borrowedCheckout)
-      ? changeRequestFileBase(props.changeRequest)
-      : null;
   return (
     <AutolinksContext value={autolinks}>
-      <GithubEmojiContext value={provider === "github" || provider === "gitlab"}>
+      <GithubEmojiContext value={provider === "github"}>
         <LineBreaksContext value={lineBreaks}>
           <ChangeRequestUrlContext value={url ?? null}>
-            <FileLinkCheckoutContext value={fileLinkCheckout}>
-              <FileBaseContext value={fileBase}>
-                <PullRequestMediaContext value={media}>{props.children}</PullRequestMediaContext>
-              </FileBaseContext>
-            </FileLinkCheckoutContext>
+            <PullRequestMediaContext value={media}>{props.children}</PullRequestMediaContext>
           </ChangeRequestUrlContext>
         </LineBreaksContext>
       </GithubEmojiContext>
@@ -279,13 +245,8 @@ function PullRequestMarkdownContent(props: {
   const changeRequestUrl = useContext(ChangeRequestUrlContext);
   const resolveMediaUrl = (href: string) => resolvePullRequestMediaUrl(href, changeRequestUrl);
   const openPullRequest = useOpenPullRequest();
-  const fileLinkCheckout = useContext(FileLinkCheckoutContext);
-  const fileBase = useContext(FileBaseContext);
-  const navigation = useNavigation();
   const openLink = (href: string) => {
-    const file = pullRequestFileLinkRoute(href, fileLinkCheckout);
-    if (file === null) void openPullRequest(resolveChangeRequestFileHref(href, fileBase) ?? href);
-    else navigation.dispatch(StackActions.push("NewTaskFile", file));
+    void openPullRequest(href);
   };
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const renderImage: MarkdownImageRenderer = (image) => (

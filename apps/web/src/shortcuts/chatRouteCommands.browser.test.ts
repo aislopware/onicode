@@ -63,7 +63,7 @@ function selectThread(threadKey: string) {
 
 describe("chat route commands", () => {
   it("stays out of the way off the chat route and under modal pages", () => {
-    const { router, navigate } = routerAt([{ routeId: "__root__", pathname: "/welcome" }]);
+    const { router, navigate } = routerAt([{ routeId: "__root__", pathname: "/pair" }]);
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
     stack.defer(() => useThreadSelectionStore.getState().clearSelection());

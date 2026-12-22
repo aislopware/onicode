@@ -7,11 +7,8 @@ import {
   type McpGatewaySignInCompleteInput,
   type McpGatewaySignInStartResult,
   type McpServerConfig,
-  type McpServerProjectOverride,
   type McpServerTransport,
   type McpServerName,
-  type ProjectId,
-  type ProviderInstanceId,
   type ServerSettings as ServerSettingsValue,
   mcpServerTransportSummary,
   mcpServerVariableRecord,
@@ -21,9 +18,11 @@ import {
   type ProviderMcpSignInCompleteResult,
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
+  type ProjectId,
   type ServerSettingsError,
   type ThreadId,
 } from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -33,45 +32,28 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
+import {
+  environmentReferenceNames,
+  expandEnvironmentReferences,
+} from "../mcp/mcpEnvironmentReferences.ts";
+import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
+import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
-import { resolveEnvironmentReferencesKeepUnset } from "../mcp/mcpEnvironmentReferences.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
-import { resolveAgentTools, withPluginServers } from "../mcp/resolveAgentTools.ts";
-import { EMPTY_PLUGIN_TOOLS } from "../plugins/PluginMcpServers.ts";
-import { PluginService } from "../plugins/PluginService.ts";
+import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
-export type McpServerSave = {
-  readonly threadId: ThreadId | undefined;
-  readonly name: McpServerName;
-} & (
-  | { readonly projectId?: undefined; readonly config: McpServerConfig | null }
-  | { readonly projectId: ProjectId; readonly config: McpServerProjectOverride | null }
-);
-
 /**
- * One scope's server about to change: the environment's, or with `saving` that project's own. A
- * project entry without a transport has no address of its own.
- */
-interface ServerChange {
-  readonly current: ServerSettingsValue;
-  readonly saving: ProjectId | undefined;
-  readonly name: string;
-  readonly before: McpServerTransport | undefined;
-  readonly after: McpServerTransport | undefined;
-}
-
-/**
- * Signs an MCP server in for a thread. A server the thread's scripts reach through code mode is
- * signed in by Onicode, which keeps the token; any other goes through the agent's own sign-in, and
- * the agent keeps the credential. Neither starts a session.
+ * Signs an agent's MCP server in through the session that reported it needs
+ * one. Agents keep the credential themselves, so this never starts a session.
+ * With the Labs MCP gateway, Onicode signs a server it can relay in itself and keeps the token.
  */
 export class McpSignIn extends Context.Service<
   McpSignIn,
@@ -83,7 +65,7 @@ export class McpSignIn extends Context.Service<
       input: ProviderMcpSignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
     /**
-     * The environment's servers as code mode reaches them, or one project's own, for
+     * The environment's servers as the gateway sees them, or one project's own, for
      * Settings → Tools. No secrets.
      */
     readonly gatewayServers: (
@@ -98,18 +80,21 @@ export class McpSignIn extends Context.Service<
     readonly gatewaySignInComplete: (
       input: McpGatewaySignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
-    /** Forgets Onicode's sign-in; scripts that reach the server are asked to sign in again. */
+    /** Forgets Onicode's sign-in; agents routed to the server are asked to sign in again. */
     readonly gatewaySignOut: (
       input: McpGatewaySignOutInput,
     ) => Effect.Effect<void, ProviderMcpSignInError>;
     /**
-     * Saves an environment server, or with `projectId` a project's own; `null` removes it. A stale
-     * grant at the new address goes first; the old address is signed out after, unless another
-     * scope's server there still uses it. An OAuth server asks the agent's thread to sign in.
+     * Saves one of the environment's servers for an agent, `null` removing it. A grant left at an
+     * address it newly takes goes first, so a failure stops the save; a removed or changed
+     * address is signed out after it, and a server that signs in with OAuth asks the agent's
+     * thread for a sign-in. A save settings refuse, such as under a policy lock, changes nothing.
      */
-    readonly saveServer: (
-      input: McpServerSave,
-    ) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
+    readonly saveServer: (input: {
+      readonly threadId: ThreadId | undefined;
+      readonly name: McpServerName;
+      readonly config: McpServerConfig | null;
+    }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
   }
 >()("onicode/mcpApps/McpSignIn") {}
 
@@ -122,7 +107,7 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
-  const pool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
+  const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
 
@@ -130,101 +115,61 @@ const make = Effect.gen(function* () {
 
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
-  const pluginsService = yield* Effect.serviceOption(PluginService);
-  const readPluginSessionTools = Option.isSome(pluginsService)
-    ? pluginsService.value.sessionTools
-    : Effect.succeed(EMPTY_PLUGIN_TOOLS);
-  const expansion = (servers: ReadonlyArray<ResolvedMcpServer>) =>
-    resolveEnvironmentReferencesKeepUnset(servers, spawner);
-  const expanded = (servers: ReadonlyArray<ResolvedMcpServer>) =>
-    expansion(servers).pipe(Effect.map((result) => result.servers));
+  /**
+   * Servers with `${NAME}` references expanded as agents' sessions expand them, so Onicode signs in to
+   * the address agents reach. One whose variable isn't set keeps its references.
+   */
+  const expanded = Effect.fn("McpSignIn.expanded")(function* (
+    servers: ReadonlyArray<ResolvedMcpServer>,
+  ) {
+    const names = environmentReferenceNames(servers);
+    if (names.length === 0) return servers;
+    const environment = yield* HostProcess.Environment;
+    const unset = names.filter((name) => environment[name] === undefined);
+    const shell: Partial<Record<string, string>> =
+      unset.length === 0 || Option.isNone(spawner)
+        ? {}
+        : yield* readLoginShellVariables(unset).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+            Effect.orElseSucceed(() => ({})),
+          );
+    const lookup = (name: string) => environment[name] ?? shell[name];
+    // One at a time, so each result lines up with its input even when names repeat.
+    return servers.map(
+      (server) => expandEnvironmentReferences([server], lookup).servers[0] ?? server,
+    );
+  });
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const notices = yield* McpSignInNotices.McpSignInNotices;
-  /** The server as code mode reaches it for this thread's scripts, when they use it. */
-  const codeModeServer = (threadId: ThreadId, server: string) =>
-    Option.isNone(pool) ? Effect.undefined : pool.value.signInTarget(threadId, server);
-  const codeModeServerChanged = (server: string) =>
-    Option.isNone(pool) ? Effect.void : pool.value.serverChanged(server);
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  /** A sign-in clears the server's startup failure and turns its notice back on. */
   const signedIn = Effect.fn("McpSignIn.signedIn")(
-    function* (
-      server: string,
-      target?: ProviderMcpSignInStartInput & {
-        readonly owner: "onicode" | "agent";
-        readonly instanceId?: ProviderInstanceId;
-      },
-      projectId?: ProjectId,
-    ) {
-      if (target === undefined) {
-        yield* mcpSessions.clearStartupFailures(
-          (entry) =>
-            entry.name === server &&
-            (projectId !== undefined
-              ? entry.definedBy === "project" && entry.projectId === projectId
-              : entry.definedBy === "settings"),
-        );
-      } else {
-        const session = yield* mcpSessions.read(target.threadId);
-        let scope =
-          session !== undefined
-            ? McpProviderSessions.startupFailureScope(session, server)
-            : undefined;
-        // A code-mode sign-in can finish after the thread's provider session idled out; recover
-        // the Onicode scope from the thread's project and current settings.
-        if (scope === undefined && target.owner === "onicode" && Option.isSome(settings)) {
-          const read = yield* Effect.all([
-            settings.value.getSettings,
-            projections.getThreadShell(target.threadId),
-          ]).pipe(Effect.option);
-          if (Option.isSome(read)) {
-            const [current, thread] = read.value;
-            const projectId = thread?.projectId ?? null;
-            const projectOwn =
-              projectId !== null &&
-              current.projectSettingsOverrides[projectId]?.mcpServers?.[server]?.transport !==
-                undefined;
-            scope = projectOwn
-              ? { definedBy: "project", projectId }
-              : { definedBy: "settings", projectId: null };
-          }
-        }
-        const effectiveScope = scope ?? McpProviderSessions.startupFailureScope(undefined, server);
-        const instanceId = target.instanceId ?? session?.providerInstanceId;
-        yield* mcpSessions.clearStartupFailures((entry) => {
-          if (entry.name !== server) return false;
-          if (
-            entry.signIn?.threadId === target.threadId &&
-            entry.signIn.providerThreadId === target.providerThreadId
-          ) {
-            return true;
-          }
-          if (entry.signIn === undefined) return false;
-          if (target.owner === "onicode") {
-            return (
-              scope !== undefined &&
-              entry.definedBy === scope.definedBy &&
-              entry.projectId === scope.projectId
-            );
-          }
-          return (
-            instanceId !== undefined &&
-            entry.instanceId === instanceId &&
-            entry.definedBy === effectiveScope.definedBy &&
-            entry.projectId === effectiveScope.projectId
-          );
-        });
-      }
+    function* (server: string, target: ProviderMcpSignInStartInput | McpGatewayServerInput) {
+      yield* mcpSessions.clearStartupFailures(
+        (entry) =>
+          entry.name === server &&
+          (!("threadId" in target)
+            ? target.projectId === undefined
+              ? entry.definedBy === "settings"
+              : entry.definedBy === "project" && entry.projectId === target.projectId
+            : entry.signIn?.threadId === target.threadId &&
+              entry.signIn.providerThreadId === target.providerThreadId),
+      );
       if (Option.isNone(settings)) return;
       const current = yield* settings.value.getSettings;
       if (current.dismissedMcpSignIns.includes(server)) {
         yield* settings.value.updateSettings({
-          setMcpSignInDismissals: [{ server, dismissed: false }],
+          dismissedMcpSignIns: current.dismissedMcpSignIns.filter((name) => name !== server),
         });
       }
     },
     Effect.ignoreCause({ log: true }),
   );
+  const gatewayEnabled = Option.isNone(settings)
+    ? Effect.succeed(false)
+    : settings.value.getSettings.pipe(
+        Effect.map((current) => current.mcpGatewayEnabled),
+        Effect.orElseSucceed(() => false),
+      );
   /**
    * Who runs each sign-in, fixed when it starts, so completion can't switch owners. Each start
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
@@ -233,24 +178,123 @@ const make = Effect.gen(function* () {
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
-  /** The server, when Onicode signs it in itself rather than the agent: one the thread's scripts reach. */
-  const onicodeTarget = Effect.fn("McpSignIn.onicodeTarget")(function* (
+  /**
+   * The server, when Onicode signs it in itself for the gateway rather than the agent: Labs on now,
+   * and the card's provider thread on the provider instance the gateway routed for.
+   */
+  const gatewayTarget = Effect.fn("McpSignIn.gatewayTarget")(function* (
     input: ProviderMcpSignInStartInput,
   ) {
-    if (Option.isNone(oauth)) return undefined;
-    const server = yield* codeModeServer(input.threadId, input.server);
-    if (server === undefined) return undefined;
-    return server.transport.type === "http" &&
+    if (Option.isNone(gateway) || Option.isNone(oauth) || !(yield* gatewayEnabled)) {
+      return undefined;
+    }
+    const projection = yield* threadManagement.getThreadRecords(input.threadId, [
+      "providerThreads",
+    ]);
+    const providerThread = projection.providerThreads.find(
+      (candidate) => candidate.id === input.providerThreadId,
+    );
+    if (providerThread === undefined) return undefined;
+    const routed = yield* gateway.value.signInTarget(
+      input.threadId,
+      providerThread.providerInstanceId,
+      input.server,
+    );
+    if (Option.isNone(settings)) return undefined;
+    const read = yield* Effect.all([
+      settings.value.getSettings,
+      projections.getThreadShell(input.threadId),
+    ]).pipe(Effect.option);
+    if (Option.isNone(read)) return undefined;
+    const [current, thread] = read.value;
+    // A route was recorded when the session was prepared; the server must still be configured the
+    // same way now. One added since isn't routed yet: signed in, its session reopens with it.
+    // Configured differently since, the route gives way to the server as it is now.
+    const candidate =
+      routed !== undefined && gatewayStillAllows(current, thread, routed)
+        ? routed
+        : gatewayCandidate(current, thread, input.server);
+    if (candidate === undefined || !gatewayStillAllows(current, thread, candidate)) {
+      return undefined;
+    }
+    const [server] = routed === candidate ? [candidate] : yield* expanded([candidate]);
+    return server?.transport.type === "http" &&
       parseCredentialDestination(server.transport.url) !== undefined
       ? { server, oauth: oauth.value }
       : undefined;
   });
 
+  /**
+   * A live process keeps the config it opened with, so an idle one closes and the next message
+   * reopens it through the gateway. A busy one picks the sign-in up when it next reopens.
+   */
+  const reopenThroughGateway = Effect.fn("McpSignIn.reopenThroughGateway")(
+    function* (input: ProviderMcpSignInStartInput) {
+      const projection = yield* threadManagement.getThreadRecords(input.threadId, [
+        "providerThreads",
+      ]);
+      const providerSessionId = projection.providerThreads.find(
+        (candidate) => candidate.id === input.providerThreadId,
+      )?.providerSessionId;
+      if (providerSessionId == null || !(yield* providerSessions.isLive(providerSessionId))) return;
+      // Background tasks, live requests and other threads' work outlive a turn; closing the
+      // process would kill them, so any of those, or a failed check, keeps the session.
+      const unfinished = Effect.gen(function* () {
+        const others = yield* providerSessions.otherWorkingThreads({
+          providerSessionId,
+          threadId: input.threadId,
+        });
+        if (others.length > 0) return true;
+        const records = yield* projections.getThreadRecords(
+          input.threadId,
+          ["runtimeRequests", "providerThreads"],
+          { runtimeRequestStatuses: ["pending"] },
+        );
+        return (
+          records.runtimeRequests.some(
+            (request) =>
+              request.responseCapability.type === "live" &&
+              request.responseCapability.providerSessionId === providerSessionId,
+          ) ||
+          records.providerThreads.some(
+            (providerThread) =>
+              providerThread.providerSessionId === providerSessionId &&
+              (providerThread.pendingBackgroundTasks ?? []).length > 0,
+          )
+        );
+      }).pipe(Effect.orElseSucceed(() => true));
+      const released = yield* providerSessions.releaseUnlessBusy({
+        providerSessionId,
+        ownProviderThreadIds: [],
+        throughRunOrdinal: 0,
+        keepIf: unfinished,
+        reason: "manual_shutdown",
+        detail: `Signed in to ${input.server}; reopening through Onicode's MCP gateway.`,
+      });
+      if (!released) {
+        yield* Effect.logInfo("mcp-sign-in.reopen-deferred", {
+          threadId: input.threadId,
+          server: input.server,
+          reason: "busy",
+        });
+      }
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("mcp-sign-in.reopen-failed", {
+            threadId: input.threadId,
+            server: input.server,
+            cause: Predicate.hasProperty(cause, "_tag") ? cause._tag : "unknown",
+          }),
+        ),
+      ),
+  );
   const stopped = (server: string) =>
     fail(server, "The agent session has ended. Send a message, then sign in again.");
 
   const resolve = Effect.fn("McpSignIn.resolve")(function* (input: ProviderMcpSignInStartInput) {
-    const projection = yield* threadManagement.getLiveThreadRecords(input.threadId, [
+    const projection = yield* threadManagement.getThreadRecords(input.threadId, [
       "providerThreads",
     ]);
     const providerThread = projection.providerThreads.find(
@@ -283,14 +327,21 @@ const make = Effect.gen(function* () {
     function* (input: ProviderMcpSignInStartInput) {
       const key = ownerKey(input);
       owners.delete(key);
-      const target = yield* onicodeTarget(input);
+      const target = yield* gatewayTarget(input);
       if (target !== undefined) {
-        // The agent never sees a server code mode reaches, so it can't sign that one in.
-        const { authorizationUrl } = yield* target.oauth
-          .start(target.server)
-          .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-        owners.set(key, { owner: "onicode" });
-        return { authorizationUrl, signedInAt: null };
+        const started = yield* target.oauth.start(target.server).pipe(Effect.result);
+        if (started._tag === "Success") {
+          owners.set(key, { owner: "onicode" });
+          return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
+        }
+        // Onicode refused where the server sends its sign-in: nothing else may sign it in either.
+        if (started.failure.untrusted === true) {
+          return yield* fail(input.server, started.failure.detail);
+        }
+        // Onicode can't sign this one in; the agent's own sign-in still can, and then the server
+        // stays the agent's rather than the gateway's.
+        const native = yield* resolve(input).pipe(Effect.option);
+        if (Option.isNone(native)) return yield* fail(input.server, started.failure.detail);
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
       owners.set(key, { owner: "agent" });
@@ -298,13 +349,7 @@ const make = Effect.gen(function* () {
         providerThread,
         server: input.server,
       });
-      if (authorizationUrl === null) {
-        yield* signedIn(input.server, {
-          ...input,
-          owner: "agent",
-          instanceId: providerThread.providerInstanceId,
-        });
-      }
+      if (authorizationUrl === null) yield* signedIn(input.server, input);
       return {
         authorizationUrl,
         signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
@@ -316,6 +361,52 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  /**
+   * After Onicode signs a server in: a server already routed takes the new grant on its next request,
+   * but a provider that failed it at startup has to connect it again, in the same session. One the
+   * agent still holds natively needs its session reopened through the gateway.
+   */
+  /** Whether the thread's recorded route to the server still matches its current config. */
+  const routeCurrent = Effect.fn("McpSignIn.routeCurrent")(
+    function* (input: ProviderMcpSignInStartInput) {
+      if (Option.isNone(gateway) || Option.isNone(settings)) return false;
+      const projection = yield* threadManagement.getThreadRecords(input.threadId, [
+        "providerThreads",
+      ]);
+      const providerThread = projection.providerThreads.find(
+        (candidate) => candidate.id === input.providerThreadId,
+      );
+      if (providerThread === undefined) return false;
+      const routed = yield* gateway.value.signInTarget(
+        input.threadId,
+        providerThread.providerInstanceId,
+        input.server,
+      );
+      if (routed === undefined) return false;
+      const [current, thread] = yield* Effect.all([
+        settings.value.getSettings,
+        projections.getThreadShell(input.threadId),
+      ]);
+      return gatewayStillAllows(current, thread, routed);
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+  );
+
+  const connectSignedIn = Effect.fn("McpSignIn.connectSignedIn")(function* (
+    input: ProviderMcpSignInStartInput,
+  ) {
+    const routed = Option.isSome(gateway)
+      ? yield* gateway.value.routes(input.threadId, input.server)
+      : false;
+    // A route recorded for the server as it was configured then would reach the old address.
+    if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
+    const live = yield* resolve(input).pipe(Effect.option);
+    if (Option.isNone(live)) return;
+    const reconnect = live.value.mcpSignIn.reconnect;
+    if (reconnect === undefined) return yield* reopenThroughGateway(input);
+    yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
+  });
+
   const complete = Effect.fn("McpSignIn.complete")(
     function* (input: ProviderMcpSignInCompleteInput) {
       const key = ownerKey(input);
@@ -324,8 +415,8 @@ const make = Effect.gen(function* () {
         if (owners.get(key) === attempt) owners.delete(key);
       };
       if (attempt?.owner === "onicode") {
-        // The thread's scripts must still reach the server.
-        const target = yield* onicodeTarget(input);
+        // Labs, the provider instance and the server must all still route through Onicode.
+        const target = yield* gatewayTarget(input);
         if (target === undefined) {
           forget();
           return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
@@ -334,9 +425,8 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
-        yield* signedIn(input.server, { ...input, owner: "onicode" });
-        // Code mode reads a fresh token for every request, so its agent session stays as it is.
-        yield* codeModeServerChanged(input.server);
+        yield* signedIn(input.server, input);
+        yield* connectSignedIn(input);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
@@ -345,11 +435,7 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
-      yield* signedIn(input.server, {
-        ...input,
-        owner: "agent",
-        instanceId: providerThread.providerInstanceId,
-      });
+      yield* signedIn(input.server, input);
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>
@@ -369,16 +455,11 @@ const make = Effect.gen(function* () {
       enabled: false,
       servers: [] as const,
       switchedOn: new Set<string>(),
-      usedThroughCodeMode: new Set<string>(),
       summaries: new Map<string, string>(),
     };
     if (Option.isNone(settings)) return none;
     // A failed read is reported: an empty list would look like no servers at all.
-    // Plugins' servers sign in like the user's own.
-    const current = withPluginServers(
-      yield* settings.value.getSettings,
-      yield* readPluginSessionTools,
-    );
+    const current = yield* settings.value.getSettings;
     // Every configured server, switched off ones included, so a sign-in they hold can go.
     const switchedOn = new Set(
       resolveAgentTools(current, projectId ?? null).servers.map((server) => server.name),
@@ -390,22 +471,12 @@ const make = Effect.gen(function* () {
     const saved = Object.entries(own)
       .flatMap(([name, { transport }]) => (transport === undefined ? [] : [{ name, transport }]))
       .toSorted((left, right) => left.name.localeCompare(right.name));
-    const { servers, leftOut } = yield* expansion(saved);
+    const servers = yield* expanded(saved);
     // Summaries come from the saved config: an expanded one can hold a variable's secret value.
     const summaries = new Map(
       saved.map((server) => [server.name, mcpServerTransportSummary(server.transport)] as const),
     );
-    // Code-mode sessions route the same servers: switched on and not left out. Without a thread,
-    // no project or thread switch applies.
-    const usedThroughCodeMode = new Set([...switchedOn].filter((name) => !leftOut.has(name)));
-    return {
-      // Onicode is the only MCP path: its grant serves every agent.
-      enabled: true,
-      servers,
-      switchedOn,
-      usedThroughCodeMode,
-      summaries,
-    };
+    return { enabled: current.mcpGatewayEnabled, servers, switchedOn, summaries };
   });
   const serversFor = ({ server, projectId }: McpGatewayServerInput) =>
     configuredServers(projectId).pipe(
@@ -419,14 +490,20 @@ const make = Effect.gen(function* () {
         : `${server} isn't one of this project's servers.`,
     );
 
-  const unavailableReason = (switchedOn: ReadonlySet<string>, server: ResolvedMcpServer) =>
+  const unavailableReason = (
+    enabled: boolean,
+    switchedOn: ReadonlySet<string>,
+    server: ResolvedMcpServer,
+  ) =>
     server.transport.type !== "http"
       ? ("runs-locally" as const)
       : !switchedOn.has(server.name)
         ? ("turned-off" as const)
         : parseCredentialDestination(server.transport.url) === undefined
           ? ("insecure-address" as const)
-          : undefined;
+          : enabled
+            ? undefined
+            : ("labs-off" as const);
 
   /**
    * Signed in, the server is asked for the icon it advertises, as an agent's request would. The
@@ -437,14 +514,11 @@ const make = Effect.gen(function* () {
     holds: boolean,
   ) {
     if (Option.isNone(icons) || server.transport.type !== "http") return undefined;
-    const signedIn = holds && Option.isSome(oauth);
-    // Warm cache hits skip OAuth token reads/refreshes altogether.
-    const cached = yield* icons.value.peekCached(server.transport.url, signedIn, server.name);
-    if (Option.isSome(cached)) return cached.value;
     // A refresh it starts must finish and save, or a rotated token could be lost.
-    const token = signedIn
-      ? yield* oauth.value.accessToken(server).pipe(Effect.uninterruptible)
-      : undefined;
+    const token =
+      holds && Option.isSome(oauth)
+        ? yield* oauth.value.accessToken(server).pipe(Effect.uninterruptible)
+        : undefined;
     return yield* icons.value.iconFor(
       server.transport.url,
       token === undefined
@@ -453,7 +527,6 @@ const make = Effect.gen(function* () {
             ...mcpServerVariableRecord(server.transport.headers),
             authorization: `Bearer ${token}`,
           },
-      server.name,
     );
   });
 
@@ -478,13 +551,12 @@ const make = Effect.gen(function* () {
   const gatewayServers = Effect.fn("McpSignIn.gatewayServers")(function* ({
     projectId,
   }: McpGatewayServersInput) {
-    const { enabled, servers, switchedOn, usedThroughCodeMode, summaries } =
-      yield* configuredServers(projectId);
+    const { enabled, servers, switchedOn, summaries } = yield* configuredServers(projectId);
     const listed = yield* Effect.forEach(
       servers,
       (server) =>
         Effect.gen(function* () {
-          const unavailable = unavailableReason(switchedOn, server);
+          const unavailable = unavailableReason(enabled, switchedOn, server);
           // A grant Onicode holds is a sign-in, through any outage, and it must stay possible to sign
           // out of. Only without one is the server asked: a status check may refresh a held
           // grant, and a timeout cutting that short could lose a rotated token.
@@ -512,7 +584,6 @@ const make = Effect.gen(function* () {
             summary: summaries.get(server.name) ?? "",
             ...(icon === undefined ? {} : { icon }),
             ...(unavailable === undefined ? {} : { unavailable }),
-            ...(usedThroughCodeMode.has(server.name) ? { usedThroughCodeMode: true as const } : {}),
             signIn:
               signIn === "signedIn" && stillHolds
                 ? ("signed-in" as const)
@@ -530,17 +601,20 @@ const make = Effect.gen(function* () {
     return { enabled, servers: listed, ...(projectId === undefined ? {} : { projectId }) };
   });
 
-  /** A server Onicode may sign in to for code mode right now. */
+  /** A server Onicode may sign in to for the gateway right now. */
   const gatewayServer = Effect.fn("McpSignIn.gatewayServer")(function* (
     input: McpGatewayServerInput,
   ) {
     const name = input.server;
-    const { servers, switchedOn } = yield* serversFor(input);
+    const { enabled, servers, switchedOn } = yield* serversFor(input);
     const server = servers.find((candidate) => candidate.name === name);
     if (server === undefined) return yield* notConfigured(input);
-    const unavailable = unavailableReason(switchedOn, server);
+    const unavailable = unavailableReason(enabled, switchedOn, server);
+    if (unavailable === "labs-off") {
+      return yield* fail(name, "Turn on Labs → MCP gateway to sign servers in here.");
+    }
     if (unavailable !== undefined || Option.isNone(oauth)) {
-      return yield* fail(name, `Onicode can't sign ${name} in.`);
+      return yield* fail(name, `Onicode can't sign ${name} in for the gateway.`);
     }
     return { server, oauth: oauth.value };
   });
@@ -562,40 +636,62 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    yield* signedIn(input.server, undefined, input.projectId);
-    yield* codeModeServerChanged(input.server);
+    yield* signedIn(input.server, input);
+    // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
+    // best effort: one that can't still picks the sign-in up when it next opens.
+    if (Option.isSome(gateway)) {
+      const threads = yield* gateway.value.threadsOffering(input.server);
+      yield* Effect.forEach(
+        threads,
+        (threadId) =>
+          threadManagement.getThreadRecords(threadId, ["providerThreads"]).pipe(
+            Effect.flatMap((records) =>
+              Effect.forEach(
+                records.providerThreads.filter((thread) => thread.providerSessionId != null),
+                // Each on its own: one session that can't reconnect doesn't hold the rest back.
+                (thread) =>
+                  Effect.gen(function* () {
+                    // Only a session whose server this grant serves: a project's same-named
+                    // server at another address or client is left alone.
+                    const candidate = yield* gateway.value.signInTarget(
+                      threadId,
+                      thread.providerInstanceId,
+                      input.server,
+                    );
+                    if (candidate === undefined || !(yield* client.holdsToken(candidate))) return;
+                    yield* connectSignedIn({
+                      threadId,
+                      providerThreadId: thread.id,
+                      server: input.server,
+                    });
+                  }).pipe(Effect.ignoreCause),
+                { discard: true },
+              ),
+            ),
+            Effect.ignoreCause,
+          ),
+        { discard: true },
+      );
+    }
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
 
-  /**
-   * Whether a server of this name in another scope than the one being saved sits at this address
-   * and can use Onicode's grant there: the environment's own when a project's is saved, and every
-   * other project's own. Both sides are compared expanded: `${MCP_URL}` and the address it names
-   * are one server.
-   */
-  const othersUse = Effect.fn("McpSignIn.othersUse")(function* (
+  /** Grants are shared by server name and expanded address, even across checkouts. */
+  const otherConfigUses = Effect.fn("McpSignIn.otherConfigUses")(function* (
     current: ServerSettingsValue,
-    saving: ProjectId | undefined,
     name: string,
     transport: McpServerTransport,
+    excludedProject: McpGatewaySignOutInput["removingFrom"] = null,
   ) {
-    if (transport.type !== "http") return false;
-    const environment =
-      saving === undefined || !Object.hasOwn(current.mcpServers, name)
-        ? undefined
-        : current.mcpServers[name]?.transport;
-    const projects = Object.entries(current.projectSettingsOverrides).flatMap(
-      ([projectId, overrides]) =>
-        projectId === saving ||
-        overrides.mcpServers === undefined ||
-        !Object.hasOwn(overrides.mcpServers, name)
-          ? []
-          : [overrides.mcpServers[name]?.transport],
-    );
-    const others = [environment, ...projects].flatMap((own) =>
-      own?.type === "http" ? [{ name, transport: own }] : [],
-    );
-    if (others.length === 0) return false;
+    const others = Object.entries(current.projectSettingsOverrides).flatMap(([id, overrides]) => {
+      const own = overrides.mcpServers?.[name]?.transport;
+      return id !== excludedProject && own?.type === "http" ? [{ name, transport: own }] : [];
+    });
+    const environment = current.mcpServers[name]?.transport;
+    if (excludedProject !== null && environment?.type === "http") {
+      others.push({ name, transport: environment });
+    }
+    if (others.length === 0 || transport.type !== "http") return false;
     const [target, ...theirs] = yield* expanded([{ name, transport }, ...others]);
     const url = target?.transport.type === "http" ? target.transport.url : undefined;
     // Only one that can use the grant: the same client and registration mode, not just the address.
@@ -606,48 +702,36 @@ const make = Effect.gen(function* () {
     return false;
   });
 
-  // A switched-off server can still be signed out of: every sign-in needs a way out.
+  // Labs off doesn't block it: every sign-in needs a way out.
   const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
     input: McpGatewaySignOutInput,
   ) {
     if (Option.isNone(settings) || Option.isNone(oauth)) {
       return yield* fail(input.server, "This environment's sign-ins aren't available.");
     }
-    const raw = yield* settings.value.getSettings.pipe(
+    const current = yield* settings.value.getSettings.pipe(
       Effect.mapError(() => fail(input.server, "Couldn't read this environment's settings.")),
     );
     const { server: name, removingFrom } = input;
     const projectId = removingFrom === undefined ? input.projectId : removingFrom;
-    const current =
-      removingFrom === undefined ? withPluginServers(raw, yield* readPluginSessionTools) : raw;
-    const ownServers =
+    const transport =
       projectId == null
-        ? current.mcpServers
-        : (current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
-    const transport = Object.hasOwn(ownServers, name) ? ownServers[name]?.transport : undefined;
+        ? current.mcpServers[name]?.transport
+        : current.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport;
     if (!transport) return yield* fail(name, `${name} isn't configured here.`);
     if (
       removingFrom !== undefined &&
-      (yield* othersUse(current, removingFrom ?? undefined, name, transport))
-    ) {
+      (yield* otherConfigUses(current, name, transport, removingFrom))
+    )
       return;
-    }
     const [server] = yield* expanded([{ name, transport }]);
     if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
     yield* oauth.value
       .signOut(server)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    // Open connections end, so each script's next call finds no sign-in and asks for one.
-    yield* codeModeServerChanged(input.server);
+    // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
+    if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
   });
-
-  /** Whether two HTTP configs share one OAuth client identity (ignoring `callbackPort`). */
-  const sameOAuthClient = (left: McpServerTransport, right: McpServerTransport): boolean =>
-    left.type === "http" &&
-    right.type === "http" &&
-    left.oauth?.clientId === right.oauth?.clientId &&
-    left.oauth?.issuer === right.oauth?.issuer &&
-    left.oauth?.tokenEndpoint === right.oauth?.tokenEndpoint;
 
   /** Whether two configs of a server reach the same address once `${NAME}` references expand. */
   const sameAddress = Effect.fn("McpSignIn.sameAddress")(function* (
@@ -678,77 +762,67 @@ const make = Effect.gen(function* () {
     cause: McpClientOAuth.McpClientOAuthError,
   ) => Effect.logWarning("mcp-sign-in.sign-out-failed", { server, stage, cause });
 
-  /**
-   * Before a server is saved at an address it doesn't have yet: a grant Onicode holds there is
-   * left over, such as from a removal whose sign-out failed. It goes first, so a failure stops the
-   * save rather than letting the server come back already signed in.
-   */
-  const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (
-    change: ServerChange,
-  ) {
-    const { name, before, after } = change;
+  const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (input: {
+    readonly current: ServerSettingsValue;
+    readonly name: string;
+    readonly previous: McpServerConfig | undefined;
+    readonly next: McpServerConfig | null;
+  }) {
+    const before = input.previous?.transport;
+    const after = input.next?.transport;
     if (Option.isNone(oauth) || after?.type !== "http") return;
-    if (
-      before !== undefined &&
-      (yield* sameAddress(name, before, after)) &&
-      sameOAuthClient(before, after)
-    ) {
-      return;
-    }
-    // Another scope's server there shares the grant, which is then in use, not left over.
-    if (yield* othersUse(change.current, change.saving, name, after)) return;
-    const [added] = yield* expanded([{ name, transport: after }]);
+    if (before !== undefined && (yield* sameAddress(input.name, before, after))) return;
+    // A project's own server there shares the grant, which is then in use, not left over.
+    if (yield* otherConfigUses(input.current, input.name, after)) return;
+    const [added] = yield* expanded([{ name: input.name, transport: after }]);
     if (added === undefined || !(yield* oauth.value.holdsToken(added))) return;
     yield* oauth.value.signOut(added).pipe(
-      Effect.tapError((error) => signOutFailed(name, "before-save", error)),
+      Effect.tapError((error) => signOutFailed(input.name, "before-save", error)),
       Effect.mapError((error) =>
-        fail(name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
+        fail(input.name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
       ),
     );
   });
 
-  const serverSaved = Effect.fn("McpSignIn.serverSaved")(function* (
-    change: ServerChange & { readonly threadId: ThreadId | undefined },
-  ) {
+  const serverSaved = Effect.fn("McpSignIn.serverSaved")(function* (input: {
+    readonly current: ServerSettingsValue;
+    readonly threadId: ThreadId | undefined;
+    readonly name: string;
+    readonly previous: McpServerConfig | undefined;
+    readonly next: McpServerConfig | null;
+  }) {
     if (Option.isNone(oauth)) return;
-    const { name, before, after, threadId } = change;
+    const before = input.previous?.transport;
+    const after = input.next?.transport;
     if (
       before?.type === "http" &&
-      (after === undefined ||
-        !(yield* sameAddress(name, before, after)) ||
-        !sameOAuthClient(before, after))
+      (after === undefined || !(yield* sameAddress(input.name, before, after)))
     ) {
-      const [previous] = yield* expanded([{ name, transport: before }]);
-      // Another scope's server at the old address still uses the grant.
-      if (
-        previous !== undefined &&
-        !(yield* othersUse(change.current, change.saving, name, before))
-      ) {
+      const [previous] = yield* expanded([{ name: input.name, transport: before }]);
+      // A project's own server at the old address still uses the grant.
+      if (previous !== undefined && !(yield* otherConfigUses(input.current, input.name, before))) {
         yield* oauth.value.signOut(previous).pipe(
-          Effect.tapError((error) => signOutFailed(name, "after-save", error)),
+          Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
           Effect.mapError((error) =>
-            fail(name, `Saved, but Onicode couldn't sign out of the old address: ${error.detail}`),
+            fail(
+              input.name,
+              `Saved, but Onicode couldn't sign out of the old address: ${error.detail}`,
+            ),
           ),
         );
       }
-      yield* codeModeServerChanged(name);
+      if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
     }
-    if (threadId === undefined || after?.type !== "http" || Option.isNone(settings)) return;
+    if (input.threadId === undefined || after?.type !== "http" || Option.isNone(settings)) return;
     // The server this thread reaches under that name, a project's own one included: only the one
     // just saved is announced.
     const read = yield* Effect.all([
       settings.value.getSettings,
-      projections.getThreadShell(threadId),
-      readPluginSessionTools,
+      projections.getThreadShell(input.threadId),
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return;
-    const [current, thread, plugins] = read.value;
-    const candidate =
-      thread === null
-        ? undefined
-        : resolveAgentTools(current, thread.projectId, thread.toolOverrides, plugins).servers.find(
-            (server) => server.name === name,
-          );
+    const [current, thread] = read.value;
+    const candidate = gatewayCandidate(current, thread, input.name);
     if (candidate?.transport.type !== "http" || candidate.transport.url !== after.url) return;
     const [server] = yield* expanded([candidate]);
     if (
@@ -761,34 +835,35 @@ const make = Effect.gen(function* () {
     const status = yield* oauth.value
       .status(server)
       .pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.map(Option.getOrUndefined));
-    if (status === "signedOut") yield* notices.announce(threadId, name, true);
+    if (status === "signedOut") yield* notices.announce(input.threadId, input.name, true);
   });
 
-  const saveServer = Effect.fn("McpSignIn.saveServer")(function* (input: McpServerSave) {
+  const saveServer = Effect.fn("McpSignIn.saveServer")(function* (input: {
+    readonly threadId: ThreadId | undefined;
+    readonly name: McpServerName;
+    readonly config: McpServerConfig | null;
+  }) {
     if (Option.isNone(settings)) {
       return yield* fail(input.name, "This environment's settings aren't available.");
     }
-    const service = settings.value;
-    const current = yield* service.getSettings;
-    const own =
-      input.projectId === undefined
-        ? current.mcpServers
-        : (current.projectSettingsOverrides[input.projectId]?.mcpServers ?? {});
-    const change: ServerChange = {
-      current,
-      saving: input.projectId,
-      name: input.name,
-      before: Object.hasOwn(own, input.name) ? own[input.name]?.transport : undefined,
-      after: input.config?.transport,
-    };
-    yield* beforeServerSaved(change);
+    const current = yield* settings.value.getSettings;
+    const previous = Object.hasOwn(current.mcpServers, input.name)
+      ? current.mcpServers[input.name]
+      : undefined;
+    yield* beforeServerSaved({ current, name: input.name, previous, next: input.config });
     // Once the save commits, its cleanup must run: cancelled in between, an old address's grant
     // would outlive the server it belonged to.
     return yield* Effect.gen(function* () {
-      const saved = yield* input.projectId === undefined
-        ? service.updateSettings({ mcpServers: { [input.name]: input.config } })
-        : service.updateProjectMcpServer(input.projectId, input.name, input.config);
-      yield* serverSaved({ ...change, threadId: input.threadId });
+      const saved = yield* settings.value.updateSettings({
+        mcpServers: { [input.name]: input.config },
+      });
+      yield* serverSaved({
+        current,
+        threadId: input.threadId,
+        name: input.name,
+        previous,
+        next: input.config,
+      });
       return saved;
     }).pipe(Effect.uninterruptible);
   });

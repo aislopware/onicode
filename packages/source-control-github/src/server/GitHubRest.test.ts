@@ -10,7 +10,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -34,10 +33,6 @@ import * as GitHubHttpClient from "./GitHubHttpClient.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import { PullRequestBatchesGraphQLGroup } from "./pullRequestBatches.graphql.ts";
 import { driver } from "./driver.ts";
-
-const ghOnPath = Layer.succeed(SpawnExecutableResolution, (command) =>
-  command === "gh" ? "/usr/bin/gh" : undefined,
-);
 
 const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
   enabled: false,
@@ -251,7 +246,6 @@ describe("GitHubRest", () => {
             NodeServices.layer,
             NodeCrypto.layer,
             SourceControlRateLimit.layer,
-            ghOnPath,
           ),
         ),
       );
@@ -349,7 +343,6 @@ describe("GitHubRest", () => {
               NodeServices.layer,
               NodeCrypto.layer,
               SourceControlRateLimit.layer,
-              ghOnPath,
             ),
           ),
         );
@@ -420,48 +413,7 @@ describe("GitHubRest", () => {
           headers: { authorization: "Bearer first" },
         });
       }).pipe(
-        Effect.provide(
-          GitHubHttpClient.layer.pipe(Layer.provide(Layer.mergeAll(host, fallback, ghOnPath))),
-        ),
-      );
-    },
-  );
-
-  it.effect(
-    "keeps the existing HTTP client without spawning gh when gh is absent from PATH",
-    () => {
-      const requests: Array<HttpClientRequest.HttpClientRequest> = [];
-      const fallback = Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) => {
-          requests.push(request);
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(request, json({ login: "direct-user" })),
-          );
-        }),
-      );
-      const host = TestSourceControlHost.layer({
-        process: {
-          run: (input) => Effect.die(`Unexpected spawn: ${input.command} ${input.args.join(" ")}`),
-        },
-      });
-      return Effect.gen(function* () {
-        const api = yield* HttpClient.HttpClient;
-        const answer = yield* api.execute(HttpClientRequest.get("https://api.github.com/user"));
-        expect(yield* answer.json).toEqual({ login: "direct-user" });
-        expect(requests).toHaveLength(1);
-      }).pipe(
-        Effect.provide(
-          GitHubHttpClient.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                host,
-                fallback,
-                Layer.succeed(SpawnExecutableResolution, () => undefined),
-              ),
-            ),
-          ),
-        ),
+        Effect.provide(GitHubHttpClient.layer.pipe(Layer.provide(Layer.merge(host, fallback)))),
       );
     },
   );
@@ -616,7 +568,6 @@ describe("GitHubCredentials", () => {
       Layer.provide(TestSourceControlHost.layer({ process: { run } })),
       Layer.provide(NodeCrypto.layer),
       Layer.provide(FileSystem.layerNoop({})),
-      Layer.provide(ghOnPath),
       Layer.provide(Layer.succeed(HttpClient.HttpClient, unexpectedHttp)),
     );
 

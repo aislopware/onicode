@@ -1,9 +1,10 @@
 import {
   DEFAULT_SERVER_SETTINGS,
-  type LegacyClientSettings,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  SecretProviderId,
+  SecretProviderKind,
   ServerSettings,
   ServerSettingsPatch,
   type ServerProvider,
@@ -22,7 +23,6 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
   isModelSelectionProviderEnabled,
-  parsePersistedServerObservabilitySettings,
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
   resolveSpeechPostProcessingModelSelection,
@@ -66,8 +66,7 @@ describe("fallbackTextGenerationModelSelection", () => {
       applyServerSettingsPatch(custom, { defaultSidebarRowLayout: {} }).defaultSidebarRowLayout,
     ).toEqual({});
   });
-
-  it.each(["claude_work", "opencode"])("uses the configured driver's text model for %s", (id) => {
+  it.each(["claude_work"])("uses the configured driver's text model for %s", (id) => {
     const configured = ProviderInstanceId.make(id);
     const providerInstances = {
       [configured]: { driver: ProviderDriverKind.make("claudeAgent"), config: {} },
@@ -87,11 +86,14 @@ describe("fallbackTextGenerationModelSelection", () => {
 });
 
 describe("serverSettings helpers", () => {
-  it("updates idle compaction mode directly", () => {
+  it("translates a shipped client's idle compaction switch into a mode", () => {
     const off = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { idleCompaction: "off" });
-    expect(off.idleCompaction).toBe("off");
-    const on = applyServerSettingsPatch(off, { idleCompaction: "beforeCacheExpires" });
-    expect(on.idleCompaction).toBe("beforeCacheExpires");
+    expect([off.idleCompaction, off.compactIdleThreads]).toEqual(["off", false]);
+    // Turning the old switch off keeps "Never" instead of reverting to the default.
+    const stillOff = applyServerSettingsPatch(off, { compactIdleThreads: false });
+    expect(stillOff.idleCompaction).toBe("off");
+    const on = applyServerSettingsPatch(off, { compactIdleThreads: true });
+    expect([on.idleCompaction, on.compactIdleThreads]).toEqual(["beforeCacheExpires", true]);
   });
 
   it("changes a cleanup rule without replacing the machine's other rules", () => {
@@ -109,38 +111,8 @@ describe("serverSettings helpers", () => {
       worktreeOnDelete: false,
       worktreeUnchanged: false,
       worktreeKeepWhen: "uncommitted-changes",
-      browserArtifactsAfterDays: 30,
-      logsAfterDays: 30,
-      codeModeArtifactsAfterDays: 7,
-      coldPayloadsAfterDays: 7,
-      providerSessionsAfterDays: 14,
-    });
-
-    const explicitlyDisabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      storageCleanup: {
-        logsAfterDays: null,
-        browserArtifactsAfterDays: null,
-        codeModeArtifactsAfterDays: null,
-        coldPayloadsAfterDays: null,
-        providerSessionsAfterDays: null,
-        defaultsNoticeDismissed: true,
-        defaultsGraceUntil: null,
-      },
-    });
-    expect(explicitlyDisabled.storageCleanup).toEqual({
-      worktreeAfterDays: null,
-      worktreeSettledAfterDays: null,
-      worktreeOnMerge: false,
-      worktreeOnDelete: false,
-      worktreeUnchanged: false,
-      worktreeKeepWhen: "uncommitted-changes",
       browserArtifactsAfterDays: null,
-      logsAfterDays: null,
-      codeModeArtifactsAfterDays: null,
-      coldPayloadsAfterDays: null,
-      providerSessionsAfterDays: null,
-      defaultsNoticeDismissed: true,
-      defaultsGraceUntil: null,
+      logsAfterDays: 30,
     });
   });
 
@@ -182,7 +154,7 @@ describe("serverSettings helpers", () => {
     expect(resolveProjectScripts(defaults, project)).toEqual([action]);
     expect(resolveProjectScripts(defaults, existing)).toEqual([action]);
     const disabled = applyServerSettingsPatch(defaults, {
-      projectSettingsOverrides: { [project.id]: { defaultProjectScripts: [] } },
+      projectScriptOverrides: { [project.id]: [] },
     });
     expect(resolveProjectScripts(disabled, project)).toEqual([]);
     const changedDefault = applyServerSettingsPatch(disabled, {
@@ -190,7 +162,7 @@ describe("serverSettings helpers", () => {
     });
     expect(resolveProjectScripts(changedDefault, project)).toEqual([]);
     const reset = applyServerSettingsPatch(changedDefault, {
-      projectSettingsOverrides: { [project.id]: null },
+      projectScriptOverrides: { [project.id]: null },
     });
     expect(resolveProjectScripts(reset, existing)).toEqual(changedDefault.defaultProjectScripts);
     expect(
@@ -215,37 +187,28 @@ describe("serverSettings helpers", () => {
     const secondAction = { ...defaultAction, command: "npm run build" };
     const firstUpdate = applyServerSettingsPatch(FOLDED_SERVER_SETTINGS, {
       defaultProjectScripts: [defaultAction],
-      projectSettingsOverrides: { [firstProject.id]: { defaultProjectScripts: [firstAction] } },
+      projectScriptOverrides: { [firstProject.id]: [firstAction] },
     });
     const secondUpdate = applyServerSettingsPatch(firstUpdate, {
-      projectSettingsOverrides: { [secondProject.id]: { defaultProjectScripts: [secondAction] } },
+      projectScriptOverrides: { [secondProject.id]: [secondAction] },
     });
     expect(resolveProjectScripts(secondUpdate, firstProject)).toEqual([firstAction]);
     expect(resolveProjectScripts(secondUpdate, secondProject)).toEqual([secondAction]);
 
     const cleared = applyServerSettingsPatch(secondUpdate, {
-      projectSettingsOverrides: { [firstProject.id]: { defaultProjectScripts: [] } },
+      projectScriptOverrides: { [firstProject.id]: [] },
     });
     expect(resolveProjectScripts(cleared, firstProject)).toEqual([]);
     expect(resolveProjectScripts(cleared, secondProject)).toEqual([secondAction]);
 
     const reset = applyServerSettingsPatch(cleared, {
-      projectSettingsOverrides: { [firstProject.id]: null },
+      projectScriptOverrides: { [firstProject.id]: null },
     });
     expect(resolveProjectScripts(reset, { ...firstProject, scripts: [firstAction] })).toEqual([
       defaultAction,
     ]);
     expect(resolveProjectScripts(reset, secondProject)).toEqual([secondAction]);
     expect(resolveProjectScripts(secondUpdate, firstProject)).toEqual([firstAction]);
-  });
-
-  it("falls back cleanly when persisted settings are invalid, with error reporting off", () => {
-    expect(parsePersistedServerObservabilitySettings("{")).toEqual({
-      otlpTracesUrl: undefined,
-      otlpMetricsUrl: undefined,
-      otlpLogsUrl: undefined,
-      errorReporting: false,
-    });
   });
 
   it("still deep merges text generation selection when only options are provided", () => {
@@ -437,33 +400,29 @@ describe("serverSettings helpers", () => {
     });
   });
 
-  it("merges per-key project override writes, so writers of different keys keep each other's", () => {
+  it("keeps a project's providerInstances override when a patch entry omits the key", () => {
+    const instanceId = ProviderInstanceId.make("codex_work");
     const projectId = ProjectId.make("project-a");
-    const model = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" };
     const current = {
       ...DEFAULT_SERVER_SETTINGS,
-      projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
+      projectSettingsOverrides: {
+        [projectId]: {
+          newWorktreesStartFromOrigin: true,
+          providerInstances: { [instanceId]: { enabled: false } },
+        },
+      },
     };
 
-    const fromA = applyServerSettingsPatch(current, {
-      projectSettingsOverrideKeys: { [projectId]: { set: { defaultModelSelection: model } } },
-    });
-    const fromB = applyServerSettingsPatch(fromA, {
-      projectSettingsOverrideKeys: {
-        [projectId]: { set: { defaultProjectScripts: [] }, unset: ["defaultAutoPull"] },
+    const patched = applyServerSettingsPatch(current, {
+      projectSettingsOverrides: {
+        [projectId]: { newWorktreesStartFromOrigin: false },
       },
     });
-    expect(fromB.projectSettingsOverrides[projectId]).toEqual({
-      defaultModelSelection: model,
-      defaultProjectScripts: [],
+
+    expect(patched.projectSettingsOverrides[projectId]).toEqual({
+      newWorktreesStartFromOrigin: false,
+      providerInstances: { [instanceId]: { enabled: false } },
     });
-    expect(
-      applyServerSettingsPatch(fromB, {
-        projectSettingsOverrideKeys: {
-          [projectId]: { unset: ["defaultModelSelection", "defaultProjectScripts"] },
-        },
-      }).projectSettingsOverrides[projectId],
-    ).toBeUndefined();
   });
 
   // regression: #18334 a newer client must still see this server drop a key it does not know
@@ -495,6 +454,28 @@ describe("serverSettings helpers", () => {
         projectSettingsOverrides: { [projectId]: null },
       }).projectSettingsOverrides[projectId],
     ).toBeUndefined();
+  });
+
+  it("upserts and removes secretProviders per entry so concurrent edits cannot clobber", () => {
+    const personal = SecretProviderId.make("personal");
+    const work = SecretProviderId.make("work");
+    const onePassword = (label: string, account: string) => ({
+      kind: SecretProviderKind.make("one_password"),
+      label,
+      config: { account },
+    });
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      secretProviders: { [personal]: onePassword("Personal", "my.1password.com") },
+    };
+
+    const added = applyServerSettingsPatch(current, {
+      secretProviders: { [work]: onePassword("Work", "team.1password.com") },
+    });
+    expect(Object.keys(added.secretProviders)).toEqual([personal, work]);
+
+    const removed = applyServerSettingsPatch(added, { secretProviders: { [personal]: null } });
+    expect(Object.keys(removed.secretProviders)).toEqual([work]);
   });
 
   it("applies a text generator update only while the generator exists", () => {
@@ -656,17 +637,6 @@ describe("synchronized model preferences", () => {
     expect(modelPreferencesMigrationPatch(favoritesOnly, legacy)).toEqual({
       migrateModelPreferences: { providerModelPreferences: legacy.providerModelPreferences },
     });
-    const decodedLegacy: LegacyClientSettings = {
-      favorites: legacy.favorites,
-      githubStarPromptDismissed: true,
-    };
-    expect(modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, decodedLegacy)).toEqual({
-      migrateModelPreferences: { favorites: legacy.favorites },
-    });
-    expect(resolveModelPreferences(DEFAULT_SERVER_SETTINGS, decodedLegacy)).toEqual({
-      favorites: legacy.favorites,
-      providerModelPreferences: {},
-    });
   });
 
   it("sets favorites without losing changes from other clients", () => {
@@ -734,55 +704,6 @@ describe("synchronized model preferences", () => {
   });
 });
 
-describe("MCP sign-in dismissals", () => {
-  it("updates dismissedMcpSignIns atomically and deduplicates existing entries", () => {
-    const first = applyServerSettingsPatch(
-      { ...DEFAULT_SERVER_SETTINGS, dismissedMcpSignIns: ["github", "github"] },
-      {
-        setMcpSignInDismissals: [
-          { server: "github", dismissed: true },
-          { server: "linear", dismissed: true },
-        ],
-      },
-    );
-    expect(first.dismissedMcpSignIns).toEqual(["github", "linear"]);
-
-    const restored = applyServerSettingsPatch(first, {
-      setMcpSignInDismissals: [
-        { server: "github", dismissed: false },
-        { server: "missing", dismissed: false },
-      ],
-    });
-    expect(restored.dismissedMcpSignIns).toEqual(["linear"]);
-  });
-
-  it("updates disabledAgentMcpServers atomically, deduplicates existing entries, and preserves full-array replacement", () => {
-    const first = applyServerSettingsPatch(
-      { ...DEFAULT_SERVER_SETTINGS, disabledAgentMcpServers: ["figma", "figma"] },
-      {
-        setDisabledAgentMcpServers: [
-          { server: "figma", disabled: true },
-          { server: "linear", disabled: true },
-        ],
-      },
-    );
-    expect(first.disabledAgentMcpServers).toEqual(["figma", "linear"]);
-
-    const restored = applyServerSettingsPatch(first, {
-      setDisabledAgentMcpServers: [
-        { server: "figma", disabled: false },
-        { server: "missing", disabled: false },
-      ],
-    });
-    expect(restored.disabledAgentMcpServers).toEqual(["linear"]);
-
-    const replaced = applyServerSettingsPatch(restored, {
-      disabledAgentMcpServers: ["github"],
-    });
-    expect(replaced.disabledAgentMcpServers).toEqual(["github"]);
-  });
-});
-
 describe("resolveSpeechPostProcessingModelSelection", () => {
   it("follows the text generation model until a usable cleanup model is set", () => {
     const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
@@ -819,35 +740,6 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
-  });
-
-  it("clears sourceControlHosts credentialRetired when a flat credential is saved or explicitly cleared", () => {
-    const retired = {
-      ...DEFAULT_SERVER_SETTINGS,
-      sourceControlHosts: {
-        bitbucket: { accessToken: "", email: "dev@acme.test", credentialRetired: true },
-        gitcafe: { token: "", credentialRetired: true },
-      },
-    };
-    // Updating an unrelated field keeps credentialRetired intact.
-    const emailOnly = applyServerSettingsPatch(retired, {
-      sourceControlHosts: { bitbucket: { email: "new@acme.test" } },
-    });
-    expect(emailOnly.sourceControlHosts.bitbucket?.credentialRetired).toBe(true);
-
-    // Saving a new literal token clears credentialRetired.
-    const saved = applyServerSettingsPatch(retired, {
-      sourceControlHosts: { bitbucket: { accessToken: "bb-literal" } },
-    });
-    expect(saved.sourceControlHosts.bitbucket?.accessToken).toBe("bb-literal");
-    expect(saved.sourceControlHosts.bitbucket?.credentialRetired).toBeUndefined();
-
-    // Explicitly clearing the token field also clears credentialRetired so env/CLI auth can be re-enabled.
-    const cleared = applyServerSettingsPatch(retired, {
-      sourceControlHosts: { gitcafe: { token: "" } },
-    });
-    expect(cleared.sourceControlHosts.gitcafe?.token).toBe("");
-    expect(cleared.sourceControlHosts.gitcafe?.credentialRetired).toBeUndefined();
   });
 });
 

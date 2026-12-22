@@ -1,13 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import { describe } from "@effect/vitest";
+import { FX_SUPPORTED_RUNTIME_MODES } from "@onicode/provider-fx/testing";
 
 import { FxOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/FxAdapter.testkit.ts";
+import { providerRuntimeMode } from "../src/orchestration-v2/RuntimePolicy.ts";
 import { itRunsReplayFixtures, runReplayFixture } from "../testkit/ProviderReplayFixtures.ts";
 
 describe("fx replay fixtures", () => {
-  // Recorded on fx 0.0.13 in Supervised (`ask`) when Full access fell back to Supervised.
-  // Pin the recorded runtime mode so historical fx 0.0.13 transcripts continue replaying verbatim.
+  // Recorded where fx's snapshot offers no Full access (0.0.13), so a thread
+  // set to it runs as RuntimePolicy resolves it there: Supervised.
   itRunsReplayFixtures("fx", (input) =>
     runReplayFixture({
       ...input,
@@ -15,7 +17,10 @@ describe("fx replay fixtures", () => {
         const fixtureInput = input.buildInput();
         return {
           ...fixtureInput,
-          runtimeMode: fixtureInput.runtimeMode ?? "approval-required",
+          runtimeMode: providerRuntimeMode(
+            fixtureInput.runtimeMode ?? "full-access",
+            FX_SUPPORTED_RUNTIME_MODES,
+          ),
         };
       },
       harness: FxOrchestratorReplayHarness,

@@ -31,6 +31,13 @@ describe("settingInheritanceLayers", () => {
           ["built-in", "When you return", false],
         ],
       ],
+      [
+        { ...DEFAULT_SERVER_SETTINGS, compactIdleThreads: true },
+        [
+          ["environment", "Before the cache expires (beta)", true],
+          ["built-in", "When you return", false],
+        ],
+      ],
     ] as const;
 
     for (const [settings, expected] of cases) {
@@ -46,8 +53,10 @@ describe("settingInheritanceLayers", () => {
       );
       expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual(expected);
       expect(isEnvironmentSettingCustomized(settings, "idleCompaction")).toBe(expected[0][2]);
+      expect(isEnvironmentSettingCustomized(settings, "compactIdleThreads")).toBe(expected[0][2]);
     }
   });
+
   it("shows the pull request templates value, not the writing mode, on the templates row", () => {
     const settings = {
       ...DEFAULT_SERVER_SETTINGS,
@@ -66,7 +75,6 @@ describe("settingInheritanceLayers", () => {
       },
       settings,
       "sourceControlWritingStyle",
-      undefined,
       undefined,
       "followChangeRequestTemplates",
     );
@@ -111,7 +119,6 @@ describe("settingInheritanceLayers", () => {
       settings,
       "sourceControlWritingStyle",
       undefined,
-      undefined,
       ["mode", "customInstructions"],
     );
     expect(layers.map((layer) => [layer.key, layer.effective])).toEqual([
@@ -120,72 +127,24 @@ describe("settingInheritanceLayers", () => {
       ["built-in", true],
     ]);
   });
+});
 
-  it("omits Shared repo for unbound checkouts and marks Shared repo effective on bound checkouts", () => {
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      projectSettingsOverrides: {
-        [projectId]: { defaultAutoPull: true },
-      },
-    };
-    const target = {
-      environmentId,
-      label: "Laptop",
-      projectId,
-      ...resolveProjectSettings(settings, projectId),
-    };
-
-    const unbound = settingInheritanceLayers(target, settings, "defaultAutoPull", undefined, {
-      profileActive: true,
-      sharedRepoActive: false,
-    });
-    expect(unbound.some((layer) => layer.key === "shared-repo")).toBe(false);
-    expect(unbound.find((layer) => layer.key === "project")).toMatchObject({
-      effective: true,
-      set: true,
-    });
-
-    const bound = settingInheritanceLayers(target, settings, "defaultAutoPull", undefined, {
-      profileActive: true,
-      sharedRepoActive: true,
-      sharedRepoLabel: "github.com/org/repo",
-      checkoutOverridden: false,
-    });
-    expect(bound.find((layer) => layer.key === "project")).toMatchObject({
-      label: "This checkout",
-      value: "Inherits",
-      effective: false,
-      set: false,
-    });
-    expect(bound.find((layer) => layer.key === "shared-repo")).toMatchObject({
-      label: "Shared repo (github.com/org/repo)",
-      value: "On",
-      effective: true,
-      set: true,
-    });
-
-    const overriddenCheckout = settingInheritanceLayers(
-      target,
-      settings,
-      "defaultAutoPull",
-      undefined,
+describe("settingInheritanceLayers agent feedback", () => {
+  it("labels agent feedback modes as the Labs picker does", () => {
+    const settings = { ...DEFAULT_SERVER_SETTINGS, agentFeedback: { mode: "on-request" as const } };
+    const layers = settingInheritanceLayers(
       {
-        profileActive: true,
-        sharedRepoActive: true,
-        sharedRepoLabel: "github.com/org/repo",
-        checkoutOverridden: true,
+        environmentId,
+        label: "Laptop",
+        projectId: null,
+        ...resolveProjectSettings(settings, projectId),
       },
+      settings,
+      "agentFeedback",
     );
-    expect(overriddenCheckout.find((layer) => layer.key === "project")).toMatchObject({
-      label: "This checkout",
-      value: "On",
-      effective: true,
-      set: true,
-    });
-    expect(overriddenCheckout.find((layer) => layer.key === "shared-repo")).toMatchObject({
-      value: "Overridden locally",
-      effective: false,
-      set: false,
-    });
+    expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
+      ["environment", "When I ask", true],
+      ["built-in", "Off", false],
+    ]);
   });
 });

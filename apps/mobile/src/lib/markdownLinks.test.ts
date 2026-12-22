@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { markdownFileLinkParentSuffixes, resolveMarkdownLinkPresentation } from "./markdownLinks";
+import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 
 describe("resolveMarkdownLinkPresentation", () => {
   it.each([
     ["file:///Users/julius/project/src/main.ts#L42C7", "/Users/julius/project/src/main.ts"],
-    ["file://server/share/src/main.ts#L42C7", "\\\\server\\share\\src\\main.ts"],
   ])("preserves the file URL path and position for %s", (href, path) => {
     expect(resolveMarkdownLinkPresentation(href)).toEqual({
       kind: "file",
@@ -41,23 +40,5 @@ describe("resolveMarkdownLinkPresentation", () => {
       label: "package.json",
       path: "package.json",
     });
-  });
-
-  // regression: #8098 open agent file links in the file viewer
-
-  it("names the folder when two file links share a filename", () => {
-    const hrefs = [
-      "apps/web/src/index.ts:10",
-      "apps/mobile/src/index.ts",
-      "README.md",
-      "https://example.com/index.ts",
-    ];
-    const suffixes = markdownFileLinkParentSuffixes(hrefs);
-    expect(hrefs.map((href) => resolveMarkdownLinkPresentation(href, suffixes))).toMatchObject([
-      { label: "index.ts · web/src · L10" },
-      { label: "index.ts · mobile/src" },
-      { label: "README.md" },
-      { kind: "external" },
-    ]);
   });
 });

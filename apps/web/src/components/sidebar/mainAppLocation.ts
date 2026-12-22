@@ -1,5 +1,6 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
+import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
 
@@ -15,13 +16,27 @@ export function isAppModalPage(pathname: string) {
 
 export function isSidebarUtilityPage(pathname: string) {
   return (
-    pathname.startsWith("/projects/") ||
-    pathname.startsWith("/remote-desktop/") ||
-    /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
+    pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
   );
 }
 
+// Pages the root route always renders without the app shell, so they are never
+// a page to return to. Other paths seen before auth or on a prompt-link landing
+// are still recorded; they are real app URLs, so returning to one is harmless.
+const SHELL_LESS_PATHS = new Set([
+  "/pair",
+  "/connect",
+  "/connect-agent",
+  "/approve-agent",
+  GUEST_PAGE_PATH,
+]);
+
+export function isShellLessPage(pathname: string) {
+  return SHELL_LESS_PATHS.has(pathname);
+}
+
 const isImporterPage = (pathname: string) => /^\/welcome\/?$/.test(pathname);
+
 let mainAppHref: string | null = null;
 interface AppModalReturnLocation {
   readonly href: string;
@@ -36,15 +51,10 @@ interface AppModalReturnLocation {
 // stack, because a page opened from a modal (the project importer) can be left back to that modal.
 let appModalReturnLocations: AppModalReturnLocation[] = [];
 let initialHistoryIndex = 0;
-let mainAppLocationVersion = 0;
-let appModalFocusSettled = false;
 let appModalEntryKeys: string[] = [];
 // Modal entries left as forward history when a modal closed on the document's first entry. Kept
 // in session storage because going Back past that entry and Forward again reloads the document.
 const DISMISSED_APP_MODAL_ENTRIES_KEY = "onicode:dismissed-app-modal-entries";
-
-/** Changes each time a page other than Settings or Usage resolves. */
-export const getMainAppLocationVersion = () => mainAppLocationVersion;
 
 function readDismissedAppModalEntryKeys(): string[] {
   try {
@@ -70,6 +80,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   appModalReturnLocations = [];
   const record = () => {
     const { pathname } = router.state.location;
+    if (isShellLessPage(pathname)) return;
     const historyIndex = router.state.location.state.__TSR_index;
     // A page at or after this entry was replaced or left by going back, so it is no longer
     // under the current entry.
@@ -81,12 +92,10 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       }
     }
     if (isAppModalPage(pathname)) {
-      appModalFocusSettled = false;
       const key = router.state.location.state.__TSR_key;
       if (key) appModalEntryKeys.push(key);
       return;
     }
-    mainAppLocationVersion++;
     const isOverAppModal = appModalEntryKeys.length > 0;
     appModalEntryKeys = [];
     const returnLocation = appModalReturnLocations.at(-1);
@@ -141,43 +150,24 @@ export function useNavigateToMainApp() {
   return () => navigate({ href: mainAppHref ?? "/" });
 }
 
-/** Set when Settings or Usage closes with focus already placed, by it or by the user; cleared on the next open. */
-export const markAppModalFocusSettled = () => {
-  appModalFocusSettled = true;
-};
-export const isAppModalFocusSettled = () => appModalFocusSettled;
-
-/**
- * Leaves Settings or Usage for the page that opened it. False when a newer navigation already
- * left: `closedOn` is the history entry the close started on.
- */
+/** Leaves Settings or Usage for the page that opened it. */
 export function useCloseAppModal() {
   const navigate = useNavigate();
   const router = useRouter();
-  return (closedOn?: string) => {
-    // The modal closes after its exit animation. A navigation made meanwhile, even to the other
-    // modal, has already left it and may still be loading; returning now would replace it.
-    if (
-      !isAppModalPage(router.history.location.pathname) ||
-      (closedOn !== undefined && router.history.location.state.__TSR_key !== closedOn)
-    )
-      return false;
+  return () => {
     const returnLocation = appModalReturnLocations.at(-1);
     const href = returnLocation?.href ?? "/";
     const returnIndex = returnLocation?.isHistoryEntry ? returnLocation.historyIndex : Number.NaN;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Written as a negated comparison so a missing (NaN) history index also falls back to
     // client navigation.
-    if (!(returnIndex >= initialHistoryIndex && steps > 0)) {
-      void navigate({ href, replace: true });
-      return true;
-    }
+    if (!(returnIndex >= initialHistoryIndex && steps > 0))
+      return navigate({ href, replace: true });
     // Stepping back past this document's first entry reloads the page, so return to that entry
     // itself: the modal stays a forward stop rather than becoming a duplicate back stop.
     if (returnIndex === initialHistoryIndex) {
       dismissAppModalEntries(appModalEntryKeys);
-      router.history.go(-steps);
-      return true;
+      return router.history.go(-steps);
     }
     // Go back to the entry before the return page and push it again: only a push drops the
     // modal's entries from forward history, and reusing the old entry avoids a duplicate stop.
@@ -186,6 +176,5 @@ export function useCloseAppModal() {
       void navigate({ href });
     });
     router.history.go(-(steps + 1));
-    return true;
   };
 }

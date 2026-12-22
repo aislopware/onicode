@@ -1,5 +1,4 @@
 import { type ChangeEvent, type KeyboardEvent, useRef, useState } from "react";
-import { isImeKeyDown } from "../lib/imeKeyDown";
 
 export function useCommitOnBlur(
   value: string,
@@ -27,7 +26,7 @@ export function useCommitOnBlur(
       }
     },
     onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
-      if (isImeKeyDown(event.nativeEvent)) return;
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter") {
         event.preventDefault();
         (event.target as HTMLInputElement).blur();

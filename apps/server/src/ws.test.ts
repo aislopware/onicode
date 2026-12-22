@@ -13,15 +13,11 @@ import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
-  AuthEnvironmentMaintainScope,
   AuthEnvironmentScope,
-  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   AuthSessionId,
   CALM_HOST_PRESSURE,
-  CLIENT_VERSION_QUERY_PARAM,
-  CommandId,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -42,7 +38,6 @@ import {
   ProviderSessionId,
   RunId,
   WS_METHODS,
-  WS_UPDATE_ONLY_QUERY_PARAM,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
@@ -66,11 +61,8 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  type PullRequestDetail,
-  type PullRequestSummary,
   type OrchestrationProjectShell,
   type ProviderOptionDescriptor,
-  type ServerConfig,
   type ServerProvider,
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
@@ -86,6 +78,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -93,12 +86,8 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { Headers, HttpClient, HttpRouter, HttpServer } from "effect/http";
+import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import packageJson from "../package.json" with { type: "json" };
-import * as ServerSelfUpdate from "./service/selfUpdate.ts";
-import * as ServerVersionPolicy from "./versionPolicy.ts";
 import * as Ws from "./ws.ts";
 import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
@@ -109,10 +98,7 @@ import {
 } from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as Statement from "effect/sql/Statement";
 
-import * as DocumentText from "./provider/DocumentText.ts";
-import * as PullRequestService from "./pullRequest/PullRequestService.ts";
-import * as PullRequestWatchService from "./pullRequest/PullRequestWatchService.ts";
-import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import {
   applyThreadStreamItem,
   initialThreadStreamState,
@@ -134,6 +120,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@onicode/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
 
@@ -146,6 +133,7 @@ import * as EventSink from "./orchestration-v2/EventSink.ts";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
@@ -154,55 +142,7 @@ import {
   subscribeOrchestrationV2Shell,
   subscribeOrchestrationV2Thread,
   WS_RPC_SERVER_OPTIONS,
-  withLateConfigDiscovery,
 } from "./ws.ts";
-
-const snapshotConfig = (fields: Partial<ServerConfig>) =>
-  ({ availableEditors: [], settings: {}, ...fields }) as unknown as ServerConfig;
-
-it.effect(
-  "sends an editorsUpdated delta instead of a second snapshot when the client opts in",
-  () =>
-    Effect.gen(function* () {
-      const targets = [{ kind: "mdns" as const, host: "test.local" }];
-      const editorsSent = yield* Deferred.make<void>();
-      const events = yield* withLateConfigDiscovery(
-        snapshotConfig({ settings: { enableProviderUpdateChecks: true } as never }),
-        Stream.empty,
-        {
-          resolveAvailableEditors: () => Effect.succeed(["cursor", "file-manager"]),
-          resolveFileManagerRevealKind: () => Effect.succeed("finder"),
-        },
-        { resolveTargets: () => Deferred.await(editorsSent).pipe(Effect.as(targets)) },
-        { resolve: () => Effect.succeed([]) },
-        Effect.succeed("Test Machine"),
-        Effect.succeedNone,
-        { editorUpdates: true },
-      ).pipe(
-        Stream.tap((event) =>
-          event.type === "editorsUpdated" ? Deferred.succeed(editorsSent, undefined) : Effect.void,
-        ),
-        Stream.runCollect,
-      );
-
-      const [editorsEvent, remoteSnapshot] = Array.from(events);
-      assert.equal(events.length, 2);
-      assert.equal(editorsEvent?.type, "editorsUpdated");
-      if (editorsEvent?.type === "editorsUpdated") {
-        assert.deepEqual(editorsEvent.payload, {
-          availableEditors: ["cursor", "file-manager"],
-          shellRevealInFileManager: true,
-          shellRevealInFileManagerKind: "finder",
-        });
-      }
-      assert.equal(remoteSnapshot?.type, "snapshot");
-      if (remoteSnapshot?.type === "snapshot") {
-        assert.deepEqual(remoteSnapshot.config.availableEditors, ["cursor", "file-manager"]);
-        assert.equal(remoteSnapshot.config.shellRevealInFileManagerKind, "finder");
-        assert.deepEqual(remoteSnapshot.config.remoteOpenTargets, targets);
-      }
-    }),
-);
 
 it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches real and legacy snapshot changes", () => {
   const base: ServerProvider = {
@@ -477,8 +417,10 @@ const makeServerConfigRpcLayer = (id: string, scopes: ReadonlyArray<AuthEnvironm
     currentSession: {
       sessionId: AuthSessionId.make(id),
       subject: id,
+      method: "browser-session-cookie",
       scopes: [...scopes],
     },
+    settingsClient: { secretReferences: true },
   });
 
 const makeLayerConfigSources = () => {
@@ -536,6 +478,7 @@ const makeLayerConfigSources = () => {
     ),
   ).pipe(Layer.provideMerge(base));
   return Layer.mergeAll(
+    SecretResolver.layer,
     EnvironmentAuth.layer,
     overrideService(ExternalLauncher.ExternalLauncher, {
       resolveAvailableEditors: () => Effect.succeed([]),
@@ -564,15 +507,17 @@ const layerServerConfigRpcServices = (id: string) =>
           label: id,
           platform: { os: "linux", arch: "x64" },
           serverVersion: "1.0.0",
-          capabilities: {},
+          capabilities: { repositoryIdentity: false },
         }),
       }),
     ),
     overrideService(EnvironmentAuth.EnvironmentAuth, {
       getDescriptor: () =>
         Effect.succeed({
-          policy: "loopback",
+          policy: "loopback-browser",
           bootstrapMethods: [],
+          sessionMethods: ["browser-session-cookie"],
+          sessionCookieName: `${id}-session`,
         }),
     }),
   );
@@ -1704,7 +1649,6 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
             }).pipe(Effect.andThen(TestClock.adjust("25 millis")))
           : Effect.void,
       ),
-      Stream.dropUntil((item) => item.kind === "synchronized"),
       Stream.filter((item) => item.kind === "snapshot"),
       Stream.take(1),
       Stream.runCollect,
@@ -1739,6 +1683,16 @@ it.live.each([
         markDisconnected: () => Effect.void,
         awaitInvalidation: () => Effect.never,
       }),
+      AnalyticsService.layer.pipe(
+        Layer.provide(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Test",
+            limits: { telemetry: false },
+          }),
+        ),
+        Layer.provide(FetchHttpClient.layer),
+      ),
     ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
     const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
     const context = yield* Layer.build(
@@ -1759,7 +1713,7 @@ it.live.each([
       Effect.sync(
         () =>
           new WebSocket(
-            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(packageJson.version)}`,
+            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
             {
               origin: "onicode://app",
             },
@@ -1776,192 +1730,6 @@ it.live.each([
     );
     assert.equal(socket.extensions, extensions);
   }).pipe(Effect.scoped),
-);
-
-it.live(
-  "enforces strict version sync on /ws and isolates updateOnly=1 sockets to update RPCs",
-  () =>
-    Effect.gen(function* () {
-      let updatedTarget: string | undefined;
-      const services = Layer.mergeAll(
-        overrideService(EnvironmentAuth.EnvironmentAuth, {
-          authenticateWebSocketUpgrade: (request, use) => {
-            const url = new URL(request.url, "http://127.0.0.1");
-            const mode = url.searchParams.get("testScopes");
-            const ticketUse = url.searchParams.get("testUse");
-            if (ticketUse !== null && ticketUse !== use) {
-              return Effect.fail(
-                new EnvironmentAuth.ServerAuthInvalidCredentialError({
-                  diagnostic: `wrong audience ${ticketUse} != ${use}`,
-                }),
-              );
-            }
-            return Effect.succeed({
-              sessionId: AuthSessionId.make("version-sync-test"),
-              subject: "one-time-token",
-              method: "bearer-access-token",
-              scopes:
-                mode === "read-only"
-                  ? [AuthOrchestrationReadScope]
-                  : [AuthOrchestrationReadScope, AuthEnvironmentMaintainScope],
-            });
-          },
-        }),
-        overrideService(SessionStore.SessionStore, {
-          markConnected: () => Effect.void,
-          markDisconnected: () => Effect.void,
-          awaitInvalidation: () => Effect.never,
-        }),
-        ServerVersionPolicy.layerTest({
-          serverVersion: "0.40.0",
-          cliMinClientVersion: "0.40.0",
-          serverCanSelfUpdate: true,
-        }),
-      ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
-      const route = Ws.makeWsRoute((connection) =>
-        connection.updateOnly
-          ? RpcServer.make(Ws.UpdateOnlyServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
-              Effect.provide(
-                Layer.merge(
-                  connection.middleware,
-                  Ws.layerUpdateOnlyWsRpc(
-                    ServerSelfUpdate.ServerSelfUpdate.of({
-                      update: (input) =>
-                        Effect.sync(() => {
-                          updatedTarget = input?.targetVersion ?? "latest";
-                          return { targetVersion: updatedTarget, method: "boot-service" as const };
-                        }),
-                      commitDesktopUpdate: () => Effect.die("unused"),
-                    }),
-                  ),
-                ),
-              ),
-            )
-          : RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS),
-      );
-      const context = yield* Layer.build(
-        HttpRouter.serve(route, { disableListenLog: true }).pipe(
-          Layer.provideMerge(
-            NodeHttpServer.layer(NodeHttp.createServer, {
-              host: "127.0.0.1",
-              port: 0,
-            }),
-          ),
-          Layer.provide(services),
-        ),
-      );
-      const server = Context.get(context, HttpServer.HttpServer);
-      const httpOrigin = HttpServer.formatAddress(server.address);
-      const wsOrigin = httpOrigin.replace(/^http/, "ws");
-
-      const probeStatus = (query: string) =>
-        HttpClient.get(`${httpOrigin}/ws?${query}`).pipe(
-          Effect.flatMap((response) =>
-            response.json.pipe(
-              Effect.map((body) => ({
-                status: response.status,
-                body: body as Record<string, unknown>,
-              })),
-            ),
-          ),
-          Effect.provide(FetchHttpClient.layer),
-        );
-
-      // Missing clientVersion -> 426 client_version_required
-      const missing = yield* probeStatus(
-        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
-      );
-      assert.equal(missing.status, 426);
-      assert.equal(missing.body.reason, "client_version_required");
-
-      // Older client -> 426 in both normal and updateOnly modes
-      const olderNormal = yield* probeStatus(
-        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.39.0`,
-      );
-      assert.equal(olderNormal.status, 426);
-      assert.equal(olderNormal.body.reason, "client_below_min_version");
-
-      const olderUpdateOnly = yield* probeStatus(
-        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.39.0&${WS_UPDATE_ONLY_QUERY_PARAM}=1`,
-      );
-      assert.equal(olderUpdateOnly.status, 426);
-
-      // Newer client on normal /ws -> 426 server_outdated with update_server action
-      const newerNormal = yield* probeStatus(
-        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.41.0`,
-      );
-      assert.equal(newerNormal.status, 426);
-      assert.equal(newerNormal.body.reason, "server_outdated");
-      assert.equal(newerNormal.body.action, "update_server");
-
-      // Newer client on updateOnly=1 without maintain scope -> 403
-      const noMaintain = yield* probeStatus(
-        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.41.0&${WS_UPDATE_ONLY_QUERY_PARAM}=1&testScopes=read-only&testUse=update`,
-      );
-      assert.equal(noMaintain.status, 403);
-
-      // Newer client on updateOnly=1 with an "rpc" ticket -> 401
-      const wrongTicket = yield* probeStatus(
-        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.41.0&${WS_UPDATE_ONLY_QUERY_PARAM}=1&testUse=rpc`,
-      );
-      assert.equal(wrongTicket.status, 401);
-
-      // Newer client on updateOnly=1 with maintain scope & "update" ticket connects even when
-      // orchestrationProtocol has bumped ahead, succeeds on server.updateServer, and cannot call
-      // non-update RPCs (server.getConfig).
-      const socket = yield* Effect.acquireRelease(
-        Effect.sync(
-          () =>
-            new WebSocket(
-              `${wsOrigin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION + 1}&${CLIENT_VERSION_QUERY_PARAM}=0.41.0&${WS_UPDATE_ONLY_QUERY_PARAM}=1&testUse=update`,
-              { origin: "onicode://app" },
-            ),
-        ),
-        (ws) => Effect.sync(() => ws.terminate()),
-      );
-      yield* Effect.promise(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            socket.once("open", resolve);
-            socket.once("error", reject);
-          }),
-      );
-
-      const sendRpc = (id: string, tag: string, payload: unknown) =>
-        Effect.promise(
-          () =>
-            new Promise<Record<string, unknown>>((resolve) => {
-              const onMessage = (raw: Buffer | string) => {
-                const parsed = JSON.parse(String(raw)) as Record<string, unknown>;
-                if (String(parsed.requestId) === id) {
-                  socket.off("message", onMessage);
-                  resolve(parsed);
-                }
-              };
-              socket.on("message", onMessage);
-              socket.send(
-                JSON.stringify({
-                  _tag: "Request",
-                  id,
-                  tag,
-                  payload,
-                  headers: [],
-                }),
-              );
-            }),
-        );
-
-      const updateReply = yield* sendRpc("1", WS_METHODS.serverUpdateServer, {
-        targetVersion: "0.41.0",
-      });
-      assert.equal(updatedTarget, "0.41.0");
-      assert.equal(updateReply._tag, "Exit");
-
-      const forbiddenReply = yield* sendRpc("2", WS_METHODS.serverGetConfig, {});
-      assert.equal(forbiddenReply._tag, "Exit");
-      const exit = forbiddenReply.exit as { readonly _tag?: string } | undefined;
-      assert.equal(exit?._tag, "Failure");
-    }).pipe(Effect.scoped),
 );
 
 it.effect.each([
@@ -2168,7 +1936,7 @@ it.effect.each([
         command: "terminal.split",
       });
       const expectedSettings = [duringDiscovery, latestSettings].map((value) =>
-        ServerSettings.redactServerSettingsForClient(value),
+        ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
       );
       const expectedKeybindings = omitKeybindings
         ? []
@@ -2199,7 +1967,7 @@ it.effect.each([
         assert.deepEqual(resolved.config.remoteOpenTargets, targets);
         assert.deepEqual(
           resolved.config.settings,
-          ServerSettings.redactServerSettingsForClient(latestSettings),
+          ServerSettings.redactServerSettingsForClient(latestSettings, { secretReferences: true }),
         );
         assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
         yield* acknowledge;
@@ -2214,7 +1982,9 @@ it.effect.each([
           assert.deepEqual(resolved.config.directEndpoints, endpoints);
           assert.deepEqual(
             resolved.config.settings,
-            ServerSettings.redactServerSettingsForClient(latestSettings),
+            ServerSettings.redactServerSettingsForClient(latestSettings, {
+              secretReferences: true,
+            }),
           );
           assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
           yield* acknowledge;
@@ -2407,6 +2177,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
             Layer.mergeAll(
               overrideService(EnvironmentAuth.EnvironmentAuth, {
                 listPairingLinks: () => Effect.succeed([]),
+                listConnectDevices: () => Effect.succeed([]),
                 // Another client revokes a session after the snapshot read it.
                 listClientSessions: () =>
                   PubSub.publish(sessionChanges, {
@@ -2447,6 +2218,18 @@ it.effect("access changes made while the snapshot loads reach the client after i
       revision: 2,
       type: "clientRemoved",
       payload: { sessionId: revokedElsewhere },
+    });
+    yield* server.write(0, { _tag: "Ack", requestId });
+    assert.equal((yield* Queue.take(responses)).type, "pairingLinkRemoved");
+    yield* server.write(0, { _tag: "Ack", requestId });
+
+    // Device trust has no incremental event, so a change re-sends the whole snapshot.
+    yield* PubSub.publish(pairingChanges, { type: "connectDevicesChanged" });
+    assert.deepEqual(yield* Queue.take(responses), {
+      version: 1,
+      revision: 4,
+      type: "snapshot",
+      payload: { pairingLinks: [], clientSessions: [], connectDevices: [] },
     });
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
@@ -2829,163 +2612,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
-it.effect("a watch started from a client is seeded from a fresh CI read, not the link", () =>
-  Effect.gen(function* () {
-    const threadId = ThreadId.make("thread:client-watch");
-    const dispatched = yield* Queue.unbounded<unknown>();
-    const exits = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
-    const unusedWatchEffect = Effect.die("unused in ws client watch test");
-    const unusedWatchMethod = () => unusedWatchEffect;
-    const unusedWatchStream = Stream.die("unused in ws client watch test");
-    const watchServices = Layer.mergeAll(
-      DocumentText.layer,
-      Layer.succeed(
-        ServerRuntimeStartup.ServerRuntimeStartup,
-        ServerRuntimeStartup.ServerRuntimeStartup.of({
-          awaitCommandReady: Effect.void,
-          markHttpListening: Effect.void,
-          enqueueCommand: (effect) => effect,
-        }),
-      ),
-      overrideService(ThreadManagement.ThreadManagementService, {
-        dispatch: (command) =>
-          Queue.offer(dispatched, command).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
-      }),
-      // The link's snapshot keeps GitHub's rollup, which counts a check a rerun replaced.
-      overrideService(Orchestrator.OrchestratorV2, {
-        getThreadShell: () =>
-          Effect.succeed({
-            id: threadId,
-            projectId: ProjectId.make("project:client-watch"),
-            deletedAt: null,
-            pullRequests: [
-              {
-                host: "github.com",
-                repository: "onicode/onicode",
-                number: 9,
-                url: "https://github.com/onicode/onicode/pull/9",
-                source: "manual",
-                snapshot: { state: "open", checksState: "failing" },
-              },
-            ],
-          } as unknown as OrchestrationV2ThreadShell),
-      }),
-      Layer.succeed(
-        PullRequestService.PullRequestService,
-        PullRequestService.PullRequestService.of({
-          list: unusedWatchMethod,
-          listStats: unusedWatchMethod,
-          filterOptions: unusedWatchMethod,
-          routing: unusedWatchMethod,
-          routingIdentity: unusedWatchMethod,
-          withRoutingCredential: unusedWatchMethod,
-          summary: () =>
-            Effect.succeed({
-              state: "open",
-              checksState: "failing",
-              headSha: "aaaa111",
-            } as unknown as PullRequestSummary),
-          batchesReads: unusedWatchMethod,
-          stack: unusedWatchMethod,
-          mergeLandsStack: unusedWatchMethod,
-          linkStack: unusedWatchMethod,
-          subscribeMerges: unusedWatchEffect,
-          subscribeStateChanges: unusedWatchEffect,
-          reportState: unusedWatchMethod,
-          subscribeRefreshes: unusedWatchStream,
-          subscribeRefreshEvents: unusedWatchStream,
-          subscribeLinkedThreadRefreshes: unusedWatchStream,
-          notifyLinkedThreadsChanged: unusedWatchEffect,
-          refreshAfterTurn: unusedWatchMethod,
-          withSharedProjectReads: (effect) => effect,
-          detail: () =>
-            Effect.succeed({
-              state: "open",
-              headSha: "aaaa111",
-              checks: [{ name: "test", status: "pending" }],
-            } as unknown as PullRequestDetail),
-          preview: unusedWatchMethod,
-          checks: unusedWatchMethod,
-          watchFingerprint: unusedWatchMethod,
-          activity: unusedWatchMethod,
-          changes: unusedWatchMethod,
-          servesProject: unusedWatchMethod,
-          addressedProject: unusedWatchMethod,
-          addressedProjects: unusedWatchEffect,
-          threadComments: unusedWatchMethod,
-          diff: unusedWatchMethod,
-          diffFileContents: unusedWatchMethod,
-          filesViewed: unusedWatchMethod,
-          setFilesViewed: unusedWatchMethod,
-          changeBreakdown: unusedWatchMethod,
-          runAction: unusedWatchMethod,
-          checkLogs: unusedWatchMethod,
-          rerunChecks: unusedWatchMethod,
-          update: unusedWatchMethod,
-          comment: unusedWatchMethod,
-          updateComment: unusedWatchMethod,
-          submitReview: unusedWatchMethod,
-          replyToThread: unusedWatchMethod,
-          setThreadResolution: unusedWatchMethod,
-          setReaction: unusedWatchMethod,
-          reviewerCandidates: unusedWatchMethod,
-          requestReviewers: unusedWatchMethod,
-          labelCandidates: unusedWatchMethod,
-          setLabels: unusedWatchMethod,
-          invalidate: () => Effect.void,
-        }),
-      ),
-    );
-    const server = yield* RpcServer.makeNoSerialization(Ws.OrchestrationDispatchWsRpcGroup, {
-      ...WS_RPC_SERVER_OPTIONS,
-      onFromServer: (response) =>
-        response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
-    }).pipe(
-      Effect.provide(
-        Ws.layerOrchestrationDispatchWsRpc({
-          currentSession: {
-            sessionId: AuthSessionId.make("watch-test"),
-            subject: "watch-test",
-            scopes: [AuthOrchestrationOperateScope],
-          },
-        }).pipe(
-          Layer.provide(PullRequestWatchService.layer),
-          Layer.provide(watchServices),
-          Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
-          Layer.merge(
-            RpcInstrumentation.makeRpcInstrumentationLayer({
-              userAgent: undefined,
-              surface: undefined,
-            }),
-          ),
-        ),
-      ),
-    );
-    const command = {
-      type: "thread.pull-request.watch" as const,
-      commandId: CommandId.make("client-watch"),
-      threadId,
-      host: "github.com",
-      repository: "onicode/onicode",
-      number: 9,
-      watching: true,
-    };
-    yield* server.write(0, {
-      _tag: "Request",
-      id: RpcMessage.RequestId("watch"),
-      tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
-      payload: command,
-      headers: Headers.empty,
-    });
-    assert.isTrue(Exit.isSuccess(yield* Queue.take(exits)));
-    assert.deepInclude(yield* Queue.take(dispatched), {
-      ...command,
-      checksPending: true,
-      headSha: "aaaa111",
-    });
-  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
-);
-
 it.effect(
   "subscribeServerConfig with checkStampDeltas emits compact checkStampsUpdated deltas without resending catalogs",
   () =>
@@ -3280,40 +2906,13 @@ it.effect("a git action that fails partway still refreshes the repository status
             },
             cwd,
           ),
+        beforeCheckout: Effect.void,
         onSuccess: () => Effect.void,
       },
     ).pipe(Stream.runDrain, Effect.exit);
     assert.deepEqual(Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit, failure);
     assert.equal(yield* Deferred.await(refreshed), "/repo");
   }),
-);
-
-it.effect(
-  "removing a worktree by a relative path delegates to TaskFolders and refreshes the resolved checkout",
-  () =>
-    Effect.gen(function* () {
-      const removing = yield* Deferred.make<void>();
-      const proceed = yield* Deferred.make<void>();
-      const refreshed = yield* Deferred.make<string>();
-      const fiber = yield* Ws.removeWorktree(
-        { cwd: "/repo", path: "worktrees/feature" },
-        {
-          taskFolders: {
-            removeWorktree: () =>
-              Deferred.succeed(removing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
-          },
-          vcsStatusBroadcaster: {
-            refreshLocalStatus: (cwd) =>
-              Deferred.succeed(refreshed, cwd).pipe(Effect.as({} as never)),
-          },
-          projectCommands: "request-not-permitted",
-        },
-      ).pipe(Effect.forkChild);
-      yield* Deferred.await(removing);
-      yield* Deferred.succeed(proceed, undefined);
-      assert.isTrue(Exit.isSuccess(yield* Fiber.await(fiber)));
-      assert.equal(yield* Deferred.await(refreshed), "/repo/worktrees/feature");
-    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 // Pruned history cannot be replayed: a cursor below the boundary must resync from a snapshot,
@@ -4717,7 +4316,7 @@ it.effect(
         3,
       );
       assert.isDefined(decodedCompactBootstrap.config.sparseSettings);
-      assert.isUndefined(decodedCompactBootstrap.config.sparseSettings?.idleCompaction);
+      assert.equal(decodedCompactBootstrap.config.sparseSettings?.idleCompaction, "onReturn");
       assert.isAtMost(Object.keys(decodedCompactBootstrap.config.sparseSettings ?? {}).length, 3);
 
       const expandedBootstrap = {

@@ -1,7 +1,6 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import Constants from "expo-constants";
-import * as Schema from "effect/Schema";
 import * as Crypto from "expo-crypto";
 import { EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@onicode/contracts";
 import {
@@ -25,9 +24,8 @@ import {
   type IncomingShareDraft,
 } from "./incoming-share-model";
 import { createIncomingSharePayloadReader } from "./incoming-share-native";
-import { IncomingShareInbox, IncomingShareUnsupportedError } from "./incoming-share-inbox";
+import { IncomingShareInbox } from "./incoming-share-inbox";
 import { persistComposerAttachmentFile } from "../../lib/composerImages";
-import { discardRenderedImage } from "../../lib/composerImageFit";
 import { subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -189,8 +187,6 @@ const incomingShareInbox = new IncomingShareInbox({
         removeOwnedFile: (uri) => {
           cleanupUris.add(uri);
         },
-        // Our own render, outside the share copies the ownership check accepts on Android.
-        removeScratchFile: discardRenderedImage,
       },
       id,
       createdAt,
@@ -281,35 +277,20 @@ function getIncomingShareSnapshot() {
   return snapshot;
 }
 
-const isIncomingShareUnsupported = Schema.is(IncomingShareUnsupportedError);
-// A failure that persists would otherwise alert again on every resume.
-let refreshFailureReported = false;
-
 function reportRefreshFailure(cause: unknown, m: M) {
   console.warn(
     "[incoming-share] refresh failed",
     cause,
     cause instanceof Error ? cause.cause : null,
   );
-  const unsupported = isIncomingShareUnsupported(cause);
-  if (refreshFailureReported && !unsupported) return;
-  refreshFailureReported = true;
-  Dialog.alert(
-    m(msg("Could not import shared content")),
-    unsupported
+  const message =
+    cause instanceof Error
       ? (errorDisplayMessage(cause, m) ?? cause.message)
-      : m(msg("The shared content could not be read. Try again, or share it again.")),
-    [
-      { text: m(msg("Dismiss")), style: "cancel" },
-      {
-        text: m(msg("Retry")),
-        onPress: () => {
-          refreshFailureReported = false;
-          void refreshIncomingShares();
-        },
-      },
-    ],
-  );
+      : m(msg("Could not import shared content."));
+  Dialog.alert(m(msg("Could not import shared content")), message, [
+    { text: m(msg("Dismiss")), style: "cancel" },
+    { text: m(msg("Retry")), onPress: () => void refreshIncomingShares() },
+  ]);
 }
 
 // A resume while a refresh runs may carry a native handoff that refresh already
@@ -318,7 +299,6 @@ const refreshIncomingShares = coalescedRun(async () => {
   const enabled = receiveSharingEnabled();
   try {
     publish(await incomingShareInbox.refresh({ ingestNative: enabled }));
-    refreshFailureReported = false;
   } catch (cause) {
     const persisted = await incomingShareInbox.refresh({ ingestNative: false }).catch(() => null);
     publish(persisted ?? snapshot.drafts);

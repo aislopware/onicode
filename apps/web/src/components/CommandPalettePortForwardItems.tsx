@@ -6,7 +6,7 @@ import {
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, useGT } from "gt-react";
-import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "~/icons";
+import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
@@ -21,7 +21,7 @@ import {
   stopPortForward,
   usePortForwards,
 } from "../state/portForwards";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentIdsKey } from "../state/environmentAtomList";
 import { useEnvironmentsWithScope } from "../state/session";
 import {
   ADDON_ICON_CLASS,

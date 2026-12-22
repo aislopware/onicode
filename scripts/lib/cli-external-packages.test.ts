@@ -43,22 +43,9 @@ describe("shouldBundleCliDependency", () => {
       "onnxruntime-node",
       "@clerk/electron-passkeys",
       "node-addon-api",
-      "oxc-parser",
-      "@oxc-parser/binding-darwin-arm64",
     ]) {
       assert.strictEqual(shouldBundleCliDependency(id), false, id);
     }
-  });
-
-  it("stages code mode's parser and bundles pure-JS dependencies", () => {
-    assert.deepStrictEqual(
-      selectCliRuntimeExternalDependencies({
-        "@oxc-project/types": "0.161.0",
-        "oxc-parser": "0.161.0",
-        semver: "7.8.6",
-      }),
-      { "@oxc-project/types": "0.161.0", "oxc-parser": "0.161.0" },
-    );
   });
 });
 
@@ -218,19 +205,5 @@ describe("findEsmImportsOfExternalPackages", () => {
       "ffi-rs",
       "node-pty",
     ]);
-  });
-
-  it("passes code mode's createRequire loads and rejects an ESM import of one", () => {
-    const loads = [
-      'import * as NodeModule from "node:module";',
-      "const require = NodeModule.createRequire(import.meta.url);",
-      'const oxc = require("oxc-parser");',
-      'const binding = require.resolve("@oxc-parser/binding-darwin-arm64/package.json");',
-    ];
-    assert.deepStrictEqual(findEsmImportsOfExternalPackages(loads.join("\n")), []);
-    assert.deepStrictEqual(
-      findEsmImportsOfExternalPackages(['import "oxc-parser";', ...loads].join("\n")),
-      ["oxc-parser"],
-    );
   });
 });

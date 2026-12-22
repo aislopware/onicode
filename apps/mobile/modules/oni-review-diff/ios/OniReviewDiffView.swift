@@ -881,14 +881,6 @@ public final class OniReviewDiffView: ExpoView, UIScrollViewDelegate {
     applyStyle()
   }
 
-  func setLabels(_ labels: [String: String]) {
-    contentView.labels = labels
-  }
-
-  func setFormattingLocale(_ tag: String) {
-    contentView.formattingLocale = tag
-  }
-
   func setRowHeight(_ rowHeight: CGFloat) {
     rowHeightOverride = rowHeight.isFinite && rowHeight > 0 ? rowHeight : nil
     applyStyle()
@@ -1052,7 +1044,6 @@ private struct ReviewDiffFileHeaderInteractiveRects {
   let chevron: CGRect
   let icon: CGRect
   let checkbox: CGRect
-  let countsMaxX: CGFloat
   let checkboxHitTarget: CGRect
 }
 
@@ -1067,6 +1058,18 @@ private struct ReviewDiffFileHeaderCounts {
   let deletions: String?
   let deletionsWidth: CGFloat
   let width: CGFloat
+}
+
+// Matches the JS `formatDiffCount` (Intl.NumberFormat in the device locale).
+private let reviewDiffCountFormatter: NumberFormatter = {
+  let formatter = NumberFormatter()
+  formatter.numberStyle = .decimal
+  formatter.maximumFractionDigits = 0
+  return formatter
+}()
+
+private func formatReviewDiffCount(_ count: Int) -> String {
+  reviewDiffCountFormatter.string(from: NSNumber(value: count)) ?? String(count)
 }
 
 private struct ReviewDiffStickyFileHeaderTarget {
@@ -1214,21 +1217,6 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
       setNeedsDisplayForVisibleBounds()
     }
   }
-  var labels: [String: String] = [:] {
-    didSet {
-      if labels != oldValue { setNeedsDisplayForVisibleBounds() }
-    }
-  }
-  var formattingLocale = "" {
-    didSet {
-      guard formattingLocale != oldValue else { return }
-      countFormatter.locale = Locale(identifier: formattingLocale)
-      fileHeaderCountsByRowId.removeAll()
-      rebuildRowLayout()
-      clampHorizontalOffsets()
-      setNeedsDisplayForVisibleBounds()
-    }
-  }
   var viewportWidth: CGFloat = 0 {
     didSet {
       if style.wordWrap, viewportWidth != oldValue {
@@ -1256,13 +1244,6 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
   private var tokenColorsByHex: [String: UIColor] = [:]
   private var tokenAttributedStringsByRowId: [String: NSAttributedString] = [:]
   private var fileHeaderCountsByRowId: [String: ReviewDiffFileHeaderCounts] = [:]
-  // Matches the JS `formatDiffCount`; the device locale until JS sends the app's formatting locale.
-  private let countFormatter: NumberFormatter = {
-    let formatter = NumberFormatter()
-    formatter.numberStyle = .decimal
-    formatter.maximumFractionDigits = 0
-    return formatter
-  }()
   private var codeCharacterWidth: CGFloat = 8
   private var codeWrapColumns: Int?
   private var codeLayoutsByRowId: [String: ReviewDiffCodeLayout] = [:]
@@ -2124,7 +2105,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     theme.background.setFill()
     context.fill(rect)
 
-    guard !rows.isEmpty else {
+    if rows.isEmpty {
       return
     }
 
@@ -2237,7 +2218,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     drawViewedCheckbox(rect: interactiveRects.checkbox, checked: viewedFileIds.contains(fileId))
 
     let counts = fileHeaderCounts(for: row)
-    var countX = interactiveRects.countsMaxX - counts.width
+    var countX = interactiveRects.checkbox.minX - 10 - counts.width
     if let additions = counts.additions {
       drawSingleLineText(
         additions,
@@ -2325,11 +2306,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     let chevronRect = CGRect(x: cardRect.minX + 10, y: cardRect.minY + 11, width: 16, height: 16)
     drawDisclosureChevron(rect: chevronRect, color: theme.mutedText, collapsed: isCollapsed)
 
-    let rangeLabel = row.commentRangeLabel ?? ""
-    let title = (labels["commentTitle"] ?? "Comment on {line}").replacingOccurrences(
-      of: "{line}",
-      with: rangeLabel.isEmpty ? labels["commentLine"] ?? "line" : rangeLabel
-    )
+    let title = "Comment on \(row.commentRangeLabel ?? "line")"
     drawSingleLineText(
       title,
       rect: CGRect(
@@ -2348,7 +2325,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
 
     let body = row.commentText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     drawMultilineText(
-      body.isEmpty ? labels["commentBody"] ?? "Comment" : body,
+      body.isEmpty ? "Comment" : body,
       rect: CGRect(
         x: cardRect.minX + 18,
         y: cardRect.minY + 42,
@@ -2365,17 +2342,13 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     min(style.fileHeaderCountGap, 4)
   }
 
-  private func formatCount(_ count: Int) -> String {
-    countFormatter.string(from: NSNumber(value: count)) ?? String(count)
-  }
-
   /// Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start.
   private func fileHeaderCounts(for row: ReviewDiffNativeRow) -> ReviewDiffFileHeaderCounts {
     if let cached = fileHeaderCountsByRowId[row.id] {
       return cached
     }
-    let additions = (row.additions ?? 0) > 0 ? "+\(formatCount(row.additions ?? 0))" : nil
-    let deletions = (row.deletions ?? 0) > 0 ? "\u{2212}\(formatCount(row.deletions ?? 0))" : nil
+    let additions = (row.additions ?? 0) > 0 ? "+\(formatReviewDiffCount(row.additions ?? 0))" : nil
+    let deletions = (row.deletions ?? 0) > 0 ? "\u{2212}\(formatReviewDiffCount(row.deletions ?? 0))" : nil
     let additionsWidth = additions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
     let deletionsWidth = deletions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
     let gap = additions != nil && deletions != nil ? fileHeaderCountGap : 0
@@ -2397,7 +2370,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     let centerY = cardRect.midY
     let interactiveRects = fileHeaderInteractiveRects(for: row, cardRect: cardRect)
 
-    let countsX = interactiveRects.countsMaxX - fileHeaderCounts(for: row).width
+    let countsX = interactiveRects.checkbox.minX - 10 - fileHeaderCounts(for: row).width
     let pathX = interactiveRects.icon.maxX + 10
     let pathWidth = max(CGFloat(24), countsX - pathX - 12)
     let displayPath: String
@@ -2422,17 +2395,15 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     let chevronRect = CGRect(x: cardRect.minX + horizontalPadding, y: centerY - 10, width: 20, height: 20)
     let iconRect = CGRect(x: chevronRect.maxX + 8, y: centerY - 10, width: 20, height: 20)
     let checkboxRect = CGRect(x: cardRect.maxX - horizontalPadding - 20, y: centerY - 10, width: 20, height: 20)
-    // The Viewed target stops where the counts end, so a tap on a count still collapses.
-    let countsMaxX = checkboxRect.minX - 10
+    let checkboxHitMinX = checkboxRect.minX - 14
     return ReviewDiffFileHeaderInteractiveRects(
       chevron: chevronRect,
       icon: iconRect,
       checkbox: checkboxRect,
-      countsMaxX: countsMaxX,
       checkboxHitTarget: CGRect(
-        x: countsMaxX,
+        x: checkboxHitMinX,
         y: cardRect.minY,
-        width: cardRect.maxX - countsMaxX,
+        width: cardRect.maxX - checkboxHitMinX,
         height: cardRect.height
       )
     )

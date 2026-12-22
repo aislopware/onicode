@@ -122,8 +122,6 @@ const BLOCK_CHILDREN = new Set([
   "dl",
   "table",
   "details",
-  "hr",
-  "section",
   "h1",
   "h2",
   "h3",
@@ -191,11 +189,10 @@ function markdownMinimapPreview(
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ) {
   if (markdown === null) return null;
-  // NFC, as file chips show names that macOS writes decomposed.
   const compact = markdownPlainText(
     markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
     options,
-  ).normalize("NFC");
+  );
   return compact.length > 0 ? compact : null;
 }
 
@@ -205,7 +202,7 @@ function userMessagePreview(text: string) {
   let code = 0xe000;
   const hide = (literal: string) => {
     while (text.includes(String.fromCharCode(code))) code += 1;
-    hidden.set(String.fromCharCode(code), literal.replace(/\s+/g, " ").trim().normalize("NFC"));
+    hidden.set(String.fromCharCode(code), literal.replace(/\s+/g, " ").trim());
     return String.fromCharCode(code++);
   };
   let markdown = replaceComposerContextReferences(text, (reference) => hide(reference.label));

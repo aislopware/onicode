@@ -40,18 +40,6 @@ vi.mock("@napi-rs/keyring", () => ({
   },
 }));
 
-const cookie = {
-  url: "https://rejected.example/path",
-  name: "session",
-  value: "value",
-  domain: undefined,
-  path: "/",
-  secure: true,
-  httpOnly: true,
-  expirationDate: undefined,
-  sameSite: "lax" as const,
-};
-
 const layerRejectedBeforeSession = Layer.succeed(
   BrowserSession.BrowserSession,
   BrowserSession.BrowserSession.of({
@@ -94,10 +82,8 @@ const withImporter = Effect.fnUntraced(function* () {
 
 describe("BrowserImport.importCookies", () => {
   it.effect.each([
-    { platform: "linux", cookiePath: "Cookies", directory: "Default" },
     { platform: "linux", cookiePath: "Network/Cookies", directory: "Default" },
     { platform: "darwin", cookiePath: "Network/Cookies", directory: "Default" },
-    { platform: "linux", cookiePath: "Cookies", directory: "Whitespace profile " },
   ] as const)(
     "discovers and imports Chromium cookies on $platform from $cookiePath in '$directory'",
     ({ platform, cookiePath, directory }) =>
@@ -301,43 +287,5 @@ describe("BrowserImport.checkBrowserImportPolicy", () => {
         assert.include(yield* outcome(unreadable), "could not be read");
       }
     }).pipe(Effect.provide(NodeServices.layer)),
-  );
-});
-
-describe("BrowserImport.writeCookies", () => {
-  it.effect("keeps this machine's localhost cookies out of a tunnelled partition", () =>
-    Effect.gen(function* () {
-      const written: Array<string> = [];
-      const loopback = [
-        "http://localhost/",
-        "http://127.0.0.1/",
-        "http://[::1]/",
-        "http://app.localhost/",
-      ];
-      const result = yield* BrowserImport.writeCookies(
-        {
-          cookies: {
-            set: ({ url }) => {
-              written.push(url);
-              return Promise.resolve();
-            },
-            flushStore: () => Promise.resolve(),
-          },
-        },
-        {
-          cookies: [cookie, ...loopback.map((url) => ({ ...cookie, url }))],
-          undecryptable: 0,
-          undecryptableHosts: [],
-        },
-        { tunnelled: true },
-      );
-
-      assert.deepEqual(written, [cookie.url]);
-      assert.deepEqual(result, {
-        imported: 1,
-        skipped: 4,
-        skippedDomains: ["localhost", "127.0.0.1", "[::1]", "app.localhost"],
-      });
-    }),
   );
 });

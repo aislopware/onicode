@@ -1,0 +1,15 @@
+{
+  "name": "@onicode/secret-provider-definitions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": {
+      "types": "./src/registry.ts",
+      "import": "./src/registry.ts"
+    }
+  },
+  "dependencies": {
+    "@onicode/secret-provider-core": "workspace:*",
+    "@onicode/secret-provider-onepassword": "workspace:*"
+  }
+}

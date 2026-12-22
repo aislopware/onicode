@@ -164,50 +164,23 @@ export function text(node: XmlNode): string {
   if (node.children.length === 1) return text(node.children[0]!);
   return node.children.map(text).join("");
 }
-function isWrappedRubyReading(value: string): boolean {
-  const trimmed = value.trim();
-  return /^(?:\([^()]*\)|（[^（）]*）)$/u.test(trimmed);
-}
-
-function rubyTextWithFallback(
-  node: XmlNode,
-  part: (node: XmlNode) => string,
-  hasOuterRp: boolean,
-): string {
+// A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
+// brackets, as an <rp> fallback would, unless the book already gives <rp> brackets.
+export function rubyText(node: XmlNode, part: (node: XmlNode) => string): string {
   const parts = node.children.filter((child) => child.name !== "#text" || child.text.trim());
-  const isRubyAnnotation = (sibling: XmlNode | undefined) =>
-    sibling?.name === "rt" || sibling?.name === "rtc";
-  const hasNonEmptyRp = (sibling: XmlNode | undefined) =>
-    sibling?.name === "rp" && part(sibling).trim().length > 0;
-  const hasAdjacentRp = (child: XmlNode) => {
-    const at = parts.indexOf(child);
-    const hasOpeningRp = hasNonEmptyRp(parts[at - 1]) && !isRubyAnnotation(parts[at - 2]);
-    const hasClosingRp = hasNonEmptyRp(parts[at + 1]) && !isRubyAnnotation(parts[at + 2]);
-    return hasOpeningRp || hasClosingRp;
-  };
   return node.children
     .map((child) => {
-      if (child.name === "rtc" && child.children.some((grandchild) => grandchild.name === "rt")) {
-        return rubyTextWithFallback(child, part, hasOuterRp || hasAdjacentRp(child));
-      }
       const value = part(child);
-      if (
-        !isRubyAnnotation(child) ||
-        !value.trim() ||
-        isWrappedRubyReading(value) ||
-        (child.name === "rtc" && child.children.some(hasNonEmptyRp))
-      ) {
-        return value;
-      }
-      return hasOuterRp || hasAdjacentRp(child) ? value : `(${value})`;
+      const rtc = child.name === "rtc";
+      if ((child.name !== "rt" && !rtc) || !value.trim()) return value;
+      if (rtc && child.children.some((c) => c.name === "rp")) return value;
+      const at = parts.indexOf(child);
+      const before = parts[at - 1]?.name === "rp";
+      const after = parts[at + 1]?.name === "rp";
+      // A lone <rp> beside an <rtc> closes or opens the <rt> brackets next to it.
+      return (rtc ? before && after : before || after) ? value : `(${value})`;
     })
     .join("");
-}
-
-// A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
-// brackets, as an <rp> fallback would, unless the book already gives brackets or <rp>.
-export function rubyText(node: XmlNode, part: (node: XmlNode) => string): string {
-  return rubyTextWithFallback(node, part, false);
 }
 export function archivePath(base: string, href: string): string | null {
   if (/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(href)) return null;
@@ -235,11 +208,9 @@ export function imageFits(bytes: Uint8Array) {
   return previewImageSize(bytes) !== null;
 }
 
-// text:c is a nonNegativeInteger, other ODF repeats are positive; a count of any length is capped.
 export function repeat(value: string | undefined, max: number, min = 1) {
-  if (value === undefined) return 1;
-  const count = Number(value);
-  if (!/^[ \t\r\n]*\+?\d+[ \t\r\n]*$/.test(value) || count < min)
+  const count = value === undefined ? 1 : value.trim() ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(count) || count < min)
     throw new PreviewError({ code: "repeated-content-invalid" });
   return Math.min(count, max);
 }

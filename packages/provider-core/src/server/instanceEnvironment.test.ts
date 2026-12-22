@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { SecretProviderId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -7,7 +8,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
 import {
-  environmentView,
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "./instanceEnvironment.ts";
@@ -23,91 +23,72 @@ function replaceServerEnv(values: Record<string, string | undefined>) {
 }
 
 describe("mergeProviderInstanceEnvironment", () => {
-  it.effect.each([
-    { value: "~/.account", tail: ".account" },
-    { value: "~\\.account\\work", tail: ".account\\work" },
-  ])("expands configured provider homes set to $value", ({ value, tail }) =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const baseEnv = {
-        CODEX_HOME: "~/.inherited-codex",
-        CLAUDE_CONFIG_DIR: "~/.inherited-claude",
-        GROK_HOME: "~/.inherited-grok",
-      };
-      const environment = yield* mergeProviderInstanceEnvironment(
-        [
-          { name: "CODEX_HOME", value, sensitive: false },
-          { name: "CLAUDE_CONFIG_DIR", value, sensitive: false },
-          { name: "GROK_HOME", value, sensitive: false },
-          { name: "CUSTOM_VALUE", value, sensitive: false },
-        ],
-        baseEnv,
-      );
-
-      expect(environment).toEqual({
-        CODEX_HOME: path.join("/home/ada", tail),
-        CLAUDE_CONFIG_DIR: path.join("/home/ada", tail),
-        GROK_HOME: path.join("/home/ada", tail),
-        CUSTOM_VALUE: value,
-      });
-      expect(baseEnv).toEqual({
-        CODEX_HOME: "~/.inherited-codex",
-        CLAUDE_CONFIG_DIR: "~/.inherited-claude",
-        GROK_HOME: "~/.inherited-grok",
-      });
-    }).pipe(
-      Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
-      Effect.provide(NodeServices.layer),
-    ),
-  );
-
-  it.effect("keeps reading host variables it does not set", () =>
-    Effect.gen(function* () {
-      const host: NodeJS.ProcessEnv = { PATH: "/bin" };
-      const environment = yield* mergeProviderInstanceEnvironment(
-        [{ name: "CUSTOM_VALUE", value: "1", sensitive: false }],
-        host,
-      );
-      // The desktop's shell snapshot reaches the host after drivers are built.
-      host.PATH = "/opt/bin:/bin";
-      host.NODE_EXTRA_CA_CERTS = "/etc/ca.pem";
-      expect({ ...environment }).toEqual({
-        PATH: "/opt/bin:/bin",
-        NODE_EXTRA_CA_CERTS: "/etc/ca.pem",
-        CUSTOM_VALUE: "1",
-      });
-      expect(host).toEqual({ PATH: "/opt/bin:/bin", NODE_EXTRA_CA_CERTS: "/etc/ca.pem" });
-    }),
-  );
-
-  it.effect("keeps reading an AppImage host's variables, without the mount's paths", () =>
-    Effect.gen(function* () {
-      const host: NodeJS.ProcessEnv = { APPDIR: "/tmp/.mount_Onicod", PATH: "/bin" };
-      const environment = yield* mergeProviderInstanceEnvironment(undefined, host);
-      host.PATH = "/tmp/.mount_Onicod/usr/bin:/opt/bin:/bin";
-      expect({ ...environment }).toEqual({ PATH: "/opt/bin:/bin" });
-    }),
-  );
-
-  it.effect("overrides inherited environment values and preserves empty strings", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* mergeProviderInstanceEnvironment(
+  it.effect.each([{ value: "~/.account", tail: ".account" }])(
+    "expands configured provider homes set to $value",
+    ({ value, tail }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const baseEnv = {
+          CODEX_HOME: "~/.inherited-codex",
+          CLAUDE_CONFIG_DIR: "~/.inherited-claude",
+          GROK_HOME: "~/.inherited-grok",
+        };
+        const environment = yield* mergeProviderInstanceEnvironment(
           [
-            { name: "OPENROUTER_API_KEY", value: "sk-or-test", sensitive: true },
-            { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+            { name: "CODEX_HOME", value, sensitive: false },
+            { name: "CLAUDE_CONFIG_DIR", value, sensitive: false },
+            { name: "GROK_HOME", value, sensitive: false },
+            { name: "CUSTOM_VALUE", value, sensitive: false },
           ],
-          { ANTHROPIC_API_KEY: "inherited", PATH: "/bin" },
-        ),
-      ).toEqual({
-        OPENROUTER_API_KEY: "sk-or-test",
-        ANTHROPIC_API_KEY: "",
-        PATH: "/bin",
-      });
-    }),
+          baseEnv,
+        );
+
+        expect(environment).toEqual({
+          CODEX_HOME: path.join("/home/ada", tail),
+          CLAUDE_CONFIG_DIR: path.join("/home/ada", tail),
+          GROK_HOME: path.join("/home/ada", tail),
+          CUSTOM_VALUE: value,
+        });
+        expect(baseEnv).toEqual({
+          CODEX_HOME: "~/.inherited-codex",
+          CLAUDE_CONFIG_DIR: "~/.inherited-claude",
+          GROK_HOME: "~/.inherited-grok",
+        });
+      }).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
+        Effect.provide(NodeServices.layer),
+      ),
   );
 
-  const appDir = "/tmp/.mount_Onicod-XXXX";
+  it.effect(
+    "overrides inherited environment values, preserves empty strings and drops unresolved secrets",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          yield* mergeProviderInstanceEnvironment(
+            [
+              { name: "OPENROUTER_API_KEY", value: "sk-or-test", sensitive: true },
+              { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+              {
+                name: "OPENAI_API_KEY",
+                value: {
+                  provider: SecretProviderId.make("personal"),
+                  reference: "op://Private/OpenAI/credential",
+                },
+                sensitive: true,
+              },
+            ],
+            { ANTHROPIC_API_KEY: "inherited", OPENAI_API_KEY: "inherited", PATH: "/bin" },
+          ),
+        ).toEqual({
+          OPENROUTER_API_KEY: "sk-or-test",
+          ANTHROPIC_API_KEY: "",
+          PATH: "/bin",
+        });
+      }),
+  );
+
+  const appDir = "/tmp/.mount_T3-CodXXXX";
   const systemLibraryPath = "/home/ada/lib:/home/ada/.local/lib";
   it.effect.each([
     {
@@ -121,18 +102,6 @@ describe("mergeProviderInstanceEnvironment", () => {
       environment: [{ name: "CUSTOM_VALUE", value: "set", sensitive: false }],
       libraryPath: `${appDir}/usr/lib;${systemLibraryPath}`,
       keptLibraryPath: systemLibraryPath,
-    },
-    {
-      label: "keeping a lone current-directory entry",
-      environment: undefined,
-      libraryPath: `${appDir}/usr/lib:`,
-      keptLibraryPath: ":",
-    },
-    {
-      label: "when mount entries contain redundant separators or dot segments",
-      environment: undefined,
-      libraryPath: `/tmp/./.mount_Onicod-XXXX//usr/./lib;/tmp/link/../.mount_Onicod-XXXX/lib;${appDir}/../../opt/lib`,
-      keptLibraryPath: `/tmp/link/../.mount_Onicod-XXXX/lib:${appDir}/../../opt/lib`,
     },
   ])(
     "drops the AppImage runtime from the inherited environment $label",
@@ -149,10 +118,7 @@ describe("mergeProviderInstanceEnvironment", () => {
           GSETTINGS_SCHEMA_DIR: `${appDir}/usr/share/glib-2.0/schemas`,
         });
 
-        expect("APPIMAGE" in merged).toBe(true);
-        expect(Object.hasOwn(merged, "APPIMAGE")).toBe(true);
-        expect(merged.APPIMAGE).toBeUndefined();
-        expect({ ...merged }).toEqual({
+        expect(merged).toEqual({
           PATH: ":/usr/bin",
           LD_LIBRARY_PATH: keptLibraryPath,
           XDG_DATA_DIRS: "/usr/share",
@@ -217,27 +183,6 @@ describe("mergeProviderInstanceEnvironment", () => {
       });
     }),
   );
-
-  it("replaces every host spelling of a name a view writes or deletes on Windows", () => {
-    const host: NodeJS.ProcessEnv = { Path: "C:\\bin", Temp: "C:\\tmp" };
-    const view = environmentView(host, "win32");
-    view.PATH = "C:\\tools";
-    delete view.TEMP;
-    Object.defineProperty(view, "Extra", {
-      value: "1",
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-    expect({ ...view }).toEqual({ PATH: "C:\\tools", Extra: "1" });
-    expect([view.Path, view.extra, "temp" in view]).toEqual(["C:\\tools", "1", false]);
-    expect([view.toString, "toString" in view, Object.hasOwn(view, "constructor")]).toEqual([
-      undefined,
-      false,
-      false,
-    ]);
-    expect(host).toEqual({ Path: "C:\\bin", Temp: "C:\\tmp" });
-  });
 });
 
 describe("withVendorCliInstallPath", () => {

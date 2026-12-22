@@ -1,9 +1,9 @@
 import type { ProjectTrackedFolder } from "@onicode/contracts";
 import {
   hasTrailingPathSeparator,
-  normalizeTrackedFolderName,
   resolveProjectPathForDispatch,
 } from "@onicode/client-runtime/state/projects";
+import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@onicode/shared/path";
 
 /** Relative to the project folder when inside it, absolute otherwise. */
@@ -33,7 +33,9 @@ export function resolveTrackedFolderInput(input: {
         : null);
   if (rawPath === null) return null;
   const path = resolveProjectPathForDispatch(rawPath, null, input.platform);
-  const name = normalizeTrackedFolderName(fileBasename(path));
+  // `ProjectTrackedFolder.name` takes at most 128 characters.
+  const basename = fileBasename(path).trimStart();
+  const name = basename.slice(0, splitsSurrogatePair(basename, 128) ? 127 : 128).trimEnd();
   if (path.length === 0 || name.length === 0) return null;
   return { path, name };
 }

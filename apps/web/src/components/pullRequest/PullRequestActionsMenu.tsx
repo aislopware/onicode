@@ -21,11 +21,11 @@ import {
   HammerIcon,
   LinkIcon,
   MessageCircleQuestionIcon,
-  EllipsisIcon as MoreHorizontalIcon,
+  MoreHorizontalIcon,
   RotateCcwIcon,
   ScrollTextIcon,
   Trash2Icon,
-} from "~/icons";
+} from "lucide-react";
 import { Select, msg, T, useGT, useMessages, select } from "gt-react";
 import { useId, useState } from "react";
 
@@ -220,8 +220,22 @@ export function PullRequestActionsMenu({
               <Button
                 aria-label={
                   refreshing
-                    ? gt`Refreshing ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`
-                    : gt`More ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} actions`
+                    ? gt`Refreshing ${select(
+                        { term: changeRequestTermKind(terminology) },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )}`
+                    : gt`More ${select(
+                        { term: changeRequestTermKind(terminology) },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )} actions`
                 }
                 size="icon-xs"
                 variant="ghost-muted"
@@ -237,8 +251,22 @@ export function PullRequestActionsMenu({
         }
         label={
           refreshing
-            ? gt`Refreshing ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`
-            : gt`More ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} actions`
+            ? gt`Refreshing ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}`
+            : gt`More ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} actions`
         }
       />
       <MenuPopup align="end" side="bottom">
@@ -257,11 +285,25 @@ export function PullRequestActionsMenu({
         <MenuItem disabled={handoff !== null} onClick={askAboutPullRequest}>
           <MessageCircleQuestionIcon className="mt-1 size-3.5 shrink-0 self-start" />
           <span className="flex min-w-0 flex-col">
-            <span>{handoff === "ask" ? gt`Opening…` : gt`Ask a question`}</span>
+            <span>{handoff === "ask" ? gt`Opening...` : gt`Ask a question`}</span>
             <span className="text-xs text-muted-foreground">
               {attachesToComposer
-                ? gt`Adds the ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} to this thread's composer.`
-                : gt`Opens a thread that knows which ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} you mean.`}
+                ? gt`Adds the ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )} to this thread's composer.`
+                : gt`Opens a thread that knows which ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )} you mean.`}
             </span>
           </span>
         </MenuItem>
@@ -270,8 +312,15 @@ export function PullRequestActionsMenu({
           <span className="flex min-w-0 flex-col">
             <span>
               {handoff === "explain"
-                ? gt`Opening…`
-                : gt`Explain this ${select({ term: changeRequestTermKind(terminology) }, { mr: "MR", cr: "change request", other: "PR" })}`}
+                ? gt`Opening...`
+                : gt`Explain this ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "MR",
+                      cr: "change request",
+                      other: "PR",
+                    },
+                  )}`}
             </span>
             <span className="text-xs text-muted-foreground">
               <T>A walk through the diff and what to read closely.</T>
@@ -280,13 +329,13 @@ export function PullRequestActionsMenu({
         </MenuItem>
         <MenuItem disabled={handoff !== null || !canFixFindings} onClick={startFixFindings}>
           <HammerIcon className="size-3.5" />
-          {handoff === "findings" ? gt`Preparing…` : handoffLabels.fixFindings}
+          {handoff === "findings" ? gt`Preparing...` : handoffLabels.fixFindings}
         </MenuItem>
         {canWriteGuide ? (
           <MenuItem disabled={guideRunning} onClick={writeGuide}>
             <ScrollTextIcon className="size-3.5" />
             {guideRunning
-              ? gt`Writing guide…`
+              ? gt`Writing guide...`
               : !guideWritten
                 ? gt`Write guide`
                 : gt`Rewrite guide`}
@@ -358,7 +407,7 @@ export function PullRequestActionsMenu({
                 {inlineConfirm.isArmed("merge") ? gt`Confirm merge?` : gt`Merge now`}
               </MenuItem>
             ) : null}
-            {showsAutoMerge && autoMergeArmed ? (
+            {autoMergeArmed && can("disable-auto-merge") ? (
               <MenuItem disabled={actionPending} onClick={() => void perform("disable-auto-merge")}>
                 <PullRequestGlyph.merged className="size-3.5" />
                 {detail.mergeQueue ? <T>Remove from queue</T> : <T>Disable auto-merge</T>}
@@ -424,7 +473,14 @@ export function PullRequestActionsMenu({
             copyReference(
               detail.url,
               resolve(
-                msg`Failed to copy ${select({ term: changeRequestTermKind(terminology) }, { mr: "MR", cr: "change request", other: "PR" })} link`,
+                msg`Failed to copy ${select(
+                  { term: changeRequestTermKind(terminology) },
+                  {
+                    mr: "MR",
+                    cr: "change request",
+                    other: "PR",
+                  },
+                )} link`,
               ),
             )
           }
@@ -440,7 +496,14 @@ export function PullRequestActionsMenu({
             copyReference(
               `#${reference.number}`,
               resolve(
-                msg`Failed to copy ${select({ term: changeRequestTermKind(terminology) }, { mr: "MR", cr: "change request", other: "PR" })} number`,
+                msg`Failed to copy ${select(
+                  { term: changeRequestTermKind(terminology) },
+                  {
+                    mr: "MR",
+                    cr: "change request",
+                    other: "PR",
+                  },
+                )} number`,
               ),
             )
           }
@@ -465,7 +528,14 @@ export function PullRequestActionsMenu({
               aria-label={
                 inlineConfirm.isArmed("close")
                   ? gt`Confirm close?`
-                  : gt`Close ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`
+                  : gt`Close ${select(
+                      { term: changeRequestTermKind(terminology) },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )}`
               }
               variant="destructive"
               disabled={actionPending}
@@ -474,7 +544,14 @@ export function PullRequestActionsMenu({
               <PullRequestGlyph.closed className="size-3.5" />
               {inlineConfirm.isArmed("close")
                 ? gt`Confirm close?`
-                : gt`Close ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`}
+                : gt`Close ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )}`}
             </MenuItem>
           </>
         ) : detail.state === "closed" && can("reopen") ? (
@@ -522,7 +599,7 @@ export function PullRequestActionsMenu({
               <Trash2Icon className="mt-1 size-3.5 shrink-0 self-start" />
               <span className="flex min-w-0 flex-col">
                 <span>
-                  {pendingAction === "delete-branch" ? gt`Deleting branch…` : gt`Delete branch`}
+                  {pendingAction === "delete-branch" ? gt`Deleting branch...` : gt`Delete branch`}
                 </span>
                 <span className="truncate text-xs text-muted-foreground">
                   {environmentConnected ? detail.headBranch : gt`Reconnect to delete this branch`}

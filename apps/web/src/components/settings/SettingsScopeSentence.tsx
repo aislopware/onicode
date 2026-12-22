@@ -1,12 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "../../hooks/useProjectIconFallbacks";
 import { resolveEnvironmentMachineKind } from "@onicode/contracts";
 import { fileDisplayName, foldSearchText } from "@onicode/shared/path";
-import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon, RefreshCwIcon } from "~/icons";
-import { useNavigate } from "@tanstack/react-router";
+import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
@@ -17,10 +12,8 @@ import {
 } from "../../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
-import { profileSyncEnvironment } from "../../state/profileSync";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -75,25 +68,14 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/diffs",
   "/settings/snap-shot",
   "/settings/connections",
-  // Access and Synced Machines pick their environments on the page itself.
+  // Access picks its environment on the page itself.
   "/settings/access",
-  "/settings/sync",
   "/settings/about",
   "/settings/open-source-licenses",
 ]);
 
-/** Pages whose primary controls are genuinely machine-local (hardware, disk paths, daemons). */
-export const SETTINGS_MACHINE_LOCAL_PATHS: ReadonlySet<string> = new Set([
-  "/settings/diagnostics",
-  "/settings/storage",
-  "/settings/maintenance",
-  "/settings/browser",
-  "/settings/devices",
-]);
-
 interface SettingsScopeMenuProps {
   readonly value: SettingsScopeSearch;
-  readonly pathname: string;
   readonly groups: readonly SidebarProjectSnapshot[];
   readonly environments: readonly EnvironmentPresentation[];
   readonly singleEnvironment: boolean;
@@ -107,7 +89,6 @@ export function SettingsScopeSentence() {
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
-    pathname,
     singleEnvironment: scope.singleEnvironment,
     groups: scope.groups,
     environments,
@@ -120,7 +101,7 @@ export function SettingsScopeSentence() {
   const checkout = <CheckoutScopeMenu {...props} />;
   const onEnvironment = scope.search.machine || scope.scope.kind === "checkout";
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
+    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
       {onEnvironment && hasCheckouts ? (
         <T context="settings scope sentence; each variable is a menu">
           <span className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -242,17 +223,12 @@ function ScopeOptionLabel({
   );
 }
 
-interface ScopeOptionEntry {
-  readonly value: string;
-  readonly label: string;
-}
-
 function ScopeMenu({
   ariaLabel,
   icon,
   label,
   value,
-  optionEntries,
+  optionValues,
   getOptions,
   allOption,
   searchLabel,
@@ -262,7 +238,7 @@ function ScopeMenu({
   icon: ReactNode;
   label: string;
   value: string;
-  optionEntries: readonly ScopeOptionEntry[];
+  optionValues: readonly string[];
   getOptions: () => readonly ScopeOption[];
   allOption: ScopeOption | null;
   searchLabel: string;
@@ -279,7 +255,7 @@ function ScopeMenu({
   const pinShortcutLabel = hasPopupContent
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
-  const useCombobox = optionEntries.length > 6;
+  const useCombobox = optionValues.length > 6;
   const Trigger = useCombobox ? ComboboxTrigger : MenuTrigger;
   const trigger = (
     <Trigger
@@ -308,17 +284,13 @@ function ScopeMenu({
     : EMPTY_SCOPE_OPTIONS;
 
   if (useCombobox) {
-    // Keeping values and labels available while closed lets Base UI track selectedIndex and
-    // run closed-trigger typeahead without calling getOptions() or building row metadata.
+    // Keeping string values available while closed lets Base UI track selectedIndex before open
+    // without calling getOptions() or building row metadata while closed.
     const choiceValues: readonly string[] = hasPopupContent
       ? choices.map(getScopeOptionValue)
       : allOption
-        ? [allOption.value, ...optionEntries.map((entry) => entry.value)]
-        : optionEntries.map((entry) => entry.value);
-    const labelByValue: ReadonlyMap<string, string> = new Map([
-      ...(allOption ? [[allOption.value, allOption.label] as const] : []),
-      ...optionEntries.map((entry) => [entry.value, entry.label] as const),
-    ]);
+        ? [allOption.value, ...optionValues]
+        : optionValues;
     const optionByValue: ReadonlyMap<string, ScopeOption> = hasPopupContent
       ? new Map(choices.map((option) => [option.value, option] as const))
       : EMPTY_SCOPE_OPTION_MAP;
@@ -363,9 +335,7 @@ function ScopeMenu({
         autoHighlight
         virtualized
         open={open}
-        itemToStringLabel={(choiceValue) =>
-          optionByValue.get(choiceValue)?.label ?? labelByValue.get(choiceValue) ?? choiceValue
-        }
+        itemToStringLabel={(choiceValue) => optionByValue.get(choiceValue)?.label ?? choiceValue}
         value={selectedValue}
         onItemHighlighted={(choiceValue, eventDetails) => {
           combobox.onItemHighlighted(open, choiceValue, eventDetails);
@@ -394,7 +364,7 @@ function ScopeMenu({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (isImeKeyDown(event.nativeEvent)) return;
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               const highlightedValue = combobox.getHighlightedKey();
               if (highlightedValue && isProjectPinShortcut(event, keybindings)) {
                 const option = optionByValue.get(highlightedValue);
@@ -516,7 +486,6 @@ function ScopeMenu({
 
 function EnvironmentScopeMenu({
   value,
-  pathname,
   groups,
   environments,
   onChange,
@@ -524,149 +493,8 @@ function EnvironmentScopeMenu({
 }: SettingsScopeMenuProps) {
   const messages = useMessages();
   const gt = useGT();
-  const navigate = useNavigate();
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const resolved = resolveSettingsScope(value, groups, environments, messages);
-  const syncConnectedEnvs = environments.filter(
-    (environment) =>
-      environment.connection.phase === "connected" && environment.serverConfig !== null,
-  );
-  const profileInfoMap = useAtomValue(
-    profileSyncEnvironment.environmentProfileInfoMapAtom(
-      syncConnectedEnvs.map((environment) => environment.environmentId),
-    ),
-  );
-  const profileInfoOf = (environment: EnvironmentPresentation) => {
-    const live = profileInfoMap.get(environment.environmentId);
-    if (live !== undefined) return live;
-    const fallbackId = environment.serverConfig?.profileId ?? null;
-    return {
-      profileId: fallbackId,
-      profileName: null,
-      memberCount: fallbackId !== null ? 1 : 0,
-      machineOverrideCount: 0,
-      syncCredentials: false,
-    };
-  };
-  const project = groups.find((group) => group.projectKey === value.project);
-  const memberEnvironmentIds = project
-    ? new Set(project.memberProjects.map((member) => member.environmentId))
-    : null;
-  const options = memberEnvironmentIds
-    ? environments.filter((environment) => memberEnvironmentIds.has(environment.environmentId))
-    : environments;
-
-  const isMachineLocalPath = SETTINGS_MACHINE_LOCAL_PATHS.has(pathname) || singleEnvironment;
-  const syncedByProfile = new Map<
-    string,
-    {
-      readonly profileName: string | null;
-      readonly envs: EnvironmentPresentation[];
-      readonly overrideCount: number;
-    }
-  >();
-  const standaloneOptions: EnvironmentPresentation[] = [];
-  for (const env of options) {
-    const info = profileInfoOf(env);
-    if (info.profileId !== null) {
-      const existing = syncedByProfile.get(info.profileId);
-      if (existing) {
-        existing.envs.push(env);
-        syncedByProfile.set(info.profileId, {
-          profileName: existing.profileName ?? info.profileName,
-          envs: existing.envs,
-          overrideCount: existing.overrideCount + info.machineOverrideCount,
-        });
-      } else {
-        syncedByProfile.set(info.profileId, {
-          profileName: info.profileName,
-          envs: [env],
-          overrideCount: info.machineOverrideCount,
-        });
-      }
-    } else {
-      standaloneOptions.push(env);
-    }
-  }
-
-  // Only collapse into a unified Sync Profile when there is exactly one active profile;
-  // multi-profile setups keep all profiles/machines selectable.
-  const collapseSyncedProfiles = !isMachineLocalPath && syncedByProfile.size === 1;
-  const allInSingleProfile = collapseSyncedProfiles && standaloneOptions.length === 0;
-  const singleProfileEntry = allInSingleProfile ? Array.from(syncedByProfile.values())[0]! : null;
-
-  // When every machine in scope belongs to a single Sync Profile on a synced settings page,
-  // collapse per-machine profiles into one clean profile pill with a direct link to Synced machines.
-  if (allInSingleProfile && singleProfileEntry !== null && resolved.kind !== "checkout") {
-    const profileDisplayName = singleProfileEntry.profileName ?? gt`Shared profile`;
-    const syncedCount = singleProfileEntry.envs.length;
-    const totalOverrides = singleProfileEntry.overrideCount;
-    return (
-      <Menu>
-        <MenuTrigger
-          aria-label={`${gt`Environment scope`}: ${profileDisplayName}`}
-          render={<Button variant="outline" size="sm" />}
-          className="min-w-0 max-w-72 shrink"
-        >
-          <LayersIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate">{profileDisplayName}</span>
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {gt`${{ count: syncedCount }} synced`}
-          </span>
-          <ChevronDownIcon
-            aria-hidden
-            strokeWidth={1.75}
-            className="-me-0.5 size-3.5 shrink-0 text-muted-foreground opacity-70"
-          />
-        </MenuTrigger>
-        <MenuPopup align="start">
-          <div className="w-72 max-w-full">
-            <MenuRadioGroup
-              value={ALL_ENVIRONMENTS_VALUE}
-              onValueChange={() => onChange(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
-            >
-              <MenuRadioItem value={ALL_ENVIRONMENTS_VALUE} closeOnClick>
-                <span className="flex min-w-0 items-center gap-2">
-                  <PickerRowContent
-                    icon={<LayersIcon aria-hidden className="size-3.5 shrink-0" />}
-                    title={<span className="truncate">{profileDisplayName}</span>}
-                    description={
-                      <span className="truncate text-xs text-muted-foreground">
-                        {singleProfileEntry.envs.map((env) => env.label).join(" · ")}
-                      </span>
-                    }
-                  />
-                  <MenuRadioItemIndicator />
-                </span>
-              </MenuRadioItem>
-            </MenuRadioGroup>
-            <MenuSeparator />
-            <div className="p-1">
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                className="w-full justify-start"
-                onClick={() => void navigate({ to: "/settings/sync" })}
-              >
-                <RefreshCwIcon className="size-3.5 shrink-0" />
-                <span className="truncate">
-                  {totalOverrides > 0 ? (
-                    <T>
-                      Manage sync (<Var>{totalOverrides}</Var> local overrides)…
-                    </T>
-                  ) : (
-                    <T>Manage synced machines…</T>
-                  )}
-                </span>
-              </Button>
-            </div>
-          </div>
-        </MenuPopup>
-      </Menu>
-    );
-  }
-
-  const allEnvironmentsLabel = gt`All environments`;
   const environmentValue = environmentAxisValue(
     value,
     resolved.kind === "checkout" ? resolved.environmentId : null,
@@ -674,9 +502,13 @@ function EnvironmentScopeMenu({
   const selected = environments.find(
     (environment) => environment.environmentId === environmentValue,
   );
-  // On profile-synced pages with a mixed fleet (synced + standalone), hide individual synced
-  // machines so synced machines never masquerade as separate per-machine profiles.
-  const visibleOptions = collapseSyncedProfiles ? standaloneOptions : options;
+  const project = groups.find((group) => group.projectKey === value.project);
+  const memberEnvironmentIds = project
+    ? new Set(project.memberProjects.map((member) => member.environmentId))
+    : null;
+  const options = memberEnvironmentIds
+    ? environments.filter((environment) => memberEnvironmentIds.has(environment.environmentId))
+    : environments;
   return (
     <ScopeMenu
       ariaLabel={gt`Environment scope`}
@@ -687,8 +519,6 @@ function EnvironmentScopeMenu({
             kind={resolveEnvironmentMachineKind(selected.serverConfig)}
             className="size-3.5 shrink-0"
           />
-        ) : collapseSyncedProfiles && standaloneOptions.length === 0 ? (
-          <LayersIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         ) : null
       }
       label={
@@ -698,7 +528,7 @@ function EnvironmentScopeMenu({
             ? gt`Unavailable environment`
             : singleEnvironment
               ? gt`No environments`
-              : allEnvironmentsLabel
+              : gt`All environments`
       }
       value={environmentValue}
       onChange={(next) => onChange(selectEnvironmentAxis(value, next))}
@@ -708,21 +538,13 @@ function EnvironmentScopeMenu({
           ? null
           : {
               value: ALL_ENVIRONMENTS_VALUE,
-              label: allEnvironmentsLabel,
-              ...(collapseSyncedProfiles && standaloneOptions.length === 0
-                ? { secondary: gt`All machines in this profile` }
-                : collapseSyncedProfiles
-                  ? { secondary: gt`Synced profile and standalone machines` }
-                  : {}),
+              label: gt`All environments`,
               icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
             }
       }
-      optionEntries={visibleOptions.map((environment) => ({
-        value: environment.environmentId,
-        label: settingsScopeEnvironmentLabel(environment, environments),
-      }))}
+      optionValues={options.map((environment) => environment.environmentId)}
       getOptions={() =>
-        visibleOptions.map((environment) => {
+        options.map((environment) => {
           const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
           return {
             value: environment.environmentId,
@@ -779,10 +601,7 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
       }
       searchLabel={gt`Search checkouts`}
       allOption={{ value: ALL_CHECKOUTS_VALUE, label: gt`All checkouts` }}
-      optionEntries={checkouts.map((member) => ({
-        value: member.physicalProjectKey,
-        label: fileDisplayName(member.workspaceRoot),
-      }))}
+      optionValues={checkouts.map((member) => member.physicalProjectKey)}
       getOptions={() =>
         checkouts.map((member) => ({
           value: member.physicalProjectKey,
@@ -796,32 +615,18 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
 
 function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsScopeMenuProps) {
   const gt = useGT();
-  const iconFallbacksByKey = useProjectIconFallbacksByKey();
-  const iconFallbacksOf = (group: SidebarProjectSnapshot) =>
-    iconFallbacksByKey.get(`${group.environmentId}:${group.id}`) ?? NO_PROJECT_ICON_FALLBACKS;
   const selected = groups.find((group) => group.projectKey === value.project);
   const filteredGroups = projectScopeMenuGroups(groups, value);
   return (
     <ScopeMenu
       ariaLabel={gt`Project scope`}
-      icon={
-        selected ? (
-          <ProjectFavicon
-            project={selected}
-            className="size-3.5 shrink-0"
-            fallbackProjects={iconFallbacksOf(selected)}
-          />
-        ) : null
-      }
+      icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
       label={selected?.displayName ?? (value.project ? gt`Unavailable project` : gt`All projects`)}
       value={projectAxisValue(value)}
       onChange={(next) => onChange(selectProjectAxis(value, next))}
       searchLabel={gt`Search projects`}
       allOption={{ value: ALL_PROJECTS_VALUE, label: gt`All projects` }}
-      optionEntries={filteredGroups.map((group) => ({
-        value: group.projectKey,
-        label: group.displayName,
-      }))}
+      optionValues={filteredGroups.map((group) => group.projectKey)}
       getOptions={() => {
         const projects = filteredGroups.map((group) => ({
           group,
@@ -854,7 +659,6 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
               <ProjectFavicon
                 project={group}
                 className="size-3.5 shrink-0"
-                fallbackProjects={iconFallbacksOf(group)}
                 defer={filteredGroups.length > 6}
               />
             ),

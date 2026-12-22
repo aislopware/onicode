@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@onicode/contracts";
-import { SendIcon } from "~/icons";
+import { SendIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, select } from "gt-react";
 import { useEffect, useState, type RefObject } from "react";
 
@@ -24,7 +24,6 @@ import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestRe
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 export function PullRequestCommentForm({
   environmentId,
@@ -139,10 +138,19 @@ export function PullRequestCommentForm({
           value={body}
           rows={3}
           placeholder={gt`Leave a comment`}
-          aria-label={gt`Comment on this ${select({ term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) }, { mr: "merge request", cr: "change request", other: "pull request" })}`}
+          aria-label={gt`Comment on this ${select(
+            {
+              term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
+            },
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )}`}
           onValueChange={setBody}
           onKeyDown={(event) => {
-            if (isImeKeyDown(event.nativeEvent)) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (
               event.key === "Enter" &&
               (event.metaKey || event.ctrlKey) &&
@@ -180,14 +188,14 @@ export function PullRequestCommentForm({
                 </span>
                 <span className="col-start-1 row-start-1">
                   {submitting === "close"
-                    ? gt`Closing…`
+                    ? gt`Closing...`
                     : inlineConfirm.isArmed("close")
                       ? gt`Confirm close?`
                       : gt`Close with comment`}
                 </span>
               </span>
             ) : submitting === "reopen" ? (
-              gt`Reopening…`
+              gt`Reopening...`
             ) : (
               gt`Reopen with comment`
             )}
@@ -201,7 +209,7 @@ export function PullRequestCommentForm({
         >
           <SendIcon className="size-3.5" />
           {submitting === "comment"
-            ? gt`Posting…`
+            ? gt`Posting...`
             : gt({ context: "verb, submit button" })`Comment`}
         </Button>
       </div>

@@ -5,6 +5,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
+  type ServerProviderResetCredits,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +25,6 @@ import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import type {
-  FastModeDisabledReason,
   ModelInfo as ClaudeModelInfo,
   Options as ClaudeQueryOptions,
   SlashCommand as ClaudeSlashCommand,
@@ -45,11 +45,7 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "@onicode/provider-core/server/snapshotProbe";
-import {
-  normalizeWindowsClaudeSpawn,
-  resolveClaudeSdkExecutablePath,
-  resolveWindowsClaudeNodeExecutable,
-} from "./Drivers/ClaudeExecutable.ts";
+import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
 import {
   claudeSignedOutMessage,
   hasClaudeManagedMcpConfig,
@@ -59,13 +55,8 @@ import {
   claudeLaunchArgParseOptions,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
-  readClaudeDeniedTools,
   readClaudeSettingsEnv,
 } from "./Drivers/ClaudeSkills.ts";
-import {
-  CLAUDE_RUN_CODE_MIN_VERSION,
-  claudeCliTooOld,
-} from "../orchestration-v2/Adapters/ClaudeCodeMode.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import type { ProviderWorkspaceSnapshot } from "@onicode/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@onicode/provider-core/server/usageLimits";
@@ -81,13 +72,10 @@ import {
   type ClaudeEffortCapSource,
   type ClaudeEffortLevel,
   type ClaudeModelCatalog,
-  claudeModelsOfferedByReport,
   claudeReportedModels,
   formatClaudeVersionUpgradeMessage,
-  isClaudeFastModeBlocked,
   resolveClaudeModelsForVersion,
   resolveClaudeUpdateRequiredModels,
-  withoutClaudeFastMode,
   withUltracodeToggle,
 } from "./ClaudeModelCatalog.ts";
 
@@ -112,10 +100,6 @@ const CLAUDE_PRESENTATION = {
   displayName: "Claude",
   showInteractionModeToggle: true,
   reportsContextWindow: true,
-  reportsContextUsage: true,
-  managesMcpServers: true,
-  managesSessionSettings: true,
-  acceptsDraftActivity: true,
 } as const;
 function toTitleCaseWords(value: string): string {
   const parts: Array<string> = [];
@@ -247,7 +231,6 @@ function claudeAuthStatus(
 const CAPABILITIES_PROBE_TIMEOUT_MS = 25_000;
 // Native CLI startup on Windows can exceed the shared probe deadline.
 const CLAUDE_VERSION_CHECK_TIMEOUT_MS = 20_000;
-const CLAUDE_PROBE_STDERR_TAIL_CHARS = 1_000;
 
 const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
   "user",
@@ -260,33 +243,19 @@ const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
  * mount that stops answering freezes the server. The server's spawner launches the CLI from the
  * process launcher and enters the cwd in the child.
  */
-export function spawnClaudeProbeThroughLauncher(
-  launch: LaunchedChild.Spawn,
-  onStderr: (chunk: string) => void = () => {},
-) {
-  return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) => {
-    const child = launch(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "pipe"] });
-    // The SDK reads stderr only from processes it spawns itself, so a custom spawn forwards it.
-    child.stderr?.setEncoding("utf8").on("data", onStderr);
-    return child as ReturnType<NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>>;
-  };
+function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn) {
+  return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) =>
+    // The probe ignores stderr.
+    launch(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "ignore"] }) as ReturnType<
+      NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>
+    >;
 }
 
 /** Windows runs CreateProcess on the calling thread, so the probe launches from a launcher thread. */
-function spawnClaudeProbeOffThread(
-  { command, args, cwd, env, signal }: ClaudeSpawnOptions,
-  onStderr: (chunk: string) => void,
-  windowsNodeExecutable?: string,
-) {
-  const normalized = normalizeWindowsClaudeSpawn(command, args, windowsNodeExecutable);
-  const child = SpawnWorker.spawnPiped(normalized.command, normalized.args, {
-    cwd,
-    env,
-    signal,
-    windowsHide: true,
-  });
-  // The SDK reads stderr only from processes it spawns itself, so a custom spawn forwards it.
-  child.stderr.setEncoding("utf8").on("data", onStderr);
+function spawnClaudeProbeOffThread({ command, args, cwd, env, signal }: ClaudeSpawnOptions) {
+  const child = SpawnWorker.spawnPiped(command, args, { cwd, env, signal, windowsHide: true });
+  // The probe ignores stderr; drain it so a full pipe cannot stall the CLI.
+  child.stderr.resume();
   return child;
 }
 
@@ -298,27 +267,21 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly cwd: string | undefined;
   readonly managedMcpConfig: boolean;
-  readonly onStderr: (chunk: string) => void;
   readonly spawnVia: LaunchedChild.Spawn | "launcher-thread" | undefined;
   readonly settingsFile?: string | undefined;
-  readonly windowsNodeExecutable?: string | undefined;
 }): ClaudeQueryOptions {
   const { spawnVia } = input;
   return {
     ...(spawnVia === "launcher-thread"
-      ? {
-          spawnClaudeCodeProcess: (options: ClaudeSpawnOptions) =>
-            spawnClaudeProbeOffThread(options, input.onStderr, input.windowsNodeExecutable),
-        }
+      ? { spawnClaudeCodeProcess: spawnClaudeProbeOffThread }
       : spawnVia !== undefined
-        ? { spawnClaudeCodeProcess: spawnClaudeProbeThroughLauncher(spawnVia, input.onStderr) }
+        ? { spawnClaudeCodeProcess: spawnClaudeProbeThroughLauncher(spawnVia) }
         : {}),
     persistSession: false,
     pathToClaudeCodeExecutable: input.executablePath,
     abortController: input.abortController,
     settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
     // Keep settings for slash-command discovery, but disable hooks so health checks do not run SessionStart repeatedly.
-    settingsDelivery: "argv",
     settings: input.settingsFile ?? CLAUDE_CAPABILITIES_PROBE_SETTINGS,
     allowedTools: [],
     // Exclude filesystem MCP servers; omit strict mode when managed-mcp.json already excludes them and forbids the flag.
@@ -332,11 +295,9 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
       FORCE_CODE_TERMINAL: undefined,
       CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
       CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1",
-      // Threads run without /loop, so the composer does not offer it.
-      CLAUDE_CODE_DISABLE_CRON: "1",
     },
     ...(input.cwd ? { cwd: input.cwd } : {}),
-    stderr: input.onStderr,
+    stderr: () => {},
   };
 }
 
@@ -358,7 +319,6 @@ export type ClaudeCapabilitiesProbe = {
   readonly apiProvider: string | undefined;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly models?: ReadonlyArray<ClaudeModelInfo>;
-  readonly fastModeDisabledReason?: FastModeDisabledReason;
   /** Undefined means get_usage failed; absent windows on success mean no subscription windows, as with API keys. */
   readonly usage?: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
   readonly usageCheckedAt?: string;
@@ -531,11 +491,7 @@ function claudeGatewayDiscoveryGraceMs(environment: Readonly<Record<string, unkn
 
 class ClaudeCapabilitiesProbeSdkError extends Schema.TaggedError<ClaudeCapabilitiesProbeSdkError>()(
   "ClaudeCapabilitiesProbeSdkError",
-  {
-    operation: Schema.Literals(["initialize", "usage", "settings"]),
-    cause: Schema.Defect(),
-    stderrTail: Schema.optional(Schema.String),
-  },
+  { operation: Schema.Literals(["initialize", "usage", "settings"]), cause: Schema.Defect() },
 ) {
   override get message(): string {
     return `Claude capability probe ${this.operation} failed.`;
@@ -595,12 +551,9 @@ const probeClaudeCapabilities = (
   cwd?: string,
   includeStatus: boolean | "usageOnly" = true,
 ) => {
+  const includeUsage = includeStatus !== false;
+  const includeSettings = includeStatus === true;
   const abort = new AbortController();
-  // Launchers explain refusals (not enrolled, proxy down) only on stderr.
-  let stderrTail = "";
-  const onStderr = (chunk: string) => {
-    stderrTail = (stderrTail + chunk).slice(-CLAUDE_PROBE_STDERR_TAIL_CHARS);
-  };
   const abortProbe = Effect.sync(() => {
     if (!abort.signal.aborted) abort.abort();
   });
@@ -611,17 +564,15 @@ const probeClaudeCapabilities = (
       claudeSettings.binaryPath,
       claudeEnvironment,
     );
-    const windowsNodeExecutable = yield* resolveWindowsClaudeNodeExecutable(claudeEnvironment);
     const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
     // Workspace and usage-only probes discard models; the machine probe refreshes the shared cache.
-    const graceMs =
-      includeStatus === true
-        ? claudeGatewayDiscoveryGraceMs({
-            ...claudeEnvironment,
-            ...(yield* readClaudeSettingsEnv(claudeSettings, cwd, claudeEnvironment)),
-            ...launchAuthEnv,
-          })
-        : 0;
+    const graceMs = includeSettings
+      ? claudeGatewayDiscoveryGraceMs({
+          ...claudeEnvironment,
+          ...(yield* readClaudeSettingsEnv(claudeSettings, cwd, claudeEnvironment)),
+          ...launchAuthEnv,
+        })
+      : 0;
     // A private file keeps launch credentials off argv and at --settings precedence, as in chat.
     let settingsFile: string | undefined;
     if (Object.keys(launchAuthEnv).length > 0) {
@@ -665,23 +616,14 @@ const probeClaudeCapabilities = (
             environment: claudeEnvironment,
             cwd,
             managedMcpConfig,
-            onStderr,
             spawnVia,
             settingsFile,
-            windowsNodeExecutable,
           }),
         });
         const init = await q.initializationResult();
         return { q, init, graceMs, launchBaseUrl: launchAuthEnv.ANTHROPIC_BASE_URL };
       },
-      catch: (cause) => {
-        const tail = stderrTail.trim();
-        return new ClaudeCapabilitiesProbeSdkError({
-          operation: "initialize",
-          cause,
-          ...(tail ? { stderrTail: tail } : {}),
-        });
-      },
+      catch: (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "initialize", cause }),
     });
   }).pipe(
     Effect.timeout(
@@ -697,7 +639,7 @@ const probeClaudeCapabilities = (
         const { getSettings } = q as ClaudeSettingsQuery;
         const [usageResult, settingsResult] = yield* Effect.all(
           [
-            includeStatus !== false
+            includeUsage
               ? Effect.tryPromise({
                   try: () =>
                     q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
@@ -707,7 +649,7 @@ const probeClaudeCapabilities = (
                     new ClaudeCapabilitiesProbeSdkError({ operation: "usage", cause }),
                 }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.result)
               : Effect.undefined,
-            includeStatus === true && getSettings
+            includeSettings && getSettings
               ? Effect.tryPromise({
                   try: () => getSettings.call(q),
                   catch: (cause) =>
@@ -732,7 +674,6 @@ const probeClaudeCapabilities = (
         const account = init.account as
           | {
               readonly email?: string;
-              readonly organization?: string;
               readonly subscriptionType?: string;
               readonly tokenSource?: string;
               readonly apiKeySource?: string;
@@ -741,16 +682,12 @@ const probeClaudeCapabilities = (
           | undefined;
         return {
           email: account?.email,
-          workspaceId: account?.organization,
           subscriptionType: account?.subscriptionType,
           tokenSource: account?.tokenSource,
           apiKeySource: account?.apiKeySource,
           apiProvider: account?.apiProvider,
           slashCommands: parseClaudeInitializationCommands(init.commands),
           ...(init.models?.length ? { models: init.models } : {}),
-          ...(init.fast_mode_disabled_reason
-            ? { fastModeDisabledReason: init.fast_mode_disabled_reason }
-            : {}),
           ...(usage ? { usage, usageCheckedAt } : {}),
           ...(effortCapSources ? { effortCapSources } : {}),
           ...(settingsBaseUrl === undefined ? {} : { settingsBaseUrl }),
@@ -834,6 +771,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
+  resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -862,13 +800,6 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  // Plan mode can only end through ExitPlanMode, so a policy that denies it rules plan mode out.
-  const presentation = (yield* readClaudeDeniedTools(claudeSettings, resolvedEnvironment)).has(
-    "ExitPlanMode",
-  )
-    ? { ...CLAUDE_PRESENTATION, showInteractionModeToggle: false }
-    : CLAUDE_PRESENTATION;
-
   const versionProbe = yield* runClaudeCommand(
     claudeSettings,
     ["--version"],
@@ -887,7 +818,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       errorTag: error._tag,
     });
     return buildServerProvider({
-      presentation,
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models: allModels,
@@ -905,7 +836,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   if (Option.isNone(versionProbe.success)) {
     return buildServerProvider({
-      presentation,
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models: allModels,
@@ -929,7 +860,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       stderrLength: version.stderr.length,
     });
     return buildServerProvider({
-      presentation,
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models: allModels,
@@ -939,22 +870,6 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         status: "error",
         auth: { status: "unknown" },
         message: "Claude Agent CLI is installed but failed to run.",
-      },
-    });
-  }
-
-  if (claudeCliTooOld(parsedVersion)) {
-    return buildServerProvider({
-      presentation,
-      enabled: claudeSettings.enabled,
-      checkedAt,
-      models: allModels,
-      probe: {
-        installed: true,
-        version: parsedVersion,
-        status: "error",
-        auth: { status: "unknown" },
-        message: `Claude Code ${parsedVersion} is too old for Onicode. Update it to ${CLAUDE_RUN_CODE_MIN_VERSION} or newer.`,
       },
     });
   }
@@ -974,30 +889,22 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     claudeSettings.customModels,
     capabilities?.models,
   );
-  const offeredModels = capClaudeCatalogEffort(
+  const models = capClaudeCatalogEffort(
     modelCatalog,
     claudeProviderModels(
-      [
-        ...claudeModelsOfferedByReport(
-          resolveClaudeModelsForVersion(modelCatalog, parsedVersion),
-          capabilities?.models,
-        ),
-        ...reportedModels,
-      ],
+      [...resolveClaudeModelsForVersion(modelCatalog, parsedVersion), ...reportedModels],
       claudeSettings.customModels,
     ),
     capabilities?.effortCapSources ?? [],
   );
-  const models = isClaudeFastModeBlocked(capabilities?.fastModeDisabledReason)
-    ? withoutClaudeFastMode(offeredModels)
-    : offeredModels;
-  const skills = yield* discoverClaudeSkills(claudeSettings, cwd, resolvedEnvironment);
+  // Skills are scanned per project when a composer asks (probeClaudeWorkspaceSnapshot), not at startup.
+  const skills: ServerProvider["skills"] = [];
   const slashCommands = [COMPACT_SLASH_COMMAND, ...(capabilities?.slashCommands ?? [])];
   const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
 
   if (!capabilities) {
     return buildServerProvider({
-      presentation,
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models,
@@ -1012,11 +919,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         message: probeFailure
           ? Cause.isTimeoutError(probeFailure)
             ? `Timed out after ${resolveProviderProbeTimeoutMs("claude", CAPABILITIES_PROBE_TIMEOUT_MS, resolvedEnvironment) / 1_000}s while checking Claude account status.`
-            : `Claude Agent CLI failed while checking account status.${
-                probeFailure._tag === "ClaudeCapabilitiesProbeSdkError" && probeFailure.stderrTail
-                  ? ` stderr: ${probeFailure.stderrTail}`
-                  : ""
-              }`
+            : "Claude Agent CLI failed while checking account status."
           : "Could not verify Claude authentication status from initialization result.",
       },
     });
@@ -1028,19 +931,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
     resolvedEnvironment.ANTHROPIC_BASE_URL;
   const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
-  const baseAddress = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "") : null;
-  const endpoint = baseAddress
-    ? {
-        endpoint: baseAddress.origin,
-        endpointUrl: `${baseAddress.origin}${baseAddress.pathname.replace(/\/+$/, "")}`,
-      }
-    : undefined;
+  const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
   if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
     const path = yield* Path.Path;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
       .CLAUDE_CONFIG_DIR;
     return buildServerProvider({
-      presentation,
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models,
@@ -1064,7 +961,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const authMetadata =
     apiProviderAuthMetadata(capabilities.apiProvider) ??
     (customApiEndpoint
-      ? { type: "customEndpoint", label: "Custom API endpoint", ...endpoint }
+      ? { type: "customEndpoint", label: "Custom API endpoint", ...(endpoint ? { endpoint } : {}) }
       : undefined) ??
     claudeAuthMetadata({
       subscriptionType: capabilities.subscriptionType,
@@ -1083,8 +980,15 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
           response: capabilities.usage,
           checkedAt: usageCheckedAt,
         }).limits;
+  const resetCredits =
+    resolveResetCredits &&
+    capabilities.subscriptionType &&
+    !usageLimits.unavailable &&
+    parsedVersion
+      ? yield* resolveResetCredits(parsedVersion)
+      : undefined;
   const provider = buildServerProvider({
-    presentation,
+    presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
     checkedAt,
     models,
@@ -1102,15 +1006,12 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(authMetadata ? authMetadata : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
-      usageLimits,
+      usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
     },
   });
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and
-  // then all of them, including those already configured as custom models. A first-party account
-  // has no gateway cache, so its list is complete.
-  return customApiEndpoint && !hasNonCatalogModels
-    ? { ...provider, modelsIncomplete: true }
-    : provider;
+  // then all of them, including those already configured as custom models.
+  return hasNonCatalogModels ? provider : { ...provider, modelsIncomplete: true };
 });
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);

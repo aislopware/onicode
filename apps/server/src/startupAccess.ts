@@ -6,8 +6,6 @@ import * as NodeOS from "node:os";
 import {
   formatHostForUrl,
   isBenchmarkingAddressHost,
-  isLinkLocalIpv6Address,
-  isMachineLocalInterface,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isWildcardHost,
@@ -50,6 +48,27 @@ export const isLoopbackHost = (host: string | undefined): boolean => {
 };
 
 /**
+ * Container, VM and Kubernetes networks have private addresses only this machine
+ * reaches. Docker bridges are `br-` plus 12 hex digits of the network ID; host
+ * bridges such as `br0`, `br-lan` or Proxmox's `vmbr0` carry the LAN address.
+ */
+const VIRTUAL_INTERFACE =
+  /^(docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)/;
+
+// VirtualBox and VMware host-only adapters on Windows. Their names are mutable; Linux bridges can inherit these MACs.
+export const WINDOWS_HOST_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;
+
+/**
+ * systemd-nspawn's `ve-*`/`vz-*` and NixOS containers' `vb-*` name host-side
+ * veths after the machine. Windows aliases are user-renameable, so these
+ * prefixes only apply to Linux interface discovery.
+ */
+const LINUX_CONTAINER_INTERFACE = /^(ve-|vb-|vz-)/;
+
+export const isVirtualInterface = (name: string, platform: NodeJS.Platform): boolean =>
+  VIRTUAL_INTERFACE.test(name) || (platform === "linux" && LINUX_CONTAINER_INTERFACE.test(name));
+
+/**
  * Loopback or private-range IPv4 (LAN, tailnet, CGNAT), not link-local, in
  * plain or IPv4-mapped IPv6 form.
  */
@@ -72,27 +91,6 @@ export const acceptsPrivateNetworkConnection = (socket: {
     (address) => address !== undefined && isPrivateNetworkAddress(address),
   );
 
-/**
- * A tailnet-only listener binds every interface but serves only loopback, which Tailscale Serve
- * also uses, and connections between tailnet addresses. Other VPNs share the 100.64.0.0/10 range,
- * so on a machine running one this admits that VPN too.
- */
-export const acceptsTailnetConnection = (socket: {
-  readonly localAddress?: string | undefined;
-  readonly remoteAddress?: string | undefined;
-}): boolean => {
-  const ends = [socket.localAddress, socket.remoteAddress].map((address) =>
-    address?.replace(/^::ffff:/i, ""),
-  );
-  return (
-    ends.every((address) => address !== undefined && isLoopbackHost(address)) ||
-    ends.every(
-      (address) =>
-        address !== undefined && NodeNet.isIPv4(address) && isSharedAddressSpaceHost(address),
-    )
-  );
-};
-
 const CLOSED_CONNECTION_LOG_INTERVAL_NANOS = 60_000_000_000n;
 
 /**
@@ -103,15 +101,12 @@ const CLOSED_CONNECTION_LOG_INTERVAL_NANOS = 60_000_000_000n;
 // Untraced: the captured context would otherwise tie every later warning to a span that ended at startup.
 export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
   server: NodeHttp.Server,
-  network: "private network" | "tailnet" = "private network",
 ) {
-  const accepts =
-    network === "tailnet" ? acceptsTailnetConnection : acceptsPrivateNetworkConnection;
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   let nextLogAt: bigint | undefined;
   let closedSinceLastLog = 0;
   server.on("connection", (socket) => {
-    if (accepts(socket)) return;
+    if (acceptsPrivateNetworkConnection(socket)) return;
     // Read before destroy: Node forgets localAddress once the handle closes.
     const addresses = { localAddress: socket.localAddress, remoteAddress: socket.remoteAddress };
     socket.destroy();
@@ -124,7 +119,7 @@ export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
           return;
         }
         nextLogAt = now + CLOSED_CONNECTION_LOG_INTERVAL_NANOS;
-        yield* Effect.logWarning(`closed a connection outside the ${network}`, {
+        yield* Effect.logWarning("closed a connection outside the private network", {
           ...addresses,
           ...(closedSinceLastLog > 0 ? { closedSinceLastLog } : {}),
         });
@@ -159,7 +154,6 @@ const resolveHeadlessConnectionHost = (
   host: string | undefined,
   interfaces: NetworkInterfacesMap,
   privateNetworkOnly: boolean,
-  tailnetOnly: boolean,
   platform: NodeJS.Platform,
 ): string => {
   if (!host) {
@@ -170,57 +164,45 @@ const resolveHeadlessConnectionHost = (
     return normalizeHost(host);
   }
 
-  // Non-Docker `br-*` bridges can be isolated and may be listed before the NIC;
-  // unfiltered, a non-machine-local host bridge still beats `docker0` via `!machineLocal` below.
-  const isLastResort = (name: string) => name.startsWith("br-");
-  const entries = Object.entries(interfaces)
+  // The private-network filter keeps non-Docker `br-*` bridges, and an isolated one can be listed
+  // before the NIC. Unfiltered, a host bridge must stay ahead of `docker0`.
+  const isLastResort = (name: string) => privateNetworkOnly && name.startsWith("br-");
+  const interfaceEntries = Object.entries(interfaces)
     .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
-    .flatMap(([name, list]) => {
-      const lastResort = isLastResort(name);
-      return (list ?? []).flatMap((entry) => {
-        if (entry.internal) return [];
-        const machineLocal = isMachineLocalInterface(name, entry.mac, platform);
-        return (privateNetworkOnly || tailnetOnly) && machineLocal
-          ? []
-          : [{ entry, machineLocal, lastResort }];
-      });
-    });
-  const eligibleIpv4 = entries.filter(
-    ({ entry }) =>
+    .flatMap(([name, entries]) =>
+      privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
+    );
+  const eligibleIpv4Entries = interfaceEntries.filter(
+    (entry) =>
+      !entry.internal &&
       isIpv4Family(entry.family) &&
-      (!privateNetworkOnly || isPrivateNetworkAddress(entry.address)) &&
-      (!tailnetOnly || isSharedAddressSpaceHost(entry.address)),
+      (!privateNetworkOnly ||
+        (isPrivateNetworkAddress(entry.address) &&
+          !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)))),
   );
   // Proxy TUN adapters use 198.18.0.0/15 for fake-IP routing; use one only when nothing else is
   // external, since falling back to loopback would point the scanning device at itself.
-  const routableIpv4 = eligibleIpv4.filter(
-    ({ entry }) => !isBenchmarkingAddressHost(entry.address),
+  const routableIpv4Entries = eligibleIpv4Entries.filter(
+    (entry) => !isBenchmarkingAddressHost(entry.address),
   );
-  const ipv4 = routableIpv4.length > 0 ? routableIpv4 : eligibleIpv4;
-  if (privateNetworkOnly || tailnetOnly) {
-    // A tailnet or other CGNAT address reaches fewer devices than the LAN one.
-    const preferred =
-      ipv4.find(
-        ({ entry, machineLocal }) => !machineLocal && !isSharedAddressSpaceHost(entry.address),
-      ) ??
-      ipv4.find(({ machineLocal }) => !machineLocal) ??
-      ipv4[0];
-    return preferred?.entry.address ?? loopbackAddressFor(host);
+  const externalIpv4Entries =
+    routableIpv4Entries.length > 0 ? routableIpv4Entries : eligibleIpv4Entries;
+  // A tailnet or other CGNAT address reaches fewer devices than the LAN one.
+  const externalIpv4 = privateNetworkOnly
+    ? (externalIpv4Entries.find((entry) => !isSharedAddressSpaceHost(entry.address)) ??
+      externalIpv4Entries[0])
+    : externalIpv4Entries[0];
+  if (externalIpv4) {
+    return externalIpv4.address;
   }
-  // Only `::` listens on IPv6; a link-local address needs a zone a URL cannot carry.
-  const ipv6 =
-    host === "0.0.0.0"
-      ? []
-      : entries.filter(
-          ({ entry }) => isIpv6Family(entry.family) && !isLinkLocalIpv6Address(entry.address),
-        );
-  // Real NICs beat `br-*` bridges, and container/VM/host-only adapters are last resorts.
-  const preferred =
-    [...ipv4, ...ipv6].find(({ machineLocal, lastResort }) => !machineLocal && !lastResort) ??
-    [...ipv4, ...ipv6].find(({ machineLocal }) => !machineLocal) ??
-    ipv4[0] ??
-    ipv6[0];
-  return preferred ? normalizeHost(preferred.entry.address) : loopbackAddressFor(host);
+  if (privateNetworkOnly) {
+    return loopbackAddressFor(host);
+  }
+
+  const externalIpv6 = interfaceEntries.find(
+    (entry) => !entry.internal && isIpv6Family(entry.family),
+  );
+  return externalIpv6 ? normalizeHost(externalIpv6.address) : loopbackAddressFor(host);
 };
 
 export const resolveHeadlessConnectionString = (
@@ -229,7 +211,6 @@ export const resolveHeadlessConnectionString = (
   options: {
     readonly interfaces?: NetworkInterfacesMap;
     readonly privateNetworkOnly?: boolean | undefined;
-    readonly tailnetOnly?: boolean | undefined;
     readonly platform: NodeJS.Platform;
   },
 ): string => {
@@ -237,7 +218,6 @@ export const resolveHeadlessConnectionString = (
     host,
     options.interfaces ?? NodeOS.networkInterfaces(),
     options.privateNetworkOnly === true,
-    options.tailnetOnly === true,
     options.platform,
   );
   return `http://${formatHostForUrl(connectionHost)}:${port}`;
@@ -301,7 +281,7 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
           "token and control this machine. Use it over a VPN or tailnet you trust.",
         ]),
     "",
-    renderTerminalQrCode(buildPairingAppLink(accessInfo.pairingUrl)),
+    renderTerminalQrCode(accessInfo.pairingUrl),
     "",
   ].join("\n");
 
@@ -312,11 +292,7 @@ const resolveServeConnectionString = Effect.gen(function* () {
   return resolveHeadlessConnectionString(
     serverConfig.host,
     resolveListeningPort(httpServer.address, serverConfig.port),
-    {
-      privateNetworkOnly: serverConfig.privateNetworkOnly,
-      tailnetOnly: serverConfig.tailnetOnly,
-      platform,
-    },
+    { privateNetworkOnly: serverConfig.privateNetworkOnly, platform },
   );
 });
 

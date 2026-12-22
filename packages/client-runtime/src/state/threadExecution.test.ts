@@ -10,7 +10,6 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
-  ThreadId,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
 } from "@onicode/contracts";
@@ -22,13 +21,11 @@ import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
   canResumeThread,
   deriveLatestThreadRun,
-  deriveProviderSubagentStatus,
   deriveResumableRunId,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   formatSelectedEffort,
   isBackgroundWorkStopPending,
-  limitRecoveryResumeTiming,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
@@ -142,51 +139,6 @@ describe("thread execution presentation", () => {
     expect(source({ runs: starting, providerSessions: [session("Plan limit reached")] })).toBe(
       "limit-error@2026-07-28T10:00:00.000Z",
     );
-    // A held run that ends after a later-ordinal run is the latest ended run.
-    expect(
-      source({
-        runs: [
-          { ...ended, completedAt: later },
-          { ...run("overtook", 2, "completed"), completedAt: now },
-        ],
-        providerSessions: [session("Session failed")],
-      }),
-    ).toBe("limited@2026-07-28T10:05:00.000Z");
-    // It owns a failure text it shares with the overtaking run, whose dismissed banner stays apart.
-    const crash = { ...item.failure, class: "provider_error" as const };
-    const overtook = {
-      ...run("overtook", 2, "failed"),
-      rootNodeId: NodeId.make("overtook-root"),
-      completedAt: now,
-    };
-    expect(
-      source({
-        runs: [{ ...ended, completedAt: later }, overtook],
-        turnItems: [
-          { ...item, failure: crash, completedAt: later, updatedAt: later },
-          {
-            ...item,
-            id: TurnItemId.make("overtook-error"),
-            runId: overtook.id,
-            nodeId: overtook.rootNodeId,
-            failure: crash,
-          },
-        ],
-        providerSessions: [session("Plan limit reached")],
-      }),
-    ).toBe("limit-error@2026-07-28T10:05:00.000Z");
-    // An interrupted run ends too; a run stopped or cancelled before it started never ran.
-    expect(
-      source({
-        runs: [
-          ended,
-          { ...run("stopped", 2, "interrupted"), completedAt: later },
-          { ...run("dropped", 3, "cancelled"), startedAt: null, completedAt: later },
-          { ...run("preparing", 4, "interrupted"), startedAt: null, completedAt: later },
-        ],
-        providerSessions: [session("Session failed")],
-      }),
-    ).toBe("stopped@2026-07-28T10:05:00.000Z");
     expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
     expect(
       deriveThreadRuntime({
@@ -206,10 +158,21 @@ describe("thread execution presentation", () => {
   });
 
   it.each([
-    { name: "a provider without native resume", nativeResume: false },
-    { name: "a provider with native resume", nativeResume: true },
-    { name: "a session from an older server", nativeResume: undefined },
-  ])("offers to resume a delivered interrupted run on $name", ({ nativeResume }) => {
+    {
+      name: "a provider without native resume",
+      nativeResume: false,
+      delivered: true,
+      resumes: false,
+    },
+    { name: "an undelivered message", nativeResume: false, delivered: false, resumes: true },
+    { name: "a provider with native resume", nativeResume: true, delivered: true, resumes: true },
+    {
+      name: "a session from an older server",
+      nativeResume: undefined,
+      delivered: true,
+      resumes: true,
+    },
+  ])("offers to resume an interrupted run on $name", ({ nativeResume, delivered, resumes }) => {
     const providerThreadId = ProviderThreadId.make("stopped-thread");
     const sessionId = ProviderSessionId.make("stopped-session");
     const attemptId = RunAttemptId.make("stopped-attempt");
@@ -218,16 +181,14 @@ describe("thread execution presentation", () => {
       ...v2Projection,
       runs: [stopped],
       attempts: [{ id: attemptId, runId: stopped.id, attemptOrdinal: 1, reason: "initial" }],
-      providerTurns: [{ runAttemptId: attemptId }],
+      providerTurns: delivered ? [{ runAttemptId: attemptId }] : [],
       providerThreads: [{ id: providerThreadId, providerSessionId: sessionId }],
       providerSessions: [
         { id: sessionId, capabilities: { turns: { supportsNativeResume: nativeResume } } },
       ],
     } as unknown as typeof v2Projection;
-    expect(deriveResumableRunId(projection, null)).toBe(stopped.id);
+    expect(deriveResumableRunId(projection, null)).toBe(resumes ? stopped.id : null);
   });
-
-  // regression: #15029 working timers no longer reset on every background wake
 
   it("keeps a subscription limit visible while later messages stay queued", () => {
     const failed = {
@@ -338,8 +299,6 @@ describe("thread execution presentation", () => {
     });
   });
 
-  // The server marks a run running before the provider opens, which can take minutes.
-
   it("presents a held queue as the stopped run instead of queued work", () => {
     const interrupted = { ...run("run-interrupted", 1, "interrupted"), completedAt: now };
     const held = { ...run("run-held", 2, "queued"), queueHeld: true };
@@ -382,20 +341,12 @@ describe("thread execution presentation", () => {
       expected: true,
     },
     {
-      name: "a held queue behind a blocked continuation",
-      requests: [request("approval", "pending")],
-      runId: "run-stopped",
-      held: true,
-      expected: false,
-    },
-    {
       name: "a held queue with no run to continue",
       requests: [request("approval", "pending")],
       runId: null,
       held: true,
       expected: true,
     },
-    { name: "nothing to resume", requests: [], runId: null, held: false, expected: false },
   ])("decides whether Resume can start with $name", ({ requests, runId, held, expected }) => {
     expect(
       canResumeThread(
@@ -438,27 +389,6 @@ describe("thread execution presentation", () => {
         ?.providerStartingLabel,
     ).toBe("Starting ACP Registry");
   });
-});
-
-describe("limitRecoveryResumeTiming", () => {
-  const resetAt = "2026-10-20T15:00:00.000Z";
-  it.each([
-    [null, false, false, "atReset"],
-    [null, true, false, "now"],
-    // Snoozing until the reset is the recovery's own snooze, which the reset ends.
-    [resetAt, true, true, "now"],
-    // A later snooze holds the thread past the reset, so auto-resume waits for it.
-    ["2026-10-20T16:00:00.000Z", false, false, "afterSnooze"],
-    ["2026-10-20T16:00:00.000Z", true, false, "afterSnooze"],
-    ["2026-10-20T16:00:00.000Z", true, true, "now"],
-  ] as const)(
-    "snoozed until %s, reset passed %s, snooze passed %s: %s",
-    (snoozedUntil, resetPassed, snoozePassed, expected) => {
-      expect(limitRecoveryResumeTiming({ resetAt, snoozedUntil, resetPassed, snoozePassed })).toBe(
-        expected,
-      );
-    },
-  );
 });
 
 describe("formatSelectedEffort", () => {
@@ -506,7 +436,6 @@ describe("presentRunStop", () => {
   const request = signal("run_interrupt_request", running.id);
 
   it.each([
-    { name: "no Stop", runs: [running], turnItems: [], state: null },
     {
       name: "a Stop the agent is winding down",
       runs: [running],
@@ -537,56 +466,8 @@ describe("presentRunStop", () => {
       turnItems: [{ ...request, unresponsiveAt: now }],
       state: "unresponsive",
     },
-    {
-      name: "a settled run whose background work ignored Stop, with queued and steered follow-ups",
-      runs: [
-        { ...running, status: "completed" as const, completedAt: now },
-        run("run-queued", 2, "queued"),
-        { ...run("run-steered", 3, "cancelled"), startedAt: null, completedAt: now },
-      ],
-      turnItems: [{ ...request, unresponsiveAt: now }],
-      state: "unresponsive",
-    },
   ])("presents $name", ({ runs, turnItems, state }) => {
     expect(presentRunStop({ runs, turnItems })?.state ?? null).toBe(state);
-  });
-});
-
-describe("deriveProviderSubagentStatus", () => {
-  const root = {
-    id: NodeId.make("child-root"),
-    threadId: v2Projection.thread.id,
-    runId: null,
-    parentNodeId: null,
-    rootNodeId: NodeId.make("child-root"),
-    kind: "root_turn" as const,
-    status: "completed" as const,
-    countsForRun: false,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    runtimeRequestId: null,
-    checkpointScopeId: null,
-    startedAt: now,
-    completedAt: now,
-  };
-  const child = (creationSource: "provider" | "mcp") => ({
-    ...v2Projection,
-    thread: {
-      ...v2Projection.thread,
-      creationSource,
-      lineage: {
-        parentThreadId: ThreadId.make("parent"),
-        relationshipToParent: "subagent" as const,
-        rootThreadId: ThreadId.make("parent"),
-      },
-    },
-    nodes: [root],
-  });
-
-  it("leaves Onicode delegated tasks and ordinary threads alone", () => {
-    expect(deriveProviderSubagentStatus(child("mcp"))).toBeNull();
-    expect(deriveProviderSubagentStatus({ ...v2Projection, nodes: [root] })).toBeNull();
   });
 });
 
@@ -601,5 +482,3 @@ describe("isBackgroundWorkStopPending", () => {
     );
   });
 });
-
-// A Japanese translation of the minutes-and-seconds duration only.

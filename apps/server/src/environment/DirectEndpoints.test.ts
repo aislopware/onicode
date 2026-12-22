@@ -1,11 +1,11 @@
+import * as FileSystem from "effect/FileSystem";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@onicode/contracts";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import { it as effectIt } from "@effect/vitest";
-import * as NodeOS from "node:os";
+import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
@@ -83,17 +83,6 @@ const INTERFACES: ReturnType<typeof NodeOS.networkInterfaces> = {
     },
   ],
 };
-
-const vpnInterface = (address: string) => [
-  {
-    address,
-    netmask: "255.255.255.255",
-    family: "IPv4" as const,
-    mac: "00:00:00:00:00:00",
-    internal: false,
-    cidr: `${address}/32`,
-  },
-];
 
 const virtualInterface = (address: string, mac = "02:42:ac:11:00:01") => [
   {
@@ -174,18 +163,16 @@ describe("resolveBoundEndpoints", () => {
     ).toEqual([]);
   });
 
-  it("reports only the tailnet address on a cloud VM or a tailnet-only listener", () => {
-    for (const only of [{ onCloudVm: true }, { tailnetOnly: true }]) {
-      expect(
-        resolveBoundEndpoints({
-          platform: "linux",
-          host: "0.0.0.0",
-          port: 3773,
-          interfaces: INTERFACES,
-          ...only,
-        }),
-      ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" }]);
-    }
+  it("reports only the tailnet address on a cloud VM, whose private network no client shares", () => {
+    expect(
+      resolveBoundEndpoints({
+        platform: "linux",
+        host: "0.0.0.0",
+        port: 3773,
+        interfaces: INTERFACES,
+        onCloudVm: true,
+      }),
+    ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" }]);
   });
 });
 
@@ -229,13 +216,7 @@ const serveProbeResponse = (request: HttpClientRequest.HttpClientRequest, status
     new Response(status === 200 ? ONICODE_DESCRIPTOR_BODY : null, { status }),
   );
 
-const layerServeProbe = (status: number) =>
-  Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, status))),
-  );
-
-const layerServeConfig = (host = "127.0.0.1") =>
+const layerServeConfig = (host: string) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
@@ -259,31 +240,7 @@ const layerServeConfig = (host = "127.0.0.1") =>
     ),
   );
 
-const resolveWithServe = (probeStatus: number) =>
-  Effect.flatMap(DirectEndpoints.DirectEndpoints, (service) => service.resolve()).pipe(
-    Effect.provide(
-      DirectEndpoints.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            layerServeConfig(),
-            layerTailscaleUp,
-            layerServeProbe(probeStatus),
-            NodeFileSystem.layer,
-          ),
-        ),
-      ),
-    ),
-  );
-
 describe("DirectEndpoints Tailscale Serve", () => {
-  effectIt.effect("lists the tailnet name once Serve answers for this server", () =>
-    Effect.gen(function* () {
-      expect(yield* resolveWithServe(200)).toEqual([
-        { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
-      ]);
-    }),
-  );
-
   effectIt.effect(
     "returns bound endpoints during validation and reuses only a completed Serve result",
     () =>
@@ -338,12 +295,6 @@ describe("DirectEndpoints Tailscale Serve", () => {
         expect(yield* Fiber.join(revalidating)).toEqual([bound]);
         expect(yield* service.resolveAvailable()).toEqual([bound]);
       }),
-  );
-
-  effectIt.effect("leaves the tailnet name out when Serve is not forwarding", () =>
-    Effect.gen(function* () {
-      expect(yield* resolveWithServe(502)).toEqual([]);
-    }),
   );
 
   effectIt.effect(
@@ -441,113 +392,5 @@ describe("DirectEndpoints Tailscale Serve", () => {
         yield* Deferred.succeed(finishOlderResolveBridge, undefined);
         expect(yield* Fiber.join(olderResolve)).toEqual(expectedThird);
       }),
-  );
-});
-
-describe("DirectEndpoints Linux sysfs pre-filtering", () => {
-  effectIt.effect(
-    "skips sysfs reads for filtered interfaces and when LAN routes are discarded",
-    () =>
-      Effect.gen(function* () {
-        const interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {
-          ...INTERFACES,
-          docker0: virtualInterface("172.17.0.1"),
-          veth1234: virtualInterface("172.18.0.2"),
-          "br-3f2a1b4c5d6e": virtualInterface("172.19.0.1"),
-          ipv6only: [
-            {
-              address: "fe80::2",
-              netmask: "ffff:ffff:ffff:ffff::",
-              family: "IPv6",
-              mac: "aa:bb:cc:dd:ee:01",
-              internal: false,
-              cidr: "fe80::2/64",
-              scopeid: 5,
-            },
-          ],
-          tailscale0: vpnInterface("100.70.1.2"),
-          fhciowner: virtualInterface("10.221.0.1"),
-          "fhciowner:0": virtualInterface("10.221.0.2"),
-        };
-
-        const resolveLinux = (overrides: {
-          readonly tailnetOnly?: boolean;
-          readonly privateNetworkOnly?: boolean;
-        }) =>
-          Effect.gen(function* () {
-            const fsPaths: string[] = [];
-            const missing = FileSystem.makeNoop({});
-            const configLayer = Layer.effect(
-              ServerConfig.ServerConfig,
-              Effect.map(ServerConfig.ServerConfig, (config) => ({
-                ...config,
-                host: "0.0.0.0",
-                port: 3773,
-                tailscaleServeEnabled: false,
-                ...overrides,
-              })),
-            ).pipe(
-              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-direct-" })),
-              Layer.provide(NodeServices.layer),
-              Layer.merge(
-                Layer.succeed(ServerEnvironment.ServerEnvironment, {
-                  getEnvironmentId: Effect.succeed(EnvironmentId.make("serve-test")),
-                  getDescriptor: Effect.die("unused"),
-                }),
-              ),
-            );
-            const service = yield* DirectEndpoints.make.pipe(
-              Effect.provideService(HostProcess.NetworkInterfaces, () => interfaces),
-              Effect.provideService(DirectEndpoints.CloudMetadataProbe, () => Effect.succeed(true)),
-              Effect.provide(
-                Layer.mergeAll(
-                  configLayer,
-                  Layer.succeed(HostProcess.Platform, "linux"),
-                  FileSystem.layerNoop({
-                    exists: (path) => {
-                      fsPaths.push(path);
-                      return Effect.succeed(path === "/sys/class/net/fhciowner/bridge");
-                    },
-                    readDirectory: (path) => {
-                      fsPaths.push(path);
-                      if (path === "/sys/class/net/fhciowner/brif") return Effect.succeed([]);
-                      return missing.readDirectory(path);
-                    },
-                  }),
-                  layerTailscaleUp,
-                  layerServeProbe(502),
-                ),
-              ),
-            );
-            const endpoints = yield* service.resolveAvailable();
-            return { endpoints, fsPaths };
-          });
-
-        const normal = yield* resolveLinux({});
-        expect(normal.fsPaths).toEqual([
-          "/sys/class/net/en0/bridge",
-          "/sys/class/net/fhciowner/bridge",
-          "/sys/class/net/fhciowner/brif",
-        ]);
-        expect(normal.endpoints).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
-          { kind: "tailnet", httpBaseUrl: "http://100.70.1.2:3773/" },
-        ]);
-
-        const tailnetOnly = yield* resolveLinux({ tailnetOnly: true });
-        expect(tailnetOnly.fsPaths).toEqual([]);
-        expect(tailnetOnly.endpoints).toEqual([
-          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
-          { kind: "tailnet", httpBaseUrl: "http://100.70.1.2:3773/" },
-        ]);
-
-        const cloudVm = yield* resolveLinux({ privateNetworkOnly: true });
-        expect(cloudVm.fsPaths).toEqual([]);
-        expect(cloudVm.endpoints).toEqual([
-          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
-          { kind: "tailnet", httpBaseUrl: "http://100.70.1.2:3773/" },
-        ]);
-      }).pipe(Effect.scoped),
   );
 });

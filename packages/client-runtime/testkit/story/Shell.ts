@@ -41,7 +41,7 @@ import {
 import { v2ShellSnapshot, v2ThreadShell } from "../../src/state/orchestrationV2TestFixtures.ts";
 import type { FakeHost, FakeHostOptions } from "../FakeHost.ts";
 import type { InMemoryStorage } from "../FakePlatform.ts";
-import { Client, Host, doStep, expectStep } from "./Actors.ts";
+import { Client, Host, Relay, doStep, expectStep } from "./Actors.ts";
 import {
   awaitRef,
   createHostStore,
@@ -61,15 +61,20 @@ const CACHED_SEQUENCE = 7;
 const HTTP_SEQUENCE = 9;
 
 const CURRENT_ORIGIN = {
-  serverVersion: "1.0.0-dev",
+  serverVersion: "1.0.0",
   databaseMigration: null,
-  omitIdleSubagents: true,
-  omitOlderSettled: true,
+  omitIdleSubagents: false,
+  omitOlderSettled: false,
 } as const;
 
 const RECENT_ORIGIN: Persistence.ShellCacheOrigin = { ...CURRENT_ORIGIN, snapshotAt: NOW - HOUR };
 const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: true } as const;
 const FAMILY_ORIGIN: Persistence.ShellCacheOrigin = { ...RECENT_ORIGIN, ...FAMILY_FLAGS };
+const FAMILY_CAPABILITIES = {
+  repositoryIdentity: true,
+  shellThreadFamilies: true,
+  shellOlderSettled: true,
+} as const;
 const SHELL_WIRE_FLAGS = {
   compactShell: true,
   compactIds: true,
@@ -104,7 +109,7 @@ type HttpShellMode =
     };
 
 interface ShellOpenOptions {
-  readonly transport?: "bearer" | "platform-bearer";
+  readonly transport?: "bearer" | "relay" | "platform-bearer";
   readonly bearerToken?: string;
   readonly http?: HttpShellMode;
   readonly holdConfig?: boolean;
@@ -435,13 +440,19 @@ export const Shell = {
     return Host.define(id, {
       label: id,
       httpBaseUrl: `https://${id}.example.test`,
-      serverVersion: "1.0.0-dev",
+      serverVersion: "1.0.0",
       ...extra,
     });
   },
 
-  familyBox(id: string, serverConfig?: FakeHostOptions["serverConfig"]): HostRef {
-    return Shell.box(id, serverConfig === undefined ? undefined : { serverConfig });
+  familyBox(
+    id: string,
+    serverConfig: FakeHostOptions["serverConfig"] = {
+      shellThreadFamilies: true,
+      shellOlderSettled: true,
+    },
+  ): HostRef {
+    return Shell.box(id, { capabilities: FAMILY_CAPABILITIES, serverConfig });
   },
 
   seedCache(
@@ -592,28 +603,30 @@ export const Shell = {
           options.wrongEnvId === undefined &&
           options.holdWsTicket !== true;
 
+        if (transport === "relay") {
+          yield* Relay.linkHost(box).run(state);
+          yield* Client.registerRelay(box).run(state);
+          const preloadOnEnable = waitConnected && options.http !== undefined;
+          // Attach shell state before enabling so early HTTP preload runs against prepared.
+          if (preloadOnEnable) yield* state.registry().setEnabled(box.environmentId, false);
+          yield* mountShellScope(state, box, ctx);
+          if (preloadOnEnable) yield* state.registry().setEnabled(box.environmentId, true);
+          if (waitConnected) {
+            yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
+          }
+          return;
+        }
+
         if (transport === "platform-bearer") {
           yield* state.platform.setPlatformRegistrations([
             makePlatformRegistration(host, options.bearerToken ?? "token-v1"),
           ]);
-          if (waitConnected) {
-            yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
-          }
-          yield* mountShellScope(state, box, ctx);
-          return;
+        } else {
+          yield* Client.registerBearer(box, {
+            bearerToken: options.bearerToken ?? `${box.environmentId}-token`,
+          }).run(state);
         }
 
-        yield* Client.registerBearer(box, {
-          bearerToken: options.bearerToken ?? `${box.environmentId}-token`,
-        }).run(state);
-        const preloadOnEnable = waitConnected && options.http !== undefined;
-        if (preloadOnEnable) {
-          yield* state.registry().setEnabled(box.environmentId, false);
-          yield* mountShellScope(state, box, ctx);
-          yield* state.registry().setEnabled(box.environmentId, true);
-          yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
-          return;
-        }
         if (waitConnected) {
           yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
         }

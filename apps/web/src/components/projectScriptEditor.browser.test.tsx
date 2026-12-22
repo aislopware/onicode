@@ -5,13 +5,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { isMacPlatform } from "~/lib/utils";
 
-vi.mock(import("~/state/server"), async (original) => {
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  return { ...(await original()), projectScriptsPermissionAtom: () => allowed };
-});
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
+}));
 
-import { registerCommands } from "~/shortcuts/dispatcher";
 import {
   EMPTY_PROJECT_SCRIPT_INPUT,
   ProjectScriptEditorDialog,
@@ -41,41 +40,6 @@ function setup() {
   onClose.mockReset();
   onDelete.mockReset();
 }
-
-describe("project action editor dismissal", () => {
-  it("records Shift+Esc as the keybinding, and closes on a bare Esc", async () => {
-    setup();
-    await using screen = await render(null);
-    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
-    const field = page.getByRole("textbox", { name: "Keybinding" });
-    await userEvent.click(field);
-
-    await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
-    await expect.element(field).toHaveValue("shift+esc");
-    expect(onClose).not.toHaveBeenCalled();
-
-    await userEvent.keyboard("{Escape}");
-    expect(onClose).toHaveBeenCalled();
-    await expect.element(field).toHaveValue("shift+esc");
-  });
-
-  it("takes keys that workspace shortcuts capture", async () => {
-    setup();
-    await using screen = await render(null);
-    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
-    const consumed = vi.fn((event: KeyboardEvent) => event.stopPropagation());
-    using _scope = {
-      [Symbol.dispose]: registerCommands({}, { capture: true, onKeyDown: consumed }),
-    };
-    const field = page.getByRole("textbox", { name: "Keybinding" });
-    await userEvent.click(field);
-
-    await userEvent.keyboard("{F6}");
-
-    await expect.element(field).toHaveValue("f6");
-    expect(consumed).not.toHaveBeenCalled();
-  });
-});
 
 describe("project action editor keybinding capture", () => {
   it("captures modified shortcuts, clears on bare Backspace/Delete, ignores IME composition, and lets bare Escape close", async () => {

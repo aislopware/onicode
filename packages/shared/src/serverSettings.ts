@@ -5,6 +5,8 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
+  globalIdleCompaction,
+  type IdleCompactionMode,
   isProviderAvailable,
   isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
@@ -15,18 +17,19 @@ import {
   type McpServerProjectOverride,
   type ModelSelection,
   type ProjectId,
+  type ProjectScopedServerSettingKey,
   ProjectSettingsOverrides,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
+  withIdleCompaction,
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
-import { mergeProviderPoolsPreservingV2 } from "./providerPools.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
@@ -42,16 +45,6 @@ const ServerObservabilitySettingsJson = fromLenientJson(
 );
 const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
-);
-// Consent decodes on its own, so an invalid OTLP field cannot undo an opt-out.
-const decodeErrorReportingJson = Schema.decodeUnknownOption(
-  fromLenientJson(
-    Schema.Struct({
-      observability: Schema.optionalKey(
-        Schema.Struct({ errorReporting: Schema.optionalKey(Schema.Boolean) }),
-      ),
-    }),
-  ),
 );
 
 export function isModelSelectionProviderEnabled(
@@ -191,15 +184,7 @@ export interface PersistedServerObservabilitySettings {
   readonly otlpTracesUrl: string | undefined;
   readonly otlpMetricsUrl: string | undefined;
   readonly otlpLogsUrl: string | undefined;
-  readonly errorReporting: boolean;
 }
-
-export const noPersistedServerObservabilitySettings: PersistedServerObservabilitySettings = {
-  otlpTracesUrl: undefined,
-  otlpMetricsUrl: undefined,
-  otlpLogsUrl: undefined,
-  errorReporting: true,
-};
 
 function normalizePersistedServerSettingString(
   value: string | null | undefined,
@@ -214,7 +199,7 @@ function extractPersistedServerObservabilitySettings(input: {
     readonly otlpMetricsUrl?: string;
     readonly otlpLogsUrl?: string;
   };
-}): Omit<PersistedServerObservabilitySettings, "errorReporting"> {
+}): PersistedServerObservabilitySettings {
   return {
     otlpTracesUrl: normalizePersistedServerSettingString(input.observability?.otlpTracesUrl),
     otlpMetricsUrl: normalizePersistedServerSettingString(input.observability?.otlpMetricsUrl),
@@ -222,24 +207,14 @@ function extractPersistedServerObservabilitySettings(input: {
   };
 }
 
-/**
- * Reads the observability settings from a settings file's text. Error reporting defaults to on
- * only when the file says nothing about it; a file it cannot read keeps reporting off.
- */
 export function parsePersistedServerObservabilitySettings(
   raw: string,
 ): PersistedServerObservabilitySettings {
   const decoded = decodeServerObservabilitySettingsJson(raw);
-  const errorReporting = Option.match(decodeErrorReportingJson(raw), {
-    onNone: () => false,
-    onSome: (settings) => settings.observability?.errorReporting ?? true,
-  });
-  return {
-    ...(Option.isSome(decoded)
-      ? extractPersistedServerObservabilitySettings(decoded.value)
-      : noPersistedServerObservabilitySettings),
-    errorReporting,
-  };
+  if (Option.isSome(decoded)) {
+    return extractPersistedServerObservabilitySettings(decoded.value);
+  }
+  return { otlpTracesUrl: undefined, otlpMetricsUrl: undefined, otlpLogsUrl: undefined };
 }
 
 function shouldReplaceTextGenerationModelSelection(
@@ -300,6 +275,7 @@ function pickOverrideKeys(entry: ProjectSettingsOverrides | undefined, known: bo
   );
 }
 
+// Older clients omit providerInstances during whole-entry replacement; preserve it to avoid wiping overrides.
 function mergeProjectSettingsOverridesPatch(
   current: Readonly<Record<string, ProjectSettingsOverrides>>,
   patch: Readonly<Record<string, ProjectSettingsOverrides | null>>,
@@ -310,34 +286,111 @@ function mergeProjectSettingsOverridesPatch(
       next.delete(projectId);
       continue;
     }
-    const stored = current[projectId];
+    const storedProviderInstances = current[projectId]?.providerInstances;
     next.set(projectId, {
-      ...pickOverrideKeys(stored, false),
+      // Preserve downgraded storage, but reject new unknown writes so clients can detect unsupported settings.
+      ...pickOverrideKeys(current[projectId], false),
       ...pickOverrideKeys(entry, true),
+      ...(Object.hasOwn(entry, "providerInstances") || storedProviderInstances === undefined
+        ? {}
+        : { providerInstances: storedProviderInstances }),
     });
   }
   return Object.fromEntries(next);
 }
 
-function mergeProjectSettingsOverrideKeys(
-  current: Readonly<Record<string, ProjectSettingsOverrides>>,
-  patch: NonNullable<ServerSettingsPatch["projectSettingsOverrideKeys"]>,
-): Readonly<Record<string, ProjectSettingsOverrides>> {
-  if (Object.keys(patch).length === 0) return current;
-  const next = { ...current };
-  for (const [projectId, { set, unset }] of Object.entries(patch)) {
-    const entry: Record<string, unknown> = {
-      ...current[projectId],
-      ...pickOverrideKeys(set, true),
-    };
-    for (const key of unset ?? []) delete entry[key];
-    next[projectId] = entry as ProjectSettingsOverrides;
+export function deriveLegacyProjectOverrides(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+): Pick<
+  ServerSettings,
+  "projectAgentBrowserAccessOverrides" | "projectAutoPullOverrides" | "projectScriptOverrides"
+> {
+  const projectAgentBrowserAccessOverrides: Record<string, boolean> = {};
+  const projectAutoPullOverrides: Record<string, boolean> = {};
+  const projectScriptOverrides: Record<string, ServerSettings["defaultProjectScripts"] | null> = {};
+  for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
+    if (entry.enableAgentBrowserAccess !== undefined) {
+      projectAgentBrowserAccessOverrides[projectId] = entry.enableAgentBrowserAccess;
+    }
+    if (entry.defaultAutoPull !== undefined) {
+      projectAutoPullOverrides[projectId] = entry.defaultAutoPull;
+    }
+    if (entry.defaultProjectScripts !== undefined) {
+      projectScriptOverrides[projectId] = entry.defaultProjectScripts;
+    }
   }
-  return next;
+  return { projectAgentBrowserAccessOverrides, projectAutoPullOverrides, projectScriptOverrides };
+}
+
+function translateLegacyProjectOverridePatch(
+  current: Pick<ServerSettings, "projectSettingsOverrides">,
+  patch: ServerSettingsPatch,
+): ServerSettingsPatch {
+  const {
+    projectAgentBrowserAccessOverrides,
+    projectAutoPullOverrides,
+    projectScriptOverrides,
+    ...rest
+  } = patch;
+  if (
+    projectAgentBrowserAccessOverrides === undefined &&
+    projectAutoPullOverrides === undefined &&
+    projectScriptOverrides === undefined
+  ) {
+    return patch;
+  }
+  const currentEntries: Readonly<Record<string, ProjectSettingsOverrides>> =
+    current.projectSettingsOverrides;
+  const entries = new Map<string, ProjectSettingsOverrides | null>(
+    Object.entries(rest.projectSettingsOverrides ?? {}),
+  );
+  // Canonical entries outrank legacy maps, including deliberately omitted keys.
+  const canonicalProjectIds = new Set(Object.keys(rest.projectSettingsOverrides ?? {}));
+  const applyKey = <K extends ProjectScopedServerSettingKey>(
+    map: Readonly<Record<string, ProjectSettingsOverrides[K] | null>> | undefined,
+    key: K,
+  ) => {
+    if (map === undefined) return;
+    for (const [projectId, value] of Object.entries(map)) {
+      if (canonicalProjectIds.has(projectId)) continue;
+      const entry: ProjectSettingsOverrides = {
+        ...(entries.get(projectId) ?? currentEntries[projectId]),
+      };
+      if (value === null || value === undefined) {
+        delete entry[key];
+      } else {
+        entry[key] = value;
+      }
+      entries.set(projectId, Object.keys(entry).length === 0 ? null : entry);
+    }
+  };
+  applyKey(projectAgentBrowserAccessOverrides, "enableAgentBrowserAccess");
+  applyKey(projectAutoPullOverrides, "defaultAutoPull");
+  applyKey(projectScriptOverrides, "defaultProjectScripts");
+  return {
+    ...rest,
+    projectSettingsOverrides: Object.fromEntries(entries),
+  } as ServerSettingsPatch;
+}
+
+/**
+ * A client from before `idleCompaction` patches the old boolean switch. Turning
+ * it off keeps "Never" rather than reverting to the default.
+ */
+function patchedIdleCompaction(
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+): IdleCompactionMode {
+  if (patch.idleCompaction !== undefined) return patch.idleCompaction;
+  const legacy = patch.compactIdleThreads;
+  if (legacy === undefined) return globalIdleCompaction(current);
+  if (typeof legacy === "string") return legacy;
+  if (legacy) return "beforeCacheExpires";
+  return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
 /** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
-function setProjectMcpServer(
+export function setProjectMcpServer(
   settings: ServerSettings,
   projectId: ProjectId,
   name: McpServerName,
@@ -360,16 +413,15 @@ function setProjectMcpServer(
 
 export function applyServerSettingsPatch(
   current: ServerSettings,
-  patch: ServerSettingsPatch,
+  rawPatch: ServerSettingsPatch,
 ): ServerSettings {
+  const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
   const {
     migrateModelPreferences,
     setModelFavorites,
     setModelsHidden,
     setProviderModelOrder,
-    setMcpSignInDismissals,
-    setDisabledAgentMcpServers,
     providerModelPreferences,
     automaticGitFetchInterval,
     providerHealthRefreshInterval,
@@ -377,9 +429,9 @@ export function applyServerSettingsPatch(
     backgroundActivity,
     worktreeCleanup: worktreeCleanupPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
-    providerPools: providerPoolsPatch,
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
+    secretProviders: secretProvidersPatch,
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
@@ -390,7 +442,9 @@ export function applyServerSettingsPatch(
     setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
-    projectSettingsOverrideKeys: projectSettingsOverrideKeysPatch,
+    projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
+    projectAutoPullOverrides: _legacyAutoPull,
+    projectScriptOverrides: _legacyScripts,
     ...patchForMerge
   } = patch;
   let codexMcpToolApprovals = current.codexMcpToolApprovals;
@@ -493,37 +547,8 @@ export function applyServerSettingsPatch(
       },
     };
   }
-  const initialDismissedMcpSignIns = patch.dismissedMcpSignIns ?? current.dismissedMcpSignIns;
-  const dismissedMcpSignIns =
-    setMcpSignInDismissals !== undefined
-      ? setMcpSignInDismissals.reduce(
-          (dismissed, change) => {
-            if (change.dismissed) {
-              if (!dismissed.includes(change.server)) dismissed.push(change.server);
-              return dismissed;
-            }
-            return dismissed.filter((server) => server !== change.server);
-          },
-          Array.from(new Set(initialDismissedMcpSignIns)),
-        )
-      : undefined;
-  const initialDisabledAgentMcpServers =
-    patch.disabledAgentMcpServers ?? current.disabledAgentMcpServers;
-  const disabledAgentMcpServers =
-    setDisabledAgentMcpServers !== undefined
-      ? setDisabledAgentMcpServers.reduce(
-          (disabled, change) => {
-            if (change.disabled) {
-              if (!disabled.includes(change.server)) disabled.push(change.server);
-              return disabled;
-            }
-            return disabled.filter((server) => server !== change.server);
-          },
-          Array.from(new Set(initialDisabledAgentMcpServers)),
-        )
-      : undefined;
   const next = deepMerge(current, patchForMerge);
-  const disabled = disabledAgentMcpServers ?? next.disabledAgentMcpServers;
+  const disabled = next.disabledAgentMcpServers;
   const nextWithReplacementsBase = {
     ...next,
     disabledAgentMcpServers:
@@ -535,7 +560,6 @@ export function applyServerSettingsPatch(
           : disabled.filter((name) => name !== setAgentMcpServerOff.name),
     favorites,
     providerModelPreferences: nextModelPreferences,
-    ...(dismissedMcpSignIns === undefined ? {} : { dismissedMcpSignIns }),
     ...(worktreeCleanupPatch === undefined
       ? {}
       : {
@@ -600,47 +624,35 @@ export function applyServerSettingsPatch(
             ...Object.fromEntries(
               Object.entries(sourceControlHostsPatch).map(([kind, fields]) => {
                 const saved = current.sourceControlHosts[kind];
-                const mergedHost: Record<string, unknown> = {
-                  ...saved,
-                  ...fields,
-                  // Older clients send the whole token map; a host missing from it keeps its saved
-                  // token. An empty map still clears them all.
-                  ...(Predicate.isObject(fields.tokens) && Object.keys(fields.tokens).length > 0
-                    ? {
-                        tokens: {
-                          ...byHost(saved?.tokens),
-                          ...byHost(fields.tokens),
-                        },
-                      }
-                    : {}),
-                };
-                // Saving or intentionally clearing a flat credential field clears the local migration
-                // `credentialRetired` guard so the user can configure a literal token or re-opt into env/CLI auth.
-                if (
-                  ("accessToken" in fields || "apiToken" in fields || "token" in fields) &&
-                  !("credentialRetired" in fields)
-                ) {
-                  delete mergedHost.credentialRetired;
-                }
-                return [kind, mergedHost];
+                return [
+                  kind,
+                  {
+                    ...saved,
+                    ...fields,
+                    // Older clients send the whole token map; a host missing from it keeps its saved
+                    // token. An empty map still clears them all.
+                    ...(Predicate.isObject(fields.tokens) && Object.keys(fields.tokens).length > 0
+                      ? {
+                          tokens: {
+                            ...byHost(saved?.tokens),
+                            ...byHost(fields.tokens),
+                          },
+                        }
+                      : {}),
+                  },
+                ];
               }),
             ),
           },
         }
       : {}),
-    ...(projectSettingsOverridesPatch !== undefined ||
-    projectSettingsOverrideKeysPatch !== undefined
+    ...(projectSettingsOverridesPatch !== undefined
       ? {
           projectSettingsOverrides: Object.fromEntries(
             Object.entries(
-              mergeProjectSettingsOverrideKeys(
-                projectSettingsOverridesPatch === undefined
-                  ? current.projectSettingsOverrides
-                  : mergeProjectSettingsOverridesPatch(
-                      current.projectSettingsOverrides,
-                      projectSettingsOverridesPatch,
-                    ),
-                projectSettingsOverrideKeysPatch ?? {},
+              mergeProjectSettingsOverridesPatch(
+                current.projectSettingsOverrides,
+                projectSettingsOverridesPatch,
               ),
             ).filter(([, entry]) => Object.keys(entry).length > 0),
           ),
@@ -657,11 +669,6 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }
-      : {}),
-    ...(providerPoolsPatch !== undefined
-      ? {
-          providerPools: mergeProviderPoolsPreservingV2(current.providerPools, providerPoolsPatch),
-        }
       : {}),
     ...(usageLimitSourcesPatch !== undefined
       ? {
@@ -686,6 +693,9 @@ export function applyServerSettingsPatch(
             ),
           ),
         }
+      : {}),
+    ...(secretProvidersPatch !== undefined
+      ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
       : {}),
     ...(usagePriceOverridesPatch !== undefined
       ? {
@@ -725,8 +735,9 @@ export function applyServerSettingsPatch(
     normalizedBackgroundActivity,
   );
   const updated = {
-    ...nextWithReplacementsBase,
+    ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
     codexMcpToolApprovals,
+    ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
     automaticGitFetchInterval: resolvedBackgroundActivity.automaticGitFetchInterval,
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,

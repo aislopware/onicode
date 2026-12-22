@@ -7,6 +7,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RpcClientId,
+  SecretProviderId,
+  SecretProviderKind,
   ServerConfigStreamEvent,
   UsageLimitSourceId,
   applyUsageLimitSourceCheckStamps,
@@ -16,6 +18,7 @@ import {
   type ServerSettings as ServerSettingsValue,
   type UsageLimitSourceSnapshot,
 } from "@onicode/contracts";
+import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import { collectLimitAccounts } from "@onicode/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -36,6 +39,15 @@ import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
 
+const layerEmptySecretResolver = Layer.succeed(
+  SecretResolver.SecretResolver,
+  SecretResolver.SecretResolver.of({
+    label: (provider) => Effect.succeed(provider),
+    read: (references) => Effect.succeed(references.map(() => undefined)),
+    invalidate: () => Effect.void,
+  }),
+);
+
 const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
   Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
 );
@@ -43,9 +55,11 @@ const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
 const layerUsageTestEnv = (
   overrides: Parameters<typeof ServerSettings.layerTest>[0],
   httpClient: HttpClient.HttpClient,
+  secretResolver: Layer.Layer<SecretResolver.SecretResolver> = layerEmptySecretResolver,
 ) =>
   Layer.mergeAll(
     layerBackgroundPolicy,
+    secretResolver,
     Layer.succeed(HttpClient.HttpClient, httpClient),
     NodeCrypto.layer,
   ).pipe(Layer.provideMerge(ServerSettings.layerTest(overrides)));
@@ -227,7 +241,7 @@ const countHttpQuotaReadsAfterProfileSwitch = (
       RpcClientId.make(1),
       {
         clientId: "test-client",
-        clientKind: "desktop-renderer",
+        clientKind: "web",
         visible: true,
         focused: true,
         recentlyInteracted: true,
@@ -301,45 +315,70 @@ it.effect.each([
   }),
 );
 
-it.effect("names an anonymous HTTP quota source by its exact path", () =>
-  Effect.gen(function* () {
+it.effect("reads a management key from its secret provider", () => {
+  const authorizations: Array<string | undefined> = [];
+  const keySource = (reference: string) => ({
+    provider: SecretProviderId.make("homelab"),
+    reference,
+  });
+  return Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
-    yield* sources.refresh;
-    expect((yield* sources.current).map((source) => source.endpoint)).toEqual([
-      "https://quota.test/quota",
-      "https://quota.test/quota/",
+    const snapshots = yield* sources.streamChanges.pipe(
+      Stream.filter((next) => next.length > 0),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    expect(snapshots.map(({ id, error }) => ({ id, error }))).toEqual([
+      { id: "resolved-hub", error: undefined },
+      {
+        id: "unresolved-hub",
+        error: "Could not read the management key from its secret provider.",
+      },
     ]);
+    expect(authorizations).toEqual(["Bearer resolved-key"]);
   }).pipe(
     Effect.provide(
       layerUsageTestEnv(
         {
           usageLimitSources: {
-            [UsageLimitSourceId.make("bare")]: {
-              kind: "http",
-              url: "https://quota.test/quota",
-              managementKey: "",
+            [UsageLimitSourceId.make("resolved-hub")]: {
+              kind: "cliproxy",
+              url: "https://resolved.test",
+              managementKey: keySource("cliproxy#key"),
               enabled: true,
             },
-            [UsageLimitSourceId.make("slash")]: {
-              kind: "http",
-              url: "https://quota.test/quota/",
-              managementKey: "",
+            [UsageLimitSourceId.make("unresolved-hub")]: {
+              kind: "cliproxy",
+              url: "https://unresolved.test",
+              managementKey: keySource("missing#key"),
               enabled: true,
             },
           },
         },
         HttpClient.make((request) =>
-          Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              new Response(JSON.stringify({ version: 1, accounts: [] })),
-            ),
-          ),
+          Effect.sync(() => {
+            authorizations.push(request.headers.authorization);
+            return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
+          }),
+        ),
+        Layer.succeed(
+          SecretResolver.SecretResolver,
+          SecretResolver.SecretResolver.of({
+            label: (provider) => Effect.succeed(provider),
+            read: (references) =>
+              Effect.succeed(
+                references.map((reference) =>
+                  reference.reference === "cliproxy#key" ? "resolved-key" : undefined,
+                ),
+              ),
+            invalidate: () => Effect.void,
+          }),
         ),
       ),
     ),
-  ),
-);
+  );
+});
+
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
 const at = (hours: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW + hours * 3_600_000));
 const spent = (id: string, hours: number): ServerProviderUsageWindow => ({
@@ -414,12 +453,6 @@ it.each([
     model: "claude-fable-5-2",
     expected: at(5),
   },
-  {
-    name: "no account of the driver",
-    accounts: [{ driver: "codex", windows: [spent("five_hour", 1)] }],
-    model: "claude-haiku-5-5",
-    expected: null,
-  },
   // regression: #30778 only the accounts the hub routes the model to can refill it
   {
     name: "an account of another driver the hub routes the model to counts",
@@ -429,61 +462,6 @@ it.each([
     ],
     model: "gpt-5.6-sol",
     expected: at(3),
-  },
-  {
-    name: "an account whose model list is unknown may route a model another driver lists",
-    accounts: [
-      { driver: "codex", models: ["gpt-5.6-sol"], windows: [spent("five_hour", 8)] },
-      { driver: "antigravity", windows: [spent("3p-5h", 1)] },
-    ],
-    model: "gpt-5.6-sol",
-    expected: at(1),
-  },
-  {
-    name: "an account that lists no models is left out of an alias",
-    accounts: [{ windows: [spent("five_hour", 1)] }, { models: [], windows: [] }],
-    model: "opus",
-    expected: at(1),
-  },
-  {
-    name: "a hub thinking suffix routes by its base model",
-    accounts: [
-      { driver: "codex", models: ["gpt-5.2"], windows: [spent("five_hour", 3)] },
-      { models: ["claude-sonnet-4-6"], windows: [] },
-    ],
-    model: "gpt-5.2(high)",
-    expected: at(3),
-  },
-  {
-    name: "an own-driver account whose model list was unread still counts",
-    accounts: [
-      { windows: [spent("five_hour", 1)] },
-      {
-        driver: "antigravity",
-        models: ["claude-sonnet-4-6"],
-        windows: [spent("3p-5h", 8)],
-      },
-    ],
-    model: "claude-sonnet-4-6",
-    expected: at(1),
-  },
-  {
-    name: "a window at 99.6% counts as spent (>= 99.5% exhaustion threshold)",
-    accounts: [
-      {
-        windows: [
-          {
-            id: "five_hour",
-            kind: "session" as const,
-            label: "Session",
-            usedPercent: 99.6,
-            resetsAt: at(2),
-          },
-        ],
-      },
-    ],
-    model: null,
-    expected: at(2),
   },
 ])("hub pool reset: $name", ({ accounts, model, expected }) => {
   expect(
@@ -499,10 +477,7 @@ it.each([
 it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold the failure", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
-    const roomLeft = {
-      ...hub([{ windows: [spent("five_hour", 2)] }]),
-      endpoint: "http://hub.test",
-    };
+    const roomLeft = { ...hub([{ windows: [spent("five_hour", 2)] }]), origin: "http://hub.test" };
     const cached = {
       ...roomLeft,
       accounts: roomLeft.accounts.map((account) => ({
@@ -796,6 +771,112 @@ it.effect(
         const snapshots = yield* Queue.take(emissions);
         expect(snapshots.map((source) => source.id)).toEqual(["late-hub"]);
       }).pipe(Effect.provide(layerUsageTestEnv({}, client)));
+    });
+  },
+);
+
+it.effect(
+  "re-polls secret-backed usage limit sources when secretProviders changes without polling on unrelated settings",
+  () => {
+    let secretReady = false;
+    let pollCount = 0;
+    const providerId = SecretProviderId.make("homelab");
+    const usageLimitSources = {
+      [UsageLimitSourceId.make("hub")]: {
+        kind: "cliproxy" as const,
+        url: "http://hub.test:8317",
+        managementKey: { provider: providerId, reference: "hub-key" },
+        enabled: true,
+      },
+    };
+    const client = HttpClient.make((request) =>
+      Effect.sync(() => {
+        if (new URL(request.url).pathname.endsWith("/auth-files")) {
+          pollCount += 1;
+          return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
+        }
+        return HttpClientResponse.fromWeb(request, Response.json({ status_code: 200, body: "{}" }));
+      }),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const settingsChanges = yield* Queue.unbounded<ServerSettingsValue>();
+        const settingsPulled = yield* Queue.unbounded<void>();
+        const sources = yield* UsageLimitSources.make.pipe(
+          Effect.provideService(
+            ServerSettings.ServerSettingsService,
+            ServerSettings.ServerSettingsService.of({
+              ...settings,
+              subscribeChanges: Effect.succeed(
+                Stream.fromQueue(settingsChanges).pipe(
+                  Stream.tap(() => Queue.offer(settingsPulled, undefined)),
+                ),
+              ),
+            }),
+          ),
+        );
+
+        const emissions = yield* Queue.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+        yield* sources.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.length > 0),
+          Stream.runForEach((snapshot) => Queue.offer(emissions, snapshot)),
+          Effect.forkScoped,
+        );
+        const initial = yield* Queue.take(emissions);
+        expect(initial[0]?.error).toBe(
+          "Could not read the management key from its secret provider.",
+        );
+        expect(pollCount).toBe(0);
+
+        const currentSettings = yield* settings.getSettings;
+        const unrelated = yield* settings.updateSettings({
+          defaultAutoPull: !currentSettings.defaultAutoPull,
+        });
+        yield* Queue.offer(settingsChanges, {
+          ...unrelated,
+          usageLimitSources: structuredClone(unrelated.usageLimitSources),
+          secretProviders: structuredClone(unrelated.secretProviders),
+        });
+        yield* Queue.take(settingsPulled);
+        yield* Effect.yieldNow;
+        expect(pollCount).toBe(0);
+
+        secretReady = true;
+        const withProvider = yield* settings.updateSettings({
+          secretProviders: {
+            [providerId]: {
+              kind: SecretProviderKind.make("vault"),
+              label: "Homelab",
+              config: { url: "https://vault.test" },
+            },
+          },
+        });
+        yield* Queue.offer(settingsChanges, withProvider);
+        yield* Queue.take(settingsPulled);
+        const recovered = yield* Queue.take(emissions);
+        expect(recovered[0]?.error).toBeUndefined();
+        expect(pollCount).toBe(1);
+      }).pipe(
+        Effect.provide(
+          layerUsageTestEnv(
+            { usageLimitSources },
+            client,
+            Layer.succeed(
+              SecretResolver.SecretResolver,
+              SecretResolver.SecretResolver.of({
+                label: (provider) => Effect.succeed(provider),
+                read: (references) =>
+                  Effect.succeed(
+                    references.map(() => (secretReady ? "resolved-secret" : undefined)),
+                  ),
+                invalidate: () => Effect.void,
+              }),
+            ),
+          ),
+        ),
+      );
     });
   },
 );

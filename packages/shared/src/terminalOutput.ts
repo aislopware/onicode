@@ -559,17 +559,17 @@ class Terminal {
     this.saved = screen.saved;
   }
 
-  write(text: string, insert = false, pen = this.pen): void {
+  write(text: string, insert = false): void {
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
     if (this.col === length && this.owned.has(line)) {
       const units = lineLength(line);
-      pushRun(line as Array<Run>, { pen, text });
+      pushRun(line as Array<Run>, { pen: this.pen, text });
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
     } else {
-      line = writeLine(line, this.col, text, pen, width, insert);
+      line = writeLine(line, this.col, text, this.pen, width, insert);
       this.owned.add(line);
     }
     if (!insert) this.col += width;
@@ -652,7 +652,7 @@ class Terminal {
     switch (final) {
       case "@":
         if (this.col < lineWidth(this.lines[this.row]!))
-          this.write(" ".repeat(Math.min(count, this.maxChars)), true, "");
+          this.write(" ".repeat(Math.min(count, this.maxChars)), true);
         return;
       case "A":
         return this.moveTo(this.row - count, this.col);
@@ -691,15 +691,7 @@ class Terminal {
             .map((run) => run.text)
             .join("");
         const wide = cell(this.col - 2);
-        let wideBase = false;
-        for (const ch of wide) {
-          const width = characterWidth(ch);
-          if (width !== 0) {
-            wideBase = width === 2;
-            break;
-          }
-        }
-        const character = wideBase ? wide : cell(this.col - 1);
+        const character = wide !== "" && characterWidth(wide) === 2 ? wide : cell(this.col - 1);
         const copies = Math.min(count, Math.ceil(this.maxChars / character.length));
         if (character !== "") this.write(character.repeat(copies));
         return;
@@ -897,11 +889,11 @@ function styleAt(text: string, index: number): { readonly start: number; readonl
     if (found === -1 || found >= index) break;
     const end = text.indexOf("m", found);
     if (end === -1) break;
+    if (end >= index) return { start: end + 1, prefix: text.slice(found, end + 1) };
     prefix = text.slice(found, end + 1);
     cursor = end + 1;
-    if (end >= index) break;
   }
-  return { start: Math.max(cursor, index), prefix: prefix === sgr("") ? "" : prefix };
+  return { start: index, prefix: prefix === sgr("") ? "" : prefix };
 }
 
 /** Keeps the last `maxChars`, preferring to start on a fresh line. */
@@ -930,11 +922,6 @@ function terminalOutputTail(
       prefix = seq === sgr("") ? "" : seq;
       start = end + 1;
       continue;
-    }
-    if (text[start] === "\n") {
-      prefix = "";
-      start += 1;
-      break;
     }
     const character = String.fromCodePoint(text.codePointAt(start)!);
     if (!isDetachedTailStart(character, () => previousCharacters(text, start))) break;
@@ -1308,13 +1295,12 @@ export function terminalOutputSpans(
   return spans;
 }
 
-// ECMA-48 controls a saved transcript cannot replay: CSI in 7-bit and 8-bit form, terminated OSC
-// strings such as hyperlinks, then any other escape (charset, keypad, save cursor).
-const PLAIN_TEXT_CONTROLS =
-  /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)|\u001b[ -/]*[0-~]/gu;
+// Colours and the cursor, erase and mode controls a saved transcript cannot replay, plus
+// charset designations (`tput sgr0` emits ESC ( B) and cursor save/restore and keypad modes.
+const PLAIN_TEXT_ESCAPES = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[78=>])`, "gu");
 
 export function terminalOutputPlainText(text: string): string {
-  return text.replace(PLAIN_TEXT_CONTROLS, "");
+  return text.replace(PLAIN_TEXT_ESCAPES, "");
 }
 
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
@@ -1489,20 +1475,12 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
           if (at < 0 || at >= length) continue;
           const repeated = split || columns[at] === 0 ? 0x20 : columns[at]! - 2;
           plainParts = undefined;
-          const leading = at === 0 ? prefixes.get(0) : undefined;
           const marks = split ? undefined : suffixes.get(at);
-          const cost = width + (leading?.length ?? 0) + (marks?.length ?? 0);
+          const cost = width + (marks?.length ?? 0);
           const copies = Math.min(distance, Math.floor(repeatBudget / cost));
           repeatBudget -= copies * cost;
           eraseBudget += copies * width;
-          if (copies > 0 && split) clearBoundary(col);
-          for (let i = 0; i < copies; i++) {
-            if (leading) {
-              const target = i === 0 ? at : base!;
-              suffixes.set(target, (suffixes.get(target) ?? "") + leading);
-            }
-            write(repeated, marks);
-          }
+          for (let i = 0; i < copies; i++) write(repeated, marks);
         } else if (command === "X" && col < length) {
           plainParts = undefined;
           const end = Math.min(length, col + distance);

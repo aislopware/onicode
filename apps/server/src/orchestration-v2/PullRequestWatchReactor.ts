@@ -3,7 +3,6 @@ import {
   isOrchestrationV2WorkActive,
   MessageId,
   type OrchestrationV2Notification,
-  type OrchestrationV2TurnItem,
   type PullRequestComment,
   type PullRequestDetail,
   type PullRequestRef,
@@ -57,6 +56,27 @@ import {
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
+
+/**
+ * The pull requests a `pull_request_merge` call merges, or undefined for any other tool or an
+ * `auto` merge, which the host makes later. Some providers nest the arguments under `args`.
+ */
+const changeRequestsMergedByTool = (
+  toolName: string | null,
+  input: unknown,
+): ReadonlySet<number> | "any" | undefined => {
+  if (resolveOniMcpToolId(toolName) !== "pull_request_merge") return undefined;
+  const fields = Predicate.isObject(input)
+    ? Predicate.isObject(input.args)
+      ? input.args
+      : input
+    : undefined;
+  if (fields?.auto === true) return undefined;
+  // A stack merge also merges the layers below the one it names.
+  return typeof fields?.number === "number" && fields.stack !== true
+    ? new Set([fields.number])
+    : "any";
+};
 
 /** Checks take minutes; faster sweeps waste the account's shared host quota. */
 const SWEEP_MINUTES = 2;
@@ -117,8 +137,6 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
-  /** When a read the host could not finish was taken; it settles nothing until read again. */
-  readonly unreadAt: number | null;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
   readonly status: string | null;
@@ -224,8 +242,7 @@ function planRead(
       activity ||
       checksDue ||
       last.status !== fingerprint.status ||
-      (last.inFlight && fingerprint.coversDetail !== true) ||
-      (last.unreadAt !== null && now - last.unreadAt >= QUIET_REREAD_MS),
+      (last.inFlight && fingerprint.coversDetail !== true),
     activity,
   };
 }
@@ -259,27 +276,11 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
   );
 }
 
-export interface PullRequestWatchAgentCloseTarget {
-  readonly host: string;
-  readonly repository: string;
-  readonly number: number;
-}
-
 export class PullRequestWatchReactor extends Context.Service<
   PullRequestWatchReactor,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly sweep: Effect.Effect<void>;
-    /**
-     * Suppresses self-merge/self-close wakes for the given pull requests while `effect` runs and,
-     * if it succeeds, reads the thread's matching watches right away so they end without waiting
-     * for the next sweep. Covers both direct MCP calls and Code Mode (`run_code`).
-     */
-    readonly trackAgentClose: <A, E, R>(
-      threadId: ThreadId,
-      targets: ReadonlyArray<PullRequestWatchAgentCloseTarget>,
-      effect: Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A, E, R>;
   }
 >()("onicode/orchestration-v2/PullRequestWatchReactor") {}
 
@@ -296,32 +297,6 @@ export class PullRequestWatchSource extends Context.Service<
     | "withSharedProjectReads"
   >
 >()("onicode/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
-
-/**
- * A `gh`/`glab` close command, or Onicode's own merge or close tool, ends a watch without a wake.
- * Some providers nest dynamic-tool arguments under `args`.
- */
-function changeRequestsClosedByItem(
-  item: OrchestrationV2TurnItem,
-): ReadonlySet<number> | "any" | undefined {
-  if (item.type === "command_execution") {
-    return isChangeRequestCloseCommand(item.input) ? changeRequestsClosedBy(item.input) : undefined;
-  }
-  if (item.type !== "dynamic_tool") return undefined;
-  const tool = resolveOniMcpToolId(item.toolName);
-  const fields = Predicate.isObject(item.input)
-    ? Predicate.isObject(item.input.args)
-      ? item.input.args
-      : item.input
-    : undefined;
-  const isMerge = tool === "pull_request_merge" && fields?.auto !== true;
-  const isClose = tool === "pull_request_update" && fields?.state === "closed";
-  if (!isMerge && !isClose) return undefined;
-  // A stack merge also merges the layers below the one it names.
-  return typeof fields?.number === "number" && (!isMerge || fields.stack !== true)
-    ? new Set([fields.number])
-    : "any";
-}
 
 /** @public */
 export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource")(function* (
@@ -390,20 +365,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
    * while it runs and, if it succeeded, until the read at its end is done.
    */
   const agentEnds = new Map<ThreadId, Map<string, ReadonlySet<number> | "any">>();
-  /**
-   * Direct merge/close calls reported by Onicode's server pull-request handlers (covering both
-   * direct MCP tools and Code Mode `run_code`), keyed by canonical pull request key.
-   */
-  const reportedEnds = new Map<ThreadId, Map<string, ReadonlySet<string>>>();
-  let activeAgentReads: FiberMap.FiberMap<string> | null = null;
   // The agent needs no wake for a merge or close it made itself. Anything ending later, as a
   // `--auto` merge does, is news.
   const endedByAgent = (target: WatchTarget) =>
     [...(agentEnds.get(target.thread.id)?.values() ?? [])].some(
       (named) => named === "any" || named.has(target.link.number),
-    ) ||
-    [...(reportedEnds.get(target.thread.id)?.values() ?? [])].some((keys) =>
-      keys.has(threadPullRequestKeyOf(target.link)),
     );
   const threadTails = new Map<
     string,
@@ -897,7 +863,6 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      unreadAt: detail.checks.some((check) => check.placeholder === true) ? now : null,
       remarksComplete: plan.activity
         ? remarks !== null && !reread
         : (last?.remarksComplete ?? false),
@@ -1054,18 +1019,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
 
   // A full read, since an unchanged fingerprint or snapshot would otherwise skip the detail.
-  const readThreadWatches = (threadId: ThreadId, onlyPullRequests?: ReadonlySet<string>) =>
+  const readThreadWatches = (threadId: ThreadId) =>
     projections.getThreadsWithPullRequests(threadId).pipe(
       Effect.flatMap((threads) =>
         Effect.forEach(
           threads.flatMap((thread) =>
             visibleThreadPullRequests(thread.pullRequests ?? [])
-              .filter(
-                (link) =>
-                  link.watch !== undefined &&
-                  (onlyPullRequests === undefined ||
-                    onlyPullRequests.has(threadPullRequestKeyOf(link))),
-              )
+              .filter((link) => link.watch !== undefined)
               .map((link) => [thread.projectId, threadPullRequestKeyOf(link)] as const),
           ),
           ([projectId, pullRequest]) =>
@@ -1079,61 +1039,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       Effect.catchCause(logFailure("pull request watch read after a merge failed", { threadId })),
     );
 
-  const trackAgentClose: PullRequestWatchReactor["Service"]["trackAgentClose"] = (
-    threadId,
-    targets,
-    effect,
-  ) => {
-    const keys = new Set(targets.map((target) => threadPullRequestKeyOf(target)));
-    if (keys.size === 0) return effect;
-    return Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function* () {
-        const token = yield* random.uuidV4();
-        const entries = reportedEnds.get(threadId) ?? new Map<string, ReadonlySet<string>>();
-        reportedEnds.set(threadId, entries);
-        entries.set(token, keys);
-        const done = Effect.sync(() => {
-          entries.delete(token);
-          if (entries.size === 0 && reportedEnds.get(threadId) === entries) {
-            reportedEnds.delete(threadId);
-          }
-        });
-        const exit = yield* Effect.exit(restore(effect));
-        if (Exit.isFailure(exit)) {
-          yield* done;
-          return yield* Effect.failCause(exit.cause);
-        }
-        const read = readThreadWatches(threadId, keys).pipe(Effect.ensuring(done));
-        if (activeAgentReads !== null) {
-          yield* FiberMap.run(
-            activeAgentReads,
-            `handler:${token}`,
-          )(read).pipe(
-            Effect.onError(() => done),
-            Effect.ignoreCause,
-          );
-        } else {
-          yield* restore(readThreadWatches(threadId, keys)).pipe(
-            Effect.ignoreCause,
-            Effect.ensuring(done),
-          );
-        }
-        return exit.value;
-      }),
-    );
-  };
-
   const start: PullRequestWatchReactor["Service"]["start"] = Effect.fn(
     "PullRequestWatchReactor.start",
   )(function* () {
     // Reading a thread's watches as its agent's merge or close ends lets them end at once.
     const agentReads = yield* FiberMap.make<string>();
-    activeAgentReads = agentReads;
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        if (activeAgentReads === agentReads) activeAgentReads = null;
-      }),
-    );
     const finished = new Set<string>();
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
@@ -1150,7 +1060,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         if (event.type !== "turn-item.updated") return Effect.void;
         const item = event.payload;
         if (finished.has(item.id)) return Effect.void;
-        const closes = changeRequestsClosedByItem(item);
+        const closes =
+          item.type === "command_execution"
+            ? isChangeRequestCloseCommand(item.input)
+              ? changeRequestsClosedBy(item.input)
+              : undefined
+            : item.type === "dynamic_tool"
+              ? changeRequestsMergedByTool(item.toolName, item.input)
+              : undefined;
         if (closes === undefined) {
           // An update can reveal `auto` after an earlier one, without the input, counted it.
           const commands = agentEnds.get(event.threadId);
@@ -1236,7 +1153,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
   });
 
-  return { start, sweep, trackAgentClose } satisfies PullRequestWatchReactor["Service"];
+  return { start, sweep } satisfies PullRequestWatchReactor["Service"];
 });
 
 /** @public */

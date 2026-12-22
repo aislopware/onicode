@@ -8,44 +8,11 @@ import {
 
 describe("commandProgramName", () => {
   it.each([
-    ["/bin/bash --rcfile /tmp/config -c 'git status'", "git"],
-    ['bash -lc -- "printf ok"', "printf"],
-    ["bash -c - '-e'", "-e"],
     ['bash -euo pipefail -c "ls -la"', "ls"],
-    ["zsh -ofunctionargzero -c 'echo hi'", "echo"],
-    ["zsh -O -c 'echo hi'", "echo"],
-    ["bash -O extglob -c 'echo hi'", "echo"],
-    ["bash -co pipefail 'ls -la'", "ls"],
-    ['bash +x +o history -c "ls -la"', "ls"],
-    ['bash -lc "echo $(echo "hello world")"', "echo"],
-    // fish runs `--` itself as the script; "printf ok" is a positional argument
-    ['fish -c -- "printf ok"', "--"],
     ["zsh -lc 'CI=1 env -u DEBUG sudo -u root vp test run'", "vp"],
-    ['"C:\\Program Files\\Git\\bin\\bash.exe" -lc "git status"', "git"],
-    ["pwsh -File \\\\server\\share\\deploy.ps1", "deploy.ps1"],
-    ["\\\\server\\share\\deploy.ps1", "deploy.ps1"],
-    ["cmd /c \\\\server\\share\\build.cmd", "build.cmd"],
-    ['pwsh -Command "\\\\server\\share\\deploy.ps1"', "deploy.ps1"],
-    ["Start-Process -FilePath \\\\server\\share\\app.exe", "app.exe"],
-    ['\\\\server\\tools\\pwsh.exe -Command "npm test"', "npm"],
     // regression: #9371 a multiline script whose later line re-quotes must still label its first program
     ["/bin/zsh -lc 'git status\nsed -n '\"'1,20p' apps/web/src/components/DiffPanel.tsx\"", "git"],
-    ["bash -c $'ls\\nnpm test'", "ls"],
-    ["bash -c $'\\x6e\\160m test'", "npm"],
     ['powershell -NoP -exec bypass -c "git status"', "git"],
-    ['pwsh -SettingsFile s.json -Command "npm test"', "npm"],
-    ['pwsh -ConfigurationFile c.pssc -c "npm test"', "npm"],
-    ["pwsh -CommandWithArgs 'npm test $args' --watch", "npm"],
-    ["pwsh -cwa 'git status'", "git"],
-    ['pwsh -cus oni -c "npm test"', "npm"],
-    ["cmd /c env FOO=1 git status", "git"],
-    ["cmd /c bash -lc 'git status'", "git"],
-    ["pwsh -NoProfile -Command Start-Process -FilePath git", "git"],
-    ['powershell -Command "git;pwd" > out.txt', "git"],
-    ['cmd /c "git&&npm test" 2>&1', "git"],
-    ["pwsh -Command '& Get-Date; Get-Location'", "Get-Date"],
-    ["pwsh -Command '& git|Out-Null'", "git"],
-    ["pwsh -Command '& “./build;release.ps1”'", "build;release.ps1”"],
     ['powershell -Command ".venv\\Scripts\\python.exe -m pytest"', "python.exe"],
     ['cmd /c "node_modules\\.bin\\vitest run"', "vitest"],
     ["cmd /c node_modules\\.bin\\vitest.cmd run", "vitest.cmd"],
@@ -74,12 +41,6 @@ describe("commandProgramName", () => {
   it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
-    ["bash - -c 'git status'", "bash"],
-    ["zsh -onoclobber run.sh", "zsh"],
-    ["my-shell -c 'git status'", "my-shell"],
-    ["$HOME/.bun/bin/bun test", "bun"],
-    ["pwsh -v", "pwsh"],
-    ["pwsh -Version", "pwsh"],
     ["my\\tool --version", "mytool"],
     ["a\\b\\c --version", "abc"],
     // PowerShell's call operator needs no space before a quoted executable
@@ -106,93 +67,18 @@ describe("commandProgramName", () => {
     },
   );
 
-  // regression: #41718 a leading env-setup eval hid the real program behind "Running command"
-
   it.each([
-    ['rg -n "if|for|while" src', "rg"],
     ["vp test && git status", "vp"],
-    ["echo `git status`", "echo"],
-    ["cat <(rg needle src)", "cat"],
     ["cd packages/client-runtime && vp test run", "vp"],
-    ["PATH+=:/tools npm test", "npm"],
-    ["cd $(find . -type d | head -1) && git status", "git"],
-    ["cd /tmp && # use the selected workspace\nnpm test", "npm"],
-    ["cd ${ROOT:-path;with;semicolons} && bun test", "bun"],
-    ["cd /tmp || exit 1; vp test run", "vp"],
-    ["cd /tmp || exit 1\nnpm test", "npm"],
-    ["cd /tmp || return 1; make", "make"],
-    ["cd /tmp || exit 1 && make", "make"],
-    ["builtin cd /tmp || exit 1; make", "make"],
-    ["bash -c 'cd /tmp || exit 1; vp test run'", "vp"],
     ["# first comment\n  # second comment\ngit status", "git"],
     ["source ~/.nvm/nvm.sh && nvm use", "nvm"],
-    ["unset DEBUG; node app.js", "node"],
-    ["/bin/zsh -lc 'source ~/.nvm/nvm.sh && nvm use'", "nvm"],
-    ["sudo [ -f /etc/hosts ] && git status", "git"],
-    ["sudo -n [ -d /opt ] && pytest", "pytest"],
-    ["sudo [[ -f /etc/hosts ]] && git status", "git"],
-    ["true && git --version", "git"],
-    ["true || git --version; npm test", "npm"],
-    [": || git --version && npm test", "npm"],
-    ["false && git --version || npm test", "npm"],
-    ["sudo -- [ -f /etc/hosts ] && git status", "git"],
-    ["sudo -- test -f /etc/hosts && git status", "git"],
-    ["[ -d /tmp ] || exit 1; make", "make"],
-    ["work=$(mktemp -d) || exit 1; make", null],
-    ["true || exit 1; make", "make"],
-    ["builtin true || exit 1; make", "make"],
     ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', null],
-    ['VAR="${FOO:-"a; b"}" && pnpm test', "pnpm"],
-    ['VAR="${FOO#*{}" && pnpm test', "pnpm"],
-    ['VAR="$(\n  # don\'t break\n  echo hi\n)" && pnpm test', null],
-    ['VAR="$(echo $# "c")" && pnpm test', null],
-    ['VAR="$(echo foo\\ # literal "c")" && pnpm test', null],
-    ['VAR="$(cat <<EOF\n(\nEOF\n)" && pnpm test', null],
-    ['VAR="${FOO:-don\'t}" && pnpm test', "pnpm"],
-    ['VAR="$( (echo hi)# don\'t break\n)" && pnpm test', null],
-    ['VAR="$( (( x = 1 << 2 ))\necho hi\n)" && pnpm test', null],
-    ['VAR="$(cat <(echo hi)# "c")" && pnpm test', null],
-    ['VAR="$(cat <<OUT <(cat <<IN\ninner\nIN\n)\nouter\nOUT\n)" && pnpm test', null],
-    ['VAR="${FOO#\'"\'}" && pnpm test', "pnpm"],
-    ['VAR="$((echo hi)# don\'t break\n)" && pnpm test', null],
-    ['VAR="$(( (1 << 2) ))" && pnpm test', "pnpm"],
   ])("skips shell setup unless an assignment runs a command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
 
   it.each([
     ["timeout 10s python3 script.py", "python3"],
-    ["arch -arch arm64 /opt/tools/check", "check"],
-    ["timeout 60 script -q /dev/null env CI=1 node app.js", "node"],
-    ["timeout -s KILL 30 npm test", "npm"],
-    ["timeout --signal=TERM -v 60 cargo test", "cargo"],
-    ["gtimeout -fk5 -- 30 node app.js", "node"],
-    ['env -S"FOO=1 git status"', "git"],
-    ['env -vS "FOO=1 git status"', "git"],
-    ['env -S"FOO=1" git status', "git"],
-    ["env - git status", "git"],
-    ['env -vS "FOO=1" git status', "git"],
-    ['env -S "FOO=1" git status', "git"],
-    ['env -S"FOO=1" -u BAR git status', "git"],
-    ['env -S"FOO=1" -- git status', "git"],
-    ['env -S "-u DEBUG FOO=1" git status', "git"],
-    ['env -S "FOO=a;b" git status', "git"],
-    ["env -S 'FOO=1\\_git\\_status'", "git"],
-    ['env -S "FOO=1 # note" git status', "git"],
-    ["env -a app git status", "git"],
-    ["env --argv0 app git status", "git"],
-    ["sudo --preserve-env=PATH vp test run", "vp"],
-    ["sudo --preserve-env vp test run", "vp"],
-    ["sudo --prompt='' --command-timeout=30 vp test run", "vp"],
-    ["sudo -Sp '' vp test run", "vp"],
-    ["sudo --non-interactive --stdin --login vp test run", "vp"],
-    ["exec -ca myname git status", "git"],
-    ["exec -cla myname git status", "git"],
-    ["exec -camyname git status", "git"],
-    ["exec -ca >out myname git status", "git"],
-    ["exec -ca <<<'first\nsecond' myname git status", "git"],
-    ["exec >out -ca myname git status", "git"],
-    ["exec -ca '>out' git status", "git"],
     ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
     ["script -q -a /dev/null git status", "git"],
     [`script --quiet --return -c "git status" /dev/null`, "git"],
@@ -202,35 +88,17 @@ describe("commandProgramName", () => {
     ["nice --adjustment=10 cargo test", "cargo"],
     ["nice -10 cargo test", "cargo"],
     ["nice -n 10 -- git status", "git"],
-    ["nice >out -n 10 git status", "git"],
-    ["nice > out -n 10 git status", "git"],
-    ["nice -n >out 10 git status", "git"],
-    ["nice -n 10 >out git status", "git"],
-    ["nice >out -- git status", "git"],
-    ["nohup >out -- git status", "git"],
-    ["timeout >out -s KILL 30 npm test", "npm"],
-    ["timeout -s >out KILL 30 npm test", "npm"],
-    ["bundle >out exec rspec", "rspec"],
-    ["arch >out -arm64 git status", "git"],
-    ["script >out -q /dev/null git status", "git"],
-    ["script -q '>out' git status", "git"],
-    ['script /dev/null -q -c "git status"', "git"],
     ["time -p -- git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each([
-    ["nice -n 10", "nice"],
-    ["nice -n invalid cargo", "nice"],
-    ["nice '>out' -n 10 git status", "nice"],
-    ["nohup >out -x", "nohup"],
-    ["script >out /dev/null git status", "script"],
-    ["script /dev/null -q git status", "script"],
-    ["script >out /dev/null -q git status", "script"],
-  ])("keeps the wrapper as the program without a valid wrapped command: %s", (command, program) => {
-    expect(commandProgramName(command)).toBe(program);
-  });
+  it.each(["nice -n 10", "nice -n invalid cargo"])(
+    "keeps nice as the program without a valid wrapped command: %s",
+    (command) => {
+      expect(commandProgramName(command)).toBe("nice");
+    },
+  );
 
   it.each([
     ["! git diff --quiet", "git"],
@@ -245,38 +113,6 @@ describe("commandProgramName", () => {
     "command -v git",
     "command -v rg || exit 1",
     "if test -f package.json; then vp test; fi",
-    "[[ -f package.json ]]",
-    "test -f package.json",
-    'for file in *; do echo "$file"; done',
-    "check() { vp test; }",
-    "{ vp test; }",
-    "(( count += 1 ))",
-    ". ./script.sh",
-    "export NODE_ENV=test",
-    "repeat 3 echo ok",
-    "return 1",
-    "true",
-    "exec > output.log",
-    "exec -ca",
-    "exec -ca myname",
-    "exec -ca >out myname",
-    "env CI=1 cd /tmp && npm test",
-    "$PY scripts/check.py",
-    "& { Get-Process }",
-    "coproc npm test",
-    "true || git --version",
-    "builtin true || git --version",
-    ": || git --version",
-    "builtin : || git --version",
-    "command : || git --version",
-    "cd /tmp || exit 1",
-    "cd /tmp && exit 1; make",
-    "cd /tmp || exit 1 || make",
-    "cd /tmp || exit 1 | make",
-    "false || exit 1; make",
-    "false && cd /tmp || exit 1; make",
-    "false && git status || exit 1; make",
-    "sudo --preserve-env=PATH",
   ])(
     "does not treat shell syntax, lookups, and commandless wrapper forms as executions: %s",
     (command) => {
@@ -320,12 +156,7 @@ describe("commandProgramName", () => {
 
 describe("commandDisplayText with shell option terminators", () => {
   it.each([
-    ['bash -lc -- "printf ok"', "printf ok"],
     ['bash -eo pipefail -c "printf ok"', "printf ok"],
-    ['bash -lc "echo $(echo "hello world")"', 'echo $(echo "hello world")'],
-    ['fish -c -- "printf ok"', 'fish -c -- "printf ok"'],
-    ['bash -c -- "printf ok" arg0', 'bash -c -- "printf ok" arg0'],
-    ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
     ["zsh --emulate sh -c 'printf ok'", "printf ok"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
@@ -367,10 +198,6 @@ describe("commandDisplayText with redacted Codex commands", () => {
       ),
     ).toBe('curl -H "Authorization: Bearer [REDACTED_SECRET]" https://example.com');
   });
-
-  // Its secret-assignment pattern can also swallow the backslash of an escaped
-  // quote: `token=config[\"apiToken\"]` becomes `token=[REDACTED_SECRET]"apiToken\"]`.
-  // The bare quote ends the -lc argument early, so where the script ends is unknown.
 });
 
 describe("commandDisplayText with Windows shell wrappers", () => {
@@ -379,44 +206,9 @@ describe("commandDisplayText with Windows shell wrappers", () => {
       `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'"`,
       "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'",
     ],
-    [
-      `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoLogo -NoProfile -Command 'rg -n -F "new Date()" .'`,
-      'rg -n -F "new Date()" .',
-    ],
     ['cmd.exe /c "npm test"', "npm test"],
     ['cmd.exe /c"npm test"', "npm test"],
     ["pwsh -NoProfile -Command -", "pwsh -NoProfile -Command -"],
-    ['cmd.exe /c "dir \\\\server\\share"', "dir \\\\server\\share"],
-    ['pwsh -Command "Get-ChildItem C:\\$name"', "Get-ChildItem C:\\$name"],
-    ['Bash.exe -lc "git status"', "git status"],
-    ['"C:\\Program Files\\Git\\bin\\Bash.exe" -lc "rg foo"', "rg foo"],
-    [
-      'powershell.exe -NoProf -NonI -ep Bypass -ExecutionPol Bypass -wd C:\\repo -Comm "git status"',
-      "git status",
-    ],
-    ['pwsh -v ignored -c "git status"', 'pwsh -v ignored -c "git status"'],
-    ['powershell -v 5.1 -c "git status"', "git status"],
-    ["pwsh -cwa 'git status'", "git status"],
-  ])("shows %j as %j", (input, expected) => {
-    expect(commandDisplayText(input)).toBe(expected);
-  });
-});
-
-describe("commandDisplayText with ANSI-C and locale quoting", () => {
-  it.each([
-    ["bash -c $'npm test'", "npm test"],
-    ["bash -c $'echo \\'hi\\'; ls'", "echo 'hi'; ls"],
-    ['bash -lc $"npm test"', "npm test"],
-  ])("shows %j as %j", (input, expected) => {
-    expect(commandDisplayText(input)).toBe(expected);
-  });
-});
-
-describe("commandDisplayText control characters", () => {
-  it.each([
-    ["printf '\u001b[31mred\u001b[0m'", "printf '␛[31mred␛[0m'"],
-    ["zsh -lc 'printf \"\u001b[1m\"'", 'printf "␛[1m"'],
-    ["printf 'a\\tb'\r\necho done", "printf 'a\\tb'\r\necho done"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
   });
@@ -430,10 +222,6 @@ describe("commandHighlightLanguage", () => {
     ["&>>build.log make", "shellscript"],
     ["cd C:\\repo; & ./build.ps1", "powershell"],
     ["case $x in a) echo a;& b) echo b;; esac", "shellscript"],
-    ["case x in x) cat <<E;& y) echo;;\nE\nesac", "shellscript"],
-    ["case $x in\n a) cat <<EOF;&\nhi\nEOF\n b) echo b;;\nesac", "shellscript"],
-    ["&& npm test", "shellscript"],
-    ["echo a; && echo b", "shellscript"],
   ] as const)("detects %s as %s", (command, language) => {
     expect(commandHighlightLanguage(command)).toBe(language);
   });

@@ -6,7 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
-import { resolveWorktreeOniHome, SEEDED_DEV_DATABASE_MARKER } from "@onicode/shared/devHome";
+import { resolveWorktreeOniHome } from "@onicode/shared/devHome";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -71,7 +71,7 @@ export class MigrateDevDbLegacySourceError extends Schema.TaggedError<MigrateDev
   },
 ) {
   override get message(): string {
-    return `Source database '${this.sourcePath}' holds ${this.legacyThreads} legacy threads the server has not imported into V2 yet, which this command cannot carry over. Start a server once on an Onicode home holding a copy of it so it imports them, then pass the userdata/statev2.sqlite that server leaves behind as --source.`;
+    return `Source database '${this.sourcePath}' holds ${this.legacyThreads} legacy threads the server has not imported into V2 yet, which this command cannot carry over. Start a server once on a Onicode home holding a copy of it so it imports them, then pass the userdata/statev2.sqlite that server leaves behind as --source.`;
   }
 }
 
@@ -83,7 +83,7 @@ export class MigrateDevDbServerRunningError extends Schema.TaggedError<MigrateDe
   },
 ) {
   override get message(): string {
-    return `Dev database at '${this.databasePath}' is open by a running server (pid ${this.pid} per server-runtime.json). Stop that server first; if that pid is not actually an Onicode server (stale descriptor, reused pid), delete the server-runtime.json next to the database and retry.`;
+    return `Dev database at '${this.databasePath}' is open by a running server (pid ${this.pid} per server-runtime.json). Stop that server first; if that pid is not actually a Onicode server (stale descriptor, reused pid), delete the server-runtime.json next to the database and retry.`;
   }
 }
 
@@ -141,27 +141,6 @@ const removeDatabaseFiles = Effect.fn("removeDatabaseFiles")(function* (database
   const fs = yield* FileSystem.FileSystem;
   for (const suffix of ["", "-wal", "-shm"]) {
     yield* fs.remove(`${databasePath}${suffix}`).pipe(Effect.orElseSucceed(() => undefined));
-  }
-});
-
-// Dev checkouts must never sync into or share credentials with the live profile fleet.
-const removeProfileSyncState = Effect.fn("removeProfileSyncState")(function* (stateDir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  yield* removeDatabaseFiles(path.join(stateDir, "profile.sqlite"));
-  const secretsDir = path.join(stateDir, "secrets");
-  yield* fs
-    .remove(path.join(secretsDir, "bitwarden"), { recursive: true, force: true })
-    .pipe(Effect.orElseSucceed(() => undefined));
-  const secretEntries = yield* fs
-    .readDirectory(secretsDir)
-    .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-  for (const entry of secretEntries) {
-    if (entry.startsWith("profile-")) {
-      yield* fs
-        .remove(path.join(secretsDir, entry), { recursive: true, force: true })
-        .pipe(Effect.orElseSucceed(() => undefined));
-    }
   }
 });
 
@@ -231,7 +210,6 @@ const RECOVERY_KIND_SET = {
   "subagent-results": true,
   "delegated-completions": true,
   "unread-steers": true,
-  "unread-delegated-steers": true,
 } satisfies Record<ProjectionStore.ProjectionRecoveryKind, true>;
 const RECOVERY_KINDS = Object.keys(
   RECOVERY_KIND_SET,
@@ -239,7 +217,6 @@ const RECOVERY_KINDS = Object.keys(
 
 const CLEARED_TABLES: ReadonlyArray<string> = [
   "scheduled_tasks",
-  "scheduled_task_webhook_deliveries",
   "orchestration_v2_effect_outbox",
   "orchestration_v2_thread_launch_workflows",
   "orchestration_command_receipts",
@@ -247,10 +224,6 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "auth_sessions",
   "auth_pairing_links",
   "peer_environment_links",
-  // Task folders hold real worktree paths; storage cleanup would remove them.
-  "task_folders",
-  // Call-journal rows name blobs that are not copied.
-  "code_mode_calls",
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
@@ -300,16 +273,7 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
       const references = yield* sql<{ name: string; parent: string }>`
         SELECT m.name, f."table" AS parent FROM src.sqlite_master m, pragma_foreign_key_list(m.name, 'src') f
         WHERE m.type = 'table'`;
-      // Workflow runs hold raw webhook requests, and the engine's messages work a dev server
-      // would go on with.
-      const cleared = new Set([
-        ...CLEARED_TABLES,
-        ...tables.flatMap(({ name }) =>
-          name.startsWith("workflow_") || name === "cluster_messages" || name === "cluster_replies"
-            ? [name]
-            : [],
-        ),
-      ]);
+      const cleared = new Set(CLEARED_TABLES);
       for (let grew = true; grew;) {
         grew = false;
         for (const { name, parent } of references) {
@@ -582,14 +546,6 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
           `DELETE FROM "${name}" WHERE thread_id NOT IN (SELECT thread_id FROM kept_threads)`,
         ).unprepared;
       }
-      // Older snapshots predate the instructions table.
-      const instructionTables = yield* sql`
-        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_instructions'`;
-      if (instructionTables.length > 0) {
-        yield* sql`DELETE FROM agent_instructions
-          WHERE scope_key LIKE 'project:%'
-            AND substr(scope_key, 9) NOT IN (SELECT project_id FROM kept_projects)`;
-      }
       yield* sql`DELETE FROM orchestration_v2_projection_context_transfers
         WHERE source_thread_id NOT IN (SELECT thread_id FROM kept_threads)
            OR target_thread_id NOT IN (SELECT thread_id FROM kept_threads)`;
@@ -695,26 +651,11 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   if (!(yield* fs.exists(sourcePath))) {
     return yield* new MigrateDevDbSourceMissingError({ sourcePath });
   }
-  // Device and inode, as macOS paths can differ in case or go through a firmlink.
-  const identity = (target: string) =>
-    fs.stat(target).pipe(
-      Effect.flatMap((info) =>
-        Option.match(info.ino, {
-          onNone: () => fs.realPath(target),
-          onSome: (ino) => Effect.succeed(`${info.dev}:${ino}`),
-        }),
-      ),
-      Effect.orElseSucceed(() => target),
-    );
-  const [canonicalBaseDir, canonicalSharedHome, canonicalStateDir, canonicalSharedStateDir] =
-    yield* Effect.all([
-      identity(baseDir),
-      identity(sharedHome),
-      identity(stateDir),
-      identity(path.join(sharedHome, "userdata")),
-    ]);
-  // A home whose userdata links to the shared one would rewrite the shared database.
-  if (canonicalBaseDir === canonicalSharedHome || canonicalStateDir === canonicalSharedStateDir) {
+  const [canonicalBaseDir, canonicalSharedHome] = yield* Effect.all([
+    fs.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir)),
+    fs.realPath(sharedHome).pipe(Effect.orElseSucceed(() => sharedHome)),
+  ]);
+  if (canonicalBaseDir === canonicalSharedHome) {
     return yield* new MigrateDevDbSharedHomeError();
   }
   // The seed deletes or writes each of these paths; reject sources resolving to any of them.
@@ -746,11 +687,6 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
         ? new MigrateDevDbDestinationBusyError({ databasePath, reason: "seed-running", cause })
         : new MigrateDevDbPhaseError({ phase: "lock", databasePath, cause }),
   });
-  // Before the copy, so even a failed one leaves storage cleanup off the real checkouts.
-  yield* fs.writeFileString(
-    path.join(stateDir, SEEDED_DEV_DATABASE_MARKER),
-    `Copied from ${sourcePath}. Storage cleanup here only touches this home's own worktrees.\n`,
-  );
 
   const wrapPhase =
     (phase: MigrateDevDbPhaseError["phase"], phaseDatabasePath: string) =>
@@ -804,7 +740,6 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     // A server may have started during pruning; re-check before replacing its database.
     yield* ensureNotInUse(databasePath);
     yield* removeDatabaseFiles(databasePath);
-    yield* removeProfileSyncState(stateDir);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`VACUUM INTO ${databasePath}`;
@@ -855,9 +790,7 @@ export const migrateDevDbCommand = Command.make(
     ),
     baseDir: Flag.String("base-dir").pipe(
       Flag.optional,
-      Flag.withDescription(
-        "Isolated .onicode directory. Defaults to the current worktree's .onicode.",
-      ),
+      Flag.withDescription("Isolated .onicode directory. Defaults to the current worktree's .onicode."),
     ),
     source: Flag.String("source").pipe(
       Flag.optional,

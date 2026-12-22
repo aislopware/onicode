@@ -6,7 +6,9 @@ import { GitRefName, TrimmedNonEmptyString } from "./baseSchemas.ts";
 export const WorktreeMcpHandoffInput = Schema.Struct({
   branch: GitRefName,
   baseRef: Schema.optional(
-    GitRefName.pipe(Schema.annotateEncoded({ description: "Default: checked-out branch." })),
+    GitRefName.annotate({
+      description: "Default: checked-out branch.",
+    }),
   ),
   startFromOrigin: Schema.optional(
     Schema.Boolean.annotate({
@@ -20,11 +22,9 @@ export const WorktreeMcpHandoffInput = Schema.Struct({
     }),
   ),
   continuationPrompt: Schema.optional(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).pipe(
-      Schema.annotateEncoded({
-        description: "Work to resume in the worktree next turn. Omitted: thread waits.",
-      }),
-    ),
+    TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
+      description: "Work to resume in the worktree next turn. Omitted: thread waits.",
+    }),
   ),
 });
 export type WorktreeMcpHandoffInput = typeof WorktreeMcpHandoffInput.Type;

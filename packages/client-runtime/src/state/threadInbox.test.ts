@@ -97,26 +97,18 @@ describe("createInboxReturnTracker", () => {
     expect(tracker.returnedAt(thread("a", false))).toBe(14_500);
   });
 
-  it.each([
-    { hasPendingApprovals: true },
-    { hasPendingUserInput: true },
-    { pendingSubagentRequest: "approval" as const },
-    { pendingSubagentRequest: "user_input" as const },
-    { interactionMode: "plan" as const, hasActionableProposedPlan: true },
-    { runtime: { ...thread("a", true).runtime!, status: "failed" as const, lastError: "failed" } },
-    { pinnedAt: "2026-06-01T00:00:01Z" },
-    { settledOverride: "settled" as const },
-    { snoozedUntil: "2026-06-02T00:00:00Z" },
-    { activeOrderKey: "manual-order" },
-  ])("ends a grace immediately for attention or manual placement: %j", (change) => {
-    const tracker = createInboxReturnTracker();
-    tracker.observe([thread("a", true)]);
-    tracker.observe([thread("a", false)]);
-    tracker.observe([{ ...thread("a", false), ...change }]);
-    expect(tracker.isWorking(thread("a", false))).toBe(false);
-    expect(tracker.returnedAt(thread("a", false))).toBe(10_000);
-    expect(vi.getTimerCount()).toBe(0);
-  });
+  it.each([{ hasPendingApprovals: true }, { pinnedAt: "2026-06-01T00:00:01Z" }])(
+    "ends a grace immediately for attention or manual placement: %j",
+    (change) => {
+      const tracker = createInboxReturnTracker();
+      tracker.observe([thread("a", true)]);
+      tracker.observe([thread("a", false)]);
+      tracker.observe([{ ...thread("a", false), ...change }]);
+      expect(tracker.isWorking(thread("a", false))).toBe(false);
+      expect(tracker.returnedAt(thread("a", false))).toBe(10_000);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 
   it("keeps manual placement until the next return, even above a thread moved to the top", () => {
     const moved = {

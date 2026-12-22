@@ -14,17 +14,13 @@ describe("createAdvertisedEndpoint", () => {
     source: "desktop-core",
   } satisfies Omit<CreateAdvertisedEndpointInput, "httpBaseUrl">;
 
-  it("derives the websocket URL from the endpoint's scheme", () => {
+  it("marks plain-http endpoints as mixed-content blocked for hosted apps", () => {
     const endpoint = createAdvertisedEndpoint({
       ...input,
-      httpBaseUrl: "http://192.168.1.10:8317/path?x=1",
+      httpBaseUrl: "http://192.168.1.10:8317",
     });
-    expect(endpoint.httpBaseUrl).toBe("http://192.168.1.10:8317/");
-    expect(endpoint.wsBaseUrl).toBe("ws://192.168.1.10:8317/");
+    expect(endpoint.compatibility.hostedHttpsApp).toBe("mixed-content-blocked");
     expect(endpoint.compatibility.desktopApp).toBe("compatible");
-    expect(createAdvertisedEndpoint({ ...input, httpBaseUrl: "wss://example.com" })).toMatchObject({
-      httpBaseUrl: "https://example.com/",
-      wsBaseUrl: "wss://example.com/",
-    });
+    expect(endpoint.wsBaseUrl).toBe("ws://192.168.1.10:8317/");
   });
 });

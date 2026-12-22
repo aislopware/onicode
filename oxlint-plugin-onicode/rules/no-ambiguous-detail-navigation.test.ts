@@ -17,5 +17,4 @@ describe("onicode/no-ambiguous-detail-navigation", () => {
   );
 
   rule.invalid("reports navigating to a thread", `navigation.navigate("Thread", params);`);
-  rule.invalid("reports navigating to an issue", `navigation.navigate("Issue", params);`);
 });

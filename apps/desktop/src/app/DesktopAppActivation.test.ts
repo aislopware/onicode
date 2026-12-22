@@ -15,7 +15,6 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect } from "vite-plus/test";
-
 import { startDesktopAppControlServer } from "./DesktopAppActivation.ts";
 
 const openServers: Array<{ close: () => Promise<void> }> = [];
@@ -92,9 +91,7 @@ describe("desktop app control server", () => {
       const userId = yield* HostProcess.UserId;
       if (platform === "win32") return;
       yield* Effect.promise(async () => {
-        const root = await NodeFSP.mkdtemp(
-          NodePath.join(NodeOS.tmpdir(), "oni-app-takeover-test-"),
-        );
+        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-app-takeover-test-"));
         const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
         const older = await startOkServer(target, userId, platform);
         await startOkServer(target, userId, platform);
@@ -104,25 +101,6 @@ describe("desktop app control server", () => {
         await expect(
           exchange(target.address, request("after-quit", platform)),
         ).resolves.toMatchObject({ ok: true, requestId: "after-quit" });
-        await NodeFSP.rm(root, { recursive: true, force: true });
-      });
-    }),
-  );
-
-  it.effect("refuses a request id the renderer's answer would not carry unchanged", () =>
-    Effect.gen(function* () {
-      const platform = yield* HostProcess.Platform;
-      const userId = yield* HostProcess.UserId;
-      if (platform === "win32") return;
-      yield* Effect.promise(async () => {
-        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-app-trim-test-"));
-        const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
-        await startOkServer(target, userId, platform);
-
-        // The completion IPC trims ids, so "abc" and " abc " must not be two pending requests.
-        await expect(
-          exchange(target.address, request(" padded ", platform)),
-        ).resolves.toMatchObject({ ok: false, code: "invalid-request" });
         await NodeFSP.rm(root, { recursive: true, force: true });
       });
     }),

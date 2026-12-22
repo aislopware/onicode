@@ -25,11 +25,7 @@ import {
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
-import {
-  EMPTY_SHELL_STATE,
-  type EnvironmentShellState,
-  type EnvironmentShells,
-} from "./environmentShells.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -65,10 +61,6 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
   ]);
 }
 
-const matchesSeenState = (thread: OrchestrationV2ThreadShell, entry: PendingThreadTriage) =>
-  // A change stored before order keys were compared has none, so it matches without them.
-  seenState(thread) === entry.seen || seenState(thread, false) === entry.seen;
-
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
 
@@ -84,23 +76,6 @@ const applyQueuedTriage = (
     false,
   );
 
-export type ThreadRowSequenceLookup = (
-  snapshot: OrchestrationV2ShellSnapshot,
-  threadId: ThreadId,
-) => number | undefined;
-
-/**
- * Snapshot source used when queued triage replay and waiting-target wakeups must see merged
- * family rows and their `rowSequence` WeakMap identities rather than only raw `EnvironmentShells`.
- */
-export interface ThreadSnapshotSource {
-  readonly get: (environmentId: EnvironmentId) => OrchestrationV2ShellSnapshot | null;
-  readonly changes: (
-    environmentId: EnvironmentId,
-  ) => Stream.Stream<OrchestrationV2ShellSnapshot | null>;
-  readonly rowSequence?: ThreadRowSequenceLookup;
-}
-
 /** The snapshot with the environment's queued changes; the snapshot itself when there are none. */
 export function applyQueuedTriages(
   snapshot: OrchestrationV2ShellSnapshot,
@@ -112,9 +87,7 @@ export function applyQueuedTriages(
     ...snapshot,
     threads: snapshot.threads.map((thread) => {
       const entry = byThread.get(thread.id);
-      return entry === undefined || !matchesSeenState(thread, entry)
-        ? thread
-        : applyQueuedTriage(thread, entry.action, entry.queuedAt);
+      return entry === undefined ? thread : applyQueuedTriage(thread, entry.action, entry.queuedAt);
     }),
   };
 }
@@ -141,8 +114,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   readonly readFamily: (
     thread: ScopedThreadRef,
   ) => Effect.Effect<OrchestrationV2ThreadFamily, ReadError>;
-  /** Merged snapshot source (including mounted families and rowSequence), when registered. */
-  readonly snapshotSource?: () => ThreadSnapshotSource | undefined;
 }) {
   const store = yield* ThreadTriageOutboxStore;
   const random = yield* SecureRandom.SecureRandom;
@@ -184,214 +155,62 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
 
   // What the current live replay read first; a change stored after that needs a new replay.
   const replayed = new Map<EnvironmentId, ReadonlySet<CommandId>>();
-  const activeReplays = new Map<EnvironmentId, symbol>();
-  const rerunNeeded = new Set<EnvironmentId>();
-  const waitingTargetsByEnvironment = new Map<
-    EnvironmentId,
-    ReadonlyMap<ThreadId, { readonly minSequence: number; readonly requireRow: boolean }>
-  >();
-  const lookupRowSequence = (
-    snapshot: OrchestrationV2ShellSnapshot,
-    threadId: ThreadId,
-  ): number | undefined => input.snapshotSource?.()?.rowSequence?.(snapshot, threadId);
-  const snapshotSequenceForThread = (
-    snapshot: OrchestrationV2ShellSnapshot | null,
-    threadId: ThreadId,
-  ): number | undefined =>
-    snapshot === null
-      ? undefined
-      : (lookupRowSequence(snapshot, threadId) ?? snapshot.snapshotSequence);
-  const waitingTargetsReady = (
-    snapshot: OrchestrationV2ShellSnapshot | null,
-    waitingTargets: ReadonlyMap<
-      ThreadId,
-      { readonly minSequence: number; readonly requireRow: boolean }
-    >,
-  ) => {
-    if (snapshot === null) return false;
-    for (const [threadId, { minSequence, requireRow }] of waitingTargets) {
-      if (requireRow && !snapshot.threads.some((candidate) => candidate.id === threadId)) {
-        continue;
-      }
-      if ((snapshotSequenceForThread(snapshot, threadId) ?? -Infinity) >= minSequence) {
-        return true;
-      }
-    }
-    return false;
-  };
   // The live shell is the server's state: it wins over a change made against an older one.
+  // Returns true when the shell moved past a read of the host, so the replay runs again.
   // Untraced: it runs on every shell status of every environment, mostly to read an empty store,
   // and a traced call captures a stack each time.
-  const replay = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
-    const token = Symbol();
-    waitingTargetsByEnvironment.delete(environmentId);
-    activeReplays.set(environmentId, token);
-    const skipped = new Set<CommandId>();
-    const skippedWaits = new Map<
-      CommandId,
-      { readonly threadId: ThreadId; readonly minSequence: number }
-    >();
-    const find = (rows: OrchestrationV2ThreadFamily | null | undefined) => (threadId: ThreadId) =>
-      rows?.threads.find((candidate) => candidate.id === threadId);
-    const shell = () => {
-      const source = input.snapshotSource?.();
-      if (source !== undefined) {
-        return Effect.sync(() => source.get(environmentId));
-      }
-      return shellState(environmentId).pipe(
-        Effect.map((state) => Option.getOrNull(state.snapshot)),
-      );
-    };
-    yield* Effect.gen(function* () {
-      while (true) {
-        let retrySamePass = false;
-        const waitingTargets = new Map<
-          ThreadId,
-          { readonly minSequence: number; readonly requireRow: boolean }
-        >();
-        const recordWait = (threadId: ThreadId, minSequence: number, requireRow: boolean) => {
-          const existing = waitingTargets.get(threadId);
-          waitingTargets.set(
-            threadId,
-            existing === undefined
-              ? { minSequence, requireRow }
-              : {
-                  minSequence: Math.min(existing.minSequence, minSequence),
-                  requireRow: existing.requireRow && requireRow,
-                },
-          );
-        };
-        const pending = yield* read;
-        replayed.set(environmentId, new Set(pending.map((entry) => entry.commandId)));
-        for (const entry of pending) {
-          if (entry.environmentId !== environmentId || skipped.has(entry.commandId)) continue;
-          const before = yield* shell();
-          const mountedRowSequence =
-            before === null ? undefined : lookupRowSequence(before, entry.threadId);
-          const laggingMountedFamily =
-            mountedRowSequence !== undefined &&
-            entry.seenSequence !== undefined &&
-            mountedRowSequence < entry.seenSequence;
-          const family =
-            (find(before)(entry.threadId) === undefined && before?.olderSettled !== undefined) ||
-            laggingMountedFamily
-              ? yield* Effect.exit(input.readFamily({ environmentId, threadId: entry.threadId }))
-              : undefined;
-          if (family?._tag === "Failure") {
-            skipped.add(entry.commandId);
-            if (laggingMountedFamily && entry.seenSequence !== undefined) {
-              skippedWaits.set(entry.commandId, {
-                threadId: entry.threadId,
-                minSequence: entry.seenSequence,
-              });
-            }
-            continue;
+  const replayOnce = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+    const pending = yield* read;
+    replayed.set(environmentId, new Set(pending.map((entry) => entry.commandId)));
+    for (const entry of pending) {
+      if (entry.environmentId !== environmentId) continue;
+      const find = (rows: OrchestrationV2ThreadFamily | null | undefined) =>
+        rows?.threads.find((candidate) => candidate.id === entry.threadId);
+      const shell = () =>
+        shellState(environmentId).pipe(Effect.map((state) => Option.getOrNull(state.snapshot)));
+      const before = yield* shell();
+      const family =
+        find(before) === undefined && before?.olderSettled !== undefined
+          ? yield* Effect.exit(input.readFamily({ environmentId, threadId: entry.threadId }))
+          : undefined;
+      if (family?._tag === "Failure") continue;
+      const outcome = yield* input.runInLane(
+        { environmentId, threadId: entry.threadId },
+        Effect.gen(function* () {
+          // Read again inside the lane: undo or another tab may have cancelled or replaced it.
+          const stored = yield* read;
+          if (!stored.some((current) => current.commandId === entry.commandId)) {
+            return "skip" as const;
           }
-          const outcome = yield* input.runInLane(
-            { environmentId, threadId: entry.threadId },
-            Effect.gen(function* () {
-              // Read again inside the lane: undo or another tab may have cancelled or replaced it.
-              const stored = yield* read;
-              if (!stored.some((current) => current.commandId === entry.commandId)) {
-                return "skip" as const;
-              }
-              const current = yield* shell();
-              const currentSequence =
-                current === null
-                  ? 0
-                  : Math.max(
-                      current.snapshotSequence,
-                      lookupRowSequence(current, entry.threadId) ?? 0,
-                    );
-              // A shell or mounted row past the host's read may have changed or removed the row.
-              if (family && currentSequence > family.value.snapshotSequence) {
-                return "restart" as const;
-              }
-              // The shell may have trimmed the row while storage was read; the host may still have it.
-              if (
-                !family &&
-                find(current)(entry.threadId) === undefined &&
-                current?.olderSettled !== undefined
-              ) {
-                return "restart" as const;
-              }
-              const source = family?.value ?? current;
-              const sourceSequence = family
-                ? family.value.snapshotSequence
-                : snapshotSequenceForThread(current, entry.threadId);
-              // Wait for a lagging snapshot before deciding either to dispatch or to discard.
-              if (
-                entry.seenSequence !== undefined &&
-                (sourceSequence === undefined || sourceSequence < entry.seenSequence)
-              ) {
-                recordWait(entry.threadId, entry.seenSequence, false);
-                return "skip" as const;
-              }
-              const thread = find(source)(entry.threadId);
-              if (
-                thread !== undefined &&
-                matchesSeenState(thread, entry) &&
-                applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
-              ) {
-                const sent = yield* Effect.exit(input.send(entry));
-                if (Exit.isFailure(sent) && isTransient(sent.cause)) {
-                  skipped.add(entry.commandId);
-                  return "skip" as const;
-                }
-              }
-              yield* forget(entry.commandId);
-              return "done" as const;
-            }),
-          );
-          if (outcome === "restart") {
-            retrySamePass = true;
-            break;
+          const current = yield* shell();
+          // A shell past the host's read may have changed or removed the row: replay with a new read.
+          if (family && (current?.snapshotSequence ?? 0) > family.value.snapshotSequence) {
+            return "restart" as const;
           }
-        }
-        if (rerunNeeded.delete(environmentId)) {
-          skipped.clear();
-          skippedWaits.clear();
-          continue;
-        }
-        if (retrySamePass) continue;
-        const latestShell = yield* shell();
-        if (
-          waitingTargets.size > 0 &&
-          latestShell !== null &&
-          [...waitingTargets.entries()].some(
-            ([threadId, { minSequence, requireRow }]) =>
-              !requireRow &&
-              (snapshotSequenceForThread(latestShell, threadId) ?? -Infinity) >= minSequence,
-          )
-        ) {
-          skipped.clear();
-          skippedWaits.clear();
-          continue;
-        }
-        const entryIds = new Set(pending.map((entry) => entry.commandId));
-        for (const [commandId, wait] of skippedWaits) {
-          if (entryIds.has(commandId)) recordWait(wait.threadId, wait.minSequence, true);
-          else skippedWaits.delete(commandId);
-        }
-        if (activeReplays.get(environmentId) === token) {
-          activeReplays.delete(environmentId);
-        }
-        if (waitingTargets.size > 0) {
-          waitingTargetsByEnvironment.set(environmentId, waitingTargets);
-        }
-        break;
-      }
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (activeReplays.get(environmentId) === token) {
-            activeReplays.delete(environmentId);
-            rerunNeeded.delete(environmentId);
+          // The shell may have trimmed the row while storage was read; the host may still have it.
+          if (!family && find(current) === undefined && current?.olderSettled !== undefined) {
+            return "restart" as const;
           }
+          const thread = find(family?.value ?? current);
+          if (
+            thread !== undefined &&
+            // A change stored before order keys were compared has none, so it matches without them.
+            (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
+            applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
+          ) {
+            const sent = yield* Effect.exit(input.send(entry));
+            if (Exit.isFailure(sent) && isTransient(sent.cause)) return "skip" as const;
+          }
+          yield* forget(entry.commandId);
+          return "done" as const;
         }),
-      ),
-    );
+      );
+      if (outcome === "restart") return true;
+    }
+    return false;
   });
+  const replay = (environmentId: EnvironmentId) =>
+    replayOnce(environmentId).pipe(Effect.repeat({ while: (again) => again }), Effect.asVoid);
   const logFailure = <E>(sync: Effect.Effect<void, E>) =>
     Stream.fromEffect(
       sync.pipe(
@@ -411,46 +230,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           replayRestarts.delete(environmentId);
-          waitingTargetsByEnvironment.delete(environmentId);
           replayed.delete(environmentId);
         }),
       );
-      // Untraced: runs on every shell push and merged-snapshot update, usually with nothing waiting.
-      const wakeWaiting = Effect.fnUntraced(function* (
-        snapshot: OrchestrationV2ShellSnapshot | null,
-        status?: EnvironmentShellState["status"],
-      ) {
-        const waiting = waitingTargetsByEnvironment.get(environmentId);
-        if (waiting === undefined || !waitingTargetsReady(snapshot, waiting)) {
-          return;
-        }
-        const resolvedStatus = status ?? (yield* shellState(environmentId)).status;
-        if (resolvedStatus !== "live") {
-          return;
-        }
-        waitingTargetsByEnvironment.delete(environmentId);
-        if (activeReplays.has(environmentId)) {
-          rerunNeeded.add(environmentId);
-          return;
-        }
-        yield* SubscriptionRef.update(restarts, (count) => count + 1);
-      });
-      yield* input.shells.changes(environmentId).pipe(
-        Stream.runForEach((state) =>
-          wakeWaiting(
-            input.snapshotSource?.()?.get(environmentId) ?? Option.getOrNull(state.snapshot),
-            state.status,
-          ),
-        ),
-        Effect.forkScoped,
-      );
-      const source = input.snapshotSource?.();
-      if (source !== undefined) {
-        yield* source.changes(environmentId).pipe(
-          Stream.runForEach((snapshot) => wakeWaiting(snapshot)),
-          Effect.forkScoped,
-        );
-      }
       return yield* input.shells.changes(environmentId).pipe(
         Stream.map((state) => state.status),
         Stream.changesWith((a, b) => a === b),
@@ -461,7 +243,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               )
             : logFailure(
                 Effect.suspend(() => {
-                  waitingTargetsByEnvironment.delete(environmentId);
                   replayed.delete(environmentId);
                   return Effect.asVoid(read);
                 }),
@@ -483,10 +264,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               .map((entry) => entry.environmentId),
           ),
           (environmentId) => {
-            if (activeReplays.has(environmentId)) {
-              rerunNeeded.add(environmentId);
-              return Effect.void;
-            }
             const restarts = replayRestarts.get(environmentId);
             return restarts === undefined
               ? Effect.void
@@ -504,7 +281,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     thread: OrchestrationV2ThreadShell,
     action: PendingThreadTriage["action"],
     queuedAt: DateTime.Utc,
-    seenSequence: number,
   ) {
     const commandId = CommandId.make(yield* random.uuidV4());
     const stored = yield* update((current) => {
@@ -522,7 +298,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               action,
               queuedAt,
               seen: seenState(thread),
-              seenSequence,
             },
           ];
     });
@@ -534,17 +309,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     A extends { readonly sequence: number },
     E,
     R,
-  >(
-    thread: ScopedThreadRef,
-    action: PendingThreadTriage["action"],
-    send: Effect.Effect<A, E, R>,
-    sourceSnapshot?: OrchestrationV2ShellSnapshot | null,
-  ) {
+  >(thread: ScopedThreadRef, action: PendingThreadTriage["action"], send: Effect.Effect<A, E, R>) {
     // Read before sending: the change is judged against what the user saw when acting.
-    const snapshot =
-      sourceSnapshot !== undefined
-        ? sourceSnapshot
-        : Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
+    const snapshot = Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
     const priorCommandId = (yield* pendingFor(thread))?.commandId;
     return yield* send.pipe(
@@ -562,23 +329,15 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             ) {
               return yield* unavailable;
             }
-            const seenSequence =
-              snapshotSequenceForThread(snapshot, thread.threadId) ?? snapshot.snapshotSequence;
-            const queued = yield* Effect.exit(
-              queue(thread.environmentId, row, action, queuedAt, seenSequence),
-            );
+            const queued = yield* Effect.exit(queue(thread.environmentId, row, action, queuedAt));
             if (Exit.isFailure(queued) || queued.value === undefined) return yield* unavailable;
             // If the shell turned live before this local write landed, wake its replay now.
-            if (activeReplays.has(thread.environmentId)) {
-              rerunNeeded.add(thread.environmentId);
-            } else {
-              const restarts = replayRestarts.get(thread.environmentId);
-              if (
-                restarts !== undefined &&
-                replayed.get(thread.environmentId)?.has(queued.value) !== true
-              ) {
-                yield* SubscriptionRef.update(restarts, (count) => count + 1);
-              }
+            const restarts = replayRestarts.get(thread.environmentId);
+            if (
+              restarts !== undefined &&
+              replayed.get(thread.environmentId)?.has(queued.value) !== true
+            ) {
+              yield* SubscriptionRef.update(restarts, (count) => count + 1);
             }
             return { sequence: snapshot.snapshotSequence };
           }),
@@ -640,22 +399,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   return { queueWhenOffline, cancelQueued, queued };
 });
 
-/**
- * Thread ids with a change queued on the device that still applies to `snapshot`
- * (matching `applyQueuedTriages` so stale entries do not show as pending sync).
- */
-export const pendingSyncThreadIds = (
-  snapshot: OrchestrationV2ShellSnapshot | null,
-  entries: PendingThreadTriages,
-): ReadonlySet<ThreadId> => {
-  const byId =
-    snapshot === null ? undefined : new Map(snapshot.threads.map((thread) => [thread.id, thread]));
-  return new Set(
-    entries
-      .filter((entry) => {
-        const thread = byId?.get(entry.threadId);
-        return thread === undefined || matchesSeenState(thread, entry);
-      })
-      .map((entry) => entry.threadId),
-  );
-};
+/** Thread ids with a change queued on the device. */
+export const queuedThreadIds = (entries: PendingThreadTriages): ReadonlySet<ThreadId> =>
+  new Set(entries.map((entry) => entry.threadId));

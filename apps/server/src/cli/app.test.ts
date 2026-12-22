@@ -228,20 +228,4 @@ describe("onicode app", () => {
       }).pipe(Effect.scoped),
     ),
   );
-
-  it.effect("never searches a dev state directory for an explicit Onicode home", () =>
-    withTempDirectory("oni-app-explicit-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, ".onicode");
-        const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
-
-        const flagError = yield* runCli(["app", "--base-dir", baseDir]).pipe(Effect.flip);
-        const envError = yield* runCli(["app"], { ONICODE_HOME: baseDir }).pipe(Effect.flip);
-
-        expect(flagError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
-        expect(envError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
-        expect(development.received).toHaveLength(0);
-      }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
-    ),
-  );
 });

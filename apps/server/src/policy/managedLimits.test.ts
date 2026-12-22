@@ -12,6 +12,7 @@ import * as NetService from "@onicode/shared/Net";
 
 import * as EnvironmentAuthPolicy from "../auth/EnvironmentAuthPolicy.ts";
 import * as ManagedLimits from "./managedLimits.ts";
+import * as ManagedPolicy from "./ManagedPolicy.ts";
 
 const policy = (limits?: ManagedPolicyDocument["limits"]) => ({
   document: {
@@ -21,7 +22,7 @@ const policy = (limits?: ManagedPolicyDocument["limits"]) => ({
   },
 });
 
-const desktopAndLocal = policy({ clients: ["desktop", "local"] });
+const desktopAndLocal = policy({ clients: ["desktop", "local-browser"] });
 
 it.effect("binds only the loopback address it approved when remote clients are not allowed", () =>
   Effect.gen(function* () {
@@ -30,7 +31,7 @@ it.effect("binds only the loopback address it approved when remote clients are n
       policy: { readonly document: ManagedPolicyDocument | undefined } = desktopAndLocal,
     ) =>
       ManagedLimits.checkServerReachability(policy, {
-        authPolicy: EnvironmentAuthPolicy.resolveServerAuthPolicy({ mode: "standalone", host }),
+        authPolicy: EnvironmentAuthPolicy.resolveServerAuthPolicy({ mode: "web", host }),
         host,
         tailscaleServeEnabled: false,
       });
@@ -62,7 +63,7 @@ it.effect("binds only the loopback address it approved when remote clients are n
 it.effect("refuses Tailscale Serve when remote clients are not allowed", () =>
   Effect.gen(function* () {
     const error = yield* ManagedLimits.checkServerReachability(desktopAndLocal, {
-      authPolicy: "loopback",
+      authPolicy: "loopback-browser",
       host: undefined,
       tailscaleServeEnabled: true,
     }).pipe(Effect.flip);
@@ -73,14 +74,11 @@ it.effect("refuses Tailscale Serve when remote clients are not allowed", () =>
 it.effect("refuses an auth policy the clients list leaves out", () =>
   Effect.gen(function* () {
     const error = yield* ManagedLimits.checkServerReachability(policy({ clients: ["desktop"] }), {
-      authPolicy: "loopback",
+      authPolicy: "loopback-browser",
       host: undefined,
       tailscaleServeEnabled: false,
     }).pipe(Effect.flip);
-    assert.equal(
-      error.message,
-      "Example Corp's policy does not allow a server started from the CLI on this machine.",
-    );
+    assert.equal(error.message, "Example Corp's policy does not allow browsers on this machine.");
   }),
 );
 
@@ -101,6 +99,20 @@ it.effect("allows the clients the policy lists", () =>
     authPolicy: "remote-reachable",
     host: "0.0.0.0",
     tailscaleServeEnabled: true,
+  }),
+);
+
+it.effect("tells clients Connect is off when the policy leaves out remote clients", () =>
+  Effect.gen(function* () {
+    const managed = yield* ManagedPolicy.fromDocument("/test/policy.json", {
+      ...desktopAndLocal.document,
+    });
+    assert.deepEqual(managed.summary?.limits, {
+      clients: ["desktop", "local-browser"],
+      connect: false,
+    });
+    assert.isTrue(ManagedLimits.allowsConnect(policy({ clients: ["remote"] })));
+    assert.isFalse(ManagedLimits.allowsConnect(policy({ connect: false })));
   }),
 );
 
@@ -318,9 +330,7 @@ it.effect(
           },
           Services: {
             "svc:onicode": {
-              Web: {
-                "onicode:443": { Handlers: { "/onicode": { Proxy: "http://127.0.0.1:3773" } } },
-              },
+              Web: { "onicode:443": { Handlers: { "/onicode": { Proxy: "http://127.0.0.1:3773" } } } },
             },
           },
         }),

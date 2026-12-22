@@ -22,7 +22,7 @@ import {
   useRemoteOpenState,
 } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "~/icons";
+import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
 import {
@@ -164,11 +164,22 @@ export const OpenInPicker = memo(function OpenInPicker({
       : gt`Open in editor`
     : gt({ context: "verb, opens the project in the preferred editor" })`Open`;
 
+  const unavailableReason =
+    remote.mode === "remote-unavailable"
+      ? environmentLabel !== null
+        ? gt`No SSH route to ${{ environment: environmentLabel }}`
+        : gt`No SSH route to this machine`
+      : remote.mode === "remote-links" && options.length === 0
+        ? environmentLabel !== null
+          ? gt`Open from a computer to edit on ${{ environment: environmentLabel }}`
+          : gt`Open from a computer to edit on this machine`
+        : null;
+
   const editorItems = (
     <>
-      {remote.mode === "remote-unavailable" ? (
+      {unavailableReason !== null ? (
         <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
-          No SSH route to {environmentLabel}
+          {unavailableReason}
         </MenuItem>
       ) : (
         <>
@@ -258,13 +269,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       disabled={
         !preferredEditor || !openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)
       }
-      {...(enableShortcut && !backgroundThread
-        ? {
-            [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: isEditorUnavailable(preferredEditor)
-              ? "unavailable"
-              : "",
-          }
-        : {})}
+      {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
         if (!preferredEditor) return;
         const label = editorLabelForPlatform(preferredEditor, navigator.platform, messages);

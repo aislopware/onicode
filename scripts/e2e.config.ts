@@ -1,17 +1,17 @@
-// Scenarios: e2e tests that run against the real dev stack. See docs/operations/scenarios.md.
+// Scenarios: e2e tests that run against the real dev stack. See docs/internals/15_testing.md#scenarios.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { mobile } from "@e2e-dev/mobile";
-import { web, type BrowserProvider } from "@e2e-dev/web";
+import { mobile, type DeviceProvider } from "@e2e-dev/mobile";
+import { web } from "@e2e-dev/web";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { createAgentDeviceClient } from "agent-device";
 import type { E2EConfig } from "e2e";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Schedule from "effect/Schedule";
 
-import { createChangedScenarioPriorityFilter } from "./lib/scenario-shards.ts";
-import { DesktopStack, evaluateInMain, RESET_WINDOW } from "./scenarios/desktop-main.ts";
-import { createUserdataResetter } from "./scenarios/reset-userdata.ts";
+import { run, ScenarioError } from "./scenarios/shell.ts";
 
 // e2e loads this module for its values, so the paths and the host are resolved once, here.
 const resolved = await Effect.gen(function* () {
@@ -19,6 +19,11 @@ const resolved = await Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const scripts = yield* path.fromFileUrl(new URL(".", import.meta.url));
   const home = path.resolve(scripts, "../.onicode/scenarios");
+  // A pooled device reaches this machine over the tailnet, not localhost.
+  const host = yield* run("tailscale", ["ip", "-4"]).pipe(
+    Effect.map((result) => result.stdout.trim().split("\n")[0] ?? ""),
+    Effect.orElseSucceed(() => ""),
+  );
   return {
     node: yield* HostProcess.ExecutablePath,
     scripts,
@@ -26,12 +31,6 @@ const resolved = await Effect.gen(function* () {
     appDir: path.resolve(scripts, env.ONICODE_SCENARIO_APP_DIR ?? ".."),
     home,
     startApp: path.join(scripts, "scenarios/start-app.ts"),
-    // Writing a scenario: the launcher URL of a desktop stack left running, which skips startup.
-    runningApp: env.ONICODE_SCENARIO_APP_URL,
-    // Software WebM recording under xvfb competes with Chromium on hosted CI runners and is
-    // unused on passing runs (traces and failure screenshots remain). Opt in with
-    // ONICODE_SCENARIO_VIDEO=1 when a CI video is specifically needed.
-    desktopVideo: env.CI && env.ONICODE_SCENARIO_VIDEO !== "1" ? ("off" as const) : ("on" as const),
     // e2e gives the app only PATH, HOME and the temp directory. A scenario that needs more names
     // it here: exact names or prefixes ending in `*`, separated by commas.
     inheritEnv: (env.ONICODE_SCENARIO_INHERIT_ENV ?? "")
@@ -39,13 +38,7 @@ const resolved = await Effect.gen(function* () {
       .map((name) => name.trim())
       .filter((name) => name !== ""),
     mobile: {
-      // The simulator shares this machine's network.
-      host: "127.0.0.1",
-      // Names the simulator when several are booted: E2E_IOS_DEVICE="iPhone 18 Pro".
-      device: env.E2E_IOS_DEVICE,
-      // A hosted macOS runner encodes in software: the recording starves the app and takes
-      // longer to stop than agent-device allows. Screenshots and the trace remain.
-      video: env.CI ? ("off" as const) : ("on" as const),
+      host: host || "127.0.0.1",
       // A mobile target has no `app.url`, so e2e cannot pick these ports.
       serverPort: Number(env.ONICODE_SCENARIO_SERVER_PORT ?? 13_990),
       metroPort: Number(env.ONICODE_SCENARIO_METRO_PORT ?? 8_190),
@@ -60,98 +53,133 @@ export const MOBILE_ONI_HOME = `${ONICODE_HOME}-mobile`;
 export const MOBILE = resolved.mobile;
 const startApp = resolved.startApp;
 /**
- * The one address e2e opens the app at and the start script serves its launcher on. Never
- * `localhost`: the runner and the app can resolve that name to different addresses.
+ * The one address e2e opens the web app at and the app is told to bind. Never `localhost`: the
+ * runner and the app can resolve that name to different addresses.
  */
 const LOOPBACK = "127.0.0.1";
 
-export const DESKTOP_STACK_FILE = `${ONICODE_HOME}/desktop.json`;
-const decodeDesktopStack = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopStack));
-export const readDesktopStack = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* decodeDesktopStack(yield* fs.readFileString(DESKTOP_STACK_FILE));
-});
-
 /**
- * e2e cannot launch Electron or open a second context in it, so the "browser" of an attempt is
- * the dev window the app command already started. `scope: "attempt"` keeps e2e from expecting
- * a fresh browser per attempt: every scenario reloads the same window.
+ * Leases a device from the Simlock pool, whose gateway speaks agent-device's lease protocol.
+ * `retainOnClose` keeps the device when the engine closes its session between attempts.
  */
-// The dev runner builds the desktop shell and opens a window, which takes the developer's
-// toolchain and display. e2e passes only PATH, HOME and the temp directory by itself.
-const DESKTOP_ENV = [
-  "CARGO_HOME",
-  "CI",
-  "DBUS_*",
-  "DISPLAY",
-  "LANG",
-  "MISE_*",
-  "RUSTUP_HOME",
-  "SHELL",
-  "USER",
-  "WAYLAND_DISPLAY",
-  "XAUTHORITY",
-  "XDG_*",
-];
-
-const resetScenarioUserdata = createUserdataResetter(ONICODE_HOME);
-
-const devWindow: BrowserProvider = {
-  name: "dev desktop window",
-  scope: "attempt",
-  acquire: () =>
-    readDesktopStack.pipe(
-      Effect.tap(({ inspectPort }) =>
-        Effect.promise(() => evaluateInMain(inspectPort, RESET_WINDOW)),
+const simlock = (device: string): DeviceProvider => {
+  const connect = Effect.fn("simlock.connect")(function* (
+    env: Readonly<Record<string, string | undefined>>,
+  ) {
+    const daemonBaseUrl = env.SIMLOCK_AGENT_DEVICE_URL;
+    const daemonAuthToken = env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
+    if (daemonBaseUrl === undefined || daemonAuthToken === undefined) {
+      return yield* new ScenarioError({
+        message: "SIMLOCK_AGENT_DEVICE_URL and AGENT_DEVICE_DAEMON_AUTH_TOKEN are not set.",
+      });
+    }
+    return { daemonBaseUrl, daemonAuthToken };
+  });
+  const call = <A>(description: string, request: () => Promise<A>) =>
+    Effect.tryPromise({
+      try: request,
+      catch: (cause) => new ScenarioError({ message: `${description}: ${String(cause)}` }),
+    });
+  const acquire = Effect.fn("simlock.acquire")(function* (
+    request: Parameters<DeviceProvider["acquire"]>[0],
+  ) {
+    const daemon = yield* connect(request.env);
+    const client = createAgentDeviceClient(daemon);
+    const platform = request.platform === "android" ? "android" : "ios";
+    // A cache miss builds the dev client, which outlasts a test and can outlast a lease.
+    request.log(`preparing the ${platform} dev client`);
+    yield* run(
+      resolved.node,
+      ["scripts/mobile-native-client.ts", "ensure", platform, "--prepare"],
+      {
+        cwd: APP_DIR,
+      },
+    );
+    const scope = { tenant: "oni-scenarios", runId: `${request.runId}-${request.slot}` };
+    // Simlock takes the lease id from the caller: 32 hex characters.
+    const leaseId = (yield* (yield* SecureRandom.SecureRandom).uuidV4()).replaceAll("-", "");
+    const lease = yield* call(`The pool leased no ${device}`, () =>
+      client.leases.allocate({ ...scope, platform, device, retainOnClose: true, leaseId }),
+    ).pipe(
+      // A busy gateway answers its health probe late, which the client reports as unavailable.
+      Effect.tapError(() => Effect.sync(() => request.log("the pool is busy; asking again"))),
+      Effect.retry({ schedule: Schedule.spaced("10 seconds"), times: 12 }),
+    );
+    const leaseScope = { ...scope, leaseId: lease.leaseId, leaseBackend: lease.backend };
+    // The pool answers `boot` with the leased device; a worker hosts several, so name ours.
+    const leased = yield* call("The pool did not name the leased device", () =>
+      createAgentDeviceClient({ ...daemon, ...leaseScope }).devices.boot({ platform }),
+    ).pipe(
+      // e2e releases only the leases `acquire` returned.
+      Effect.tapError(() =>
+        call("release", () => client.leases.release({ leaseId: lease.leaseId })).pipe(
+          Effect.ignore,
+        ),
       ),
-      // Remove persisted desktop shell files (client settings, saved remote environments) and
-      // restore baseline server settings once the window is unloaded.
-      Effect.tap(() => resetScenarioUserdata()),
-      Effect.map(({ cdpPort }) => ({
-        id: "dev-window",
-        cdpEndpoint: `http://${LOOPBACK}:${cdpPort}`,
-      })),
-      Effect.provide(NodeServices.layer),
-      Effect.runPromise,
-    ),
-  release: () => Promise.resolve(),
+    );
+    return {
+      id: lease.leaseId,
+      daemon: { baseUrl: daemon.daemonBaseUrl, authToken: daemon.daemonAuthToken },
+      deviceId: leased.id,
+      client: {
+        ...leaseScope,
+        ...(lease.leaseProvider === undefined ? {} : { leaseProvider: lease.leaseProvider }),
+      },
+    };
+  });
+  return {
+    name: "simlock",
+    acquire: (request) =>
+      acquire(request).pipe(
+        Effect.provide([NodeCrypto.layer, NodeServices.layer]),
+        Effect.runPromise,
+      ),
+    release: (lease, context) =>
+      connect(context.env).pipe(
+        Effect.flatMap((daemon) =>
+          call("release", () =>
+            createAgentDeviceClient(daemon).leases.release({ leaseId: lease.id }),
+          ),
+        ),
+        Effect.asVoid,
+        Effect.runPromise,
+      ),
+  };
 };
 
-const config: E2EConfig = {
+export default {
   tests: "scenarios/**/*.e2e.ts",
   targets: [
     {
-      name: "desktop",
-      // Platform "web": the renderer is a web page, which is what `WEB` scenarios select.
-      engine: web({ browser: devWindow, viewport: null }),
-      video: resolved.desktopVideo,
-      app:
-        resolved.runningApp === undefined
-          ? {
-              // The start script serves a launcher here: a page that hands the window to the
-              // app's own origin, and a proxy to the app's server for what a scenario fetches.
-              url: `http://${LOOPBACK}:0`,
-              readyUrl: `http://${LOOPBACK}:{port}/.well-known/onicode/environment`,
-              command: {
-                executable: resolved.node,
-                args: [startApp, "desktop", ONICODE_HOME, LOOPBACK, "{port}"],
-                cwd: APP_DIR,
-                inheritEnv: [...DESKTOP_ENV, ...resolved.inheritEnv],
-                startupTimeout: 300_000,
-                log: ".e2e/app.log",
-              },
-            }
-          : { url: resolved.runningApp },
+      name: "web",
+      engine: web({ viewport: { width: 1280, height: 800 } }),
+      app: {
+        url: `http://${LOOPBACK}:0`,
+        // Lets a scenario put an image on the clipboard for a real keyboard paste.
+        permissions: { "clipboard-write": "grant" },
+        // Vite answers before the server does; this path is proxied to the server.
+        readyUrl: `http://${LOOPBACK}:{port}/.well-known/onicode/environment`,
+        command: {
+          executable: resolved.node,
+          args: [startApp, "web", ONICODE_HOME, LOOPBACK, "{port}"],
+          cwd: APP_DIR,
+          inheritEnv: resolved.inheritEnv,
+          startupTimeout: 300_000,
+          log: ".e2e/app.log",
+        },
+      },
     },
     {
       name: "ios",
-      // A booted simulator on this machine, as `apps/mobile/e2e` uses.
-      engine: mobile({ platform: "ios", device: MOBILE.device }),
-      video: MOBILE.video,
+      engine: mobile({
+        platform: "ios",
+        device: simlock("iPhone 18 Pro"),
+        session: "oni-scenarios",
+      }),
       app: {
         bundleId: "dev.aislopware.onicode.dev",
-        // The server starts after Metro has built the first bundle, so it answering means both.
-        readyUrl: `http://127.0.0.1:${MOBILE.serverPort}/.well-known/onicode/environment`,
+        // Metro starts after the server listens, so it answering means both are up.
+        readyUrl: `http://127.0.0.1:${MOBILE.metroPort}/status`,
         command: {
           executable: resolved.node,
           args: [
@@ -164,8 +192,7 @@ const config: E2EConfig = {
           ],
           cwd: APP_DIR,
           inheritEnv: resolved.inheritEnv,
-          // A cold Metro cache makes the first bundle take four minutes on a hosted runner.
-          startupTimeout: 600_000,
+          startupTimeout: 300_000,
           log: ".e2e/mobile-app.log",
         },
       },
@@ -174,16 +201,8 @@ const config: E2EConfig = {
   // One server holds every test's state, and a dev stack is heavy.
   workers: 1,
   timeout: 300_000,
-  // Engine init boots the iOS session, which a loaded CI Mac answers past the 60 s default but
-  // within agent-device's own 90 s request limit. A failed init fails every test of its worker.
-  launchTimeout: 120_000,
   assertionTimeout: 15_000,
-  // e2e retries once under CI unless told otherwise, and a retried pass would hide a race.
-  retries: 0,
   video: "on",
   trace: "on",
   reporters: ["list", "markdown"],
-  filters: [createChangedScenarioPriorityFilter()],
-};
-
-export default config;
+} satisfies E2EConfig;

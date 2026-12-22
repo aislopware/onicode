@@ -1,13 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
+import {
+  buildHomeProjectScopes,
+  homeProjectIconFallbacksByKey,
+} from "@onicode/client-runtime/state/home-project-scopes";
 import type { ComposerContextRecord, EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
+import type { FaviconColorScheme } from "@onicode/shared/projectFaviconColorScheme";
 import { parseThreadLinkHref } from "@onicode/shared/threadLinks";
 import * as Equal from "effect/Equal";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { threadChipTargets, type ThreadChipTarget } from "../../lib/enrichedLinkPresentation";
-import type { FaviconColorScheme } from "../../lib/projectFaviconColorScheme";
 import { resolveProjectChipIcon } from "../../lib/projectIcon";
 import { readProjectChipImage } from "../../native/ProjectChipIconImages";
 import { projectFaviconUrlAtom } from "../../state/assets";
@@ -18,7 +22,6 @@ import {
   DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
   resolveMobileProjectGroupingSettings,
 } from "../../state/project-grouping.logic";
-import { projectIconFallbacksAtom } from "../../state/project-icon-fallbacks";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
@@ -30,10 +33,30 @@ const projectGroupingModeAtom = Atom.make((get) => {
     : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode;
 }).pipe(Atom.withLabel("mobile-project-grouping-mode"));
 
+// The thread list's per-checkout fallbacks for one environment filter, shared so chips match its rows.
+const projectIconFallbacksByKeyAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) => {
+    return homeProjectIconFallbacksByKey(
+      buildHomeProjectScopes({
+        projects: get(environmentProjects.projectsAtom),
+        environmentId,
+        projectGroupingMode: get(projectGroupingModeAtom),
+      }),
+    );
+  }).pipe(Atom.withLabel(`mobile-project-icon-fallbacks:${environmentId ?? "all"}`)),
+);
+
+const threadListEnvironmentFilterAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences)
+    ? (preferences.value.threadListFilters?.environmentId ?? null)
+    : null;
+}).pipe(Atom.withLabel("mobile-thread-list-environment-filter"));
+
 const threadProjectChipIconAtom = Atom.family((ref: ScopedThreadRef) =>
   Atom.make((get) => {
     const metadata =
-      get(environmentThreadShells.quietThreadShellAtom(ref)) ??
+      get(environmentThreadShells.threadWorkspaceAtom(ref)) ??
       AsyncResult.getOrElse(
         get(
           orchestrationEnvironment.threadLinkMetadata({
@@ -52,11 +75,9 @@ const threadProjectChipIconAtom = Atom.family((ref: ScopedThreadRef) =>
         )
       : null;
     if (!project) return null;
+    const filter = get(threadListEnvironmentFilterAtom);
     const fallbacks = get(
-      projectIconFallbacksAtom({
-        sidebarProjectGroupingMode: get(projectGroupingModeAtom),
-        sidebarProjectGroupingOverrides: {},
-      }),
+      projectIconFallbacksByKeyAtom(filter === project.environmentId ? filter : null),
     ).get(`${project.environmentId}:${project.id}`);
     return resolveProjectChipIcon(
       project,
@@ -68,7 +89,7 @@ const threadProjectChipIconAtom = Atom.family((ref: ScopedThreadRef) =>
             cwd: source.workspaceRoot,
             faviconPath: source.faviconPath,
           }),
-        ) ?? null,
+        ),
       fallbacks,
     );
   }).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("mobile-thread-project-chip-icon")),

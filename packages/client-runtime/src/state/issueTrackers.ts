@@ -179,20 +179,19 @@ export function issueTrackerBindingFor(
     tracker,
     ...(accountId === undefined ? {} : { accountId }),
     scope,
-    // Sent even when empty: the server reads an absent list as an older client keeping its extras.
-    additionalScopes,
+    ...(additionalScopes.length === 0 ? {} : { additionalScopes }),
   };
 }
 
-/** The request that saves a project's picks under this account, naming the binding it replaces. */
+/** The request that saves a project's picks under this account; an unbind names the account. */
 export function issueTrackerBindInput(
   projectId: ProjectId,
-  tracker: TrackerAccount,
+  { accountId }: TrackerAccount,
   binding: IssueTrackerProjectBinding | null,
-  current: IssueTrackerProjectBinding | undefined,
 ): IssueTrackerBindProjectInput {
-  const accountId = binding === null ? tracker.accountId : current?.accountId;
-  return accountId === undefined ? { projectId, binding } : { projectId, binding, accountId };
+  return binding === null && accountId !== undefined
+    ? { projectId, binding, accountId }
+    : { projectId, binding };
 }
 
 export function issueTrackerScopeOptions(

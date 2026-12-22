@@ -37,13 +37,13 @@ const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 /**
- * A key alone is stored as itself (legacy format before trackers had fields), unless it begins
- * with `{` (which could decode as a structured `{ token, fields }` envelope and inject fields).
+ * A key alone is stored as itself, which is how Linear's was saved before trackers had fields;
+ * one with fields is stored as JSON, which no API key reads as.
  */
 export function encodeIssueTrackerCredential(credential: IssueTrackerCredential): Uint8Array {
-  const needsStructuredEnvelope =
-    Object.keys(credential.fields).length > 0 || credential.token.trimStart().startsWith("{");
-  return encoder.encode(needsStructuredEnvelope ? encodeStored(credential) : credential.token);
+  return encoder.encode(
+    Object.keys(credential.fields).length === 0 ? credential.token : encodeStored(credential),
+  );
 }
 
 export function decodeIssueTrackerCredential(bytes: Uint8Array): IssueTrackerCredential {
@@ -53,42 +53,24 @@ export function decodeIssueTrackerCredential(bytes: Uint8Array): IssueTrackerCre
 
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-
-  const getCredential = Effect.fn("IssueTrackerHostLive.getCredential")(function* (
-    tracker: IssueTrackerKind,
-  ) {
-    const accountId = yield* IssueTrackerHost.IssueTrackerAccount;
-    const secretName = issueTrackerSecretName(tracker, accountId);
-    const storedBytes = yield* secrets.get(secretName).pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueTrackerError({
-            tracker,
-            operation: "readCredential",
-            reason: "failed",
-            detail: "The stored credential could not be read.",
-            cause,
-          }),
-      ),
-    );
-    if (Option.isNone(storedBytes)) return Option.none<IssueTrackerCredential>();
-
-    const decoded = decodeIssueTrackerCredential(storedBytes.value);
-    if (decoded.token.trim() === "") {
-      // Legacy reference-backed blobs stored `{ token: "", fields, secret }`; fail closed without
-      // deleting the entry here so we never race `connect()` and Settings preserves saved fields/notice.
-      return Option.none<IssueTrackerCredential>();
-    }
-
-    return Option.some<IssueTrackerCredential>({
-      token: decoded.token,
-      fields: decoded.fields,
-    });
-  });
-
   return IssueTrackerHost.IssueTrackerHost.of({
     credentials: {
-      get: getCredential,
+      get: (tracker) =>
+        Effect.flatMap(IssueTrackerHost.IssueTrackerAccount, (accountId) =>
+          secrets.get(issueTrackerSecretName(tracker, accountId)),
+        ).pipe(
+          Effect.map(Option.map(decodeIssueTrackerCredential)),
+          Effect.mapError(
+            (cause) =>
+              new IssueTrackerError({
+                tracker,
+                operation: "readCredential",
+                reason: "failed",
+                detail: "The stored credential could not be read.",
+                cause,
+              }),
+          ),
+        ),
     },
   });
 });

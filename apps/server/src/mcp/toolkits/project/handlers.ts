@@ -4,17 +4,16 @@ import {
   GitRefName,
   linkOriginIsFenced,
   MessageId,
+  type ModelSelection,
   ThreadId,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
-  type ProviderInstanceId,
-  type ProviderOptionSelection,
   type TaskFolderError,
   type Project as ProjectRecord,
   type RunId,
+  type ServerProvider,
   ONICODE_PROJECT_FILE_NAME,
-  trimAsciiWhitespace,
 } from "@onicode/contracts";
 import type { Tool } from "effect/ai";
 import * as Digest from "effect/crypto/Digest";
@@ -22,11 +21,8 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
@@ -39,37 +35,27 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
-import * as ProfileSyncService from "../../../profileSync/ProfileSyncService.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
-import * as PoolHealthTracker from "../../../provider/PoolHealthTracker.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
-import {
-  poolMeterScopeForModel,
-  providerSupportsModel,
-  rankPoolMembers,
-  resolveEffectiveProviderPools,
-} from "@onicode/shared/providerPools";
 import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
 } from "@onicode/shared/projectSettings";
-import { parseOniProjectFile } from "@onicode/shared/oniProjectFile";
 import { resolveProjectScripts } from "@onicode/shared/projectScripts";
+import { parseOniProjectFile } from "@onicode/shared/oniProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
   resolveRuntimeMode,
-  withoutAgentModePicks,
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
-import { firstLineTitle } from "@onicode/shared/firstLineTitle";
+import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
@@ -85,31 +71,16 @@ import { ProjectToolkit } from "./tools.ts";
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
 function projectFailure(error: Project.ProjectServiceError) {
-  if (error._tag === "ProjectOperationError" && error.operation === "write-project-settings")
-    return new OrchestratorMcpFailure({
-      code: "orchestration_error",
-      message: `The project was updated, but Settings did not save its defaults: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,
-    });
   if (error._tag === "ProjectOperationError") return unavailable();
-  switch (error._tag) {
-    case "ProjectInvalidError":
-      return new OrchestratorMcpFailure({ code: "invalid_request", message: error.detail });
-    case "ProjectNotFoundError":
-      return new OrchestratorMcpFailure({
-        code: "not_found",
-        message: "The project was not found.",
-      });
-    case "ProjectConflictError":
-      return new OrchestratorMcpFailure({
-        code: "conflict",
-        message: "The workspace is already registered to a project.",
-      });
-    default:
-      return new OrchestratorMcpFailure({
-        code: "conflict",
-        message: "The project is not empty; force=true is required to delete it.",
-      });
-  }
+  const message =
+    error._tag === "ProjectInvalidError"
+      ? error.detail
+      : error._tag === "ProjectNotFoundError"
+        ? "The project was not found."
+        : error._tag === "ProjectConflictError"
+          ? "The workspace is already registered to a project."
+          : "The project is not empty; force=true is required to delete it.";
+  return new OrchestratorMcpFailure({ code: "invalid_request", message });
 }
 
 function worktreeCheckHint(
@@ -207,8 +178,6 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
       cwd: workspaceRoot,
       // Not peeled: a branch whose tip object is missing still resolves, so only an unborn HEAD exits 1.
       args: ["rev-parse", "--verify", "--quiet", "HEAD"],
-      // NON_REPOSITORY_FATAL reads English; execute passes the host's language to Git otherwise.
-      env: { LANGUAGE: "C" },
       allowNonZeroExit: true,
       timeoutMs: 5_000,
     })
@@ -228,7 +197,7 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
     })
     .pipe(Effect.orElseSucceed(() => null));
   if (head?.exitCode === 1) return undefined;
-  const branch = head?.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : "";
+  const branch = head?.exitCode === 0 ? head.stdout.trim() : "";
   if (branch.length === 0) return yield* unreadable;
   return { type: "worktree" as const, baseRef: branch };
 });
@@ -250,43 +219,27 @@ const access = Effect.gen(function* () {
   return yield* Project.ProjectService;
 });
 
-/** Settings, not the project record, hold the project defaults that new threads use. */
+/** Settings, not the project record, hold the default model and actions that new threads use. */
 const withSavedProjectSettings = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
     Effect.flatMap((service) => service.getSettings),
     Effect.mapError(unavailable),
   );
   return (project: ProjectRecord) => {
-    const { settings: effective, sources } = resolveProjectSettings(settings, project.id, project);
+    const resolved = resolveProjectSettings(settings, project.id, project);
     return {
       ...project,
       defaultModelSelection:
-        sources.defaultModelSelection === "project" ? effective.defaultModelSelection : null,
-      defaultThreadEnvMode:
-        sources.defaultThreadEnvMode === "project" ? effective.defaultThreadEnvMode : null,
-      autoPull: effective.defaultAutoPull,
-      // The scripts its threads get, so an agent adding one keeps the environment's it inherits.
+        resolved.sources.defaultModelSelection === "project"
+          ? resolved.settings.defaultModelSelection
+          : null,
       scripts: resolveProjectScripts(settings, project),
+      autoPull: resolved.settings.defaultAutoPull,
     };
   };
 });
 
-/** Matches ProjectService's normalization so snapshot lookups hit and bogus paths do not scan. */
-const modelValidationCwd = Effect.fn("mcp.projectModelValidationCwd")(function* (
-  workspaceRoot: string,
-) {
-  const path = yield* Path.Path;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const normalized = path.resolve(expandHomePath(workspaceRoot, yield* HostProcess.HomeDirectory));
-  if (workspaceRoot.trim() !== workspaceRoot || normalized.trim() !== normalized) return undefined;
-  const isDirectory = yield* fileSystem.stat(normalized).pipe(
-    Effect.map((info) => info.type === "Directory"),
-    Effect.orElseSucceed(() => false),
-  );
-  return isDirectory ? normalized : undefined;
-});
-
-// A project started from its title saves no defaults, so its record is accurate when the read fails.
+// The project is already committed, so a failed Settings read must not report the create as failed.
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
@@ -465,7 +418,7 @@ const launchesThread = McpToolAccess.startsThreads(
                   onNone: () =>
                     Effect.fail(
                       new OrchestratorMcpFailure({
-                        code: "not_found",
+                        code: "invalid_request",
                         message: "The project was not found.",
                       }),
                     ),
@@ -522,25 +475,68 @@ const launchesThread = McpToolAccess.startsThreads(
       } else {
         workspaceStrategy = input.workspaceStrategy;
       }
-      const validatedModelSelection =
-        replaying || input.modelSelection === undefined
-          ? input.modelSelection
-          : yield* OrchestrationMcp.validateModelSelection(
-              input.modelSelection,
-              // The thread runs in this folder, whose own provider config can add models.
-              workspaceStrategy?.type === "existing_worktree"
-                ? workspaceStrategy.worktreePath
-                : project?.workspaceRoot,
-              {
-                agentMode: {
-                  callerRuntimeMode: context.limits.runtimeMode,
-                  held:
-                    caller?.modelSelection.instanceId === input.modelSelection.instanceId
-                      ? caller.modelSelection.options
-                      : undefined,
-                },
-              },
+      let validatedModelSelection = input.modelSelection;
+      if (!replaying && input.modelSelection !== undefined) {
+        const requestedSelection = input.modelSelection;
+        const { instanceId, model } = requestedSelection;
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        // The thread runs in this folder, whose own provider config can add models.
+        const cwd =
+          workspaceStrategy?.type === "existing_worktree"
+            ? workspaceStrategy.worktreePath
+            : project?.workspaceRoot;
+        const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
+          providers: ReadonlyArray<ServerProvider>,
+        ): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
+          const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+            (candidate) => candidate.instanceId === instanceId,
+          );
+          // Checked with the same provider snapshot that validates the options below.
+          yield* refuseAgentModePick({
+            callerRuntimeMode: context.limits.runtimeMode,
+            picked: requestedSelection.options,
+            descriptors: providerOptionDescriptors(provider),
+            held:
+              caller?.modelSelection.instanceId === instanceId
+                ? caller.modelSelection.options
+                : undefined,
+          });
+          if (provider === undefined) return requestedSelection;
+          const optionCatalogModel = OrchestrationMcp.modelCatalogSwitchedByOptions(
+            provider,
+            model,
+            requestedSelection.options,
+          );
+          if (optionCatalogModel === undefined) {
+            yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
+          }
+          const options = yield* OrchestrationMcp.validateModelOptions(
+            provider,
+            model,
+            requestedSelection.options,
+            optionCatalogModel,
+          );
+          return options === undefined || options === requestedSelection.options
+            ? requestedSelection
+            : { ...requestedSelection, options };
+        });
+        const checked = validateSelection(yield* registry.getProviders);
+        validatedModelSelection = yield* cwd === undefined
+          ? checked
+          : checked.pipe(
+              Effect.catchIf(
+                (error) => error.code === "model_unavailable",
+                () =>
+                  Project.ProjectService.pipe(
+                    Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
+                    Effect.flatMap((scanCwd) =>
+                      registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
+                    ),
+                    Effect.flatMap(validateSelection),
+                  ),
+              ),
             );
+      }
       const projectSettings =
         replaying || project === undefined
           ? undefined
@@ -587,255 +583,26 @@ const launchesThread = McpToolAccess.startsThreads(
               }),
           ),
         );
-      // Validate explicit pool/routing requests and resolve a compatible starting selection from
-      // the requested pool when `modelSelection` is omitted, instead of inheriting an unrelated
-      // caller driver.
-      const requestedPoolId = input.accountRouting?.poolId ?? input.poolId;
-      if (!replaying && input.poolId !== undefined && input.accountRouting === null) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `Cannot combine poolId "${input.poolId}" with accountRouting: null.`,
-        });
-      }
-      if (
-        !replaying &&
-        input.poolId !== undefined &&
-        input.accountRouting != null &&
-        input.accountRouting.poolId !== input.poolId
-      ) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `Conflicting poolId "${input.poolId}" and accountRouting.poolId "${input.accountRouting.poolId}".`,
-        });
-      }
-      const poolLookupProviders =
-        !replaying && requestedPoolId !== undefined
-          ? yield* ProviderRegistry.ProviderRegistry.pipe(
-              Effect.flatMap((registry) => registry.getProviders),
-            )
-          : undefined;
-      const poolLookupSettings =
-        !replaying && requestedPoolId !== undefined
-          ? (projectSettings ??
-            (yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((svc) => svc.getSettings),
-              Effect.mapError(unavailable),
-            )))
-          : undefined;
-      const requestedPool =
-        requestedPoolId !== undefined &&
-        poolLookupProviders !== undefined &&
-        poolLookupSettings !== undefined
-          ? resolveEffectiveProviderPools({
-              settings: poolLookupSettings,
-              providers: poolLookupProviders,
-              projectId,
-            }).find((candidate) => candidate.poolId === requestedPoolId)
-          : undefined;
-      if (!replaying && requestedPoolId !== undefined && requestedPool === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `Unknown provider pool "${requestedPoolId}".`,
-        });
-      }
-      let effectiveValidatedModelSelection = validatedModelSelection;
-      const rankInRequestedPool = Effect.fn("ProjectToolkit.rankInRequestedPool")(function* (
-        pool: NonNullable<typeof requestedPool>,
-        model: string | undefined,
-        nowMs: number,
-      ) {
-        const poolHealthOption = yield* Effect.serviceOption(PoolHealthTracker.PoolHealthTracker);
-        const projectionStoreOption = yield* Effect.serviceOption(
-          ProjectionStore.ProjectionStoreV2,
-        );
-        const scope = poolMeterScopeForModel(pool.driver, pool.members[0]?.provider, model);
-        const healthByIdentity = Option.isSome(poolHealthOption)
-          ? yield* poolHealthOption.value.getHealthViewForScope({
-              scope,
-              driver: pool.driver,
-              nowMs,
-            })
-          : undefined;
-        const activeRunsByInstance = Option.isSome(projectionStoreOption)
-          ? yield* projectionStoreOption.value
-              .countActiveRunsByProviderInstance()
-              .pipe(Effect.orElseSucceed(() => undefined))
-          : undefined;
-        return rankPoolMembers({
-          pool,
-          ...(model === undefined ? {} : { model }),
-          nowMs,
-          purpose: "new_thread",
-          ...(healthByIdentity === undefined ? {} : { healthByIdentity }),
-          ...(activeRunsByInstance === undefined ? {} : { activeRunsByInstance }),
-        });
-      });
-      if (!replaying && requestedPool !== undefined && validatedModelSelection !== undefined) {
-        const selectedProvider = poolLookupProviders?.find(
-          (provider) => provider.instanceId === validatedModelSelection.instanceId,
-        );
-        if (selectedProvider === undefined || selectedProvider.driver !== requestedPool.driver) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `Provider instance "${validatedModelSelection.instanceId}" uses driver "${selectedProvider?.driver ?? "unknown"}", which does not match pool "${requestedPool.poolId}" (${requestedPool.driver}).`,
-          });
-        }
-        if (
-          input.accountRouting?.mode === "pinned" &&
-          !requestedPool.members.some(
-            (member) => member.instanceId === validatedModelSelection.instanceId,
-          )
-        ) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `Provider instance "${validatedModelSelection.instanceId}" does not belong to pool "${requestedPool.poolId}".`,
-          });
-        }
-        const requestsAutoInPool =
-          input.accountRouting?.mode === "auto" ||
-          (input.accountRouting === undefined && input.poolId !== undefined);
-        if (
-          requestsAutoInPool &&
-          !requestedPool.members.some(
-            (member) => member.instanceId === validatedModelSelection.instanceId,
-          )
-        ) {
-          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-          const ranked = yield* rankInRequestedPool(
-            requestedPool,
-            validatedModelSelection.model,
-            nowMs,
-          );
-          const inPoolMember = ranked[0]?.member;
-          if (inPoolMember === undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "provider_unavailable",
-              message: `No eligible account is currently available in provider pool "${requestedPool.poolId}".`,
-            });
-          }
-          effectiveValidatedModelSelection = {
-            ...validatedModelSelection,
-            instanceId: inPoolMember.instanceId,
-          };
-        }
-      }
-      let poolResolvedModelSelection:
-        | {
-            readonly instanceId: ProviderInstanceId;
-            readonly model: string;
-            readonly options?: ReadonlyArray<ProviderOptionSelection>;
-          }
-        | undefined = undefined;
-      if (
-        !replaying &&
-        requestedPool !== undefined &&
-        launchedModel === undefined &&
-        effectiveValidatedModelSelection === undefined
-      ) {
-        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const callerProvider =
-          caller?.modelSelection !== undefined
-            ? poolLookupProviders?.find(
-                (provider) => provider.instanceId === caller.modelSelection.instanceId,
-              )
-            : undefined;
-        const preferredModel =
-          callerProvider?.driver === requestedPool.driver
-            ? caller?.modelSelection.model
-            : undefined;
-        const ranked = yield* rankInRequestedPool(requestedPool, preferredModel, nowMs);
-        const chosenMember = ranked[0]?.member;
-        if (chosenMember === undefined) {
-          return yield* new OrchestratorMcpFailure({
-            code: "provider_unavailable",
-            message: `No eligible account is currently available in provider pool "${requestedPool.poolId}".`,
-          });
-        }
-        const chosenModel =
-          preferredModel !== undefined &&
-          providerSupportsModel(chosenMember.provider, preferredModel)
-            ? preferredModel
-            : (chosenMember.provider.models.find((model) => !model.isLegacy)?.slug ??
-              chosenMember.provider.models[0]?.slug);
-        if (chosenModel === undefined) {
-          return yield* new OrchestratorMcpFailure({
-            code: "provider_unavailable",
-            message: `No model is available on pool "${requestedPool.poolId}" account "${chosenMember.instanceId}".`,
-          });
-        }
-        const inheritedOptions =
-          preferredModel !== undefined &&
-          chosenModel === preferredModel &&
-          caller?.modelSelection.options
-            ? context.limits.runtimeMode === "full-access"
-              ? caller.modelSelection.options
-              : withoutAgentModePicks(
-                  caller.modelSelection.options,
-                  providerOptionDescriptors(chosenMember.provider),
-                )
-            : undefined;
-        poolResolvedModelSelection = {
-          instanceId: chosenMember.instanceId,
-          model: chosenModel,
-          ...(inheritedOptions === undefined ? {} : { options: inheritedOptions }),
-        };
-      }
       // A caller outside a thread has nothing to inherit, so it starts with the
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
-      const defaultedProviders =
-        (validatedModelSelection ??
+      const modelSelection =
         launchedModel ??
-        poolResolvedModelSelection ??
+        validatedModelSelection ??
         caller?.modelSelection ??
-        !projectDefaults)
-          ? undefined
-          : yield* ProviderRegistry.ProviderRegistry.pipe(
-              Effect.flatMap((registry) => registry.getProviders),
-            );
-      const projectDefaultResolution =
-        projectDefaults && defaultedProviders
+        (projectDefaults
           ? resolveNewThreadModelSelection({
               defaultSelection: projectDefaults.defaultModelSelection,
               fallbackSelection: projectDefaults.fallbackModelSelection,
-              providers: defaultedProviders,
+              providers: yield* ProviderRegistry.ProviderRegistry.pipe(
+                Effect.flatMap((registry) => registry.getProviders),
+              ),
               settings: projectDefaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
-            })
-          : null;
-      const projectDefault = projectDefaultResolution?.selection ?? null;
-      const accountRouting =
-        input.accountRouting !== undefined
-          ? input.accountRouting
-          : input.poolId !== undefined
-            ? { mode: "auto" as const, poolId: input.poolId }
-            : (projectDefaultResolution?.accountRouting ??
-              (validatedModelSelection === undefined && launchedModel === undefined
-                ? caller?.accountRouting
-                : undefined));
-      const modelSelection =
-        launchedModel ??
-        effectiveValidatedModelSelection ??
-        poolResolvedModelSelection ??
-        caller?.modelSelection ??
-        // A default a full-access user saved may set the agent's own mode, which only a
-        // full-access caller may start a thread in.
-        (projectDefault?.options && context.limits.runtimeMode !== "full-access"
-          ? {
-              ...projectDefault,
-              options:
-                withoutAgentModePicks(
-                  projectDefault.options,
-                  providerOptionDescriptors(
-                    defaultedProviders?.find(
-                      (provider) => provider.instanceId === projectDefault.instanceId,
-                    ),
-                  ),
-                ) ?? [],
-            }
-          : projectDefault) ??
+            }).selection
+          : null) ??
         undefined;
       if (modelSelection === undefined)
         return yield* new OrchestratorMcpFailure({
@@ -866,7 +633,6 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
         ...(input.generateTitle === true ? {} : { titleRenamed: true }),
         modelSelection,
-        ...(accountRouting == null ? {} : { accountRouting }),
         runtimeMode: startedRuntimeMode,
         interactionMode,
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
@@ -890,7 +656,6 @@ const launchesThread = McpToolAccess.startsThreads(
             }),
         createdBy: "agent",
         creationSource: "mcp",
-        ...(caller === undefined ? {} : { callerThreadId: caller.id }),
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
@@ -1016,7 +781,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
         if (project === undefined)
           return yield* new OrchestratorMcpFailure({
-            code: "not_found",
+            code: "invalid_request",
             message: "The project was not found.",
           });
         if (input.subagentBranches?.length && input.bundle === undefined)
@@ -1119,7 +884,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const result = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
       if (Option.isNone(result))
         return yield* new OrchestratorMcpFailure({
-          code: "not_found",
+          code: "invalid_request",
           message: "The project was not found.",
         });
       return (yield* withSavedProjectSettings)(result.value);
@@ -1165,86 +930,33 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 Option.match({ onNone: () => Effect.fail(unavailable()), onSome: Effect.succeed }),
               ),
             );
-          yield* ProfileSyncService.applyProjectMutationBindingHook({
-            type: "created",
-            projectId: project.id,
-            workspaceRoot: project.workspaceRoot,
-            source: "agent_created",
-          });
           return {
             ...(yield* withSavedProjectSettingsAfterCreate)(project),
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
         }
-        const defaultModelSelection =
-          input.defaultModelSelection == null
-            ? input.defaultModelSelection
-            : yield* OrchestrationMcp.validateModelSelection(
-                input.defaultModelSelection,
-                yield* modelValidationCwd(workspaceRoot),
-                { requireRegisteredProvider: true },
-              );
+        if (input.defaultModelSelection !== undefined && input.defaultModelSelection !== null)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Creating a project does not set its default model; set defaultModelSelection afterwards with oni_project_update.",
+          });
         const commandId = yield* newCommandId();
         const created = yield* projects
-          .create({
-            ...input,
-            ...(defaultModelSelection === undefined ? {} : { defaultModelSelection }),
-            workspaceRoot,
-            commandId,
-            projectId: ProjectId.make(commandId),
-          })
+          .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
           .pipe(Effect.mapError(projectFailure));
-        yield* ProfileSyncService.applyProjectMutationBindingHook({
-          type: "created",
-          projectId: created.id,
-          workspaceRoot: created.workspaceRoot,
-          source: "agent_created",
-        });
-        // Creation saved the requested defaults, so the bare record would report them as unset.
-        return (yield* withSavedProjectSettings)(created);
+        return (yield* withSavedProjectSettingsAfterCreate)(created);
       }),
     // Linked work may bring the repository it works in; an existing
     // registered workspace is still refused.
     { linkedCallers: "allowed" },
   ),
-  oni_project_update: McpToolAccess.writesEnvironment(({ defaultModelSelection, ...input }) =>
+  oni_project_update: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const projects = yield* Project.ProjectService;
-      const previousWorkspaceRoot =
-        input.workspaceRoot !== undefined
-          ? yield* projects.getById(input.projectId).pipe(
-              Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-              Effect.orElseSucceed(() => undefined),
-            )
-          : undefined;
-      const checkedDefault =
-        defaultModelSelection == null
-          ? defaultModelSelection
-          : yield* OrchestrationMcp.validateModelSelection(
-              defaultModelSelection,
-              input.workspaceRoot !== undefined
-                ? yield* modelValidationCwd(input.workspaceRoot)
-                : yield* projects.getById(input.projectId).pipe(
-                    Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-                    Effect.orElseSucceed(() => undefined),
-                  ),
-              { requireRegisteredProvider: true },
-            );
       const updated = yield* projects
-        .update({
-          ...input,
-          ...(checkedDefault === undefined ? {} : { defaultModelSelection: checkedDefault }),
-          commandId: yield* newCommandId(),
-        })
+        .update({ ...input, commandId: yield* newCommandId() })
         .pipe(Effect.mapError(projectFailure));
-      if (input.workspaceRoot !== undefined && previousWorkspaceRoot !== updated.workspaceRoot) {
-        yield* ProfileSyncService.applyProjectMutationBindingHook({
-          type: "updated",
-          projectId: updated.id,
-          previousWorkspaceRoot,
-          workspaceRoot: updated.workspaceRoot,
-        });
-      }
       return (yield* withSavedProjectSettings)(updated);
     }),
   ),
@@ -1259,16 +971,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         });
       const projects = yield* Project.ProjectService;
       const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
-      const deleted = yield* mutateProjectWithClone(projects, clones, {
+      return yield* mutateProjectWithClone(projects, clones, {
         ...input,
         type: "project.delete",
         commandId: yield* newCommandId(),
       }).pipe(Effect.mapError(projectFailure));
-      yield* ProfileSyncService.applyProjectMutationBindingHook({
-        type: "deleted",
-        projectId: input.projectId,
-      });
-      return deleted;
     }),
   ),
   oni_project_clone: McpToolAccess.writesEnvironment(

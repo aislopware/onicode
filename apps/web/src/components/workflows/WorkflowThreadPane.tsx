@@ -1,26 +1,17 @@
-import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { type EnvironmentId, type ScopedThreadRef } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { useEffect } from "react";
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { useQuietThreadShell } from "../../state/entities";
-import { useEnvironmentShellStatus } from "../../state/shell";
-import { useEnvironmentThread } from "../../state/threads";
+import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
 import { useThreadPopout } from "../../threadPopoutStore";
-import {
-  buildThreadRouteParams,
-  isThreadRouteSnapshotAuthoritative,
-  resolveThreadRouteRenderState,
-} from "../../threadRoutes";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import ChatView from "../ChatView";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
-import { useOpenThreadFamily } from "../ThreadRouteView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
-import { closeThreadFindIn } from "../chat/threadFindStore";
 import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
@@ -67,27 +58,8 @@ export default function WorkflowThreadPane({
 function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
-  const threadKey = scopedThreadKey(threadRef);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- find opened in this transcript closes with its tab, as a side chat's does with its pane
-  useEffect(() => () => closeThreadFindIn(threadKey), [threadKey]);
   const shell = useQuietThreadShell(threadRef);
-  const live = isThreadRouteSnapshotAuthoritative(
-    useEnvironmentShellStatus(threadRef.environmentId),
-  );
-  // The shell list leaves an idle step thread out; its family brings the row back, and its own
-  // detail says whether it is gone.
-  useOpenThreadFamily(threadRef, live && shell === null);
-  const detail = useEnvironmentThread(
-    shell === null ? threadRef.environmentId : null,
-    shell === null ? threadRef.threadId : null,
-  );
-  const renderState = resolveThreadRouteRenderState({
-    bootstrapComplete: live,
-    serverThreadExists: shell !== null,
-    serverThreadDeleted: shell?.deletedAt != null,
-    unlistedThreadDetail: detail,
-    draftThreadExists: false,
-  });
+  const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
@@ -97,9 +69,9 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     runShellCommand: openFull,
   };
   if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
-  return renderState !== "ready" ? (
+  return shell === null ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
-      {renderState === "missing" ? gt`This thread is no longer there.` : gt`Loading the thread…`}
+      {snapshotLoaded ? gt`This thread is no longer there.` : gt`Loading the thread…`}
     </p>
   ) : (
     // The attribute is how the embedded chat knows the keyboard is meant for it.

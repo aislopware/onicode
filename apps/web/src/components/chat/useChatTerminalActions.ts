@@ -289,7 +289,6 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       options?.shellHistory === "preserve"
         ? `${script.command}\r`
         : projectScriptTerminalInput(script.command),
-      openResult.value.pid !== null ? { expectedPid: openResult.value.pid } : undefined,
     );
     if (!writeResult) return;
     if (writeResult._tag === "Failure") {
@@ -309,7 +308,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     ) {
       const previewResult = await openUrlInPreview({
         threadRef: activeThreadRef,
-        url: resolveDiscoveredServerUrl(script.previewUrl),
+        url: resolveDiscoveredServerUrl(activeThreadRef.environmentId, script.previewUrl),
         openPreview,
       });
       if (previewResult._tag === "Failure" && !isAtomCommandInterrupted(previewResult)) {

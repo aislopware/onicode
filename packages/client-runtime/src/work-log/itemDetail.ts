@@ -3,7 +3,7 @@ import type {
   OrchestrationV2FileSearchResult,
   OrchestrationV2TurnItem,
 } from "@onicode/contracts";
-import { EnvironmentId, RUN_CODE_TOOL_NAME, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { commandItemOutput } from "@onicode/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
 import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
@@ -28,27 +28,10 @@ export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,
 ) {
-  if (item?.type !== "dynamic_tool") return null;
-  const toolId = resolveOniMcpToolId(item.toolName);
-  const isRunCode = toolId === RUN_CODE_TOOL_NAME;
-  if (toolId !== "oni_thread_read" && !isRunCode) {
+  if (item?.type !== "dynamic_tool" || resolveOniMcpToolId(item.toolName) !== "oni_thread_read") {
     return null;
   }
-  if (isRunCode) {
-    const summary = item.codeModeSummary;
-    if (
-      summary === undefined ||
-      summary.explicitTitle === true ||
-      summary.totalActions !== 1 ||
-      summary.actions.length !== 1 ||
-      summary.actions[0]!.kind !== "oni_op" ||
-      (summary.actions[0]!.op !== "oni.threads.read" &&
-        summary.actions[0]!.op !== "oni.threads.readAndAcknowledge")
-    ) {
-      return null;
-    }
-  }
-  const input = !isRunCode && isRecord(item.input) ? item.input : undefined;
+  const input = isRecord(item.input) ? item.input : undefined;
   const args = isRecord(input?.args) ? input.args : input;
   const output = compactDynamicToolOutput(item.output, item.toolName);
   const returned = output?.isError ? undefined : output?.thread;
@@ -175,7 +158,6 @@ export function toolArgumentLanguage(
   if (
     key === "code" &&
     (isJavaScriptReplTool(tool?.toolName) ||
-      resolveOniMcpToolId(tool?.toolName) === RUN_CODE_TOOL_NAME ||
       (tool?.toolName === "execute" && tool.nativeItemRef?.driver === "opencode"))
   ) {
     return "typescript";
@@ -243,15 +225,11 @@ function prettyJsonText(text: string): string {
   if (whole !== undefined) {
     return hasLossyJson(trimmed) ? text : JSON.stringify(whole, null, 2);
   }
-  const documents: Array<unknown> = [];
-  // A run_code result's header starts with `[` too: stop at the first line that is not JSON.
-  for (const line of trimmed.split("\n")) {
-    if (!line.trim()) continue;
-    const document = parseJson(line.trim());
-    if (document === undefined) return text;
-    documents.push(document);
+  const lines = trimmed.split("\n").filter((line) => line.trim());
+  const documents = lines.map((line) => parseJson(line.trim()));
+  if (documents.some((document) => document === undefined) || hasLossyJson(trimmed)) {
+    return text;
   }
-  if (hasLossyJson(trimmed)) return text;
   return documents.map((document) => JSON.stringify(document, null, 2)).join("\n\n");
 }
 
@@ -362,47 +340,11 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
   }
 }
 
-/** What a `run_code` envelope shows: its result text, or its error when it has none. */
-function runCodeEnvelopeText(value: unknown): string | undefined {
-  const envelope = typeof value === "string" ? parseJson(value) : value;
-  if (
-    !isRecord(envelope) ||
-    typeof envelope.ok !== "boolean" ||
-    typeof envelope.execId !== "string"
-  ) {
-    return undefined;
-  }
-  if (typeof envelope.text === "string" && envelope.text.trim()) return envelope.text;
-  const error = isRecord(envelope.error) ? envelope.error : undefined;
-  if (typeof error?.message !== "string") return undefined;
-  return typeof error.code === "string" ? `${error.code}: ${error.message}` : error.message;
-}
-
-/** The script's output with each `run_code` envelope replaced by the text it carries. */
-function runCodeOutput(value: unknown, depth = 0): unknown {
-  if (depth > MAX_TEXT_BLOCK_DEPTH) return value;
-  const text = runCodeEnvelopeText(value);
-  if (text !== undefined) return text;
-  if (Array.isArray(value)) return value.map((block) => runCodeOutput(block, depth + 1));
-  if (!isRecord(value)) return value;
-  if (value.type === "text") {
-    const blockText = runCodeEnvelopeText(value.text);
-    return blockText === undefined ? value : { ...value, text: blockText };
-  }
-  if (value.type === "content" || (value.type === undefined && "content" in value)) {
-    return { ...value, content: runCodeOutput(value.content, depth + 1) };
-  }
-  return value;
-}
-
 // App calls store the provider result beside the app reference; its images get no preview.
 function dynamicToolOutputText(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
 ): string | null {
-  const output =
-    resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME
-      ? runCodeOutput(item.output)
-      : item.output;
+  const output = item.output;
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
     return formatToolValue(output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
   }
@@ -454,138 +396,6 @@ function numberedFileReadLines(lines: ReadonlyArray<string>, prefix: RegExp, sta
 
 const COLON_READ_LINE = /^ *(\d+): ?(.*)$/s;
 const TAB_READ_LINE = /^ *(\d+) *\t(.*)$/s;
-const PI_CONTINUATION_LINE =
-  /^\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\]$/;
-const OPENCODE_CONTINUATION_LINE =
-  /^\((?:Output capped at [^)\r\n]+\. )?Showing lines (\d+)-\d+(?: of \d+)?\. Use offset=\d+ to continue\.\)$/;
-const EOF_MARKER_LINE = /^\(End of file - total (\d+) lines\)$/;
-const SYSTEM_REMINDER_OPEN = "<system-reminder>";
-const SYSTEM_REMINDER_CLOSE = "</system-reminder>";
-
-interface FileReadEofMatch {
-  readonly index: number;
-  readonly totalLines: string;
-  readonly note: string | undefined;
-}
-
-interface FileReadContinuationMatch {
-  readonly index: number;
-  readonly note: string;
-  readonly piStartLine: string | undefined;
-  readonly openCodeStartLine: string | undefined;
-}
-
-function blankLineBreakBefore(text: string, index: number): number | null {
-  let pos = index;
-  if (pos <= 0 || text[pos - 1] !== "\n") return null;
-  pos -= 1;
-  if (pos > 0 && text[pos - 1] === "\r") pos -= 1;
-  if (pos <= 0 || text[pos - 1] !== "\n") return null;
-  pos -= 1;
-  if (pos > 0 && text[pos - 1] === "\r") pos -= 1;
-  return pos;
-}
-
-function matchFileReadEof(raw: string): FileReadEofMatch | null {
-  const end = raw.endsWith("\r\n")
-    ? raw.length - 2
-    : raw.endsWith("\n")
-      ? raw.length - 1
-      : raw.length;
-  const trimmed = raw.slice(0, end);
-
-  const lastLineStart = trimmed.lastIndexOf("\n") + 1;
-  const lastBreakStart = blankLineBreakBefore(trimmed, lastLineStart);
-  if (lastBreakStart !== null) {
-    const eofMatch = EOF_MARKER_LINE.exec(trimmed.slice(lastLineStart));
-    if (eofMatch?.[1] !== undefined) {
-      return { index: lastBreakStart, totalLines: eofMatch[1], note: undefined };
-    }
-  }
-
-  if (!trimmed.endsWith(SYSTEM_REMINDER_CLOSE)) return null;
-  let searchFrom = trimmed.length - SYSTEM_REMINDER_CLOSE.length;
-  while (searchFrom >= 0) {
-    const reminderStart = trimmed.lastIndexOf(SYSTEM_REMINDER_OPEN, searchFrom);
-    if (reminderStart === -1) return null;
-    const beforeReminder = blankLineBreakBefore(trimmed, reminderStart);
-    if (beforeReminder !== null && beforeReminder > 0) {
-      const lineStart = trimmed.lastIndexOf("\n", beforeReminder - 1) + 1;
-      const breakStart = blankLineBreakBefore(trimmed, lineStart);
-      if (breakStart !== null) {
-        const eofMatch = EOF_MARKER_LINE.exec(trimmed.slice(lineStart, beforeReminder));
-        if (eofMatch?.[1] !== undefined) {
-          return {
-            index: breakStart,
-            totalLines: eofMatch[1],
-            note: trimmed.slice(reminderStart),
-          };
-        }
-      }
-    }
-    searchFrom = reminderStart - 1;
-  }
-  return null;
-}
-
-function matchFileReadContinuation(raw: string): FileReadContinuationMatch | null {
-  const end = raw.endsWith("\r\n")
-    ? raw.length - 2
-    : raw.endsWith("\n")
-      ? raw.length - 1
-      : raw.length;
-  const trimmed = raw.slice(0, end);
-
-  const lastLineStart = trimmed.lastIndexOf("\n") + 1;
-  const lastBreakStart = blankLineBreakBefore(trimmed, lastLineStart);
-  if (lastBreakStart !== null) {
-    const lastLine = trimmed.slice(lastLineStart);
-    const piMatch = PI_CONTINUATION_LINE.exec(lastLine);
-    if (piMatch) {
-      return {
-        index: lastBreakStart,
-        note: lastLine,
-        piStartLine: piMatch[1],
-        openCodeStartLine: undefined,
-      };
-    }
-    const openCodeMatch = OPENCODE_CONTINUATION_LINE.exec(lastLine);
-    if (openCodeMatch) {
-      return {
-        index: lastBreakStart,
-        note: lastLine,
-        piStartLine: undefined,
-        openCodeStartLine: openCodeMatch[1],
-      };
-    }
-  }
-
-  if (!trimmed.endsWith(SYSTEM_REMINDER_CLOSE)) return null;
-  let searchFrom = trimmed.length - SYSTEM_REMINDER_CLOSE.length;
-  while (searchFrom >= 0) {
-    const reminderStart = trimmed.lastIndexOf(SYSTEM_REMINDER_OPEN, searchFrom);
-    if (reminderStart === -1) return null;
-    const beforeReminder = blankLineBreakBefore(trimmed, reminderStart);
-    if (beforeReminder !== null && beforeReminder > 0) {
-      const lineStart = trimmed.lastIndexOf("\n", beforeReminder - 1) + 1;
-      const breakStart = blankLineBreakBefore(trimmed, lineStart);
-      if (breakStart !== null) {
-        const line = trimmed.slice(lineStart, beforeReminder);
-        const openCodeMatch = OPENCODE_CONTINUATION_LINE.exec(line);
-        if (openCodeMatch) {
-          return {
-            index: breakStart,
-            note: trimmed.slice(lineStart),
-            piStartLine: undefined,
-            openCodeStartLine: openCodeMatch[1],
-          };
-        }
-      }
-    }
-    searchFrom = reminderStart - 1;
-  }
-  return null;
-}
 
 export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt | null {
   if (item.type !== "dynamic_tool" || item.status !== "completed" || item.outputOmitted) {
@@ -699,9 +509,15 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   }
   if (!path) return null;
 
-  const eof = matchFileReadEof(raw);
-  const continuation = matchFileReadContinuation(raw);
-  const note = continuation?.note ?? eof?.note;
+  const eof =
+    /\r?\n\r?\n\(End of file - total (\d+) lines\)(?:\r?\n\r?\n(<system-reminder>[\s\S]*<\/system-reminder>))?\r?\n?$/.exec(
+      raw,
+    );
+  const continuation =
+    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\]|\((?:Output capped at [^)\r\n]+\. )?Showing lines (\d+)-\d+(?: of \d+)?\. Use offset=\d+ to continue\.\)(?:\r?\n\r?\n<system-reminder>[\s\S]*<\/system-reminder>)?)\r?\n?$/.exec(
+      raw,
+    );
+  const note = continuation?.[1] ?? eof?.[2]?.trim();
   const text = splitFileReadLines(raw.slice(0, eof?.index ?? continuation?.index));
   if (!text) return null;
 
@@ -711,7 +527,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     typeof input?.filePath === "string";
   const prefix =
     eof ||
-    continuation?.openCodeStartLine ||
+    continuation?.[3] ||
     openCodeRead ||
     typeof input?.Path === "string" ||
     typeof input?.AbsolutePath === "string" ||
@@ -720,12 +536,12 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
       : item.toolName === "Read" && typeof input?.file_path === "string"
         ? TAB_READ_LINE
         : undefined;
-  const first = Number(prefix?.exec(text[0] ?? "")?.[1] ?? continuation?.piStartLine ?? start);
+  const first = Number(prefix?.exec(text[0] ?? "")?.[1] ?? continuation?.[2] ?? start);
   const numbered = prefix ? numberedFileReadLines(text, prefix, first) : null;
   const lines = numbered ?? text;
   const partial =
     lines.length > 0 &&
-    (first > 1 || continuation !== null || (eof ? lines.length < Number(eof.totalLines) : bounded));
+    (first > 1 || continuation !== null || (eof ? lines.length < Number(eof[1]) : bounded));
   const startLine = partial && Number.isSafeInteger(first + lines.length - 1) ? first : null;
   return { path, startLine, lines, ...(note ? { note } : {}) };
 }
@@ -834,15 +650,6 @@ export function turnItemOutputImages(
   }));
 }
 
-/** The row label already shows a search pattern unless the provider titled the search itself. */
-export function fileSearchDetailShowsPattern(
-  item: Extract<OrchestrationV2TurnItem, { readonly type: "file_search" }>,
-): boolean {
-  const pattern = item.pattern?.trim();
-  const title = item.title?.trim();
-  return Boolean(pattern && title && !title.includes(pattern));
-}
-
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
     case "reasoning":
@@ -860,7 +667,7 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "handoff":
       return true;
     case "file_search":
-      return (item.results?.length ?? 0) > 0 || fileSearchDetailShowsPattern(item);
+      return (item.results?.length ?? 0) > 0 || Boolean(item.pattern?.trim());
     case "web_search":
       return (item.results?.length ?? 0) > 0 || (item.patterns?.length ?? 0) > 0;
     case "dynamic_tool":

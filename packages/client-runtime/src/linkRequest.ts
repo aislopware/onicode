@@ -11,6 +11,7 @@ import {
   type ServerConfig,
 } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
+import * as Option from "effect/Option";
 
 import {
   connectionErrorText,
@@ -18,37 +19,25 @@ import {
   type EnvironmentPresentation,
 } from "./connection/presentation.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
+import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type LinkRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "link_request" }>;
 
-type LinkedEnvironmentConfig =
-  | (Pick<ServerConfig, "environment"> & Partial<Pick<ServerConfig, "managedPolicy" | "settings">>)
-  | null
-  | undefined;
-
-/** Whether an environment offers links (permitted by policy). */
-export const offersLinkedEnvironments = (config: LinkedEnvironmentConfig): boolean =>
-  config != null && config.managedPolicy?.limits?.linkedEnvironments !== false;
-
-/** Whether an environment offers links and can move its threads over one. */
-export const offersThreadHandoff = (config: LinkedEnvironmentConfig): boolean =>
-  offersLinkedEnvironments(config);
+/** Whether an environment offers links: it supports them and no managed policy turns them off. */
+export const offersLinkedEnvironments = (
+  config: Pick<ServerConfig, "environment" | "managedPolicy"> | null | undefined,
+): boolean =>
+  config?.environment.capabilities.peerLinks === true &&
+  config.managedPolicy?.limits?.linkedEnvironments !== false;
 
 /**
- * Which RPC names an environment's links (`names` with thread read access), or null while it
- * offers no links.
- */
-export const linkNamesQuery = (config: LinkedEnvironmentConfig): "names" | null =>
-  offersLinkedEnvironments(config) ? "names" : null;
-
-/**
- * The machines an environment's agents can work on, by name: its unexpired links, named as this
- * client names them, else as the link does. Only an older server's full list holds expired links.
+ * The machines an environment's agents can work on, by name: its unexpired links (the server
+ * leaves out expired ones), named as this client names them, else as the link does.
  */
 export function linkedEnvironmentNames(input: {
-  readonly links: ReadonlyArray<PeerLinkName & { readonly status?: PeerLinkSummary["status"] }>;
+  readonly links: ReadonlyArray<PeerLinkName>;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -58,10 +47,8 @@ export function linkedEnvironmentNames(input: {
     input.environments.map((environment) => [environment.environmentId, environment.label]),
   );
   return new Map(
-    input.links.flatMap((link) =>
-      link.status === "expired"
-        ? []
-        : [[link.environmentId, names.get(link.environmentId) ?? link.label] as const],
+    input.links.map(
+      (link) => [link.environmentId, names.get(link.environmentId) ?? link.label] as const,
     ),
   );
 }
@@ -100,18 +87,20 @@ export interface LinkableMachine {
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
   readonly connected: boolean;
+  /** Found on the user's T3 Connect account rather than saved in this client. */
+  readonly connectOnly: boolean;
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
-  /** This client's saved connection to it; null when it has none (link-through). */
+  /** This client's saved connection to it; null when it has none (T3 Connect only, link-through). */
   readonly saved: {
     readonly enabled: boolean;
     readonly connection: EnvironmentConnectionPresentation;
   } | null;
   /**
    * Where the client knows it answers, most preferred first: the addresses it
-   * reports, then its saved routes. The server keeps only those that answer as
-   * this machine. Empty for a machine reached only over SSH or loopback, which
-   * name this client's device.
+   * reports, then its saved routes, then its T3 Connect address. The server
+   * keeps only those that answer as this machine. Empty for a machine reached
+   * only over SSH or loopback, which name this client's device.
    */
   readonly urls: ReadonlyArray<string>;
 }
@@ -123,9 +112,10 @@ const isLoopbackUrl = (url: string) => {
 };
 
 /**
- * The catalog's machines other than the thread's own, in catalog order, then those only another
- * environment links to (`through`). `links` are the thread environment's; an expired one no
- * longer counts as linked.
+ * The catalog's machines other than the thread's own, in catalog order, then those only Onicode
+ * Connect knows. `links` are the thread environment's; an expired one no longer counts as
+ * linked. `connect` is what relay discovery found, and a server reaches a machine there as a
+ * browser does, so its Connect address is usable.
  */
 export function linkableMachines(input: {
   readonly environments: ReadonlyArray<
@@ -134,10 +124,7 @@ export function linkableMachines(input: {
   /** Null lists every machine, for a view that is not about one environment. */
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
-  readonly through?: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly label: string;
-  }>;
+  readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
@@ -148,36 +135,51 @@ export function linkableMachines(input: {
       const reported = (environment.serverConfig?.directEndpoints ?? []).map(
         (endpoint) => endpoint.httpBaseUrl,
       );
-      const routes = connectionRoutes(environment.entry).flatMap(
-        (route) => routeHttpBaseUrl(route) ?? [],
-      );
+      const routes = connectionRoutes(environment.entry).flatMap((route) => {
+        const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
+        return url === null ? [] : [url];
+      });
+      const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
       return {
         environmentId: environment.environmentId,
         label: environment.entry.target.label,
         machine: resolveEnvironmentMachineKind(environment.serverConfig),
         connected: environment.connection.phase === "connected",
+        connectOnly: false,
         linked: linkedIds.has(environment.environmentId),
         saved: { enabled: environment.entry.enabled, connection: environment.connection },
-        urls: [...new Set([...reported, ...routes])].filter((url) => !isLoopbackUrl(url)),
+        urls: [
+          ...new Set([
+            ...reported,
+            ...routes,
+            ...(connect === undefined ? [] : [connect.httpBaseUrl]),
+          ]),
+        ].filter((url) => !isLoopbackUrl(url)),
       };
     });
-  const listed = new Set([
-    input.threadEnvironmentId,
-    ...saved.map((machine) => machine.environmentId),
-  ]);
-  const unsaved = (input.through ?? [])
-    .filter((route) => !listed.has(route.environmentId))
-    .map((route): LinkableMachine => ({
-      environmentId: route.environmentId,
-      label: route.label,
-      machine: "server",
-      connected: false,
-      linked: linkedIds.has(route.environmentId),
-      saved: null,
-      // Where the other environment reaches it says nothing of where this one can.
-      urls: [],
-    }));
-  return [...saved, ...unsaved];
+  const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
+  const connectOnly = [...input.connect.values()]
+    .filter(
+      ({ environment }) =>
+        environment.environmentId !== input.threadEnvironmentId &&
+        !savedIds.has(environment.environmentId),
+    )
+    .map(({ environment, status }) => {
+      const descriptor = Option.getOrUndefined(status)?.descriptor;
+      return {
+        environmentId: environment.environmentId,
+        label: environment.label,
+        machine: resolveEnvironmentMachineKind(
+          descriptor === undefined ? null : { environment: descriptor },
+        ),
+        connected: false,
+        connectOnly: true,
+        linked: linkedIds.has(environment.environmentId),
+        saved: null,
+        urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
+      };
+    });
+  return [...saved, ...connectOnly];
 }
 
 const words = (text: string) =>
@@ -298,7 +300,7 @@ export type LinkPairing =
   | { readonly kind: "checking" }
   | {
       readonly kind: "unavailable";
-      readonly reason: "disabled" | "connecting" | "failed" | "offline" | "unsupported";
+      readonly reason: "disabled" | "connecting" | "approval" | "failed" | "offline";
     }
   | { readonly kind: "manual"; readonly denied: boolean };
 
@@ -351,16 +353,16 @@ export function staleLinkChoices(input: LinkPairingInput): {
 const automaticPairing = (input: LinkPairingInput): LinkPairing => {
   const saved = input.machine?.saved ?? null;
   if (saved === null) return { kind: "manual", denied: false };
-  const { connection } = saved;
-  if (connection.phase === "unsupported") return { kind: "unavailable", reason: "unsupported" };
   if (!saved.enabled) return { kind: "unavailable", reason: "disabled" };
+  const { connection } = saved;
   if (connection.phase !== "connected") {
     return {
       kind: "unavailable",
-      reason:
-        connection.phase === "connecting"
+      reason: connection.awaitingApproval
+        ? "approval"
+        : connection.phase === "connecting"
           ? "connecting"
-          : connection.phase === "error"
+          : connection.phase === "error" || connection.phase === "unsupported"
             ? "failed"
             : "offline",
     };
@@ -395,17 +397,17 @@ export function linkPairingNotice(
       };
     case "connecting":
       return { title: resolve(msg`Connecting to ${{ target }}…`), detail: null, reconnect: false };
+    case "approval":
+      return {
+        title: resolve(msg`${{ target }} has not approved this device yet.`),
+        detail: error,
+        reconnect: false,
+      };
     case "failed":
       return {
         title: resolve(msg`Could not connect to ${{ target }}.`),
         detail: error,
         reconnect: true,
-      };
-    case "unsupported":
-      return {
-        title: resolve(msg`Could not connect to ${{ target }}.`),
-        detail: error,
-        reconnect: false,
       };
     case "offline":
       return {

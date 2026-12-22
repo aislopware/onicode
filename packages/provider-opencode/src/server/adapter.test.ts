@@ -151,12 +151,6 @@ const isErrSess = (e: { providerSession: { status: string } }) =>
 const setUserTools = Effect.fn("setUserTools")(function* (
   threadId: ThreadId,
   tools: Partial<McpProviderSessionTools>,
-  extra?: Partial<
-    Pick<
-      Parameters<McpProviderSessions.McpProviderSessions["Service"]["set"]>[0],
-      "computerMcpServer"
-    >
-  >,
 ) {
   yield* (yield* McpProviderSessions.McpProviderSessions).set({
     environmentId: EnvironmentId.make("environment-opencode-test"),
@@ -167,7 +161,6 @@ const setUserTools = Effect.fn("setUserTools")(function* (
     authorizationHeader: "Bearer test",
     browserToolsAvailable: false,
     tools: { ...EMPTY_MCP_PROVIDER_SESSION_TOOLS, ...tools },
-    ...extra,
   });
 });
 
@@ -1027,23 +1020,19 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
   );
 
   it.effect(
-    "adds Onicode's MCP servers, never the user's, only to owned servers and normalizes running usage and overflow",
+    "adds user MCP servers only to owned servers and normalizes running usage and overflow",
     () =>
       Effect.gen(function* () {
         const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
           const added: Array<string> = [];
-          yield* setUserTools(
-            ThreadId.make(`thread-opencode-${suffix}`),
-            {
-              servers: [
-                {
-                  name: "reports",
-                  transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
-                },
-              ],
-            },
-            { computerMcpServer: { command: "onicode-computer", args: [], env: {} } },
-          );
+          yield* setUserTools(ThreadId.make(`thread-opencode-${suffix}`), {
+            servers: [
+              {
+                name: "reports",
+                transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
+              },
+            ],
+          });
           yield* openHarness({
             suffix,
             ...(owned ? { exitCode: Effect.never } : {}),
@@ -1058,7 +1047,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           });
           return added;
         });
-        assert.deepEqual(yield* register("mcp-owned", true), ["onicode", "computer"]);
+        assert.deepEqual(yield* register("mcp-owned", true), ["onicode", "reports"]);
         assert.deepEqual(yield* register("mcp-ext", false), []);
 
         const enabled = yield* Ref.make(true);
@@ -3047,13 +3036,13 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       idleDuringAdmission: true,
     });
 
-    const [t1, syn, turn3] = [
+    const [t1, syn, onicode] = [
       pTurn("turn:1", 1, "msg-user-1"),
       pTurn("turn:2", 2, null),
       pTurn("turn:3", 3, "msg-user-3"),
     ];
-    assert.equal(openCodeBoundaryAfterProviderTurn([turn3, t1, syn], t1.id), "msg-user-3");
-    assert.isUndefined(openCodeBoundaryAfterProviderTurn([t1, syn, turn3], turn3.id));
+    assert.equal(openCodeBoundaryAfterProviderTurn([onicode, t1, syn], t1.id), "msg-user-3");
+    assert.isUndefined(openCodeBoundaryAfterProviderTurn([t1, syn, onicode], onicode.id));
   });
 });
 

@@ -1,13 +1,11 @@
 import { EnvironmentMachineKind } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 
 import * as ProcessRunner from "../processRunner.ts";
-
-const isEnvironmentMachineKind = Schema.is(EnvironmentMachineKind);
 
 const DMI_ROOT = "/sys/class/dmi/id";
 const KERNEL_RELEASE_PATH = "/proc/sys/kernel/osrelease";
@@ -146,79 +144,20 @@ const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () 
   return machineKindFromDmi({ chassisType, sysVendor, productName });
 });
 
-// Firmware fields a board vendor never filled in.
-const PLACEHOLDER_MODEL =
-  /^(to be filled by o\.e\.m\.|system (product name|manufacturer|version)|default string|not (specified|applicable)|none|unknown|o\.e\.m\.)$/i;
-
-function modelFromVendorAndProduct(
-  vendor: string | null,
-  product: string | null,
-  version: string | null = null,
-): string | null {
-  const real = (value: string | null) =>
-    value === null || PLACEHOLDER_MODEL.test(value) ? null : value;
-  const maker = real(vendor);
-  // Lenovo puts the machine type in the product name and the marketing name in the version.
-  const name = (maker?.toLowerCase() === "lenovo" ? real(version) : null) ?? real(product);
-  if (name === null) return maker;
-  return maker === null || name.toLowerCase().startsWith(maker.toLowerCase())
-    ? name
-    : `${maker} ${name}`;
-}
-
-const detectDarwinMachineModel = Effect.fn("detectDarwinMachineModel")(function* () {
-  const ioreg = yield* runProbe({ command: "ioreg", args: ["-rd1", "-n", "product"] });
-  return (
-    ioreg?.match(/"product-name"\s*=\s*<"([^"]+)">/)?.[1] ??
-    (yield* runProbe({ command: "sysctl", args: ["-n", "hw.model"] }))
-  );
-});
-
-const detectLinuxMachineModel = Effect.fn("detectLinuxMachineModel")(function* () {
-  const [sysVendor, productName, productVersion] = yield* Effect.all([
-    readOptionalFile(`${DMI_ROOT}/sys_vendor`),
-    readOptionalFile(`${DMI_ROOT}/product_name`),
-    readOptionalFile(`${DMI_ROOT}/product_version`),
-  ]);
-  return (
-    modelFromVendorAndProduct(sysVendor, productName, productVersion) ??
-    // Boards without DMI, such as a Raspberry Pi, name themselves in the device tree.
-    normalize((yield* readOptionalFile("/proc/device-tree/model"))?.replaceAll("\0", ""))
-  );
-});
-
-const detectWindowsMachineModel = Effect.fn("detectWindowsMachineModel")(function* () {
-  const bios = yield* runProbe({
-    command: windowsSystem32Path(yield* HostProcess.Environment, "reg.exe"),
-    args: ["query", "HKLM\\HARDWARE\\DESCRIPTION\\System\\BIOS"],
-  });
-  const value = (name: string) =>
-    normalize(new RegExp(`^\\s*${name}\\s+REG_SZ\\s+(.+)$`, "m").exec(bios ?? "")?.[1]);
-  return modelFromVendorAndProduct(value("SystemManufacturer"), value("SystemProductName"));
-});
-
-/** The machine's marketing or vendor name, such as "Mac mini (2024)"; null when it has none. */
-export const detectServerEnvironmentMachineModel = Effect.fn("detectServerEnvironmentMachineModel")(
-  function* () {
-    const platform = yield* HostProcess.Platform;
-    switch (platform) {
-      case "darwin":
-        return yield* detectDarwinMachineModel();
-      case "linux":
-        return yield* detectLinuxMachineModel();
-      case "win32":
-        return yield* detectWindowsMachineModel();
-      default:
-        return null;
-    }
-  },
-);
+// Overrides detection, e.g. for staged demos on a VM that should read as a laptop.
+const machineKindOverride = Config.schema(
+  EnvironmentMachineKind,
+  "ONICODE_ENVIRONMENT_MACHINE_KIND",
+).pipe(Config.option);
 
 export const detectServerEnvironmentMachineKind = Effect.fn("detectServerEnvironmentMachineKind")(
   function* () {
-    // Staged demos and scenario captures set it so a VM reads as, say, a laptop.
-    const override = (yield* HostProcess.Environment).ONICODE_ENVIRONMENT_MACHINE_KIND?.trim();
-    if (isEnvironmentMachineKind(override)) return override;
+    const override = yield* machineKindOverride.pipe(
+      Effect.orElseSucceed(() => Option.none<EnvironmentMachineKind>()),
+    );
+    if (Option.isSome(override)) {
+      return override.value;
+    }
     const platform = yield* HostProcess.Platform;
     switch (platform) {
       case "darwin":

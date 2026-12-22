@@ -1,6 +1,7 @@
+import { sha256 } from "@noble/hashes/sha2";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { getMessages, setLocale } from "gt-react";
-import { sha256 } from "@noble/hashes/sha2.js";
+import JSZip from "jszip";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -8,7 +9,6 @@ import {
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
 } from "./openVsxThemes";
-import { zipFixture } from "../test/zip";
 
 const ASSET_ROOT = "https://open-vsx.org/api/demo/theme/1.0.0/file";
 const EXTENSION: OpenVsxThemeExtension = {
@@ -38,13 +38,10 @@ async function serveExtension(
     license: "MIT",
     contributes: { themes },
   };
-  const packageBytes = zipFixture({
-    "extension/package.json": JSON.stringify(manifest),
-    ...Object.fromEntries(
-      Object.entries(files).map(([path, contents]) => [`extension/${path}`, contents]),
-    ),
-  });
-  const checksum = [...sha256(packageBytes)]
+  const zip = new JSZip().file("extension/package.json", JSON.stringify(manifest));
+  for (const [path, contents] of Object.entries(files)) zip.file(`extension/${path}`, contents);
+  const packageBytes = await zip.generateAsync({ type: "arraybuffer" });
+  const checksum = [...sha256(new Uint8Array(packageBytes))]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
   vi.stubGlobal(
@@ -53,7 +50,7 @@ async function serveExtension(
       const url = String(input);
       if (url === EXTENSION.manifestUrl) return new Response(JSON.stringify(manifest));
       if (url === EXTENSION.sha256Url) return new Response(checksum);
-      return new Response(packageBytes.slice());
+      return new Response(packageBytes);
     }),
   );
   return { [Symbol.dispose]: () => vi.unstubAllGlobals() };

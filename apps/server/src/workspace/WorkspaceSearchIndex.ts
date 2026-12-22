@@ -41,11 +41,6 @@ import { scoreSubsequenceMatch } from "@onicode/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
-import {
-  LINK_PROBE_CROWDED,
-  MAX_PENDING_LINK_TARGET_PROBES,
-  resolveLinkTargetOrCrowded,
-} from "./linkTargets.ts";
 
 // fff-node's native library stays external; single-executables require disk packages instead of importing them.
 const requireForFff = NodeModule.createRequire(import.meta.url);
@@ -87,9 +82,6 @@ const SYMLINK_SCAN_CONCURRENCY = 16;
 const IGNORE_FILE_PATH = /(^|[\\/])\.(git)?ignore$/;
 // A scan no watcher can invalidate is reused this long, so typing does not rescan every folder.
 const UNWATCHED_SYMLINK_SCAN_TTL_MS = 2_000;
-// A watched scan whose only gap is a link on a stalled mount waits longer, so each rescan does
-// not tie up link probes on the same unanswered target.
-const UNANSWERED_LINK_SCAN_TTL_MS = 30_000;
 // A rescan that outlasts this leaves the read on the previous scan.
 const SYMLINK_RESCAN_WAIT = "5 millis";
 // Each page is a synchronous native call; small pages let searches run between them.
@@ -196,7 +188,7 @@ function parentPathOf(input: string): string | undefined {
 
 function toProjectEntry(item: MixedItem, hostIsWindows: boolean): ProjectEntry | null {
   const normalizedPath = trimDirectorySeparator(toPosixPath(item.item.relativePath, hostIsWindows));
-  if (!normalizedPath || normalizedPath.trim().length === 0) {
+  if (!normalizedPath) {
     return null;
   }
 
@@ -208,16 +200,12 @@ function toProjectEntry(item: MixedItem, hostIsWindows: boolean): ProjectEntry |
 
 function toFileEntry(item: FileItem, hostIsWindows: boolean): ProjectEntry | null {
   const normalizedPath = trimDirectorySeparator(toPosixPath(item.relativePath, hostIsWindows));
-  return normalizedPath && normalizedPath.trim().length > 0
-    ? { path: normalizedPath, kind: "file" }
-    : null;
+  return normalizedPath ? { path: normalizedPath, kind: "file" } : null;
 }
 
 function toDirectoryEntry(item: DirItem, hostIsWindows: boolean): ProjectEntry | null {
   const normalizedPath = trimDirectorySeparator(toPosixPath(item.relativePath, hostIsWindows));
-  return normalizedPath && normalizedPath.trim().length > 0
-    ? { path: normalizedPath, kind: "directory" }
-    : null;
+  return normalizedPath ? { path: normalizedPath, kind: "directory" } : null;
 }
 
 function isLoneFuzzyPath(query: string): boolean {
@@ -330,180 +318,14 @@ function isGrepFilterWord(word: string): boolean {
   return word.endsWith("/") || word.startsWith("type:") || isGrepGlob(word);
 }
 
-const WHITE_SPACE_CHAR = /\p{White_Space}/u;
-const BRACED_PROPERTY_ESCAPE = /^\\[pP]\{[^}]*(?:\}|$)/;
-const COUNTED_QUANTIFIER =
-  /^\{\p{White_Space}*\d+\p{White_Space}*(?:,\p{White_Space}*\d*\p{White_Space}*)?\}/u;
-const INLINE_FLAG_GROUP = /^\(\?([A-Za-z-]+)([):])/;
-const SPACED_GROUP_HEADER = /^\(\?(?:P?<[^>\n)]*(?:>|$)|[A-Za-z-\p{White_Space}]+(?:[):]|$))/u;
-
-function escapeRegexWhitespaceChar(ch: string): string {
-  const code = ch.codePointAt(0)!;
-  return code <= 0x7f ? `\\x${code.toString(16).padStart(2, "0")}` : `\\u{${code.toString(16)}}`;
-}
-
-function nextFreeSpacingState(flags: string, current: boolean): boolean {
-  const dash = flags.indexOf("-");
-  const enabled = dash === -1 ? flags : flags.slice(0, dash);
-  const disabled = dash === -1 ? "" : flags.slice(dash + 1);
-  if (enabled.includes("x")) return true;
-  if (disabled.includes("x")) return false;
-  return current;
-}
-
-// Collapses an all-filter regex into one whitespace-free token so fff neither splits spaces/tabs
-// nor extracts later filter-shaped words, while respecting `[...]`, `(?x)` scopes, `#` comments,
-// and spaced `{ m , n }` counted quantifiers.
-function collapseAllFilterRegexToken(core: string): string {
-  let result = "";
-  let bracketDepth = 0;
-  let canNegate = false;
-  let literalClose = false;
-  const freeSpacingStack = [false];
-  const isFreeSpacing = () => freeSpacingStack[freeSpacingStack.length - 1]!;
-
-  for (let index = 0; index < core.length;) {
-    const ch = codePointAt(core, index)!;
-    if (ch === "\\") {
-      const propertyEscape = BRACED_PROPERTY_ESCAPE.exec(core.slice(index));
-      if (propertyEscape !== null) {
-        result += propertyEscape[0].replace(/\p{White_Space}+/gu, "");
-        if (bracketDepth > 0) {
-          canNegate = false;
-          literalClose = false;
-        }
-        index += propertyEscape[0].length;
-        continue;
-      }
-      const next = codePointAt(core, index + 1);
-      if (next === undefined) {
-        result += "\\";
-        break;
-      }
-      // Consume `{` with `\x{`/`\u{`/`\U{`/`\b{`/`\B{` so it isn't mistaken for a spaced repetition,
-      // while letting the main loop handle inner whitespace according to active `(?x)` mode.
-      const braced = "xuUbB".includes(next) && core[index + 2] === "{";
-      result += braced
-        ? `\\${next}{`
-        : WHITE_SPACE_CHAR.test(next)
-          ? escapeRegexWhitespaceChar(next)
-          : `\\${next}`;
-      if (bracketDepth > 0) {
-        canNegate = false;
-        literalClose = false;
-      }
-      index += 1 + next.length + (braced ? 1 : 0);
-      continue;
-    }
-
-    if (isFreeSpacing() && ch === "#") {
-      // fff converts literal `\n` to LF before regex compilation, so either ends a `#` comment.
-      const newline = core.indexOf("\n", index + 1);
-      const escapedNewline = core.indexOf("\\n", index + 1);
-      const newlineEnd = newline === -1 ? core.length : newline + 1;
-      const escapedEnd = escapedNewline === -1 ? core.length : escapedNewline + 2;
-      index = Math.min(newlineEnd, escapedEnd);
-      continue;
-    }
-
-    if (WHITE_SPACE_CHAR.test(ch)) {
-      if (!isFreeSpacing()) {
-        result += escapeRegexWhitespaceChar(ch);
-        if (bracketDepth > 0) {
-          canNegate = false;
-          literalClose = false;
-        }
-      }
-      index += ch.length;
-      continue;
-    }
-
-    if (bracketDepth > 0) {
-      if (canNegate && ch === "^") {
-        canNegate = false;
-      } else if (literalClose && ch === "]") {
-        canNegate = false;
-        literalClose = false;
-      } else if (ch === "[") {
-        bracketDepth += 1;
-        canNegate = true;
-        literalClose = true;
-      } else {
-        canNegate = false;
-        literalClose = false;
-        if (ch === "]") {
-          bracketDepth -= 1;
-        }
-      }
-      result += ch;
-      index += ch.length;
-      continue;
-    }
-
-    if (ch === "[") {
-      bracketDepth = 1;
-      canNegate = true;
-      literalClose = true;
-      result += ch;
-      index += 1;
-      continue;
-    }
-
-    if (ch === "{") {
-      const counted = COUNTED_QUANTIFIER.exec(core.slice(index));
-      if (counted !== null) {
-        result += counted[0].replace(/\p{White_Space}+/gu, "");
-        index += counted[0].length;
-        continue;
-      }
-    }
-
-    if (ch === "(") {
-      const flagMatch = INLINE_FLAG_GROUP.exec(core.slice(index));
-      if (flagMatch !== null) {
-        const next = nextFreeSpacingState(flagMatch[1]!, isFreeSpacing());
-        if (flagMatch[2] === ")") {
-          freeSpacingStack[freeSpacingStack.length - 1] = next;
-        } else {
-          freeSpacingStack.push(next);
-        }
-        result += flagMatch[0];
-        index += flagMatch[0].length;
-        continue;
-      }
-      const spacedGroup = SPACED_GROUP_HEADER.exec(core.slice(index));
-      if (spacedGroup !== null) {
-        if (!spacedGroup[0].endsWith(")")) {
-          freeSpacingStack.push(isFreeSpacing());
-        }
-        result += spacedGroup[0].replace(/\p{White_Space}/gu, escapeRegexWhitespaceChar);
-        index += spacedGroup[0].length;
-        continue;
-      }
-      freeSpacingStack.push(isFreeSpacing());
-    } else if (ch === ")" && freeSpacingStack.length > 1) {
-      freeSpacingStack.pop();
-    }
-
-    result += ch;
-    index += ch.length;
-  }
-  return result;
-}
-
 function buildCaseInsensitiveRegexQuery(query: string): string {
-  const words = [...query.matchAll(/[^\p{White_Space}]+/gu)];
-  if (words.length === 0) return query;
-  const searchWord = words.find(([word]) => !isGrepFilterWord(word));
-  if (searchWord !== undefined) {
-    const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
-    return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
-  }
-  const first = words[0]!;
-  const last = words.at(-1)!;
-  const body = collapseAllFilterRegexToken(query.slice(first.index, last.index + last[0].length));
-  const prefix = isGrepFilterWord(`(?i)${body}`) ? String.raw`\x00{0}(?i)` : "(?i)";
-  return `${query.slice(0, first.index)}${prefix}${body}${query.slice(last.index + last[0].length)}`;
+  const words = [...query.matchAll(/\S+/g)];
+  // fff greps a lone `src/` or `/src` folder word as text.
+  const lonePath = words.length === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(words[0]![0]);
+  const searchWord = lonePath ? words[0] : words.find(([word]) => !isGrepFilterWord(word));
+  if (!searchWord) return query;
+  const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
+  return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
 }
 
 function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">): {
@@ -620,14 +442,14 @@ function buildWholeWordPrefilter(
 ): WholeWordPrefilter | undefined {
   if (!input.wholeWord || input.useRegex) return undefined;
   if (ASCII_WORD.test(input.query)) {
-    // `-u` keeps `i` to ASCII: plain search does not fold `ſ` or `K`. The edges are the
-    // Unicode ones, not `\b`, whose word characters differ.
-    const pattern = `(?${input.caseSensitive ? "" : "i"}-u)${WORD_START}${input.query}${WORD_END}`;
+    const flags = `${input.caseSensitive ? "" : "i"}-u`;
     return {
-      pattern,
+      // `-u` keeps `\b` and `i` to ASCII: plain search does not fold `ſ` or `K`, and any non-ASCII
+      // neighbour stays a candidate.
+      pattern: `(?${flags})\\b${input.query}\\b`,
       // No `u` flag: with it, `i` would fold `ſ` and `K` onto ASCII letters.
       word: new RegExp(input.query, input.caseSensitive ? "g" : "gi"),
-      exact: pattern,
+      exact: `${WORD_START}(?${flags}:${input.query})${WORD_END}`,
     };
   }
   if (!BARE_WORD.test(input.query)) return undefined;
@@ -872,10 +694,6 @@ interface ScannedDirectory {
   readonly links: ReadonlyArray<ProjectEntry>;
   /** Every symlink in the folder, including ones dropped for leaving the workspace. */
   readonly linkPaths: ReadonlyArray<string>;
-  /** False when a link's target, such as one on a stalled mount, did not answer in time. */
-  readonly linksAnswered: boolean;
-  /** True when a link went unasked because other probes held the pool until its time ran out. */
-  readonly linksCrowded: boolean;
   /** A nested repository (or the workspace's own), whose ignore rules own what is below it. */
   readonly isRepository: boolean;
   readonly ignoreFile: string | undefined;
@@ -900,6 +718,7 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
   const children = yield* Effect.promise(() =>
     NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => []),
   );
+  const links: ProjectEntry[] = [];
   const linkPaths: string[] = [];
   let isRepository = false;
   let ignoreFile: string | undefined;
@@ -910,40 +729,28 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
         .readFileString(path.join(cwd, directory, child.name))
         .pipe(Effect.orElseSucceed(() => undefined));
     }
-    if (child.isSymbolicLink()) linkPaths.push(joinEntryPath(directory, child.name));
-  }
-  // Concurrent, so a link on a stalled mount holds up its siblings for one timeout, not each.
-  const targets = yield* Effect.forEach(
-    linkPaths,
-    (entryPath) =>
-      resolveLinkTargetOrCrowded(path.join(cwd, entryPath), {
-        link: true,
-        within: { path, root },
-      }),
-    { concurrency: MAX_PENDING_LINK_TARGET_PROBES },
-  );
-  const linksAnswered = targets.every((target) => target !== undefined);
-  const linksCrowded = targets.includes(LINK_PROBE_CROWDED);
-  const links = linkPaths.flatMap((entryPath, index): ProjectEntry[] => {
-    const target = targets[index];
-    if (!target || target === LINK_PROBE_CROWDED || target.realPath === undefined) return [];
-    const relative = path.relative(root, target.realPath);
-    return relative === ".." ||
+    if (!child.isSymbolicLink()) continue;
+    const entryPath = joinEntryPath(directory, child.name);
+    linkPaths.push(entryPath);
+    const absolutePath = path.join(cwd, entryPath);
+    const target = yield* Effect.all([
+      fileSystem.realPath(absolutePath),
+      fileSystem.stat(absolutePath),
+    ]).pipe(Effect.orElseSucceed(() => undefined));
+    if (!target) continue;
+    const relative = path.relative(root, target[0]);
+    if (
+      relative === ".." ||
       relative.startsWith(`..${path.sep}`) ||
       path.isAbsolute(relative) ||
-      relative.split(path.sep).includes(".git")
-      ? []
-      : [{ path: entryPath, kind: target.kind }];
-  });
-  return {
-    directory,
-    links,
-    linkPaths,
-    linksAnswered,
-    linksCrowded,
-    isRepository,
-    ignoreFile,
-  } satisfies ScannedDirectory;
+      relative.split(path.sep).includes(".git") ||
+      (target[1].type !== "Directory" && target[1].type !== "File")
+    ) {
+      continue;
+    }
+    links.push({ path: entryPath, kind: target[1].type === "Directory" ? "directory" : "file" });
+  }
+  return { directory, links, linkPaths, isRepository, ignoreFile } satisfies ScannedDirectory;
 });
 
 /** Whether `entryPath` is `directory` itself or below it. */
@@ -978,9 +785,8 @@ function lowercasePlainWords(query: string): string {
 
 /**
  * Reads filter words out of a query the way fff does: bare `*.ext` words are case-insensitive
- * extensions ORed together, slash-less globs match the basename, slash-containing globs match the
- * whole path (with `*`/`?` stopping at `/` and `**` crossing `/`), and a leading `!` excludes paths
- * matching the rest of the word.
+ * extensions ORed together, other globs must each match the whole path, and a leading `!`
+ * excludes paths matching the rest of the word.
  */
 function parseGlobQuery(query: string) {
   const extensions: string[] = [];
@@ -1037,7 +843,6 @@ type GlobToken =
   | { readonly kind: "literal"; readonly value: string }
   | { readonly kind: "any"; readonly count: number }
   | { readonly kind: "star" }
-  | { readonly kind: "globstar" }
   | { readonly kind: "folders" }
   | { readonly kind: "alternatives"; readonly options: ReadonlyArray<ReadonlyArray<GlobToken>> };
 
@@ -1071,24 +876,18 @@ function minTokenLength(tokens: ReadonlyArray<GlobToken>): number {
   return total;
 }
 
-// fff 0.12 matches slash-less globs against the basename (`MATCH_BASENAME`) and keeps `*`/`?`
-// within a single path segment while `**` crosses `/`. Tracking every reachable path offset at
-// once keeps matching O(pattern * path), however many wildcards or braces a query has.
+// fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
+// typed glob costs its length times the path length, however many wildcards or braces it has.
 function globMatcher(glob: string): (path: string) => boolean {
-  const matchBasename = !glob.includes("/");
   const tokens = parseGlob(glob, 0, glob.length, 0);
-  if (tokens.length === 0) {
-    return (path) => (matchBasename ? path.slice(path.lastIndexOf("/") + 1) : path).length === 0;
-  }
+  if (tokens.length === 0) return (path) => path.length === 0;
   const firstToken = tokens[0]!;
   if (tokens.length === 1) {
     if (firstToken.kind === "literal") {
       const literal = firstToken.value;
-      return (path) => (matchBasename ? path.slice(path.lastIndexOf("/") + 1) : path) === literal;
+      return (path) => path === literal;
     }
-    if (firstToken.kind === "globstar" || (firstToken.kind === "star" && matchBasename)) {
-      return () => true;
-    }
+    if (firstToken.kind === "star") return () => true;
   }
   if (tokens.length === 2 && firstToken.kind === "folders" && tokens[1]!.kind === "literal") {
     const literal = tokens[1]!.value;
@@ -1119,8 +918,7 @@ function globMatcher(glob: string): (path: string) => boolean {
     rawSuffixOptions !== null &&
     (tokens.length === 1 || (tokens.length === 2 && foldedSuffixLiteral !== null))
   ) {
-    return (path) =>
-      rawSuffixOptions.includes(matchBasename ? path.slice(path.lastIndexOf("/") + 1) : path);
+    return (path) => rawSuffixOptions.includes(path);
   }
 
   const minLength = minTokenLength(tokens);
@@ -1140,21 +938,18 @@ function globMatcher(glob: string): (path: string) => boolean {
       : null;
   const bodyEnd = tokens.length - suffixTokenCount;
   const requiredSubstrings: string[] = [];
-  const isUnconstrainedWildcard = (kind: GlobToken["kind"]) =>
-    kind === "globstar" || (matchBasename && kind === "star");
-  let onlyUnconstrainedAndLiteral = true;
+  let onlyStarAndLiteral = true;
   for (let i = requiredPrefix !== null ? 1 : 0; i < bodyEnd; i += 1) {
     const token = tokens[i]!;
     if (token.kind === "literal") {
       if (token.value.length > 0) requiredSubstrings.push(token.value);
-    } else if (!isUnconstrainedWildcard(token.kind)) {
-      onlyUnconstrainedAndLiteral = false;
+    } else if (token.kind !== "star") {
+      onlyStarAndLiteral = false;
     }
   }
   const canMatchDirectly =
-    onlyUnconstrainedAndLiteral &&
-    (rawSuffixOptions === null ||
-      (bodyEnd > 0 && isUnconstrainedWildcard(tokens[bodyEnd - 1]!.kind)));
+    onlyStarAndLiteral &&
+    (rawSuffixOptions === null || (bodyEnd > 0 && tokens[bodyEnd - 1]!.kind === "star"));
   if (canMatchDirectly) {
     const suffixChoices = rawSuffixOptions;
     if (
@@ -1162,10 +957,9 @@ function globMatcher(glob: string): (path: string) => boolean {
       requiredSubstrings.length === 0 &&
       requiredSuffix !== null &&
       tokens.length === 2 &&
-      isUnconstrainedWildcard(firstToken.kind)
+      firstToken.kind === "star"
     ) {
-      return (path) =>
-        (matchBasename ? path.slice(path.lastIndexOf("/") + 1) : path).endsWith(requiredSuffix);
+      return (path) => path.endsWith(requiredSuffix);
     }
     if (
       requiredSuffix === null &&
@@ -1173,39 +967,37 @@ function globMatcher(glob: string): (path: string) => boolean {
       requiredSubstrings.length === 0 &&
       requiredPrefix !== null &&
       tokens.length === 2 &&
-      isUnconstrainedWildcard(lastToken.kind)
+      lastToken.kind === "star"
     ) {
-      return (path) =>
-        (matchBasename ? path.slice(path.lastIndexOf("/") + 1) : path).startsWith(requiredPrefix);
+      return (path) => path.startsWith(requiredPrefix);
     }
     return (path) => {
-      const target = matchBasename ? path.slice(path.lastIndexOf("/") + 1) : path;
-      if (target.length < minLength) return false;
+      if (path.length < minLength) return false;
       let pos = 0;
       if (requiredPrefix !== null) {
-        if (!target.startsWith(requiredPrefix)) return false;
+        if (!path.startsWith(requiredPrefix)) return false;
         pos = requiredPrefix.length;
       }
-      let maxEnd = target.length;
+      let maxEnd = path.length;
       if (requiredSuffix !== null) {
-        if (!target.endsWith(requiredSuffix)) return false;
-        maxEnd = target.length - requiredSuffix.length;
+        if (!path.endsWith(requiredSuffix)) return false;
+        maxEnd = path.length - requiredSuffix.length;
       } else if (suffixChoices !== null) {
         let matchedLength = -1;
         for (let i = 0; i < suffixChoices.length; i += 1) {
           const suffix = suffixChoices[i]!;
-          if (target.endsWith(suffix)) {
+          if (path.endsWith(suffix)) {
             matchedLength = suffix.length;
             break;
           }
         }
         if (matchedLength === -1) return false;
-        maxEnd = target.length - matchedLength;
+        maxEnd = path.length - matchedLength;
       }
       if (pos > maxEnd) return false;
       for (let i = 0; i < requiredSubstrings.length; i += 1) {
         const sub = requiredSubstrings[i]!;
-        const found = target.indexOf(sub, pos);
+        const found = path.indexOf(sub, pos);
         if (found === -1 || found + sub.length > maxEnd) return false;
         pos = found + sub.length;
       }
@@ -1238,7 +1030,7 @@ function globMatcher(glob: string): (path: string) => boolean {
     let rMax = max;
 
     for (const token of stepTokens) {
-      if (token.kind === "globstar") {
+      if (token.kind === "star") {
         if (rMin > 0) slab.fill(0, otherBase, otherBase + rMin);
         slab.fill(1, otherBase + rMin, otherBase + len);
         const prev = reachBase;
@@ -1250,18 +1042,7 @@ function globMatcher(glob: string): (path: string) => boolean {
       slab.fill(0, otherBase, otherBase + len);
       let nMin = -1;
       let nMax = -1;
-      if (token.kind === "star") {
-        let active = false;
-        for (let offset = rMin; offset <= pathLen; offset += 1) {
-          if (offset <= rMax && slab[reachBase + offset] === 1) active = true;
-          if (active) {
-            slab[otherBase + offset] = 1;
-            if (nMin === -1) nMin = offset;
-            nMax = offset;
-          }
-          if (offset < pathLen && path.charCodeAt(offset) === 47) active = false;
-        }
-      } else if (token.kind === "literal") {
+      if (token.kind === "literal") {
         const value = token.value;
         const vLen = value.length;
         const limit = pathLen - vLen;
@@ -1315,8 +1096,6 @@ function globMatcher(glob: string): (path: string) => boolean {
           const maxStart = rMax < limit ? rMax : limit;
           for (let offset = rMin; offset <= maxStart; offset += 1) {
             if (slab[reachBase + offset] === 1) {
-              const slash = path.indexOf("/", offset);
-              if (slash !== -1 && slash < offset + count) continue;
               const endOffset = offset + count;
               slab[otherBase + endOffset] = 1;
               if (nMin === -1) nMin = endOffset;
@@ -1367,45 +1146,44 @@ function globMatcher(glob: string): (path: string) => boolean {
   };
 
   return (path) => {
-    const target = matchBasename ? path.slice(path.lastIndexOf("/") + 1) : path;
-    if (target.length < minLength) return false;
+    if (path.length < minLength) return false;
     let pos = 0;
     if (requiredPrefix !== null) {
-      if (!target.startsWith(requiredPrefix)) return false;
+      if (!path.startsWith(requiredPrefix)) return false;
       pos = requiredPrefix.length;
     }
-    let maxEnd = target.length;
+    let maxEnd = path.length;
     if (requiredSuffix !== null) {
-      if (!target.endsWith(requiredSuffix)) return false;
-      maxEnd = target.length - requiredSuffix.length;
+      if (!path.endsWith(requiredSuffix)) return false;
+      maxEnd = path.length - requiredSuffix.length;
     } else if (requiredSuffixOptions !== null) {
       let matchedLength = -1;
       for (let i = 0; i < requiredSuffixOptions.length; i += 1) {
         const suffix = requiredSuffixOptions[i]!;
-        if (target.endsWith(suffix)) {
+        if (path.endsWith(suffix)) {
           matchedLength = suffix.length;
           break;
         }
       }
       if (matchedLength === -1) return false;
-      maxEnd = target.length - matchedLength;
+      maxEnd = path.length - matchedLength;
     }
     if (pos > maxEnd) return false;
     for (let i = 0; i < requiredSubstrings.length; i += 1) {
       const sub = requiredSubstrings[i]!;
-      const found = target.indexOf(sub, pos);
+      const found = path.indexOf(sub, pos);
       if (found === -1 || found + sub.length > maxEnd) return false;
       pos = found + sub.length;
     }
-    const len = target.length + 1;
+    const len = path.length + 1;
     if (len > stride) {
       stride = Math.max(len, 64);
       slab = new Uint8Array(stride * slotCount);
     }
     slab.fill(0, 0, len);
     slab[0] = 1;
-    const finalBase = matchTokens(tokens, target, 0, len, 0, 0, 0);
-    return finalBase !== -1 && slab[finalBase + target.length] === 1;
+    const finalBase = matchTokens(tokens, path, 0, len, 0, 0, 0);
+    return finalBase !== -1 && slab[finalBase + path.length] === 1;
   };
 }
 
@@ -1423,24 +1201,15 @@ function parseGlob(glob: string, start: number, end: number, braceDepth: number)
   };
   const pushStar = () => {
     flushLiteral();
-    const lastKind = tokens.at(-1)?.kind;
-    if (lastKind !== "star" && lastKind !== "globstar") {
+    if (tokens.at(-1)?.kind === "folders") tokens.pop();
+    if (tokens.at(-1)?.kind !== "star") {
       tokens.push({ kind: "star" });
-    }
-  };
-  const pushGlobstar = () => {
-    flushLiteral();
-    while (tokens.at(-1)?.kind === "folders" || tokens.at(-1)?.kind === "star") {
-      tokens.pop();
-    }
-    if (tokens.at(-1)?.kind !== "globstar") {
-      tokens.push({ kind: "globstar" });
     }
   };
   const pushFolders = () => {
     flushLiteral();
     const lastKind = tokens.at(-1)?.kind;
-    if (lastKind !== "globstar" && lastKind !== "folders") {
+    if (lastKind !== "star" && lastKind !== "folders") {
       tokens.push({ kind: "folders" });
     }
   };
@@ -1461,11 +1230,8 @@ function parseGlob(glob: string, start: number, end: number, braceDepth: number)
       pushFolders();
       index += 3;
     } else if (char === "*") {
-      let stars = 1;
-      while (index + stars < end && glob[index + stars] === "*") stars += 1;
-      if (stars > 1) pushGlobstar();
-      else pushStar();
-      index += stars;
+      pushStar();
+      index += 1;
     } else if (char === "?") {
       pushAny();
       index += 1;
@@ -1583,7 +1349,7 @@ function mergeSymlinkMatches(
   };
 }
 
-// Lists git-ignored paths (including .git/info/exclude and global excludes) for git-grep pass planning and fallback filtering.
+// fff applies .gitignore files only; Git also ignores paths from .git/info/exclude and the global excludes file.
 const listGitIgnoredPaths = Effect.fn("WorkspaceSearchIndex.listGitIgnoredPaths")(function* (
   vcsProcess: VcsProcess.VcsProcess["Service"],
   cwd: string,
@@ -1648,7 +1414,7 @@ function isIgnoredPath(
   hostIsWindows: boolean,
 ): boolean {
   const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
-  // Keep `.git` folders and linked-worktree/submodule `.git` files out across every walker/overlay path.
+  // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
   if (/(?:^|\/)\.git(?:\/|$)/.test(posixPath)) return true;
   if (ignoredPaths.size === 0) return false;
   let candidate: string | undefined = posixPath;
@@ -1936,7 +1702,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           "core.quotePath=false",
           "-c",
           "core.fsmonitor=false",
-          // The parser expects project-relative paths and no column unless `--column` asks.
           "-c",
           "grep.column=false",
           "-c",
@@ -2257,11 +2022,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     );
     const candidates = scanned.flatMap((directory) => directory.links);
     const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
-    const linksAnswered = scanned.every((directory) => directory.linksAnswered);
-    const linksCrowded = scanned.some((directory) => directory.linksCrowded);
-    if (candidates.length === 0) {
-      return { entries: candidates, linkPaths, indexComplete, linksAnswered, linksCrowded };
-    }
+    if (candidates.length === 0) return { entries: candidates, linkPaths, indexComplete };
 
     const ignoreFiles = scanned
       .flatMap(({ directory, ignoreFile }) =>
@@ -2299,8 +2060,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       ),
       linkPaths,
       indexComplete,
-      linksAnswered,
-      linksCrowded,
     };
   });
 
@@ -2356,17 +2115,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const result = yield* scanSymlinkEntries();
       lastSymlinkScan = result;
       knownLinkPaths = result.linkPaths;
-      // Without a watcher, before fff has seen every folder, or with a link left unanswered, the
-      // result is kept only for a while. A link that only waited behind busy probes is retried soon:
-      // a stuck one beside it answers again without taking a slot.
-      const settled = watched && result.indexComplete;
+      // Without a watcher, or before fff has seen every folder, the result is kept only briefly.
       lastSymlinkScanExpiresAt =
-        settled && result.linksAnswered && !result.linksCrowded
+        watched && result.indexComplete
           ? undefined
-          : (yield* Clock.currentTimeMillis) +
-            (settled && !result.linksAnswered && !result.linksCrowded
-              ? UNANSWERED_LINK_SCAN_TTL_MS
-              : UNWATCHED_SYMLINK_SCAN_TTL_MS);
+          : (yield* Clock.currentTimeMillis) + UNWATCHED_SYMLINK_SCAN_TTL_MS;
       return result;
     }).pipe(
       Effect.onExit((exit) =>

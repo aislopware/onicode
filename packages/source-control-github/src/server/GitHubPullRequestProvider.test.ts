@@ -74,10 +74,6 @@ it.effect.each([
   { status: 403, githubErrorTypes: [], reason: "forbidden" },
   { status: 503, githubErrorTypes: [], reason: "failed" },
   { status: 200, githubErrorTypes: ["FORBIDDEN"], reason: "forbidden" },
-  { status: 200, githubErrorTypes: ["INTERNAL"], reason: "failed" },
-  { status: 200, githubErrorTypes: ["FORBIDDEN", "NOT_FOUND"], reason: "forbidden" },
-  { status: 200, githubErrorTypes: ["FORBIDDEN", "INTERNAL"], reason: "failed" },
-  { status: 200, githubErrorTypes: ["FORBIDDEN", null], reason: "failed" },
 ])("classifies GitHub response $status as $reason", ({ status, githubErrorTypes, reason }) =>
   Effect.gen(function* () {
     const provider = yield* make.pipe(
@@ -605,7 +601,6 @@ describe("getChangeRequest commits", () => {
       });
 
       expect(detail.commits.map((commit) => commit.oid)).toEqual(["graphql-newest"]);
-      expect(detail.commitsTruncated).toBe(false);
       expect(detail.commits[0]).toMatchObject({
         messageHeadline: "the newest commit gh pr view drops",
         additions: 18,
@@ -628,44 +623,6 @@ describe("getChangeRequest commits", () => {
 });
 
 describe("getChangeRequestActivity", () => {
-  const dismissedReview = (body: string) => ({
-    id: "PRR_1",
-    kind: "review" as const,
-    author: { login: "macroscopeapp", name: null, avatarUrl: null },
-    body,
-    createdAt: "2026-07-03T00:00:00Z",
-    url: null,
-    path: null,
-    reviewState: "DISMISSED",
-  });
-  const threadComments: GitHubReviewThreadComments = {
-    comments: [],
-    dismissalsByReviewId: new Map([["PRR_1", "Dismissing prior approval to re-evaluate 9b66581"]]),
-    reviewThreads: [],
-    commentCount: 0,
-    truncated: false,
-    reviewThreadsTruncated: false,
-    reactions: [],
-    reactionsById: new Map(),
-    editedAtById: new Map([["PRR_1", "2026-07-04T00:00:00Z"]]),
-    reviewers: [],
-    avatarsByLogin: new Map(),
-    botLogins: new Set(["macroscopeapp"]),
-    commits: [],
-    viewer: { canUpdate: true, didAuthor: false },
-  };
-  const layerFor = (body: string) =>
-    Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
-      revalidateChecks: (_input, read) => read,
-      getPullRequestActivity: () =>
-        Effect.succeed({
-          author: null,
-          comments: [dismissedReview(body)],
-          commits: [],
-          truncated: false,
-        }),
-      listReviewThreadComments: () => Effect.succeed(threadComments),
-    });
   const readActivity = Effect.gen(function* () {
     const provider = yield* make;
     return yield* provider.getChangeRequestActivity({
@@ -675,21 +632,6 @@ describe("getChangeRequestActivity", () => {
       number: 7,
     });
   });
-
-  // An unclosed comment hides the rest of the body on GitHub too.
-  it.effect.each([
-    "<!-- Macroscope (Approvability) review body marker -->",
-    "<!-- Macroscope (Approvability) review body marker",
-  ])("fills a marker-only dismissed review with the timeline's reason: %s", (body) =>
-    readActivity.pipe(
-      Effect.map((activity) => {
-        expect(activity.comments[0]?.body).toBe("Dismissing prior approval to re-evaluate 9b66581");
-        expect(activity.comments[0]?.author?.isBot).toBe(true);
-        expect(activity.comments[0]?.editedAt).toBe("2026-07-04T00:00:00Z");
-      }),
-      Effect.provide(layerFor(body)),
-    ),
-  );
 
   const failingThreadRead = (error: GitHubPullRequestApi.GitHubPullRequestApiError) =>
     Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({

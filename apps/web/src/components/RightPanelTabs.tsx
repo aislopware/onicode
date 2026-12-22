@@ -13,11 +13,12 @@ import {
   type EnvironmentThreadShell,
 } from "@onicode/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
-import { useProjects, useServerConfig } from "~/state/entities";
+import { useProjects, useServerConfigs } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import type {
   ContextMenuItem,
   EnvironmentId,
+  IssueTrackerKind,
   PreviewSessionSnapshot,
   ProjectId,
   PullRequestState,
@@ -43,22 +44,22 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  BotIcon as Bot,
+  Bot,
   CircleDotIcon,
-  SmartphoneIcon as Smartphone,
-  ChevronDownIcon as ChevronDown,
-  ChevronLeftIcon as ChevronLeft,
-  ChevronRightIcon as ChevronRight,
-  FileDiffIcon as FileDiff,
-  FilesIcon as Files,
-  Globe2Icon as Globe2,
-  MessagesSquareIcon as MessagesSquare,
-  PlusIcon as Plus,
-  TerminalSquareIcon as TerminalSquare,
+  Smartphone,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  FileDiff,
+  Files,
+  Globe2,
+  MessagesSquare,
+  Plus,
+  TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
   WorkflowIcon,
-} from "~/icons";
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -74,13 +75,13 @@ import {
   useState,
 } from "react";
 
+import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
-import { issueSurfaceRef } from "~/lib/openIssueLink";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
-import { useIssueSummary } from "~/state/issues";
+import { issueEnvironment } from "~/state/issues";
 import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -103,7 +104,6 @@ import {
 } from "~/components/ui/menu";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { ScrollArea } from "~/components/ui/scroll-area";
-import { panelTabVariants } from "~/components/ui/panel-tab";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { faviconUrlForOrigin } from "@onicode/shared/favicon";
 import { useTheme } from "~/hooks/useTheme";
@@ -130,7 +130,6 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
-import { isImeKeyDown } from "../lib/imeKeyDown";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -566,7 +565,7 @@ function RightPanelEmptyState(props: {
       )}
     >
       <div className="w-full max-w-xs py-6">
-        <h3 className="mb-2 text-center text-xs font-medium text-muted-foreground">
+        <h3 className="mb-3 text-center font-medium text-foreground text-sm">
           <T>Open a surface</T>
         </h3>
         <div className="flex flex-col gap-0.5">
@@ -588,7 +587,7 @@ function RightPanelEmptyState(props: {
                   onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
                   className={cn(
-                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm outline-none transition-colors group-hover:bg-accent/60 focus-visible:outline-ring-inset",
+                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
                     isHighlighted(action) &&
                       "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                   )}
@@ -714,8 +713,8 @@ function PreviewFavicon({ capturedUrl, url }: { capturedUrl: string | null; url:
   return (
     <FaviconImage
       sources={[capturedUrl, publicProviderUrl]}
-      fallback={<Globe2 className="size-3.5 shrink-0" />}
-      className="size-3.5 shrink-0 rounded-sm object-contain"
+      fallback={<Globe2 className="size-3 shrink-0" />}
+      className="size-3 shrink-0 rounded-sm object-contain"
     />
   );
 }
@@ -762,20 +761,20 @@ function SurfaceIcon({
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
-      return <FileDiff className="size-3.5 shrink-0" />;
+      return <FileDiff className="size-3 shrink-0" />;
     case "files":
-      return <Files className="size-3.5 shrink-0" />;
+      return <Files className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
           pathValue={surface.relativePath}
           kind="file"
           theme={theme}
-          className="size-3.5"
+          className="size-3"
         />
       );
     case "terminal":
-      return <TerminalSquare className="size-3.5 shrink-0" />;
+      return <TerminalSquare className="size-3 shrink-0" />;
     case "pull-request":
       return (
         <PullRequestSurfaceIcon
@@ -785,11 +784,11 @@ function SurfaceIcon({
         />
       );
     case "pull-requests":
-      return <PullRequestGlyph.link className="size-3.5 shrink-0" />;
+      return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "subagents":
       return (
         <>
-          <Bot className="size-3.5 shrink-0" />
+          <Bot className="size-3 shrink-0" />
           {subagentsStatus ? (
             <span
               className={cn(
@@ -811,11 +810,11 @@ function SurfaceIcon({
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
-        <AppleIcon className="size-3.5 shrink-0" />
+        <AppleIcon className="size-3 shrink-0" />
       ) : surface.target?.platform === "android" ? (
-        <AndroidIcon className="size-3.5 shrink-0" />
+        <AndroidIcon className="size-3 shrink-0" />
       ) : (
-        <Smartphone className="size-3.5 shrink-0" />
+        <Smartphone className="size-3 shrink-0" />
       );
   }
 }
@@ -861,7 +860,7 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
   const Icon = isSubagent ? Bot : MessagesSquare;
   return (
     <>
-      <Icon className="size-3.5 shrink-0" />
+      <Icon className="size-3 shrink-0" />
       {state === null ? null : (
         <span
           className={cn(
@@ -885,16 +884,27 @@ function IssueSurfaceIcon({
 }) {
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
-  // The state is all an icon shows. A tab opened from a linked row or hover card finds the
-  // summary those read already.
-  const summary = useIssueSummary(resolvedEnvironmentId, issueSurfaceRef(surface));
-  if (summary === null) return <CircleDotIcon className="size-3.5 shrink-0" />;
-  const presentation = issueStatePresentation(summary.state);
+  const detail = useEnvironmentQuery(
+    resolvedEnvironmentId === null
+      ? null
+      : issueEnvironment.detail({
+          environmentId: resolvedEnvironmentId,
+          input: {
+            projectId: surface.projectId as ProjectId,
+            tracker: surface.tracker as IssueTrackerKind,
+            ...(surface.host ? { host: surface.host } : {}),
+            scope: surface.scope,
+            key: surface.key,
+          },
+        }),
+  ).data;
+  if (detail === null) return <CircleDotIcon className="size-3 shrink-0" />;
+  const presentation = issueStatePresentation(detail.state);
   return (
     <presentation.Icon
       role="img"
       aria-label={presentation.label}
-      className={cn("size-3.5 shrink-0", presentation.toneClassName)}
+      className={cn("size-3 shrink-0", presentation.toneClassName)}
     />
   );
 }
@@ -915,10 +925,11 @@ function PullRequestSurfaceIcon({
   const project = projects.find(
     (entry) => entry.environmentId === resolvedEnvironmentId && entry.id === surface.projectId,
   );
-  const capabilities = useServerConfig(
-    resolvedEnvironmentId,
-    (config) => config?.environment.capabilities,
-  );
+  const configs = useServerConfigs();
+  const capabilities =
+    resolvedEnvironmentId === null
+      ? undefined
+      : configs.get(resolvedEnvironmentId)?.environment.capabilities;
   const reference = resolvePullRequestReferenceHost(
     {
       projectId: surface.projectId as ProjectId,
@@ -951,7 +962,7 @@ function PullRequestSurfaceIcon({
   );
   const status = summary ?? seed ?? null;
   if (status === null) {
-    return <PullRequestGlyph.pullRequest className="size-3.5 shrink-0 text-muted-foreground" />;
+    return <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-muted-foreground" />;
   }
   const presentation = resolvePullRequestState(
     {
@@ -960,7 +971,7 @@ function PullRequestSurfaceIcon({
     },
     m,
   );
-  return <presentation.Icon className={cn("size-3.5 shrink-0", presentation.toneClassName)} />;
+  return <presentation.Icon className={cn("size-3 shrink-0", presentation.toneClassName)} />;
 }
 
 function tabSortingStrategy(selectionStart: number, selectionLength: number): SortingStrategy {
@@ -1126,7 +1137,7 @@ function RightPanelTab(
   const tabActivityState = sideChatState ?? subagentsTabState;
   const content = (
     <>
-      <span className="relative flex size-3.5 shrink-0 items-center justify-center">
+      <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
         <SurfaceIcon
           surface={surface}
           previewUrl={props.previewUrl}
@@ -1142,13 +1153,13 @@ function RightPanelTab(
             aria-hidden
           />
         ) : null}
-      </span>
+      </PanelTabCloseButton>
       {audio === "none" || !audioRuntimeTabId ? null : (
         <SharedTooltipTrigger
           render={
             <button
               type="button"
-              className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm outline-none hover:bg-accent focus-visible:outline-ring-inset"
+              className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
               aria-label={audio === "muted" ? gt`Unmute ${{ title }}` : gt`Mute ${{ title }}`}
               onClick={(event) => {
                 event.stopPropagation();
@@ -1179,7 +1190,7 @@ function RightPanelTab(
           onBlur={(event) => onFinishRename(surface.id, event.currentTarget.value)}
           onKeyDown={(event) => {
             event.stopPropagation();
-            if (isImeKeyDown(event.nativeEvent)) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Enter") event.currentTarget.blur();
             if (event.key === "Escape") {
               event.currentTarget.value = title;
@@ -1200,7 +1211,7 @@ function RightPanelTab(
                   onStartRename(surface.id);
                 }
               }}
-              className="flex min-w-0 flex-1 cursor-pointer items-center outline-none before:absolute before:-inset-px before:-z-10 before:rounded-(--control-radius)"
+              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
               aria-pressed={props.active || props.selected}
               aria-label={
                 tabActivityState === null
@@ -1214,10 +1225,7 @@ function RightPanelTab(
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
               <span
-                className={cn(
-                  "panel-tab-label min-w-0 flex-1 truncate text-left",
-                  isPreviewFileSurface(surface) && "italic",
-                )}
+                className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
                 dir={sideChatTitle === null ? undefined : textDirection(title)}
               >
                 {title}
@@ -1239,9 +1247,6 @@ function RightPanelTab(
           }
         />
       )}
-      {props.renaming ? null : (
-        <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)} />
-      )}
     </>
   );
   return (
@@ -1259,9 +1264,13 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        panelTabVariants({ active: props.active, selected: props.selected }),
-        "group/tab isolate max-w-40 min-w-18 cursor-pointer gap-1.5 pr-2.5 pl-2 motion-reduce:transition-[color,background-color]!",
+        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
+        props.active
+          ? "bg-accent text-foreground"
+          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+        props.selected &&
+          "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",
         props.selected &&
           !isDragging &&
           "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",
@@ -1279,7 +1288,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
-  const ownsDesktopTitleBar = props.mode === "inline";
+  const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -1824,7 +1833,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                           <Button
                             aria-label={gt`Add panel surface`}
                             className="shrink-0"
-                            size="icon-sm"
+                            size="icon-xs"
                             variant="ghost-muted"
                           />
                         }
@@ -1838,7 +1847,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     side="bottom"
                     disabled={addSurfaceMenuOpen}
                   >
-                    <Plus />
+                    <Plus className="size-3.5" />
                   </SharedTooltipTrigger>
                   <MenuPopup
                     align="start"

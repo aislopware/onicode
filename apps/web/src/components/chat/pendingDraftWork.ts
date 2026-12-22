@@ -1,6 +1,5 @@
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { countMovedQuestionImports } from "~/questionAttachments";
 import { toastManager } from "../ui/toast";
 import { invalidatePendingSubmit } from "./preparingComposerImages";
 
@@ -87,11 +86,7 @@ export function notifyIfDraftWorkPending(draftKey: string, resolve: MessageResol
       : {
           type: "info",
           title: resolve(msg("Still bringing attached context into this message.")),
-          // An attachment that followed a closed question here has no chip.
-          description:
-            countMovedQuestionImports(draftKey) > 0
-              ? resolve(msg("Send again when it's ready."))
-              : resolve(msg("Send again once its chip resolves.")),
+          description: resolve(msg("Send again once its chip resolves.")),
         },
   );
   return true;

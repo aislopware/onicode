@@ -8,11 +8,11 @@ import {
   type DesktopSnapShotSetupAction,
   type SnapShotShortcut,
 } from "@onicode/contracts";
-import { PlayIcon } from "~/icons";
+import { PlayIcon } from "lucide-react";
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useContext, useRef, useState } from "react";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 
 import { useClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
@@ -79,8 +79,6 @@ type ShortcutCheck =
       readonly shortcut: SnapShotShortcut;
       readonly savedShortcut: SnapShotShortcut;
       readonly availability: DesktopSnapShotShortcutAvailability;
-      /** A failed check, worded where it renders so it follows a language switch. */
-      readonly failure?: { readonly cause: unknown };
     };
 
 export function SnapShotSettings() {
@@ -99,17 +97,12 @@ export function SnapShotSettings() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const bridge = getDesktopSnapShotBridge();
   const registry = useContext(RegistryContext);
-  const { state, refreshError: refreshFailure } = useAtomValue(desktopSnapShotAtom);
+  const { state, refreshError: failure } = useAtomValue(desktopSnapShotAtom);
   const refreshError =
-    refreshFailure &&
-    snapShotSetupError(gt`Couldn't check capture setup`, refreshFailure.cause, messages);
+    failure &&
+    snapShotSetupError(messages(msg("Couldn't check capture setup")), failure.cause, messages);
   const [setupBusy, setSetupBusy] = useState(false);
-  const [setupFailure, setSetupError] = useState<{
-    readonly title: string;
-    readonly cause: unknown;
-  } | null>(null);
-  const setupError: SnapShotSetupError | null =
-    setupFailure && snapShotSetupError(setupFailure.title, setupFailure.cause, messages);
+  const [setupError, setSetupError] = useState<SnapShotSetupError | null>(null);
   // macOS can quit the app from a permission prompt; until the user opens or closes the wizard
   // themselves, a saved resume reopens it where it left off.
   const [resume] = useState(readSnapShotSetupResume);
@@ -125,8 +118,8 @@ export function SnapShotSettings() {
         : null;
   // The wizard shows errors inline; outside it there is nowhere to, so they become a toast.
   const reportSetupError = (title: string, error: unknown) => {
-    setSetupError({ title, cause: error });
     const report = snapShotSetupError(title, error, messages);
+    setSetupError(report);
     if (!wizard)
       toastManager.add({ type: "error", title: report.title, description: report.message });
   };
@@ -241,8 +234,13 @@ export function SnapShotSettings() {
         status: "checked",
         shortcut,
         savedShortcut,
-        availability: { available: false, message: "" },
-        failure: { cause: error },
+        availability: {
+          available: false,
+          message:
+            error instanceof Error
+              ? (thrownErrorMessage(error, messages) ?? error.message)
+              : gt`Could not check this shortcut.`,
+        },
       });
     }
   };
@@ -261,13 +259,12 @@ export function SnapShotSettings() {
       shortcutCheckIdRef.current++;
       setShortcutCheck({ status: "idle", availability: null });
     },
-    onError: (cause) =>
+    onError: (message) =>
       setShortcutCheck({
         status: "checked",
         shortcut: candidate,
         savedShortcut,
-        availability: { available: false, message: "" },
-        failure: { cause },
+        availability: { available: false, message },
       }),
   });
 
@@ -280,12 +277,7 @@ export function SnapShotSettings() {
         : shortcutCheck.availability
           ? shortcutCheck.availability.available
             ? gt`Ready to save.`
-            : shortcutCheck.status !== "checked" || shortcutCheck.failure === undefined
-              ? shortcutCheck.availability.message
-              : shortcutCheck.failure.cause instanceof Error
-                ? (thrownErrorMessage(shortcutCheck.failure.cause, messages) ??
-                  shortcutCheck.failure.cause.message)
-                : gt`Could not check this shortcut.`
+            : shortcutCheck.availability.message
           : state?.mode === "portal" &&
               !state.shortcutLabel &&
               isModifierPairShortcut(displayShortcut)

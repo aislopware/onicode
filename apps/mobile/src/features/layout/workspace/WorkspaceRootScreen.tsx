@@ -1,4 +1,3 @@
-import type { EnvironmentId } from "@onicode/contracts";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { isSharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
@@ -51,7 +50,7 @@ import {
   useSidebarWorkspaceTabs,
   useSystemWorkspaceTabBar,
 } from "./useSystemWorkspaceTabBar";
-import { openEnvironmentSettings } from "../../settings/settings-navigation";
+import { openSettings } from "../../settings/settings-navigation";
 import { holdLaunchSplashForHomeRows } from "../../home/home-launch-splash";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
@@ -60,7 +59,7 @@ const releaseLaunchSplash = holdLaunchSplashForHomeRows();
 
 function WorkspaceRootTitle(props: {
   readonly columnWidth: number;
-  readonly onOpenEnvironments: (environmentId?: EnvironmentId) => void;
+  readonly onOpenEnvironments: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -124,7 +123,7 @@ function WorkspaceRootContent() {
   const renderHeaderTitle = () => (
     <WorkspaceRootTitle
       columnWidth={width}
-      onOpenEnvironments={(environmentId) => openEnvironmentSettings(navigation, environmentId)}
+      onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
     />
   );
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];

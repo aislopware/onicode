@@ -52,19 +52,8 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
 };
 
 interface Options {
-  /** The headless shell's persistent profiles. */
   readonly profilesDir: string;
-  /**
-   * Each installed browser's profiles, in a folder named for its app. Kept apart from the
-   * shell's, which can be an older Chromium than one that wrote a profile.
-   */
-  readonly browserProfilesDir: string;
-  /** The Chromium to launch; its version names Chrome in the browser's own user agent. */
-  readonly executable: () => Promise<{
-    readonly path: string;
-    readonly version: string;
-    readonly app?: string;
-  }>;
+  readonly executable: () => Promise<string>;
   /**
    * A path that starts `executable`, such as one that moves Chrome out of the server's cgroup.
    * Released after the whole launch call, since Playwright retries the same path after a glibc race.
@@ -74,13 +63,13 @@ interface Options {
   ) => Promise<{ readonly path: string; readonly release: () => Promise<void> } | undefined>;
   readonly diagnose?: (executable: string, cause: unknown) => Promise<unknown>;
   readonly env?: NodeJS.ProcessEnv;
-  /** Names the host in the browser's own user agent, which is all a service worker ever sends. */
-  readonly platform: NodeJS.Platform;
+  /** Names Chrome in the browser's own user agent, which is all a service worker ever sends. */
+  readonly chrome: { readonly version: string; readonly platform: NodeJS.Platform };
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
   readonly browserType?: Pick<BrowserType, "launch" | "launchPersistentContext">;
-  readonly fs?: Pick<typeof NodeFSP, "mkdir" | "rm" | "readdir">;
+  readonly fs?: Pick<typeof NodeFSP, "mkdir" | "rm">;
 }
 
 const UA_PLATFORMS: Partial<Record<NodeJS.Platform, string>> = {
@@ -98,9 +87,9 @@ const UA_SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
 
 const chromeToken = (major: string) => `Chrome/${major}.0.0.0`;
 
-const chromeUserAgent = (version: string, platform: NodeJS.Platform) => {
-  const major = /^\d+/.exec(version)?.[0];
-  const system = UA_SYSTEMS[platform];
+const chromeUserAgent = (chrome: Options["chrome"]) => {
+  const major = /^\d+/.exec(chrome.version)?.[0];
+  const system = UA_SYSTEMS[chrome.platform];
   return major && system
     ? `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) ${chromeToken(major)} Safari/537.36`
     : null;
@@ -146,11 +135,6 @@ export const presentAsChrome = async (
   if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
 };
 
-const profileFolder = (profileId: string) => {
-  const encoded = encodeURIComponent(profileId);
-  return profileId === "." || profileId === ".." ? encoded.replaceAll(".", "%2E") : encoded;
-};
-
 export class ServerBrowserContexts {
   private readonly options: Options;
   private readonly contexts = new Map<string, Promise<BrowserContext>>();
@@ -173,13 +157,12 @@ export class ServerBrowserContexts {
   }
 
   private async launchOptions() {
-    const { path: executable, version, app } = await this.options.executable();
+    const executable = await this.options.executable();
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
-    const userAgent = chromeUserAgent(version, this.options.platform);
+    const userAgent = chromeUserAgent(this.options.chrome);
     return {
       executable,
-      app,
       env,
       args: [
         "--disable-gpu",
@@ -209,7 +192,7 @@ export class ServerBrowserContexts {
 
   private sharedBrowser() {
     if (!this.browser) {
-      const launched = this.launchOptions().then(async ({ executable, app: _app, ...options }) => {
+      const launched = this.launchOptions().then(async ({ executable, ...options }) => {
         const chromium = this.chromium();
         const browser = await this.launch(executable, (executablePath) =>
           chromium.launch({ ...options, executablePath }),
@@ -294,9 +277,9 @@ export class ServerBrowserContexts {
     if (isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID) {
       return this.sharedContext(contextOptions);
     }
-    const { executable, app, ...options } = await this.launchOptions();
-    const directory = this.profileDirectory(profileId, app);
+    const directory = this.profileDirectory(profileId);
     await this.fs().mkdir(directory, { recursive: true });
+    const { executable, ...options } = await this.launchOptions();
     const chromium = this.chromium();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
@@ -309,12 +292,11 @@ export class ServerBrowserContexts {
     return context;
   }
 
-  private profileDirectory(profileId: string, app?: string) {
+  private profileDirectory(profileId: string) {
+    const encoded = encodeURIComponent(profileId);
     return NodePath.join(
-      app === undefined
-        ? this.options.profilesDir
-        : NodePath.join(this.options.browserProfilesDir, encodeURIComponent(app)),
-      profileFolder(profileId),
+      this.options.profilesDir,
+      profileId === "." || profileId === ".." ? encoded.replaceAll(".", "%2E") : encoded,
     );
   }
 
@@ -355,28 +337,7 @@ export class ServerBrowserContexts {
         const context = await pending.catch(() => undefined);
         await context?.close();
       }
-      const apps = await this.fs()
-        .readdir(this.options.browserProfilesDir, {
-          withFileTypes: true,
-        })
-        .catch((cause: NodeJS.ErrnoException) => {
-          if (cause.code === "ENOENT") return [];
-          throw cause;
-        });
-      const roots = [
-        this.options.profilesDir,
-        ...apps
-          .filter((entry) => entry.isDirectory())
-          .map((entry) => NodePath.join(this.options.browserProfilesDir, entry.name)),
-      ];
-      await Promise.all(
-        roots.map((root) =>
-          this.fs().rm(NodePath.join(root, profileFolder(profileId)), {
-            recursive: true,
-            force: true,
-          }),
-        ),
-      );
+      await this.fs().rm(this.profileDirectory(profileId), { recursive: true, force: true });
     })();
     this.clearing.set(key, clearing);
     try {

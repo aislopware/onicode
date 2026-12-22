@@ -282,7 +282,7 @@ const command = Command.make(
   "whats-new-clip",
   {
     recording: Argument.String("recording").pipe(
-      Argument.withDescription("An MP4 or WebM from oni.preview.stopRecording."),
+      Argument.withDescription("An MP4 or WebM from preview_recording_stop."),
     ),
     output: Flag.String("output").pipe(
       Flag.withDescription("Clip path; defaults to <recording>.clip.mp4. Poster and GIF share it."),

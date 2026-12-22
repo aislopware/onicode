@@ -3,18 +3,17 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   CommandId,
-  EnvironmentAuthorizationError,
   EnvironmentId,
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2DispatchCommandError,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
   ProviderSessionId,
   RunId,
   ThreadId,
+  TurnItemId,
   WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
@@ -50,11 +49,9 @@ import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFix
 import {
   forkSideChat,
   interruptThreadTurn,
-  moveQueuedRunFirst,
   promoteQueuedRun,
   revertThreadCheckpoint,
   resumeThreadQueue,
-  sendSteerNow,
   startThreadTurn,
   stopThreadSession,
 } from "./commands.ts";
@@ -143,7 +140,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
-    requestUnanswered: () => Effect.never,
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
   return EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -154,7 +151,6 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
-    closed: Effect.never,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
 });
 
@@ -179,84 +175,6 @@ describe("V2 environment commands", () => {
         { type: "queue.resume", commandId: "resume-queue", threadId },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
-  );
-
-  it.effect.each([
-    { queued: ["command"], denied: false, moved: true, retried: false },
-    { queued: ["later"], denied: false, moved: true, retried: false },
-    // A newer run is first now, so the command goes before that one instead.
-    { queued: ["later", "command"], denied: false, moved: true, retried: true },
-    // A refusal for this client is not a stale queue, wherever the run stands.
-    { queued: ["command"], denied: true, moved: false, retried: false },
-  ])(
-    "moves a command first, or finds it there, queued=$queued denied=$denied",
-    ({ queued, denied, moved, retried }) =>
-      Effect.gen(function* () {
-        const commands: OrchestrationV2Command[] = [];
-        const supervisor = yield* makeSupervisor({
-          commands,
-          projects: [],
-          projection: {
-            ...v2Projection,
-            messages: [],
-            runs: queued.map((id, index) => ({
-              ...v2Projection.runs[0]!,
-              id: RunId.make(id),
-              status: "queued" as const,
-              ordinal: index + 2,
-              queuePosition: index + 1,
-            })),
-          },
-        });
-        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-        // The head started before the reorder arrived, so the server no longer finds it queued.
-        const rejecting = {
-          ...session.client,
-          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) => {
-            if (denied) {
-              return Effect.fail(
-                new EnvironmentAuthorizationError({
-                  message: "Not allowed.",
-                  requiredScope: "orchestration:operate",
-                }),
-              );
-            }
-            if (
-              command.type === "queued-run.reorder" &&
-              command.beforeRunId === RunId.make("head")
-            ) {
-              return Effect.fail(
-                new OrchestrationV2DispatchCommandError({
-                  commandId: command.commandId,
-                  commandType: "queued-run.reorder",
-                  message: "Queue target head is not queued.",
-                }),
-              );
-            }
-            commands.push(command);
-            return Effect.succeed({ sequence: commands.length });
-          },
-        } as unknown as WsRpcProtocolClient;
-        yield* SubscriptionRef.set(
-          supervisor.session,
-          Option.some({ ...session, client: rejecting }),
-        );
-
-        const exit = yield* moveQueuedRunFirst({
-          commandId: CommandId.make("move-first"),
-          threadId: v2ThreadId,
-          runId: RunId.make("command"),
-          beforeRunId: RunId.make("head"),
-        }).pipe(
-          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          Effect.exit,
-        );
-
-        expect(Exit.isSuccess(exit)).toBe(moved);
-        expect(commands).toEqual(
-          retried ? [expect.objectContaining({ runId: "command", beforeRunId: "later" })] : [],
-        );
-      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("resolves run ordinal zero to the persisted thread-start checkpoint", () =>
@@ -383,15 +301,15 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("uses server-resolved delivery intent without fetching the full projection", () =>
+  it.effect("sends title seed and delivery intent without fetching the full projection", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const projectionRequests: ThreadId[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [], projectionRequests });
 
       for (const [mode, expectedType] of [
-        ["queue", "queue_after_active"],
         ["start", "start_immediately"],
+        ["queue", "queue_after_active"],
         ["auto", "start_immediately"],
         ["steer", "start_immediately"],
         ["restart", "start_immediately"],
@@ -407,14 +325,14 @@ describe("V2 environment commands", () => {
           },
           runtimeMode: "full-access",
           interactionMode: "default",
-          dispatchMode: mode,
           titleSeed: mode,
+          dispatchMode: mode,
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
         expect(commands.at(-1)).toMatchObject({
           type: "message.dispatch",
-          dispatchMode: { type: expectedType },
           titleSeed: mode,
+          dispatchMode: { type: expectedType },
           ...(mode === "queue" || mode === "start" ? {} : { deliveryIntent: mode }),
         });
       }
@@ -504,7 +422,7 @@ describe("V2 environment commands", () => {
 
   // A dead socket reaches the caller as a protocol error, or as an interrupt when
   // the supervisor closes the session before the protocol reports the error.
-  const socketLosses = [
+  it.effect.each([
     [
       "protocol error",
       new RpcClientError.RpcClientError({
@@ -515,9 +433,7 @@ describe("V2 environment commands", () => {
       }),
     ],
     ["session close", Effect.failCause(Cause.interrupt())],
-  ] as const;
-
-  it.effect.each(socketLosses)("resends a message lost to a %s with its command id", ([, loss]) =>
+  ] as const)("retries a message dispatch lost to a %s with the same command id", ([, loss]) =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
@@ -565,7 +481,7 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect.each(socketLosses)("gives up on a message lost to a %s every time", ([name, loss]) =>
+  it.effect("stops resending a message whose dispatch keeps losing the socket", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
@@ -579,7 +495,12 @@ describe("V2 environment commands", () => {
               supervisor.session,
               Option.some({ ...healthySession, client: dyingClient }),
             );
-            return yield* loss;
+            return yield* new RpcClientError.RpcClientError({
+              reason: new RpcClientError.RpcClientDefect({
+                message: "socket closed",
+                cause: new Error("socket closed"),
+              }),
+            });
           }),
       } as unknown as WsRpcProtocolClient;
       yield* SubscriptionRef.set(
@@ -587,7 +508,7 @@ describe("V2 environment commands", () => {
         Option.some({ ...healthySession, client: dyingClient }),
       );
 
-      const cause = yield* startThreadTurn({
+      const exit = yield* startThreadTurn({
         commandId: CommandId.make("command-socket-killer"),
         threadId: v2ThreadId,
         message: {
@@ -600,8 +521,7 @@ describe("V2 environment commands", () => {
         interactionMode: "default",
       }).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.sandbox,
-        Effect.flip,
+        Effect.exit,
       );
 
       expect(commands.map((command) => command.commandId)).toEqual([
@@ -609,12 +529,10 @@ describe("V2 environment commands", () => {
         "command-socket-killer",
         "command-socket-killer",
       ]);
-      // The composer reports a send that gave up on a closing session as possibly sent.
-      expect(Cause.hasInterruptsOnly(cause) ? "interrupt" : Cause.squash(cause)).toBe(
-        name === "session close" ? "interrupt" : loss,
-      );
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "RpcClientError" });
       // Callers keep the command id to resend it later rather than issuing a new command.
-      expect(isLostTransportCause(cause)).toBe(true);
+      expect(isLostTransportCause(exit.cause)).toBe(true);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
@@ -757,11 +675,6 @@ describe("V2 environment commands", () => {
         resumeThreadQueue({ commandId, threadId: v2ThreadId, runId: RunId.make("queued") }),
     },
     {
-      name: "resumed queue",
-      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
-      send: (commandId: CommandId) => resumeThreadQueue({ commandId, threadId: v2ThreadId }),
-    },
-    {
       name: "side chat fork",
       method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
       send: (commandId: CommandId) =>
@@ -781,12 +694,6 @@ describe("V2 environment commands", () => {
           queuedRunId: RunId.make("queued"),
           targetRunId: RunId.make("running"),
         }),
-    },
-    {
-      name: "steer sent now",
-      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
-      send: (commandId: CommandId) =>
-        sendSteerNow({ commandId, threadId: v2ThreadId, messageId: MessageId.make("steer") }),
     },
   ] as const;
 
@@ -899,36 +806,87 @@ describe("V2 environment commands", () => {
 
       expect(commands).toEqual([
         {
-          type: "thread.stop",
+          type: "thread.pull-request.watch",
           commandId: expect.any(String),
           threadId: v2ThreadId,
+          host: "github.com",
+          repository: "aislopware/onicode",
+          number: 7,
+          watching: false,
         },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("dispatches thread.stop directly when interrupting a thread", () =>
-    Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
-      const supervisor = yield* makeSupervisor({
-        commands,
-        projects: [],
-        projection: v2Projection,
-      });
+  it.effect.each(["waiting", "completed", "rolled_back"] as const)(
+    "dispatches Stop for %s runs with background commands except rollback",
+    (status) =>
+      Effect.gen(function* () {
+        const waitingRunId = RunId.make("run-waiting");
+        const projection: OrchestrationV2ThreadProjection = {
+          ...v2Projection,
+          runs: [
+            {
+              id: waitingRunId,
+              threadId: v2ThreadId,
+              ordinal: 1,
+              providerInstanceId: v2Projection.thread.providerInstanceId,
+              modelSelection: v2Projection.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("message-waiting"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status,
+              requestedAt: v2Now,
+              startedAt: v2Now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+          turnItems: [
+            {
+              id: TurnItemId.make("background-command"),
+              threadId: v2ThreadId,
+              runId: waitingRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: null,
+              startedAt: v2Now,
+              completedAt: null,
+              updatedAt: v2Now,
+              type: "command_execution",
+              input: "vp run dev",
+            },
+          ],
+        };
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
 
-      const result = yield* interruptThreadTurn({ threadId: v2ThreadId }).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-      );
+        const result = yield* interruptThreadTurn({ threadId: v2ThreadId }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        );
 
-      expect(result).toEqual({ sequence: 1 });
-      expect(commands).toEqual([
-        {
-          type: "thread.stop",
-          commandId: expect.any(String),
-          threadId: v2ThreadId,
-        },
-      ]);
-    }).pipe(Effect.provide(layerTestRandom)),
+        expect(result).toEqual({ sequence: status === "rolled_back" ? 0 : 1 });
+        expect(commands).toEqual(
+          status === "rolled_back"
+            ? []
+            : [
+                {
+                  type: "run.interrupt",
+                  commandId: expect.any(String),
+                  threadId: v2ThreadId,
+                  runId: waitingRunId,
+                  holdQueue: true,
+                },
+              ],
+        );
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect(
@@ -1307,6 +1265,7 @@ describe("V2 environment commands", () => {
           [
             { fields: ["providerSessions"] },
             { fields: ["subagents"], subagentId },
+            { fields: ["runs", "providerThreads", "turnItems"] },
             { fields: ["checkpoints", "checkpointScopes"], omitCheckpointFiles: true },
             { fields: [] },
           ].map((options) => ({

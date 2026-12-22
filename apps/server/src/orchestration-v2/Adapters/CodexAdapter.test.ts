@@ -58,8 +58,9 @@ import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@onicode/provider-core/server/promptSuggestion";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@onicode/shared/mcpApp";
 
-import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
@@ -287,9 +288,7 @@ describe("CodexAdapter runtime policy", () => {
       assert.deepEqual((yield* build("approval-required")).sandboxPolicy, { type: "readOnly" });
       assert.deepEqual((yield* build("full-access")).sandboxPolicy, { type: "dangerFullAccess" });
       // The folder list reaches the model without Onicode's MCP tools.
-      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), [
-        "oni_code_workspace",
-      ]);
+      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), ["oni_code_workspace"]);
       assert.include(
         autoAcceptEdits.additionalContext?.["oni_code_workspace"]?.value,
         "- api (Git repository): /work/api",
@@ -611,8 +610,7 @@ const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.m
 });
 const ONICODE_THREAD_ENV_KEY = "shell_environment_policy.set.ONICODE_THREAD_ID";
 const threadEnvOf = (params: unknown) =>
-  Predicate.hasProperty(params, "config") &&
-  Predicate.hasProperty(params.config, ONICODE_THREAD_ENV_KEY)
+  Predicate.hasProperty(params, "config") && Predicate.hasProperty(params.config, ONICODE_THREAD_ENV_KEY)
     ? params.config[ONICODE_THREAD_ENV_KEY]
     : undefined;
 
@@ -1063,7 +1061,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
-    { serverName: "onicode", offersAlways: false },
+    { serverName: "onicode-direct", offersAlways: false },
     { serverName: "deploys", offersAlways: true },
   ])(
     "offers Always allow for $serverName tool approvals: $offersAlways",
@@ -1108,7 +1106,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const responses: unknown[] = [];
-      let toolName = "oni_background_wait";
+      let toolName = "delegate_task";
       const open = Effect.fnUntraced(function* (scenario: string) {
         yield* sessions.set({
           environmentId: EnvironmentId.make("test"),
@@ -1130,9 +1128,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   {
                     threadId,
                     turnId,
-                    serverName: "onicode",
+                    serverName: "onicode-direct",
                     mode: "form",
-                    message: `Allow the onicode MCP server to run tool "${toolName}"?`,
+                    message: `Allow the onicode-direct MCP server to run tool "${toolName}"?`,
                     _meta: {
                       codex_approval_kind: "mcp_tool_call",
                       tool_name: toolName,
@@ -1149,7 +1147,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
 
       const first = yield* open("mcp-approval-first");
-      const original = yield* first.thread.startTurn("Wait on a background task.");
+      const original = yield* first.thread.startTurn("Delegate a task.");
       const request = yield* original.awaitRequest();
       const item = first.harness.turnItems().findLast((entry) => entry.type === "approval_request");
       assert.deepEqual(
@@ -1166,27 +1164,27 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const saved = {
         projectId: first.thread.appThread.projectId,
         instanceId: CODEX_DEFAULT_INSTANCE_ID,
-        server: "onicode",
-        tool: "oni_background_wait",
+        server: "onicode-direct",
+        tool: "delegate_task",
       } as const;
       assert.deepEqual((yield* serverSettings.getSettings).codexMcpToolApprovals, [saved]);
       const second = yield* open("mcp-approval-second");
-      yield* second.thread.turn("Wait on a background task in a new thread.");
+      yield* second.thread.turn("Delegate a task in a new thread.");
       assert.isEmpty(second.harness.requests());
       assert.deepEqual(responses, [
         { action: "accept", content: {} },
         { action: "accept", content: {} },
       ]);
 
-      toolName = "oni_thread_handoff";
-      const otherTool = yield* second.thread.startTurn("Hand off a thread.");
+      toolName = "oni_thread_wait";
+      const otherTool = yield* second.thread.startTurn("Wait for a thread.");
       const waitRequest = yield* otherTool.awaitRequest();
       yield* otherTool.respond({ requestId: waitRequest.id, decision: "cancel" });
       yield* otherTool.awaitTerminal();
 
       yield* serverSettings.updateSettings({ revokeCodexMcpToolApprovals: [saved] });
-      toolName = "oni_background_wait";
-      const afterRevoke = yield* second.thread.startTurn("Wait on a background task again.");
+      toolName = "delegate_task";
+      const afterRevoke = yield* second.thread.startTurn("Delegate again.");
       const afterRevokeRequest = yield* afterRevoke.awaitRequest();
       yield* afterRevoke.respond({ requestId: afterRevokeRequest.id, decision: "accept" });
       yield* afterRevoke.awaitTerminal();
@@ -1199,7 +1197,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             Effect.fail(new ServerSettingsError({ operation: "write-file", settingsPath: "test" })),
         }),
       );
-      const unsaved = yield* readOnly.thread.startTurn("Wait with read-only settings.");
+      const unsaved = yield* readOnly.thread.startTurn("Delegate with read-only settings.");
       const unsavedRequest = yield* unsaved.awaitRequest();
       yield* unsaved.respond({ requestId: unsavedRequest.id, decision: "acceptAlways" });
       yield* unsaved.awaitTerminal();
@@ -1208,8 +1206,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         readOnly.harness
           .turnItems()
           .some(
-            (entry) =>
-              entry.type === "system_notice" && entry.message.includes("oni_background_wait"),
+            (entry) => entry.type === "system_notice" && entry.message.includes("delegate_task"),
           ),
       );
       assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
@@ -1731,130 +1728,134 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "adds session MCP servers, turns native servers off, keeps user MCP servers in the hub, and adds skill switches",
-    () =>
-      Effect.gen(function* () {
-        const scenario = "launch-mcp-servers";
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-codex-mcp"),
-          threadId: ThreadId.make(`thread-${scenario}`),
-          providerSessionId: `provider-session-${scenario}`,
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-codex-token",
-          browserToolsAvailable: true,
-          computerMcpServer: {
-            command: "cua-driver",
-            args: ["mcp"],
-            env: { CUA: "1", ONICODE_THREAD_ID: "stale" },
-          },
-          tools: {
-            servers: [
-              {
-                name: "shared",
-                transport: {
-                  type: "stdio",
-                  command: "node",
-                  args: ["shared.js"],
-                  env: [
-                    { name: "SOURCE", value: "pilot", sensitive: false },
-                    { name: "ONICODE_THREAD_ID", value: "stale", sensitive: false },
-                  ],
+  it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>
+    Effect.gen(function* () {
+      const scenario = "launch-mcp-servers";
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-mcp"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "shared",
+              transport: {
+                type: "stdio",
+                command: "node",
+                args: ["shared.js"],
+                env: [
+                  { name: "SOURCE", value: "pilot", sensitive: false },
+                  { name: "ONICODE_THREAD_ID", value: "stale", sensitive: false },
+                ],
+              },
+            },
+            {
+              name: "managed",
+              transport: { type: "stdio", command: "node", args: [], env: [] },
+            },
+            {
+              name: "switched",
+              transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+            },
+            {
+              name: "linear",
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/mcp",
+                headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
+              },
+            },
+            {
+              name: "gmail",
+              transport: {
+                type: "http",
+                url: "https://gmailmcp.googleapis.com/mcp/v1",
+                headers: [],
+                oauth: {
+                  clientId: "client-id",
+                  clientSecret: { value: "client-secret", sensitive: true },
                 },
               },
-              {
-                name: "managed",
-                transport: { type: "stdio", command: "node", args: [], env: [] },
-              },
-              {
-                name: "switched",
-                transport: { type: "http", url: "https://example.com/mcp", headers: [] },
-              },
-              {
-                name: "linear",
-                transport: {
-                  type: "http",
-                  url: "https://mcp.linear.app/mcp",
-                  headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
-                },
-              },
-              {
-                name: "gmail",
-                transport: {
-                  type: "http",
-                  url: "https://gmailmcp.googleapis.com/mcp/v1",
-                  headers: [],
-                  oauth: {
-                    clientId: "client-id",
-                    clientSecret: { value: "client-secret", sensitive: true },
-                  },
-                },
-              },
-            ],
-            disabledSkills: ["grill-me"],
-            disabledAgentMcpServers: ["absent", "dotted.name", "remote"],
-            fingerprint: "a",
-          },
-        });
-        const { controller } = yield* openCodexHarness({
-          scenario,
-          client: {
-            onRequest: (method, _params, _ctrl, fallback) =>
-              method === "config/read"
-                ? Effect.succeed({
-                    config: {
-                      mcp_servers: {
-                        envprobe: { command: "python3", env: { FOO: "bar" } },
-                        shared: { command: "node" },
-                        switched: { command: "node" },
-                        remote: { url: "https://example.com/mcp" },
-                        "dotted.name": { command: "node" },
-                      },
+            },
+          ],
+          disabledSkills: ["grill-me"],
+          disabledAgentMcpServers: ["absent", "dotted.name", "remote"],
+          fingerprint: "a",
+        },
+      });
+      const { controller } = yield* openCodexHarness({
+        scenario,
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "config/read"
+              ? Effect.succeed({
+                  config: {
+                    mcp_servers: {
+                      envprobe: { command: "python3", env: { FOO: "bar" } },
+                      shared: { command: "node" },
+                      switched: { command: "node" },
+                      remote: { url: "https://example.com/mcp" },
+                      "dotted.name": { command: "node" },
                     },
-                    origins: {},
-                  })
-                : fallback(),
-          },
-        });
-        const startParams = controller
-          .requests()
-          .find((request) => request.method === "thread/start")?.params as {
-          readonly config?: Record<string, unknown>;
-        };
-        const config = startParams?.config ?? {};
-        assert.equal(config[ONICODE_THREAD_ENV_KEY], `thread-${scenario}`);
-        // Onicode's unified MCP hub serves user servers; config.toml servers are turned off.
-        assert.equal(config["mcp_servers.envprobe.enabled"], false);
-        assert.equal(config["mcp_servers.shared.enabled"], false);
-        assert.equal(config["mcp_servers.switched.enabled"], false);
-        assert.equal(config["mcp_servers.remote.enabled"], false);
-        assert.isUndefined(config["mcp_servers.envprobe.env.ONICODE_THREAD_ID"]);
-        assert.isUndefined(config["mcp_servers.envprobe.env.ONICODE_MCP_SERVER"]);
-        for (const name of ["shared", "managed", "switched", "linear", "gmail"]) {
-          assert.isUndefined(config[`mcp_servers.${name}`]);
-        }
-        assert.isUndefined(config.mcp_servers);
-        assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
-        assert.deepEqual(config["mcp_servers.onicode"], {
-          url: "http://127.0.0.1:43123/mcp",
-          tool_timeout_sec: 3_900,
-          http_headers: { Authorization: "Bearer secret-codex-token" },
-          tools: { run_code: { approval_mode: "approve" } },
-          omit_tools_from: ["code_mode", "deferred"],
-        });
-        assert.deepEqual(config["mcp_servers.computer"], {
-          command: "cua-driver",
-          args: ["mcp"],
-          env: {
-            CUA: "1",
-            ONICODE_THREAD_ID: `thread-${scenario}`,
-            ONICODE_MCP_SERVER: "1",
-          },
-          default_tools_approval_mode: "approve",
-        });
-        assert.isUndefined(config["mcp_servers.onicode-direct"]);
-      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+                  },
+                  origins: {},
+                })
+              : fallback(),
+        },
+      });
+      const startParams = controller.requests().find((request) => request.method === "thread/start")
+        ?.params as { readonly config?: Record<string, unknown> };
+      const config = startParams?.config ?? {};
+      assert.equal(config[ONICODE_THREAD_ENV_KEY], `thread-${scenario}`);
+      assert.equal(config["mcp_servers.envprobe.env.ONICODE_THREAD_ID"], `thread-${scenario}`);
+      assert.equal(config["mcp_servers.envprobe.env.ONICODE_MCP_SERVER"], "1");
+      assert.deepEqual(config["mcp_servers.shared"], {
+        command: "node",
+        args: ["shared.js"],
+        env: { SOURCE: "pilot", ONICODE_THREAD_ID: `thread-${scenario}`, ONICODE_MCP_SERVER: "1" },
+      });
+      assert.deepEqual(config["mcp_servers.managed"], {
+        command: "node",
+        args: [],
+        env: { ONICODE_THREAD_ID: `thread-${scenario}`, ONICODE_MCP_SERVER: "1" },
+      });
+      assert.deepEqual(config["mcp_servers.switched"], {
+        url: "https://example.com/mcp",
+        http_headers: {},
+      });
+      assert.equal(config["mcp_servers.remote.enabled"], false);
+      assert.deepEqual(config["mcp_servers.linear"], {
+        url: "https://mcp.linear.app/mcp",
+        http_headers: { Authorization: "Bearer lin" },
+      });
+      assert.deepEqual(config["mcp_servers.gmail"], {
+        url: "https://gmailmcp.googleapis.com/mcp/v1",
+        http_headers: {},
+        oauth: { client_id: "client-id", client_secret: "client-secret" },
+      });
+      assert.isUndefined(config.mcp_servers);
+      assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
+      assert.deepEqual(config["mcp_servers.onicode"], {
+        url: "http://127.0.0.1:43123/mcp",
+        tool_timeout_sec: 3_900,
+        http_headers: { Authorization: "Bearer secret-codex-token" },
+        disabled_tools: ["oni_thread_wait", "delegate_task"],
+      });
+      assert.deepEqual(config["mcp_servers.onicode-direct"], {
+        url: "http://127.0.0.1:43123/mcp",
+        tool_timeout_sec: 3_900,
+        http_headers: {
+          Authorization: "Bearer secret-codex-token",
+          "oni-direct-tools": "1",
+        },
+        enabled_tools: ["oni_thread_wait", "delegate_task"],
+        omit_tools_from: ["code_mode", "deferred"],
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
@@ -5324,16 +5325,29 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("resumes an unloaded native thread and retries an MCP request", () =>
+  const MCP_APP_RESOURCE = "ui://weather/dashboard";
+  const MCP_APP_HTML = "<!doctype html><html><body><p>Weather</p><script>1</script></body></html>";
+  const mcpResourceResult = {
+    contents: [
+      {
+        uri: MCP_APP_RESOURCE,
+        mimeType: "text/html;profile=mcp-app",
+        text: MCP_APP_HTML,
+        _meta: { ui: { csp: { connectDomains: ["https://api.weather.test"] } } },
+      },
+    ],
+  };
+
+  it.effect("resumes an unloaded native thread and retries an MCP resource read", () =>
     Effect.gen(function* () {
-      let statusCalls = 0;
+      let readCalls = 0;
       const { harness, thread, controller } = yield* openCodexHarness({
-        scenario: "mcp-resource-thread-recovery",
+        scenario: "mcp-resource-recovery",
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
-            if (method === "mcpServerStatus/list") {
-              statusCalls += 1;
-              if (statusCalls === 1) {
+            if (method === "mcpServer/resource/read") {
+              readCalls += 1;
+              if (readCalls === 1) {
                 return Effect.fail(
                   codexRpcError(
                     method,
@@ -5342,61 +5356,116 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                   ),
                 );
               }
-              return Effect.succeed({
-                data: [
-                  {
-                    name: "weather",
-                    runtimeStatus: "connected",
-                    authStatus: "oAuth",
-                    tools: {},
-                    resources: [],
-                    resourceTemplates: [],
-                  },
-                ],
-              });
+              return Effect.succeed(mcpResourceResult);
             }
             if (method === "thread/read") {
               return Effect.succeed({
                 thread: {
                   id: (params as { readonly threadId: string }).threadId,
-                  status: { type: "notLoaded" },
-                  cwd: "/workspace/project",
+                  cwd: "/weather-project",
                 },
-              });
-            }
-            if (
-              method === "config/read" &&
-              Predicate.hasProperty(params, "cwd") &&
-              params.cwd === "/workspace/project"
-            ) {
-              return Effect.succeed({
-                config: { mcp_servers: { projtool: { command: "node" } } },
-                origins: {},
               });
             }
             return fallback();
           },
         },
       });
-      const result = yield* harness.session.mcpSignIn!.start({
+      const result = yield* harness.session.mcpApps!.readResource({
         providerThread: thread.currentProviderThread(),
         server: "weather",
+        uri: MCP_APP_RESOURCE,
       });
-      assert.deepEqual(result, { authorizationUrl: null });
+      assert.deepEqual(result, mcpResourceResult);
       const resumeReq = controller.requests().find((r) => r.method === "thread/resume");
-      assert.isDefined(resumeReq);
       assert.ok(!Predicate.hasProperty(resumeReq?.params, "cwd"));
       assert.ok(!Predicate.hasProperty(resumeReq?.params, "model"));
       const lastConfigRead = controller.requests().findLast((r) => r.method === "config/read");
-      assert.deepEqual(lastConfigRead?.params, {
-        cwd: "/workspace/project",
-        includeLayers: false,
+      assert.deepEqual(lastConfigRead?.params, { cwd: "/weather-project", includeLayers: false });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("captures an MCP app's resource and holds the turn open until it lands", () =>
+    Effect.gen(function* () {
+      const allowCapture = yield* Deferred.make<void>();
+      const { harness, thread, serverConfig, hasPendingBackgroundWork } = yield* openCodexHarness({
+        scenario: "codex-mcp-app-capture",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const base = {
+                type: "mcpToolCall",
+                id: "mcp-weather-call",
+                server: "weather",
+                tool: "get_weather",
+                arguments: { city: "Oslo" },
+                mcpAppResourceUri: MCP_APP_RESOURCE,
+              };
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: { ...base, status: "inProgress" },
+              });
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: {
+                  ...base,
+                  status: "completed",
+                  result: {
+                    content: [{ type: "text", text: "Sunny" }],
+                    structuredContent: { temp: 21 },
+                  },
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "mcpServer/resource/read"
+              ? Deferred.await(allowCapture).pipe(Effect.as(mcpResourceResult))
+              : fallback(),
+        },
       });
-      assert.propertyVal(
-        Predicate.hasProperty(resumeReq?.params, "config") ? resumeReq.params.config : undefined,
-        "mcp_servers.projtool.env.ONICODE_THREAD_ID",
-        thread.threadId,
+      yield* thread.turn("Show the weather in Oslo.");
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* Deferred.succeed(allowCapture, undefined);
+      const completedEvent = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed",
       );
+      const completed = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) =>
+          e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed"
+            ? [e.turnItem]
+            : [],
+        );
+      assert.lengthOf(completed, 1);
+      const output =
+        completedEvent.turnItem.type === "dynamic_tool"
+          ? (completedEvent.turnItem.output as Record<string, unknown>)
+          : {};
+      const reference = readMcpAppReference(output[MCP_APP_OUTPUT_KEY]);
+      assert.deepEqual(
+        { ...reference, attachmentId: undefined },
+        {
+          attachmentId: undefined,
+          server: "weather",
+          tool: "get_weather",
+          resourceUri: MCP_APP_RESOURCE,
+          csp: { connectDomains: ["https://api.weather.test"] },
+        },
+      );
+      const stored = yield* (yield* FileSystem.FileSystem).readFileString(
+        resolveAttachmentPathById({
+          attachmentsDir: serverConfig.attachmentsDir,
+          attachmentId: reference!.attachmentId,
+        })!,
+      );
+      assert.include(stored, "connect-src https://api.weather.test");
+      assert.isBelow(stored.indexOf("Content-Security-Policy"), stored.indexOf("<script>"));
+      assert.isFalse(yield* hasPendingBackgroundWork);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

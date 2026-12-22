@@ -1,10 +1,11 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  ProjectScript,
-  ProjectScriptIcon,
-  ResolvedKeybindingsConfig,
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ProjectScript,
+  type ProjectScriptIcon,
+  type ResolvedKeybindingsConfig,
 } from "@onicode/contracts";
 import {
   isAtomCommandInterrupted,
@@ -18,7 +19,7 @@ import {
   ListChecksIcon,
   PlayIcon,
   WrenchIcon,
-} from "~/icons";
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import React, { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
@@ -26,12 +27,9 @@ import {
   keybindingValueForCommand,
   decodeProjectScriptKeybindingRule,
 } from "~/lib/projectScriptKeybindings";
-import {
-  isBareEscape,
-  keybindingFromKeyboardEvent,
-} from "~/components/settings/KeybindingsSettings.logic";
+import { keybindingFromKeyboardEvent } from "~/components/settings/KeybindingsSettings.logic";
 import { commandForProjectScript, nextProjectScriptId } from "~/projectScripts";
-import { projectScriptsPermissionAtom } from "~/state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./chat/useComposerMenuState";
 import {
   AlertDialog,
@@ -153,6 +151,7 @@ export function editorRequestForScript(
 
 export function ProjectScriptEditorDialog({
   environmentId,
+  editScope = AuthOrchestrationOperateScope,
   request,
   scripts,
   onSubmit,
@@ -160,13 +159,15 @@ export function ProjectScriptEditorDialog({
   onClose,
 }: {
   environmentId: EnvironmentId;
+  editScope?: typeof AuthOrchestrationOperateScope | typeof AuthSettingsWriteScope;
   request: ProjectScriptEditorRequest | null;
   scripts: ReadonlyArray<ProjectScript>;
   onSubmit: ProjectScriptSubmit;
   onDelete: (scriptId: string) => void;
   onClose: () => void;
 }) {
-  const canEditActions = useAtomValue(projectScriptsPermissionAtom(environmentId));
+  const gt = useGT();
+  const canEditActions = useEnvironmentScope(environmentId, editScope);
   // Scope errors by request so late saves cannot overwrite a newer request's error.
   const [errorState, setErrorState] = useState<{
     readonly request: ProjectScriptEditorRequest;
@@ -212,6 +213,7 @@ export function ProjectScriptEditorDialog({
               key={shown.key}
               nameInputRef={nameInputRef}
               environmentId={environmentId}
+              editScope={editScope}
               request={shown.request}
               scripts={scripts}
               validationError={validationError}
@@ -248,6 +250,10 @@ export function ProjectScriptEditorDialog({
               disabled={!canEditActions}
               onClick={() => {
                 if (!request?.scriptId) return;
+                if (!readEnvironmentScope(environmentId, editScope)) {
+                  setValidationError(gt`This connection cannot change project actions.`);
+                  return;
+                }
                 setDeleteConfirmOpen(false);
                 onClose();
                 onDelete(request.scriptId);
@@ -264,6 +270,7 @@ export function ProjectScriptEditorDialog({
 
 function ProjectScriptEditorForm({
   environmentId,
+  editScope,
   request,
   scripts,
   validationError,
@@ -274,6 +281,7 @@ function ProjectScriptEditorForm({
   nameInputRef,
 }: {
   environmentId: EnvironmentId;
+  editScope: typeof AuthOrchestrationOperateScope | typeof AuthSettingsWriteScope;
   request: ProjectScriptEditorRequest;
   scripts: ReadonlyArray<ProjectScript>;
   validationError: string | null;
@@ -285,7 +293,8 @@ function ProjectScriptEditorForm({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const canEditActions = useAtomValue(projectScriptsPermissionAtom(environmentId));
+  const canEditActions = useEnvironmentScope(environmentId, editScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const formId = React.useId();
   const [name, setName] = useState(request.initial.name);
   const [command, setCommand] = useState(request.initial.command);
@@ -329,11 +338,13 @@ function ProjectScriptEditorForm({
   };
 
   const captureKeybinding = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!canEditActions) return;
+    if (!readEnvironmentScope(environmentId, editScope)) return;
+    if (!readEnvironmentScope(environmentId, AuthSettingsWriteScope)) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    // Tab moves on and a bare Esc closes the dialog.
-    if (event.key === "Tab" || isBareEscape(event)) return;
+    if (event.key === "Tab") return;
     const hasModifier = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
+    // Leave bare Escape unhandled so it keeps dismissing the dialog.
+    if (event.key === "Escape" && !hasModifier) return;
     event.preventDefault();
     event.stopPropagation();
     if ((event.key === "Backspace" || event.key === "Delete") && !hasModifier) {
@@ -348,12 +359,17 @@ function ProjectScriptEditorForm({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (pendingSubmissionRef.current !== null) return;
-    if (!canEditActions) {
+    if (!readEnvironmentScope(environmentId, editScope)) {
       setValidationError(gt`This connection cannot change project actions.`);
       return;
     }
     const changesKeybinding =
       (keybinding.trim() || null) !== (request.initial.keybinding?.trim() || null);
+    const canChangeKeybinding = readEnvironmentScope(environmentId, AuthSettingsWriteScope);
+    if (changesKeybinding && !canChangeKeybinding) {
+      setValidationError(gt`This connection cannot change keyboard shortcuts.`);
+      return;
+    }
     const trimmedName = name.trim();
     const trimmedCommand = command.trim();
     if (trimmedName.length === 0) {
@@ -393,7 +409,7 @@ function ProjectScriptEditorForm({
         waitForSetup: runOnWorktreeCreate && waitForSetup,
         runOnSettle,
         stopOnSettle,
-        ...(request.scriptId === null || changesKeybinding
+        ...((request.scriptId === null && canChangeKeybinding) || changesKeybinding
           ? { keybinding: keybindingRule?.key ?? null }
           : {}),
         previewUrl: trimmedPreviewUrl.length > 0 ? trimmedPreviewUrl : null,
@@ -478,10 +494,10 @@ function ProjectScriptEditorForm({
                             key={entry.id}
                             type="button"
                             aria-pressed={isSelected}
-                            className={`relative flex flex-col items-center gap-2 rounded-md border px-2 py-2 text-xs outline-none focus-visible:outline-ring-inset ${
+                            className={`relative flex flex-col items-center gap-2 rounded-md border px-2 py-2 text-xs dark:border-transparent ${
                               isSelected
-                                ? "border-primary bg-accent"
-                                : "border-border hover:bg-accent/60"
+                                ? "border-primary/70 bg-primary/10 ring-inset dark:ring-1 dark:ring-primary/30"
+                                : "border-border/70 hover:bg-accent/60 dark:bg-white/[0.035]"
                             }`}
                             onClick={() => {
                               setIcon(entry.id);
@@ -511,8 +527,9 @@ function ProjectScriptEditorForm({
                 <T>Keybinding</T>
               </Label>
               <Input
-                id="script-keybinding"
                 data-keybinding-capture=""
+                disabled={!canWriteSettings}
+                id="script-keybinding"
                 placeholder={gt`Press shortcut`}
                 value={keybinding}
                 readOnly
@@ -552,7 +569,7 @@ function ProjectScriptEditorForm({
                 <T>Open this URL in the in-app preview when this action runs.</T>
               </p>
             </div>
-            <label className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm dark:border-transparent dark:bg-muted">
+            <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
               <span>
                 <T>Run automatically on worktree creation</T>
               </span>
@@ -562,7 +579,7 @@ function ProjectScriptEditorForm({
               />
             </label>
             <label
-              className={`flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm dark:border-transparent dark:bg-muted ${
+              className={`flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035] ${
                 runOnWorktreeCreate ? "" : "opacity-60"
               }`}
             >
@@ -575,7 +592,7 @@ function ProjectScriptEditorForm({
                 onCheckedChange={(checked) => setWaitForSetup(Boolean(checked))}
               />
             </label>
-            <label className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm dark:border-transparent dark:bg-muted">
+            <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
               <span>
                 <T>Run in the thread's worktree when the thread settles</T>
               </span>
@@ -584,7 +601,7 @@ function ProjectScriptEditorForm({
                 onCheckedChange={(checked) => setRunOnSettle(Boolean(checked))}
               />
             </label>
-            <label className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm dark:border-transparent dark:bg-muted">
+            <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
               <span>
                 <T>Stop this action when the thread settles</T>
               </span>
@@ -594,7 +611,7 @@ function ProjectScriptEditorForm({
               />
             </label>
             <label
-              className={`flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm dark:border-transparent dark:bg-muted ${
+              className={`flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035] ${
                 previewUrl.trim().length === 0 ? "opacity-60" : ""
               }`}
             >

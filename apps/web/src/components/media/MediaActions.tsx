@@ -21,7 +21,7 @@ import {
   type ContextMenuSource,
 } from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { getMessages, useMessages, msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -63,38 +63,11 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
   return result._tag !== "Failure" && allowsHostMedia(AsyncResult.getOrElse(result, () => null));
 }
 
-async function runWithProgressToast(
-  title: string,
-  failureTitle: string,
-  action: () => Promise<void>,
-): Promise<void> {
-  const progressToast = toastManager.add({ type: "loading", title });
-  const result = await settlePromise(action);
-  if (!AsyncResult.isFailure(result)) {
-    toastManager.close(progressToast);
-    return;
-  }
-  const m = await getMessages();
-  toastManager.update(
-    progressToast,
-    stackedThreadToast({
-      type: "error",
-      title: failureTitle,
-      description:
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-        m(msg("The media action failed.")),
-    }),
-  );
-}
-
 export function useMediaActions(source: MediaActionSource) {
   const m = useMessages();
-  const savesInFlight = useRef(new Set<string>());
   const hostEnvironmentId =
     source.asset &&
-    (source.asset.resource._tag === "workspace-file" ||
-      source.asset.resource._tag === "media-file" ||
-      source.asset.resource._tag === "draft-workspace-file")
+    (source.asset.resource._tag === "workspace-file" || source.asset.resource._tag === "media-file")
       ? source.asset.environmentId
       : null;
   const fileSession = useEnvironmentQuery(
@@ -133,20 +106,6 @@ export function useMediaActions(source: MediaActionSource) {
   const save = async () => {
     await downloadMedia(await actionUrl(), mediaFileName(source));
   };
-  const canSave = canReadMedia && (source.src !== null || source.asset !== undefined);
-  const saveWithToasts = async () => {
-    const key = source.asset ? JSON.stringify(source.asset) : (source.src ?? "");
-    const inFlight = savesInFlight.current;
-    if (inFlight.has(key)) return;
-    inFlight.add(key);
-    const isImage = source.kind === "image";
-    await runWithProgressToast(
-      isImage ? m(msg("Preparing image download…")) : m(msg("Preparing video download…")),
-      isImage ? m(msg("Could not save image")) : m(msg("Could not save video")),
-      save,
-    );
-    inFlight.delete(key);
-  };
   const copyImage = async () => {
     assertCanReadMedia();
     const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
@@ -175,36 +134,20 @@ export function useMediaActions(source: MediaActionSource) {
         : null;
     return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
   };
-  return {
-    save,
-    saveWithToasts,
-    canSave,
-    copyImage,
-    readAttachmentFile,
-    canReadMedia,
-    assertCanReadMedia,
-  };
+  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
 
-interface MediaActionsProps {
+export function MediaActions({
+  source,
+  children,
+  showTooltip = true,
+}: {
   source: MediaActionSource;
   children: ReactElement;
   showTooltip?: boolean;
-}
-
-export function MediaActions(props: MediaActionsProps) {
-  return <MediaActionsMenu {...props} actions={useMediaActions(props.source)} />;
-}
-
-/** The media context menu for a caller that also offers the actions itself. */
-export function MediaActionsMenu({
-  source,
-  actions,
-  children,
-  showTooltip = true,
-}: MediaActionsProps & { actions: ReturnType<typeof useMediaActions> }) {
+}) {
   const m = useMessages();
-  const { saveWithToasts, canSave, copyImage, canReadMedia, assertCanReadMedia } = actions;
+  const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
@@ -216,8 +159,10 @@ export function MediaActionsMenu({
     menuOpen.current = true;
     setTooltipOpen(false);
     let failureTitle = m(msg("Could not open media menu"));
+    let progressToast: ReturnType<typeof toastManager.add> | undefined;
     const result = await settlePromise(async () => {
       const isImage = source.kind === "image";
+      const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
       const canCopyImage =
         typeof navigator !== "undefined" &&
         Boolean(focusedClipboard()?.write) &&
@@ -239,13 +184,13 @@ export function MediaActionsMenu({
       items.push({
         id: "save",
         label: isImage ? m(msg("Save image")) : m(msg("Save video")),
-        disabled: !canSave,
+        disabled: unavailable,
       });
       if (source.kind === "image") {
         items.push({
           id: "copy-image",
           label: m(msg("Copy image")),
-          disabled: !canSave || !canCopyImage,
+          disabled: unavailable || !canCopyImage,
         });
       }
 
@@ -260,7 +205,13 @@ export function MediaActionsMenu({
               ? m(msg("Could not copy url"))
               : action === "open-file"
                 ? m(msg("Could not open in file viewer"))
-                : m(msg("Could not complete media action"));
+                : action === "save"
+                  ? isImage
+                    ? m(msg("Could not save image"))
+                    : m(msg("Could not save video"))
+                  : action === "copy-image"
+                    ? m(msg("Could not copy image"))
+                    : m(msg("Could not complete media action"));
       const text =
         action === "copy-full-path" && reference?.kind === "file"
           ? reference.path
@@ -289,26 +240,29 @@ export function MediaActionsMenu({
       } else if (action === "open-file") {
         assertCanReadMedia();
         source.onOpenFile?.();
-      } else if (action === "save") {
-        await saveWithToasts();
-      } else if (action === "copy-image") {
-        await runWithProgressToast(
-          m(msg("Copying image…")),
-          m(msg("Could not copy image")),
-          copyImage,
-        );
+      } else if (action === "save" || action === "copy-image") {
+        progressToast = toastManager.add({
+          type: "loading",
+          title:
+            action === "save"
+              ? isImage
+                ? m(msg("Preparing image download…"))
+                : m(msg("Preparing video download…"))
+              : m(msg("Copying image…")),
+        });
+        await (action === "save" ? save() : copyImage());
+        toastManager.close(progressToast);
       }
     });
     if (AsyncResult.isFailure(result)) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: failureTitle,
-          description:
-            thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-            m(msg("The media action failed.")),
-        }),
-      );
+      const error = squashAtomCommandFailure(result);
+      const toast = stackedThreadToast({
+        type: "error",
+        title: failureTitle,
+        description: thrownErrorMessage(error, m) ?? m(msg("The media action failed.")),
+      });
+      if (progressToast) toastManager.update(progressToast, toast);
+      else toastManager.add(toast);
     }
     menuOpen.current = false;
   };

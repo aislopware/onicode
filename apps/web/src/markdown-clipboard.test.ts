@@ -35,7 +35,6 @@ const ELEMENT_NODE = 1;
 class FakeText {
   readonly nodeType = TEXT_NODE;
   readonly childNodes: ReadonlyArray<never> = [];
-  parentNode: FakeElement | null = null;
 
   constructor(readonly textContent: string) {}
 }
@@ -45,7 +44,6 @@ class FakeElement {
   checked = false;
   nextSibling: FakeElement | FakeText | null = null;
   readonly childNodes: Array<FakeElement | FakeText> = [];
-  parentNode: FakeElement | null = null;
   readonly classList = {
     contains: (name: string) => this.classNames.includes(name),
   };
@@ -72,7 +70,6 @@ class FakeElement {
     const previous = this.childNodes.at(-1);
     if (previous instanceof FakeElement) previous.nextSibling = children[0] ?? null;
     children.forEach((child, index) => {
-      child.parentNode = this;
       if (child instanceof FakeElement) child.nextSibling = children[index + 1] ?? null;
     });
     this.childNodes.push(...children);
@@ -182,51 +179,12 @@ describe("serializeRenderedMarkdownFragment", () => {
     "Café 🙂 costs $a$ or $b$",
     "C:\\work\\file$a$.txt",
     "$x C:\\a\\b$ and $y$",
-    "\\$x$",
-    "$a $b$c$",
   ])("copies literal dollar signs that do not read back as math: %s", (value) => {
     const container = new FakeElement("DIV").append(new FakeText(value));
     const markdown = serializeRenderedMarkdownFragment(asNode(container));
     for (const math of [true, false]) {
       expect(readBack(markdown, { math }).children.map(inline)).toEqual([["text", value]]);
     }
-  });
-
-  it("escapes literal dollar signs split across inline elements", () => {
-    const container = new FakeElement("DIV").append(
-      new FakeElement("P").append(
-        new FakeText("$a "),
-        new FakeElement("STRONG").append(new FakeText("$b")),
-      ),
-    );
-    const markdown = serializeRenderedMarkdownFragment(asNode(container));
-    for (const math of [true, false]) {
-      expect(readBack(markdown, { math }).children.map(inline)).toEqual([
-        ["text", "$a "],
-        ["strong", "$b"],
-      ]);
-    }
-  });
-
-  it("escapes literal dollar signs adjacent to rendered inline math spans and button copy chips", () => {
-    const formula = new FakeElement("SPAN", [], {
-      "data-markdown-math": "inline",
-      "data-markdown-copy": "$x$",
-    }).append(new FakeElement("SPAN").append(new FakeText("x")));
-    const container = new FakeElement("DIV").append(
-      new FakeElement("P").append(new FakeText("$5 and "), formula),
-    );
-    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(String.raw`\$5 and $x$`);
-
-    const chip = new FakeElement("BUTTON", [], {
-      "data-markdown-copy": "[Fix $100 bug](https://example.com)",
-    }).append(new FakeText("Fix $100 bug"));
-    const withChip = new FakeElement("DIV").append(
-      new FakeElement("P").append(new FakeText("$5 see "), chip),
-    );
-    expect(serializeRenderedMarkdownFragment(asNode(withChip))).toBe(
-      String.raw`\$5 see [Fix $100 bug](https://example.com)`,
-    );
   });
 
   it.each([
@@ -255,105 +213,15 @@ describe("serializeRenderedMarkdownFragment", () => {
 
   it.each([
     String.raw`see C:\me\.onicode\shot.png`,
-    String.raw`C:\work\_build`,
-    "C:/work/_build/out.txt",
-    String.raw`C:\work\a-_b.txt`,
     String.raw`edit C:\proj\pkg\__init__.py and C:/temp/**bold**.txt`,
     "a*word*b and a_word_b; ~~literal~~ and ~single~",
-    String.raw`before\ after\	end`,
     "- item\n+ item\n* item",
-    "# heading\n> quote",
-    "> quote\nfirst\n- item\n# heading",
-    "first\n1. ordered\n1) ordered",
-    "---\nfirst\n---\n--\n- - -\nlast",
-    "===\nfirst\n===\n=",
-    "___\n***\nfirst\n* * *\n_ _ _\nlast",
-    "~~~\nfirst\n~~~ js\n~~~\n~~~\nlast",
     "a | b\n---|---",
-    "| a | b |\n| --- | --- |",
-    "a | b\n:--- | ---:\nc | d",
-    "| a |\n| - |",
-    "a\n:---\nb\n---:",
   ])("copies prose that parses back unchanged: %s", (value) => {
     const container = new FakeElement("DIV").append(new FakeText(value));
     const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
     expect(paragraph.tagName).toBe("p");
     expect(paragraph.children.map(inline)).toEqual([["text", value]]);
-  });
-
-  // Pull request comments read raw HTML, both in the editor preview and on the forge.
-
-  it.each([
-    ["prose", [new FakeText("Tags [WIP] and [done]")], [["text", "Tags [WIP] and [done]"]]],
-    [
-      "a drive path",
-      [new FakeText("See [WIP] in C:\\a\\]b")],
-      [["text", "See [WIP] in C:\\a\\]b"]],
-    ],
-    [
-      "a link label",
-      [
-        new FakeText("See [WIP] in "),
-        new FakeElement("A", [], { href: "https://example.com" }).append(new FakeText("foo]")),
-      ],
-      [
-        ["text", "See [WIP] in "],
-        ["a", "foo]"],
-      ],
-    ],
-  ])("copies bracketed prose that does not read back as display math: %s", (_, nodes, expected) => {
-    const container = new FakeElement("DIV").append(...nodes);
-    const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)), {
-      math: true,
-    });
-    expect(paragraph.children.map(inline)).toEqual(expected);
-  });
-
-  it.each([
-    [
-      "an opener",
-      [new FakeText(String.raw`See C:\app\[id]\page.tsx`)],
-      String.raw`See C:\app\[id]\page.tsx`,
-    ],
-    ["a closer", [new FakeText(String.raw`C:\a\]b`)], String.raw`C:\a\]b`],
-    [
-      "a closer before prose brackets",
-      [new FakeText(String.raw`C:\a\]b and [WIP]`)],
-      String.raw`C:\a\]b and \[WIP]`,
-    ],
-    [
-      "a pair",
-      [new FakeText(String.raw`C:\x\[a and C:\y\]b`)],
-      String.raw`C:\x&#92;[a and C:\y&#92;]b`,
-    ],
-    [
-      "prose brackets before a closer",
-      [new FakeText(String.raw`See [WIP] in C:\a\]b`)],
-      String.raw`See \[WIP] in C:\a&#92;]b`,
-    ],
-    [
-      "prose brackets in another node",
-      [
-        new FakeText("See [WIP] in "),
-        new FakeElement("STRONG").append(new FakeText(String.raw`C:\a\]b`)),
-      ],
-      String.raw`See \[WIP] in **C:\a&#92;]b**`,
-    ],
-    [
-      "prose brackets before a closer in a <sup>",
-      [
-        new FakeText("See [WIP] in "),
-        new FakeElement("SUP").append(new FakeText(String.raw`C:\a\]b`)),
-      ],
-      String.raw`See \[WIP] in C:\a&#92;]b`,
-    ],
-  ])("copies a drive path as written unless it pairs as display math: %s", (_, nodes, expected) => {
-    const paragraph = new FakeElement("P").append(...nodes);
-    const copied = serializeRenderedMarkdownFragment(
-      asNode(new FakeElement("DIV").append(paragraph)),
-    );
-    expect(copied).toBe(expected);
-    expect(textOf(readBack(copied, { math: true }))).toBe(paragraph.textContent);
   });
 
   it("escapes literal block starts across containers without escaping real blocks or verbatim spans", () => {
@@ -471,67 +339,23 @@ describe("serializeRenderedMarkdownFragment", () => {
   });
 
   it.each([
-    ["array[index]", "https://example.com"] as const,
-    ["Setup", "#setup"] as const,
-    ["#setup", "#setup"] as const,
-    ...[
-      "C:\\Users\\me\\",
-      "C:\\app\\[id]\\page.tsx",
-      "C:\\repo\\file[1].ts",
-      "C:\\a\\]b",
-      "C:\\work`a",
-      "C:\\work\\[id]\\page.tsx",
-      "C:/work/a]b",
-      "C:]",
-    ].map((label) => [label, "https://example.com"] as const),
-    ["https://EXAMPLE.COM/docs.", "https://example.com/docs."] as const,
-    ["https://EXAMPLE.COM/docs)", "https://example.com/docs)"] as const,
-    ...[
-      "support@example.com?subject=Help",
-      "foo",
-      "support@example.internal1",
-      "support@example.com_",
-      "support@example.com-",
-      "first_last@example.com",
-    ].map((label) => [label, `mailto:${label}`] as const),
-  ])("keeps the link label and destination: %s", (label, href) => {
+    ["array[index]", "https://example.com"],
+    [String.raw`C:\work\[id]\page.tsx`, "https://example.com"],
+    ["C:/work/a]b", "https://example.com"],
+    ["C:]", "https://example.com"],
+    ["Setup", "#setup"],
+    ["#setup", "#setup"],
+  ] as const)("keeps the link label and destination: %s", (label, href) => {
     const anchor = new FakeElement("A", [], { href }).append(new FakeText(label));
     const container = new FakeElement("DIV").append(anchor);
-    const copied = serializeRenderedMarkdownFragment(asNode(container));
-    for (const options of [{ singleTilde: false }, { math: true }]) {
-      expect(
-        readBack(copied, options).children.map((child) =>
-          child.type === "element"
-            ? [child.tagName, decodeURI(String(child.properties.href)), textOf(child)]
-            : [child.type, textOf(child)],
-        ),
-      ).toEqual([["a", href, label]]);
-    }
-  });
-
-  it("keeps a linked image inside its link", () => {
-    const image = new FakeElement("IMG", [], { alt: "alt", src: "https://example.com/a.png" });
-    const anchor = new FakeElement("A", [], { href: "https://example.com" }).append(image);
-    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(anchor)))).toBe(
-      "[![alt](https://example.com/a.png)](https://example.com)",
-    );
-  });
-
-  // Trailing backslashes escape the closing bracket; trailing spaces stay inside the label.
-  it.each([
-    ["C:\\Users\\me\\", "[C:\\Users\\me&#92;](https://example.com)"],
-    ["C:\\Users\\me\\ ", "[C:\\Users\\me\\ ](https://example.com)"],
-  ])("keeps a drive path label inside its link: %s", (label, expected) => {
-    const anchor = new FakeElement("A", [], { href: "https://example.com" }).append(
-      new FakeText(label),
-    );
-    const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(anchor)));
-    expect(copied).toBe(expected);
+    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
     expect(
-      readUserBack(copied).children.map((child) =>
-        child.type === "element" ? [child.tagName, child.properties.href] : [child.type],
+      paragraph.children.map((child) =>
+        child.type === "element"
+          ? [child.tagName, decodeURI(String(child.properties.href)), textOf(child)]
+          : [child.type, textOf(child)],
       ),
-    ).toEqual([["a", "https://example.com"]]);
+    ).toEqual([["a", href, label]]);
   });
 
   it("copies a command and the prose after it as shown, without code fences", () => {
@@ -742,6 +566,22 @@ describe("copying a table as CSV", () => {
     );
   });
 
+  it("keeps checked and unchecked table cells distinct from empty cells", () => {
+    const checked = new FakeElement("INPUT", [], { type: "checkbox" });
+    checked.checked = true;
+    const table = renderedTable(
+      [new FakeText("Done")],
+      [checked],
+      [new FakeElement("INPUT", [], { type: "checkbox" })],
+      [new FakeElement("INPUT", [], { type: "text" })],
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Done\n[x]\n[ ]\n");
+    expect(serializeTableElementToMarkdown(table)).toBe(
+      "| Done |\n| --- |\n| [x] |\n| [ ] |\n|  |",
+    );
+  });
+
   it("keeps repeated spaces inside inline code distinct in copied CSV", () => {
     const code = (value: string) => new FakeElement("CODE").append(new FakeText(value));
     const table = renderedTable(
@@ -763,22 +603,6 @@ describe("copying a table as CSV", () => {
     expect(serializeTableElementForChat(table).text).toMatch(/"a {2}b"/);
     expect(serializeTableElementToHtml(table)).toMatch(/a&nbsp;&nbsp;b/);
     expect(serializeTableElementToHtml(table)).toMatch(/>&nbsp;a /);
-  });
-
-  it("keeps checked and unchecked table cells distinct from empty cells", () => {
-    const checked = new FakeElement("INPUT", [], { type: "checkbox" });
-    checked.checked = true;
-    const table = renderedTable(
-      [new FakeText("Done")],
-      [checked],
-      [new FakeElement("INPUT", [], { type: "checkbox" })],
-      [new FakeElement("INPUT", [], { type: "text" })],
-    ) as unknown as Element;
-
-    expect(serializeTableElementToCsv(table)).toBe("Done\n[x]\n[ ]\n");
-    expect(serializeTableElementToMarkdown(table)).toBe(
-      "| Done |\n| --- |\n| [x] |\n| [ ] |\n|  |",
-    );
   });
 
   it("keeps each column's left, centre and right alignment in copied Markdown", () => {

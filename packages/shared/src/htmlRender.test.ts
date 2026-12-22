@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  findStoredHtmlRenderBootstrap,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
@@ -52,17 +51,6 @@ describe("injectHtmlRenderBootstrap", () => {
     expect(injected.endsWith("<p>hi</p>")).toBe(true);
   });
 
-  it("ignores tags written inside comments, scripts and attribute values", () => {
-    const html =
-      '<!-- copy <head> and <meta name="viewport"> here --><html data-note="<head>"><head>' +
-      "<script>const tag = '<meta name=\"viewport\">';</script></head><body>x</body></html>";
-    const injected = injectHtmlRenderBootstrap(html);
-    expect(injected.indexOf('<style id="oni-theme">')).toBeGreaterThan(
-      injected.indexOf('"><head>'),
-    );
-    expect(injected).toContain('<meta name="viewport" content="width=device-width');
-  });
-
   it.each(["<!-->", "<!--->", "<!-- x --!>"])(
     "finds the head and viewport after the comment %s",
     (comment) => {
@@ -74,52 +62,6 @@ describe("injectHtmlRenderBootstrap", () => {
       expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     },
   );
-});
-
-describe("findStoredHtmlRenderBootstrap", () => {
-  const injected = injectHtmlRenderBootstrap("<head>");
-  const current = injected.slice(injected.indexOf("<style"));
-  const older = (id: string) =>
-    `<style id="${id}">:root{}</style><script>(function(){var s=document.getElementById("${id}"),n=0;})();</script>`;
-  const olderBundled = (id: string) =>
-    `<style id="${id}">:root{}</style><style>body{margin:0}</style><script>"use strict";(()=>{})();</script>`;
-
-  it.each([
-    "<!doctype html><html><head><title>Report</title></head><body>x</body></html>",
-    "<p>fragment without a head</p>",
-    `<!-- an older render pasted here: ${older("oni-theme")} --><html><head></head><body>x</body></html>`,
-  ])("locates only the bootstrap the publisher wrote after the head tag: %s", (page) => {
-    const published = injectHtmlRenderBootstrap(page);
-    const at = published.lastIndexOf(current);
-    expect(findStoredHtmlRenderBootstrap(published)).toBeUndefined();
-    for (const old of [
-      older("oni-theme"),
-      older("t3-theme"),
-      olderBundled("oni-theme"),
-      olderBundled("t3-theme"),
-    ]) {
-      const stored = published.slice(0, at) + old + published.slice(at + current.length);
-      expect(findStoredHtmlRenderBootstrap(stored)).toEqual({
-        start: at,
-        end: at + old.length,
-        current,
-      });
-    }
-  });
-
-  it("ignores a bootstrap that is page content", () => {
-    expect(
-      findStoredHtmlRenderBootstrap(
-        `<html><head><title>Tutorial</title></head><body><textarea>${older("oni-theme")}</textarea></body></html>`,
-      ),
-    ).toBeUndefined();
-    expect(
-      findStoredHtmlRenderBootstrap(`<textarea><head>${older("oni-theme")}</textarea>`),
-    ).toBeUndefined();
-    expect(
-      findStoredHtmlRenderBootstrap(`<head><meta content='x>${older("oni-theme")}'></head>`),
-    ).toBeUndefined();
-  });
 });
 
 describe("readHtmlRenderLinkRequest", () => {
@@ -207,12 +149,6 @@ describe("htmlRenderFromToolItem", () => {
   const result = { htmlRender: reference, message: "Rendered above your reply." };
 
   it("reads the reference from each provider's result envelope", () => {
-    const terminal = (stdout: string) => ({
-      output: `Created At: 2026-11-19T02:54:02Z\nCompleted At: 2026-11-19T02:54:02Z\nCommand exited with code 0.\n\nCommand output:\n${stdout}\r\n`,
-      exit_code: 0,
-    });
-    const stdout = (padding = "") =>
-      JSON.stringify({ content: [], structuredContent: result, isError: false, padding });
     for (const [toolName, output] of [
       ["mcp__onicode__html_render", [{ type: "text", text: JSON.stringify(result) }]],
       ["onicode.html_render", { structuredContent: result, content: [] }],
@@ -220,38 +156,14 @@ describe("htmlRenderFromToolItem", () => {
       ["html_render", result],
       // OpenCode 2 Code Mode reports a script's nested html_render call as one `execute` item.
       ["execute", JSON.stringify(result)],
-      // A run_code envelope carries the script's return value as text, up to 32 KB: before Bun
-      // its JSON alone, since then after a status line and the script's output.
-      [
-        "mcp__onicode__run_code",
-        [
-          {
-            type: "text",
-            text: JSON.stringify({
-              ok: true,
-              execId: "exec-1",
-              text: JSON.stringify({ ...result, padding: "x".repeat(30_000) }),
-            }),
-          },
-        ],
-      ],
-      [
-        "mcp__onicode__run_code",
-        [
-          {
-            type: "text",
-            text: JSON.stringify({
-              ok: true,
-              execId: "exec-1",
-              text: `[ok · 2.40 s]\nrendered\n${JSON.stringify({ ...result, padding: "x".repeat(30_000) }, null, 2)}`,
-            }),
-          },
-        ],
-      ],
       // Antigravity runs the `acp-mcp-call` terminal fallback and wraps its stdout.
-      ["onicode.html_render", terminal(stdout())],
-      // Only the stdout counts against the parse budget, not the header before it.
-      ["onicode.html_render", terminal(stdout("x".repeat(16_382 - stdout().length)))],
+      [
+        "onicode.html_render",
+        {
+          output: `Created At: 2026-11-19T02:54:02Z\nCompleted At: 2026-11-19T02:54:02Z\nCommand exited with code 0.\n\nCommand output:\n${JSON.stringify({ content: [], structuredContent: result, isError: false })}\r\n`,
+          exit_code: 0,
+        },
+      ],
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }

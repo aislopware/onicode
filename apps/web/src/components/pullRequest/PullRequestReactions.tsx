@@ -5,9 +5,8 @@ import type {
   PullRequestReactionContent,
   PullRequestRef,
 } from "@onicode/contracts";
-import { msg, useGT, useMessages } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { SmilePlusIcon } from "~/icons";
+import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { SmilePlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -47,7 +46,7 @@ export function ReactionBar({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const locale = useLocale();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState<{
     readonly signature: string;
@@ -96,7 +95,7 @@ export function ReactionBar({
                 PILL_CLASS,
                 reaction.viewerHasReacted
                   ? "border-primary/60 bg-primary/10 text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-                  : "border-border text-muted-foreground",
+                  : "border-border/70 bg-muted/40 text-muted-foreground",
                 canReact ? "hover:border-primary/60" : "cursor-default",
               )}
               onClick={() => void toggle(reaction.content, !reaction.viewerHasReacted)}
@@ -118,7 +117,7 @@ export function ReactionBar({
                 aria-label={gt`Add a reaction`}
                 className={cn(
                   PILL_CLASS,
-                  "border-border px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
+                  "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
                 )}
               />
             }

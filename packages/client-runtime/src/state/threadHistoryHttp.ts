@@ -1,15 +1,18 @@
 import type { ThreadId } from "@onicode/contracts";
 import { restoreHistoryPageBodies } from "@onicode/shared/orchestrationV2DedupedBodies";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import type { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   executeAuthenticatedEnvironmentHttpRequest,
   withOrchestrationProtocolHeader,
 } from "./environmentHttpAuth.ts";
 
 // The deadline covers the body download, and a page of a long thread over a slow
-// Tailscale or remote link can take far longer than the server needs to build it.
+// Tailscale or relay link can take far longer than the server needs to build it.
 const DEFAULT_THREAD_HISTORY_TIMEOUT_MS = 60_000;
 
 export const fetchEnvironmentThreadHistoryPage = Effect.fn(
@@ -22,6 +25,9 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   readonly throughStart?: boolean | undefined;
   readonly view?: "work" | undefined;
   readonly detach?: boolean | undefined;
+  readonly deferTurns?: boolean | undefined;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<RemoteEnvironmentAuthorization["Service"]>;
   readonly timeoutMs?: number;
 }) {
   const endpoint = {
@@ -31,7 +37,9 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
       dedupeBodies: "1",
       compactIds: "1",
       compactItemBodies: "1",
-      ...(input.view === undefined ? { deferWork: "1", deferTurns: "1" } : {}),
+      ...(input.view === undefined
+        ? { deferWork: "1", ...(input.deferTurns === false ? {} : { deferTurns: "1" }) }
+        : {}),
       ...(input.detach === true ? { detach: "1" } : {}),
       ...(input.view === undefined ? {} : { view: input.view }),
       ...(input.throughEntryId === undefined ? {} : { throughEntryId: input.throughEntryId }),

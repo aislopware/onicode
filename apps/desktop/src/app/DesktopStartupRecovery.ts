@@ -39,11 +39,9 @@ const STARTUP_RECOVERY_ACTIONS = ["update", "releases", "copy", "quit"] as const
 type StartupRecoveryAction = (typeof STARTUP_RECOVERY_ACTIONS)[number];
 
 // Even a build that failed before readiness may have migrated the database past the last good version.
-// A version that already failed to apply or is still applying would loop through install and relaunch.
 function isRecoveryUpdate(update: DesktopUpdateState, version: string) {
   return (
     version !== update.notAppliedVersion &&
-    version !== update.pendingInstallVersion &&
     compareSemverVersions(version, update.currentVersion) > 0
   );
 }

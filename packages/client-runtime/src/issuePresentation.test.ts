@@ -1,7 +1,7 @@
-import { IssueTrackerKind, type IssueDetail, type IssueState } from "@onicode/contracts";
+import type { IssueDetail, IssueState } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { issueWriteAccess, linksChangeRequestsOnItsHost } from "./issuePresentation.ts";
+import { issueWriteAccess } from "./issuePresentation.ts";
 
 const workflow: ReadonlyArray<IssueState> = [
   { category: "open", name: "Backlog" },
@@ -28,17 +28,5 @@ describe("issueWriteAccess", () => {
     expect(issueWriteAccess(issue({ writable: false }), true).states).toEqual([]);
     expect(issueWriteAccess(issue({}), false).states).toEqual([]);
     expect(issueWriteAccess(issue({ states: [] }), true).states).toEqual([]);
-  });
-});
-
-describe("linksChangeRequestsOnItsHost", () => {
-  it.each([
-    ["gitlab", true],
-    ["github", true],
-    ["linear", false],
-  ])("is %s for a %s issue", (tracker, expected) => {
-    expect(linksChangeRequestsOnItsHost({ tracker: IssueTrackerKind.make(tracker) })).toBe(
-      expected,
-    );
   });
 });

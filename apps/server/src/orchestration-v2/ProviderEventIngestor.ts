@@ -1,4 +1,3 @@
-import { stripDeliveredInstructions } from "../instructions/instructionsBlock.ts";
 import {
   NodeId,
   CommandId,
@@ -24,29 +23,25 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@onicode/shared/AgentScope";
 import { modelSelectionsEqual } from "@onicode/shared/model";
-import { instanceEndpoint } from "@onicode/shared/usageLimits";
-import * as ServerConfig from "../config.ts";
-import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
-import { isCorruptedMediaFailure } from "../provider/corruptedMedia.ts";
+import {
+  ProviderTurnAnalytics,
+  type ProviderTurnAnalyticsContext,
+} from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
-import { enrichCorruptedMediaFailure } from "./corruptedMediaAttribution.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@onicode/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import type * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
@@ -209,6 +204,7 @@ export interface ProviderEventIngestInput {
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
   readonly event: ProviderAdapter.ProviderAdapterEvent;
+  readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
 export interface ProviderEventIngestorV2Shape {
@@ -217,10 +213,6 @@ export interface ProviderEventIngestorV2Shape {
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2DomainEvent>, ProviderEventIngestorV2Error>;
   readonly ingestNormalized: (
     input: ProviderEventIngestInput & {
-      /** True when ingested directly by the session pump rather than a run's event subscriber. */
-      readonly sessionScoped?: boolean;
-      /** Only a write without writeIf* conditions, as session-scoped writes are, honors it. */
-      readonly reserveTurnItemPositions?: TurnItemPositionStore.TurnItemPositionReservation;
       readonly writeIfRunCurrent?: {
         readonly runId: RunId;
         readonly activeAttemptId: RunAttemptId;
@@ -271,29 +263,25 @@ export const layer: Layer.Layer<
   ProviderEventIngestorV2,
   never,
   | EventSink.EventSinkV2
-  | FileSystem.FileSystem
   | GitVcsDriver.GitVcsDriver
   | IdAllocator.IdAllocatorV2
-  | Path.Path
   | ProjectionStore.ProjectionStoreV2
-  | ServerConfig.ServerConfig
   | ThreadCommandExecutor.ThreadCommandExecutor
   | ProviderInstanceRegistry.ProviderInstanceRegistry
 > = Layer.effect(
   ProviderEventIngestorV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
-    const fileSystem = yield* FileSystem.FileSystem;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const path = yield* Path.Path;
-    const serverConfig = yield* ServerConfig.ServerConfig;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const analytics = yield* ProviderTurnAnalytics;
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
+    const completedTurnAnalytics = new Set<string>();
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -389,13 +377,9 @@ export const layer: Layer.Layer<
     ) {
       const stored = yield* storedProviderTurn(input.threadId, terminal.providerTurnId);
       const promptDropped = terminal.promptDropped === true || stored?.promptDropped === true;
-      const nextStatus =
-        stored !== undefined && isEndedProviderTurn(stored.status)
-          ? stored.status
-          : terminal.status;
       if (
         stored === undefined ||
-        (stored.status === nextStatus &&
+        (stored.status === terminal.status &&
           stored.completedAt !== null &&
           promptDropped === (stored.promptDropped === true))
       ) {
@@ -407,7 +391,7 @@ export const layer: Layer.Layer<
           nodeId: stored.nodeId,
           payload: {
             ...stored,
-            status: nextStatus,
+            status: terminal.status,
             completedAt: stored.completedAt ?? (yield* DateTime.now),
             ...(promptDropped ? { promptDropped: true } : {}),
           },
@@ -613,30 +597,12 @@ export const layer: Layer.Layer<
         function* (input, compareAtCommit = false) {
           switch (input.event.type) {
             case "app_thread.created": {
-              const existing = yield* projections.findThread(input.event.appThread.id);
-              const rename = input.event.titleOnly === true;
-              // A `/rename` makes the title the user's even when its text is unchanged.
-              const claimsTitle =
-                existing !== null &&
-                rename &&
-                (existing.title !== input.event.appThread.title ||
-                  existing.titleRenamed !== true ||
-                  existing.generatedTitle != null ||
-                  existing.titleRegeneration != null);
-              const offered =
-                existing === null
-                  ? input.event.appThread
-                  : rename
-                    ? { ...input.event.appThread, modelSelection: existing.modelSelection }
-                    : existing.titleRenamed === true || existing.generatedTitle != null
-                      ? // A provider's own label replaces only a title nobody chose or generated.
-                        { ...input.event.appThread, title: existing.title }
-                      : input.event.appThread;
+              const offered = input.event.appThread;
+              const existing = yield* projections.findThread(offered.id);
               if (
                 existing !== null &&
                 (input.event.createOnly === true ||
-                  (!claimsTitle &&
-                    existing.title === offered.title &&
+                  (existing.title === offered.title &&
                     modelSelectionsEqual(existing.modelSelection, offered.modelSelection)))
               )
                 return [];
@@ -652,9 +618,6 @@ export const layer: Layer.Layer<
                           ...existing,
                           title: offered.title,
                           modelSelection: offered.modelSelection,
-                          ...(claimsTitle
-                            ? { titleRenamed: true, generatedTitle: null, titleRegeneration: null }
-                            : {}),
                           updatedAt: now,
                         },
                   occurredAt: now,
@@ -767,13 +730,7 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "message.updated",
                   threadId: input.event.message.threadId,
-                  payload:
-                    input.event.message.role === "user"
-                      ? {
-                          ...input.event.message,
-                          text: stripDeliveredInstructions(input.event.message.text),
-                        }
-                      : input.event.message,
+                  payload: input.event.message,
                   runId: input.event.message.runId,
                   nodeId: input.event.message.nodeId,
                 }),
@@ -784,14 +741,7 @@ export const layer: Layer.Layer<
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
                   payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(
-                      input.event.turnItem.type === "user_message"
-                        ? {
-                            ...input.event.turnItem,
-                            text: stripDeliveredInstructions(input.event.turnItem.text),
-                          }
-                        : input.event.turnItem,
-                    ),
+                    stripUnservedToolOutputImageBytes(input.event.turnItem),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,
@@ -841,45 +791,25 @@ export const layer: Layer.Layer<
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
               // A steered delegated completion or notification is shown as a notification item.
-              // Allow completed -> pending transitions so adapter prompt rollbacks can requeue a steer,
-              // while keeping duplicate completed events idempotent once steerRead is set.
-              const alreadyRecorded =
-                item?.status === input.event.status &&
-                (item.type !== "user_message" ||
-                  input.event.status !== "completed" ||
-                  item.steerRead === true);
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-                alreadyRecorded ||
+                item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
                 return [];
               }
               const occurredAt = yield* DateTime.now;
-              const payload =
-                item.type === "user_message"
-                  ? (() => {
-                      const { steerRead: _previousSteerRead, ...rest } = item;
-                      return {
-                        ...rest,
-                        status: input.event.status,
-                        completedAt: input.event.status === "pending" ? null : occurredAt,
-                        updatedAt: occurredAt,
-                        ...(input.event.status === "completed" ? { steerRead: true } : {}),
-                      };
-                    })()
-                  : {
-                      ...item,
-                      status: input.event.status,
-                      completedAt: input.event.status === "pending" ? null : occurredAt,
-                      updatedAt: occurredAt,
-                    };
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: item.threadId,
-                  payload,
+                  payload: {
+                    ...item,
+                    status: input.event.status,
+                    completedAt: input.event.status === "pending" ? null : occurredAt,
+                    updatedAt: occurredAt,
+                  },
                   runId: item.runId,
                   nodeId: item.nodeId,
                   occurredAt,
@@ -911,14 +841,13 @@ export const layer: Layer.Layer<
                 ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
                 : input.event.failure;
               // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
-              const snapshot =
+              const endpoint =
                 reported.class === "usage_limit" && reported.resetAt == null
-                  ? yield* Effect.flatMap(
+                  ? (yield* Effect.flatMap(
                       instances.getInstance(input.providerInstanceId),
                       (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
-                    )
+                    ))?.auth.endpoint
                   : undefined;
-              const endpoint = snapshot && instanceEndpoint(snapshot);
               const hubResetAt =
                 endpoint === undefined
                   ? null
@@ -940,31 +869,7 @@ export const layer: Layer.Layer<
                         usageLimitResets.resetAt(input.event.driver, endpoint, model),
                       ),
                     );
-              let failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
-              if (isCorruptedMediaFailure(failure)) {
-                yield* FeatureMetrics.count(FeatureMetrics.providerCorruptedMedia, {
-                  provider: FeatureMetrics.providerKind(input.event.driver),
-                  stage: "detected",
-                });
-                failure = yield* enrichCorruptedMediaFailure({
-                  driver: input.event.driver,
-                  threadId: input.threadId,
-                  runId: input.runId,
-                  providerThreadId: input.event.providerThreadId,
-                  failure,
-                  projections,
-                  attachmentsDir: serverConfig.attachmentsDir,
-                  fileSystem,
-                  path,
-                }).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning(
-                      "Failed to attribute corrupted media failure; keeping original error.",
-                      { threadId: input.threadId, runId: input.runId, cause },
-                    ).pipe(Effect.as(failure)),
-                  ),
-                );
-              }
+              const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
               return [
                 ...ended,
                 yield* makeDomainEvent(input, {
@@ -1021,14 +926,6 @@ export const layer: Layer.Layer<
             if (events.length === 0) {
               return [];
             }
-            const guardCommandStatusRegressions =
-              input.sessionScoped !== true &&
-              !(
-                (input.event.type === "node.updated" ||
-                  input.event.type === "turn_item.updated" ||
-                  input.event.type === "provider_thread.updated") &&
-                input.event.sessionScoped === true
-              );
             const guardPendingRequestCancellations =
               input.event.type === "turn.terminal" ||
               input.event.type === "provider_turn.updated" ||
@@ -1044,7 +941,6 @@ export const layer: Layer.Layer<
               const ownerResult = yield* eventSink
                 .writeIfProviderThreadOwner({
                   guardPendingRequestCancellations,
-                  guardCommandStatusRegressions,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...input.writeIfProviderThreadOwner,
                   events,
@@ -1058,11 +954,7 @@ export const layer: Layer.Layer<
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
                   guardPendingRequestCancellations,
-                  guardCommandStatusRegressions,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                  ...(input.reserveTurnItemPositions === undefined
-                    ? {}
-                    : { reserveTurnItemPositions: input.reserveTurnItemPositions }),
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&
                   input.event.atPromptStart &&
@@ -1077,7 +969,6 @@ export const layer: Layer.Layer<
             const result = yield* eventSink
               .writeIfRunCurrent({
                 guardPendingRequestCancellations,
-                guardCommandStatusRegressions,
                 ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                 threadId: input.threadId,
                 ...input.writeIfRunCurrent,
@@ -1165,6 +1056,38 @@ export const layer: Layer.Layer<
                           }),
                       ),
                     ),
+              ),
+              Effect.tap((storedEvents) =>
+                Effect.gen(function* () {
+                  if (
+                    input.event.type !== "provider_turn.updated" &&
+                    input.event.type !== "turn.terminal"
+                  )
+                    return;
+                  let providerTurn: OrchestrationV2ProviderTurn | undefined;
+                  for (const { event } of storedEvents) {
+                    if (
+                      event.type === "provider-turn.updated" &&
+                      isEndedProviderTurn(event.payload.status)
+                    )
+                      providerTurn = event.payload;
+                  }
+                  if (providerTurn === undefined) return;
+                  const key = `${input.providerInstanceId}:${providerTurn.id}`;
+                  if (completedTurnAnalytics.has(key)) return;
+                  completedTurnAnalytics.add(key);
+                  if (completedTurnAnalytics.size > 4096) {
+                    const oldest = completedTurnAnalytics.values().next().value;
+                    if (oldest !== undefined) completedTurnAnalytics.delete(oldest);
+                  }
+                  yield* analytics.turnCompleted({
+                    driver: input.event.driver,
+                    providerTurn,
+                    ...(input.analyticsContext === undefined
+                      ? {}
+                      : { context: input.analyticsContext }),
+                  });
+                }),
               ),
               (effect) =>
                 input.event.type === "app_thread.created"

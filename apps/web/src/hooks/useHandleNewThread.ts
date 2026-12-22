@@ -72,19 +72,6 @@ export function readLastUsedProjectKey(): string | null {
   }
 }
 
-/**
- * Whether a send captured for a draft can still go once its hold ends: `gone` when the draft was
- * sent or discarded meanwhile, `moved` when its workspace mode changed from the captured one.
- */
-export function detachedDraftSendState(
-  draftId: DraftId,
-  envModeAtCapture: DraftThreadEnvMode | undefined,
-): "send" | "gone" | "moved" {
-  const draft = useComposerDraftStore.getState().getDraftSession(draftId);
-  if (!draft || draft.promotedTo != null) return "gone";
-  return draft.envMode === envModeAtCapture ? "send" : "moved";
-}
-
 interface NewThreadWorkspaceOptions {
   branch?: string | null;
   worktreePath?: string | null;
@@ -260,15 +247,12 @@ export function createNewThreadHandler(router: AnyRouter) {
           .get(environmentSummaries.connectedEnvironmentIdsAtom)
           .includes(project.environmentId);
       if (!consultProjectFile) return { envMode: envModeFor(null), applyProjectFile: () => {} };
+      const projectFileRead = readOniProjectFile(project.environmentId, project.workspaceRoot);
       const cachedProjectFile = peekOniProjectFile(project.environmentId, project.workspaceRoot);
-      if (cachedProjectFile?.current) {
-        return { envMode: envModeFor(cachedProjectFile.projectFile), applyProjectFile: () => {} };
+      if (cachedProjectFile !== undefined) {
+        return { envMode: envModeFor(cachedProjectFile), applyProjectFile: () => {} };
       }
-      const projectFileRead = readOniProjectFile(project.environmentId, project.workspaceRoot, {
-        refresh: cachedProjectFile !== undefined,
-      });
-      // A copy that is refetching or stale opens the draft, and the fresh read still lands.
-      const envMode = envModeFor(cachedProjectFile?.projectFile ?? null);
+      const envMode = envModeFor(null);
       const applyProjectFile = (draftId: DraftId) => {
         trackPendingWorkspaceDefault(
           draftId,
@@ -319,18 +303,13 @@ export function createNewThreadHandler(router: AnyRouter) {
         const isDraftAlreadyOpen =
           currentRouteTarget?.kind === "draft" &&
           currentRouteTarget.draftId === emptyStoredDraftThread.draftId;
-        // An open draft that moves to another machine or checkout takes that project's defaults.
-        const resetsWorkspace =
-          !isDraftAlreadyOpen ||
-          emptyStoredDraftThread.environmentId !== projectRef.environmentId ||
-          emptyStoredDraftThread.projectId !== projectRef.projectId;
         const hasExplicitWorkspaceOption =
           hasBranchOption || hasWorktreePathOption || hasEnvModeOption || hasStartFromOriginOption;
         let workspaceContext: NewThreadWorkspaceOptions | null = null;
         let applyProjectFile: ((draftId: DraftId) => void) | null = null;
         if (hasExplicitWorkspaceOption) {
           workspaceContext = pickExplicitWorkspaceOptions(options);
-        } else if (resetsWorkspace) {
+        } else if (!isDraftAlreadyOpen) {
           const defaultEnvMode = resolveDefaultEnvMode();
           applyProjectFile = defaultEnvMode.applyProjectFile;
           workspaceContext = {
@@ -344,7 +323,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         if (workspaceContext) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
             ...workspaceContext,
-            ...(resetsWorkspace ? { runtimeMode: defaultRuntimeMode } : {}),
+            ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
           });
         }
@@ -370,7 +349,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           {
             threadId: emptyStoredDraftThread.threadId,
             ...workspaceContext,
-            ...(resetsWorkspace ? { runtimeMode: defaultRuntimeMode } : {}),
+            ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
             // Also takes the group's current name.
             ...(group ? { group } : {}),

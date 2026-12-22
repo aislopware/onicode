@@ -7,7 +7,7 @@ import type {
 } from "@onicode/contracts";
 import { isWindowsAbsolutePath } from "@onicode/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
-import { TriangleAlertIcon } from "~/icons";
+import { TriangleAlertIcon } from "lucide-react";
 import {
   createContext,
   memo,
@@ -26,7 +26,7 @@ import {
 } from "../../assets/assetUrls";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
-import { DRIVE_COLON } from "@onicode/shared/pastedMarkdownLinks";
+import { DRIVE_COLON } from "../../markdown-clipboard";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
@@ -40,7 +40,7 @@ const CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_MAX_WIDTH_CLASS_NAME,
 );
 const CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME = "inline-block!";
-const CHAT_MARKDOWN_MEDIA_FRAME_CLASS_NAME = "rounded-lg border border-border";
+const CHAT_MARKDOWN_MEDIA_FRAME_CLASS_NAME = "rounded-lg border border-border/40";
 const CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME = cn(
   "h-auto w-auto object-contain",
   CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME,
@@ -127,25 +127,12 @@ export function authoredImageSizeStyle(
   return undefined;
 }
 
-/** A height alone would squash the full-width 16:9 frame shown while the image loads. */
-export function authoredImageFrameStyle(
-  width: string | number | undefined,
-  height: string | number | undefined,
-): CSSProperties | undefined {
-  const positive = (value: number) => Number.isFinite(value) && value > 0;
-  const parsedHeight = parseImageDimension(height);
-  const heightOnly = !positive(parseImageDimension(width)) && positive(parsedHeight);
-  return heightOnly
-    ? { maxWidth: `min(100%, 30rem, ${(parsedHeight * 16) / 9}px)` }
-    : authoredImageSizeStyle(width, height);
-}
-
 /**
- * Without known dimensions the loading or unavailable `aspect-video w-full`
- * frame would fill the row and `max-height` would squash it. Bound the width
- * so the frame stays 16:9 at the height cap.
+ * A loading or unavailable file has no dimensions, so its `aspect-video w-full`
+ * frame would fill the row and `max-height` would squash it. Bound the width so
+ * the frame stays 16:9 at the height cap.
  */
-function unsizedFrameStyle(maxHeightRem: number): CSSProperties | undefined {
+function unsizedImageFrameStyle(maxHeightRem: number): CSSProperties | undefined {
   if (maxHeightRem === 30) return undefined;
   return { maxWidth: `min(100%, 30rem, ${(maxHeightRem * 16) / 9}rem)` };
 }
@@ -155,7 +142,7 @@ const CHAT_MARKDOWN_WORKSPACE_IMAGE_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_FRAME_CLASS_NAME,
 );
 export const MarkdownLinkContext = createContext(false);
-/** The thread's workspace mutation id, so host media the agent rewrites gets a fresh URL. */
+/** The thread's workspace mutation id, so a host image the agent rewrites gets a fresh URL. */
 export const WorkspaceMutationIdContext = createContext<string | null | undefined>(undefined);
 
 function expandableMarkdownImageProps(
@@ -217,7 +204,7 @@ export function ChatMarkdownImageFallback(props: {
       data-markdown-copy={props.copyMarkdown}
       className={cn(
         CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,
-        "rounded-md border border-border px-2 py-1 text-xs text-muted-foreground",
+        "rounded-md border border-border/40 bg-muted/40 px-2 py-1 text-xs text-muted-foreground",
       )}
     >
       <ChatMarkdownMediaUnavailableLabel alt={props.alt} kind={props.kind} detail={props.detail} />
@@ -250,7 +237,7 @@ export function ChatMarkdownImage(props: {
   readonly standalone: boolean;
   readonly className?: string | undefined;
   readonly style?: CSSProperties | undefined;
-  /** The loading or unavailable frame's style; defaults to `style`. */
+  /** The loading or unavailable frame's size, when it differs from the image's. */
   readonly frameStyle?: CSSProperties | undefined;
   readonly imageProps?:
     | Omit<ComponentProps<"img">, "src" | "alt" | "className" | "style">
@@ -375,7 +362,6 @@ export function ChatMarkdownVideo(props: {
   readonly unavailableDetail?: string | undefined;
   readonly style?: CSSProperties | undefined;
   readonly mediaIdentity?: string | undefined;
-  readonly revision?: string | null | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
   readonly onRetry?: (() => Promise<unknown>) | undefined;
 }) {
@@ -383,7 +369,6 @@ export function ChatMarkdownVideo(props: {
     <MediaVideoPlayer
       key={props.mediaIdentity ?? props.copyMarkdown ?? props.src}
       src={props.src}
-      revision={props.revision}
       sourceFailed={props.sourceFailed}
       unavailableDetail={props.unavailableDetail}
       label={props.alt}
@@ -476,7 +461,6 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly standalone?: boolean | undefined;
   readonly maxHeightRem?: number | undefined;
   readonly style?: CSSProperties | undefined;
-  readonly frameStyle?: CSSProperties | undefined;
   /** The image's size known before its asset URL arrives, such as one its message recorded. */
   readonly knownSize?: AssetImageDimensions | undefined;
   readonly className?: string | undefined;
@@ -494,16 +478,16 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   const resource = props.resource;
   const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
-  const urlRevision =
-    resource._tag === "media-file" ||
-    resource._tag === "workspace-file" ||
-    resource._tag === "draft-workspace-file"
-      ? workspaceMutationId
-      : undefined;
   const liveAssetUrl = useAssetUrlState(
     props.environmentId,
     props.pending ? null : resource,
-    urlRevision,
+    workspaceMutationId !== undefined &&
+      props.kind !== "video" &&
+      (resource._tag === "media-file" ||
+        resource._tag === "workspace-file" ||
+        resource._tag === "draft-workspace-file")
+      ? workspaceMutationId
+      : undefined,
   );
   const shownAssetUrl = useShownImageAssetUrlState(props.environmentId, resource, liveAssetUrl);
   // Playback fetches from the URL, so a video follows the live state.
@@ -527,14 +511,15 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     (assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined) ?? props.knownSize;
   const maxHeightRem = props.maxHeightRem ?? 30;
   const unavailable = assetUrl._tag === "Failure" && fallbackSrc === undefined;
-  const sizedStyle =
+  const style =
     props.style ??
     (knownSize
       ? authoredImageSizeStyle(knownSize.width, knownSize.height, maxHeightRem)
-      : undefined);
-  const style =
-    sizedStyle ?? (maxHeightRem !== 30 ? { maxHeight: `${maxHeightRem}rem` } : undefined);
-  const frameStyle = props.frameStyle ?? sizedStyle ?? unsizedFrameStyle(maxHeightRem);
+      : maxHeightRem !== 30
+        ? { maxHeight: `${maxHeightRem}rem` }
+        : undefined);
+  // Kept until the image decodes: an SVG's URL arrives without dimensions.
+  const frameStyle = props.style ?? (knownSize ? style : unsizedImageFrameStyle(maxHeightRem));
   const actionsSource = assetMediaActionsSource({
     environmentId: props.environmentId,
     resource,
@@ -556,10 +541,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
         alt={props.alt}
         copyMarkdown={props.copyMarkdown}
         originalUrl={props.originalUrl}
-        style={props.frameStyle ?? props.style}
+        style={props.style}
         mediaIdentity={JSON.stringify([props.environmentId, props.resource, props.srcFragment])}
-        // Servers that report the file's revision let an unchanged video stay loaded.
-        revision={(assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined) ?? urlRevision}
         // Re-signing cannot grant the file access this connection lacks.
         onRetry={missingFileAccess ? undefined : refreshAssetUrl}
         actionsSource={actionsSource}

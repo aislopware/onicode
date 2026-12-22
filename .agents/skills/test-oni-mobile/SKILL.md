@@ -17,10 +17,10 @@ and stop verification. Do not install or switch to another automation system.
 
 ## Use an isolated backend
 
-Reuse this task's healthy backend. Otherwise run `vp run dev:server` from the
+Reuse this task's healthy backend. Otherwise run `vp run dev` from the
 repository root, retain its terminal session, and read the actual backend port
 from the dev-runner output. Use the worktree's ignored `.onicode` state. Never run
-against `~/.onicode/userdata`.
+against `~/.onicode/userdata`. The Browser panel is not required for this workflow.
 
 Test with meaningful project and thread data. Read the shared
 [SQLite fixture reference](../test-oni-app/references/sqlite-fixtures.md) only
@@ -36,8 +36,9 @@ vp run mobile:install <ios|android> <device-id>
 
 This installs the dev client for the checkout's native fingerprint: from the
 device, the local cache, or the shared cache in seconds, building once only
-when no machine has that fingerprint yet (5-15 minutes, logged to the file it
-names). The device id may be omitted when exactly one device is booted. It
+when no machine has that fingerprint yet: in the `Mobile Dev Client` workflow
+on Blacksmith when HEAD is pushed and `gh` may dispatch it (the command waits),
+otherwise here (5-15 minutes, logged to the file it names). The device id may be omitted when exactly one device is booted. It
 prints one JSON line; on failure it names the next command. Mobile verification
 includes that step unless the user prohibits it.
 
@@ -52,6 +53,13 @@ against Metro). Without a cached build for this checkout it builds first, which 
 outlast the lease, so run `vp run mobile:install <ios|android> --prepare` (with
 the same `--abi`) before you open the device.
 
+For the Nitro UI client (`apps/mobile-nitro`), add `--app nitro` to the same
+commands instead of building it with Xcode or Gradle. It installs
+`dev.onicode.nitrotrial.dev` (Android: `dev.onicode.nitrotrial`); run
+`vp run start` in `apps/mobile-nitro` and pass the dev server as launch
+arguments: `-NitroUIDevServerURL <url>` on iOS, `--es NitroUIDevServerURL <url>`
+on Android (`--metro <url>` does this for a session).
+
 Start `vp run dev:client` from `apps/mobile`, or reuse a healthy Metro belonging
 to this checkout. Open its printed development-client URL with AgentDevice
 `open dev.aislopware.onicode.dev <url>` and all returned target arguments.
@@ -59,10 +67,6 @@ The device must be able to reach both Metro and the isolated backend.
 Append `&disableAutoLaunch=1&disableFab=1` to the development-client URL query
 when developer chrome would obscure screenshots or taps; the SDK 58 dev client
 applies these preferences before the app loads.
-To run production JavaScript instead, for example to measure frame cost, add
-`--no-dev --minify` and set `EXPO_NO_METRO_LAZY=1`. Without it every dynamic
-`import()` fails: the app shows false share and queued-message alerts and never
-starts crash reporting.
 
 ## Pair and verify
 
@@ -76,28 +80,18 @@ arguments stored in `agent_device_command` and the Bash array
   "$agent_device_command" "${agent_device_target_args[@]}"
 ```
 
-It issues a fresh credential, opens Onicode Dev's existing pairing route
-through AgentDevice, and prints the backend's environment ID for teardown. For a
-backend on the device host, use `http://127.0.0.1:<server-port>` on iOS or
-`http://10.0.2.2:<server-port>` on Android. For a remote backend, use its
-reachable origin.
+It issues a fresh credential and opens Onicode Dev's existing pairing route
+through AgentDevice. For a backend on the device host, use
+`http://127.0.0.1:<server-port>` on iOS or `http://10.0.2.2:<server-port>`
+on Android. For a remote backend, use its reachable origin.
 
 Confirm the intended projects appear, exercise the affected flow, and capture
 evidence. Actually inspect the screenshots (`device_screenshot`) as a user using
 the feature—check layout, visual hierarchy, touch ergonomics, and flow—and
 iterate on anything that feels off until you are satisfied before handing back.
-Retain the app and environment while iterating. At teardown, remove the
-disposable connection before stopping Metro, which the dev client needs to
-handle the link. Every worktree's backend adds its own connection, and shared
-simulators and emulators keep them all:
-
-```bash
-.agents/skills/test-oni-mobile/scripts/forget-client.sh <environment-id> \
-  "$agent_device_command" "${agent_device_target_args[@]}"
-```
-
-Then close the AgentDevice session, call `device_close`, and stop only your
-backend and Metro processes.
+Retain the app and environment while iterating. At teardown, remove
+the disposable connection, close the AgentDevice session, call `device_close`,
+and stop only your backend and Metro processes.
 
 ## Accessibility audit
 

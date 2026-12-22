@@ -6,12 +6,7 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import {
-  type CliShimTarget,
-  renderCliShim,
-  renderSecretShim,
-  SECRET_SHIM_MARKER,
-} from "./DesktopCliShim.ts";
+import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
 
 const directories: Array<string> = [];
 afterEach(() => {
@@ -59,8 +54,7 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
       '[ "$1" = --appimage-mount ] || exit 9',
       '[ -n "$APPIMAGE_EXTRACT_AND_RUN" ] && exit 8',
       // Like the FUSE runtime, any of these unmounts. fd 3 reports to the test when it is open.
-      // The runtime prints the mount point once it serves, so the traps come first: the launcher
-      // goes on as soon as it reads the path, and the test's signals can follow at once.
+      // Trapped before the mount is announced, or the test's probe can arrive first and be lost.
       "trap 'echo unmounted >&3 2>/dev/null; exit 0' TERM HUP INT",
       "trap 'echo mounted >&3 2>/dev/null' WINCH",
       `echo $$ >'${root}/mounter.pid'`,
@@ -82,55 +76,17 @@ const isAlive = (pid: number) => {
   }
 };
 
-// The launcher mounts only under setsid, which stock macOS and Windows lack; there it extracts instead.
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
 
 describe("renderCliShim", () => {
-  // Ctrl-C, an SSH hangup, or a supervisor signals the process group. systemd's default KillMode
-  // also signals the mounter, and KillMode=mixed signals only the launcher.
-
   // The server skips its compile cache only under APPIMAGE; each mount path is new.
   it("tells the CLI it runs from the mounted AppImage", () => {
-    const { root, appImage, shim } = fakeAppImage();
-    // Hosts without fusermount on PATH name it in FUSERMOUNT_PROG, which the runtime reads too.
-    const unmounts = NodePath.join(root, "unmounts");
-    const fusermount = NodePath.join(root, "fusermount-wrapper");
-    writeExecutable(fusermount, `#!/bin/sh\necho "$*" >>'${unmounts}'\n`);
-    const result = run(shim, ["--version"], { FUSERMOUNT_PROG: fusermount });
+    const { appImage, shim } = fakeAppImage();
+    const result = run(shim, ["--version"]);
     expect(result.status).toBe(3);
     expect(result.stdout).toContain(`appimage=${appImage}`);
-    // Without setsid it extracts the image instead, which leaves nothing to unmount.
-    const unmounted = NodeFS.existsSync(unmounts) ? NodeFS.readFileSync(unmounts, "utf8") : null;
-    expect(unmounted === null ? null : /^-uz \//.test(unmounted)).toBe(hasSetsid ? true : null);
     const closedStdin = NodeChildProcess.spawnSync("sh", ["-c", '"$0" --version <&-', shim]);
     expect(closedStdin.status).toBe(3);
-  });
-
-  it("passes the caller's stdin and descriptors to the CLI", () => {
-    const { root, shim } = fakeAppImage(
-      true,
-      '#!/bin/sh\nread -r bootstrap <&9\nread -r input\necho "bootstrap=$bootstrap stdin=$input"\n',
-    );
-    const bootstrap = NodePath.join(root, "bootstrap");
-    NodeFS.writeFileSync(bootstrap, "envelope\n");
-    const result = NodeChildProcess.spawnSync(
-      "sh",
-      ["-c", '"$0" --bootstrap-fd 9 9<"$1"', shim, bootstrap],
-      { encoding: "utf8", input: "typed\n" },
-    );
-    expect(result.stdout).toBe("bootstrap=envelope stdin=typed\n");
-    // With no descriptor free to hold stdin, the CLI keeps every one and reads no input.
-    const crowded = NodeChildProcess.spawnSync(
-      "sh",
-      [
-        "-c",
-        '"$0" --bootstrap-fd 9 3<"$1" 4<"$1" 5<"$1" 6<"$1" 7<"$1" 8<"$1" 9<"$1"',
-        shim,
-        bootstrap,
-      ],
-      { encoding: "utf8", input: "typed\n" },
-    );
-    expect(crowded.stdout).toBe("bootstrap=envelope stdin=\n");
   });
 
   // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
@@ -193,10 +149,7 @@ describe("renderCliShim", () => {
     });
     expect(run(shim, []).stdout).toContain(`home=${root}/home`);
     expect(run(shim, [], { ONICODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
-    const relative = NodeChildProcess.spawnSync("./bin/onicode", [], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    const relative = NodeChildProcess.spawnSync("./bin/onicode", [], { cwd: root, encoding: "utf8" });
     expect(relative.stdout).toContain(`cli=${shim}`);
   });
 
@@ -226,8 +179,7 @@ describe("renderCliShim", () => {
     });
     const lines = script.split("\r\n");
     expect(lines).toContain("setlocal EnableExtensions DisableDelayedExpansion");
-    expect(lines).toContain(String.raw`%SystemRoot%\System32\chcp.com 65001 >nul`);
-    expect(lines.filter((line) => /(?:^|[\s('])chcp\b/.test(line))).toEqual([]);
+    expect(lines).toContain("chcp 65001 >nul");
     expect(lines).toContain(
       'if exist "C:\\Apps\\R&whoami&X 100%%\\!CHANNEL!\\Onicode.exe" goto run',
     );
@@ -236,38 +188,5 @@ describe("renderCliShim", () => {
     );
     expect(bare).toEqual([]);
     expect(lines).toContain('set "ONICODE_CLI_PATH=C:\\Users\\José\\.onicode\\bin\\onicode.cmd"');
-  });
-
-  it("renders direct and CLI-backed oni-secret shims with the Onicode marker", () => {
-    const root = tempRoot();
-    const fakeShim = NodePath.join(root, "resources", "secret-broker", "oni-secret");
-    writeExecutable(fakeShim, '#!/bin/sh\necho "home=$ONICODE_HOME args=$*"\n');
-
-    const directPath = NodePath.join(root, "bin", "oni-secret");
-    const directScript = renderSecretShim({
-      target: { kind: "direct", secretShimBinary: fakeShim },
-      oniHome: `${root}/home`,
-    });
-    expect(directScript).toContain(SECRET_SHIM_MARKER);
-    writeExecutable(directPath, directScript);
-    expect(run(directPath, ["run", "g_123", "--", "echo", "hi"]).stdout.trim()).toBe(
-      `home=${root}/home args=run g_123 -- echo hi`,
-    );
-
-    const cliMock = NodePath.join(root, "bin", "onicode");
-    writeExecutable(cliMock, '#!/bin/sh\necho "shim=$ONICODE_SECRET_SHIM cli_args=$*"\n');
-    const appImageShimPath = NodePath.join(root, "bin", "oni-secret-appimage");
-    const appImageScript = renderSecretShim({
-      target: { kind: "cli", cliShimPath: cliMock },
-      oniHome: `${root}/home`,
-    });
-    expect(appImageScript).toContain(SECRET_SHIM_MARKER);
-    expect(appImageScript).toContain("unset ONICODE_SECRET_SHIM");
-    writeExecutable(appImageShimPath, appImageScript);
-    expect(
-      run(appImageShimPath, ["env", "g_456"], {
-        ONICODE_SECRET_SHIM: appImageShimPath,
-      }).stdout.trim(),
-    ).toBe("shim= cli_args=secret env g_456");
   });
 });

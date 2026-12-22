@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -55,30 +54,25 @@ const detail = vi.hoisted(() => ({
 
 const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
-  comment: vi.fn(async (_input: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+  comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
-  commentCommand: null as unknown,
-  updateCommand: null as unknown,
   update: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
 }));
 
-vi.mock(import("~/browser/useOpenLink"), async (original) => ({
-  ...(await original()),
-  useOpenLink: () => state.openLink,
-}));
+vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const actual = await original();
+  const { issueEnvironment } = await import("~/state/issues");
   return {
-    ...actual,
-    useAtomCommand: ((command: unknown, options: never) =>
-      command === state.commentCommand
+    useAtomCommand: ((command, options) =>
+      command.label === issueEnvironment.comment.label
         ? state.comment
-        : command === state.updateCommand
+        : command.label === issueEnvironment.update.label
           ? state.update
-          : actual.useAtomCommand(command as never, options)) as never,
+          : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
 });
 vi.mock(import("~/state/session"), async (original) => ({
@@ -124,10 +118,6 @@ vi.mock(import("~/state/issues"), async (original) => {
     }),
   );
   const allowed = Atom.make(true);
-  const comment = { ...actual.issueEnvironment.comment, permissionAtom: () => allowed };
-  const update = { ...actual.issueEnvironment.update, permissionAtom: () => allowed };
-  state.commentCommand = comment;
-  state.updateCommand = update;
   return {
     ...actual,
     issueEnvironment: {
@@ -139,13 +129,10 @@ vi.mock(import("~/state/issues"), async (original) => {
             ? otherIssueAtom
             : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
-      comment,
-      update,
+      comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
   };
 });
-
-import { IssueCommentComposer } from "./IssueCommentComposer";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -207,31 +194,6 @@ describe("IssueDetailPanel", () => {
     await act(async () => saved.resolve(AsyncResult.success(undefined)));
     await expect.element(input).not.toBeInTheDocument();
     await expect.element(editDescriptionButton).toHaveFocus();
-  });
-
-  it("goes back to an internal note after a reply to the customer is sent", async () => {
-    state.comment.mockClear();
-    await using screen = await render(
-      <IssueCommentComposer
-        environmentId={"env-1" as never}
-        reference={reference}
-        issueUrl={detail.url}
-        blocked={null}
-        audiences
-      />,
-    );
-    await screen.getByRole("button", { name: "Internal note" }).click();
-    await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
-    await userEvent.fill(screen.getByRole("textbox", { name: "Add a comment" }), "Fixed, thanks");
-    await screen.getByRole("button", { name: "Comment" }).click();
-
-    await vi.waitFor(() =>
-      expect(state.comment).toHaveBeenCalledWith({
-        environmentId: "env-1",
-        input: { ...reference, body: "Fixed, thanks", audience: "public" },
-      }),
-    );
-    await expect.element(screen.getByRole("button", { name: "Internal note" })).toBeVisible();
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {

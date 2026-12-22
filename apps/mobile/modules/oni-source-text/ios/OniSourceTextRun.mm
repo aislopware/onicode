@@ -6,7 +6,7 @@
 
 using namespace facebook::react;
 
-@interface OniSourceTextRun () <RCTOniSourceTextRunViewProtocol>
+@interface OniSourceTextRun () <RCTT3SourceTextRunViewProtocol>
 
 @end
 
