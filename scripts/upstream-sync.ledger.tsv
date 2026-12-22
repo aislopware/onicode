@@ -11664,3 +11664,4 @@ f9f0c5de4b	take	perf(web): skip timeline user message and move row renders on un
 a6f162d4e0	take	fix(mobile): ask before moving a new draft when its project disappears (#60381)
 b44af11185	take	perf(web): skip preview view renders on unrelated environment config updates (#60361)
 db9d1e7942	take	fix(ssh): a second host on a shared home names the machine that owns ~/.onicode (#60407)
+020571825e	take	perf(web): skip provider setup dialog renders when only provider check times change (#60363)
