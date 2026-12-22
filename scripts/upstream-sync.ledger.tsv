@@ -12401,3 +12401,4 @@ ae1d1ebca8	take	fix(terminal-ghostty): link GNU Make recipe override warnings (#
 98b4b60931	take	fix(provider-muse): unlaunched Muse subagents no longer stay stuck Running (#56799)
 eaf5a8a67e	take	fix(server): MCP session grants apply only to forms that offer one (#39360)
 2a770ded18	take	refactor: move embedded HTML, CSS, and JavaScript into source files (#61881) (omitted: apps/server/src/cloud/cliAuth.raw.html, apps/server/src/cloud/cliAuthHtml.ts)
+101e241927	take	fix(shared): keep trailing bare URL suffixes after a leading UTF-8 BOM (#61884)
