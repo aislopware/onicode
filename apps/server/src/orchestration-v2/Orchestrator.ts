@@ -306,13 +306,11 @@ function walkFailoverChain(
 function threadAccountSignals(projection: {
   readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
-  readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly thread: Pick<OrchestrationV2AppThread, "activeProviderThreadId">;
 }): {
   readonly promptCacheExpiresAtMs: number | null;
   readonly lastTurnCompletedAtMs: number | null;
   readonly nativeThreadInstanceIds: ReadonlySet<ProviderInstanceId>;
-  readonly lastSwitchAtMs: number | null;
   readonly handoffKeepsContext: boolean;
 } {
   let promptCacheExpiresAtMs: number | null = null;
@@ -337,17 +335,10 @@ function threadAccountSignals(projection: {
       nativeThreadInstanceIds.add(pt.providerInstanceId);
     }
   }
-  const executed = projection.runs
-    .filter((run) => run.status !== "queued" && run.startedAt !== null)
-    .toSorted((left, right) => left.ordinal - right.ordinal);
-  const switched = executed.findLast(
-    (run, index) => index > 0 && run.providerInstanceId !== executed[index - 1]!.providerInstanceId,
-  );
   return {
     promptCacheExpiresAtMs,
     lastTurnCompletedAtMs,
     nativeThreadInstanceIds,
-    lastSwitchAtMs: switched?.startedAt == null ? null : DateTime.toEpochMillis(switched.startedAt),
     // About what a text handoff carries. A longer thread would lose context, so it stays put.
     handoffKeepsContext: (usedTokens ?? 0) <= 16_000,
   };
@@ -2267,6 +2258,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  /** A read failure must not hold up a turn. */
+  const lastAccountSwitchAtMs = (
+    thread: Pick<OrchestrationV2AppThread, "id" | "providerInstanceId">,
+  ) =>
+    projectionStore.getLastAccountSwitchAt(thread).pipe(
+      Effect.map((at) => (at === null ? null : DateTime.toEpochMillis(at))),
+      Effect.orElseSucceed(() => null),
+    );
+
   const sharesAccountPool = Effect.fnUntraced(function* (
     thread: Pick<OrchestrationV2AppThread, "projectId">,
     left: ProviderInstanceId,
@@ -3204,6 +3204,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projectId: projection.thread.projectId,
           activeRunsByInstance,
           ...threadAccountSignals(projection),
+          lastSwitchAtMs: yield* lastAccountSwitchAtMs(projection.thread),
           mustKeepSession: yield* threadSessionIsBusy(projection),
         });
         const { reservationId } = routed;
@@ -10333,6 +10334,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .countActiveRunsByProviderInstance()
           .pipe(Effect.orElseSucceed(() => undefined)),
         ...threadAccountSignals(projection),
+        lastSwitchAtMs: yield* lastAccountSwitchAtMs(projection.thread),
         mustKeepSession: yield* threadSessionIsBusy(projection),
       });
       if (routed.reservationId !== undefined) {

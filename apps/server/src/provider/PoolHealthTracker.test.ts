@@ -136,6 +136,15 @@ describe("PoolHealthTracker", () => {
         // An hour later a single 429 is a new event.
         yield* fail(tracker, "limit", T0 + HOUR);
         expect(yield* isClosed(tracker, T0 + HOUR)).toBe(false);
+        // So is one after a run that completed in between.
+        yield* TestClock.setTime(T0 + HOUR + 2 * MINUTE);
+        yield* tracker.recordSuccess({
+          identityKey: ID,
+          scope: SCOPE,
+          runStartedAtMs: T0 + HOUR + MINUTE,
+        });
+        yield* fail(tracker, "limit", T0 + HOUR + 3 * MINUTE);
+        expect(yield* isClosed(tracker, T0 + HOUR + 3 * MINUTE)).toBe(false);
       }),
     ),
   );
@@ -248,6 +257,31 @@ describe("PoolHealthTracker", () => {
       yield* PoolHealthTracker.pipe(Effect.provide(trackerLayer));
       const rows = yield* sql`SELECT identity_key FROM provider_pool_health_marks ORDER BY 1`;
       expect(rows.map((row) => row.identity_key)).toEqual(["recent", "still-closed"]);
+    }).pipe(Effect.provide(Layer.fresh(SqlitePersistence.layerMemory))),
+  );
+
+  it.effect("an old failure reported again after a restart does not close a proven account", () =>
+    Effect.gen(function* () {
+      const failure = { identityKey: ID, scope: SCOPE, kind: "quota", failedAtMs: T0 } as const;
+      yield* TestClock.setTime(T0);
+      yield* Effect.gen(function* () {
+        const tracker = yield* PoolHealthTracker;
+        yield* tracker.recordFailure(failure);
+        yield* TestClock.setTime(T0 + 20 * MINUTE);
+        yield* tracker.recordSuccess({
+          identityKey: ID,
+          scope: SCOPE,
+          runStartedAtMs: T0 + 16 * MINUTE,
+        });
+      }).pipe(Effect.provide(trackerLayer));
+      yield* Effect.gen(function* () {
+        const tracker = yield* PoolHealthTracker;
+        expect(yield* tracker.recordFailure(failure)).toMatchObject({ changed: false });
+        // Without any mark, the time it stays closed still counts from the refusal.
+        yield* tracker.recordFailure({ ...failure, scope: "3p" });
+        expect(yield* isClosed(tracker, T0 + 20 * MINUTE)).toBe(false);
+        expect(yield* isClosed(tracker, T0 + 20 * MINUTE, "3p")).toBe(false);
+      }).pipe(Effect.provide(trackerLayer));
     }).pipe(Effect.provide(Layer.fresh(SqlitePersistence.layerMemory))),
   );
 

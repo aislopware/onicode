@@ -218,7 +218,12 @@ export function planManagedClaudeSync(
   }
 
   const stored = settings.providerPools[IMPLICIT_CLAUDE_MANAGED_POOL_ID];
-  const memberIds = new Set(stored?.members.map((member) => member.instanceId));
+  // An account the user keeps in another pool stays there.
+  const memberIds = new Set(
+    Object.values(settings.providerPools).flatMap((pool) =>
+      pool.members.map((member) => member.instanceId),
+    ),
+  );
   const missing = pools.filter(
     (pool) => (stored === undefined || pool.created) && !memberIds.has(pool.instanceId),
   );

@@ -24,6 +24,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { isMarkClosed, PoolHealthTracker, type PoolHealthMarkRecord } from "./PoolHealthTracker.ts";
+import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import { ProviderPoolRouter } from "./ProviderPoolRouter.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 
@@ -66,6 +67,7 @@ export const layer = Layer.effectDiscard(
     const providerRegistry = yield* ProviderRegistry;
     const poolRouter = yield* ProviderPoolRouter;
     const healthTracker = yield* PoolHealthTracker;
+    const instanceRegistry = yield* ProviderInstanceRegistry;
     const serverSettings = yield* ServerSettingsService;
     const schedulerOption = yield* Effect.serviceOption(Scheduler.Scheduler);
 
@@ -191,6 +193,40 @@ export const layer = Layer.effectDiscard(
       ),
     );
     yield* forkParked(Stream.runForEach(healthTracker.streamChanges, () => wake));
+
+    // An account can refuse its runs and still read as signed in, so signing in again to the same
+    // one changes nothing in its status. The sign-in itself says so.
+    const signInsToRefusedAccounts = Effect.gen(function* () {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const refused = new Set(
+        (yield* healthTracker.listMarks())
+          .filter((mark) => mark.kind === "auth_broken" && isMarkClosed(mark, nowMs))
+          .map((mark) => mark.identityKey),
+      );
+      const providers = (yield* providerRegistry.getProviders).filter((provider) =>
+        refused.has(providerAccountIdentityKey(provider)),
+      );
+      const signIns = yield* Effect.forEach(providers, ({ instanceId }) =>
+        instanceRegistry.getInstance(instanceId).pipe(
+          Effect.map((instance) =>
+            (instance?.auth?.subscribe("provider-pool") ?? Stream.empty).pipe(
+              // The first state is an earlier sign-in's.
+              Stream.drop(1),
+              Stream.filter((state) => state.phase === "succeeded"),
+              Stream.map(() => instanceId),
+            ),
+          ),
+        ),
+      );
+      return Stream.mergeAll(signIns, { concurrency: "unbounded" });
+    });
+    yield* forkParked(
+      Stream.make(undefined).pipe(
+        Stream.concat(Stream.merge(healthTracker.streamChanges, instanceRegistry.streamChanges)),
+        Stream.switchMap(() => Stream.unwrap(signInsToRefusedAccounts)),
+        Stream.runForEach((instanceId) => poolRouter.clearAuthBroken(instanceId)),
+      ),
+    );
 
     const kickRecovery = Option.isSome(schedulerOption)
       ? schedulerOption.value.kick("usage-limit-recovery").pipe(Effect.ignore)

@@ -6,6 +6,7 @@ import {
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
   type ProviderPoolConfig,
+  ProviderPoolId,
   type ServerSettings,
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
@@ -86,6 +87,23 @@ describe("planManagedClaudeSync", () => {
     );
     expect(plan.instances).toEqual([]);
     expect(plan.providerPools[MANAGED]).toEqual(stored);
+  });
+
+  it("leaves an account in the other pool the user keeps it in", () => {
+    const { members: _, ...mine } = stored;
+    const plan = planManagedClaudeSync(
+      {
+        ...settings,
+        providerPools: {
+          [ProviderPoolId.make("mine")]: { ...mine, members: [stored.members[0]!] },
+        },
+      },
+      gateway,
+    );
+    expect(plan.providerPools[MANAGED]?.members.map(({ instanceId }) => instanceId)).toEqual([
+      "claudeAgent",
+      "claude-team",
+    ]);
   });
 
   it.effect("keeps an edit saved after the sync started", () =>

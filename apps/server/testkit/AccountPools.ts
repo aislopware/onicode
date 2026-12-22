@@ -115,17 +115,20 @@ export const settings = {
   ),
 };
 
-/** The real router and health tracker over these accounts. */
-export const layerRouter = ProviderPoolRouter.layer.pipe(
-  Layer.provideMerge(PoolHealthTracker.layer),
-  Layer.provide(
-    Layer.mergeAll(
-      ServerSettings.layerTest(settings).pipe(Layer.orDie),
-      ProviderRegistryMock.layer(Object.values(accounts)),
-      Layer.succeed(ProviderHost.ProviderHost, {
-        paths: { stateDir: "/tmp/onicode-pools", providerStatusCacheDir: "/tmp/onicode-pools" },
-      } as unknown as typeof ProviderHost.ProviderHost.Service),
-      NodeServices.layer,
+/** The real router and health tracker over `providers`. */
+export const makeLayerRouter = (providers: ReadonlyArray<ServerProvider>) =>
+  ProviderPoolRouter.layer.pipe(
+    Layer.provideMerge(PoolHealthTracker.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        ServerSettings.layerTest(settings).pipe(Layer.orDie),
+        ProviderRegistryMock.layer(providers),
+        Layer.succeed(ProviderHost.ProviderHost, {
+          paths: { stateDir: "/tmp/onicode-pools", providerStatusCacheDir: "/tmp/onicode-pools" },
+        } as unknown as typeof ProviderHost.ProviderHost.Service),
+        NodeServices.layer,
+      ),
     ),
-  ),
-);
+  );
+
+export const layerRouter = makeLayerRouter(Object.values(accounts));

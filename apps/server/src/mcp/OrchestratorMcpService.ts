@@ -3652,6 +3652,7 @@ const make = Effect.gen(function* () {
                   poolId: pool.poolId,
                   driverKind: pool.driver,
                   label: pool.label,
+                  mode: pool.mode,
                   autoFailover: pool.autoFailover,
                   snapBackMode: pool.snapBackMode,
                   memberCount: members.length,

@@ -314,6 +314,50 @@ describe("ProviderPoolRouter thread routing", () => {
     ),
   );
 
+  it.effect("a built-in pool keeps a warm thread while its account's status loads", () =>
+    withRouter(
+      CLAUDE.map((account) => ({ ...account, pool: null })),
+      (router, providers) =>
+        Effect.gen(function* () {
+          const setAuth = (status: "unknown" | "unauthenticated") =>
+            Ref.update(providers, (current) =>
+              current.map((entry) =>
+                entry.instanceId === "claudeAu"
+                  ? { ...entry, auth: { ...entry.auth, status } }
+                  : entry,
+              ),
+            );
+          const next = router.selectForNextTurn({
+            threadId,
+            modelSelection: on("claudeAu"),
+            accountRouting: auto,
+            promptCacheExpiresAtMs: NOW + HOUR,
+          });
+          yield* setAuth("unknown");
+          expect(yield* next).toMatchObject({ switched: false });
+          yield* setAuth("unauthenticated");
+          expect(yield* next).toMatchObject({ switched: true, forced: true });
+        }),
+    ),
+  );
+
+  it.effect("keeps a thread on a second instance of an account the pool lists", () =>
+    withRouter(CLAUDE, (router, providers) =>
+      Effect.gen(function* () {
+        yield* Ref.update(providers, (current) => [
+          ...current,
+          { ...current[0]!, instanceId: id("claudeAuTwin") },
+        ]);
+        const next = yield* router.selectForNextTurn({
+          threadId,
+          modelSelection: on("claudeAuTwin"),
+          accountRouting: auto,
+        });
+        expect(next).toMatchObject({ switched: false });
+      }),
+    ),
+  );
+
   it.effect("leaves pinned threads and explicit accounts exactly as they are", () =>
     withRouter(CLAUDE, (router) =>
       Effect.gen(function* () {

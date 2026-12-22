@@ -472,7 +472,8 @@ const make = Effect.gen(function* () {
             const remotePool = remotePools?.find((pool) =>
               pool.members.some((member) => member.providerInstanceId === instanceId),
             );
-            if (remotePool !== undefined)
+            // A manual pool there leaves the choice of account to people.
+            if (remotePool !== undefined && remotePool.mode !== "manual")
               accountRouting = { mode: "auto", poolId: remotePool.poolId };
           }
         }

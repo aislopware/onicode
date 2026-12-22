@@ -58,6 +58,7 @@ import {
   ProviderPoolId,
   ProviderPoolMemberHealthState,
   ProviderPoolMemberTier,
+  ProviderPoolRoutingMode,
   ProviderPoolSnapBackMode,
   ThreadAccountRouting,
 } from "./providerPool.ts";
@@ -942,6 +943,8 @@ export const OrchestratorMcpPoolCapability = Schema.Struct({
   poolId: ProviderPoolId,
   driverKind: ProviderDriverKind,
   label: Schema.String,
+  /** Absent from older environments. */
+  mode: Schema.optional(ProviderPoolRoutingMode),
   autoFailover: Schema.Boolean,
   snapBackMode: ProviderPoolSnapBackMode,
   memberCount: NonNegativeInt,

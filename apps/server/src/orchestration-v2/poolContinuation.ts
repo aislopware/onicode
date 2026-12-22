@@ -241,7 +241,12 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
             projectId: candidate.projectId,
           })
         : null;
-    return wait("no-account-ready", earliest === null ? null : Date.parse(earliest.resetsAt));
+    const resetMs = earliest === null ? null : Date.parse(earliest.resetsAt);
+    // By then it would be a resume, so it must not be announced.
+    if (!autoResume && resetMs !== null && resetMs - failedAtMs > CONTINUE_WITHIN_MS) {
+      return stop("auto-resume-off");
+    }
+    return wait("no-account-ready", resetMs);
   }
   if (signal !== "quota") return stop("needs-user");
   if (!autoResume) return stop("auto-resume-off");

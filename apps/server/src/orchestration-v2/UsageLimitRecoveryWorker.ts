@@ -246,7 +246,8 @@ const makeSweep = Effect.gen(function* () {
       // The parent of a delegated task holds the failure back only while a start is close.
       if (
         candidate.isSubagent &&
-        candidate.blockedBy === null &&
+        candidate.blockedBy !== "parent-ended" &&
+        candidate.blockedBy !== "result-reported" &&
         !settledChildRuns.has(runId) &&
         plan.type !== "start" &&
         !continuationIsClose(plan, nowMs)

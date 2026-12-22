@@ -887,6 +887,10 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  /** When the thread's session last changed to the account it is on, if it ever ran on another. */
+  readonly getLastAccountSwitchAt: (
+    thread: Pick<OrchestrationV2AppThread, "id" | "providerInstanceId">,
+  ) => Effect.Effect<DateTime.Utc | null, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
@@ -7353,6 +7357,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     );
 
     const FAILOVER_LISTED_MS = 24 * 60 * 60 * 1000;
+    /** Past the longest quota window, so a thread that waits for its reset stays listed. */
+    const FAILOVER_WAIT_MAX_MS = 35 * FAILOVER_LISTED_MS;
 
     const readContinuationChain = Effect.fnUntraced(function* (failedRunId: RunId) {
       const rows = yield* sql<{
@@ -7399,6 +7405,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* ({ now, threadId }) {
         const nowMs = DateTime.toEpochMillis(now);
         const listedSince = DateTime.formatIso(DateTime.makeUnsafe(nowMs - FAILOVER_LISTED_MS));
+        const failedSince = DateTime.formatIso(DateTime.makeUnsafe(nowMs - FAILOVER_WAIT_MAX_MS));
         const rows = yield* sql<{
           readonly thread_id: string;
           readonly payload_json: string;
@@ -7472,6 +7479,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1
           )
           WHERE t.deleted_at IS NULL
+            AND (
+              item.updated_at >= ${listedSince}
+              OR CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.resetAt') END >= ${listedSince}
+              OR CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.runRecovery.waitingUntil') END >= ${listedSince}
+            )
             -- Repeats the condition of index 169, so a sweep reads only the few failed error items.
             AND t.thread_id IN (
               SELECT failed.thread_id
@@ -7487,10 +7499,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 ELSE 0 END
                 ${threadId === undefined ? sql`` : sql`AND failed.thread_id = ${threadId}`}
-                AND (
-                  failed.updated_at >= ${listedSince}
-                  OR CASE WHEN json_valid(failed.payload_json) THEN json_extract(failed.payload_json, '$.failure.resetAt') END >= ${listedSince}
-                )
+                AND failed.updated_at >= ${failedSince}
             )
           ORDER BY t.thread_id
         `;
@@ -7506,9 +7515,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ),
           );
           if (candidate === null) continue;
+          // Clients were told when a waiting run resumes, so it is kept until then.
+          const waitingUntil =
+            candidate.runRecovery?.runId === candidate.failedRun.id
+              ? candidate.runRecovery.waitingUntil
+              : null;
           const listedFrom =
             candidate.blockedBy === null
-              ? Math.max(candidate.failedAtMs, Date.parse(candidate.failure.resetAt ?? "") || 0)
+              ? Math.max(
+                  candidate.failedAtMs,
+                  Date.parse(candidate.failure.resetAt ?? "") || 0,
+                  Date.parse(waitingUntil ?? "") || 0,
+                )
               : candidate.failedAtMs;
           const listedMs = candidate.blockedBy === null ? FAILOVER_LISTED_MS : CONTINUE_WITHIN_MS;
           if (nowMs - listedFrom <= listedMs) candidates.push(candidate);
@@ -9943,6 +9961,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const getLastAccountSwitchAt: ProjectionStoreV2Shape["getLastAccountSwitchAt"] = (thread) => {
+      // The condition of `orchestration_v2_projection_runs_main_session_idx`.
+      const executed = sql`run.thread_id = ${thread.id} AND run.scheduled_session = 0
+        AND json_valid(run.payload_json) AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL`;
+      return sql<{ readonly started_at: string }>`
+        SELECT json_extract(run.payload_json, '$.startedAt') AS started_at
+        FROM orchestration_v2_projection_runs run
+        WHERE ${executed} AND run.ordinal > (
+          SELECT run.ordinal FROM orchestration_v2_projection_runs run
+          WHERE ${executed} AND run.provider_instance_id <> ${thread.providerInstanceId}
+          ORDER BY run.ordinal DESC LIMIT 1
+        )
+        ORDER BY run.ordinal LIMIT 1
+      `.pipe(
+        Effect.map((rows) =>
+          rows[0] === undefined ? null : DateTime.makeUnsafe(rows[0].started_at),
+        ),
+        Effect.mapError(controlReadError(thread.id)),
+      );
+    };
     const getSubagentCount: ProjectionStoreV2Shape["getSubagentCount"] = (threadId) =>
       sql<{
         count: number;
@@ -14676,6 +14714,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
+      getLastAccountSwitchAt: readOnReader(getLastAccountSwitchAt),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),

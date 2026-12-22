@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Pools from "../../testkit/AccountPools.ts";
@@ -17,6 +18,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PoolHealthTracker from "./PoolHealthTracker.ts";
 import * as ProviderPoolResetSniper from "./ProviderPoolResetSniper.ts";
+import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import { ProviderPoolRouter } from "./ProviderPoolRouter.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 
@@ -36,6 +38,7 @@ const setup = Effect.fn("test.sniper.setup")(function* (
   const providers = yield* Ref.make(initial);
   const snapshots = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
   const log: Array<string> = [];
+  const signIn = yield* SubscriptionRef.make({ phase: "succeeded" });
   const services = yield* Layer.build(
     ProviderPoolResetSniper.layer.pipe(
       Layer.provideMerge(PoolHealthTracker.layer),
@@ -47,6 +50,11 @@ const setup = Effect.fn("test.sniper.setup")(function* (
             refreshUsageLimits: (instanceId: string) =>
               Effect.sync(() => log.push(`read ${instanceId}`)),
           } as unknown as typeof ProviderRegistry.Service),
+          Layer.succeed(ProviderInstanceRegistry, {
+            getInstance: () =>
+              Effect.succeed({ auth: { subscribe: () => SubscriptionRef.changes(signIn) } }),
+            streamChanges: Stream.never,
+          } as unknown as typeof ProviderInstanceRegistry.Service),
           Layer.succeed(ProviderPoolRouter, {
             clearAuthBroken: (instanceId: string) =>
               Effect.sync(() => log.push(`signed in ${instanceId}`)),
@@ -76,6 +84,10 @@ const setup = Effect.fn("test.sniper.setup")(function* (
   yield* TestClock.adjust(0);
   return {
     log,
+    signIn: (phase: string) =>
+      SubscriptionRef.set(signIn, { phase }).pipe(
+        Effect.andThen(Effect.repeat(TestClock.adjust(0), { times: 5 })),
+      ),
     tracker: yield* PoolHealthTracker.PoolHealthTracker.pipe(Effect.provide(services)),
     publish: (next: ReadonlyArray<ServerProvider>) =>
       Ref.set(providers, next).pipe(
@@ -144,5 +156,23 @@ it.effect("enrolls an account on sign-in only, and never the same account twice"
       "signed in claudeAgent",
       "enrollMember claudeTeam",
     ]);
+  }),
+);
+
+it.effect("opens a refused account when its user signs in to it again", () =>
+  Effect.gen(function* () {
+    const { log, tracker, signIn } = yield* setup([claudeAu, claudeTeam], [claudeAu, claudeTeam]);
+    // It keeps reading as signed in, so only the sign-in says anything new.
+    yield* tracker.recordFailure({
+      identityKey: providerAccountIdentityKey(claudeAu),
+      scope: "claude",
+      kind: "auth",
+      failedAtMs: startMs,
+    });
+    yield* TestClock.adjust(0);
+    yield* signIn("waiting");
+    expect(log).toEqual([]);
+    yield* signIn("succeeded");
+    expect(log).toEqual(["signed in claudeAu"]);
   }),
 );

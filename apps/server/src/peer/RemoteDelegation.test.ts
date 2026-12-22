@@ -242,8 +242,22 @@ interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
   /** Pooled accounts instead of the box's one provider. */
-  readonly pools?: true;
+  readonly pools?: true | "manual";
 }
+
+const poolSettings = (options?: BoxOptions) => {
+  if (options?.pools === undefined) return {};
+  if (options.pools === true) return Pools.settings;
+  return {
+    ...Pools.settings,
+    providerPools: {
+      [Pools.claudePoolId]: {
+        ...Pools.providerPools[Pools.claudePoolId]!,
+        mode: "manual" as const,
+      },
+    },
+  };
+};
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
   servePeer(box, boxToolkitLayer(thread, options)).pipe(
@@ -252,7 +266,7 @@ const serveBox = (thread: BoxThread, options?: BoxOptions) =>
         ...(options?.defaultThreadEnvMode === undefined
           ? {}
           : { defaultThreadEnvMode: options.defaultThreadEnvMode }),
-        ...(options?.pools === true ? Pools.settings : {}),
+        ...poolSettings(options),
       }),
     ),
   );
@@ -271,7 +285,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       : boxProjects.map((project) =>
           project.id === boxProject ? { ...project, workspaceRoot } : project,
         );
-  const boxProviders = options?.pools === true ? Object.values(Pools.accounts) : [boxClaude];
+  const boxProviders = options?.pools !== undefined ? Object.values(Pools.accounts) : [boxClaude];
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -668,10 +682,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     return ThreadManagement.layer.pipe(
       Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provideMerge(
-        Layer.merge(
-          layerOrchestrator,
-          ServerSettings.layerTest(options?.pools === true ? Pools.settings : {}),
-        ),
+        Layer.merge(layerOrchestrator, ServerSettings.layerTest(poolSettings(options))),
       ),
       Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
       Layer.provideMerge(layerStores),
@@ -1563,12 +1574,20 @@ it.effect.each([
     on: ["antigravity-2"],
     routing: { mode: "auto", poolId: Pools.antigravityPoolId },
   },
-] as const)("a linked task's account routing: $name", ({ parent, target, on, routing }) =>
+  {
+    name: "a manual pool there never moves the task",
+    parent: "auto",
+    target: {},
+    on: ["claudeTeam"],
+    routing: { mode: "pinned", poolId: Pools.claudePoolId },
+    boxPools: "manual",
+  },
+] as const)("a linked task's account routing: $name", ({ parent, target, on, routing, ...rest }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { instanceId } = Pools.accounts.claudeTeam;
       const { thread, a } = yield* setupDelegation({
-        box: { pools: true },
+        box: { pools: "boxPools" in rest ? rest.boxPools : true },
         parentModelSelection: { instanceId, model: "claude-opus-5-5" },
         // This environment's own name for the pool, which the box does not know.
         parentRouting: { mode: parent, poolId: ProviderPoolId.make("laptop-claude") },

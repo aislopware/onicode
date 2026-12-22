@@ -31,6 +31,7 @@ import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 
@@ -76,11 +77,13 @@ const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
   const cwd = yield* checkpointWorkspace("pool-failover");
   const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
   const sweeps = new Map<string, Effect.Effect<void>>();
+  // The registry mock reads this array on each call.
+  const providers: Array<ServerProvider> = Object.values(Pools.accounts);
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "oni-pool-failover-",
     name: "pool-failover",
     settings: { ...Pools.settings, autoResumeLimitedThreads: options?.autoResume ?? true },
-    providerRegistry: ProviderRegistryMock.layer(Object.values(Pools.accounts)),
+    providerRegistry: ProviderRegistryMock.layer(providers),
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(
       [claudeAu, claudeTeam, claudeReserve].map(({ instanceId, driver }: ServerProvider) =>
         McpToolkitSupport.makeScriptedProviderAdapter({
@@ -107,13 +110,14 @@ const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
         }),
       ),
       Layer.provideMerge(base),
-      Layer.provideMerge(Pools.layerRouter),
+      Layer.provideMerge(Pools.makeLayerRouter(providers)),
     ),
   );
   return yield* Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     const eventSink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const settled = Effect.gen(function* () {
       for (let pass = 0; pass < 3; pass += 1) {
         yield* worker.drain();
@@ -249,6 +253,56 @@ const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
         }),
       start: (text: string, overrides?: Partial<DispatchCommand>) =>
         until(send(text, overrides), isRunning),
+      /** The thread's running turn hands a task to a subagent on its own account. */
+      delegate: Effect.gen(function* () {
+        const parentRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* until(
+          orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate"),
+            parentThreadId: threadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "Review the change",
+            modelSelection: { instanceId: claudeAu.instanceId, model },
+            accountRouting: auto,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+          isRunning,
+        );
+      }),
+      /** The account's usage page shows its week as spent. */
+      spendWeek: Effect.fnUntraced(function* (
+        { instanceId }: ServerProvider,
+        resetsIn: Duration.Input,
+      ) {
+        const now = yield* DateTime.now;
+        const index = providers.findIndex((provider) => provider.instanceId === instanceId);
+        providers[index] = {
+          ...providers[index]!,
+          usageLimits: {
+            checkedAt: DateTime.formatIso(now),
+            windows: [
+              {
+                id: "weekly",
+                label: "Weekly",
+                kind: "weekly",
+                usedPercent: 100,
+                resetsAt: DateTime.formatIso(DateTime.addDuration(now, resetsIn)),
+              },
+            ],
+          },
+        };
+      }),
+      /** Whether the sweep would still look at the thread by then. */
+      isListedIn: Effect.fnUntraced(function* (later: { readonly days: number }) {
+        const now = DateTime.add(yield* DateTime.now, later);
+        return (yield* projections.getFailoverCandidates({ now })).length === 1;
+      }),
       /** One tick of the recovery sweep, `after` a while. */
       sweep: (after: Duration.Input = 0) =>
         TestClock.adjust(after).pipe(
@@ -552,25 +606,7 @@ it.effect("a delegated task changes account without reporting a failure to its p
   Effect.gen(function* () {
     const thread = yield* setup();
     yield* thread.start("Delegate a review");
-    const parentRun = (yield* thread.projection).runs[0]!;
-    yield* thread.until(
-      thread.orchestrator.dispatch({
-        type: "delegated_task.request",
-        commandId: CommandId.make("delegate"),
-        parentThreadId: threadId,
-        parentRunId: parentRun.id,
-        parentNodeId: parentRun.rootNodeId!,
-        task: "Review the change",
-        modelSelection: { instanceId: claudeAu.instanceId, model },
-        accountRouting: auto,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-        createdBy: "agent",
-        creationSource: "mcp",
-      }),
-      (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-    );
+    yield* thread.delegate;
     const task = Effect.map(thread.projection, ({ subagents }) => subagents[0]!);
     yield* thread.end(yield* outOfQuota("3 hours"));
     expect((yield* task).status).toBe("running");
@@ -586,6 +622,87 @@ it.effect("a delegated task changes account without reporting a failure to its p
     yield* thread.end(yield* outOfQuota("3 hours"));
     yield* thread.sweep();
     expect(thread.ranOn().slice(3)).toEqual(["claudeTeam", "claudeAgent"]);
+  }),
+);
+
+it.effect("a parent hears about a task whose thread was put away before its retry", () =>
+  Effect.gen(function* () {
+    for (const putAway of ["thread.archive", "thread.settle"] as const) {
+      const thread = yield* setup();
+      yield* thread.start("Delegate a review");
+      yield* thread.delegate;
+      const task = Effect.map(thread.projection, ({ subagents }) => subagents[0]!);
+      yield* thread.end(killed);
+      expect((yield* task).status).toBe("running");
+      yield* thread.orchestrator.dispatch({
+        type: putAway,
+        commandId: CommandId.make("put-away"),
+        threadId: (yield* task).childThreadId!,
+      });
+      yield* thread.sweep("5 seconds");
+      expect((yield* task).status).toBe("failed");
+      expect(thread.ranOn()).toEqual(["claudeAu", "claudeAu"]);
+    }
+  }),
+);
+
+it.effect("a run that waits days for a reset nobody reported is kept until a day after it", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    for (const reset of ["3 days", "4 days"] as const) {
+      yield* thread.end(yield* outOfQuota(reset));
+      yield* thread.sweep();
+    }
+    const { resetAt: _, ...unnamed } = yield* outOfQuota("1 hour");
+    yield* thread.spendWeek(claudeReserve, "5 days");
+    yield* thread.end(unnamed);
+    yield* thread.sweep();
+    expect((yield* thread.recovery)?.state).toBe("waiting");
+    expect(yield* Effect.forEach([2, 3, 5], (days) => thread.isListedIn({ days }))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  }),
+);
+
+it.effect("a thread that ran many turns since its move still returns to its account", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("One");
+    yield* thread.end(yield* outOfQuota("1 hour"));
+    yield* thread.sweep();
+    yield* thread.end(yield* outOfQuota("1 hour"));
+    yield* thread.sweep();
+    for (let turn = 0; turn < 4; turn += 1) {
+      yield* thread.end("completed");
+      yield* TestClock.adjust("20 minutes");
+      yield* thread.start(`Turn ${turn}`);
+    }
+    expect(thread.ranOn()).toEqual([
+      "claudeAu",
+      "claudeTeam",
+      "claudeAgent",
+      "claudeAgent",
+      "claudeAgent",
+      "claudeAu",
+      "claudeAu",
+    ]);
+  }),
+);
+
+it.effect("no resume is announced when automatic resume is off", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup({ autoResume: false });
+    yield* thread.start("Fix the tests");
+    for (const reset of ["3 hours", "4 hours", "5 hours"] as const) {
+      yield* thread.end(yield* outOfQuota(reset));
+      yield* thread.sweep();
+    }
+    expect(yield* thread.recovery).toBeUndefined();
+    yield* thread.sweep("4 hours");
+    expect(thread.ranOn()).toHaveLength(3);
   }),
 );
 

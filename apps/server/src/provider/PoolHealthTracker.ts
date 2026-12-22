@@ -158,7 +158,9 @@ function markAfterFailure(input: {
     // A bare 429 never shortens or weakens what is already known about the account.
     if (closed) return previous;
     const recent =
-      previous?.kind === "throttle" && failedAtMs - previous.markedAtMs <= LIMIT_STRIKE_WINDOW_MS;
+      previous?.kind === "throttle" &&
+      previous.strikes > 0 &&
+      failedAtMs - previous.markedAtMs <= LIMIT_STRIKE_WINDOW_MS;
     if (recent && failedAtMs - previous.markedAtMs < LIMIT_COALESCE_MS) return previous;
     // After a quota mark ran out, a 429 is that same plan still refusing.
     const afterQuota =
@@ -166,7 +168,7 @@ function markAfterFailure(input: {
       (previous.kind === "quota_hard" || previous.kind === "quota_soft") &&
       previous.strikes > 0 &&
       previous.untilMs !== null &&
-      nowMs - previous.untilMs <= LIMIT_STRIKE_WINDOW_MS;
+      failedAtMs - previous.untilMs <= LIMIT_STRIKE_WINDOW_MS;
     if (!recent && !afterQuota) {
       return { ...base, kind: "throttle", untilMs: null, strikes: 1 };
     }
@@ -174,7 +176,7 @@ function markAfterFailure(input: {
     return {
       ...base,
       kind: "quota_soft",
-      untilMs: Math.max(resetAtMs ?? 0, nowMs + LIMIT_CLOSED_MS),
+      untilMs: Math.max(resetAtMs ?? 0, failedAtMs + LIMIT_CLOSED_MS),
       strikes,
     };
   }
@@ -194,10 +196,11 @@ function markAfterFailure(input: {
     };
   }
   const remembered =
-    sameFamily && previous.untilMs !== null && nowMs - previous.untilMs <= STRIKE_MEMORY_MS;
+    sameFamily && previous.untilMs !== null && failedAtMs - previous.untilMs <= STRIKE_MEMORY_MS;
   const strikes = (remembered ? previous.strikes : 0) + 1;
   // A reported reset decides. The backoff is a floor, so a reset that has passed, or that keeps
-  // turning out wrong, cannot make a refused account look usable straight away.
+  // turning out wrong, cannot make a refused account look usable straight away. It counts from the
+  // refusal: the recovery sweep may report one long after it happened.
   const fallbackMs =
     kind === "quota"
       ? resetAtMs === null
@@ -207,7 +210,7 @@ function markAfterFailure(input: {
   return {
     ...base,
     kind: markKind,
-    untilMs: Math.max(resetAtMs ?? 0, nowMs + fallbackMs),
+    untilMs: Math.max(resetAtMs ?? 0, failedAtMs + fallbackMs),
     strikes,
   };
 }
@@ -258,10 +261,11 @@ const makePoolHealthTracker = Effect.gen(function* () {
     const loaded = new Map<string, PoolHealthMarkRecord>();
     for (const row of rows) {
       // Older versions also stored crash and outage marks, which no longer close an account.
-      if (!STORED_KINDS.has(row.kind) || row.strikes <= 0) continue;
+      if (!STORED_KINDS.has(row.kind)) continue;
       const kind = row.kind as ProviderPoolHealthMarkKind;
       const untilMs =
-        row.state !== "closed"
+        // A cleared mark still remembers which failures it has already counted.
+        row.state !== "closed" || row.strikes <= 0
           ? null
           : (row.until_ms ?? (kind === "auth_broken" ? row.updated_at_ms + 15 * MINUTE_MS : null));
       loaded.set(markKey(row.identity_key, row.scope), {

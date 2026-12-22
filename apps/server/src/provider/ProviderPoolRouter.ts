@@ -15,6 +15,7 @@ import {
   type ThreadAccountRouting,
   type ThreadId,
   TrimmedNonEmptyString,
+  resolveProjectProviderInstanceEnabled,
 } from "@onicode/contracts";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { usageObservations } from "@onicode/provider-core/server/usageLimits";
@@ -25,7 +26,9 @@ import {
   type PoolSelectionPurpose,
   type RankedPoolCandidate,
   type ResolvedProviderPool,
+  type ResolvedProviderPoolMember,
   applyProviderPoolMutation,
+  computeProviderIdentityHash,
   decideThreadAccount,
   earliestPoolResetAt,
   findPoolForInstance,
@@ -464,6 +467,33 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     );
   };
 
+  /**
+   * The thread's account as a member of its pool. A pool lists one instance per account, and a
+   * built-in pool only accounts that are ready now; neither means that this one left the pool.
+   */
+  const memberForThread = (
+    pool: ResolvedProviderPool,
+    provider: ServerProvider,
+    allowed: boolean,
+  ): ResolvedProviderPoolMember | undefined => {
+    const own = pool.members.find((member) => member.instanceId === provider.instanceId);
+    if (own !== undefined || !allowed || provider.driver !== pool.driver) return own;
+    const identityKey = providerAccountIdentityKey(provider);
+    const { instanceId } = provider;
+    const sameAccount = pool.members.find((member) => member.identityKey === identityKey);
+    if (sameAccount !== undefined) return { ...sameAccount, instanceId, provider };
+    return pool.isImplicit
+      ? {
+          instanceId,
+          role: "primary",
+          tier: "balanced",
+          provider,
+          identityKey,
+          identityHash: computeProviderIdentityHash(identityKey),
+        }
+      : undefined;
+  };
+
   const autoRouting = (pool: ResolvedProviderPool): ThreadAccountRouting => ({
     mode: "auto",
     poolId: pool.poolId,
@@ -642,7 +672,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     });
     if (accountRouting?.mode === "pinned") return stay("pinned", accountRouting);
     const nowMs = yield* Clock.currentTimeMillis;
-    const { pools, providers } = yield* loadPools(input.projectId);
+    const { settings, pools, providers } = yield* loadPools(input.projectId);
     const currentProvider = providers.find(
       (provider) => provider.instanceId === modelSelection.instanceId,
     );
@@ -654,8 +684,12 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     if (currentProvider === undefined) return stay("warm_cache_kept", autoRouting(pool));
 
     const healthByIdentity = yield* healthFor(pool, currentProvider, modelSelection.model, nowMs);
-    const currentMember = pool.members.find(
-      (member) => member.instanceId === modelSelection.instanceId,
+    const currentMember = memberForThread(
+      pool,
+      currentProvider,
+      settings === undefined ||
+        input.projectId == null ||
+        resolveProjectProviderInstanceEnabled(settings, input.projectId, modelSelection.instanceId),
     );
     const currentBlock =
       currentMember === undefined
