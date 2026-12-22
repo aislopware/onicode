@@ -10993,3 +10993,4 @@ f70c7f2298	take	fix(desktop): keep comparison signs from swallowing adjacent rel
 2b1a47fb64	take	fix(mobile): translate remaining Spanish i18n strings (#58694)
 4217694700	take	test(server): Claude drops gateway models after switching back to Anthropic (#58703)
 2fd5fbeafc	take	fix(server): keep numeric subscripts in PowerPoint attachments (#58671)
+05223d9e81	take	fix(web): recall keeps text between a context example and appended context (#58716)
