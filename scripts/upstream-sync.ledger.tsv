@@ -12156,3 +12156,4 @@ e40e7def8a	take	fix(terminal-ghostty): link hadolint Dockerfiles with spaces in 
 4b6e90ccef	take	perf(web): pull request list sorts read each row's keys once (#61247) (omitted: apps/mobile-nitro/src/features/pull-requests/pullRequestList.ts)
 d18cdaab02	take	fix(mobile): show PR commits newest first when timestamps match (#61220) (omitted: apps/mobile-nitro/src/features/pull-requests/pullRequestTimeline.ts)
 ba721d1d6e	take	perf(client-runtime): reuse server config on unchanged usage-limit updates (#61374)
+1be6f98433	take	fix(web): allow clearing cache rates on shared rows with mapped environments (#61376)
