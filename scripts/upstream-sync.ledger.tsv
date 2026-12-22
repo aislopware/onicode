@@ -12239,3 +12239,4 @@ cb6e605b09	take	fix(terminal): keep Windows PowerShell error paths with spaces i
 84f3cbc994	take	fix(desktop): capture inline favicons with wrapped base64 or fragments (#61516)
 388327cc29	take	fix(terminal-ghostty): link the spaced script of a groovyc error (#61520)
 0a94ef3cb3	take	fix(provider-core): slow version checks keep their one-minute retry wait (#61509)
+79bf7b20af	take	perf(client-runtime): skip the import matcher on lines that cannot name a module (#61524)
