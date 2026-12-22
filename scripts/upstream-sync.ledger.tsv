@@ -11278,3 +11278,4 @@ aafbbc2b53	take	feat(chat): fork from the last agent reply with /fork (#56335) (
 10980f2e93	take	fix(server): recognize CLIProxyAPI retry-after cooldowns (#53987)
 239d43128a	take	fix(client-runtime): keep the thread view open when a sync error arrives (#59290)
 88541f6caa	take	fix(client-runtime): keep Greek issue labels visible when a search prefix ends in sigma (#59292)
+e79ae12902	take	fix(server): keep EPUB function names with scripts bare in attachment text (#59294)
