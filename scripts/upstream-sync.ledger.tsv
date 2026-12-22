@@ -11703,3 +11703,4 @@ b3a81d10a8	take	fix(client-runtime): hide link-back blocker when target is alrea
 d23b9535d7	take	fix(server): a Claude child stays open until each held background notice gets its wake turn (#60477)
 feeecd8178	take	fix(acp): keep context when a prompt starts with an absolute path (#60475)
 16af1964cb	take	fix(server): invalidate background compaction when runs roll back (#60484)
+7d35cfe7f0	take	fix(server): detect Zed Preview app bundles on macOS (#60464)
