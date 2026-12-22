@@ -11543,3 +11543,4 @@ cea5e0fc0d	take	fix(server): provider updates no longer hang indefinitely when a
 b7a9cb0125	take	fix(server): skip the empty context handoff after editing a thread's only message (#60061)
 6d4823a2f6	take	fix(server): bare Z.AI, Moonshot and MiniMax model names are priced again (#60073)
 ec2db10876	take	fix(web): match the snooze date to the picker calendar (#60066)
+99511de9e7	take	fix(opencode): NVIDIA-provider usage is priced in Usage (#60075)
