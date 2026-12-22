@@ -11327,3 +11327,4 @@ e285baaacb	take	test(workflows): let time pass across a restart in the workflow 
 67d4836152	take	fix(test): SpeechModelStore superseded-digest test no longer flakes when the rewrite lands in the same millisecond (#59448)
 ebb97af153	take	fix(server): wake PR watches when CI finishes without a host event (#59386)
 42bf1b5647	take	perf(web): skip HTML render frame renders on unrelated server config updates (#59371)
+2e370738a5	take	fix(web): theme follows an OS appearance change made before the first subscriber (#59449)
