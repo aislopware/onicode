@@ -11210,3 +11210,4 @@ db6b8872a3	take	fix(server): keep worktrees still used by another thread (#59129
 c94ad6ca3d	take	perf(web): skip lifecycle and model-switch row renders when only provider check times change (#59113)
 f28e1ad9f6	take	fix(shared): preview .dbml attachments as text (#59144)
 2ecfc90462	take	fix(server): keep raised and lowered digits in RTF attachment text (#59147)
+f79222339d	take	perf(server): skip empty entries when building thread search navigation (#59154)
