@@ -4,7 +4,7 @@ A pool groups accounts of one provider, so a thread can keep working when one ac
 
 ## Choose the order
 
-Each account has a tier. Onicode picks the first account in this order that can run now, and drag order decides inside a tier:
+Each account has a tier. Onicode picks the first account in this order that can run now. Inside a tier your drag order decides, except that a Balanced account with clearly more quota left goes first:
 
 1. **Burn First**: used up completely before the others, for example a shared account.
 2. **Balanced**: your everyday accounts.

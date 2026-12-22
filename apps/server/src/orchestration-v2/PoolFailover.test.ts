@@ -579,6 +579,13 @@ it.effect("a delegated task changes account without reporting a failure to its p
     expect((yield* task).status).toBe("running");
     yield* thread.end("completed");
     expect((yield* task).status).toBe("completed");
+
+    // A finished task's thread that is used again recovers like any other.
+    const { childThreadId } = yield* task;
+    yield* thread.start("One more thing", { threadId: childThreadId! });
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    yield* thread.sweep();
+    expect(thread.ranOn().slice(3)).toEqual(["claudeTeam", "claudeAgent"]);
   }),
 );
 
