@@ -12234,3 +12234,4 @@ be27b27f1d	take	fix(shared): clamp relocated review comment diffs and labels to 
 e8a66f3993	take	fix(terminal-ghostty): link Raku stack frame scripts in folders with a space (#61500)
 b091fadcc9	take	fix(server): do not cache failed npm release lookups (#61501)
 37c32c8bce	take	fix(web): pointer-dragged browser viewport resizes survive prior commit acks (#61507)
+51da27124d	take	fix(server): name preview open endpoint in environment API logs and traces (#61517)
