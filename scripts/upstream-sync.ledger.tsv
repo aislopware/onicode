@@ -11984,3 +11984,4 @@ d2dc1b2b28	take	perf(web): speed up encrypted OpenDocument preview unlocking (#6
 6894b2eea8	take	fix(web): show saved Markdown in notebook previews instead of the IPython object label (#60938)
 332bff2502	take	fix(server): keep spaced superscripts and subscripts in OpenDocument attachment text (#60940)
 81c33d2f19	take	test(web): video cancel test no longer races CDP request interception (#61033)
+ffaf109b56	take	fix(web): removing an attachment mid-paste no longer drops the pasted copy (#61028)
