@@ -11805,3 +11805,4 @@ d713ef6f18	take	fix(terminal-ghostty): link spaced file paths in flawfinder hits
 338f08bc9e	take	fix(shared): keep dotted tokens and closing quotes whole across Read Aloud chunks (#60685)
 8b66aa9c29	take	fix(server): subscribe to restart continuation settlement dynamically in waitForThread (#59568)
 9fc81c7a4b	take	fix(server): cancel orphaned remote-question wakes when remote tasks finish or recover (#59564)
+c4b146bbc9	take	fix(server): check explicit unsettle and new PR watches atomically when settling after a run (#59553)
