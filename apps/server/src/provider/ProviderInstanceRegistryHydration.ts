@@ -90,18 +90,32 @@ const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
 /**
  * Dev servers run from source keep a free ACP agent that replays recorded turns, so UI checks
- * need no paid model. Bundled servers, such as desktop dev, have no agent script and skip it.
+ * need no paid model. Packaged servers ship no agent script and skip it.
  */
 const seedDevReplayInstance = Effect.fn("ProviderInstanceRegistryHydration.seedDevReplayInstance")(
   function* () {
     const config = yield* ServerConfig.ServerConfig;
     if (config.devUrl === undefined) return;
     const path = yield* Path.Path;
-    const agentPath = yield* path.fromFileUrl(
-      new URL("../../scripts/dev-replay-agent.ts", import.meta.url),
-    );
-    if (!(yield* (yield* FileSystem.FileSystem).exists(agentPath))) return;
-    const commandPath = yield* HostProcess.ExecutablePath;
+    const fs = yield* FileSystem.FileSystem;
+    // Relative to src/provider when run from source, and to dist/ when desktop dev runs the bundle.
+    let agentPath: string | undefined;
+    for (const relative of [
+      "../../scripts/dev-replay-agent.ts",
+      "../scripts/dev-replay-agent.ts",
+    ]) {
+      const candidate = yield* path.fromFileUrl(new URL(relative, import.meta.url));
+      if (yield* fs.exists(candidate)) {
+        agentPath = candidate;
+        break;
+      }
+    }
+    if (agentPath === undefined) return;
+    // Under desktop dev this server is Electron, which hangs on ACP `initialize` without the desktop's
+    // ELECTRON_RUN_AS_NODE. The dev runner's own node also works where PATH has only a `.cmd` shim.
+    const commandPath =
+      (yield* HostProcess.Environment).ONICODE_DEV_NODE_PATH ||
+      (process.versions.electron === undefined ? yield* HostProcess.ExecutablePath : "node");
     const serverSettings = yield* Settings.ServerSettingsService;
     const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
     const existingConfig = existing?.config as Record<string, unknown> | undefined;

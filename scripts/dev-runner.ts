@@ -333,6 +333,8 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const output: NodeJS.ProcessEnv = {
     ...baseEnv,
     PORT: String(webPort),
+    // The desktop's bundled server launches Replay (dev) with this node.
+    ONICODE_DEV_NODE_PATH: yield* HostProcess.ExecutablePath,
     // Vite's loadRepoEnv can restore HOST, or this, from .env; set in every mode, it keeps
     // Vite's bind on the announced URL.
     ONICODE_DEV_WEB_HOST: DEV_WEB_LOOPBACK_HOST,
