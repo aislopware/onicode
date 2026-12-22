@@ -11785,3 +11785,4 @@ e1effd7cea	take	fix(server): stop orphaned branch rename fiber when thread prepa
 3108bc7bf1	take	fix(server): wait for repository additions when cancelling worktree setup (#60658)
 7ada8de34e	take	fix(client-runtime): refresh diff previews when HEAD moves with unchanged totals (#60665) (omitted: apps/mobile-nitro/src/features/review/ThreadReviewScreen.tsx)
 dea1b23f12	take	fix(server): preserve existing branches when retrying a failed worktree layout (#60663)
+7416abd87b	take	fix(server): preserve branches reused by a cancelled worktree layout (#60667)
