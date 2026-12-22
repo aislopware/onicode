@@ -11745,3 +11745,4 @@ abedb259b6	take	fix(server): an in-turn stream retry no longer leaves its partia
 b1b7fdf662	take	test(web): cover shell-escaped ampersand in spaced terminal link (#60545)
 a5d48a49de	take	fix(server): refuse commits with conflict markers hidden by -diff (#60591)
 1cd1f756a5	take	fix(server): fx subagents stay running until their report arrives (#60578)
+7dae4db44c	take	fix(github): detect PR templates in mixed-case directories (#60574)
