@@ -11828,3 +11828,4 @@ e8727667a6	take	fix(server): re-check host under lock in DeviceService.open and 
 33f31efe2a	take	fix(desktop): prevent before-quit from aborting an active update install (#59594)
 65285474f4	take	fix(server): canonicalize symlinked paths in workspace leases (#59529)
 69409ef27a	take	fix(web): keep spreadsheet Ctrl+Arrow jumps inside merged cells at the used-range edge (#60705)
+fea0b309ad	take	fix(server): RTF attachment text keeps Symbol font characters (#60707)
