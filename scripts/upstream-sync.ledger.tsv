@@ -11343,3 +11343,4 @@ f5fc6f039c	take	fix(web): label code fences that name a relative file path (#594
 a7f7f431d7	take	fix(source-control): clone repositories from Bitbucket, GitCafe and TanStack Source page URLs (#59474)
 f37bf3da36	take	fix(web): compact subagent rows hide the whole model notice for dotted versions (#59493)
 8764b9edb7	take	fix(web): terminal links keep spaced paths in compiler include traces (#59487)
+7208d3caa4	take	fix(web): Ctrl+D drops a pending clipboard paste in the terminal (#59488)
