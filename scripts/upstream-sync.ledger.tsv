@@ -12568,3 +12568,4 @@ c0a45206b3	take	fix(server): resolve basedOn chains for Word character style scr
 80cc6c82a4	take	fix(contracts): /goal edit with extra text shows the goal instead of replacing it (#62399)
 9fbc77b91c	take	perf(web): preserve project icon fallback references across unrelated updates (#62325) (omitted: apps/mobile-nitro/src/features/home/HomeScreen.tsx, apps/mobile-nitro/src/features/home/ThreadListRow.tsx)
 21ade2d370	take	fix(timeline): collapse adjacent compaction rows in the same run (#62339)
+d690956b6f	take	perf(shared): index read-aloud resync lookups and binary-search formula ranges (#62388)
