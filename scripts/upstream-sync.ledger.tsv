@@ -11584,3 +11584,4 @@ a986f9d302	take	perf(server): long OSC/DCS strings split across chunks no longer
 f27662e8c8	take	fix(terminal-ghostty): link Elixir script stack frames (#60170)
 84fac5ed22	take	perf(shared): coloured carriage-return redraws no longer scale quadratically (#60193)
 faf3cf9984	take	fix(server): preserve Symbol characters in Word attachment text (#60181)
+fa0a76e1c3	take	perf(shared): Read Aloud word lookups no longer slow down late in long paragraphs (#60211)
