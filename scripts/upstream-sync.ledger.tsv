@@ -12460,3 +12460,4 @@ ed560e3e25	take	perf(shared): skip headings and tables when locating image parag
 a8f4b1a3d0	take	fix(client-runtime): a confirmed rename keeps the new title while it saves (#62042)
 280346ade3	take	fix(terminal-ghostty): open the spaced file of a Vitest error frame (#62013)
 3126b72d0e	take	fix(server): surface moved-thread error message from MCP dispatchFailure (#62023)
+4c2338d5c3	take	fix(shared,web): read and highlight inline-code paths inside link labels as written (#62010)
