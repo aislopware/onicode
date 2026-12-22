@@ -11390,3 +11390,4 @@ e8a481e832	take	fix(server): keep numbers raised or lowered by a Word character 
 a3f1d1a1d8	take	fix(usage): reject negative reported costs instead of subtracting from usage (#59702)
 2dd50c9573	take	fix(terminal-ghostty): link spaced source paths in glibc assert lines (#59704)
 7fbee5fe9e	take	perf(web): skip open-in picker renders on unrelated environment config updates (#59681)
+7391f5ddcd	take	fix(server): retry delegated completion wakes that fail before prompt delivery (#59705)
