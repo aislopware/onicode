@@ -12524,3 +12524,4 @@ e930a81828	take	fix(server): trust the OS certificate store for outbound request
 cea1bfcbb5	take	perf(client-runtime): refresh LRU order on thread shell decode cache hits (#62157)
 694f13f825	take	fix(web): arrows keep their shaft while typing in text fields with ligature fonts (#62192)
 ee2cfc3002	take	fix(terminal-ghostty): link spaced Typst and Gleam diagnostic locations (#62208)
+e76a02215f	take	fix(shared): keep parsing bare repo config after Unicode line-separator comments (#62207)
