@@ -12631,3 +12631,4 @@ e243298615	take	fix(web): linked pull request titles are readable in thread deta
 4f54f61a8a	take	perf: the Issues page shows at once after a new start (#62392)
 b63b9eb2e6	take	fix(server): preview_evaluate names the string a page threw (#62521)
 0e5156cddc	take	fix(web): retry cached onicode.json read failures when opening or retargeting drafts (#62533)
+692dc41d36	take	perf(server): cut repeat Claude MCP waits from 30 seconds to 5 (#62514)
