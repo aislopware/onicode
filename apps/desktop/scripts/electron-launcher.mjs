@@ -106,11 +106,12 @@ function shellSingleQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function makeDevelopmentEnvironmentScript(environment) {
+export function makeDevelopmentEnvironmentScript(environment) {
   const envEntries = [
     ["VITE_DEV_SERVER_URL", environment.VITE_DEV_SERVER_URL],
     ["ONICODE_PORT", environment.ONICODE_PORT],
     ["ONICODE_HOME", environment.ONICODE_HOME],
+    ["ONICODE_DESKTOP_USER_DATA_DIR", environment.ONICODE_DESKTOP_USER_DATA_DIR],
     ["ONICODE_COMMIT_HASH", environment.ONICODE_COMMIT_HASH],
     ["ONICODE_OTLP_TRACES_URL", environment.ONICODE_OTLP_TRACES_URL],
     ["ONICODE_OTLP_EXPORT_INTERVAL_MS", environment.ONICODE_OTLP_EXPORT_INTERVAL_MS],
