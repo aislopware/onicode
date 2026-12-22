@@ -39,6 +39,7 @@ describe("projectThreadAwarenessV2", () => {
         | "settledOverride"
         | "lastVisitedAt"
         | "latestRunCompletedAt"
+        | "runRecovery"
       >
     > = {},
   ) => ({
@@ -55,6 +56,24 @@ describe("projectThreadAwarenessV2", () => {
     settledOverride: null,
     updatedAt,
     ...overrides,
+  });
+
+  it("keeps a failed run at work while the server is about to continue it", () => {
+    const until = "2026-12-16T10:10:00.000Z";
+    const phaseAt = (now: string, runRecovery?: OrchestrationV2ThreadShell["runRecovery"]) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        nowMs: Date.parse(now),
+        thread: v2Thread({
+          status: "failed",
+          ...(runRecovery === undefined ? {} : { runRecovery }),
+        }),
+      })?.phase;
+    expect(phaseAt("2026-12-16T10:00:00.000Z", { state: "pending", until })).toBe("running");
+    expect(phaseAt("2026-12-16T10:10:00.000Z", { state: "pending", until })).toBe("failed");
+    expect(phaseAt("2026-12-16T10:00:00.000Z", { state: "waiting", until })).toBe("failed");
+    expect(phaseAt("2026-12-16T10:00:00.000Z")).toBe("failed");
   });
 
   it.each([
@@ -509,6 +528,15 @@ describe("formatUsageLimitFailureHeadline and formatUsageLimitFailureDetail", ()
     );
     expect(formatUsageLimitFailureDetail("2026-12-18T12:00:00.000Z", baseMs)).toBe(
       "Resets in 2d 2h.",
+    );
+  });
+
+  it("says when a run held by a limit resumes", () => {
+    expect(formatUsageLimitFailureHeadline("2026-12-21T13:00:00.000Z", baseMs)).toBe(
+      "Usage limit reached, resumes in 5d 3h",
+    );
+    expect(formatUsageLimitFailureHeadline("2026-12-16T09:00:00.000Z", baseMs)).toBe(
+      "Usage limit reached",
     );
   });
 
