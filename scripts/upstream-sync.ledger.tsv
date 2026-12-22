@@ -11307,3 +11307,4 @@ e98e9e5744	take	perf(shared): avoid copying every active key on lock acquisition
 5592b0a427	take	fix(web): drags follow the cursor on WSLg (#59355)
 fa4a85f15e	take	fix(web): copy all CSV preview rows with Select All on non-Latin layouts (#59339)
 f306052b85	take	perf(build): reuse resolved package manifests when collecting licenses (#59356)
+748761fee1	take	fix(cli): resolve projects from explicitly tracked folders (#59369)
