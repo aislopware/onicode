@@ -11156,3 +11156,4 @@ a33e0cbd85	take	perf(server): reuse UTC usage date labels across a full day (#59
 aa740e9408	take	perf(server): skip paragraph scans for unmarked thread search excerpts (#59041)
 e663ac1378	take	perf(web): skip scheduled task editor renders when only provider check times change (#59039)
 ce6a846482	take	fix(web): terminal links open the file of a doc8 error at its line (#59047)
+829810c777	take	perf(server): avoid decoding each legacy Git line just to validate UTF-8 (#59051)
