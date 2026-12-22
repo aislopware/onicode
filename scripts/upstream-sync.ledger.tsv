@@ -12067,3 +12067,4 @@ c92561e7c7	take	fix(client-runtime): show exact project mentions before partial 
 d48c7e919b	take	fix(shared): strip terminal control strings from notebook stream output (#61169)
 9cd641c336	take	perf(server): speed up command palette searches across older threads (#61168)
 be5f6cb97e	take	fix(shared): accept underscore GitHub owners in short prompt links (#61173)
+7fdaf2604f	take	fix(jira): preserve table headers when editing descriptions (#60872)
