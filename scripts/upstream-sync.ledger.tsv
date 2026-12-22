@@ -11634,3 +11634,4 @@ a549e55a28	take	perf(server): skip submodule traversal when rewind finds no gitl
 ea1bb8ceff	take	perf(server): ACP session ownership lookups use the native-id index (#60338)
 f56a3d3664	take	test(web): cover fractional wheel carry-over from terminal scrollbar to grid (#60312)
 64c6c74aff	take	perf(github): answer an HTTP 304 with the value already decoded (#60343)
+8ea167cb4c	take	fix(web): terminal history recall announces after a separate erase frame (#60329)
