@@ -11066,3 +11066,4 @@ ecb7fc99b4	take	fix(web): allow single supplementary Unicode letters to start a 
 e8ddc97a87	take	fix(cli): reinstall when the npm runtime marker outlives its executable (#58845)
 de9987056d	take	fix(web): let terminal programs receive modified Ctrl+C with selected text (#58821)
 b8c023b5be	take	feat(web): review pasted API keys inline and secure them together (#57906)
+1a1bc32091	take	fix(server): distinguish literal text from EPUB MathML cell separators (#58848)
