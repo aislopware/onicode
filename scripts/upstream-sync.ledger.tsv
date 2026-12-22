@@ -12052,3 +12052,4 @@ fc867678f5	take	fix(web): keep task completion markers in timeline previews (#61
 b2e1e550a4	take	perf(shared): scan 3+ char ASCII thread searches without folding text (#61109)
 7bd151fc2e	take	fix(composer): restart remaining nested ordered items when Enter lifts an empty item (#61111)
 2fb6728537	take	fix(server): let the desktop app preview .dmg files (#61149)
+fa5043560b	take	fix(server): expand tilde paths in CLAUDE_CONFIG_DIR during agent MCP discovery (#61138)

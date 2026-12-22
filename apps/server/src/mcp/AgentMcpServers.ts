@@ -13,6 +13,7 @@ import {
   type AgentMcpServerSource,
   McpServerTransport,
 } from "@onicode/contracts";
+import { expandHomeVariable } from "@onicode/provider-core/server/pathExpansion";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -246,7 +247,9 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
   // An instance's own environment can move its home, as it does when Onicode starts the agent.
   const variable = (instance: ProviderInstanceConfig, name: string) => {
     const value = instance.environment?.findLast((entry) => entry.name === name)?.value;
-    return (typeof value === "string" ? value : env[name])?.trim() ?? "";
+    return (
+      (typeof value === "string" ? expandHomeVariable(name, value, home) : env[name])?.trim() ?? ""
+    );
   };
   const claudeFiles: Array<string> = [];
   for (const instance of enabledInstances(providerInstances, "claudeAgent")) {
