@@ -11758,3 +11758,4 @@ fc3b3966fa	take	fix(web): paged pull request file counts read "30+ files", not "
 79657499b5	take	fix(source-control-core): ignore zero Retry-After second delays (#60567)
 4413b5b754	take	fix(server): keep finding a shared worktree branch after 50 names are taken (#60605)
 48de72d4ea	take	fix(workflows): keep issue triggers on their original labels (#60595)
+166f7d6fc9	take	fix(server): custom branch names get a free suffix when taken (#60626)
