@@ -12532,3 +12532,4 @@ e5bd73d9ff	take	fix(terminal-ghostty): keep spaced paths after a diagnostic arro
 ae89dd03d2	take	fix(mobile-nitro): keep matched saved view active after filter changes (#62182) (omitted: apps/mobile-nitro/src/features/forge/SavedViews.tsx)
 158417be4a	take	fix(server): keep RTF Symbol and Wingdings list bullets in attachment text (#62228)
 d5aa8249a5	take	fix(server): keep queued messages paused when answering a question card (#62249)
+ec17ea3bec	take	fix(server): SSH discovery no longer trips sshd MaxStartups on Docker hosts (#62250)
