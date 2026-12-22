@@ -11967,3 +11967,4 @@ f43b708ef2	take	fix(shared): don't open the skill menu after a price in brackets
 beb79fddbf	take	perf(desktop): scan Niri KDL tokens by offset without per-token string slicing (#60884)
 687a77aa94	take	perf(mobile): short-circuit shownPatchIndices after collecting 3 files (#60907)
 2719012a22	take	fix(terminal-ghostty): link spaced file of pydocstyle messages (#60902)
+c5be61f0bb	take	fix(web): open favorite editor shortcut works in thread pop-outs (#60890)
