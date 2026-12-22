@@ -12334,3 +12334,4 @@ b32d4f177e	take	fix(mobile): archive, pending task and licence searches fold cas
 ee860a633c	take	fix(provider-muse): Muse on Windows waits longer for its version and model probes (#41920)
 28da7a8ffc	take	fix(terminal-ghostty): avoid reading the clipboard for Cmd+Alt+V and Cmd+Ctrl+V on macOS (#61768)
 4e6b40db42	take	perf(web): Files panel lists the root once when it opens (#61789)
+5d15666cfe	take	fix(shared): recognize non-ASCII and combining-mark dotfiles in Markdown links (#61766)
