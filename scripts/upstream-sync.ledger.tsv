@@ -11499,3 +11499,4 @@ cd7033c272	take	fix(web): chat links replace Google's 16px fallback globe with G
 cd119abe30	take	fix(chat): show completed commands in past tense (#59920)
 1de2f522e7	take	fix(web): mouse wheel over the thread minimap scrolls like the chat (#59921)
 c94c82dfe6	take	fix(server): inherited responses can still be forked after the source thread is deleted (#59963)
+a264ff5e33	take	fix(server): stop asking MCP clients for an unsupported threadId (#59966)
