@@ -11117,3 +11117,4 @@ fd984a5221	take	fix(web): keep right-panel tab controls clickable in macOS fulls
 096b36f5d7	take	fix(web): terminal links open the file of a Docutils message at its line (#58962)
 22dc361d7e	take	fix(desktop): Browser Back on a tab's first page no longer shows a blank page (#58908)
 4a22bb1bbc	take	fix(scripts): make the untranslated copy audit report counts again (#58982)
+eab4a27cb2	take	feat: offer to move heavy threads off an overloaded machine (#46872) (omitted: apps/mobile-nitro/src/connection/runtime.ts, apps/mobile-nitro/src/features/home/HostPressurePill.tsx)
