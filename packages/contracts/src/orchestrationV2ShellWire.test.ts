@@ -551,6 +551,28 @@ describe("compact shell wire codec", () => {
     );
   });
 
+  it("preserves runRecovery, and its absence, across compact round-trips", () => {
+    const pending = makeFullThreadShell("thread:recovering", {
+      runRecovery: { state: "pending", until: "2026-12-22T07:10:00.000Z" },
+    });
+    const waiting = makeFullThreadShell("thread:waiting", {
+      runRecovery: { state: "waiting", until: "2026-12-23T07:00:00.000Z" },
+    });
+    const snapshot: OrchestrationV2ShellHttpSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 11,
+      projects: [makeProjectShell(projectA)],
+      threads: [pending, waiting, makeFullThreadShell("thread:ended")],
+      archivedThreads: [],
+    };
+    const wire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as Parameters<typeof decodeHttp>[0];
+    const decoded = decodeHttp(wire);
+    expect(decoded).toEqual(snapshot);
+    expect("runRecovery" in decoded.threads[2]!).toBe(false);
+  });
+
   it("preserves pullRequests (omitted, explicit [], and non-empty) across compact round-trips", () => {
     const { pullRequests: _omitted, ...omitted } = makeFullThreadShell("thread:prs-omitted");
     const empty = makeFullThreadShell("thread:prs-empty", { pullRequests: [] });

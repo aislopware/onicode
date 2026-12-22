@@ -3,7 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent, RunId, ThreadId } from "@onicode/contracts";
+import type {
+  OrchestrationV2DomainEvent,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@onicode/contracts";
+import { increment, poolContinuationsTotal } from "../observability/Metrics.ts";
+import { classifyPoolFailureSignal } from "../provider/poolFailureClassifier.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -19,11 +26,18 @@ import {
   continuationIsClose,
   planPoolContinuation,
   poolContinuationCommand,
+  type PoolContinuationPlan,
+  settleRunRecovery,
 } from "./poolContinuation.ts";
+import { CONTINUE_WITHIN_MS } from "./runRecovery.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const REFUSED_RETRY_MIN_MS = 5_000;
 const REFUSED_RETRY_MAX_MS = 5 * 60_000;
+/** A run that expired as recovering this long ago is nobody's news any more. */
+const SETTLED_WITHIN_MS = 2 * CONTINUE_WITHIN_MS;
+/** Usage readings move the same reset by seconds; that is not news. */
+const SAME_RESET_MS = 60_000;
 
 // Events that can make a thread a candidate or change its command. The last two end background work.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -65,6 +79,10 @@ const makeSweep = Effect.gen(function* () {
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) => {
       if (!affectsLimitRecovery(event)) return Effect.void;
+      // Clients show this run as recovering until a sweep says otherwise.
+      if (event.type === "run.updated" && event.payload.status === "failed") {
+        return invalidateAndKick;
+      }
       if (event.type === "provider-thread.updated" || event.type === "subagent.updated") {
         return heldByBackgroundWork ? invalidateAndKick : Effect.void;
       }
@@ -113,6 +131,69 @@ const makeSweep = Effect.gen(function* () {
     );
   });
 
+  const countOutcome = Effect.fnUntraced(function* (
+    candidate: ProjectionStore.ProjectionFailoverCandidate,
+    outcome: string,
+  ) {
+    const providers = Option.isSome(providerRegistryOption)
+      ? yield* providerRegistryOption.value.getProviders
+      : [];
+    const driverOf = (instanceId: ProviderInstanceId) =>
+      providers.find((provider) => provider.instanceId === instanceId)?.driver;
+    yield* increment(poolContinuationsTotal, {
+      driver: driverOf(candidate.failedRun.providerInstanceId) ?? "unknown",
+      signal: classifyPoolFailureSignal(candidate.failure, candidate.failedAtMs),
+      outcome,
+    });
+  });
+
+  /**
+   * Tells clients what became of a run they show as recovering. Writes only news, so a run that
+   * was never shown as recovering, or whose reset barely moved, stays as it is.
+   */
+  const settle = Effect.fnUntraced(
+    function* (
+      candidate: ProjectionStore.ProjectionFailoverCandidate,
+      plan: PoolContinuationPlan,
+      nowMs: number,
+    ) {
+      const runId = candidate.failedRun.id;
+      const next = settleRunRecovery(plan, candidate.failedAtMs, nowMs);
+      if (next === null) return;
+      const last = candidate.runRecovery?.runId === runId ? candidate.runRecovery : undefined;
+      const waitedUntil = last?.waitingUntil ?? null;
+      const { waitingUntil } = next;
+      if (waitingUntil === null) {
+        const old = nowMs - candidate.failedAtMs >= SETTLED_WITHIN_MS;
+        if (last === undefined ? old : waitedUntil === null) return;
+      } else if (
+        waitedUntil !== null &&
+        Math.abs(Date.parse(waitedUntil) - Date.parse(waitingUntil)) < SAME_RESET_MS
+      ) {
+        return;
+      }
+      yield* orchestrator.settleRunRecovery({ threadId: candidate.id, runId, waitingUntil });
+      if (waitingUntil !== null && waitedUntil !== null) return;
+      yield* countOutcome(
+        candidate,
+        waitingUntil !== null
+          ? "waiting"
+          : plan.type === "start"
+            ? "refused"
+            : `stopped:${plan.reason}`,
+      );
+    },
+    (effect, candidate) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.pool-continuation.settle-failed", {
+            threadId: candidate.id,
+            cause,
+          }),
+        ),
+      ),
+  );
+
   /** Continues failed runs. Returns the threads a pool resumes itself, and the next wake time. */
   const continueFailedRuns = Effect.fn("UsageLimitRecoveryWorker.continueFailedRuns")(function* (
     now: DateTime.Utc,
@@ -150,11 +231,22 @@ const makeSweep = Effect.gen(function* () {
       if (plan.type === "wait") {
         if (plan.reason === "background-work") waitsForBackgroundWork = true;
         if (plan.reason === "no-account-ready") poolResumes.add(candidate.id);
-        if (plan.untilMs !== null) wakeAtMs = Math.min(wakeAtMs, plan.untilMs);
+        if (plan.untilMs !== null && plan.untilMs > nowMs) {
+          wakeAtMs = Math.min(wakeAtMs, plan.untilMs);
+        }
+      }
+      if (plan.type !== "start") {
+        yield* settle(candidate, plan, nowMs);
+        // A wait with no known end stops reading as recovering then.
+        const expiresAtMs = candidate.failedAtMs + CONTINUE_WITHIN_MS;
+        if (plan.type === "wait" && expiresAtMs > nowMs) {
+          wakeAtMs = Math.min(wakeAtMs, expiresAtMs);
+        }
       }
       // The parent of a delegated task holds the failure back only while a start is close.
       if (
         candidate.isSubagent &&
+        candidate.blockedBy === null &&
         !settledChildRuns.has(runId) &&
         plan.type !== "start" &&
         !continuationIsClose(plan, nowMs)
@@ -191,9 +283,14 @@ const makeSweep = Effect.gen(function* () {
       poolResumes.add(candidate.id);
       if (retryAtMs !== null) {
         wakeAtMs = Math.min(wakeAtMs, retryAtMs);
+        yield* settle(candidate, plan, nowMs);
         continue;
       }
       started = true;
+      yield* countOutcome(
+        candidate,
+        plan.target?.sameAccountResume === false ? "moved" : "retried",
+      );
       yield* Effect.logInfo("orchestration-v2.pool-continuation.started", {
         threadId: candidate.id,
         runId,

@@ -45,6 +45,7 @@ import {
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
   type OrchestrationV2LimitRecoveryUpdate,
+  type SettledRunRecovery,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
   type ThreadPullRequestLink,
@@ -622,6 +623,10 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
   }) => Effect.Effect<void, OrchestratorV2Error>;
+  /** Records what became of a failed run clients show as recovering. */
+  readonly settleRunRecovery: (
+    input: SettledRunRecovery & { readonly threadId: ThreadId },
+  ) => Effect.Effect<void, OrchestratorV2Error>;
   /** Recheck explicit unsettle and new PR watches under the thread lock before settling. */
   readonly settleThreadIfUnchanged: (input: {
     readonly commandId: CommandId;
@@ -21173,6 +21178,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command,
           );
         }),
+      );
+    }),
+    settleRunRecovery: Effect.fn("OrchestratorV2.settleRunRecovery")(function ({
+      threadId,
+      ...runRecovery
+    }) {
+      return threadDispatch.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const thread = yield* projectionStore.getThread(threadId);
+          yield* writeSystemEvents([
+            {
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              // Not activity: `updatedAt` stays, or the thread would jump in lists.
+              payload: { ...thread, runRecovery },
+            },
+          ]);
+        }).pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
       );
     }),
     settleThreadIfUnchanged: Effect.fn("OrchestratorV2.settleThreadIfUnchanged")(function (input) {

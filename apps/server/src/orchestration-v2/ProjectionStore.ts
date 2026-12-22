@@ -34,6 +34,7 @@ import {
   usageLimitRunPresentedAsLatest,
 } from "@onicode/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import { CONTINUE_WITHIN_MS, shellRunRecovery } from "./runRecovery.ts";
 import {
   anchorsModelSwitch,
   isModelSwitchCandidate,
@@ -75,6 +76,8 @@ import type {
   ModelSelection,
   OrchestrationV2ProviderFailureClass,
   OrchestrationV2ProviderFailure,
+  RunRecovery,
+  SettledRunRecovery,
 } from "@onicode/contracts";
 import {
   IDLE_COMPACTION_TEXT,
@@ -122,6 +125,7 @@ import {
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -294,6 +298,10 @@ export interface ProjectionFailoverCandidate {
   readonly accountRouting: ThreadAccountRouting | null;
   readonly worktreePath: string | null;
   readonly limitRecovery: OrchestrationV2ThreadShell["limitRecovery"];
+  /** What a sweep last settled on for this thread's failed run. */
+  readonly runRecovery: SettledRunRecovery | null;
+  /** Why the server leaves this run alone whatever its failure says. */
+  readonly blockedBy: string | null;
   readonly snoozedUntil: DateTime.Utc | null;
   readonly failedRun: OrchestrationV2Run;
   readonly failedAtMs: number;
@@ -1034,7 +1042,8 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
   /**
    * Threads whose latest executed run failed recently on something the server may continue by
-   * itself. A quota failure stays listed until a day after its reset.
+   * itself. A quota failure stays listed until a day after its reset, and one that is
+   * `blockedBy` something only while clients may still show it as recovering.
    */
   readonly getFailoverCandidates: (options: {
     readonly now: DateTime.Utc;
@@ -1783,7 +1792,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "latestRunId"
     | "hasActionableProposedPlan"
     | "accountRouting"
-    | "limitRecovery"
+    | "runRecovery"
   > & {
     readonly lastErrorClass?: OrchestrationV2ProviderFailureClass | null | undefined;
     readonly lastErrorCode?: string | null | undefined;
@@ -2821,6 +2830,7 @@ type ShellThreadState = {
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
   readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
+  readonly runRecovery: RunRecovery | null;
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
@@ -2956,6 +2966,7 @@ function shellFromState(input: {
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
     lastTitleRegeneration: input.state.thread.lastTitleRegeneration ?? null,
     limitRecovery: input.state.thread.limitRecovery ?? null,
+    ...(input.state.runRecovery === null ? {} : { runRecovery: input.state.runRecovery }),
     deletedAt: input.state.thread.deletedAt,
   };
 }
@@ -7395,6 +7406,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly failure_payload_json: string;
           readonly stop_requested: number;
           readonly continuation_pending: number;
+          readonly blocked_by: string | null;
         }>`
           SELECT t.thread_id, t.payload_json, r.payload_json AS run_payload_json,
             item.payload_json AS failure_payload_json,
@@ -7407,7 +7419,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT 1 FROM orchestration_v2_effect_outbox effect
               WHERE effect.effect_id = 'effect:restart-continuation:' || r.run_id
                 AND effect.status IN ('pending', 'running')
-            ) AS continuation_pending
+            ) AS continuation_pending,
+            CASE
+              WHEN t.archived_at IS NOT NULL THEN 'archived'
+              WHEN CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END IS 'settled' THEN 'settled'
+              WHEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+              ) THEN 'pending-request'
+              WHEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_threads parent
+                WHERE CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END = 'subagent'
+                  AND parent.thread_id = CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END
+                  AND (
+                    CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.settledOverride') END = 'settled'
+                    OR CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.archivedAt') END IS NOT NULL
+                    OR parent.deleted_at IS NOT NULL
+                  )
+              ) THEN 'parent-ended'
+              -- A parent that already heard how this run's task ended must not see it start again.
+              WHEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_subagents task
+                WHERE task.child_thread_id = t.thread_id
+                  AND task.origin = 'app_owned'
+                  AND task.status IN ('completed', 'failed', 'cancelled', 'interrupted')
+                  AND task.completed_at >= r.completed_at
+                  AND task.subagent_id = COALESCE(
+                    json_extract(r.payload_json, '$.delegatedTaskId'),
+                    json_extract(t.payload_json, '$.forkedFrom.nodeId')
+                  )
+              ) THEN 'result-reported'
+            END AS blocked_by
           FROM orchestration_v2_projection_threads t
           INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
             SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -7430,8 +7472,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1
           )
           WHERE t.deleted_at IS NULL
-            AND t.archived_at IS NULL
-            AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END IS NOT 'settled'
             -- Failed error items are few and indexed (216), so a sweep never scans every thread.
             AND t.thread_id IN (
               SELECT failed.thread_id FROM orchestration_v2_projection_turn_items failed
@@ -7440,32 +7480,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND (
                   failed.updated_at >= ${listedSince}
                   OR CASE WHEN json_valid(failed.payload_json) THEN json_extract(failed.payload_json, '$.failure.resetAt') END >= ${listedSince}
-                )
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runtime_requests request
-              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_threads parent
-              WHERE CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END = 'subagent'
-                AND parent.thread_id = CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END
-                AND (
-                  CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.settledOverride') END = 'settled'
-                  OR CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.archivedAt') END IS NOT NULL
-                  OR parent.deleted_at IS NOT NULL
-                )
-            )
-            -- A parent that already heard how this run's task ended must not see it start again.
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_subagents task
-              WHERE task.child_thread_id = t.thread_id
-                AND task.origin = 'app_owned'
-                AND task.status IN ('completed', 'failed', 'cancelled', 'interrupted')
-                AND task.completed_at >= r.completed_at
-                AND task.subagent_id = COALESCE(
-                  json_extract(r.payload_json, '$.delegatedTaskId'),
-                  json_extract(t.payload_json, '$.forkedFrom.nodeId')
                 )
             )
           ORDER BY t.thread_id
@@ -7482,11 +7496,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ),
           );
           if (candidate === null) continue;
-          const listedFrom = Math.max(
-            candidate.failedAtMs,
-            Date.parse(candidate.failure.resetAt ?? "") || 0,
-          );
-          if (nowMs - listedFrom <= FAILOVER_LISTED_MS) candidates.push(candidate);
+          const listedFrom =
+            candidate.blockedBy === null
+              ? Math.max(candidate.failedAtMs, Date.parse(candidate.failure.resetAt ?? "") || 0)
+              : candidate.failedAtMs;
+          const listedMs = candidate.blockedBy === null ? FAILOVER_LISTED_MS : CONTINUE_WITHIN_MS;
+          if (nowMs - listedFrom <= listedMs) candidates.push(candidate);
         }
         return candidates;
       },
@@ -7502,6 +7517,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly failure_payload_json: string;
       readonly stop_requested: number;
       readonly continuation_pending: number;
+      readonly blocked_by: string | null;
     }) {
       const item = yield* decodeTurnItemPayload(row.failure_payload_json);
       if (item.type !== "error" || classifyPoolFailureSignal(item.failure) === null) return null;
@@ -7532,6 +7548,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         accountRouting: thread.accountRouting ?? null,
         worktreePath: thread.worktreePath,
         limitRecovery: thread.limitRecovery ?? null,
+        runRecovery: thread.runRecovery ?? null,
+        blockedBy: row.blocked_by,
         snoozedUntil: thread.snoozedUntil ?? null,
         failedRun,
         failedAtMs: DateTime.toEpochMillis(failedRun.completedAt ?? item.updatedAt),
@@ -13684,6 +13702,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : DateTime.makeUnsafe(row.blocking_run_completed_at);
           }
         }
+        const failure = terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null;
         const providerThreads = providerThreadsByThreadId.get(thread.id) ?? [];
         const pendingTurnItems = pendingTurnItemsByThreadId.get(thread.id) ?? [];
         const latestRunForBackground =
@@ -13730,10 +13749,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
           handoffBlocked: row.handoff_blocked === 1,
           ...shellActivity(row),
-          ...threadErrorSummary(
-            terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
-            row.last_error,
-          ),
+          ...threadErrorSummary(failure, row.last_error),
+          runRecovery: shellRunRecovery({
+            runId: latestRunId,
+            status: latestRunStatus,
+            completedAt: latestRunCompletedAt,
+            stopRequested: latestRunStopRequested,
+            failure,
+            settled: thread.runRecovery,
+            nowMs: yield* Clock.currentTimeMillis,
+          }),
           pendingRuntimeRequest,
           latestUserMessageAt:
             row.latest_user_message_at === null
@@ -14140,9 +14165,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...(state.thread.accountRouting == null
                 ? {}
                 : { accountRouting: state.thread.accountRouting }),
-              ...(state.thread.limitRecovery == null
-                ? {}
-                : { limitRecovery: state.thread.limitRecovery }),
+              ...(state.runRecovery === null ? {} : { runRecovery: state.runRecovery }),
               ...(state.lastErrorClass == null ? {} : { lastErrorClass: state.lastErrorClass }),
               ...(state.lastErrorCode == null ? {} : { lastErrorCode: state.lastErrorCode }),
               ...(state.usageLimitResetAt == null
