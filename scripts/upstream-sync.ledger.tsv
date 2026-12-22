@@ -11974,3 +11974,4 @@ f10e4bcd05	take	fix(web): find unassigned shortcuts by their label in Keybinding
 1f1a402d23	take	fix(web): keep literal text intact when recalling prompts with terminal labels (#60903)
 c809266607	take	fix(web): stop open edit and create rows from repeating the file path (#60922)
 72a576c31d	take	fix(web): keep PDF search matches and highlights aligned on chained hyphens (#60928)
+a6b4d7aff3	take	perf(linear): skip redundant team fetch in setState and overlap team reads in update (#60913)
