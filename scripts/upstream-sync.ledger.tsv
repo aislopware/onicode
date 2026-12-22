@@ -10990,3 +10990,4 @@ ffe28430ab	take	fix(server): expand inline assistant citations in oni_thread_rea
 7069244d3e	take	fix(client-runtime): mobile thread rows skip badges for distinct ACP agents (#58693)
 f70c7f2298	take	fix(desktop): keep comparison signs from swallowing adjacent release notes (#58645)
 6a3ccbdd30	take	fix(contracts): terminals open in folders whose names have edge spaces (#58702)
+2b1a47fb64	take	fix(mobile): translate remaining Spanish i18n strings (#58694)
