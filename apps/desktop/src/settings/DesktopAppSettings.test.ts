@@ -26,7 +26,9 @@ const DesktopSettingsPatch = Schema.Struct({
     ),
   ),
   mainWindowMaximized: Schema.optionalKey(Schema.Boolean),
-  serverExposureMode: Schema.optionalKey(Schema.Literals(["local-only", "network-accessible"])),
+  serverExposureMode: Schema.optionalKey(
+    Schema.Literals(["local-only", "tailnet-only", "network-accessible"]),
+  ),
   tailscaleServeEnabled: Schema.optionalKey(Schema.Boolean),
   tailscaleServePort: Schema.optionalKey(Schema.Number),
   updateChannel: Schema.optionalKey(Schema.Literals(["latest", "nightly"])),
@@ -113,6 +115,16 @@ describe("DesktopSettings", () => {
           assert.deepEqual(yield* settings.load, before);
         }),
       ),
+  );
+
+  it.effect("keeps tailnet-only access after a restart", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setServerExposureMode("tailnet-only");
+        assert.equal((yield* settings.load).serverExposureMode, "tailnet-only");
+      }),
+    ),
   );
 
   it.effect("restores only the selected frontend and forgets its trust when reset", () =>

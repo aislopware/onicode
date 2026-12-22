@@ -659,91 +659,57 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
   const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
-  const ALIAS_PREFIX = "mcp__onicode__";
+  // Also Pi's own MCP name for a server called onicode, so these registrations
+  // reserve it against Pi's configured MCP servers.
+  const TOOL_PREFIX = "mcp__onicode__";
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
-  // An alias follows its public tool: gone when --exclude-tools removed it,
-  // off while a direct one is off.
-  const followsPublicTool = (
-    name: string,
-    registered: ReadonlySet<string>,
-    active: ReadonlyArray<string>,
-  ) =>
-    registered.has("mcp__onicode__" + name) &&
-    (isDeferred(name) || active.includes("mcp__onicode__" + name));
   let catalog: ReadonlyArray<McpTool> = [];
 
   const client = createMcpClient(endpoint, token);
   let started: Promise<void> | undefined;
 
   const registerTools = () => {
-    // Preserve public names for saved loadouts and tool selectors. The alias,
-    // Pi's own MCP name for Onicode, reserves it against Pi's configured MCP servers.
-    // model-only keeps it out of codemode.
-    const prefixes = supportsExposure ? ["mcp__onicode__", ALIAS_PREFIX] : ["mcp__onicode__"];
     readOnlyMcpTools.clear();
     for (const tool of catalog) {
       const name = tool.name;
-      for (const prefix of prefixes) {
-        const toolName = `${prefix}${name}`;
-        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
-        const isAlias = prefix === ALIAS_PREFIX;
-        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
-        pi.registerTool({
-          name: toolName,
-          label: name,
-          // Pi records active declarations in the transcript even when hidden, and
-          // estimates context from them. The model sees only the public schema;
-          // Onicode's server still validates the arguments.
-          description: isAlias ? "Same as mcp__onicode__" + name + "." : (tool.description ?? name),
-          parameters: jsonSchemaToTypebox(isAlias ? { type: "object" } : tool.inputSchema),
-          ...(supportsExposure ? { outputSchema: mcpOutputSchema(tool) } : {}),
-          // Pi projects the whole transcript through the active tools' hooks. The
-          // public tool hides its alias too, so a model switch that turns the alias
-          // off leaves its past declarations hidden.
-          ...(supportsExposure
-            ? { exposure, prepareLoadout: () => ({ hiddenDeclarations: [ALIAS_PREFIX + name] }) }
-            : {}),
-          async execute(_toolCallId, params, signal): Promise<AgentToolResult<unknown>> {
-            // Another extension may switch the public tool off after reconciliation.
-            if (
-              isAlias &&
-              !followsPublicTool(
-                name,
-                new Set(pi.getAllTools().map((tool) => tool.name)),
-                pi.getActiveTools(),
-              )
-            ) {
-              return {
-                content: [{ type: "text", text: `Tool ${toolName} not found` }],
-                details: {},
-                isError: true,
-              };
+      const toolName = TOOL_PREFIX + name;
+      if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+      pi.registerTool({
+        name: toolName,
+        label: name,
+        description: tool.description ?? name,
+        parameters: jsonSchemaToTypebox(tool.inputSchema),
+        ...(supportsExposure
+          ? {
+              outputSchema: mcpOutputSchema(tool),
+              exposure: isDeferred(name) ? "deferred" : "direct",
             }
-            const result = await client.callTool(
-              name,
-              (params ?? {}) as Record<string, unknown>,
-              signal,
-            );
-            const content = mcpModelContent(result);
-            if (
-              isMcpToolError(result) &&
-              !content.some((part) => part.type === "text" && part.text.length > 0)
-            ) {
-              content.push({
-                type: "text",
-                text: "MCP tool onicode/" + name + " returned an error",
-              });
-            }
-            return {
-              content,
-              ...(result === undefined ? {} : { structuredContent: mcpScriptResult(result) }),
-              details: { server: "onicode", tool: name },
-              ...(isMcpToolError(result) ? { isError: true } : {}),
-            };
-          },
-        });
-      }
+          : {}),
+        async execute(_toolCallId, params, signal): Promise<AgentToolResult<unknown>> {
+          const result = await client.callTool(
+            name,
+            (params ?? {}) as Record<string, unknown>,
+            signal,
+          );
+          const content = mcpModelContent(result);
+          if (
+            isMcpToolError(result) &&
+            !content.some((part) => part.type === "text" && part.text.length > 0)
+          ) {
+            content.push({
+              type: "text",
+              text: "MCP tool onicode/" + name + " returned an error",
+            });
+          }
+          return {
+            content,
+            ...(result === undefined ? {} : { structuredContent: mcpScriptResult(result) }),
+            details: { server: "onicode", tool: name },
+            ...(isMcpToolError(result) ? { isError: true } : {}),
+          };
+        },
+      });
     }
   };
 
@@ -781,46 +747,12 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
     const eagerSchemas = ctx?.model?.api === "openai-completions";
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
-      ...(eagerSchemas ? catalog.map((tool) => "mcp__onicode__" + tool.name) : []),
+      ...(eagerSchemas ? catalog.map((tool) => TOOL_PREFIX + tool.name) : []),
     ];
     const current = pi.getActiveTools();
     const missing = required.filter((name) => !current.includes(name));
     if (missing.length > 0) pi.setActiveTools([...current, ...missing]);
-    // Pi records even hidden active aliases in the transcript. Keep aliases loaded
-    // by tool_search to avoid redeclaring them in the prompt and missing the cache.
-    // For active public tools, message_end can rename calls to inactive aliases.
-    const registered = new Set(pi.getAllTools().map((tool) => tool.name));
-    const loaded = pi.getActiveTools();
-    const aliases = catalog
-      .filter(
-        (tool) =>
-          registered.has(ALIAS_PREFIX + tool.name) &&
-          followsPublicTool(tool.name, registered, loaded) &&
-          (!loaded.includes("mcp__onicode__" + tool.name) ||
-            (!eagerSchemas && isDeferred(tool.name) && loaded.includes(ALIAS_PREFIX + tool.name))),
-      )
-      .map((tool) => ALIAS_PREFIX + tool.name);
-    const kept = loaded.filter((name) => !name.startsWith(ALIAS_PREFIX) || aliases.includes(name));
-    const added = aliases.filter((name) => !loaded.includes(name));
-    if (added.length > 0 || kept.length !== loaded.length) pi.setActiveTools([...kept, ...added]);
   };
-
-  // Pi runs a message's tool calls after message_end handlers replace it.
-  pi.on("message_end", (event) => {
-    const message = event.message;
-    if (!supportsExposure || message.role !== "assistant" || !Array.isArray(message.content))
-      return undefined;
-    const active = pi.getActiveTools();
-    let renamed = false;
-    const content = message.content.map((part) => {
-      if (part.type !== "toolCall" || !part.name.startsWith(ALIAS_PREFIX)) return part;
-      const publicName = "mcp__onicode__" + part.name.slice(ALIAS_PREFIX.length);
-      if (!active.includes(publicName)) return part;
-      renamed = true;
-      return { ...part, name: publicName };
-    });
-    return renamed ? { message: { ...message, content } } : undefined;
-  });
 
   // Tree navigation restores its saved loadout after session_start.
   pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));

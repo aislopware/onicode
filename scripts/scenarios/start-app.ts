@@ -293,10 +293,10 @@ const startApp = Effect.fn("startApp")(function* (input: {
         CODEX_HOME: agentHome("codex"),
         PI_CODING_AGENT_SESSION_DIR: agentHome("pi"),
         // Every dev app otherwise shares one Chromium profile, its drafts and its instance lock.
-        ONICODE_DESKTOP_APP_DATA_DIR: path.join(input.home, "profile"),
-        ONICODE_DESKTOP_INSPECT_PORT: String(inspectPort),
+        ONICODE_DESKTOP_USER_DATA_DIR: path.join(input.home, "profile"),
+        // Each checkout's Electron binary is a new Keychain client, so macOS would hold on a prompt.
+        ONICODE_DESKTOP_EXTRA_ELECTRON_ARGS: `--inspect=127.0.0.1:${inspectPort} --use-mock-keychain`,
         ONICODE_DISABLE_AUTO_UPDATE: "1",
-        ONICODE_DESKTOP_MOCK_KEYCHAIN: "1",
       },
       onLine: (line) => {
         const match = /\[dev-runner\].* serverPort=(\d+) .*cdpPort=(\d+)/.exec(line);

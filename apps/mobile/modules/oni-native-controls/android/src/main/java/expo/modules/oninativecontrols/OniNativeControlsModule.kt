@@ -56,9 +56,7 @@ class OniNativeControlsModule : Module() {
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
     // Lets a phone turn sideways while a screen that needs the width is open. Tablets always turn.
-    AsyncFunction("setFreeRotation") { enabled: Boolean ->
-      setFreeRotation(enabled)
-    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("setFreeRotation", ::setFreeRotation).runOnQueue(Queues.MAIN)
 
     // A reload drops the screen that asked for rotation without telling it to let go.
     OnDestroy {

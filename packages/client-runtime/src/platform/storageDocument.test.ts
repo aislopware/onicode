@@ -71,6 +71,28 @@ const REMOTE_TOKEN = new TokenStore.RemoteDpopAccessToken({
 });
 
 describe("ConnectionCatalogDocument", () => {
+  it("keeps connections saved by Onicode 0.43, which had no remoteDpopTokens", () => {
+    const target = {
+      _tag: "BearerConnectionTarget",
+      environmentId: "environment-1",
+      label: "Studio",
+      connectionId: "bearer:environment-1",
+    };
+    const credential = {
+      connectionId: "bearer:environment-1",
+      credential: { _tag: "BearerConnectionCredential", token: "token" },
+    };
+    const document = decodeCatalogDocument({
+      schemaVersion: 1,
+      targets: [target],
+      profiles: [],
+      credentials: [credential],
+    });
+    expect(document.targets).toMatchObject([target]);
+    expect(document.credentials).toMatchObject([credential]);
+    expect(document.remoteDpopTokens).toEqual([]);
+  });
+
   it.effect("persists explicit GitHub trust and forgets it when a connection is removed", () =>
     Effect.gen(function* () {
       let document = EMPTY_CONNECTION_CATALOG_DOCUMENT;

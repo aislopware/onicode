@@ -671,7 +671,6 @@ jobs:
           mkdir -p apps/server/tmp
           vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --concurrency ${{ runner.environment == 'self-hosted' && 5 || 4 }} \
-            --weights apps/server/src/testUtils/shardWeights.json \
             --uncached apps/server/benchmarks/transferBudgetV2.integration.test.ts \
             --uncached apps/server/benchmarks/wireTransferBenchmark.integration.test.ts \
             --verify-hits ${{ github.event_name == 'pull_request' && 1 || 3 }} \

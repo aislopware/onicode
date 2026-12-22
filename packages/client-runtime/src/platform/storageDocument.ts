@@ -29,7 +29,10 @@ export const ConnectionCatalogDocument = Schema.Struct({
   targets: Schema.Array(PersistedConnectionTarget),
   profiles: Schema.Array(ConnectionProfile),
   credentials: Schema.Array(StoredConnectionCredential),
-  remoteDpopTokens: Schema.Array(TokenStore.RemoteDpopAccessToken),
+  // Onicode up to 0.43 saved no such key. Requiring it would discard every saved connection.
+  remoteDpopTokens: Schema.Array(TokenStore.RemoteDpopAccessToken).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
   // Pull request routing grants. The field name predates the rename and stays, so older and
   // newer clients sharing this document keep reading and revoking the same grants.
   githubRoutingPermissions: Schema.optionalKey(Schema.Array(StoredPullRequestRoutingPermission)),
