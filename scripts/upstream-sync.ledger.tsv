@@ -10964,3 +10964,4 @@ f1e22739aa	take	perf(server): applying a prepared Claude compaction parses each 
 bf9fc43ee1	take	fix(web): go to the previous matching PDF page with Shift+Enter (#58596)
 c894ec5a49	take	fix(server): idle compaction waits for a background copy still being prepared (#58633)
 3216d3a370	take	fix(shared): preview vcxproj and slnx attachments as text (#58613)
+0acdfe88dd	take	fix(provider-core): count limit evicts identical-input tool results together (#58641)
