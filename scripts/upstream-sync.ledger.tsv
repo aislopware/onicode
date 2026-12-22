@@ -11588,3 +11588,4 @@ fa0a76e1c3	take	perf(shared): Read Aloud word lookups no longer slow down late i
 7fc15083f5	take	perf(shared): build grapheme offset table once per splitSearchText call (#60192)
 c449ee317b	take	perf(shared): find the PNG in screenshot output with a native byte scan (#60205)
 cd5f3b4644	take	fix(server): resolve review comment ranges once per diff page (#60166)
+d44c01c823	take	fix(chat): keep unread steers below ongoing work (#60218)
