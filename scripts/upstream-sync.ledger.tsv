@@ -12454,3 +12454,4 @@ dafcb3d471	take	fix(server): clear cached MCP session on ACP stdio bridge re-ini
 d9fd728bf8	take	fix(server): delegate_task role no longer hides a leading slash command (#62034)
 053e48415e	take	perf(shared): skip inline content when finding GitHub alerts (#61986)
 02b153c6c4	take	fix(web,mobile): queued messages show model mentions by name (#62024) (omitted: apps/mobile-nitro/src/features/thread/QueueSheet.tsx, apps/mobile-nitro/src/features/thread/mentionLinks.ts)
+3a2c1b0e25	take	perf(server): scan agent sources concurrently and parse short metadata records natively (#61979)
