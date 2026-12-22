@@ -11657,3 +11657,4 @@ f3ea8dfc14	take	fix(web): terminal links open a Graphviz error file at its line 
 f9f0c5de4b	take	perf(web): skip timeline user message and move row renders on unrelated environment updates (#60357)
 3c79d39838	take	fix(shared): highlight full decomposed Turkish dotted I in thread search (#60365)
 2c95d1ee6e	take	perf(client-runtime): live thought preview stops reading after the first sentence (#60375)
+108dedb464	take	fix(mobile-nitro): deleting a queued file's last inline chip drops the file (#60315) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/features/thread/Timeline.tsx, apps/mobile-nitro/src/features/thread/userMessageText.ts, apps/mobile-nitro/src/state/composerAttachments.test.ts, apps/mobile-nitro/src/state/threadRun.ts)
