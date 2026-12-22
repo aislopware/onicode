@@ -10879,3 +10879,4 @@ ebada1574c	take	perf(server): workflow expiry sweep finds nothing due through an
 0761a2508d	take	perf(shared): batch SQLite checkpoints during streaming (#56063)
 acfb2c167f	take	perf(client-runtime): cut Past 24h manual refresh RPCs by 46% on minute rollover (#58401)
 97772ea372	take	perf(shared): skip ASCII runs after multibyte text in splitSocketFrame (#58409)
+94a80048be	take	fix(shared): preview PlantUML .puml and .plantuml attachments as text (#58439)
