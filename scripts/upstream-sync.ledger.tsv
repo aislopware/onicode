@@ -11141,3 +11141,4 @@ e5e4425f40	take	fix(web): canceling IME composition with Escape no longer closes
 09921c7f9f	take	fix(web): terminal links open the source file of a flawfinder hit at its line (#59022)
 8ab6fe579f	take	perf(web): skip app chrome renders when only provider check times change (#58996)
 d8a590b537	take	fix(desktop): Windows updates no longer fail when one app process is left running (#59027)
+29643d54fd	take	fix(server): Antigravity limits load when agy is a mise shim (#59033)
