@@ -39,6 +39,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
+import { usePoolMemberText } from "./usePoolMemberText";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -219,6 +220,7 @@ function PoolWindowRow({
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const memberText = usePoolMemberText(now);
   const [barWidth, setBarWidth] = useState(0);
   // Each segment needs room for its account, percent and reset to label itself.
   const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
@@ -239,6 +241,7 @@ function PoolWindowRow({
     : null;
   const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
   const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
+  const singleClosed = single ? memberText.closedAccount(single.account) : [];
   const quotaLabel = showUsed
     ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
     : gt`${{ remaining: pool.remainingPercent }}% left`;
@@ -277,6 +280,11 @@ function PoolWindowRow({
           </PaceGap>
         </View>
       ) : null}
+      {singleClosed.map((text) => (
+        <Text key={text} className="text-sm text-danger-foreground">
+          {text}
+        </Text>
+      ))}
       {reset || pool.pace ? (
         <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
           {reset ? (
@@ -299,6 +307,7 @@ function PoolWindowRow({
           description,
           quotaLabel,
           timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
+          ...singleClosed,
           reset,
           pool.pace && m(PACE_LABEL[pool.pace]),
         ]
@@ -432,6 +441,7 @@ function PoolWindowRow({
         const credits = account.limits.resetCredits?.availableCount ?? 0;
         const reset = resetLabels(window, now, m);
         const resetsIn = reset?.full;
+        const closed = memberText.closedAccount(account);
         return (
           <Pressable
             key={account.key}
@@ -513,17 +523,11 @@ function PoolWindowRow({
                   </Text>
                 ) : null}
               </View>
-              {account.poolHealth?.some(
-                (mark) => mark.kind === "auth_broken" && mark.state === "closed",
-              ) ? (
-                <Text className="text-2xs text-danger-foreground" numberOfLines={1}>
-                  <T>Sign in required</T>
+              {closed.map((text) => (
+                <Text key={text} className="text-2xs text-danger-foreground" numberOfLines={1}>
+                  {text}
                 </Text>
-              ) : account.poolHealth?.some((mark) => mark.state === "unproven") ? (
-                <Text className="text-2xs text-warning-foreground" numberOfLines={1}>
-                  <T>Checking reset…</T>
-                </Text>
-              ) : null}
+              ))}
             </View>
             <Text className="text-sm font-oni-medium tabular-nums text-foreground">
               {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
@@ -819,6 +823,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     : false;
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const memberText = usePoolMemberText(now);
+  const closed = account ? memberText.closedAccount(account) : [];
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -868,17 +874,11 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                       : gt`Pool priority: Paused`}
                 </Text>
               ) : null}
-              {account.poolHealth?.some(
-                (mark) => mark.kind === "auth_broken" && mark.state === "closed",
-              ) ? (
-                <Text className="text-xs text-danger-foreground">
-                  <T>Sign in required before this account can serve Auto threads.</T>
+              {closed.map((text) => (
+                <Text key={text} className="text-xs text-danger-foreground">
+                  {text}
                 </Text>
-              ) : account.poolHealth?.some((mark) => mark.state === "unproven") ? (
-                <Text className="text-xs text-warning-foreground">
-                  <T>Checking reset on the next turn.</T>
-                </Text>
-              ) : null}
+              ))}
               {account.plan ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   {account.plan}
