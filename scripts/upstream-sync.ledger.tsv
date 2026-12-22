@@ -12453,3 +12453,4 @@ dafcb3d471	take	fix(server): clear cached MCP session on ACP stdio bridge re-ini
 23835b7b6b	take	fix(web): highlight separate combining dot runs in Turkish dotted I PDF matches (#61963)
 d9fd728bf8	take	fix(server): delegate_task role no longer hides a leading slash command (#62034)
 053e48415e	take	perf(shared): skip inline content when finding GitHub alerts (#61986)
+02b153c6c4	take	fix(web,mobile): queued messages show model mentions by name (#62024) (omitted: apps/mobile-nitro/src/features/thread/QueueSheet.tsx, apps/mobile-nitro/src/features/thread/mentionLinks.ts)
