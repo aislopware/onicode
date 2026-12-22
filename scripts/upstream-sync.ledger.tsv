@@ -11127,3 +11127,4 @@ e2e3d179da	take	perf(web): skip settings model picker renders when only provider
 9a28527d9b	take	fix(bitbucket): honor a confirmed development branch named null (#46498)
 7a4d5dd03c	take	fix(web): terminal links open the script of a checkbashisms warning at its line (#58991)
 18b5412706	take	fix(server): preserve operator limits in EPUB equations (#58994)
+d79d8e93f3	take	fix(server): reset PR watch rebase state when a push starts recomputing merge status (#58983)
