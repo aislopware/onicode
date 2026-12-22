@@ -487,6 +487,183 @@ ensure_remote_node_path() {
 }
 `;
 
+const REMOTE_LOCK_SCRIPT = `oni_claim_guard() {
+  if command -v flock >/dev/null 2>&1; then
+    flock -n 9
+  elif command -v perl >/dev/null 2>&1; then
+    # macOS ships Perl but no flock command.
+    perl -MFcntl=:flock -e 'flock(STDOUT, LOCK_EX | LOCK_NB) or do {
+      exit 1 if $!{EWOULDBLOCK};
+      die "Failed to lock $ARGV[0]: $!\\n";
+    }' "$1" >&9
+  else
+    ONICODE_GUARDED=0
+  fi
+}
+ONICODE_LOCK_HELD=0
+ONICODE_BREAK_HELD=0
+oni_release_lock() {
+  if [ "$ONICODE_LOCK_HELD" = 1 ] && [ "$(cat "$1" 2>/dev/null || true)" = "$$" ]; then
+    if [ "$ONICODE_GUARDED" = 1 ]; then
+      rm -f "$1"
+    else
+      # A waiter with a different PATH may have flock. Keep it from
+      # reclaiming our PID while this unguarded unlink is pending.
+      : >> "$1.releasing.$$"
+      rm -f "$1"
+      rm -f "$1.releasing.$$"
+    fi
+  fi
+  ONICODE_LOCK_HELD=0
+  if [ "$ONICODE_BREAK_HELD" = 1 ]; then
+    rm -f "$1.break"
+    ONICODE_BREAK_HELD=0
+  fi
+  exec 9>&-
+}
+oni_pid_alive() {
+  case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null
+}
+oni_acquire_lock() {
+  # Keep the guard inode in place. Even if the shell dies mid-release, its
+  # rm inherits fd 9 and excludes the next owner until the unlink completes.
+  exec 9>>"$1.guard"
+  ONICODE_GUARDED=1
+  ONICODE_LOCK_WAITED=0
+  ONICODE_LOCK_UNOWNED=0
+  ONICODE_BREAK_UNOWNED=0
+  ONICODE_WRITE_FAILURES=0
+  while true; do
+    ONICODE_RC=0
+    oni_claim_guard "$1" || ONICODE_RC=$?
+    if [ "$ONICODE_RC" -gt 1 ]; then exit 1; fi
+    # Older launchers serialize stale removal only on .break. Claim it
+    # before reading the PID, or leave an abandoned marker in place.
+    if [ "$ONICODE_RC" = 0 ] && [ "$ONICODE_BREAK_HELD" = 0 ]; then
+      if (umask 077; set -C; { printf '%s\\n' "$$" || { rm -f "$1.break"; exit 3; }; } >"$1.break") 2>/dev/null; then
+        ONICODE_BREAK_HELD=1
+      elif [ "$?" = 3 ] || ! ONICODE_BREAK_OWNER="$(cat "$1.break" 2>/dev/null)"; then
+        ONICODE_RC=3
+        ONICODE_WRITE_PATH="$1.break"
+      elif [ -z "$ONICODE_BREAK_OWNER" ]; then
+        ONICODE_BREAK_UNOWNED=$((ONICODE_BREAK_UNOWNED + 1))
+        if [ "$ONICODE_BREAK_UNOWNED" -lt 5 ]; then ONICODE_RC=1; fi
+      else
+        ONICODE_BREAK_UNOWNED=0
+        if oni_pid_alive "$ONICODE_BREAK_OWNER"; then ONICODE_RC=1; fi
+      fi
+    fi
+    if [ "$ONICODE_RC" = 0 ]; then
+      if [ "$ONICODE_GUARDED" = 0 ] && [ "$ONICODE_BREAK_HELD" = 0 ]; then
+        printf 'Cannot safely recover %s.break. If no %s is running, remove %s.break and retry.\\n' "$1" "$4" "$1" >&2
+        exit 1
+      fi
+      ONICODE_UNSAFE=0
+      if [ -d "$1" ] && [ ! -L "$1" ] && [ "$4" = installation ]; then
+        # Older installers rename pid.tmp to pid and never take the guard.
+        ONICODE_ENTRY=
+        if [ -e "$1/pid" ]; then ONICODE_ENTRY=pid
+        elif [ -e "$1/pid.tmp" ]; then ONICODE_ENTRY=pid.tmp
+        fi
+        ONICODE_OWNER=
+        ONICODE_STALE=0
+        if [ -n "$ONICODE_ENTRY" ] && { [ ! -f "$1/$ONICODE_ENTRY" ] ||
+          ! ONICODE_OWNER="$(cat "$1/$ONICODE_ENTRY" 2>/dev/null)" || oni_pid_alive "$ONICODE_OWNER"; }; then
+          ONICODE_LOCK_UNOWNED=0
+        elif [ "$ONICODE_ENTRY" != pid ]; then
+          ONICODE_LOCK_UNOWNED=$((ONICODE_LOCK_UNOWNED + 1))
+          if [ "$ONICODE_LOCK_UNOWNED" -ge 5 ]; then ONICODE_STALE=1; fi
+        else
+          ONICODE_LOCK_UNOWNED=0
+          case "$ONICODE_OWNER" in "" | 0* | *[!0-9]*) ;; *) ONICODE_STALE=1 ;; esac
+        fi
+        if [ "$ONICODE_STALE" = 1 ]; then
+          if [ "$ONICODE_GUARDED" = 0 ]; then
+            ONICODE_UNSAFE=1
+          else
+            # Pin the directory across the reread and unlink. A replacement
+            # directory keeps its own pid, and rmdir refuses a late publication.
+            (
+              cd "$1" 2>/dev/null || exit 0
+              if [ "$ONICODE_ENTRY" != pid ] && [ -e pid ]; then exit 0; fi
+              if [ -f "$ONICODE_ENTRY" ] && ONICODE_CURRENT_OWNER="$(cat "$ONICODE_ENTRY" 2>/dev/null)" &&
+                [ "$ONICODE_CURRENT_OWNER" = "$ONICODE_OWNER" ] && ! oni_pid_alive "$ONICODE_CURRENT_OWNER"; then
+                rm -f "$ONICODE_ENTRY"
+              fi
+              if [ . -ef "$1" ]; then rmdir "$1" 2>/dev/null || true; fi
+            )
+          fi
+        fi
+      elif [ -f "$1" ] && ONICODE_OWNER="$(cat "$1" 2>/dev/null)"; then
+        if [ -z "$ONICODE_OWNER" ]; then
+          ONICODE_LOCK_UNOWNED=$((ONICODE_LOCK_UNOWNED + 1))
+        else
+          ONICODE_LOCK_UNOWNED=0
+        fi
+        if { [ -n "$ONICODE_OWNER" ] || [ "$ONICODE_LOCK_UNOWNED" -ge 5 ]; } && ! oni_pid_alive "$ONICODE_OWNER"; then
+          if [ "$ONICODE_GUARDED" = 0 ] || [ -e "$1.releasing.$ONICODE_OWNER" ]; then ONICODE_UNSAFE=1; fi
+          if ! ONICODE_CURRENT_OWNER="$(cat "$1" 2>/dev/null)" || [ "$ONICODE_CURRENT_OWNER" != "$ONICODE_OWNER" ]; then
+            ONICODE_UNSAFE=0
+          elif [ "$ONICODE_UNSAFE" = 0 ] && [ "$4" = installation ]; then
+            # Old installers can replace the file without taking either guard.
+            # Update the opened inode only. Trailing newlines cover a longer old PID.
+            if [ ! -L "$1" ] && (
+              [ "$(cat "$1" 2>/dev/null)" = "$ONICODE_OWNER" ] || exit 1
+              printf '%s\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n' "$$" >&8 || exit 3
+            ) 8<>"$1"; then
+              if [ "$(cat "$1" 2>/dev/null)" = "$$" ]; then
+                ONICODE_LOCK_HELD=1
+                return 0
+              fi
+            elif [ "$?" = 3 ]; then
+              ONICODE_RC=3
+              ONICODE_WRITE_PATH="$1"
+            fi
+          elif [ "$ONICODE_UNSAFE" = 0 ]; then
+            rm -f "$1"
+          fi
+        fi
+      else
+        ONICODE_LOCK_UNOWNED=0
+      fi
+      if [ "$ONICODE_UNSAFE" = 1 ]; then
+        printf 'Cannot safely recover %s. If no %s is running, remove %s and retry.\\n' "$1" "$4" "$1" >&2
+        exit 1
+      fi
+      # Desktop also claims the PID file with exclusive create.
+      if [ ! -e "$1" ]; then
+        if (umask 077; set -C; { printf '%s\\n' "$$" || exit 3; } >"$1") 2>/dev/null; then
+          ONICODE_LOCK_HELD=1
+          return 0
+        elif [ "$?" = 3 ]; then
+          if [ "$ONICODE_GUARDED" = 0 ]; then
+            printf 'Failed to write lock %s. If no %s is running, remove %s and retry.\\n' "$1" "$4" "$1" >&2
+            exit 1
+          fi
+          rm -f "$1"
+          ONICODE_RC=3
+        elif [ ! -e "$1" ]; then
+          ONICODE_RC=3
+        fi
+        ONICODE_WRITE_PATH="$1"
+      fi
+    fi
+    if [ "$ONICODE_RC" = 3 ]; then
+      ONICODE_WRITE_FAILURES=$((ONICODE_WRITE_FAILURES + 1))
+      if [ "$ONICODE_WRITE_FAILURES" -gt 5 ] || [ "$ONICODE_LOCK_WAITED" -ge "$2" ]; then
+        printf 'Failed to write lock %s.\\n' "$ONICODE_WRITE_PATH" >&2
+        exit 1
+      fi
+    fi
+    if [ "$ONICODE_LOCK_WAITED" -ge "$2" ]; then break; fi
+    sleep 1
+    ONICODE_LOCK_WAITED=$((ONICODE_LOCK_WAITED + 1))
+  done
+  printf 'Another %s %s has held %s for too long.\\n' "$3" "$4" "$1" >&2
+  exit 1
+}`;
+
 const REMOTE_RUNNER_SCRIPT = `#!/bin/sh
 set -eu
 @@ONICODE_NODE_ENV_SCRIPT@@
@@ -520,37 +697,18 @@ ONICODE_RUNTIME_DIR="$HOME/.onicode/runtime/versions/$ONICODE_ARCHIVE_VERSION"
 oni_runtime_ready() {
   [ -x "$ONICODE_RUNTIME_DIR/onicode" ] && [ "$(cat "$ONICODE_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$ONICODE_ARCHIVE_VERSION" ]
 }
-if ! oni_runtime_ready; then
-  mkdir -p "$HOME/.onicode/runtime/versions"
-  ONICODE_LOCK="$HOME/.onicode/runtime/versions/.$ONICODE_ARCHIVE_VERSION.install.lock"
-  # uutils mkdir can report success on EEXIST, so use shell noclobber.
-  # An empty lock gets a short grace period for its owner to publish a PID.
-  ONICODE_LOCK_WAITED=0
-  ONICODE_LOCK_UNOWNED=0
-  while ! (set -C; printf '%s\\n' "$$" > "$ONICODE_LOCK") 2>/dev/null; do
-    ONICODE_LOCK_OWNER="$(cat "$ONICODE_LOCK" 2>/dev/null || true)"
-    if [ -n "$ONICODE_LOCK_OWNER" ]; then
-      ONICODE_LOCK_UNOWNED=0
-      if ! kill -0 "$ONICODE_LOCK_OWNER" 2>/dev/null; then
-        rm -rf "$ONICODE_LOCK"
-        continue
-      fi
-    else
-      ONICODE_LOCK_UNOWNED=$((ONICODE_LOCK_UNOWNED + 1))
-      if [ "$ONICODE_LOCK_UNOWNED" -ge 5 ]; then
-        rm -rf "$ONICODE_LOCK"
-        continue
-      fi
-    fi
-    if [ "$ONICODE_LOCK_WAITED" -ge @@ONICODE_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then
-      printf 'Another onicode %s installation has held %s for too long.\\n' "$ONICODE_ARCHIVE_VERSION" "$ONICODE_LOCK" >&2
-      exit 1
-    fi
-    sleep 1
-    ONICODE_LOCK_WAITED=$((ONICODE_LOCK_WAITED + 1))
-  done
-  trap 'rm -rf "$ONICODE_LOCK"' EXIT
-fi
+if oni_runtime_ready; then exec "$ONICODE_RUNTIME_DIR/onicode" "$@"; fi
+mkdir -p "$HOME/.onicode/runtime/versions"
+ONICODE_LOCK="$HOME/.onicode/runtime/versions/.$ONICODE_ARCHIVE_VERSION.install.lock"
+ONICODE_STAGING=
+${REMOTE_LOCK_SCRIPT}
+oni_cleanup_install() {
+  if [ -n "$ONICODE_STAGING" ]; then rm -rf "$ONICODE_STAGING"; fi
+  oni_release_lock "$ONICODE_LOCK"
+}
+trap oni_cleanup_install EXIT
+trap 'exit 1' HUP INT PIPE TERM
+oni_acquire_lock "$ONICODE_LOCK" @@ONICODE_ARCHIVE_LOCK_WAIT_SECONDS@@ "onicode $ONICODE_ARCHIVE_VERSION" installation
 if ! oni_runtime_ready; then
   # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.
   case "$(uname -s) $(uname -m)" in
@@ -565,7 +723,6 @@ if ! oni_runtime_ready; then
     exit 1
   fi
   ONICODE_STAGING="$(mktemp -d "$HOME/.onicode/runtime/versions/.staging-XXXXXX")"
-  trap 'rm -rf "$ONICODE_STAGING" "$ONICODE_LOCK"' EXIT
   oni_fetch() {
     if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
@@ -603,10 +760,8 @@ if ! oni_runtime_ready; then
   rm -rf "$ONICODE_RUNTIME_DIR"
   mv "$ONICODE_STAGING" "$ONICODE_RUNTIME_DIR"
 fi
-if [ -n "\${ONICODE_LOCK:-}" ]; then
-  rm -rf "$ONICODE_LOCK"
-  trap - EXIT
-fi
+oni_release_lock "$ONICODE_LOCK"
+trap - EXIT HUP INT PIPE TERM
 exec "$ONICODE_RUNTIME_DIR/onicode" "$@"
 `;
 
@@ -670,18 +825,14 @@ LOG_FILE="$STATE_DIR/server.log"
 RUNNER_FILE="$STATE_DIR/run-onicode.sh"
 RUNNER_NEXT="$STATE_DIR/run-onicode.next.$$"
 LAUNCH_LOCK="$DEFAULT_SERVER_HOME/ssh-launch/.launch.lock"
-LAUNCH_BREAK_LOCK="$LAUNCH_LOCK.break"
+${REMOTE_LOCK_SCRIPT}
 @@ONICODE_ENSURE_ONI_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
 # The state directory and log are for their owner only. A umask set here would reach the server.
 chmod 700 "$STATE_DIR"
 cleanup_launch() {
   rm -f "$RUNNER_NEXT"
-  for OWNED_LOCK in "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK"; do
-    if [ "$(cat "$OWNED_LOCK" 2>/dev/null || true)" = "$$" ]; then
-      rm -f "$OWNED_LOCK"
-    fi
-  done
+  oni_release_lock "$LAUNCH_LOCK"
 }
 trap cleanup_launch EXIT
 # A dropped SSH session signals the launch (PIPE on its next write); exit so
@@ -703,76 +854,8 @@ elif ! ensure_remote_node_path; then
   fi
   exit 1
 fi
-# Writing the owner runs only once noclobber has created the file, so a failed
-# write (a full disk) removes this launch's own empty lock and never another's.
-claim_launch_lock() {
-  (set -C; { printf '%s\\n' "$$" || { rm -f "$1"; exit 1; }; } >"$1") 2>/dev/null
-}
-# Recovery runs under its own lock and re-reads the owner there, so a waiter
-# that judged an earlier lock stale cannot remove its successor's lock. No
-# launch removes another's recovery lock: only SIGKILL inside these lines
-# leaves one behind, and the wait below then fails naming it.
-discard_stale_launch_lock() {
-  claim_launch_lock "$LAUNCH_BREAK_LOCK" || return 1
-  if [ "$(cat "$LAUNCH_LOCK" 2>/dev/null || true)" = "$1" ]; then
-    rm -f "$LAUNCH_LOCK"
-  fi
-  rm -f "$LAUNCH_BREAK_LOCK"
-}
-launch_pid_alive() {
-  case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
-  kill -0 "$1" 2>/dev/null
-}
-# Concurrent launches share this home's owner lock and may share this record.
-# Hold the lock from comparing the runner until the server is recorded and
-# ready, so a waiting launch reuses that server instead of starting or
-# replacing one.
-LAUNCH_BREAK_UNOWNED=0
-LAUNCH_LOCK_WAITED=0
-LAUNCH_LOCK_UNOWNED=0
-while ! claim_launch_lock "$LAUNCH_LOCK"; do
-  LAUNCH_LOCK_OWNER="$(cat "$LAUNCH_LOCK" 2>/dev/null || true)"
-  if [ -n "$LAUNCH_LOCK_OWNER" ]; then
-    LAUNCH_LOCK_UNOWNED=0
-  else
-    LAUNCH_LOCK_UNOWNED=$((LAUNCH_LOCK_UNOWNED + 1))
-  fi
-  LAUNCH_BREAK_ABANDONED=0
-  if { [ -n "$LAUNCH_LOCK_OWNER" ] && ! launch_pid_alive "$LAUNCH_LOCK_OWNER"; } || [ "$LAUNCH_LOCK_UNOWNED" -ge 5 ]; then
-    if discard_stale_launch_lock "$LAUNCH_LOCK_OWNER"; then
-      LAUNCH_LOCK_UNOWNED=0
-      LAUNCH_BREAK_UNOWNED=0
-      continue
-    fi
-    if LAUNCH_BREAK_OWNER="$(cat "$LAUNCH_BREAK_LOCK" 2>/dev/null)"; then
-      if [ -n "$LAUNCH_BREAK_OWNER" ]; then
-        LAUNCH_BREAK_UNOWNED=0
-        if ! launch_pid_alive "$LAUNCH_BREAK_OWNER" && [ "$(cat "$LAUNCH_BREAK_LOCK" 2>/dev/null || true)" = "$LAUNCH_BREAK_OWNER" ]; then
-          LAUNCH_BREAK_ABANDONED=1
-        fi
-      else
-        LAUNCH_BREAK_UNOWNED=$((LAUNCH_BREAK_UNOWNED + 1))
-        if [ "$LAUNCH_BREAK_UNOWNED" -ge 5 ]; then
-          LAUNCH_BREAK_ABANDONED=1
-        fi
-      fi
-    else
-      LAUNCH_BREAK_UNOWNED=0
-    fi
-  else
-    LAUNCH_BREAK_UNOWNED=0
-  fi
-  if [ "$LAUNCH_BREAK_ABANDONED" = "1" ] || [ "$LAUNCH_LOCK_WAITED" -ge @@ONICODE_LAUNCH_LOCK_WAIT_SECONDS@@ ]; then
-    if [ "$LAUNCH_BREAK_ABANDONED" = "1" ] || [ -e "$LAUNCH_BREAK_LOCK" ]; then
-      printf 'A Onicode server launch stopped while recovering %s. If no launch is running, delete %s.\\n' "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK" >&2
-    else
-      printf 'Another Onicode server launch has held %s for too long.\\n' "$LAUNCH_LOCK" >&2
-    fi
-    exit 1
-  fi
-  sleep 1
-  LAUNCH_LOCK_WAITED=$((LAUNCH_LOCK_WAITED + 1))
-done
+# Hold the home lock until the server is recorded and ready for other launches to reuse.
+oni_acquire_lock "$LAUNCH_LOCK" @@ONICODE_LAUNCH_LOCK_WAIT_SECONDS@@ "Onicode server" launch
 RUNNER_CHANGED=0
 if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
   RUNNER_CHANGED=1
@@ -1188,7 +1271,7 @@ if [ -z "$REMOTE_PORT" ]; then
   # earlier launch can still hold the old log open and keep writing to it.
   rm -f "$LOG_FILE"
   (umask 077 && : >"$LOG_FILE")
-  nohup env ONICODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" >>"$LOG_FILE" 2>&1 < /dev/null &
+  nohup env ONICODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" 9>&- >>"$LOG_FILE" 2>&1 < /dev/null &
   REMOTE_PID="$!"
   printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
   printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
