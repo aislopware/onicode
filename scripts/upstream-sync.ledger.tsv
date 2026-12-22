@@ -11820,3 +11820,4 @@ f59e3bffc0	take	fix(web): keep orphan-cleared stash entries from overwriting sto
 e8727667a6	take	fix(server): re-check host under lock in DeviceService.open and readiness before releasing launchers (#59566)
 962484cdcc	take	perf(cursor): skip redundant path lookups during skill discovery (#60703)
 33b8f11731	take	fix(terminal): open spaced Icarus Verilog file links (#60695)
+776ba4e3bf	take	fix(server): prevent primary tracker credential resurrection and restore secret on disconnect failure (#59593)
