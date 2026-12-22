@@ -10844,3 +10844,4 @@ e9c1dd543a	take	fix(server): stop partial matches from hiding whole-word search 
 337e310286	take	fix(web): match fullwidth codes and Latin ligatures in PDF Find (#58372)
 b6288c6fb9	take	fix(shared): preview Xcode scheme and workspace attachments as text (#58358)
 23628ab2c6	take	fix(web): keep complete file paths in Node stack trace links (#58371)
+ee98fdcf3c	take	feat(infra): seal Alchemy state secrets with AWS KMS (#56763) (omitted: .github/scripts/relay-state-output.test.cjs, .github/workflows/deploy-relay.yml, .github/workflows/relay-preview-cleanup.yml, .github/workflows/relay-preview.yml, .github/workflows/release.yml, docs/operations/05_relay-observability.md and 12 more)
