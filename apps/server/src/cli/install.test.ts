@@ -211,6 +211,85 @@ it.layer(NodeServices.layer)("onicode install", (it) => {
     }),
   );
 
+  it.effect(
+    "recognizes pruned and desktop launchers through a symlinked home, not traversals",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, runtimeDir, executable, link, provide } = yield* setup;
+        const alias = path.join(root, "alias");
+        const binDir = path.dirname(link);
+        const pruned = path.join(alias, "runtime/versions/0.0.1/onicode");
+        const desktop = path.join(alias, "bin/onicode");
+        const outside = path.join(root, "outside");
+        yield* fs.symlink(path.join(root, ".onicode"), alias);
+        yield* fs.makeDirectory(binDir, { recursive: true });
+        yield* fs.makeDirectory(path.join(outside, "d0/d1/d2"), { recursive: true });
+        yield* fs.makeDirectory(path.join(outside, "bin"));
+        yield* fs.writeFileString(path.join(outside, "onicode"), "", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(outside, "bin/onicode"), "", { mode: 0o755 });
+        yield* fs.symlink(path.join(outside, "d0/d1/d2"), path.join(runtimeDir, "versions/evil"));
+        yield* fs.makeDirectory(path.join(runtimeDir, "versions/0.0.1\\tools"));
+        yield* fs.writeFileString(path.join(runtimeDir, "versions/0.0.1\\tools/onicode"), "", {
+          mode: 0o755,
+        });
+
+        const replaced = <E>(write: Effect.Effect<void, E>) =>
+          Effect.gen(function* () {
+            yield* fs.remove(link, { force: true });
+            yield* write;
+            yield* provide(installCli());
+            assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+          });
+        yield* replaced(fs.writeFileString(link, posixLauncherScript(pruned)));
+        yield* replaced(fs.symlink(path.relative(binDir, pruned), link));
+        yield* replaced(fs.symlink(desktop, link));
+        // install.sh writes `/cwd/./home/...` for a relative ONICODE_HOME.
+        yield* replaced(
+          fs.writeFileString(
+            link,
+            posixLauncherScript(`${root}/./.onicode/runtime/versions/${VERSION}/onicode`),
+          ),
+        );
+        yield* replaced(
+          fs.writeFileString(
+            link,
+            posixLauncherScript(`${root}/bin/../.onicode/runtime/versions/${VERSION}/onicode`),
+          ),
+        );
+        yield* replaced(fs.symlink(`../alias/runtime/./versions/${VERSION}/onicode`, link));
+
+        const rejected = [
+          // `..` after a symlinked directory leaves it in the kernel's walk, not the lexical one.
+          `${alias}/runtime/versions/evil/../0.0.1/onicode`,
+          `${alias}/runtime/versions/evil/../${VERSION}/onicode`,
+          `${alias}/runtime/versions/evil/../../../bin/onicode`,
+          `${alias}/runtime/versions/missing/../0.0.1/onicode`,
+          // On POSIX this is one literal filename in binDir, not a path up to the runtime.
+          "..\\.onicode\\runtime\\versions\\0.0.1\\onicode",
+          "../alias/runtime/versions/0.0.1\\onicode",
+          // A backslash inside the version directory, followed by a real separator.
+          "../alias/runtime/versions/0.0.1\\tools/onicode",
+          path.join(outside, "onicode"),
+        ];
+        for (const bad of rejected) {
+          yield* fs.remove(link, { force: true });
+          yield* fs.symlink(bad, link);
+          const error = yield* provide(installCli()).pipe(Effect.flip);
+          assert.include(error.message, "Another onicode is already at", bad);
+        }
+
+        // A desktop launcher that is itself a link to a foreign binary is not ours.
+        yield* fs.makeDirectory(path.join(root, ".onicode/bin"));
+        yield* fs.symlink(path.join(outside, "onicode"), path.join(root, ".onicode/bin/onicode"));
+        yield* fs.remove(link);
+        yield* fs.symlink(desktop, link);
+        const hijacked = yield* provide(installCli()).pipe(Effect.flip);
+        assert.include(hijacked.message, "Another onicode is already at");
+      }),
+  );
+
   it.effect("asks npx users without a onicode command once per minor release and installs on yes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
