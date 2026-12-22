@@ -10839,3 +10839,4 @@ cecb6fc8c3	take	fix(web): terminal links open hadolint rule lines at their line 
 58a9db2c23	take	fix(shared): read the sentence after a bare URL before script punctuation (#58343)
 42f5739999	take	fix(server): preserve roots in Word and PowerPoint attachment text (#58337)
 7e88913fbb	take	perf(server): page one workflow's runs by index instead of sorting them all (#58323) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
+e9c1dd543a	take	fix(server): stop partial matches from hiding whole-word search results (#58347)
