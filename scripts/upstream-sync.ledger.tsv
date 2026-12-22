@@ -12252,3 +12252,4 @@ fef6b219dc	take	perf(client-runtime): speed up model picker search with two-phas
 58edba4035	take	perf(server): scan git index flags in-process when UNTR or FSMN extensions are present (#61535)
 c5fe8878af	take	fix(server): deliver a shared remote answer once per parent thread (#60670) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 18a09fd550	take	fix(server): only request Tab suggestions for human prompts (#57956)
+a824de05e4	take	fix(forgejo): ignore null entries in requested_reviewers when listing PRs (#61558)
