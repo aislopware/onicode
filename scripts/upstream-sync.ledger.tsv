@@ -12554,3 +12554,4 @@ f0efca9219	take	fix(web): keep footnotes working when a PR body is a single HTML
 3f0e834bb7	take	fix(web,mobile): settings pages show loading, not disconnected, while server config arrives (#61861) (omitted: apps/mobile-nitro/src/features/settings/EnvironmentPicker.tsx, apps/mobile-nitro/src/features/settings/ProvidersScreen.tsx, apps/mobile-nitro/src/features/settings/ServerSettingsScreen.tsx)
 25628812a9	take	fix(server): keep lowercase XLSX cell references in the right columns (#62322)
 cce051714a	take	fix(pi): oversized RPC responses fail their request instead of timing out (#62323)
+65d6d27292	take	fix(server): imported Codex sessions are titled after the request, not an unreadable image error (#62324)
