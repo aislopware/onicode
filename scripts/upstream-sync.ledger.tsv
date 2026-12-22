@@ -10970,3 +10970,4 @@ f060650068	take	fix(server): a send queues behind a run whose provider instance 
 b375a97bbc	take	fix(web): add no-drag region to AlertDialogViewport (#58561)
 1832f0b1e1	take	fix(server): unrelated session changes no longer re-check every thread for background compaction (#58642)
 0b3cd5958e	take	fix(server): keep subscripts distinct in ODT attachment text (#58630)
+0a6921435e	take	fix(web): the first terminal opened from the right panel takes the keyboard (#58629)
