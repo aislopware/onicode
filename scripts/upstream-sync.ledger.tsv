@@ -12082,3 +12082,4 @@ df070d3aca	take	fix(server): report child exit instead of stdin write error on e
 554a0fdabe	take	fix(server): keep embedded object settings out of DOCX attachment text (#61200)
 6f455be597	take	fix(server): unwrap bracketed IPv6 host literals in port probes and CLI config (#61187)
 12f03e83ce	take	perf(server): parse trace summary spans directly without per-line schema decode (#61209)
+a15ed59864	take	fix(shared): open pull request comment completion after full-width punctuation (#61207)
