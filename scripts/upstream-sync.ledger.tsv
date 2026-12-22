@@ -12552,3 +12552,4 @@ bbad74d0e8	take	perf(server): read the current branch from HEAD for ref lists an
 87ee0c9652	take	fix(server): resolve Windows pnpm JavaScript Claude CLI shims (#62270)
 f0efca9219	take	fix(web): keep footnotes working when a PR body is a single HTML media table (#62315)
 3f0e834bb7	take	fix(web,mobile): settings pages show loading, not disconnected, while server config arrives (#61861) (omitted: apps/mobile-nitro/src/features/settings/EnvironmentPicker.tsx, apps/mobile-nitro/src/features/settings/ProvidersScreen.tsx, apps/mobile-nitro/src/features/settings/ServerSettingsScreen.tsx)
+25628812a9	take	fix(server): keep lowercase XLSX cell references in the right columns (#62322)
