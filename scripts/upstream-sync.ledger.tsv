@@ -11038,3 +11038,4 @@ adb7fd8876	take	fix(web): preserve microphone disconnect error during empty mic 
 803b640bf9	take	fix(markdown): keep skill and file links clickable with math enabled (#58778)
 26da37c29f	take	fix(shared): preview NuGet nuspec attachments as text (#58711)
 35e108c13d	take	fix(web): screen readers hear when a message was copied (#58113)
+ce31a9e6eb	take	fix(web): keep distinct files that share a name, type and size in one draft (#58010)
