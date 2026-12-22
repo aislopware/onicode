@@ -11958,3 +11958,4 @@ dd077d8de4	take	perf(server): skip per-CSI body slicing and closure allocation i
 c2e5693d71	take	fix(web): preserve user message context chips copied in thread pop-outs (#60848)
 5bea5a61bf	take	perf(opencode): skip JSON round-trip in compaction middleware when unchanged (#60887)
 121f8b82a4	take	fix(server): reverting files keeps force-added ignored files that predate the turn (#60876)
+127c664e50	take	fix(web): stale diff expansion notices non-breaking space edits (#60897)
