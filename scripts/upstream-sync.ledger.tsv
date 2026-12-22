@@ -11043,3 +11043,4 @@ bc2e04e301	take	fix(web): Diagnostics metric tiles no longer cut their labels in
 2c290577d2	take	fix(web): terminal paste no longer opens Firefox's Paste prompt (#27451)
 acfbfbfb48	take	fix(opencode): re-read usage limits on the provider health interval (#58085)
 14b10074bd	take	fix(web): terminal box-drawing lines meet across rows (#58187)
+5872e71563	take	fix(server): healthy Codex no longer starts app-server on every health check (#58147)
