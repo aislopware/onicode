@@ -12367,3 +12367,4 @@ d8455c64b5	take	fix(shared): round halfway token counts consistently across unit
 9073e312bd	take	fix(speech): do not strip accents from decomposed words during fuzzy correction (#44119)
 ea1048b8e9	take	fix(policy): clear disallowed speech cleanup model selections under allowedDrivers (#51036)
 10634b2326	take	fix(terminal-ghostty): link the spaced source path of UBSan runtime errors (#61808)
+dd2cb44cc9	take	fix(mobile): a thread tapped during Back no longer opens without a Back button (#60428)
