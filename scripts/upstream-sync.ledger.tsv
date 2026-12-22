@@ -10967,3 +10967,4 @@ c894ec5a49	take	fix(server): idle compaction waits for a background copy still b
 0acdfe88dd	take	fix(provider-core): count limit evicts identical-input tool results together (#58641)
 10279db9a3	take	fix(web): report terminal mouse side buttons separately from wheel events (#58627)
 f060650068	take	fix(server): a send queues behind a run whose provider instance was removed (#58616)
+b375a97bbc	take	fix(web): add no-drag region to AlertDialogViewport (#58561)
