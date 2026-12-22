@@ -20,10 +20,11 @@ export function turnModelSelection(input: {
     !started ||
     draft?.modelSelectionExplicit === true ||
     (input.serverPicksAccount !== true &&
-      (shown.instanceId !== thread.instanceId || shown.model !== thread.model)) ||
-    // The model no longer offers a stored option, so the composer shows another value for it.
-    (thread.options ?? []).some((stored) =>
-      shown.options?.some((option) => option.id === stored.id && option.value !== stored.value),
-    );
+      (shown.instanceId !== thread.instanceId ||
+        shown.model !== thread.model ||
+        // The model no longer offers a stored option, so the composer shows another value for it.
+        (thread.options ?? []).some((stored) =>
+          shown.options?.some((option) => option.id === stored.id && option.value !== stored.value),
+        )));
   return picked ? { modelSelection: shown } : {};
 }

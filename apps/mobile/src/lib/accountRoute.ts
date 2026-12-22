@@ -8,7 +8,6 @@ import {
   type ModelSelection,
   type ProjectId,
   type ProviderInstanceId,
-  resolveProjectProviderInstanceEnabled,
   type ThreadAccountRouting,
 } from "@onicode/contracts";
 import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
@@ -16,7 +15,7 @@ import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import * as Equal from "effect/Equal";
 
 import { modelSelectionsEqual } from "../state/thread-outbox-model";
-import { isModelSelectionUnavailable } from "./modelOptions";
+import { isDisabledForProject, isModelSelectionUnavailable } from "./modelOptions";
 
 type ServerConfig = Parameters<typeof isModelSelectionUnavailable>[0];
 
@@ -64,14 +63,12 @@ export function nextTurnMemberFor(
   projectId: ProjectId | null,
   input: Omit<Parameters<typeof resolveNextTurnMember>[0], "providers" | "isAllowed">,
 ) {
+  const { instanceId } = input.selection;
+  const provider = config.providers.find((entry) => entry.instanceId === instanceId);
   return resolveNextTurnMember({
     ...input,
     providers: config.providers,
-    isAllowed: resolveProjectProviderInstanceEnabled(
-      config.settings,
-      projectId,
-      input.selection.instanceId,
-    ),
+    isAllowed: !isDisabledForProject(config, provider, instanceId, projectId),
   });
 }
 

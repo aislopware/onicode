@@ -328,6 +328,19 @@ describe("ProviderPoolRouter thread routing", () => {
     ),
   );
 
+  it.effect("a signed-out account is not ready and names no time", () =>
+    withRouter(CLAUDE, (router, providers) =>
+      Effect.gen(function* () {
+        yield* Ref.update(providers, (current) =>
+          current.map((entry) => ({ ...entry, auth: { status: "unauthenticated" as const } })),
+        );
+        expect(
+          yield* router.accountReadiness({ instanceId: id("claudeAu"), model: MODEL }),
+        ).toEqual({ ready: false, readyAtMs: null });
+      }),
+    ),
+  );
+
   it.effect("moves a thread whose account was deleted", () =>
     withRouter(
       CLAUDE,

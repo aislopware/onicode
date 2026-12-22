@@ -199,10 +199,11 @@ const makeSweep = Effect.gen(function* () {
       ),
   );
 
-  /** Starts the messages behind a failed compaction once an account can take them. */
-  const startQueueBehind = Effect.fnUntraced(
-    function* (threadId: ThreadId) {
+  /** Whether messages wait behind a failed compaction, after starting them if it is time to. */
+  const queueBehind = Effect.fnUntraced(
+    function* (threadId: ThreadId, start: boolean) {
       if (!(yield* projections.canStartQueuedRun(threadId))) return "empty" as const;
+      if (!start) return "waiting" as const;
       yield* orchestrator.resumeThreadQueue(threadId);
       return (yield* projections.canStartQueuedRun(threadId))
         ? ("waiting" as const)
@@ -243,14 +244,15 @@ const makeSweep = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => undefined)),
       });
       const { message } = candidate;
+      const isCompaction = message !== null && isNativeMaintenanceCommand(message);
       if (
-        classifyPoolFailureSignal(candidate.failure, candidate.failedAtMs) === "limit" ||
-        (message !== null && isNativeMaintenanceCommand(message))
+        isCompaction ||
+        classifyPoolFailureSignal(candidate.failure, candidate.failedAtMs) === "limit"
       ) {
         nothingToResume.add(candidate.id);
       }
-      if (plan.type === "wait" && plan.reason === "queue-behind-compaction") {
-        const queue = yield* startQueueBehind(candidate.id);
+      if (plan.type === "wait" && isCompaction) {
+        const queue = yield* queueBehind(candidate.id, plan.reason === "queue-behind-compaction");
         if (queue === "started") {
           started = true;
           continue;

@@ -61,7 +61,6 @@ import {
 } from "../lib/composerAttachmentPreviewRetention";
 import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
-import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
@@ -805,7 +804,7 @@ function withComposerDraft(
 export { isNewTaskDraftKey, newTaskDraftKey } from "./new-task-draft-key";
 
 function newDraftId(): string {
-  return uuidv4();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export function migrateLegacyNewTaskDraft(

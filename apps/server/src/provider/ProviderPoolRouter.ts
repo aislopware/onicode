@@ -940,6 +940,8 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     });
     const health = view.get(providerAccountIdentityKey(provider));
     const headroom = providerHeadroom(provider, nowMs, model);
+    // Only a sign-in opens this one, and nobody knows when that is.
+    if (provider.auth.status === "unauthenticated") return { ready: false, readyAtMs: null };
     const deadlines = [
       health?.state === "closed" ? (health.untilMs ?? Number.NaN) : Number.NaN,
       headroom.exhausted ? Date.parse(headroom.unblocksAt ?? "") : Number.NaN,

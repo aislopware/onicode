@@ -155,8 +155,12 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
   if (reported === null) return stop("not-recoverable");
   if (candidate.blockedBy !== null) return stop(candidate.blockedBy);
   if (candidate.stopRequested) return stop("user-stopped");
-  if (candidate.providerInstanceId !== failedRun.providerInstanceId) return stop("account-changed");
   if (message === null) return stop("maintenance-command");
+  const isCompaction = isNativeMaintenanceCommand(message);
+  // The messages behind a compaction run on the thread's account, whichever refused it.
+  if (!isCompaction && candidate.providerInstanceId !== failedRun.providerInstanceId) {
+    return stop("account-changed");
+  }
   const recovery =
     candidate.limitRecovery?.runId === failedRun.id ? candidate.limitRecovery : undefined;
   // With the setting on, only cancelling the resume of this very run stores `false`.
@@ -191,14 +195,13 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
   };
   const route = yield* (
     router?.routeFor({
-      instanceId: account.instanceId,
+      instanceId: candidate.providerInstanceId,
       accountRouting: candidate.accountRouting,
       projectId: candidate.projectId,
     }) ?? Effect.succeed({ mode: "pinned" } as const)
   );
   const canMove = route.mode === "auto" && route.autoFailover;
   const autoResume = input.autoResumeLimitedThreads || recovery?.autoResume === true;
-  const isCompaction = isNativeMaintenanceCommand(message);
   const evidence =
     router === undefined
       ? null
@@ -218,27 +221,32 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
     candidate.snoozedUntil === null ? 0 : DateTime.toEpochMillis(candidate.snoozedUntil);
   // A limit snooze ends at the failed account's own reset, and another account may be ready sooner.
   if (snoozedUntilMs > nowMs && snoozedUntilMs !== Date.parse(recovery?.resetAt ?? "")) {
-    // A retry in place is not made up for later, so a long snooze promises none.
-    return retriesSoon && !isCompaction && snoozedUntilMs - failedAtMs > CONTINUE_WITHIN_MS
-      ? stop("snoozed")
-      : wait("snoozed", snoozedUntilMs);
+    // After a long snooze only a limit is resumed, or a message that a compaction held up.
+    const resumesLater = autoResume && (signal === "quota" || (isCompaction && evidence !== null));
+    return resumesLater || snoozedUntilMs - failedAtMs <= CONTINUE_WITHIN_MS
+      ? wait("snoozed", snoozedUntilMs)
+      : stop("snoozed");
   }
   if (isCompaction) {
     // Nothing is left to continue: only the messages behind it wait for an account.
     if (router === undefined || evidence === null || (overdue && !autoResume)) {
       return stop("maintenance-command");
     }
+    const current = {
+      instanceId: candidate.providerInstanceId,
+      model: candidate.modelSelection.model,
+    };
     const earliest = canMove
       ? yield* router.earliestResetForPool({
-          currentInstanceId: account.instanceId,
-          model: account.model,
+          currentInstanceId: current.instanceId,
+          model: current.model,
           accountRouting: candidate.accountRouting,
           projectId: candidate.projectId,
         })
       : null;
     const untilMs = canMove
       ? Date.parse(earliest?.resetsAt ?? "") || null
-      : (yield* router.accountReadiness(account)).readyAtMs;
+      : (yield* router.accountReadiness(current)).readyAtMs;
     if (!autoResume && untilMs !== null && untilMs - failedAtMs > CONTINUE_WITHIN_MS) {
       return stop("maintenance-command");
     }

@@ -3104,27 +3104,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
   /**
-   * Whether the thread's latest run is a failed compaction. Nothing continues it, so the messages
-   * behind it only need an account that can run them. The one that refused it is marked.
+   * Says whether the account refused the thread's latest run, when that is a failed compaction, and
+   * marks the account. Nothing continues a compaction, so the messages behind it only need an
+   * account that can run them. `null` for any other run.
    */
-  const latestRunIsFailedCompaction = Effect.fnUntraced(function* (
+  const latestFailedCompaction = Effect.fnUntraced(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
     run: OrchestrationV2Run | null,
   ) {
     const message = projection.messages.find((entry) => entry.id === run?.userMessageId);
     if (run?.status !== "failed" || message === undefined || !isNativeMaintenanceCommand(message)) {
-      return false;
+      return null;
     }
     const failure = latestRootProviderFailure(run, projection.turnItems);
-    if (poolRouter !== undefined && failure !== null && run.completedAt !== null) {
-      yield* recordAccountFailure(poolRouter, {
-        instanceId: run.providerInstanceId,
-        model: run.modelSelection.model,
-        failure,
-        failedAtMs: DateTime.toEpochMillis(run.completedAt),
-      });
+    if (poolRouter === undefined || failure === null || run.completedAt === null) {
+      return { refused: false };
     }
-    return true;
+    const evidence = yield* recordAccountFailure(poolRouter, {
+      instanceId: run.providerInstanceId,
+      model: run.modelSelection.model,
+      failure,
+      failedAtMs: DateTime.toEpochMillis(run.completedAt),
+    });
+    return { refused: evidence !== null };
   });
 
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
@@ -3234,8 +3236,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const accountBeforeRouting = modelSelection.instanceId;
       let accountMoveForced = false;
       const failedRun = latestExecutedRun(projection.runs);
-      const behindCompaction =
-        poolRouter !== undefined && (yield* latestRunIsFailedCompaction(projection, failedRun));
+      const failedCompaction =
+        poolRouter === undefined ? null : yield* latestFailedCompaction(projection, failedRun);
       if (
         queuedAccountRouting?.mode !== "pinned" &&
         poolRouter !== undefined &&
@@ -3272,8 +3274,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         // The failed run continues before the messages behind it, even when its thread changes
         // account; someone who starts the queue by hand has seen that and moves on.
-        behindCompaction && poolRouter !== undefined
-          ? options?.userStarted !== true &&
+        failedCompaction !== null && poolRouter !== undefined
+          ? failedCompaction.refused &&
+            options?.userStarted !== true &&
             !(yield* poolRouter.accountReadiness({
               instanceId: queuedRun.providerInstanceId,
               model: queuedRun.modelSelection.model,
@@ -3315,7 +3318,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const providerFailed =
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
-        !behindCompaction &&
+        failedCompaction === null &&
         failedRun?.providerInstanceId === accountBeforeRouting;
       if (worktreeMissing || instanceDisabled || providerFailed) {
         // Holding the next fresh occurrence blocks every later tick of the same task.

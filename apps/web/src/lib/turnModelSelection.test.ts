@@ -18,4 +18,5 @@ it("names a model only when the user picked one or the thread's own is gone", ()
   const fallback = { ...shown, model: "sonnet" };
   expect(turn({ shown: fallback })).toEqual({ modelSelection: fallback });
   expect(turn({ shown: fallback, serverPicksAccount: true })).toEqual({});
+  expect(turn({ thread: stored, serverPicksAccount: true })).toEqual({});
 });
