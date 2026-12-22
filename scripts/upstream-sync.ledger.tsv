@@ -11730,3 +11730,4 @@ ac0acadd7f	take	perf(web): skip thread link picker renders on unrelated server c
 cfe4cff2ff	take	fix(web): clicking outside the composer closes the command menu drawer (#60534)
 4eeb30f1d8	take	perf(web): unclosed \( no longer makes chat Markdown quadratic (#60532)
 bef3f4794b	take	fix(server): count decoded MP3 duration against Codex's audio budget (#60542)
+eade063e4c	take	fix(shared): preserve encoded POSIX paths in Codex sandbox citations (#60535)
