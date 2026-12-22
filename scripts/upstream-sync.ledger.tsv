@@ -10957,3 +10957,4 @@ a1ff4dd3d8	take	fix(web): scope usage-limit recovery banner Saving label to clic
 fa9a96aaf2	take	fix(desktop): forward quit hold hints and conceal pop-out windows (#58551)
 a80ad0b2e3	take	fix(web): let keyboard users follow links in XLSX previews (#58600)
 23dfb6ce4a	take	fix(client-runtime): sent skill mentions stay chips after a reload (#58588) (omitted: apps/mobile-nitro/src/features/thread/mentionLinks.ts)
+6ebf4f9109	take	fix(server): background compaction no longer stores every unwatched usage tick (#58623)
