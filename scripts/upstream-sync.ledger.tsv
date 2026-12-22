@@ -11338,3 +11338,4 @@ f2bb5aa5c5	take	fix(shared): preserve command output on reverse index at the top
 cb329cae48	take	fix(review): count README, LICENSE and other extensionless docs as prose (#59494)
 24668be9ab	take	fix(server): keep unmatched inline backticks in search previews (#59484)
 88f3c3a943	take	fix(server): read IPython JSON outputs in notebook attachments (#59485)
+f5fc6f039c	take	fix(web): label code fences that name a relative file path (#59492)
