@@ -11474,3 +11474,4 @@ fab2bb0459	take	perf(web): terminal links no longer slow down quadratically on l
 43ef78bf4e	take	fix(server): Claude /goal stays active when the Stop-hook block cap ends a turn (#59896)
 d0d693cbdb	take	fix(clients): the : menu no longer offers OpenCode built-in skills it cannot insert (#59804) (omitted: apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx)
 0c9843f620	take	fix(web): keep spreadsheet Ctrl+Arrow jumps inside the used range (#59901)
+2f108d1b30	take	fix(web): restore readable contrast for inline voice messages (#59903)
