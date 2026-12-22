@@ -11335,3 +11335,4 @@ d8e07759c1	take	fix(desktop): reopen a launch made while the previous instance i
 f2bb5aa5c5	take	fix(shared): preserve command output on reverse index at the top (#59473)
 4c679dbf9e	take	fix(shared): remove erased spinner text from saved notebook output (#59254)
 693c43a6f6	take	fix(web): name the bulk-select checkboxes when importing projects (#59496)
+cb329cae48	take	fix(review): count README, LICENSE and other extensionless docs as prose (#59494)
