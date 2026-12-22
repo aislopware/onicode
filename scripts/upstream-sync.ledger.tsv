@@ -12549,3 +12549,4 @@ c31051287c	take	fix(server): automatic pull backs off missing or non-repository 
 93300a7dfe	take	fix(mobile): tapping a suggested answer keeps your typed answer in the thread draft (#62310) (omitted: apps/mobile-nitro/src/state/threadRequests.ts)
 a8cbcb9106	take	fix(terminal-ghostty): link a spaced script after the first location of a Perl message (#62311)
 bbad74d0e8	take	perf(server): read the current branch from HEAD for ref lists and reviews (#62306)
+87ee0c9652	take	fix(server): resolve Windows pnpm JavaScript Claude CLI shims (#62270)
