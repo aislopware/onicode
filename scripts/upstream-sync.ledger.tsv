@@ -12206,3 +12206,4 @@ e5bfba75e0	take	feat(mobile): open a chat file link in the thread's diff on both
 45cb089a3d	take	fix(mobile): parse legacy review comments with the shared fence-aware scanner (#61450)
 8fb78d14fe	take	test(server): cover opening turn two diff after initializing Git (#61461)
 dcbac32c38	take	fix(terminal-ghostty): link the spaced script of a checkbashisms warning (#61445)
+88d03ce99a	take	test(shared): reproduce Read Aloud skipping line numbers on reference file links (#61456)
