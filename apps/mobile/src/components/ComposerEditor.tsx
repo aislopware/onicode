@@ -1,5 +1,9 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { providerSkillHasFile } from "@onicode/client-runtime/providerSkills";
+import {
+  pastedSecretReferenceFiles,
+  secretRequestPrivacyNote,
+} from "@onicode/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
 import { ComposerContextId } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -299,6 +303,11 @@ export function ComposerEditor({
           const path = composerMentionPath(selection.source, draft.context);
           if (path && onOpenMention) {
             onOpenMention(path);
+            return;
+          }
+          const [secret] = pastedSecretReferenceFiles(selection.source);
+          if (secret) {
+            Dialog.alert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
             return;
           }
           const model = enrichedModelReference(selection.source, models);

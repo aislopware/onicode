@@ -12068,3 +12068,4 @@ d48c7e919b	take	fix(shared): strip terminal control strings from notebook stream
 9cd641c336	take	perf(server): speed up command palette searches across older threads (#61168)
 be5f6cb97e	take	fix(shared): accept underscore GitHub owners in short prompt links (#61173)
 7fdaf2604f	take	fix(jira): preserve table headers when editing descriptions (#60872)
+431cfeb14f	take	feat: add a secret to a message from the composer on web and mobile (#60929) (omitted: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridSecureTextFieldView.kt, apps/mobile-nitro/Modules/ONIUIKit/ios/HybridSecureTextFieldView.swift, apps/mobile-nitro/Modules/ONIUIKit/src/SecureTextFieldView.nitro.ts, apps/mobile-nitro/Modules/ONIUIKit/src/index.ts, apps/mobile-nitro/src/features/thread/AgentRequestCards.tsx, apps/mobile-nitro/src/features/thread/AttachmentStrip.tsx and 9 more)
