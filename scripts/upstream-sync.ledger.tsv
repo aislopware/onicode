@@ -11348,3 +11348,4 @@ f37bf3da36	take	fix(web): compact subagent rows hide the whole model notice for 
 aa2fcf84e3	take	fix(server,web): handle paths with spaces and file:/// URIs in HTML artifacts and drive links (#58507)
 03c7035230	take	fix(server): accept pasted auth code when desktop Claude sign-in lacks a localhost callback (#58511)
 0caf772d42	take	fix(acp): strip echoed Onicode prompt and runtime instructions from user messages (#58505)
+4ead2c4d04	take	fix(acp,mcp): allow worktree handoff during active ACP turns and surface dispatch error causes (#58520)
