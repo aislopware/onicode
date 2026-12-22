@@ -12597,3 +12597,4 @@ f56ad7e807	take	fix(mobile-nitro): read live compact-before-send opt-out at send
 b1ee03f106	take	fix(server): git status no longer times out in WSL on a repo cloned with Git for Windows (#59373)
 3f171066c9	take	fix(shared): tilde run with text after it no longer ends a code block for text direction (#62470)
 6612c461a4	take	fix(server): onicode serve exits 0 when SIGTERM arrives during startup (#62476)
+02b25c4b13	take	fix(server): releasing a detached shared session no longer logs a false idle unload (#62474)
