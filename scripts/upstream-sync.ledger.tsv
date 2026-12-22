@@ -12143,3 +12143,4 @@ e4a6a950fe	take	perf(terminal): skip tool diagnostic and URL scans whose markers
 55c272ef90	take	fix(server): reject empty media types in parseBase64DataUrl (#61367)
 86cd0d47f9	take	fix(server): format both ends of a military time range anchored by a timezone or local time (#61369)
 f2d270310b	take	perf(client-runtime): keep single-row shell replacements through mounted thread families (#61363)
+16fa5e0474	take	perf(client): narrow useEnvironments atom subscriptions on web and mobile (#61356)
