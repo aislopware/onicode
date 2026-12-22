@@ -11211,3 +11211,4 @@ c94ad6ca3d	take	perf(web): skip lifecycle and model-switch row renders when only
 f28e1ad9f6	take	fix(shared): preview .dbml attachments as text (#59144)
 2ecfc90462	take	fix(server): keep raised and lowered digits in RTF attachment text (#59147)
 f79222339d	take	perf(server): skip empty entries when building thread search navigation (#59154)
+30e595b842	take	perf(web): parse access timestamps once per entry in connection settings (#59158)
