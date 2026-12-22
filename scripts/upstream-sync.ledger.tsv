@@ -12306,3 +12306,4 @@ cc4cbe7cca	take	fix(client-runtime): ignore outside repositories in turn diff lo
 a8c9703880	take	fix(terminal-ghostty): keep :number in file URL query and fragment (#61709)
 e76ef8064b	take	fix(terminal-ghostty): link spaced LuaJIT script paths in errors (#61708)
 81ab917d23	take	fix(web): dismiss SnapShot overlay even when not pending (#61686)
+7105cc69cb	take	fix(terminal-ghostty): link Nim errors with a spaced position under a spaced folder (#61723)
