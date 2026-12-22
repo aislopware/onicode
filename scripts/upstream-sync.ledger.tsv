@@ -11633,3 +11633,4 @@ a549e55a28	take	perf(server): skip submodule traversal when rewind finds no gitl
 1b7ab49875	take	fix(server): steering no longer backgrounds a command later calls in its batch wait on (#60333)
 ea1bb8ceff	take	perf(server): ACP session ownership lookups use the native-id index (#60338)
 f56a3d3664	take	test(web): cover fractional wheel carry-over from terminal scrollbar to grid (#60312)
+64c6c74aff	take	perf(github): answer an HTTP 304 with the value already decoded (#60343)
