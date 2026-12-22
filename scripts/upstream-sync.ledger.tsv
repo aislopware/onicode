@@ -11254,3 +11254,4 @@ c035a6a898	take	fix(settings): choose source control accounts by owner and repos
 ac183de532	take	fix(server): keep other threads' messages out of Codex user input (#59220)
 9fee7d719e	take	fix(server): MCP apps keep structuredContent and _meta when their tool result is large (#59228)
 5b834053b9	take	fix(web): link Ruby erb template errors to their line (#59229)
+fcbe9f7178	take	fix(shared): preview text attachments with unfamiliar file types (#59234) (omitted: apps/mobile-nitro/src/features/files/AttachmentScreen.tsx)
