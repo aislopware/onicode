@@ -12106,3 +12106,4 @@ c98084f42b	take	fix(web,mobile): a delegated-task wake no longer folds away the 
 ab957da81f	take	fix(server): report broken or looping chained shebang launchers on Linux (#61248)
 1660039089	take	fix(server): keep ODT form list boxes and combo boxes in attachment text (#61280)
 e7205ab9f8	take	perf(web): reuse queued diff comment relocations across Diff panel renders (#61211) (omitted: apps/mobile-nitro/src/features/review/ThreadReviewScreen.tsx, apps/mobile-nitro/src/features/review/nativeReviewDiffAdapter.ts, apps/mobile-nitro/src/state/reviewComments.ts)
+986a2d46db	take	fix(server): create review branches from the fetched remote ref (#61283)
