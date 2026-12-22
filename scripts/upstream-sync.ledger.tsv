@@ -12393,3 +12393,4 @@ db6180544e	take	fix: GitLab merge request images and videos load in private proj
 b5005f643a	take	fix(server): Claude status starts the capabilities probe alongside claude --version (#40192)
 93751d60d9	take	fix(desktop): Windows updates no longer empty the install folder when the heap terminates on corruption (#59086)
 3192627660	take	fix(terminal-ghostty): link spaced pdb frame paths (#61855)
+b0a2dff4ea	take	fix(forgejo): draft and ready pull requests through WIP title prefixes (#61174)
