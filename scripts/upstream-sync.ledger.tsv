@@ -12458,3 +12458,4 @@ d9fd728bf8	take	fix(server): delegate_task role no longer hides a leading slash 
 ed560e3e25	take	perf(shared): skip headings and tables when locating image paragraphs (#61991)
 988381b6c9	take	fix(server): ignore another user's shared drop-ins in service protect undo (#62011)
 a8f4b1a3d0	take	fix(client-runtime): a confirmed rename keeps the new title while it saves (#62042)
+280346ade3	take	fix(terminal-ghostty): open the spaced file of a Vitest error frame (#62013)
