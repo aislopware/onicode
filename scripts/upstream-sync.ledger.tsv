@@ -12024,3 +12024,4 @@ f5bb42ca5a	take	fix(shared): recognize uppercase and mixed-case sep=; in CSV pre
 e9706b797d	take	fix(provider-opencode): count reported spend when token counts are zero (#60980)
 81255fdd1c	take	fix(shared): ignore disabled project overrides for writer and review guide models (#61015)
 a5ee470f16	take	fix(server): find in thread counts what answered question cards show (#61086)
+d3c5949d94	take	perf(web): speed up indexing of fully quoted CSV previews (#60966)
