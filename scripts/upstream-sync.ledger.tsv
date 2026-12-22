@@ -10864,3 +10864,4 @@ a930d15d3e	take	fix(server): preserve exponents in Word and PowerPoint attachmen
 1c2dd6f335	take	fix(server): queued turns no longer wait forever behind agent auto steers (#58381)
 6d2c8439bb	take	perf(web): skip accent normalization of ASCII characters in multilingual file searches (#58351)
 460f4cfe7e	take	fix(web): open the file of a codespell typo line (#58391)
+9a20dd5e54	take	perf(web): parse each PR timeline timestamp once before sorting (#58352)
