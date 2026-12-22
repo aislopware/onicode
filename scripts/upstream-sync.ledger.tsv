@@ -11167,3 +11167,4 @@ e84f109883	take	fix(server): a WSL server can no longer take over the Windows de
 e614ea731f	take	perf(workspace): avoid per-byte arrays in ignore glob matching (#59057)
 a42523634f	take	perf(server): limit delivery lane indexing to queued messages (#59056)
 23bc4c44be	take	fix(shared): preview .har attachments as text (#59058)
+dec49259aa	take	fix(github): combine inline review comments at the same position (#59060)
