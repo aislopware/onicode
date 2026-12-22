@@ -11715,3 +11715,4 @@ baa9817ce4	take	fix(web): terminal links open the script of a groovyc error at i
 8522b57221	take	fix(web): keep plain headings whole when inline HTML supplies an id (#60498)
 fcd1669580	take	fix(web): dictation reports a muted mic or a stopped audio context instead of recording silence (#60513)
 3263446a21	take	fix(web): render lone OpenCode file adds and deletes with added/deleted diff status (#60500)
+e1fb84274c	take	fix(server): include staged submodule updates in commit drafts and checks (#60504)
