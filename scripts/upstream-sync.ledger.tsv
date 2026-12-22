@@ -10982,3 +10982,4 @@ c0b26b2427	take	fix(client-runtime): keep Greek labels visible when a search pre
 199d6939ca	take	fix(server): idle compaction waits for the turn-end checkpoint inside the lead window (#58628)
 037043eee1	take	fix(client-runtime): resolve agent file links after cd without an operand (#58664)
 93b7049f09	take	fix(web): interrupt minimap wheel glides in the timeline's own window (#58599)
+ffe28430ab	take	fix(server): expand inline assistant citations in oni_thread_read (#58683)
