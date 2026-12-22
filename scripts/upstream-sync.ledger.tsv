@@ -12382,3 +12382,4 @@ b9f800f4ac	take	fix(web): rebind speech level meter after seek and stop old trac
 7873ec1e9f	take	fix(server): allow feature-branch commits in unborn repositories (#61836)
 3195930d4e	take	fix(web): skip the progress toast for quick file downloads (#61876)
 33441ec9c8	take	fix(server): Antigravity runtime download resumes after a dropped connection (#61870)
+3292698d57	take	fix(usage): model price errors no longer blame one environment mid-entry (#61857)
