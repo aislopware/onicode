@@ -1,18 +1,22 @@
 import type {
+  ModelSelection,
   ProjectId,
   ProviderInstanceId,
   ProviderOptionSelection,
   ProviderPoolId,
+  ServerProvider,
   ServerSettings,
   ThreadAccountRouting,
 } from "@onicode/contracts";
 import {
-  derivePoolHealthViewFromProvider,
+  accountRoutingForPick,
+  resolveAutoPickMember,
+  resolveNextTurnMember,
+  resolveThreadAccountRoute,
+  type ThreadAccountRoute,
+} from "@onicode/client-runtime/state/provider-pool-ui";
+import {
   isProviderEligibleForAutoPool,
-  poolMeterScopeForModel,
-  providerHeadroom,
-  providerSupportsModel,
-  rankPoolMembers,
   resolveEffectiveProviderPools,
   type ResolvedProviderPool,
 } from "@onicode/shared/providerPools";
@@ -20,6 +24,9 @@ import {
   isProviderInstancePickerVisible,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+
+/** Which account of a provider pool runs the thread: Auto, or one pinned account. */
+export type AccountChoice = "auto" | ProviderInstanceId;
 
 export type ModelPickerRailTab = "all" | `pool:${string}` | ProviderInstanceId;
 
@@ -49,16 +56,12 @@ function poolTabForId(poolId: ProviderPoolId): `pool:${string}` {
 }
 
 export interface ModelPickerPoolIndex {
+  /** Every pool, also those with fewer than two accounts to choose from. */
+  readonly pools: ReadonlyArray<ResolvedProviderPool>;
   readonly railItems: ReadonlyArray<ModelPickerRailItem>;
   readonly railItemByTab: ReadonlyMap<ModelPickerRailTab, ModelPickerRailItem>;
-  readonly poolItemByInstanceId: ReadonlyMap<
-    ProviderInstanceId,
-    Extract<ModelPickerRailItem, { readonly kind: "pool" }>
-  >;
-  readonly poolItemByPoolId: ReadonlyMap<
-    ProviderPoolId,
-    Extract<ModelPickerRailItem, { readonly kind: "pool" }>
-  >;
+  readonly poolItemByInstanceId: ReadonlyMap<ProviderInstanceId, ModelPickerPoolItem>;
+  readonly poolItemByPoolId: ReadonlyMap<ProviderPoolId, ModelPickerPoolItem>;
 }
 
 /**
@@ -76,25 +79,19 @@ export function buildModelPickerPoolIndex(input: {
   const entryById = new Map(visibleEntries.map((entry) => [entry.instanceId, entry] as const));
   const resolvedPools = resolveEffectiveProviderPools({
     settings: input.settings,
-    providers: visibleEntries.map((entry) => entry.snapshot),
+    providers: input.instanceEntries.map((entry) => entry.snapshot),
     projectId: input.projectId ?? null,
   });
 
-  const poolItemByPoolId = new Map<
-    ProviderPoolId,
-    Extract<ModelPickerRailItem, { readonly kind: "pool" }>
-  >();
-  const poolItemByInstanceId = new Map<
-    ProviderInstanceId,
-    Extract<ModelPickerRailItem, { readonly kind: "pool" }>
-  >();
+  const poolItemByPoolId = new Map<ProviderPoolId, ModelPickerPoolItem>();
+  const poolItemByInstanceId = new Map<ProviderInstanceId, ModelPickerPoolItem>();
 
   for (const pool of resolvedPools) {
     const members = pool.members
       .map((member) => entryById.get(member.instanceId))
       .filter((entry): entry is ProviderInstanceEntry => entry !== undefined);
     if (members.length < 2) continue;
-    const item: Extract<ModelPickerRailItem, { readonly kind: "pool" }> = {
+    const item: ModelPickerPoolItem = {
       kind: "pool",
       tab: poolTabForId(pool.poolId),
       poolId: pool.poolId,
@@ -134,6 +131,7 @@ export function buildModelPickerPoolIndex(input: {
   );
 
   return {
+    pools: resolvedPools,
     railItems,
     railItemByTab,
     poolItemByInstanceId,
@@ -141,204 +139,102 @@ export function buildModelPickerPoolIndex(input: {
   };
 }
 
+type ModelPickerLockout = ((entry: ProviderInstanceEntry) => boolean) | undefined;
+
+function autoEligibleMembers(
+  poolItem: ModelPickerPoolItem,
+  isLockedOut: ModelPickerLockout,
+): ReadonlyArray<ProviderInstanceEntry> {
+  const roleById = new Map(poolItem.pool.members.map((member) => [member.instanceId, member.role]));
+  return poolItem.members.filter(
+    (entry) =>
+      roleById.get(entry.instanceId) !== "manual_only" &&
+      isProviderEligibleForAutoPool(entry.snapshot) &&
+      isLockedOut?.(entry) !== true,
+  );
+}
+
 export function hasEligibleAutoMember(
-  poolItem: Extract<ModelPickerRailItem, { readonly kind: "pool" }>,
-  isLockedOut?: ((entry: ProviderInstanceEntry) => boolean) | undefined,
+  poolItem: ModelPickerPoolItem,
+  isLockedOut?: ModelPickerLockout,
 ): boolean {
-  const roleById = new Map(poolItem.pool.members.map((member) => [member.instanceId, member.role]));
-  return poolItem.members.some(
-    (entry) =>
-      roleById.get(entry.instanceId) !== "manual_only" &&
-      isProviderEligibleForAutoPool(entry.snapshot) &&
-      isLockedOut?.(entry) !== true,
-  );
+  return autoEligibleMembers(poolItem, isLockedOut).length > 0;
 }
 
-/**
- * True when at least one Auto-eligible, unlocked member in the pool advertises `model`.
- * Prevents Auto mode from showing models offered only by manual-only or API-key members as pickable.
- */
-export function hasAutoEligibleModelSupport(
-  poolItem: Extract<ModelPickerRailItem, { readonly kind: "pool" }>,
-  model: string,
-  isLockedOut?: ((entry: ProviderInstanceEntry) => boolean) | undefined,
-): boolean {
-  const roleById = new Map(poolItem.pool.members.map((member) => [member.instanceId, member.role]));
-  return poolItem.members.some(
-    (entry) =>
-      roleById.get(entry.instanceId) !== "manual_only" &&
-      isProviderEligibleForAutoPool(entry.snapshot) &&
-      isLockedOut?.(entry) !== true &&
-      providerSupportsModel(entry.snapshot, model),
-  );
-}
-
-/**
- * Resolves the best eligible Auto target inside a pool without ever falling back to paid API-key,
- * manual-only, or locked-out accounts. Preserves the thread's current healthy member when requested
- * so opening the picker on a started Auto thread never moves accounts unnecessarily.
- */
+/** The account an Auto pick names, among those the picker shows and does not lock. */
 export function resolveAutoPoolTargetInstanceId(input: {
-  readonly poolItem: Extract<ModelPickerRailItem, { readonly kind: "pool" }>;
+  readonly poolItem: ModelPickerPoolItem;
   readonly activeInstanceId: ProviderInstanceId;
   readonly model?: string | undefined;
   readonly nowMs: number;
-  readonly isLockedOut?: ((entry: ProviderInstanceEntry) => boolean) | undefined;
-  readonly preserveCurrentWhenHealthy?: boolean | undefined;
+  readonly isLockedOut?: ModelPickerLockout;
 }): ProviderInstanceId | undefined {
-  const {
-    poolItem,
-    activeInstanceId,
-    model,
-    nowMs,
-    isLockedOut,
-    preserveCurrentWhenHealthy = true,
-  } = input;
-  const roleById = new Map(poolItem.pool.members.map((member) => [member.instanceId, member.role]));
-  const eligibleMembers = poolItem.members.filter(
-    (entry) =>
-      roleById.get(entry.instanceId) !== "manual_only" &&
-      isProviderEligibleForAutoPool(entry.snapshot) &&
-      isLockedOut?.(entry) !== true,
-  );
-  if (eligibleMembers.length === 0) {
-    return undefined;
-  }
-  const eligibleIds = new Set(eligibleMembers.map((entry) => entry.instanceId));
-  if (preserveCurrentWhenHealthy && eligibleIds.has(activeInstanceId)) {
-    const activeEntry = eligibleMembers.find((entry) => entry.instanceId === activeInstanceId);
-    if (activeEntry && (!model || providerSupportsModel(activeEntry.snapshot, model))) {
-      const activeScope = poolMeterScopeForModel(
-        activeEntry.snapshot.driver,
-        activeEntry.snapshot,
-        model,
-      );
-      const activeHealth = derivePoolHealthViewFromProvider(
-        activeEntry.snapshot,
-        activeScope,
-        nowMs,
-      );
-      const activeHealthy =
-        activeHealth?.state !== "closed" &&
-        activeHealth?.authBroken !== true &&
-        activeHealth?.circuitOpen !== true &&
-        !providerHeadroom(activeEntry.snapshot, nowMs, model).exhausted;
-      if (activeHealthy) {
-        return activeInstanceId;
-      }
-    }
-  }
-  const ranked = rankPoolMembers({
+  const { poolItem, isLockedOut } = input;
+  return resolveAutoPickMember({
     pool: poolItem.pool,
-    model,
-    nowMs,
-    currentInstanceId: eligibleIds.has(activeInstanceId) ? activeInstanceId : undefined,
-    purpose: "new_thread",
-  }).filter((candidate) => eligibleIds.has(candidate.member.instanceId));
-  if (ranked[0]) {
-    return ranked[0].member.instanceId;
-  }
-  if (model) {
-    const modelSupporting = eligibleMembers.filter((entry) =>
-      providerSupportsModel(entry.snapshot, model),
-    );
-    if (modelSupporting.length > 0) {
-      return (
-        modelSupporting.find((entry) => entry.instanceId === activeInstanceId)?.instanceId ??
-        modelSupporting[0]!.instanceId
-      );
-    }
-  }
-  return (
-    eligibleMembers.find((entry) => entry.instanceId === activeInstanceId)?.instanceId ??
-    eligibleMembers[0]!.instanceId
-  );
+    currentInstanceId: input.activeInstanceId,
+    model: input.model,
+    nowMs: input.nowMs,
+    canPick: (instanceId) =>
+      poolItem.members.some(
+        (entry) => entry.instanceId === instanceId && isLockedOut?.(entry) !== true,
+      ),
+  })?.instanceId;
 }
 
-/**
- * Resolves which concrete account inside a pool should be targeted when picking a model:
- * respects explicit strip pin first, then the thread's active instance when pinned, then pool rank.
- */
-export function resolvePoolTargetInstanceId(input: {
-  readonly poolItem: Extract<ModelPickerRailItem, { readonly kind: "pool" }>;
-  readonly stripChoice: "auto" | ProviderInstanceId | undefined;
-  readonly activeInstanceId: ProviderInstanceId;
-  readonly accountRouting?: ThreadAccountRouting | null | undefined;
-  readonly model?: string | undefined;
-  readonly nowMs: number;
-  readonly isLockedOut?: ((entry: ProviderInstanceEntry) => boolean) | undefined;
-  readonly preserveCurrentWhenHealthy?: boolean | undefined;
-}): ProviderInstanceId {
-  const {
-    poolItem,
-    stripChoice,
-    activeInstanceId,
+/** Whether a message still runs although the thread's own account cannot take it. */
+export function autoRoutesPastAccount(input: {
+  readonly settings: Pick<ServerSettings, "providerPools" | "projectSettingsOverrides"> | undefined;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly projectId: ProjectId | null;
+  readonly selection: Pick<ModelSelection, "instanceId" | "model">;
+  readonly accountRouting: ThreadAccountRouting | null | undefined;
+}): boolean {
+  const { settings, providers, projectId, selection, accountRouting } = input;
+  const route = resolveThreadAccountRoute({
+    pools: resolveEffectiveProviderPools({ settings, providers, projectId }),
+    providers,
+    instanceId: selection.instanceId,
     accountRouting,
-    model,
-    nowMs,
-    isLockedOut,
-    preserveCurrentWhenHealthy = stripChoice !== "auto",
-  } = input;
-  const memberIds = new Set(poolItem.members.map((member) => member.instanceId));
-  if (stripChoice !== undefined && stripChoice !== "auto" && memberIds.has(stripChoice)) {
-    return stripChoice;
-  }
-  const isAuto =
-    stripChoice === "auto" ||
-    (stripChoice === undefined &&
-      ((accountRouting?.mode === "auto" && accountRouting.poolId === poolItem.poolId) ||
-        (poolItem.pool.mode !== "manual" &&
-          !(accountRouting?.mode === "pinned" && accountRouting.poolId === poolItem.poolId))));
-  if (!isAuto && memberIds.has(activeInstanceId)) {
-    return activeInstanceId;
-  }
-  const autoTarget = resolveAutoPoolTargetInstanceId({
-    poolItem,
-    activeInstanceId,
-    model,
-    nowMs,
-    isLockedOut,
-    preserveCurrentWhenHealthy,
   });
-  if (autoTarget !== undefined) {
-    return autoTarget;
-  }
-  return memberIds.has(activeInstanceId) ? activeInstanceId : poolItem.representative.instanceId;
+  return resolveNextTurnMember({ route, selection, providers, nowMs: Date.now() }) !== null;
 }
 
-export interface AccountStripHeadroom {
-  readonly percent: number | null;
-  readonly exhausted: boolean;
-  readonly stale: boolean;
+/** What the account strip shows as chosen: the user's click, else how the thread is routed. */
+export function poolAccountChoice(input: {
+  readonly poolItem: ModelPickerPoolItem;
+  readonly route: ThreadAccountRoute;
+  readonly stripChoice: AccountChoice | undefined;
+  readonly activeInstanceId: ProviderInstanceId;
+}): AccountChoice {
+  const { poolItem, route, stripChoice, activeInstanceId } = input;
+  if (stripChoice !== undefined) return stripChoice;
+  const mode =
+    accountRoutingForPick(route, [poolItem.pool], poolItem.representative.instanceId)?.mode ??
+    "auto";
+  if (mode === "auto") return "auto";
+  return poolItem.members.some((member) => member.instanceId === activeInstanceId)
+    ? activeInstanceId
+    : poolItem.representative.instanceId;
 }
 
-export function accountStripHeadroom(input: {
-  readonly entry: ProviderInstanceEntry;
+/** The account inside a pool that a pick names: the chosen one, or what Auto keeps or finds. */
+export function resolvePoolTargetInstanceId(input: {
+  readonly poolItem: ModelPickerPoolItem;
+  readonly choice: AccountChoice;
+  readonly activeInstanceId: ProviderInstanceId;
   readonly model?: string | undefined;
   readonly nowMs: number;
-}): AccountStripHeadroom {
-  const expectedScope = poolMeterScopeForModel(
-    input.entry.snapshot.driver,
-    input.entry.snapshot,
-    input.model,
+  readonly isLockedOut?: ModelPickerLockout;
+}): ProviderInstanceId {
+  const { poolItem, choice, activeInstanceId } = input;
+  const isMember = (instanceId: ProviderInstanceId) =>
+    poolItem.members.some((member) => member.instanceId === instanceId);
+  if (choice !== "auto" && isMember(choice)) return choice;
+  return (
+    resolveAutoPoolTargetInstanceId(input) ??
+    (isMember(activeInstanceId) ? activeInstanceId : poolItem.representative.instanceId)
   );
-  const health = derivePoolHealthViewFromProvider(input.entry.snapshot, expectedScope, input.nowMs);
-  if (
-    health?.quotaClosed === true ||
-    (health?.state === "closed" &&
-      (health.authBroken || health.kind === "quota_hard" || health.kind === "quota_soft"))
-  ) {
-    return { percent: 0, exhausted: true, stale: false };
-  }
-  const snapshot = providerHeadroom(input.entry.snapshot, input.nowMs, input.model);
-  return {
-    percent:
-      snapshot.stale || snapshot.headroomPercent === null
-        ? null
-        : Math.round(snapshot.headroomPercent),
-    exhausted: snapshot.exhausted,
-    stale: snapshot.stale,
-  };
 }
 
 /**

@@ -12,6 +12,7 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 
+import { planThreadModelPick } from "../lib/accountRoute";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
 import { type M, msg } from "gt-react-native";
@@ -20,6 +21,7 @@ import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from 
 import { readEnvironmentScope } from "./session";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import {
+  getComposerDraftSnapshot,
   releaseComposerDraftModelSelection,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
@@ -43,19 +45,27 @@ export function selectThreadModel(
     ref.draftKey ?? threadKey,
     getQueuedRunEdit(threadKey),
   );
-  if (draftKey !== threadKey && isQueuedRunEditSaving(threadKey)) return;
-  updateComposerDraftSettings(draftKey, {
-    modelSelection,
-    ...(accountRouting !== undefined ? { accountRouting } : {}),
-  });
-  if (draftKey !== threadKey) return;
+  if (draftKey !== threadKey) {
+    // A queued message keeps only a model; its account follows the thread.
+    if (!isQueuedRunEditSaving(threadKey)) {
+      updateComposerDraftSettings(draftKey, { modelSelection, accountRouting: undefined });
+    }
+    return;
+  }
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  // Another instance replaces the live session, which may hold an open question; that pick
-  // still waits for a sent message.
-  if (
-    thread?.modelSelection.instanceId !== modelSelection.instanceId ||
-    !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
-  ) {
+  const { keepInDraft, save } = planThreadModelPick({
+    thread,
+    hasDraftPick: getComposerDraftSnapshot(threadKey).modelSelection !== undefined,
+    modelSelection,
+    accountRouting,
+  });
+  if (keepInDraft) {
+    updateComposerDraftSettings(draftKey, {
+      modelSelection,
+      ...(accountRouting === undefined ? {} : { accountRouting }),
+    });
+  }
+  if (save === null || !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) {
     return;
   }
   void runAtomCommand(
@@ -63,11 +73,7 @@ export function selectThreadModel(
     threadEnvironment.setModelSelection,
     {
       environmentId: ref.environmentId,
-      input: {
-        threadId: ref.threadId,
-        modelSelection,
-        ...(accountRouting !== undefined ? { accountRouting } : {}),
-      },
+      input: { threadId: ref.threadId, ...save },
     },
     { label: "change model", reportFailure: true, reportDefect: true },
   ).then((result) => {

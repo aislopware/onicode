@@ -41,10 +41,8 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import { buildProjectThreadStartTurnInput } from "../lib/projectThreadStartTurn";
 import { serializeComposerMessageForServer, uploadedComposerContext } from "../lib/composerContext";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
-import {
-  describeUnavailableModelSelection,
-  isModelSelectionUnavailable,
-} from "../lib/modelOptions";
+import { isSendModelUnavailable } from "../lib/accountRoute";
+import { describeUnavailableModelSelection } from "../lib/modelOptions";
 import {
   retainAcknowledgedThreadMessage,
   forgetAcknowledgedThreadMessage,
@@ -71,10 +69,12 @@ import {
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
+  queuedModelPick,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
+  sentAccountRouting,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
   type QueuedThreadCreation,
@@ -91,6 +91,7 @@ import {
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
   replaceComposerDraftAttachments,
+  releaseSentComposerDraftPick,
   removeDeliveredCloudQueuedMessage,
   undoComposerDraftMerge,
   updateComposerDraftSettings,
@@ -436,9 +437,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
       updateComposerDraftSettings(draftKey, {
         ...(kept.modelSelection !== undefined
           ? { modelSelection: kept.modelSelection, accountRouting: kept.accountRouting }
-          : kept.accountRouting !== undefined
-            ? { accountRouting: kept.accountRouting }
-            : {}),
+          : {}),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
@@ -550,9 +549,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
               modelSelection: queuedMessage.modelSelection,
               accountRouting: queuedMessage.accountRouting,
             }
-          : queuedMessage.accountRouting !== undefined
-            ? { accountRouting: queuedMessage.accountRouting }
-            : {}),
+          : {}),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
         ...(queuedMessage.interactionMode
           ? { interactionMode: queuedMessage.interactionMode }
@@ -896,7 +893,14 @@ export function createThreadOutboxDelivery(): {
     );
     if (!serverConfig) return yield* retryDelivery;
     const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
-    if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
+    if (
+      isSendModelUnavailable(
+        serverConfig,
+        settings.modelSelection,
+        thread.projectId,
+        sentAccountRouting(queuedMessage, thread),
+      )
+    ) {
       const { title, detail } = describeUnavailableModelSelection(
         serverConfig,
         settings.modelSelection,
@@ -992,7 +996,14 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!currentConfig) return yield* retryDelivery;
-    if (isModelSelectionUnavailable(currentConfig, settings.modelSelection, thread.projectId)) {
+    if (
+      isSendModelUnavailable(
+        currentConfig,
+        settings.modelSelection,
+        thread.projectId,
+        sentAccountRouting(queuedMessage, thread),
+      )
+    ) {
       const { title, detail } = describeUnavailableModelSelection(
         currentConfig,
         settings.modelSelection,
@@ -1022,10 +1033,7 @@ export function createThreadOutboxDelivery(): {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: sendSettings.modelSelection,
-          ...(queuedMessage.accountRouting !== undefined
-            ? { accountRouting: queuedMessage.accountRouting }
-            : {}),
+          ...queuedModelPick(queuedMessage, sendSettings, thread),
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1066,10 +1074,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
-        ...(queuedMessage.accountRouting !== undefined
-          ? { accountRouting: queuedMessage.accountRouting }
-          : {}),
+        ...queuedModelPick(queuedMessage, sendSettings, thread),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
@@ -1091,6 +1096,14 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
+    if (queuedMessage.modelSelection !== undefined) {
+      // The server has the pick now and may run it on another account of the pool.
+      releaseSentComposerDraftPick(
+        scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
+        queuedMessage.modelSelection,
+        queuedMessage.accountRouting,
+      );
+    }
     const outcome = yield* completeQueuedMessageDelivery(
       persistedMessage,
       deliveryRevision,
@@ -1126,7 +1139,14 @@ export function createThreadOutboxDelivery(): {
       },
       serverConfig.providers,
     );
-    if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, creation.projectId)) {
+    if (
+      isSendModelUnavailable(
+        serverConfig,
+        settings.modelSelection,
+        creation.projectId,
+        queuedMessage.accountRouting,
+      )
+    ) {
       const { title, detail } = describeUnavailableModelSelection(
         serverConfig,
         settings.modelSelection,
@@ -1175,7 +1195,14 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!currentConfig) return yield* retryDelivery;
-    if (isModelSelectionUnavailable(currentConfig, settings.modelSelection, creation.projectId)) {
+    if (
+      isSendModelUnavailable(
+        currentConfig,
+        settings.modelSelection,
+        creation.projectId,
+        queuedMessage.accountRouting,
+      )
+    ) {
       const { title, detail } = describeUnavailableModelSelection(
         currentConfig,
         settings.modelSelection,

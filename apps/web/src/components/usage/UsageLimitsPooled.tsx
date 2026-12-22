@@ -2,10 +2,12 @@ import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
   collectLimitAccounts,
-  collectLimitPools,
+  collectLimitSections,
   displayLimitWindows,
+  limitSectionHeading,
   type LimitAccount,
   type LimitPool,
+  type LimitSection,
   type LimitPoolMember,
   type LimitPoolWindow,
   paceRemainingPercent,
@@ -13,13 +15,15 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@onicode/shared/usageLimits";
+import { poolHealthViewFromMarks } from "@onicode/shared/providerPools";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
+import { resolveMemberScopedLimits } from "@onicode/client-runtime/state/provider-pool-ui";
+import * as DateTime from "effect/DateTime";
 import { normalizeProviderAccentColor } from "@onicode/client-runtime/state/provider-instance-display";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
-  Fragment,
   type ReactNode,
   type RefObject,
   use,
@@ -156,6 +160,40 @@ function Row({ label, children }: { readonly label: string; readonly children: R
   );
 }
 
+/** What the provider refuses on this account now, apart from the usage it measured. */
+function useClosedAccountText(account: LimitAccount, now: number): readonly string[] {
+  const gt = useGT();
+  const m = useMessages();
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const until = (untilMs: number) =>
+    formatUpcomingTimestamp(
+      DateTime.formatIso(DateTime.makeUnsafe(untilMs)),
+      timestampFormat,
+      now,
+      undefined,
+      m,
+    );
+  // Limits on one model family carry their own scope, such as `claude:opus`.
+  const accountScope = account.driver === "claudeAgent" ? "claude" : account.driver;
+  const { poolHealth = [] } = account;
+  const whole = poolHealthViewFromMarks(poolHealth, accountScope, now);
+  if (whole?.authBroken) return [gt`Sign-in expired`];
+  const scoped = resolveMemberScopedLimits(
+    { driver: account.driver, models: [], poolHealth, usageLimits: undefined },
+    now,
+  );
+  return [
+    ...(whole?.state === "closed"
+      ? [whole.untilMs == null ? gt`Blocked` : gt`Blocked until ${{ time: until(whole.untilMs) }}`]
+      : []),
+    ...scoped.map(({ name, untilMs }) =>
+      untilMs === null
+        ? gt`${{ model: name }} blocked`
+        : gt`${{ model: name }} blocked until ${{ time: until(untilMs) }}`,
+    ),
+  ];
+}
+
 function SegmentPopover({
   account,
   badgeText,
@@ -181,6 +219,7 @@ function SegmentPopover({
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now, m, "in");
+  const closed = useClosedAccountText(account, now);
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -238,17 +277,11 @@ function SegmentPopover({
                 : gt({ context: "provider pool priority tier" })`Paused`}
           </Row>
         ) : null}
-        {account.poolHealth?.some((mark) => mark.state !== "open") ? (
-          <Row label={gt`Status`}>
-            {account.poolHealth.some(
-              (mark) => mark.kind === "auth_broken" && mark.state === "closed",
-            )
-              ? gt`Sign-in expired`
-              : account.poolHealth.some((mark) => mark.state === "unproven")
-                ? gt`Checking reset...`
-                : gt`Exhausted (live refusal)`}
+        {closed.map((text) => (
+          <Row key={text} label={gt`Status`}>
+            {text}
           </Row>
-        ) : null}
+        ))}
         {where ? (
           <Row
             label={
@@ -816,16 +849,24 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
 }
 
 function PoolSection({
-  pool,
+  section,
+  sections,
+  paused,
   now,
   links,
 }: {
-  readonly pool: LimitPool;
+  readonly section: LimitSection;
+  readonly sections: readonly LimitSection[];
+  readonly paused: readonly LimitAccount[];
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
 }) {
+  const { pool } = section;
+  const gt = useGT();
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const { title, subtitle } = limitSectionHeading(section, sections, label);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
@@ -839,7 +880,10 @@ function PoolSection({
             className="size-5"
             iconClassName="size-4 text-foreground/80"
           />
-          {label}
+          {title}
+          {subtitle ? (
+            <span className="text-xs font-normal text-muted-foreground">{subtitle}</span>
+          ) : null}
         </h2>
         {links.map((link) => (
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
@@ -859,6 +903,19 @@ function PoolSection({
           />
         );
       })}
+      {paused.map((account) => (
+        <p key={account.key} className="text-xs text-muted-foreground tabular-nums">
+          {[
+            gt`${{ account: account.displayName ?? account.email ?? label }} (paused)`,
+            ...account.limits.windows.map((window) => {
+              const remaining = remainingPercent(window);
+              return showUsed
+                ? gt`${{ label: window.label }} ${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
+                : gt`${{ label: window.label }} ${{ remaining }}% left`;
+            }),
+          ].join(" · ")}
+        </p>
+      ))}
     </section>
   );
 }
@@ -875,7 +932,19 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const accounts = collectLimitAccounts(presentations, now);
+  const sections = collectLimitSections(accounts, now);
+  const pools = sections.map((section) => section.pool);
+  // Paused accounts are left out of a pool's total, but their quota decides whether to use them.
+  const paused = (section: LimitSection) =>
+    section.poolId === undefined
+      ? []
+      : accounts.filter(
+          (account) =>
+            account.poolTier === "paused" &&
+            account.poolId === section.poolId &&
+            !section.pool.accounts.includes(account),
+        );
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -893,14 +962,19 @@ export function UsageLimitsPooled({
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection
-              pool={pool}
-              now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
-            />
-          </Fragment>
+        {sections.map((section, index) => (
+          <PoolSection
+            key={section.key}
+            section={section}
+            sections={sections}
+            paused={paused(section)}
+            now={now}
+            links={
+              pools.findIndex((pool) => pool.driver === section.driver) === index
+                ? externalLinks.filter((link) => link.driver === section.driver)
+                : []
+            }
+          />
         ))}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>

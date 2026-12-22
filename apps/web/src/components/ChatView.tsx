@@ -17,12 +17,12 @@ import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
 import {
   earliestPoolResetAt,
   FALLBACK_STALE_USAGE_MS,
-  findPoolForInstance,
   resolveBurnFirstSnapBackSuggestion,
   resolveEffectiveProviderPools,
   resolveLimitRecoveryPoolSuggestion,
   WEEKLY_EXPIRING_HORIZON_MS,
 } from "@onicode/shared/providerPools";
+import { resolveThreadAccountRoute } from "@onicode/client-runtime/state/provider-pool-ui";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import { queuedRunEditBlockedReason } from "@onicode/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
@@ -504,7 +504,11 @@ import {
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
-import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
+import {
+  draftFanoutSelectionsAtom,
+  draftSendState,
+  type FanoutModelSelection,
+} from "./chat/chatViewSend";
 import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
@@ -989,7 +993,7 @@ export default function ChatView(props: ChatViewProps) {
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
   const setMultipleModelSelections = (
-    selections: SetStateAction<ReadonlyArray<ModelSelection> | null>,
+    selections: SetStateAction<ReadonlyArray<FanoutModelSelection> | null>,
   ) => {
     appAtomRegistry.update(fanoutSelectionsAtom, (current) =>
       typeof selections === "function" ? selections(current) : selections,
@@ -3219,20 +3223,20 @@ export default function ChatView(props: ChatViewProps) {
     return deadlines;
   })();
   const poolNowMs = useNowAfterDeadlines(poolResetDeadlines);
-  const activeThreadPool =
+  const activeThreadRoute =
     activeThreadShell !== null
-      ? ((activeThreadShell.accountRouting?.mode === "auto"
-          ? activeThreadPools.find(
-              (entry) => entry.poolId === activeThreadShell.accountRouting?.poolId,
-            )
-          : undefined) ??
-        findPoolForInstance(
-          activeThreadPools,
-          serverRuntime?.providerInstanceId ?? activeThreadShell.modelSelection.instanceId,
-        ))
-      : undefined;
+      ? resolveThreadAccountRoute({
+          pools: activeThreadPools,
+          providers: providerStatuses,
+          instanceId:
+            serverRuntime?.providerInstanceId ?? activeThreadShell.modelSelection.instanceId,
+          accountRouting: activeThreadShell.accountRouting,
+        })
+      : null;
+  const activeThreadPool = activeThreadRoute?.pool;
   const earliestPoolReset =
-    activeThreadShell?.accountRouting?.mode === "auto" &&
+    activeThreadShell !== null &&
+    activeThreadRoute?.mode === "auto" &&
     activeThreadPool !== undefined &&
     activeThreadPool.autoFailover
       ? (earliestPoolResetAt({
@@ -3293,13 +3297,10 @@ export default function ChatView(props: ChatViewProps) {
                   headroomPercent: limitRecoveryPoolSuggestion.headroomPercent,
                   startsFreshSession: limitRecoveryPoolSuggestion.startsFreshSession,
                   onContinueOnAccount: async () => {
-                    const accountRouting =
-                      activeThreadShell.accountRouting?.mode === "auto"
-                        ? activeThreadShell.accountRouting
-                        : {
-                            mode: "pinned" as const,
-                            poolId: limitRecoveryPoolSuggestion.pool.poolId,
-                          };
+                    const accountRouting = {
+                      mode: activeThreadRoute?.mode ?? "pinned",
+                      poolId: limitRecoveryPoolSuggestion.pool.poolId,
+                    };
                     const result = await startThreadTurn({
                       environmentId,
                       input: {
@@ -3392,7 +3393,7 @@ export default function ChatView(props: ChatViewProps) {
         activeThreadShell === null ||
         serverRuntime === null ||
         limitRecoveryRun !== null ||
-        activeThreadShell.accountRouting?.mode !== "auto" ||
+        activeThreadRoute?.mode !== "auto" ||
         activeThreadPool === undefined
       ) {
         return [];
@@ -4856,7 +4857,10 @@ export default function ChatView(props: ChatViewProps) {
                                   onChangeActivePendingUserInputCustomAnswer
                                 }
                                 onProviderModelSelect={onProviderModelSelectStable}
-                                onAccountRoutingChange={onAccountRoutingChangeStable}
+                                // A queued message keeps its own routing, which its editor cannot change.
+                                {...(queuedRunEdit.isEditing
+                                  ? {}
+                                  : { onAccountRoutingChange: onAccountRoutingChangeStable })}
                                 onOpenProviderSetup={openProviderSetupStable}
                                 getModelDisabledReason={getModelDisabledReason}
                                 handleRuntimeModeChange={handleRuntimeModeChangeStable}

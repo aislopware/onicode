@@ -1,5 +1,14 @@
-import type { ScopedProjectRef } from "@onicode/contracts";
+import type {
+  ProviderInstanceId,
+  ScopedProjectRef,
+  ThreadAccountRouting,
+} from "@onicode/contracts";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
+import {
+  findPoolForInstance,
+  resolveEffectiveProviderPools,
+  type ResolvedProviderPool,
+} from "@onicode/shared/providerPools";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -7,6 +16,33 @@ import { resolveProjectDefaultProviderModelSelection } from "../providerInstance
 import { readProject } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { hasExplicitComposerModelSelection } from "./chatThreadActions";
+
+/** Keeps Auto or a pin on a machine whose pools have the account; another account starts afresh. */
+export function retargetAccountRouting(
+  routing: ThreadAccountRouting,
+  pools: ReadonlyArray<ResolvedProviderPool>,
+  instanceId: ProviderInstanceId,
+): ThreadAccountRouting | null {
+  const pool = findPoolForInstance(pools, instanceId);
+  return pool ? { mode: routing.mode, poolId: pool.poolId } : null;
+}
+
+export function retargetDraftAccountRouting(draftId: DraftId, projectRef: ScopedProjectRef): void {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(draftId);
+  const pick = draft?.activeProvider && draft.modelSelectionByProvider[draft.activeProvider];
+  if (!draft?.accountRouting || !pick) return;
+  const pools = resolveEffectiveProviderPools({
+    settings: readEnvironment(projectRef.environmentId)?.serverConfig?.settings,
+    providers: readEnvironmentProviders(projectRef.environmentId) ?? [],
+    projectId: projectRef.projectId,
+  });
+  store.setModelSelection(draftId, pick, {
+    replaceOptions: true,
+    ...(draft.modelSelectionExplicit ? { explicit: true } : {}),
+    accountRouting: retargetAccountRouting(draft.accountRouting, pools, pick.instanceId),
+  });
+}
 
 /** Gives a draft that moved project or machine the model a new thread there would start with. */
 export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProjectRef): void {

@@ -14,9 +14,9 @@ import {
   ProviderInstanceId,
   type EnvironmentId,
   type ProviderAuthResponse,
+  type ProviderPoolMemberTier,
   type ServerProvider,
 } from "@onicode/contracts";
-import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import { resolveMemberHealthStatus } from "@onicode/client-runtime/state/provider-pool-ui";
 import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -140,9 +140,11 @@ function EnvironmentPoolsSection({
   return (
     <SettingsSection title={gt`Account pools`}>
       {pools.map((pool, index) => {
-        const burnFirstMember = pool.members.find((member) => member.tier === "burn_first");
+        // A paused account serves no thread, so its sign-in can wait.
         const hasAuthBroken = pool.members.some(
-          (member) => resolveMemberHealthStatus(member, nowMs).kind === "auth_broken",
+          (member) =>
+            member.tier !== "paused" &&
+            resolveMemberHealthStatus(member, nowMs).kind === "auth_broken",
         );
         const countText = gt`${plural(
           { count: pool.members.length },
@@ -151,11 +153,17 @@ function EnvironmentPoolsSection({
             other: part`${{ count: pool.members.length }} accounts`,
           },
         )}`;
+        const inTier = (tier: ProviderPoolMemberTier) =>
+          pool.members.filter((member) => member.tier === tier).length;
+        const tiers = [
+          inTier("burn_first") > 0 ? gt`${{ count: inTier("burn_first") }} Burn First` : null,
+          inTier("balanced") > 0 ? gt`${{ count: inTier("balanced") }} Balanced` : null,
+          inTier("reserve") > 0 ? gt`${{ count: inTier("reserve") }} Reserve` : null,
+          inTier("paused") > 0 ? gt`${{ count: inTier("paused") }} Paused` : null,
+        ].filter((tier) => tier !== null);
         const detail = hasAuthBroken
-          ? gt`${{ count: countText }} · Sign in required`
-          : burnFirstMember !== undefined
-            ? gt`${{ count: countText }} · Burn First: ${{ account: resolveProviderInstanceDisplayName(burnFirstMember.provider) }}`
-            : gt`${{ count: countText }} · Balanced`;
+          ? gt`${{ count: countText }} · Sign-in expired`
+          : tiers.join(" · ");
         return (
           <RowPressable
             key={pool.poolId}
@@ -210,17 +218,14 @@ function EnvironmentProviders({
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly focusedInstanceId: ProviderInstanceId | undefined;
 }) {
-  const rawAccounts = providers.filter(canManageProvider);
-  const accounts =
-    focusedInstanceId === undefined
-      ? rawAccounts
-      : [...rawAccounts].sort(
-          (left, right) =>
-            Number(right.instanceId === focusedInstanceId) -
-            Number(left.instanceId === focusedInstanceId),
-        );
+  const focusedFirst = [...providers].sort(
+    (left, right) =>
+      Number(right.instanceId === focusedInstanceId) -
+      Number(left.instanceId === focusedInstanceId),
+  );
+  const accounts = focusedFirst.filter(canManageProvider);
   // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
-  const claudeAccounts = providers.filter(
+  const claudeAccounts = focusedFirst.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
   const hasManagedClaude = providers.some(

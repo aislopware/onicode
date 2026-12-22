@@ -166,6 +166,37 @@ export function resolveQueuedThreadSettings(
   };
 }
 
+/**
+ * What a message says about the model. Without a pick it names none, because the server may have
+ * moved the thread to another account by the time the message leaves.
+ */
+export function queuedModelPick(
+  message: Pick<QueuedThreadMessage, "modelSelection" | "accountRouting">,
+  settings: Pick<ThreadSettingsSnapshot, "modelSelection">,
+  thread: Pick<ThreadSettingsSnapshot, "modelSelection">,
+): Pick<QueuedThreadMessage, "modelSelection" | "accountRouting"> {
+  if (message.modelSelection === undefined) {
+    // Options this client had to correct still go along.
+    return modelSelectionsEqual(settings.modelSelection, thread.modelSelection)
+      ? {}
+      : { modelSelection: settings.modelSelection };
+  }
+  return {
+    modelSelection: settings.modelSelection,
+    ...(message.accountRouting === undefined ? {} : { accountRouting: message.accountRouting }),
+  };
+}
+
+/** The routing a message runs with: its own with a pick, else its thread's. */
+export function sentAccountRouting(
+  message: Pick<QueuedThreadMessage, "modelSelection" | "accountRouting">,
+  thread: { readonly accountRouting?: ThreadAccountRoutingType | null | undefined },
+): ThreadAccountRoutingType | null | undefined {
+  return message.modelSelection !== undefined && message.accountRouting !== undefined
+    ? message.accountRouting
+    : thread.accountRouting;
+}
+
 export function modelSelectionsEqual(left: ModelSelectionType, right: ModelSelectionType): boolean {
   return (
     left.instanceId === right.instanceId &&

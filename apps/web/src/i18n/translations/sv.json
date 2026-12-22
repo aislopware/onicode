@@ -9391,6 +9391,7 @@
   "cd358c393d027b01": "Inga färdigheter hittades. Prova / för att bläddra bland leverantörens kommandon.",
   "9b58ae686ab3c847": "Inga matchande filer eller mappar.",
   "c073826b4a985c97": "Inget matchande kommando.",
+  "f7985b15778ab8df": ["Körs på ", ["account"], " · nästa meddelande: ", ["next"]],
   "4d6e99a8f2d89906": "Öppna leverantörsinställningar",
   "4a2910e1cc245da8": "Ingen leverantör tillgänglig",
   "bfe31dadc9126bc6": "Urklipps-API:t är inte tillgängligt vid kopiering av tråd-ID:t för Codex-feedback.",
@@ -20529,6 +20530,8 @@
   ],
   "8e37da8f57090188": ["Ingen dator kan byta till ", ["label"], " nu. Detta sparar bara spåret."],
   "1591611d81463719": "Den här anslutningen kan inte testa enhetsvärdar.",
+  "f73204733fc52e3e": ["om ", ["time"]],
+  "8a50a17c7383c8b9": "Inaktiverat",
   "abf442f5d96ccc55": "Kunde inte spara projektåtgärder",
   "6e3ed65e6d847101": "Ingen tillgänglig dator, eller en annan åtgärdsändring håller på att sparas.",
   "6122526b8479a6bd": "Åtgärderna sparades inte",
@@ -21215,10 +21218,23 @@
   "59e6cdf357f52c19": "Linjen visar var jämn förbrukning skulle ligga.",
   "82f94ffdb2c10992": "Använda en återställningskredit?",
   "2ddc8e12899a5f25": "Använd kredit",
+  "e2409a74e480d0c1": "Blockerat",
+  "c0d0a281821083c0": ["Blockerat till ", ["time"]],
+  "c1844838da7b6546": [["model"], " blockerad"],
+  "e4b44032c4700a6c": [["model"], " blockerad till ", ["time"]],
   "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Abonnemang",
   "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Kvar",
+  "9275dc3747f46bed": "Pool",
+  "b8d2b580cbb0d4b4": [["available"], " av ", ["total"], " konton tillgängliga"],
+  "f6950fd3104f05de": [
+    "Auto kan använda ",
+    ["available"],
+    " av ",
+    ["total"],
+    " konton för den här tråden."
+  ],
   "d842db45f35ec58e": "Återställs",
   "e686e0ac1986b577": "Jämn takt",
   "9915572f1f5d2fac": [["timeLeft"], " % kvar vid det här laget"],
@@ -21229,6 +21245,9 @@
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Tak på 0 $",
   "809a44f7d19a7a67": "Hantera användning",
+  "e2b838cb320e7bcc": [["account"], " (pausat)"],
+  "0ab1da7395214868": [["label"], " ", ["used"], " % använt"],
+  "2a139d5994083a44": [["label"], " ", ["remaining"], " % kvar"],
   "a00e74aaa421c524": "kvar",
   "79dc57b3b1a40f91": [
     {
@@ -22869,7 +22888,7 @@
   "0ba7966abb97cdd6": ["Uppdateringen till onicode@", ["version"], " återställdes."],
   "0bd09d089b491a59": "5h",
   "0c558a8fa45cf44b": ["Pinned · ", ["account"]],
-  "0d2a7b7ec315fd17": "Temporarily paused",
+  "6c8997b424fe61f2": [["route"], " · ", ["account"], ": ", ["reason"]],
   "0d556744a727c3ce": ["Uppdateringen till onicode@", ["version"], " genomfördes."],
   "0ea3475049a7110f": "Slim (snabbare)",
   "0edf45c2c023510a": "Agenter i Onicode slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
@@ -22889,7 +22908,6 @@
   "141ef3dc34748801": "Kommandot onicode",
   "1433798d6416fb4a": [["server"], " behöver en inloggning i Onicode"],
   "155e701b8cdb7624": "macos xprotect gatekeeper syspolicyd cpu skanning integritet säkerhet behörighet",
-  "163065c8831d053d": "Drains Burn First accounts completely, then balances remaining accounts automatically.",
   "16a02f1df86aba14": "Starta om servern för att tillämpa.",
   "175b3acf45121de0": "Drop here",
   "18965320f777db0e": [
@@ -22933,7 +22951,6 @@
     }
   ],
   "1a8e90096b0e44a4": "Okrypterad HTTP till en annan dator; Onicode skickar ingen inloggning dit.",
-  "1ac324813dc25af7": "Exhausted (live refusal)",
   "1b9be90edf1fb054": "Burn First",
   "1c7cd84ec6559f82": "Låter avsändare på internet, som GitHub, nå webhook-adresserna för schemalagda uppgifter och arbetsflöden. Avstängt fungerar de bara i ditt nätverk och tailnet.",
   "1d567e412aca7715": "Installera",
@@ -22958,7 +22975,6 @@
   ],
   "226949f559aa7a79": "Kvalificerad användning i Onicode använder ditt ChatGPT-abonnemang. Hantera din delade användning och eventuella kreditinställningar i ChatGPT.",
   "22e99236cf2473b9": "Åtkomst krävs fortfarande. Avsluta och öppna Onicode igen om du precis tillät det, och försök sedan importera igen.",
-  "22f41ce6c03384bc": "Balanserad",
   "23178b1e3aedd3bb": ["Return ", ["name"], " to farm"],
   "23fa9d06fc1c0567": "Redan i Onicode.",
   "240b52cedaaf3940": [
@@ -23004,7 +23020,6 @@
       }
     ]
   ],
-  "2bf4f0c0dc7e2db4": "Balances new threads, subagents, and failovers automatically across healthy accounts.",
   "2c8a7420ca9d3335": [
     "Låt Onicode läsa cookies från ",
     {
@@ -23012,7 +23027,6 @@
       "v": "v"
     }
   ],
-  "2d26d3637e0f462f": ["Exhausted · auto-reclaiming in ", ["time"]],
   "2da4dee57ef38881": [
     "Stoppa onicode på ",
     ["serverLabel"],
@@ -23036,7 +23050,6 @@
   ],
   "2dcc4ad24d2f0989": "Spara hubb",
   "2e14d35f158fa83f": "Upptäckta hubbar på den här datorn",
-  "2e6b9b3002dc4f66": "Reset window open · ready for next turn",
   "30576c5f4918a847": ["Hanteras av Onicode · v", ["version"], "."],
   "30cfa3179cc65507": "Uppdatera Onicode-servern i den här miljön för att bläddra bland ärenden.",
   "31ae6ccffc84dfe6": "Ge värden ett namn.",
@@ -23065,7 +23078,6 @@
   "3ab682cdfdc43699": [["text"]],
   "3be792c1aeeaa437": "Åtkomst till utvecklarverktyg",
   "3c74580fecbdbcf1": "Utlånad",
-  "3dc0792a597f29cf": "Permit failover across different egress regions when all accounts in the current region are exhausted.",
   "3e5e9fb0cd8e355d": "Felrapporten har skickats. Tack!",
   "3f76b13c7f44a84a": ["Offentlig på ", ["origin"]],
   "3fcff879b557d0fb": "Lägg till Device Farm-hubb",
@@ -23088,6 +23100,7 @@
     " min. Agenter som körs stoppas vid omstarten."
   ],
   "4588949a464f302d": "Pausad",
+  "dc2dba10a4ff852d": [["percent"], " % kvar"],
   "4692a3ec60846947": "Lånar enhet…",
   "46bf4e4c65f1b019": "Redigera Device Farm-hubb",
   "47690dd20fdb87b9": "Bearer-token",
@@ -23114,6 +23127,7 @@
   "57bbc40de0fe9cff": "Starta om Onicode för att tillämpa.",
   "58968b511292b181": "Gillar du Onicode?",
   "58ad6a53aeae3245": "Could not start Google sign-in",
+  "92e167341b9ed2d2": "Öppna det nya kontot i listan ovan för att slutföra inloggningen.",
   "58d183261839fa24": "Skicka den här appens krascher, fel, ett urval av prestandaspår och en skärmuppspelning kring varje fel till utgivaren av den här Onicode-versionen. Uppspelningar maskerar all text, media och alla länkar.",
   "5a15640bdca901a0": "onicode.json är ogiltig",
   "5a7585cf661d2f68": "Skicka den här serverns krascher, fel, ett urval av prestandaspår och anonyma räkningar av funktionsanvändning till utgivaren av dess Onicode-version.",
@@ -23122,12 +23136,18 @@
   "602cfc47b0fa27ce": "Starta om Onicode på den här enheten.",
   "60b9d6d0065bc386": "Rapportera en bugg",
   "60cdb6f318babe9d": "Inbyggda räknare visar vilken process som läser eller skriver. De här räknarna på applikationsnivå identifierar kända Onicode-åtgärder så att processtoppar kan kopplas till specifika lagrings- och loggningsvägar.",
-  "612751c2a6f74b75": "Weekly limit reached",
+  "612751c2a6f74b75": "Veckogränsen nådd",
+  "b0fe34b2f3c835de": ["Gränsen nådd · återställs ", ["time"]],
+  "a945a6b908426a80": "Gränsen nådd",
+  "89cddbdb4b039cbd": ["Hastighetsbegränsad · öppnas ", ["time"]],
+  "382ed93c22763f2a": ["Stoppat före extra avgifter · återställs ", ["time"]],
+  "c4098a75acb4c229": "Stoppat före extra avgifter",
+  "7f24aea15f02d1b8": ["Gränsen för ", ["model"], " nådd"],
+  "df38013ac5a2f7ee": ["Gräns för ", ["model"], " · återställs ", ["time"]],
   "618f40aa645e4eeb": "Onicode-verktyg",
   "61e9fa6e4bc7eff7": "Öppna Diagnostik",
-  "627dd6e4b14b6d3f": ["Priority tier for ", ["account"]],
-  "636314faf9f5897e": "Different account",
   "64327ac090326f74": "Auto-failover on quota limit",
+  "793b53b4a164fc7e": "När en körning stoppas av en gräns fortsätter den på ett annat konto.",
   "6538bdf6524ad6e5": [["target"], " är inte online i Onicode."],
   "66b006c50c6d7c80": "Skapa Onicode-trådar",
   "97d518b438594b18": "Starta en Onicode-tråd",
@@ -23144,6 +23164,7 @@
   "695e6600c8f23fcd": "Onicode startar om den lokala backenden med Tailscale Serve aktiverat och ber Tailscale att vidarebefordra HTTPS-trafik till den här backenden.",
   "696a5f5b3845dca1": ["Account for ", ["pool"]],
   "e29e9bdea318f13b": "Auto",
+  "7c07d84a93b5272b": ["nästa meddelande: ", ["account"]],
   "69ac96dd5bd18530": [
     "Leave blank when authenticating over Tailscale WhoIs or using the machine's",
     " ",
@@ -23170,9 +23191,7 @@
   "6b1a6e18ca1fd1e8": "Onicode läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
   "6c4113c7fe16fdce": "Felrapporter från servern",
   "6d77e7efab4adda5": "Publiceras via Tailscale Funnel. Tailnet behöver HTTPS-certifikat och nodattributet funnel.",
-  "6e1cf7870eb5af9c": "Pausad",
   "6e208356a413a7ee": "Onicode laddar ned och hanterar Codex åt dig.",
-  "6e5a46945a7aed3e": ["Weekly limit · auto-reclaiming ", ["time"]],
   "6fd2754fd821798a": [
     "Duplicate account detected: ",
     ["names"],
@@ -23258,7 +23277,6 @@
     ")."
   ],
   "7e92ef853cfba0e0": "Tier",
-  "fc711bf0bc4ee866": "Checking reset...",
   "7ebe7f4ddbea7f6b": "Till exempel ger onicode eller onicode/ resultatet onicode/add-search. Lämna tomt för inget prefix.",
   "7ec37be44fa6eb97": [
     "Make sure AI-credit overage is off on ",
@@ -23282,10 +23300,18 @@
   ],
   "819f837867dd9095": "Aktivera Onicode SnapShots för att börja fånga fönster.",
   "81c00d7b43567053": "Could not start sign-in",
+  "9842ef899268e4f5": "Öppna kontot i listan ovan för att slutföra inloggningen.",
   "830cf538cac08412": "På en Mac klonas nya worktrees från en utcheckning som cachas i Onicode-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "83bad22a2d9e76f3": "bugg rapport feedback problem krasch Sentry",
   "86cb3012a70c06d6": "Rapporten kunde inte skickas. Kontrollera anslutningen och försök igen.",
   "88031d1c9215bac0": "Reserve",
+  "5d0fc18e4f4fd03c": [
+    "Inloggningen har gått ut · logga in med ",
+    ["provider"],
+    " på ",
+    ["environment"]
+  ],
+  "cc809411de307cfb": ["Användning avläst för ", ["time"], " sedan"],
   "883989f2f06e8af9": "Återställ skärmdelning till standard",
   "20d249b44890239e": "Share this screen",
   "785f682d971b49c1": "Viewers",
@@ -23316,11 +23342,17 @@
   "8ed404c05d0424a0": "Vald av Onicode.",
   "8f564c4154ee0c93": "Använd en klient du registrerat hos servern, för servrar som Googles som inte låter Onicode registrera en.",
   "8f761dd2e82d6d3d": "Syncing…",
-  "8fab58c0c2caaa6c": ["Temporarily paused · retrying in ", ["time"]],
   "8fe3f3096de558ef": "Agenten läser Onicodes loggar och källkod här och frågar innan den tillämpar en åtgärd eller publicerar något.",
   "902921ef8be25448": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Onicode.",
-  "9052ec822facbcc8": "Sign-in expired",
+  "9052ec822facbcc8": "Inloggningen har gått ut",
+  "e4366373cf6bbaca": "Kontot är inte kontrollerat än",
+  "3cd1ca75e9211a40": "Debiteras per användning · Auto hoppar över det",
+  "ad242c13dbf51b42": "Har inte den här modellen",
   "915dd3ea851fc7fd": "7d",
+  "9753bd69ae2878aa": ["Prioritetsnivå för ", ["account"], ": ", ["tier"]],
+  "a19258a31324435c": "Trådar stannar på kontot du väljer. Bara trådar i Auto flyttas.",
+  "8d7bd2c4be228db6": "Förbrukar konton i ”Burn First” i ordning, sedan kontot i ”Balanserad” med mest kvot kvar, sedan ”Reserve”.",
+  "000fb96bccbae022": "Startar på kontot i ”Balanserad” med mest kvot kvar. ”Reserve” används när de börjar ta slut.",
   "924a344c320ff539": [["account"], " recovered (", ["percent"], "%)"],
   "942fe55f3c584f0d": "Offentliga webhooks",
   "960cc6ace9ed58ee": [
@@ -23341,6 +23373,7 @@
     "för att frigöra tangenterna."
   ],
   "98a72bda5f8d979d": "Automatic routing",
+  "3a9fda19753f3d6e": "Välj konto automatiskt för varje ny tråd.",
   "990acfb1bf3de54a": ["Uppdatera Onicode på ", ["host"], "."],
   "9aec782514508896": "Från Delning och åtkomst där, eller onicode pair",
   "9c0d9b11e89fe0a4": "kommandon skript konfiguration kör dev-server utcheckning worktree onicode.json importera",
@@ -23448,8 +23481,6 @@
     ["host"],
     ", check Settings > Sharing & access or run `onicode connect status`."
   ],
-  "a8f007e4a1654f13": "Open the account below to finish signing in.",
-  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
   "a9689fc24312a847": "Skicka felrapporter från den här servern",
   "a9fa644afc5f84d0": "Leverantören är installerad men inaktiverad för nya sessioner i Onicode.",
   "ac22aee610a507f2": [
@@ -23485,7 +23516,6 @@
     ["path"],
     ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `onicode`."
   ],
-  "bb74984ba24c7da9": "Exhausted · waiting for reset",
   "bbe63500e0512e8a": [
     [
       "status",
@@ -23539,7 +23569,6 @@
   "c3c283ec505fc00e": "Den här Macen har Apple Silicon, men Onicode kör fortfarande Intel-versionen under Rosetta. Starta om för att installera den nedladdade Apple Silicon-versionen.",
   "c48924ae36bfed6c": "Auto-reclaim Burn First",
   "c4b6bd6836778a67": "Den här fliken är öppen i skrivbordsappen Onicode.",
-  "c4ca5ba3bd6676de": "Exhausted",
   "c57d8ed0383d025d": "Skärmbild av det här fönstret",
   "c6ede2ac7eccba2b": "Offentliga agenter",
   "c71a1488284444f2": "Låter molnappar, som ChatGPT och Claude, nå /mcp och dess inloggning. Varje app behöver fortfarande ditt godkännande.",
@@ -23558,7 +23587,6 @@
   "cf8722424b391d9f": "Välj en miljö för att ändra felrapporterna från dess server.",
   "d0331cbeb173a4e0": "Set Burn First",
   "d05a4b5e26c56e2a": "Avstängd i inställningarna. Onicode har kvar inloggningen.",
-  "d0a4b10dfa1114a5": "Checking reset…",
   "d1b8ee036c5a2e9f": "Den här datorn kan inte klona från en länk. Uppdatera Onicode på den eller klona repot från kommandopaletten.",
   "d1edbdddde0242d3": "Onicode läser också alla filer som den här filen inkluderar.",
   "d256751d243eb9bd": "Onicode startar om utan att köra en server på den här datorn. Agenter och terminaler som körs här stoppas, och andra enheter kan inte längre ansluta till den här datorn. Dina projekt, din historik och dina fjärrmiljöer påverkas inte.",
@@ -23581,11 +23609,10 @@
   "d5f80bf04f3d1833": "No multi-account pools yet",
   "d628aea1b01afd09": "Kör hermes mcp login onicode.",
   "d690699f28d1c426": "Stänga av nätverksåtkomst?",
-  "d694f241873cd2f2": "Automatically continue Auto threads on the next account when quota runs out.",
-  "d6bdb17c15012c2a": "Reserve",
   "d6f99a6cf0ad7e88": "Aktiva lån förnyas upp till tidsgränsen och återlämnas sedan till farmen. Att spara startar om värden och återlämnar dess aktiva lån.",
   "d764cfc9c4bc203a": "Öppna pull requests i Onicode",
   "d7e65cbe49fc435f": "Allow cross-region spillover",
+  "dc36647d301ba611": "Låter nya och pågående trådar använda konton i en annan region. Av håller varje tråd i sin egen region.",
   "d88b746dcb0ad0c3": "Starta Onicode där och återanslut sedan för att länka utan parkopplingskod.",
   "d8bbaa221629b96d": "Återställ Öppna pull requests i Onicode till standard",
   "d900895b786f1032": "server",
@@ -23596,6 +23623,7 @@
   "da4ed820de5e0959": "Låt Onicode läsa dina skrivbordsinställningar. Du granskar eventuella ändringar här innan de sparas.",
   "da5635636d63c36d": ["Connected as ", ["principal"]],
   "da8e695fa5c95747": "The pool change was reverted.",
+  "186efd625fae958d": [["account"], ", position ", ["position"], " av ", ["count"]],
   "db2e49b5742a8e1c": "Kunde inte ta bort onicode",
   "db65f6e3b707ee9e": "Vad hände?",
   "dbb9037afdecdce9": "Fullständig",
@@ -23669,9 +23697,7 @@
       }
     ]
   ],
-  "f6a8a0a31eb41e8c": "Burn First",
   "f7b332d8070ae36c": "Ärvt från repots onicode.json",
-  "f8c14cac0b5ba82d": ["Exhausted · resets in ", ["time"]],
   "f91a9ac0bc6fca5c": "Vad du gjorde, vad du förväntade dig och vad som hände i stället",
   "f956772c99938d74": "Den här länken pekar på en pull request som Onicode inte kan läsa.",
   "f9a768e751e25eae": [
@@ -23705,7 +23731,6 @@
   "fcaafd1120c4c4fa": ["Auto-reclaim policy for ", ["pool"]],
   "fcb9c84243c18f65": "exponera backend fjärr parkoppling lokal dator gränssnitt värd omstart lan tailnet tailscale endast",
   "fd210ac20063ef4c": "Dina agenter körs på din dator. Starta Onicode där först.",
-  "fd76e21bfe66a7d7": "Open the new account below to finish signing in.",
   "fe3116527e630449": "Kontrollera Onicode SnapShots i GNOME Extensions och försök sedan igen.",
   "fe3198a399c615c5": "Bara den här datorn kan anropa adressen. Slå på offentliga webhooks under Offentlig åtkomst i Inställningar för att få en offentlig URL."
 }

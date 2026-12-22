@@ -26,16 +26,20 @@ import type {
   ThreadId,
 } from "@onicode/contracts";
 import {
-  derivePoolHealthViewFromProvider,
-  findPoolForInstance,
-  isProviderEligibleForAutoPool,
-  poolMeterScopeForModel,
   providerHeadroom,
   providerSupportsModel,
   rankPoolMembers,
   resolveEffectiveProviderPools,
 } from "@onicode/shared/providerPools";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
+import {
+  resolveAutoPickMember,
+  resolveMemberHealthStatus,
+  resolveNextTurnMember,
+  resolveThreadAccountRoute,
+} from "@onicode/client-runtime/state/provider-pool-ui";
+import { accountRouteFor, accountRoutingForModelPick } from "../../lib/accountRoute";
+import { usePoolMemberText } from "../usage/usePoolMemberText";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -105,6 +109,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
+import { sentAccountRouting } from "../../state/thread-outbox-model";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -310,6 +315,8 @@ type ThreadSettingsSessionProps = {
   readonly cwd: string | null;
   readonly lockedProviderInstanceId?: ProviderInstanceId;
   readonly accountRouting?: ThreadAccountRouting | null;
+  /** The server places a new thread's first message on the account with the most room. */
+  readonly isNewThread?: boolean;
   readonly onSelectPoolAccount?: (
     instanceId: ProviderInstanceId,
     accountRouting: ThreadAccountRouting | null,
@@ -340,6 +347,8 @@ type ThreadSettingsSessionValue = {
   readonly providerInstanceId?: ProviderInstanceId;
   readonly lockedProviderInstanceId?: ProviderInstanceId;
   readonly accountRouting?: ThreadAccountRouting | null;
+  /** The server places a new thread's first message on the account with the most room. */
+  readonly isNewThread?: boolean;
   readonly onSelectPoolAccount?: (
     instanceId: ProviderInstanceId,
     accountRouting: ThreadAccountRouting | null,
@@ -398,13 +407,18 @@ function collapsePoolProviderGroups(input: {
       .map((member) => rawGroupByKey.get(member.instanceId))
       .filter((candidate): candidate is ProviderGroup => candidate !== undefined);
     if (memberGroups.length === 0) continue;
-    const poolIsAuto =
-      (accountRouting?.mode === "auto" && accountRouting.poolId === pool.poolId) ||
-      (pool.mode !== "manual" &&
-        !(accountRouting?.mode === "pinned" && accountRouting.poolId === pool.poolId));
     const selectedMemberGroup = memberGroups.find(
       (candidate) => candidate.providerKey === selectedModel?.instanceId,
     );
+    const poolIsAuto =
+      selectedMemberGroup === undefined
+        ? pool.mode !== "manual"
+        : resolveThreadAccountRoute({
+            pools: [pool],
+            providers: [],
+            instanceId: ProviderInstanceId.make(selectedMemberGroup.providerKey),
+            accountRouting,
+          }).mode === "auto";
     const ranked = rankPoolMembers({
       pool,
       model: selectedModel?.model,
@@ -731,6 +745,7 @@ function ThreadSettingsSessionProvider(
     ...(providerInstanceId ? { providerInstanceId } : {}),
     lockedProviderInstanceId: props.lockedProviderInstanceId,
     accountRouting: props.accountRouting,
+    isNewThread: props.isNewThread === true,
     onSelectPoolAccount: props.onSelectPoolAccount,
     providerGroups,
     runtimeMode: compatibleRuntimeMode,
@@ -979,63 +994,52 @@ function ThreadSettingsOptionsItem(props: {
     serverConfig?.providers.find(
       (provider) => provider.instanceId === session.providerInstanceId,
     ) ?? null;
-  const activePool =
-    serverConfig !== null && session.providerInstanceId !== undefined
-      ? findPoolForInstance(
-          resolveEffectiveProviderPools({
-            settings: serverConfig.settings,
-            providers: serverConfig.providers,
-            projectId: session.projectId,
-          }),
-          session.providerInstanceId,
-        )
-      : undefined;
+  const memberText = usePoolMemberText(nowMs);
+  const selection = session.displayedModelSelection;
+  const accountRoute = selection
+    ? accountRouteFor({
+        config: serverConfig,
+        projectId: session.projectId,
+        instanceId: selection.instanceId,
+        accountRouting: session.accountRouting,
+      })
+    : undefined;
+  const activePool = accountRoute?.pool;
   const showPoolRow =
     activePool !== undefined &&
     activePool.members.length >= 2 &&
     session.onSelectPoolAccount !== undefined &&
     session.lockedProviderInstanceId === undefined;
-  const eligibleAutoMembers = activePool
-    ? activePool.members.filter(
-        (member) => member.tier !== "paused" && isProviderEligibleForAutoPool(member.provider),
-      )
-    : [];
-  const hasEligibleAutoMember = eligibleAutoMembers.length > 0;
-  const isAutoRouting =
-    showPoolRow &&
-    hasEligibleAutoMember &&
-    ((session.accountRouting?.mode === "auto" &&
-      session.accountRouting.poolId === activePool.poolId) ||
-      (activePool.mode !== "manual" &&
-        !(
-          session.accountRouting?.mode === "pinned" &&
-          session.accountRouting.poolId === activePool.poolId
-        )));
-  const bestAutoMember =
-    activePool && hasEligibleAutoMember
-      ? (rankPoolMembers({
-          pool: activePool,
-          model: session.displayedModelSelection?.model,
+  const isAutoRouting = accountRoute?.mode === "auto";
+  const autoMember =
+    activePool &&
+    resolveAutoPickMember({
+      pool: activePool,
+      currentInstanceId: selection?.instanceId,
+      model: selection?.model,
+      nowMs,
+    });
+  // Where Auto runs the next message, when that is not the account in use.
+  const nextMember =
+    accountRoute && selection
+      ? resolveNextTurnMember({
+          route: accountRoute,
+          selection,
+          providers: serverConfig?.providers ?? [],
           nowMs,
-          currentInstanceId: session.providerInstanceId,
-          purpose: "new_thread",
-        })[0]?.member ??
-        eligibleAutoMembers.find((member) => member.instanceId === session.providerInstanceId) ??
-        eligibleAutoMembers[0])
-      : undefined;
-  const resolvedAutoName = bestAutoMember
-    ? resolveProviderInstanceDisplayName(bestAutoMember.provider)
-    : undefined;
-  const activeMember = activePool?.members.find(
-    (member) => member.instanceId === session.providerInstanceId,
-  );
-  const accountValueLabel = isAutoRouting
-    ? resolvedAutoName
-      ? gt`Auto · ${{ account: resolvedAutoName }}`
-      : gt({ context: "automatic account routing inside a provider pool" })`Auto`
-    : activeMember
-      ? resolveProviderInstanceDisplayName(activeMember.provider)
-      : resolvedAutoName;
+          isNewThread: session.isNewThread,
+        })
+      : null;
+  const nextName = nextMember ? resolveProviderInstanceDisplayName(nextMember.provider) : undefined;
+  const activeName = activePool?.members
+    .filter((member) => member.instanceId === selection?.instanceId)
+    .map((member) => resolveProviderInstanceDisplayName(member.provider))[0];
+  const shownAutoName = session.isNewThread ? (nextName ?? activeName) : activeName;
+  const accountValueLabel = !isAutoRouting
+    ? activeName
+    : shownAutoName
+      ? gt`Auto · ${{ account: shownAutoName }}`
+      : gt({ context: "automatic account routing inside a provider pool" })`Auto`;
 
   return (
     <View className="px-[10px] pt-[10px] pb-[12px]">
@@ -1150,42 +1154,26 @@ function ThreadSettingsOptionsItem(props: {
                 {
                   id: "auto",
                   label: gt({ context: "automatic account routing inside a provider pool" })`Auto`,
-                  description: resolvedAutoName
-                    ? gt`Automatic · ${{ account: resolvedAutoName }}`
-                    : undefined,
-                  disabled: !hasEligibleAutoMember,
+                  description:
+                    isAutoRouting && nextName
+                      ? gt`next message: ${{ account: nextName }}`
+                      : undefined,
+                  disabled: autoMember === undefined,
                   selected: isAutoRouting,
                   onPress: () => {
-                    if (!hasEligibleAutoMember || !bestAutoMember) return;
-                    session.onSelectPoolAccount?.(bestAutoMember.instanceId, {
+                    if (!autoMember || isAutoRouting) return;
+                    session.onSelectPoolAccount?.(autoMember.instanceId, {
                       mode: "auto",
                       poolId: activePool.poolId,
                     });
                   },
                 },
                 ...activePool.members.map((member) => {
-                  const selected =
-                    !isAutoRouting && session.providerInstanceId === member.instanceId;
-                  const modelSlug = session.displayedModelSelection?.model;
-                  const headroom = providerHeadroom(member.provider, nowMs, modelSlug);
-                  const expectedScope = poolMeterScopeForModel(
-                    member.provider.driver,
-                    member.provider,
-                    modelSlug,
+                  const selected = !isAutoRouting && selection?.instanceId === member.instanceId;
+                  const closed = memberText.status(
+                    resolveMemberHealthStatus(member, nowMs, selection?.model),
                   );
-                  const health = derivePoolHealthViewFromProvider(
-                    member.provider,
-                    expectedScope,
-                    nowMs,
-                  );
-                  const authBroken =
-                    health?.authBroken === true ||
-                    member.provider.auth.status === "unauthenticated";
-                  const quotaClosed =
-                    health?.quotaClosed === true ||
-                    (health?.state === "closed" &&
-                      (health.kind === "quota_hard" || health.kind === "quota_soft"));
-                  const checkingReset = health?.state === "unproven";
+                  const headroom = providerHeadroom(member.provider, nowMs, selection?.model);
                   const tierLabel =
                     member.tier === "burn_first"
                       ? gt`Burn First`
@@ -1194,15 +1182,11 @@ function ThreadSettingsOptionsItem(props: {
                         : member.tier === "paused"
                           ? gt`Paused`
                           : null;
-                  const statusLabel = authBroken
-                    ? gt`Sign in required`
-                    : checkingReset
-                      ? gt`Checking reset…`
-                      : quotaClosed || headroom.exhausted
-                        ? gt`0% left`
-                        : headroom.headroomPercent !== null && !headroom.stale
-                          ? gt`${{ percent: Math.round(headroom.headroomPercent) }}% left`
-                          : null;
+                  const statusLabel =
+                    closed ??
+                    (headroom.headroomPercent !== null && !headroom.stale
+                      ? gt`${{ percent: Math.round(headroom.headroomPercent) }}% left`
+                      : null);
                   const description =
                     [tierLabel, statusLabel].filter(Boolean).join(" · ") || undefined;
                   return {
@@ -1619,6 +1603,7 @@ export function ExistingThreadSettingsRouteScreen({
     selectedThreadCwd,
   );
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
+  const shownAccountRouting = sentAccountRouting(draftSettings, selectedThread);
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
     thread: selectedThread,
     projection: structure?.projection,
@@ -1643,11 +1628,7 @@ export function ExistingThreadSettingsRouteScreen({
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
-      accountRouting={
-        draftSettings.accountRouting !== undefined
-          ? draftSettings.accountRouting
-          : (selectedThread.accountRouting ?? null)
-      }
+      accountRouting={shownAccountRouting}
       {...(draftKey === threadKey
         ? {
             onSelectPoolAccount: (
@@ -1683,29 +1664,18 @@ export function ExistingThreadSettingsRouteScreen({
       onSelectModel={(option) => {
         const selection = withStoredThreadModelOptions(option, selectedThread.modelSelection);
         rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
-        const nextPool = serverConfig
-          ? findPoolForInstance(
-              resolveEffectiveProviderPools({
-                settings: serverConfig.settings,
-                providers: serverConfig.providers,
-                projectId: selectedThread.projectId,
-              }),
-              selection.instanceId,
-            )
-          : undefined;
-        const currentRouting =
-          draftSettings.accountRouting !== undefined
-            ? draftSettings.accountRouting
-            : (selectedThread.accountRouting ?? null);
-        const nextRouting =
-          nextPool && nextPool.members.length >= 2
-            ? currentRouting?.poolId === nextPool.poolId
-              ? currentRouting
-              : nextPool.mode !== "manual"
-                ? ({ mode: "auto", poolId: nextPool.poolId } as const)
-                : ({ mode: "pinned", poolId: nextPool.poolId } as const)
-            : null;
-        updateModelSelection(selection, nextRouting);
+        updateModelSelection(
+          selection,
+          accountRoutingForModelPick(
+            {
+              config: serverConfig,
+              projectId: selectedThread.projectId,
+              instanceId: modelSelection.instanceId,
+              accountRouting: shownAccountRouting,
+            },
+            selection.instanceId,
+          ),
+        );
       }}
       restoreSelection={withRememberedModelOptions}
       onUpdateOptionSelections={(options) => {
@@ -1729,6 +1699,7 @@ export function NewTaskThreadSettingsRouteScreen() {
       projectId={flow.selectedProject?.id ?? null}
       cwd={flow.workspaceCwd}
       accountRouting={flow.accountRouting}
+      isNewThread
       onSelectPoolAccount={flow.setSelectedPoolAccount}
       providerGroups={flow.providerGroups}
       selectedModel={flow.selectedModel}

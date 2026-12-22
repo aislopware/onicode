@@ -47,6 +47,7 @@ import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { usePoolMemberText } from "../settings/usePoolMemberText";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -54,6 +55,7 @@ import {
   nextPoolReset,
   poolSources,
   resolveThreadDetailsLimits,
+  resolveThreadPoolAvailability,
   resolveThreadHttpQuotas,
 } from "./ThreadDetailsUsage.logic";
 
@@ -117,11 +119,18 @@ export function ThreadDetailsUsage({
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
-  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now, {
+  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
+  const accountPool = resolveThreadPoolAvailability({
+    instanceId: providerInstanceId,
+    model,
+    providers,
     accountRouting,
     settings,
     projectId,
+    now,
   });
+  const memberText = usePoolMemberText(now);
+  const blocked = accountPool?.current && memberText.status(accountPool.current);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
@@ -170,7 +179,7 @@ export function ThreadDetailsUsage({
     ]);
   }
   const collapsed = collapsedGroups(saved);
-  if (!resolved && quotas.length === 0) return null;
+  if (!resolved && accountPool === null && quotas.length === 0) return null;
 
   return (
     <ThreadDetailsSection
@@ -307,6 +316,25 @@ export function ThreadDetailsUsage({
             </Collapsible>
           );
         })}
+        {accountPool !== null ? (
+          <UsageRow
+            label={gt({ context: "the group of accounts Auto chooses from" })`Pool`}
+            fill={null}
+            tone={accountPool.available === 0 ? "error" : null}
+            value={gt`${{ available: accountPool.available }} of ${{ total: accountPool.total }} accounts available`}
+            {...(blocked ? { description: [blocked] } : {})}
+            tooltip={
+              <>
+                <span className="text-foreground">
+                  {gt`Auto can use ${{ available: accountPool.available }} of ${{ total: accountPool.total }} accounts for this thread.`}
+                </span>
+                {blocked ? <span className="text-muted-foreground">{blocked}</span> : null}
+              </>
+            }
+            opensUsage
+          />
+        ) : null}
+        {blocked ? <p className="col-span-3 px-2.5 text-warning-foreground">{blocked}</p> : null}
       </div>
     </ThreadDetailsSection>
   );

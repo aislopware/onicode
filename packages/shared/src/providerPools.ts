@@ -931,7 +931,7 @@ export function poolMemberBlock(input: {
   return null;
 }
 
-function poolBlockEvicts(block: PoolMemberBlock | null): boolean {
+export function poolBlockEvicts(block: PoolMemberBlock | null): boolean {
   return block !== null && EVICTING_BLOCKS.has(block);
 }
 

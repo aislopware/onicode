@@ -755,19 +755,12 @@ interface ComposerDraftStoreState {
       explicit?: boolean;
       /** Replace existing options even when the incoming selection has none. */
       replaceOptions?: boolean;
+      /** How the pick's account is routed. A pick of another account drops the earlier routing. */
       accountRouting?: ThreadAccountRouting | null;
     },
   ) => void;
-  setAccountRouting: (
-    threadRef: ComposerThreadTarget,
-    accountRouting: ThreadAccountRouting | null | undefined,
-  ) => void;
   /** Lets the thread's model show again once the server accepted this exact pick. */
-  releaseModelSelection: (
-    threadRef: ScopedThreadRef,
-    modelSelection: ModelSelection,
-    accountRouting?: ThreadAccountRouting | null,
-  ) => void;
+  releaseModelSelection: (threadRef: ScopedThreadRef, modelSelection: ModelSelection) => void;
   applyStickyState: (threadRef: ComposerThreadTarget) => void;
   setProviderModelOptions: (
     threadRef: ComposerThreadTarget,
@@ -2451,9 +2444,13 @@ function normalizePersistedDraftsByThreadId(
       activeProvider = modelSelection?.instanceId ?? null;
     }
 
-    const persistedAccountRouting = normalizePersistedAccountRouting(draftCandidate.accountRouting);
     const hasModelData =
       Object.keys(modelSelectionByProvider).length > 0 || activeProvider !== null;
+    // Routing belongs to a pick. Older drafts could keep one without saying which account it meant.
+    const persistedAccountRouting =
+      activeProvider === null
+        ? undefined
+        : normalizePersistedAccountRouting(draftCandidate.accountRouting);
     if (
       promptCandidate.length === 0 &&
       attachments.length === 0 &&
@@ -2465,7 +2462,6 @@ function normalizePersistedDraftsByThreadId(
       environmentContexts.length === 0 &&
       replyTo === null &&
       !hasModelData &&
-      persistedAccountRouting === undefined &&
       !runtimeMode &&
       !interactionMode
     ) {
@@ -3566,11 +3562,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
               base.activeProvider === stickyActiveProvider &&
+              base.accountRouting === undefined &&
               base.modelSelectionExplicit === undefined
             ) {
               return state;
             }
-            const { modelSelectionExplicit: _modelSelectionExplicit, ...retained } = base;
+            const {
+              modelSelectionExplicit: _modelSelectionExplicit,
+              accountRouting: _accountRouting,
+              ...retained
+            } = base;
             const nextDraft: ComposerThreadDraftState = {
               ...retained,
               modelSelectionByProvider: nextMap,
@@ -3668,7 +3669,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextActiveProvider = normalized?.instanceId ?? base.activeProvider;
             const nextAccountRouting =
-              opts?.accountRouting !== undefined ? opts.accountRouting : base.accountRouting;
+              opts?.accountRouting !== undefined
+                ? opts.accountRouting
+                : nextActiveProvider === base.activeProvider
+                  ? base.accountRouting
+                  : undefined;
             if (
               opts?.explicit !== true &&
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
@@ -3699,31 +3704,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
-        setAccountRouting: (threadRef, accountRouting) => {
-          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
-          if (threadKey.length === 0) return;
-          set((state) => {
-            const existing = state.draftsByThreadKey[threadKey];
-            if (!existing && accountRouting === undefined) return state;
-            const base = existing ?? createEmptyThreadDraft();
-            if (Equal.equals(base.accountRouting, accountRouting)) return state;
-            const { accountRouting: _previous, ...restBase } = base;
-            const nextDraft: ComposerThreadDraftState = {
-              ...restBase,
-              ...(accountRouting !== undefined ? { accountRouting } : {}),
-            };
-            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
-            if (shouldRemoveDraft(nextDraft)) {
-              delete nextDraftsByThreadKey[threadKey];
-            } else {
-              nextDraftsByThreadKey[threadKey] = nextDraft;
-            }
-            return { draftsByThreadKey: nextDraftsByThreadKey };
-          });
-        },
-        releaseModelSelection: (threadRef, modelSelection, expectedAccountRouting) => {
+        releaseModelSelection: (threadRef, modelSelection) => {
           const threadKey = scopedThreadKey(threadRef);
-          const checkRouting = expectedAccountRouting !== undefined;
           set((state) => {
             const draft = state.draftsByThreadKey[threadKey];
             // A newer pick, even of the same model, is still waiting for its own reply.
@@ -3733,8 +3715,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             ) {
               return state;
             }
-            const clearRouting =
-              !checkRouting || Equal.equals(draft.accountRouting, expectedAccountRouting);
             const {
               modelSelectionExplicit: _explicit,
               accountRouting: _accountRouting,
@@ -3742,9 +3722,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             } = draft;
             const next: ComposerThreadDraftState = {
               ...retained,
-              ...(!clearRouting && draft.accountRouting !== undefined
-                ? { accountRouting: draft.accountRouting }
-                : {}),
               activeProvider: null,
               modelSelectionByProvider: {},
             };
@@ -3833,9 +3810,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : (base.activeProvider ?? instanceKey);
             }
 
-            const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;
+            const {
+              modelSelectionExplicit: _previousExplicit,
+              accountRouting: previousAccountRouting,
+              ...restBase
+            } = base;
+            const keepsAccount = !options?.instanceId || instanceKey === base.activeProvider;
             const nextDraft: ComposerThreadDraftState = {
               ...restBase,
+              ...(keepsAccount && previousAccountRouting !== undefined
+                ? { accountRouting: previousAccountRouting }
+                : {}),
               ...(options?.instanceId ? { activeProvider: instanceKey } : {}),
               modelSelectionByProvider: nextMap,
               modelSelectionExplicit: true,
@@ -5053,19 +5038,14 @@ export function subscribeComposerDraftModelReconciliation(input: {
     for (const [key, draft] of Object.entries(state.draftsByThreadKey)) {
       // Local drafts can materialize a shell before their first turn is submitted.
       if (state.draftThreadsByThreadKey[key]) continue;
-      const hasModelPick = draft.activeProvider !== null;
-      const hasRoutingOverride = draft.accountRouting !== undefined;
-      if (!hasModelPick && !hasRoutingOverride) continue;
+      if (draft.activeProvider === null) continue;
       const ref = parseScopedThreadKey(key);
-      const pick =
-        draft.activeProvider === null
-          ? undefined
-          : draft.modelSelectionByProvider[draft.activeProvider];
-      if (!ref || (hasModelPick && !pick) || !threadKeys.has(key)) continue;
+      const pick = draft.modelSelectionByProvider[draft.activeProvider];
+      if (!ref || !pick || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));
       if (
         !thread ||
-        (pick !== undefined && !draftModelPickMatchesThread(pick, thread.modelSelection)) ||
+        !draftModelPickMatchesThread(pick, thread.modelSelection) ||
         !draftAccountRoutingMatchesThread(draft.accountRouting, thread.accountRouting)
       ) {
         continue;
@@ -5080,8 +5060,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
       );
       if (
         authoritativeThread &&
-        (pick === undefined ||
-          draftModelPickMatchesThread(pick, authoritativeThread.modelSelection)) &&
+        draftModelPickMatchesThread(pick, authoritativeThread.modelSelection) &&
         draftAccountRoutingMatchesThread(draft.accountRouting, authoritativeThread.accountRouting)
       ) {
         matches.push([key, draft]);

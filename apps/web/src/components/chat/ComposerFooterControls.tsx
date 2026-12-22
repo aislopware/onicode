@@ -14,6 +14,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
 import { ComposerPrimaryActions, type ComposerStopHandle } from "./ComposerPrimaryActions";
+import type { FanoutModelSelection } from "./chatViewSend";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
@@ -292,9 +293,9 @@ export function ComposerModelPicker({
   "selectedModels" | "onToggleModel" | "onInstanceModelChange"
 > & {
   readonly multipleModelsEnabled: boolean;
-  readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
+  readonly multipleModelSelections: ReadonlyArray<FanoutModelSelection> | null;
   readonly onMultipleModelSelectionsChange: (
-    selections: ReadonlyArray<ModelSelection> | null,
+    selections: ReadonlyArray<FanoutModelSelection> | null,
   ) => void;
   readonly selectedModelSelection: ModelSelection;
   readonly onProviderModelSelect: (
@@ -304,8 +305,17 @@ export function ComposerModelPicker({
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
-  const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
-    const current = multipleModelSelections ?? [selectedModelSelection];
+  const toggleModel = (
+    instanceId: ProviderInstanceId,
+    model: string,
+    accountRouting: ThreadAccountRouting | null,
+  ) => {
+    const current: ReadonlyArray<FanoutModelSelection> = multipleModelSelections ?? [
+      {
+        ...selectedModelSelection,
+        ...(pickerProps.accountRouting ? { accountRouting: pickerProps.accountRouting } : {}),
+      },
+    ];
     const matchesModel = (selection: ModelSelection) => {
       if (selection.instanceId !== instanceId) return false;
       const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
@@ -319,14 +329,17 @@ export function ComposerModelPicker({
     const exists = current.some(matchesModel);
     const next = exists
       ? current.filter((selection) => !matchesModel(selection))
-      : [...current, createModelSelection(instanceId, model)];
+      : [...current, { ...createModelSelection(instanceId, model), accountRouting }];
     if (next.length > 1) {
       onMultipleModelSelectionsChange(next);
     } else {
       onMultipleModelSelectionsChange(null);
-      const remaining = next[0] ?? selectedModelSelection;
+      const remaining: FanoutModelSelection = next[0] ?? selectedModelSelection;
       onProviderModelSelect(remaining.instanceId, remaining.model, {
         focusComposer: false,
+        ...(remaining.accountRouting === undefined
+          ? {}
+          : { accountRouting: remaining.accountRouting }),
       });
     }
   };

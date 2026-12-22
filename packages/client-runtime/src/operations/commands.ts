@@ -163,6 +163,8 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
   readonly accountRouting?: ThreadAccountRouting | null;
+  /** Saves only `accountRouting`: the thread keeps the model and account it has on the server. */
+  readonly keepModelSelection?: boolean;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
   readonly regenerateTitle?: boolean;
@@ -861,6 +863,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         commandId: result === null ? commandId : CommandId.make(`${commandId}:model-selection`),
         threadId: input.threadId,
         modelSelection: input.modelSelection,
+        ...(input.keepModelSelection === true ? { keepModelSelection: true } : {}),
         ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
       });
     }

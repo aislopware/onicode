@@ -1738,6 +1738,8 @@ export function presentThreadShellFromProjection(
       itemCount: projection.turnItems.length,
       visibleItemCount: projection.visibleTurnItems.length,
       updatedAt,
+      // Only the shell row knows this; the thread's own field is what the server settled.
+      runRecovery: undefined,
     }),
     latestRun,
     runtime,

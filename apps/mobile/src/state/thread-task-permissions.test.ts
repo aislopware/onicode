@@ -581,7 +581,7 @@ describe("mobile task permissions", () => {
     );
   });
 
-  it("queues a goal command with the thread's settings and leaves the draft alone", async () => {
+  it("queues a goal command without a model and leaves the draft alone", async () => {
     state.grantedEnvironments.add("secondary");
     state.draft.modelSelection = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -597,9 +597,12 @@ describe("mobile task permissions", () => {
         text: "/goal clear",
         restoreToDraft: false,
         attachments: [],
-        modelSelection: state.thread.modelSelection,
         runtimeMode: state.thread.runtimeMode,
       }),
+    );
+    // The thread may be on another account by the time this leaves.
+    expect(state.enqueue).not.toHaveBeenCalledWith(
+      expect.objectContaining({ modelSelection: expect.anything() }),
     );
     expect(state.clearDraft).not.toHaveBeenCalled();
     expect(state.draft.text).toBe("Keep my draft");

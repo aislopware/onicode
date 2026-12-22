@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@onicode/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProviderInstanceId,
+  ProviderPoolId,
+  ThreadId,
+} from "@onicode/contracts";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
@@ -97,6 +104,14 @@ describe("editing a pending message", () => {
     });
     expect(await editPendingThreadMessage(message)).toBe(true);
     expect(state.held).toEqual({});
+  });
+  it("leaves the composer's model alone when the message had no pick", async () => {
+    const modelSelection = { instanceId: ProviderInstanceId.make("claude-a"), model: "opus" };
+    const accountRouting = { mode: "auto", poolId: ProviderPoolId.make("claude-pool") } as const;
+    await editPendingThreadMessage({ ...message, accountRouting });
+    expect(state.draft).not.toHaveProperty("accountRouting");
+    await editPendingThreadMessage({ ...message, modelSelection, accountRouting });
+    expect(state.draft).toMatchObject({ modelSelection, accountRouting });
   });
   it("does not reclaim a message already being dispatched", async () => {
     state.dispatching = { [message.messageId]: true };
