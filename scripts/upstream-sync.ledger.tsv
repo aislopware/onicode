@@ -11892,3 +11892,4 @@ f4d3199cbb	take	fix(mobile-nitro): re-check attachment cap before committing pas
 5c693fa38d	take	fix(clients): block switching or cancelling queued-run edits while a save is in flight (#59559) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/features/thread/QueueSheet.tsx, apps/mobile-nitro/src/state/threadRun.ts)
 0c5091d8b9	take	perf(client-runtime): parse pull request timestamps once before sorting (#60781)
 a84a7d40ce	take	fix(web): format all context token counts with the active locale digits (#60777)
+dea9d7332e	take	fix(clients): preserve concurrent and saved PR reaction toggles across stale polls (#59543) (omitted: apps/mobile-nitro/src/features/forge/ReactionPills.tsx)
