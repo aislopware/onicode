@@ -11960,3 +11960,4 @@ c2e5693d71	take	fix(web): preserve user message context chips copied in thread p
 121f8b82a4	take	fix(server): reverting files keeps force-added ignored files that predate the turn (#60876)
 127c664e50	take	fix(web): stale diff expansion notices non-breaking space edits (#60897)
 bfd9dba008	take	perf(web): skip Sidebar renders on unrelated server config updates (#60866)
+18769836d0	take	fix(server): ignored tunnel recovery requests no longer extend the next cooldown (#60861) (omitted: apps/server/src/cloud/CloudLink.lifecycle.test.ts, apps/server/src/cloud/CloudLink.ts, apps/server/src/cloud/managedTunnelStartup.test.ts, apps/server/src/cloud/managedTunnelStartup.ts)
