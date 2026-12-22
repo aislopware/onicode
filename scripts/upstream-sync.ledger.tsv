@@ -12466,3 +12466,4 @@ a8f4b1a3d0	take	fix(client-runtime): a confirmed rename keeps the new title whil
 515446c757	take	fix(github): pull requests load when the Linux keyring is locked (#51986)
 39bd4aec0f	take	fix(web): keep MathML spaces in EPUB chapter titles (#62027)
 2e5801cc96	take	fix(contracts): preserve trailing spaces in checkpoint scope and turn diff paths (#62044)
+a37bffd75d	take	fix(web): open POSIX diff files starting with a letter and colon (#62031)
