@@ -11752,3 +11752,4 @@ a5d48a49de	take	fix(server): refuse commits with conflict markers hidden by -dif
 e04dc40ae1	take	fix(web): repeated Onicode clicks no longer fill Back history (#60586) (omitted: scripts/scenarios/home-link-keeps-open-draft-in-history.e2e.ts)
 ab0396c65e	take	fix(server): updates on btrfs and XFS back up the database before stopping the server (#60023)
 36ef1e868a	take	fix(terminal-ghostty): link spaced program paths in awk errors (#60590)
+27cb0e4e4b	take	fix(terminal-ghostty): link spaced GNU sed script paths (#60587)
