@@ -11525,3 +11525,4 @@ fa4dcc1ff3	take	fix(acp): clear finished commands when their wake never starts (
 29fd5c7892	take	fix(client-runtime): skip 30s routing timeout and strict allowStale when PR routing is unsupported or disconnected (#59978)
 15d46e5a85	take	perf(client-runtime): coalesce idle keepalive pings across environments (#59992)
 7aca1b83ef	take	perf(client-runtime,server): skip resending unchanged ServerConfig on reconnect (#60000)
+3030fa335f	take	fix(check): select surviving sibling tests after source deletion (#60014)
