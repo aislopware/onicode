@@ -11154,3 +11154,4 @@ a9024d663a	take	fix(web): keep footnote numbers separate when copying tables (#5
 a33e0cbd85	take	perf(server): reuse UTC usage date labels across a full day (#59042)
 53c57ea05b	take	feat(web): mask sensitive details during screen sharing (#57681) (omitted: apps/web/src/components/auth/ConnectAgentSurface.tsx, apps/web/src/components/chat/GuestShareControls.tsx, apps/web/src/components/guest/GuestPage.tsx)
 aa740e9408	take	perf(server): skip paragraph scans for unmarked thread search excerpts (#59041)
+e663ac1378	take	perf(web): skip scheduled task editor renders when only provider check times change (#59039)
