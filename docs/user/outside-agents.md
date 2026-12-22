@@ -38,6 +38,7 @@ The first time an outside agent connects, approve its sign-in page (via your T3 
 Tools that act as a running Onicode thread (`delegate_task`, `create_threads`, `request_secret`, `html_render`, `preview_*`, `device_*`, `oni_worktree_handoff`) only work for agents running **inside** Onicode.
 
 - Use `oni_thread_launch` + `oni_thread_wait` / `oni_thread_read` to run and follow work.
+- If a launch reply is lost, call `oni_thread_list` from the same session with the original `clientRequestId`, project and environment. Use `allProjects: true` for Scratch. An empty list can mean the launch is still in flight. Retrying `oni_thread_launch` can start work if the first request never arrived.
 - Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `oni_thread_list`).
 - **MCP Events (`io.modelcontextprotocol/events`)**: Bots can poll, stream, or subscribe via HTTPS webhooks (up to 1-hour leases; latest 1,000 milestones buffered in memory) for turn, approval, guest, PR watch, and workflow events. For local webhook testing, set `ONICODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on the server.
 
