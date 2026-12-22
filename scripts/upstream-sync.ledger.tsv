@@ -11497,3 +11497,4 @@ cd7033c272	take	fix(web): chat links replace Google's 16px fallback globe with G
 2b1aed3a61	take	fix(web): require Shift for immediate pull request actions (#59943)
 2a1cca405b	take	fix(server): Codex shadow homes open shared SQLite databases in place (#59947)
 cd119abe30	take	fix(chat): show completed commands in past tense (#59920)
+1de2f522e7	take	fix(web): mouse wheel over the thread minimap scrolls like the chat (#59921)
