@@ -12513,3 +12513,4 @@ ce80655ef9	take	fix(terminal-ghostty): link spaced Python paths after a Ruff arr
 b379a1876b	take	fix(test): self-update progress test no longer flakes when the update marker lands during cleanup (#62195)
 ad501c7f86	take	fix(mcp): explain untrusted certificates in Tools settings (#62200)
 3971524765	take	fix(web): show Waiting for awaited commands in background work details (#62161)
+da7dc993f6	take	fix(server): question card answers can get a next-prompt suggestion (#62189)
