@@ -11081,3 +11081,4 @@ e488274998	take	fix(mobile): ruby readings no longer run into the word they anno
 cffefc4b0f	take	fix(mobile): add bottom safe-area padding to iOS KeyboardSheetBody toolbar (#58549)
 34adb059c0	take	fix(web): preserve discarded draft backup when Undo refuses new content (#58564)
 b833fec49a	take	perf(speech): collect read-aloud word offsets in one pass (#58897)
+9351c4ed7a	take	perf(workspace): avoid decoding ASCII prefixes for search highlights (#58898)
