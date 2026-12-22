@@ -12387,3 +12387,4 @@ b9f800f4ac	take	fix(web): rebind speech level meter after seek and stop old trac
 1614aef774	take	fix(server): keep file filters and whitespace when folding non-ASCII search queries (#61846)
 6eda11acd7	take	fix(shared): trackpad swipes over inline HTML renders no longer get lost (#58874)
 8a663f989d	take	fix(terminal-ghostty): link spaced pyright diagnostic paths (#61853)
+8ecac7cf1c	take	fix(shared): honor CSV separator directives after leading blank lines (#61805)
