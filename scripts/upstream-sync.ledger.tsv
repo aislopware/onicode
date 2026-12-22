@@ -11540,3 +11540,4 @@ a280d0299d	take	perf(web): avoid synchronous clientWidth forced layout in usePre
 cea5e0fc0d	take	fix(server): provider updates no longer hang indefinitely when a session is busy (#59792)
 4204d5d77c	take	fix(web): Enter applies custom viewport size in browser device toolbar (#59760)
 3354ca5c7c	take	fix(web): show disabled reason tooltip on Annotate preview button (#59765)
+b7a9cb0125	take	fix(server): skip the empty context handoff after editing a thread's only message (#60061)
