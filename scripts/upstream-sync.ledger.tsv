@@ -11269,3 +11269,4 @@ f9a82a9561	take	perf(web): skip thread details panel renders when only provider 
 a9a6c6546a	take	fix(web): terminal links open the source of a valgrind frame at its line (#59266)
 e9a553a553	take	fix(desktop): Google sign-in in browser tabs gets past the email step again (#45883)
 429af4cfe0	take	fix(server): PR detail falls back when check runs are unreadable (#22987)
+b3ac3e7c09	take	fix(web): terminal links open ksh's bracketed script location at its line (#59270)
