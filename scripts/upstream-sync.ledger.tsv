@@ -11944,3 +11944,4 @@ a8beef1771	take	fix(server): always pass --base-dir in service update recovery c
 098167be2f	take	fix(shared): link bare file paths with GitHub-style line anchors (#60871)
 5d75f23fda	take	fix(server): show Claude skills with bracketed argument hints in the skill picker (#60860)
 e06509db9b	take	test(server): cover regex whitespace with a folder filter (#60874)
+0444621971	take	test(web): cover absolute Graphviz paths with spaces in both folder and file name (#60868)
