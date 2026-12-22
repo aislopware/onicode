@@ -12440,3 +12440,4 @@ c107b68a91	take	test(source-control-gitlab): build the upload secret fixture at 
 8a3cf5cb5a	take	fix(web): undo image annotations on non-Latin keyboard layouts (#61949)
 339d431293	take	fix(terminal-ghostty): open the spaced file of a SwiftLint violation (#61941)
 d8ffbbad3c	take	fix(web): detect Vite CSS preload failures in chunk reload guard (#61948)
+7a37d50d81	take	perf(shared): speed up Open VSX theme package checksum verification (#61957)
