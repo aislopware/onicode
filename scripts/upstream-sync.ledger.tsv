@@ -12674,3 +12674,107 @@ e6bedfe69d	take	perf(mobile-nitro): minute ticks no longer refresh every Home th
 54ecf18e3d	take	fix(forgejo): render emoji shortcodes in pull request comments and descriptions (#62620)
 0283c42bdf	take	fix(web): preserve RTL reading order in thread search results (#48223)
 cdaa4e3e17	take	fix(desktop): detect Linux low power mode for host telemetry (#62557)
+d59d68b206	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/navigation/appLinks.test.ts, apps/mobile-nitro/src/navigation/appLinks.ts
+e5c23a5d33	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/state/composerDrafts.ts
+4b9c478906	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/MessageMarkdown.tsx
+229184ee29	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/newChat/NewChatScreen.tsx, apps/mobile-nitro/src/features/thread/MessageMarkdown.tsx, apps/mobile-nitro/src/features/thread/Timeline.tsx
+e495ae22d1	skip	removed or Onicode-owned files only: docs/operations/05_relay-observability.md, infra/relay/src/environments/ManagedEndpointReaper.ts, infra/relay/src/monitoring.ts, infra/relay/src/runtime.ts and 2 more
+3a714d944d	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridSwipeActionsView.kt, apps/mobile-nitro/Modules/ONIUIKit/src/SwipeActionsView.nitro.ts, apps/mobile-nitro/src/ui/SwipeActions.tsx
+df22e6b94b	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/Composer.tsx
+86ee059565	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/navigation/rootNavigation.ts
+96823e859f	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/files/FilesScreen.tsx, apps/mobile-nitro/src/features/files/fileTree.logic.ts, apps/mobile-nitro/src/features/files/fileTree.test.ts
+6889539fb5	skip	removed or Onicode-owned files only: apps/server/src/cli/feedback.ts
+7e6015659b	skip	removed or Onicode-owned files only: .github/scripts/ci-changes.cjs
+ca53957bd0	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/navigation/appLinks.test.ts, apps/mobile-nitro/src/navigation/appLinks.ts
+ae4a00793f	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/files/FilesScreen.tsx
+1ade47b955	skip	removed or Onicode-owned files only: apps/marketing/public/pfps/calebfahlgren.webp, apps/marketing/public/pfps/d3layd.webp, apps/marketing/public/pfps/gabefletcher.webp, apps/marketing/public/pfps/serhiyhvala.webp and 5 more
+ea4087bb64	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/browser/BrowserPreviewScreen.tsx, apps/mobile-nitro/src/features/devices/DevicePreviewScreen.tsx, apps/mobile-nitro/src/navigation/rootNavigation.ts
+b0280eed1d	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/sendPresentation.ts
+2075a694ab	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/connection/environmentOwnedData.ts, apps/mobile-nitro/src/connection/platform.ts, apps/mobile-nitro/src/state/composerAttachments.ts, apps/mobile-nitro/src/state/composerDrafts.ts and 1 more
+ffa0796301	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridComposerEditorView.kt
+232bf49154	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/devices/shakeDetector.test.ts, apps/mobile-nitro/src/features/devices/shakeDetector.ts
+3dd1fc0488	skip	removed or Onicode-owned files only: apps/mobile-nitro/ios/ReactNitroWidgets/AgentActivityLiveActivity.swift
+7be01f0d78	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/Composer.tsx
+537f36aa61	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/OniMarkdown/android/src/main/java/com/margelo/nitro/app/onimarkdown/HybridOniMarkdownView.kt, apps/mobile-nitro/Modules/OniMarkdown/android/src/main/java/com/margelo/nitro/app/onimarkdown/MarkdownBlocks.kt
+4468f2891d	skip	removed or Onicode-owned files only: apps/server/src/persistence/Migrations.ts
+e5120c3cb6	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/home/HomeScreen.tsx, apps/mobile-nitro/src/features/home/ThreadListRow.tsx, apps/mobile-nitro/src/features/home/ThreadSearchRecents.tsx, apps/mobile-nitro/src/features/issues/IssueScreen.tsx and 7 more
+a96a0ff4fc	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/home/PendingTaskRow.tsx, apps/mobile-nitro/src/state/threadOutbox.ts
+5eeb48e669	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/newChat/NewChatProjectScreen.tsx, apps/mobile-nitro/src/features/newChat/NewChatScreen.tsx
+f3fcc7fb59	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridSwipeActionsView.kt, apps/mobile-nitro/Modules/ONIUIKit/ios/HybridSwipeActionsView.swift
+6c90181c71	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/state/reviewComments.test.ts, apps/mobile-nitro/src/state/reviewComments.ts
+1e5a6954b0	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/home/PendingTaskRow.tsx, apps/mobile-nitro/src/state/newChat.ts, apps/mobile-nitro/src/state/reviewComments.test.ts, apps/mobile-nitro/src/state/reviewComments.ts
+6da2eccc26	skip	removed or Onicode-owned files only: .github/workflows/mobile-fingerprint-check.yml
+ae30aee019	skip	removed or Onicode-owned files only: apps/server/src/guest/GuestShareService.test.ts, apps/server/src/guest/GuestShareService.ts, apps/server/src/guest/http.test.ts, apps/server/src/guest/http.ts
+6ce58947ca	skip	removed or Onicode-owned files only: scripts/notify-discord-release.test.ts, scripts/notify-discord-release.ts
+60941732b6	skip	removed or Onicode-owned files only: .github/VOUCHED.td
+e71d929593	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/files/PdfFilePreview.tsx
+7c52a70af5	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridModalScreen.kt
+c03fe1d421	skip	removed or Onicode-owned files only: .github/workflows/pr-size.yml
+bfff2c4d2c	skip	removed or Onicode-owned files only: packages/shared/src/relayTracing.test.ts, packages/shared/src/relayTracing.ts
+e6dccdfb63	skip	removed or Onicode-owned files only: .github/VOUCHED.td
+ec823bd68b	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/settings/HomeWidgetsScreen.tsx, apps/mobile-nitro/src/features/settings/ScheduledTasksScreen.tsx, apps/mobile-nitro/src/features/thread/composerLocalCommands.ts, apps/mobile-nitro/src/features/workflows/WorkflowStepCard.tsx
+deb2a00802	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridNavigationBarItems.kt, apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/ToolbarSplitSearch.kt, apps/mobile-nitro/Modules/ONIUIKit/ios/HybridNavigationBarItems.swift, apps/mobile-nitro/Modules/ONIUIKit/src/NavigationBarItems.nitro.ts and 3 more
+9c74a73730	skip	removed or Onicode-owned files only: apps/server/src/homeWidgets.test.ts, apps/server/src/homeWidgets.ts
+f137e57e4d	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridVideoPlayerView.kt
+e0b84b83f4	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/ios/HybridComposerEditorView.swift
+39af4a0339	skip	removed or Onicode-owned files only: infra/relay/src/hooks/HookInboxStore.test.ts, infra/relay/src/hooks/HookInboxStore.ts
+f3124f282b	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/modelPicker/modelOptions.test.ts, apps/mobile-nitro/src/features/modelPicker/modelOptions.ts
+bd3134c292	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/state/forge.ts
+bfa29624b8	skip	removed or Onicode-owned files only: infra/relay/src/mobileTelemetry/sourceMap.ts
+2a149a7ecc	skip	removed or Onicode-owned files only: infra/task-cache/src/telemetry.ts
+cae06bef56	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/OniMarkdown/android/src/main/java/com/margelo/nitro/app/onimarkdown/HybridOniMarkdownView.kt, apps/mobile-nitro/Modules/OniMarkdown/android/src/main/java/com/margelo/nitro/app/onimarkdown/MarkdownBlocks.kt, apps/mobile-nitro/Modules/OniMarkdown/ios/HybridOniMarkdownView.swift, apps/mobile-nitro/Modules/OniMarkdown/native/OniNitroMarkdownView.mm and 10 more
+9d568113c1	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/state/forge.ts
+b1105c8d8a	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/intents/intentCatalog.ts
+40ec026ec0	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/git/threadGit.ts
+d206732e81	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/state/composerDrafts.test.ts, apps/mobile-nitro/src/state/threadRun.ts
+6f4685989f	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/widgets/homeWidgets.test.ts, apps/mobile-nitro/src/widgets/homeWidgets.ts
+05e5d92a35	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/intents/intentCatalog.test.ts, apps/mobile-nitro/src/features/intents/intentCatalog.ts
+81a34f243c	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/userMessageText.test.ts, apps/mobile-nitro/src/features/thread/userMessageText.ts
+e1c2f004c1	skip	removed or Onicode-owned files only: apps/server/src/homeWidgets.test.ts, apps/server/src/homeWidgets.ts
+b7f15cc544	skip	removed or Onicode-owned files only: apps/server/src/persistence/Migrations/149_HomeWidgetInlineWorkOutput.ts
+40868f4cfc	skip	removed or Onicode-owned files only: apps/server/src/cloud/ConnectReachability.test.ts, apps/server/src/cloud/ConnectReachability.ts
+5fbbe32474	skip	removed or Onicode-owned files only: apps/server/src/relay/AgentAwarenessRelay.ts
+61805ac419	skip	removed or Onicode-owned files only: .github/VOUCHED.td
+9147bed41a	skip	removed or Onicode-owned files only: apps/server/src/cloud/CloudLink.ts
+6cf9136310	skip	removed or Onicode-owned files only: apps/server/src/cloud/ManagedEndpointRuntime.ts
+95bcb9d9fc	skip	removed or Onicode-owned files only: apps/server/src/mcp/McpGatewayHttp.ts
+b9b53f2239	skip	removed or Onicode-owned files only: apps/server/src/cloud/CloudLink.lifecycle.test.ts, apps/server/src/cloud/CloudLink.ts
+c722aceb8f	skip	removed or Onicode-owned files only: packages/client-runtime/src/relay/managedRelay.ts
+fd2ebf60de	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/Composer.tsx
+f49e1f1163	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/state/newChat.ts, apps/mobile-nitro/src/state/reviewComments.ts
+5e4f37aa06	skip	removed or Onicode-owned files only: apps/web/src/components/ConnectDeviceApprovalCoordinator.tsx
+b9620112da	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/messageImageSource.test.ts, apps/mobile-nitro/src/ui/dataImageUri.ts
+1daac153af	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/state/composerAttachments.ts, apps/mobile-nitro/src/state/threadRun.ts
+498b675a54	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/connection/storage.ts, apps/mobile-nitro/src/features/home/PendingTaskRow.tsx, apps/mobile-nitro/src/features/intents/intentsRuntime.ts, apps/mobile-nitro/src/features/newChat/NewChatScreen.tsx and 3 more
+856c2f596f	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/platform/webSocketConnection.test.ts, apps/mobile-nitro/src/platform/webSocketConnection.ts
+50c3986cb8	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/state/composerDrafts.test.ts, apps/mobile-nitro/src/state/composerDrafts.ts, apps/mobile-nitro/src/state/reviewComments.test.ts and 2 more
+7a8c9769b6	skip	removed or Onicode-owned files only: apps/server/src/cloud/ManagedEndpointRuntime.test.ts, apps/server/src/cloud/ManagedEndpointRuntime.ts
+316a438917	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/pull-requests/pullRequestList.ts
+3f4e5a2182	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/settings/licenses.test.ts, apps/mobile-nitro/src/features/settings/licenses.ts
+5d4d629267	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/state/composerDrafts.test.ts, apps/mobile-nitro/src/state/composerDrafts.ts, apps/mobile-nitro/src/state/threadRun.ts
+7170b6bf34	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/settings/ArchiveScreen.tsx
+e5c68b8611	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/ios/BottomChrome.swift, apps/mobile-nitro/Modules/ONIUIKit/ios/HybridKeyboardInsetView.swift, apps/mobile-nitro/Modules/ONIUIKit/ios/HybridOniUIKit.swift, apps/mobile-nitro/Modules/ONIUIKit/ios/ToastView.swift
+9bc9fab6da	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/ToolbarSplitSearch.kt
+c0c3ee252e	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/markdown/Markdown.tsx, apps/mobile-nitro/src/features/thread/ThreadWorkspaceSheet.tsx, apps/mobile-nitro/src/features/thread/Timeline.tsx
+b6922a1c3d	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridOniUIKit.kt
+7fc5165c6d	skip	removed or Onicode-owned files only: apps/server/src/cloud/CliState.test.ts, apps/server/src/cloud/CliState.ts, apps/server/src/cloud/CloudLink.lifecycle.test.ts, apps/server/src/cloud/CloudLink.test.ts and 3 more
+b9a1b43f33	skip	removed or Onicode-owned files only: apps/server/src/cloud/HostEnrollment.test.ts, apps/server/src/cloud/HostEnrollment.ts
+19a68ece0e	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/Timeline.tsx, apps/mobile-nitro/src/features/thread/userMessageText.test.ts, apps/mobile-nitro/src/features/thread/userMessageText.ts
+9b254e6c24	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/files/AttachmentScreen.tsx
+1883674bfa	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridModalScreen.kt
+2f1109e0f6	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/platform/globals.ts
+c7e5c880c6	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/files/FilePreviews.tsx
+f7b84473eb	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/navigation/appLinks.test.ts, apps/mobile-nitro/src/navigation/appLinks.ts
+8323f74ca0	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/settings/crashLog.logic.test.ts, apps/mobile-nitro/src/features/settings/crashLog.ts
+1db2b96a77	skip	removed or Onicode-owned files only: apps/mobile-nitro/Modules/OniMarkdown/scripts/vendor.sh, apps/mobile-nitro/scripts/native-fingerprint.test.ts, apps/mobile-nitro/scripts/native-fingerprint.ts
+171a4724f7	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/modelPicker/ModelPicker.tsx, apps/mobile-nitro/src/features/modelPicker/ProviderIcon.tsx, apps/mobile-nitro/src/features/modelPicker/modelOptions.test.ts, apps/mobile-nitro/src/features/modelPicker/modelOptions.ts and 2 more
+98210518c5	skip	removed or Onicode-owned files only: apps/mobile-nitro/scripts/native-fingerprint.test.ts, apps/mobile-nitro/scripts/native-fingerprint.ts
+a1a0084034	skip	removed or Onicode-owned files only: packages/shared/src/relayClient.ts
+75e0801736	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/thread/ThreadWorkspaceSheet.tsx
+c3e39eab76	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/browser/LocalPreviewScreen.tsx
+68cc9936ed	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/ui/ScrollPage.tsx
+468acfa291	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/home/HomeScreen.tsx
+9841649a4f	skip	removed or Onicode-owned files only: apps/web/src/cloud/linkEnvironment.ts, apps/web/src/cloud/relayFailureReason.ts
+8d45ecd74a	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/review/ChangedFilesInspectorPane.tsx
+6ca92188f8	skip	removed or Onicode-owned files only: apps/server/src/persistence/reconcileV2PreviewMigration.test.ts
+7249b0aff7	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/newChat/NewChatScreen.tsx, apps/mobile-nitro/src/features/newChat/ProjectCloneBanner.tsx, apps/mobile-nitro/src/state/newChat.ts
