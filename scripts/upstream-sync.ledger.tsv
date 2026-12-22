@@ -11654,3 +11654,4 @@ b5466a74df	take	fix(web): right-to-left titles keep their opening words in the r
 269087b401	take	fix(web): virtual provider skills omit View instructions (#60340)
 4c252e47c3	take	fix(mobile): a new thread keeps its project and model across a tab switch on iPad (#60335)
 f3ea8dfc14	take	fix(web): terminal links open a Graphviz error file at its line (#60364)
+f9f0c5de4b	take	perf(web): skip timeline user message and move row renders on unrelated environment updates (#60357)
