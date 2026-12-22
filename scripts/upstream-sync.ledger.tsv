@@ -11574,3 +11574,4 @@ fd603003fc	take	perf(provider-acp): memoize process depths and avoid re-sorting 
 b77d8fd212	take	perf(web): EPUB preview skips absent SVG attributes before checking the allowlist (#60165)
 dec4dcdbf9	take	perf(server): decode Claude marketplace entries once per discovery (#60162)
 89e1caddf8	take	perf(effect-acp): decode session updates against only the members that can match (#60172)
+3419a689e7	take	perf(server): rare-word message search no longer scans every thread (#60176)
