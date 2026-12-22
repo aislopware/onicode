@@ -11365,3 +11365,4 @@ a1d77f27bb	take	fix(server): keep commas inside quoted ETags in If-None-Match (#
 666ad4e236	take	fix(client-runtime): archived delegate children leave the Subagents list (#59627) (omitted: apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx)
 e5fc2fc732	take	fix(web): terminal links open Node frames under colon-named folders at their full path (#59629)
 aa872b190a	take	fix(mobile): switching tabs with the new-chat project picker open no longer crashes (#49701)
+bfb5f72fbb	take	fix(server): keep the edited interval when a scheduled run is interrupted (#59520)
