@@ -11367,3 +11367,4 @@ e5fc2fc732	take	fix(web): terminal links open Node frames under colon-named fold
 aa872b190a	take	fix(mobile): switching tabs with the new-chat project picker open no longer crashes (#49701)
 bfb5f72fbb	take	fix(server): keep the edited interval when a scheduled run is interrupted (#59520)
 0ad0286eb2	take	perf(web,mobile): skip secret request card renders on unrelated server config updates (#59464) (omitted: apps/mobile-nitro/src/features/thread/AgentRequestCards.tsx)
+3a4f89e93e	take	fix(server): keep literal percent escapes in download filenames (#59572)
