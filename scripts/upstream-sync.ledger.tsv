@@ -12112,3 +12112,4 @@ e7205ab9f8	take	perf(web): reuse queued diff comment relocations across Diff pan
 a0138b02ba	take	fix(server): include resolved overview threads in review guide settled review (#61303)
 898029a430	take	fix(shared): clean leftover delimiters and dashes when pairing VS Code themes (#61310)
 90bbfeb06b	take	perf(server): store freshly decoded tool progress without encoding it again (#61295)
+270ed1df96	take	fix(shared): keep SSH and HTTPS available for Azure DevOps remotes ending in a slash (#61300)
