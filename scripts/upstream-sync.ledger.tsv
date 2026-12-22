@@ -12429,3 +12429,4 @@ d8e63ce349	take	fix(terminal-ghostty): link spaced Octave error paths at their l
 c2cee8045e	take	perf(client-runtime): decode cached mobile thread items in one pass (#61926)
 8ae20eace2	take	fix(server): expose Content-Encoding in CORS response headers (#61922)
 64781b28b6	take	fix(terminal-ghostty): link the spaced file of a RuboCop offense (#61916)
+c107b68a91	take	test(source-control-gitlab): build the upload secret fixture at runtime so secret scanners pass (#61938)
