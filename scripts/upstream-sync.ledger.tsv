@@ -12259,3 +12259,4 @@ aa893fc2cc	take	fix(web): show provider sign-in progress on the Welcome screen (
 e951d0e8a5	take	fix(server): a thread attaching to a shared session keeps it from idling out (#61602)
 9655c02e2f	take	fix(web): allow attachments up to 2 GiB on direct LAN connections (#61615)
 13947a5081	take	fix(shared): read full stdout when probing Zed version (#61568)
+c18d2abb1f	take	fix(shared): map macOS US Option+Shift letter glyphs in shortcut matching (#61567)
