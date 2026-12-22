@@ -11177,3 +11177,4 @@ c45d039c33	take	fix(shared): preserve earlier output when a command moves to a b
 c0f5bc92f6	take	perf(workspace): reuse directory ignore decisions within a Git search (#59070)
 5a98ec1e9e	take	fix(shared): preview .bicep attachments as text (#59067)
 d20f7f79f6	take	perf(workspace): reuse buffered lines for adjacent grep matches (#59073)
+802ac612a0	take	perf(web): skip chat composer renders on unrelated server config updates (#59065)
