@@ -12446,3 +12446,4 @@ e9bb7d29f6	take	perf(search): skip Markdown parsing for signed timing logs (#619
 ee04a98781	take	fix(web): keep joined emoji whole in right-to-left Word previews (#61956)
 977934460c	take	fix(terminal-ghostty): link spaced spec paths on RSpec rerun lines (#61967)
 bf26d60645	take	perf(shared): skip directive traversal without Codex markers (#61987)
+dafcb3d471	take	fix(server): clear cached MCP session on ACP stdio bridge re-initialize (#61952)
