@@ -11120,3 +11120,4 @@ fd984a5221	take	fix(web): keep right-panel tab controls clickable in macOS fulls
 eab4a27cb2	take	feat: offer to move heavy threads off an overloaded machine (#46872) (omitted: apps/mobile-nitro/src/connection/runtime.ts, apps/mobile-nitro/src/features/home/HostPressurePill.tsx)
 011236d964	take	fix(server): preserve equation accents in Word and PowerPoint text (#58971)
 e2e3d179da	take	perf(web): skip settings model picker renders when only provider check times change (#58960)
+8514e45b25	take	fix(server): keep separate SVG labels distinct in EPUB attachment text (#58984)
