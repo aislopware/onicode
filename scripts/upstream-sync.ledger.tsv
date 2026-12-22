@@ -11917,3 +11917,4 @@ b082c8812c	take	fix(server): keep confirming thread handoff fenced on link or au
 88dd2b8920	take	fix(server): keep handoff pending uploads until thread import commits (#59535)
 2be0b173ce	take	fix(web): reset archive list scroll on folder navigation (#60815)
 8d394896d6	take	fix(server): show Symbol-font characters in Excel rich-text cells (#60829)
+0f556663a1	take	perf(forgejo): fetch comments and linked pull requests concurrently in getIssue (#60827)
