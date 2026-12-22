@@ -11993,3 +11993,4 @@ ffaf109b56	take	fix(web): removing an attachment mid-paste no longer drops the p
 256c036d34	take	fix(server): retried rejected attachment send reports the original rejection (#61045)
 3b749dc6e0	take	fix(devices): stopping a remote device hub keeps its record when the hub survives SIGKILL (#61039)
 9cd4c72282	take	fix(web): keep the active command row readable in dark custom themes (#61036)
+fd36a439f0	take	fix(web): Copy snapshot and Copy code buttons announce Copied after copying (#61043)
