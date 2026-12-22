@@ -12256,3 +12256,4 @@ a824de05e4	take	fix(forgejo): ignore null entries in requested_reviewers when li
 a32321ec40	take	fix(shared): keep the line break in a copied details summary (#61562)
 ae107c3bcf	take	perf(server): look up startless Electron roots by identity key (#61563)
 aa893fc2cc	take	fix(web): show provider sign-in progress on the Welcome screen (#61596)
+e951d0e8a5	take	fix(server): a thread attaching to a shared session keeps it from idling out (#61602)
