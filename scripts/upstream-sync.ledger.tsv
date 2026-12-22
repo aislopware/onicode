@@ -11328,3 +11328,4 @@ e285baaacb	take	test(workflows): let time pass across a restart in the workflow 
 ebb97af153	take	fix(server): wake PR watches when CI finishes without a host event (#59386)
 42bf1b5647	take	perf(web): skip HTML render frame renders on unrelated server config updates (#59371)
 2e370738a5	take	fix(web): theme follows an OS appearance change made before the first subscriber (#59449)
+fea2135bd0	take	fix(desktop): recognize PATH aliases to the installed WSL launcher (#59400)
