@@ -12278,3 +12278,4 @@ bad5d26a5b	take	fix(server): usage scans treat incomplete zstd transcripts as fa
 5e8c1d23ac	take	perf(server): skip unneeded lookups when linking created pull requests (#61600)
 921bd0efd6	take	fix(claude): threads follow the model Claude Code uses when the organization restricts the pick (#61609)
 8bf648c0d4	take	fix(client-runtime): unstarted threads with deleted providers send with the default (#61581)
+d5e481b55b	take	fix(server): ONICODE_LOG_LEVEL=debug no longer crashes the server at startup (#61630)
