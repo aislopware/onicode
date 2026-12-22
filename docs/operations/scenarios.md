@@ -7,7 +7,7 @@ and repeatable. Together the desktop scenarios are the desktop app's end-to-end 
 is also the proof for a bug fix: it fails on the base commit and passes on the fix.
 
 The harness is upstream t3code's, with its browser target replaced by the desktop app, so an
-upstream scenario ports through `scripts/upstream-sync.ts` like any other file. Keep it that way:
+upstream scenario merges through `scripts/upstream-sync.ts` like any other file. Keep it that way:
 a scenario that came from upstream changes only where Onicode's app differs.
 
 Scenarios live in [`scripts/scenarios`](../../scripts/scenarios) as `*.e2e.ts`. e2e is the

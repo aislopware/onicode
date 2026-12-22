@@ -8469,6 +8469,18 @@
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
   "b80b9f86f2172c46": "Wszystkie projekty",
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "few": [["hidden"], " ukryte"],
+        "many": [["hidden"], " ukrytych"],
+        "one": [["hidden"], " ukryty"],
+        "other": [["hidden"], " ukrytych"]
+      }
+    ]
+  ],
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
@@ -13433,7 +13445,6 @@
   "9d82ebf35bfb4043": "Nic się tutaj jeszcze nie stało.",
   "72676bb6ee0259c2": "Stan",
   "b41dac24853bef0c": "Udział",
-  "5bcb1854d06fdb27": [["hidden"], " ukrytych"],
   "e339f34bb2e4ad66": "Dowolny",
   "2b234896c0ffea22": [
     [
@@ -14407,7 +14418,18 @@
       }
     ]
   ],
-  "ddadb39f4b251309": [["count"], "+ plików"],
+  "4b385e7de73cb88a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], "+ pliki"],
+        "many": [["count"], "+ plików"],
+        "one": [["count"], "+ plik"],
+        "other": [["count"], "+ plików"]
+      }
+    ]
+  ],
   "f192df1431dc553d": ["przeglągnięto w ", ["app"]],
   "b220feac2662ad6e": "przeglągnięto",
   "5ed25b84783d8069": "Te znaczniki są przechowywane tutaj, a nie na hoście",
@@ -19014,6 +19036,7 @@
       {
         "few": [["count"], " ukryte"],
         "many": [["count"], " ukrytych"],
+        "one": [["count"], " ukryty"],
         "other": [["count"], " ukrytych"]
       }
     ]
@@ -21820,9 +21843,9 @@
       "sessions",
       "plural",
       {
-        "few": [["sessions"], " sesje"],
+        "few": [["sessions"], " sesji"],
         "many": [["sessions"], " sesji"],
-        "one": [["sessions"], " sesja"],
+        "one": [["sessions"], " sesji"],
         "other": [["sessions"], " sesji"]
       }
     ],

@@ -586,6 +586,9 @@ const migrationEntries = [
   [210, "GuestShareLookupIndex", () => import("./Migrations/210_GuestShareLookupIndex.ts")],
   [211, "DropColdPayloads", () => import("./Migrations/211_DropColdPayloads.ts")],
   [212, "AlignUpstreamSchema", () => import("./Migrations/212_AlignUpstreamSchema.ts")],
+  [213, "DeletedThreadIndex", () => import("./Migrations/213_DeletedThreadIndex.ts")],
+  [214, "RunProviderInstanceIndex", () => import("./Migrations/214_RunProviderInstanceIndex.ts")],
+  [215, "WorkflowStepThreadIndexes", () => import("./Migrations/215_WorkflowStepThreadIndexes.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
