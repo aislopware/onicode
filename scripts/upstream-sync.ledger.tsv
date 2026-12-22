@@ -11894,3 +11894,4 @@ f4d3199cbb	take	fix(mobile-nitro): re-check attachment cap before committing pas
 a84a7d40ce	take	fix(web): format all context token counts with the active locale digits (#60777)
 dea9d7332e	take	fix(clients): preserve concurrent and saved PR reaction toggles across stale polls (#59543) (omitted: apps/mobile-nitro/src/features/forge/ReactionPills.tsx)
 684d00bd90	take	perf(azure-devops): fetch iterations, policy checks, and labels concurrently in getChangeRequest (#60790)
+d5df7f7445	take	fix(web): skip preview when a terminal script write is cancelled (#60668)
