@@ -12498,3 +12498,4 @@ c9704d2f30	take	fix(client-runtime): provider picker stays unlocked after an MCP
 9aa95653c1	take	fix(server): omit stray colons in notebook error summaries (#62119)
 54a1740e9d	take	fix(web): command palette preloads the linked items panel on hover and ArrowDown after typing (#62143)
 2868280376	take	fix(web): gdb breakpoint Windows source paths with a space link whole (#62109)
+75cc64e48d	take	fix(server): read EPUBs with whitespace around the package path (#62118)
