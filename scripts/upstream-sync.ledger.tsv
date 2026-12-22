@@ -11091,3 +11091,4 @@ e9e30e9811	take	fix(server): keep sums, products and integrals in Word and Power
 ec71cfd1fc	take	fix(speech): keep duplicate hints from displacing dictionary terms (#58904)
 d9108a3d1a	take	perf(server): skip temporary arrays when finding model switches (#58895)
 26c673dcb7	take	perf(web): resolve shortcut menu labels once per command during sorting (#58903)
+60c3797527	take	fix(desktop): prevent double-press Cmd+Q from bypassing Hold to Quit (#58552)
