@@ -12284,3 +12284,4 @@ bdca8190c7	take	fix(terminal-ghostty): link spaced Lua script paths in errors an
 89bf2d468d	take	fix(contracts): preserve edge spaces in source control lookup and publish cwd (#61642)
 ab8fb2af94	take	fix(mobile): secret cards offer providers only when the secretProviders flag is on (#61676) (omitted: apps/mobile-nitro/src/features/thread/AgentRequestCards.tsx, apps/mobile-nitro/src/features/thread/ComposerSecretSheet.tsx)
 b4b620e144	take	fix(shared): strip internal attachment path lines from displayed question answers (#61639)
+8df2462e61	take	perf(web): reuse per-file patch queries while scrolling large Git diffs (#61683)
