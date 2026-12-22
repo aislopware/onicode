@@ -43,6 +43,7 @@ import {
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@onicode/client-runtime/scheduled-task-webhook";
+import { scheduledTaskDefaultModel } from "@onicode/client-runtime/scheduled-task-model";
 import { scheduledTaskWorktreeBaseRef } from "@onicode/client-runtime/scheduled-task-worktree";
 import {
   nextLocalHour,
@@ -92,7 +93,6 @@ import {
   changeDraftProject,
   editDraft,
   parseIntervalMinutes,
-  scheduledTaskDefaultModel,
   scheduleFromDraft,
   unbindDraftFromThread,
   type ScheduledTaskDraft as Draft,
