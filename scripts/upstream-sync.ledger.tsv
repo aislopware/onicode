@@ -12579,3 +12579,4 @@ accb1d6e92	take	fix(server): threads no longer fail to start when several new wo
 6f4d140db2	take	perf(web): specialize 8-bit TIFF pixel packing in image decode worker (#62413)
 1fbf32ea29	take	perf(server,web,mobile): large diffs no longer load one file at a time (#62390) (omitted: scripts/scenarios/changes-respects-scrolling-while-restoring.e2e.ts)
 f98bd23190	take	perf(web): Safari no longer stutters with many threads in the sidebar (#62373)
+d8fa9e2531	take	perf(web): a finger scroll of the sidebar no longer starts a thread drag (#62386)
