@@ -11675,3 +11675,4 @@ ba153b80c2	take	fix(web): Issues label and assignee filters list every choice, n
 d675db089e	take	fix(web): hide Latest turn in the Diff scope menu before any turn completes (#60417)
 ceb89b5917	take	fix(web): Maintenance no longer warns about restart continuation while config loads (#60405)
 1899c60764	take	fix(web): source control settings show loading while server config arrives (#60415)
+bada96fa91	take	fix(web): escaped brackets in PR bodies no longer render as math (#60422)
