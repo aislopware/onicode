@@ -11590,3 +11590,4 @@ c449ee317b	take	perf(shared): find the PNG in screenshot output with a native by
 cd5f3b4644	take	fix(server): resolve review comment ranges once per diff page (#60166)
 d44c01c823	take	fix(chat): keep unread steers below ongoing work (#60218)
 78e17ec5e1	take	fix(server): pull_request_read counts only successful checks as passed (#60199)
+6405ae8007	take	perf(desktop): Safari cookie import checks record overlaps in O(N log N) (#60217)
