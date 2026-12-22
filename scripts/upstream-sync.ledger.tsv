@@ -11391,3 +11391,4 @@ a3f1d1a1d8	take	fix(usage): reject negative reported costs instead of subtractin
 2dd50c9573	take	fix(terminal-ghostty): link spaced source paths in glibc assert lines (#59704)
 7fbee5fe9e	take	perf(web): skip open-in picker renders on unrelated environment config updates (#59681)
 7391f5ddcd	take	fix(server): retry delegated completion wakes that fail before prompt delivery (#59705)
+14eac9e4a1	take	fix(web): file, folder, search, and branch pickers show accurate pending feedback (#47892)
