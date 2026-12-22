@@ -11433,3 +11433,4 @@ c51f90080d	take	fix(mobile): use row-hover token for RecentSearchList press feed
 a25ba6ce7f	take	perf(server): add covering partial index for provider thread nativeId ownership lookup (#59796) (omitted: apps/server/src/persistence/Migrations.test.ts, apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 bc53b79c22	take	fix(web): Cmd/Ctrl+C copies spreadsheet preview cells on non-Latin layouts (#59790)
 fb5ec11e98	take	fix(server): keep task list checkboxes in EPUB text (#59811)
+9f58828d16	take	fix(web): group names pasted with a tab can be saved (#59797)
