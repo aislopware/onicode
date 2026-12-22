@@ -11902,3 +11902,4 @@ b03898f0f2	take	fix(web): keep the start of RTL profile names visible in browser
 d7449c9349	take	fix(web): display math inside right-to-left blocks no longer renders garbled (#60799)
 91e863f9e9	take	fix(web): retain failed plain split-write abort recovery (#59606)
 29d5adbaa5	take	fix(server): read notebook Markdown and equations when placeholders end in newlines (#60805)
+0db66bc2b5	take	fix(server): accept M4A audio files with 64-bit ISO box sizes (#60802)
