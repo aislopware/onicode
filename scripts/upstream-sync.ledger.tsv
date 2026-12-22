@@ -12145,3 +12145,4 @@ e4a6a950fe	take	perf(terminal): skip tool diagnostic and URL scans whose markers
 f2d270310b	take	perf(client-runtime): keep single-row shell replacements through mounted thread families (#61363)
 16fa5e0474	take	perf(client): narrow useEnvironments atom subscriptions on web and mobile (#61356)
 4ecd565be6	take	fix(web): format subagent tooltip previews consistently with subagent rows (#61366)
+788f2986f8	take	perf(client-runtime): use native DecompressionStream for unencrypted ZIP previews (#61345)
