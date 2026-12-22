@@ -12354,3 +12354,4 @@ fd35a1d598	take	fix(muse): turns start when a tracked folder sits behind a junct
 f3233708c2	take	fix(server): delegated-task notices lead with the title, not the node id (#39034)
 3419565c64	take	fix(server): a non-Codex binary at the Codex path no longer reports its version (#40788)
 ff691f24ac	take	fix(server): preview tabs reach loopback servers from public pages (#39717)
+45f65827df	take	fix(mobile): Android composer drag at a scroll limit no longer selects text (#35722)
