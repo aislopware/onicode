@@ -11619,3 +11619,4 @@ b5b9a38d6a	take	fix(opencode): new OpenCode 2 threads start on OpenCode's defaul
 e16894503f	take	fix(web): right-to-left image annotation labels read in order (#60277)
 98d14a5f7f	take	fix(shared): keep status labels when ANSI commands tab forward (#60288)
 5ce2886be3	take	fix(web): audio chips play on the first click after their link renews (#59867)
+69db1177cb	take	perf(web): avoid repeatedly shifting Markdown siblings during expansion (#60280)
