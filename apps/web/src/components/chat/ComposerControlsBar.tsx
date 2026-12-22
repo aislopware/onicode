@@ -22,7 +22,14 @@ import {
   type ServerSettings,
   type ThreadAccountRouting,
 } from "@onicode/contracts";
+import {
+  resolveMemberHealthStatus,
+  resolveNextTurnMember,
+  resolveThreadAccountRoute,
+} from "@onicode/client-runtime/state/provider-pool-ui";
 import { buildModelPickerPoolIndex } from "./modelPickerPools";
+import { usePoolMemberText } from "../settings/usePoolMemberText";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import type { EffortDisplay } from "@onicode/contracts/settings";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
@@ -209,23 +216,56 @@ export function ComposerControlsBar(props: {
   const activeInstanceEntry = providerInstanceEntries.find(
     (entry) => entry.instanceId === pickerActiveInstanceId,
   );
-  const isAutoInActivePool =
-    activePoolItem !== undefined &&
-    ((accountRouting?.mode === "auto" && accountRouting.poolId === activePoolItem.poolId) ||
-      (activePoolItem.pool.mode !== "manual" &&
-        !(accountRouting?.mode === "pinned" && accountRouting.poolId === activePoolItem.poolId)));
+  const accountRoute = resolveThreadAccountRoute({
+    pools: poolIndex.pools,
+    providers: providerInstanceEntries.map((entry) => entry.snapshot),
+    instanceId: pickerActiveInstanceId,
+    accountRouting,
+  });
+  const isAutoInActivePool = activePoolItem !== undefined && accountRoute.mode === "auto";
   // Hide account chrome in Auto mode so users pick models without thinking about accounts;
   // show the account name + color dot only when explicitly pinned.
   const accountBadge =
     activePoolItem !== undefined && activeInstanceEntry !== undefined && !isAutoInActivePool
       ? activeInstanceEntry.displayName
       : null;
-  const accountTooltipDetail =
-    activePoolItem !== undefined && activeInstanceEntry !== undefined
-      ? isAutoInActivePool
-        ? gt`Auto · ${{ account: activeInstanceEntry.displayName }}`
-        : gt`Pinned · ${{ account: activeInstanceEntry.displayName }}`
-      : null;
+  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+  const memberText = usePoolMemberText(nowMs);
+  const accountTooltipDetail = (() => {
+    if (activePoolItem === undefined || activeInstanceEntry === undefined) return null;
+    const selection = {
+      instanceId: pickerActiveInstanceId,
+      model: selectedModelForPickerWithCustomFallback,
+    };
+    const next = resolveNextTurnMember({
+      route: accountRoute,
+      selection,
+      providers: providerInstanceEntries.map((entry) => entry.snapshot),
+      nowMs,
+      isNewThread: routeKind === "draft",
+    });
+    const nextInstanceId = next?.instanceId ?? pickerActiveInstanceId;
+    const nameOf = (instanceId: ProviderInstanceId) =>
+      providerInstanceEntries.find((entry) => entry.instanceId === instanceId)?.displayName ??
+      instanceId;
+    const running = routeKind === "draft" ? null : (activeThreadModelSelection?.instanceId ?? null);
+    const account = nameOf(nextInstanceId);
+    // Why the account a message was meant for cannot take it, moved or not.
+    const member = accountRoute.pool?.members.find(
+      (candidate) => candidate.instanceId === pickerActiveInstanceId,
+    );
+    const blocked =
+      member && memberText.status(resolveMemberHealthStatus(member, nowMs, selection.model));
+    const route =
+      running !== null && running !== nextInstanceId
+        ? gt`Running on ${{ account: nameOf(running) }} · next message: ${{ next: account }}`
+        : isAutoInActivePool
+          ? gt`Auto · ${{ account }}`
+          : gt`Pinned · ${{ account }}`;
+    return blocked && routeKind !== "draft"
+      ? gt`${{ route }} · ${{ account: activeInstanceEntry.displayName }}: ${{ reason: blocked }}`
+      : route;
+  })();
   const triggerDetailWithAccount =
     [accountTooltipDetail, effort.detail].filter(Boolean).join(" · ") || null;
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
@@ -259,6 +299,7 @@ export function ComposerControlsBar(props: {
       {...(settings ? { settings } : {})}
       {...(projectId !== undefined ? { projectId } : {})}
       {...(accountRouting !== undefined ? { accountRouting } : {})}
+      isNewThread={routeKind === "draft"}
       {...(onAccountRoutingChange ? { onAccountRoutingChange } : {})}
       {...(accountBadge ? { accountBadge } : {})}
       hideInstanceBadge={isAutoInActivePool}

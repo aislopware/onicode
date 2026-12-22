@@ -159,6 +159,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
 } from "@onicode/shared/composerContextReferences";
+import { draftModelSelectionApplies, threadHasStarted } from "../../lib/chatThreadActions";
 import {
   draftFanoutSelectionsAtom,
   draftSendState,
@@ -890,10 +891,14 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
     } = sendCtx;
-    // Capture routing alongside the model pick before any attachment uploads await.
-    const outgoingAccountRouting = useComposerDraftStore
-      .getState()
-      .getComposerDraft(composerDraftTarget)?.accountRouting;
+    // Capture the pick and its routing before any attachment uploads await.
+    const draftAtSend = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const pickAtSend =
+      draftAtSend?.activeProvider &&
+      draftModelSelectionApplies(draftAtSend, threadHasStarted(activeThread))
+        ? draftAtSend.modelSelectionByProvider[draftAtSend.activeProvider]
+        : undefined;
+    const outgoingAccountRouting = pickAtSend ? draftAtSend?.accountRouting : undefined;
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
@@ -1657,6 +1662,9 @@ export function useComposerSend(input: ComposerSendInput) {
             idleCompaction: "onReturn",
           },
           modelSelection: ctxSelectedModelSelection,
+          ...(outgoingAccountRouting !== undefined
+            ? { accountRouting: outgoingAccountRouting }
+            : {}),
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           waitForSession: true,
@@ -1784,6 +1792,10 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        // The server has the pick now and may run it on another account of the pool.
+        if (pickAtSend && typeof composerDraftTarget !== "string") {
+          useComposerDraftStore.getState().releaseModelSelection(composerDraftTarget, pickAtSend);
+        }
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

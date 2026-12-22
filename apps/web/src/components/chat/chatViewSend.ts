@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type ScopedThreadRef,
+  type ThreadAccountRouting,
   type ThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@onicode/contracts";
@@ -65,8 +66,12 @@ import { formatInlineContextReference } from "@onicode/client-runtime/composer-e
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
+/** A model of a multiple-model send, with how its account was chosen. */
+export type FanoutModelSelection = ModelSelection & {
+  readonly accountRouting?: ThreadAccountRouting | null;
+};
 export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
-  Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
+  Atom.make<ReadonlyArray<FanoutModelSelection> | null>(null).pipe(Atom.keepAlive),
 );
 const draftSendStateByRouteKey = new Map<
   string,
@@ -438,6 +443,7 @@ export function restoreComposerDraft(
 
 export interface MultipleModelTarget {
   readonly selection: ModelSelection;
+  readonly accountRouting?: ThreadAccountRouting | null;
   readonly text: string;
 }
 
@@ -447,7 +453,7 @@ export interface MultipleModelTarget {
  */
 export function resolveMultipleModelTargets(
   input: {
-    readonly selections: ReadonlyArray<ModelSelection>;
+    readonly selections: ReadonlyArray<FanoutModelSelection>;
     readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly messageText: string;
   },
@@ -475,6 +481,9 @@ export function resolveMultipleModelTargets(
       promptInjectionState: getComposerPromptInjectionState(messageText),
     });
     return {
+      ...(selection.accountRouting === undefined
+        ? {}
+        : { accountRouting: selection.accountRouting }),
       selection: createModelSelection(
         selection.instanceId,
         selection.model,

@@ -2,6 +2,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ResolvedKeybindingsConfig,
+  type ServerProvider,
 } from "@onicode/contracts";
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -59,6 +60,68 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
     </>
   );
 }
+
+it("shows why an account is closed and which one an Auto thread uses next", async () => {
+  vi.setSystemTime("2026-12-12T10:00:00.000Z");
+  using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
+  const checkedAt = "2026-12-12T09:59:00.000Z";
+  const resetsAt = "2026-12-12T11:30:00.000Z";
+  const account = (id: string, displayName: string, usedPercent: number): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(id),
+    driver: ProviderDriverKind.make("antigravity"),
+    displayName,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated", type: "oauth-personal", email: `${id}@example.com` },
+    checkedAt,
+    models: [{ slug: "gemini-4-neon", name: "Gemini", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt,
+      windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent, resetsAt }],
+    },
+  });
+  const providers = [account("antigravity", "Personal", 100), account("antigravity-2", "Work", 20)];
+  const onAccountRoutingChange = vi.fn();
+  await using _screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={providers[0]!.instanceId}
+      model="gemini-4-neon"
+      lockedProvider={null}
+      instanceEntries={deriveProviderInstanceEntries(providers)}
+      accountRouting={null}
+      onAccountRoutingChange={onAccountRoutingChange}
+      modelOptionsByInstance={
+        new Map(
+          providers.map((provider) => [
+            provider.instanceId,
+            [{ slug: "gemini-4-neon", name: "Gemini" }],
+          ]),
+        )
+      }
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  // No stored routing on a pool that is not manual is Auto, on the server too.
+  await expect.element(page.getByRole("radio", { name: "Auto, next message: Work" })).toBeChecked();
+  await expect
+    .element(page.getByRole("radio", { name: /Personal, Limit reached · resets in 1h/ }))
+    .toBeInTheDocument();
+  await expect.element(page.getByRole("radio", { name: "Work, 80% left" })).toBeInTheDocument();
+
+  await page.getByText("Work", { exact: true }).click();
+  expect(onAccountRoutingChange).toHaveBeenCalledWith(
+    expect.objectContaining({ mode: "pinned" }),
+    providers[1]!.instanceId,
+    "gemini-4-neon",
+  );
+});
 
 it("keeps composition keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);

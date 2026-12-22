@@ -47,7 +47,10 @@ import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
-import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
+import {
+  retargetDraftAccountRouting,
+  seedDraftModelSelection,
+} from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
 interface DraftEnvironmentRoutingInput {
@@ -359,6 +362,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           branch,
         }),
       );
+      if (moved) retargetDraftAccountRouting(draftId, projectRef);
       return true;
     });
   };
@@ -397,6 +401,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       ...(base === null ? {} : { branch: base }),
     });
     if (changesProject(draft, projectRef)) {
+      retargetDraftAccountRouting(draftId, projectRef);
       const current = { envMode: draft.envMode, startFromOrigin: draft.startFromOrigin };
       const workspace = readDestinationWorkspace(draft, projectRef);
       trackPendingWorkspaceDefault(
@@ -632,7 +637,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         });
       }
       if (moved) {
-        useComposerDraftStore.getState().setAccountRouting(draftId, undefined);
+        retargetDraftAccountRouting(draftId, projectRef);
         seedDraftModelSelection(draftId, projectRef);
       }
     };

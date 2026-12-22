@@ -7,10 +7,10 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
-  accountStripHeadroom,
+  autoRoutesPastAccount,
   buildModelPickerPoolIndex,
-  hasAutoEligibleModelSupport,
   hasEligibleAutoMember,
+  poolAccountChoice,
   resolveAutoPoolTargetInstanceId,
   resolvePoolStickyModelOptions,
   resolvePoolTargetInstanceId,
@@ -86,78 +86,130 @@ describe("modelPickerPools", () => {
     expect(index.poolItemByInstanceId.get(paidApi.instanceId)).toBeUndefined();
   });
 
-  it("resolves pool target instance for Auto vs explicit pin and reports model-family Antigravity headroom", () => {
-    const agy1 = makeProvider({
-      instanceId: "antigravity",
+  const agy = (id: string, email: string, overrides: Partial<ServerProvider> = {}) =>
+    makeProvider({
       driver: "antigravity",
-      displayName: "Personal",
-      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
+      displayName: email,
+      auth: { status: "authenticated", type: "oauth-personal", email: `${email}@gmail.com` },
       models: [
         { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
       ],
-      usageLimits: {
-        checkedAt: "2026-12-12T09:59:00.000Z",
-        windows: [
-          { id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 95 },
-          { id: "3p-5h", kind: "session", label: "3P", usedPercent: 10 },
-        ],
-      },
+      ...overrides,
+      instanceId: id,
     });
-    const agy2 = makeProvider({
-      instanceId: "antigravity-2",
-      driver: "antigravity",
-      displayName: "Work",
-      auth: { status: "authenticated", type: "oauth-personal", email: "work@gmail.com" },
-      models: [
-        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
-      ],
-      usageLimits: {
-        checkedAt: "2026-12-12T09:59:00.000Z",
-        windows: [
-          { id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 20 },
-          { id: "3p-5h", kind: "session", label: "3P", usedPercent: 80 },
-        ],
-      },
+  const poolOf = (providers: ReadonlyArray<ServerProvider>) => {
+    const index = buildModelPickerPoolIndex({
+      instanceEntries: deriveProviderInstanceEntries(providers),
     });
+    return index.poolItemByInstanceId.get(providers[0]!.instanceId)!;
+  };
+  const usedUp = {
+    usageLimits: {
+      checkedAt: "2026-12-12T09:59:00.000Z",
+      windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 100 }],
+    },
+  } as const;
 
-    const entries = deriveProviderInstanceEntries([agy1, agy2]);
-    const index = buildModelPickerPoolIndex({ instanceEntries: entries });
-    const poolItem = index.poolItemByInstanceId.get(agy1.instanceId)!;
+  it("keeps the account the thread is on when Auto is chosen, even with a freer one", () => {
+    const poolItem = poolOf([agy("antigravity", "personal", usedUp), agy("antigravity-2", "work")]);
+    const pick = { poolItem, model: "gemini-4-neon", nowMs: NOW };
+    const [first, second] = poolItem.members.map((member) => member.instanceId);
 
-    // Auto picks Work for Gemini (Personal is above soft reserve at 95% used).
+    // The server moves a thread whose account is used up; naming another account here would pin
+    // the choice to what this window last saw.
+    expect(resolvePoolTargetInstanceId({ ...pick, choice: "auto", activeInstanceId: first! })).toBe(
+      first,
+    );
     expect(
-      resolvePoolTargetInstanceId({
-        poolItem,
-        stripChoice: "auto",
-        activeInstanceId: agy1.instanceId,
-        model: "gemini-4-neon",
-        nowMs: NOW,
-      }),
-    ).toBe(agy2.instanceId);
-
-    // Explicit pin overrides Auto.
-    expect(
-      resolvePoolTargetInstanceId({
-        poolItem,
-        stripChoice: agy1.instanceId,
-        activeInstanceId: agy2.instanceId,
-        model: "gemini-4-neon",
-        nowMs: NOW,
-      }),
-    ).toBe(agy1.instanceId);
-
-    // Account strip headroom tracks Antigravity's model family.
-    expect(
-      accountStripHeadroom({ entry: entries[0]!, model: "gemini-4-neon", nowMs: NOW }).percent,
-    ).toBe(5);
-    expect(
-      accountStripHeadroom({ entry: entries[0]!, model: "claude-opus-5-5", nowMs: NOW }).percent,
-    ).toBe(90);
+      resolvePoolTargetInstanceId({ ...pick, choice: first!, activeInstanceId: second! }),
+    ).toBe(first);
   });
 
-  it("never falls back to paid API-key accounts in Auto mode and preserves healthy Auto threads on open", () => {
+  it("leaves an account that lacks the model", () => {
+    const poolItem = poolOf([
+      agy("antigravity", "personal", {
+        models: [{ slug: "other", name: "Other", isCustom: false, capabilities: null }],
+      }),
+      agy("antigravity-2", "work"),
+    ]);
+    expect(
+      resolveAutoPoolTargetInstanceId({
+        poolItem,
+        activeInstanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+        nowMs: NOW,
+      }),
+    ).toBe("antigravity-2");
+  });
+
+  it("keeps Auto while no account has reported its sign-in state", () => {
+    const poolId = ProviderPoolId.make("ag-explicit");
+    const unknown = { auth: { status: "unknown" } } as const;
+    const providers = [
+      agy("antigravity", "personal", unknown),
+      agy("antigravity-2", "work", unknown),
+    ];
+    const index = buildModelPickerPoolIndex({
+      instanceEntries: deriveProviderInstanceEntries(providers),
+      settings: {
+        providerPools: {
+          [poolId]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            label: "Antigravity",
+            mode: "balanced_headroom",
+            autoFailover: true,
+            softReservePercent: 10,
+            preferSameEgressZone: true,
+            members: providers.map(({ instanceId }) => ({ instanceId, role: "primary" as const })),
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+    });
+    const poolItem = index.poolItemByPoolId.get(poolId)!;
+    const activeInstanceId = providers[0]!.instanceId;
+    expect(hasEligibleAutoMember(poolItem)).toBe(false);
+    expect(
+      poolAccountChoice({
+        poolItem,
+        route: { mode: "auto", pool: poolItem.pool },
+        stripChoice: undefined,
+        activeInstanceId,
+      }),
+    ).toBe("auto");
+    expect(
+      resolvePoolTargetInstanceId({
+        poolItem,
+        choice: "auto",
+        activeInstanceId,
+        model: "gemini-4-neon",
+        nowMs: NOW,
+      }),
+    ).toBe(activeInstanceId);
+  });
+
+  it("lets an Auto thread send past an account that cannot run, but not a pinned one", () => {
+    const providers = [
+      agy("antigravity", "personal", { auth: { status: "unauthenticated" } }),
+      agy("antigravity-2", "work"),
+      agy("antigravity-3", "spare"),
+    ];
+    const poolId = ProviderPoolId.make("antigravity-accounts");
+    const input = {
+      settings: undefined,
+      providers,
+      projectId: null,
+      selection: { instanceId: providers[0]!.instanceId, model: "gemini-4-neon" },
+    };
+    expect(autoRoutesPastAccount({ ...input, accountRouting: { mode: "auto", poolId } })).toBe(
+      true,
+    );
+    expect(autoRoutesPastAccount({ ...input, accountRouting: { mode: "pinned", poolId } })).toBe(
+      false,
+    );
+  });
+
+  it("never falls back to paid API-key accounts in Auto mode", () => {
     const apiKeyAgy = makeProvider({
       instanceId: "antigravity",
       driver: "antigravity",
@@ -204,8 +256,6 @@ describe("modelPickerPools", () => {
     });
     const poolItem = index.poolItemByPoolId.get(poolId)!;
     expect(hasEligibleAutoMember(poolItem)).toBe(true);
-    expect(hasAutoEligibleModelSupport(poolItem, "gemini-4-neon")).toBe(true);
-    expect(hasAutoEligibleModelSupport(poolItem, "api-only-model")).toBe(false);
     // Even when subAgy is 100% exhausted so ranking is empty, Auto must never fall back to apiKeyAgy.
     expect(
       resolveAutoPoolTargetInstanceId({
@@ -215,118 +265,21 @@ describe("modelPickerPools", () => {
         nowMs: NOW,
       }),
     ).toBe(subAgy.instanceId);
+  });
 
-    // Opening the picker on an existing healthy Auto thread preserves its active account.
-    const healthyAgy1 = makeProvider({
-      instanceId: "antigravity",
-      driver: "antigravity",
-      displayName: "Personal",
-      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
-      models: [
-        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-      ],
-      usageLimits: {
-        checkedAt: "2026-12-12T09:59:00.000Z",
-        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 60 }],
-      },
-    });
-    const healthyAgy2 = makeProvider({
-      instanceId: "antigravity-2",
-      driver: "antigravity",
-      displayName: "Work",
-      auth: { status: "authenticated", type: "oauth-personal", email: "work@gmail.com" },
-      models: [
-        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-      ],
-      usageLimits: {
-        checkedAt: "2026-12-12T09:59:00.000Z",
-        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 10 }],
-      },
-    });
-    const healthyIndex = buildModelPickerPoolIndex({
-      instanceEntries: deriveProviderInstanceEntries([healthyAgy1, healthyAgy2]),
-    });
-    const healthyPool = healthyIndex.poolItemByInstanceId.get(healthyAgy1.instanceId)!;
-    expect(
-      resolvePoolTargetInstanceId({
-        poolItem: healthyPool,
-        stripChoice: undefined,
-        activeInstanceId: healthyAgy1.instanceId,
-        accountRouting: { mode: "auto", poolId: healthyPool.poolId },
-        model: "gemini-4-neon",
-        nowMs: NOW,
-      }),
-    ).toBe(healthyAgy1.instanceId);
-
-    // Live closed refusal overrides stale green headroom in the inline accordion,
-    // even when a concurrent circuit_open mark is also active on the same account.
-    const refusedEntry = deriveProviderInstanceEntries([
-      {
-        ...healthyAgy2,
-        poolHealth: [
-          {
-            scope: "gemini" as never,
-            state: "closed",
-            kind: "quota_hard",
-            strikes: 1,
-            epoch: 1,
-          },
-          {
-            scope: "*:circuit" as never,
-            state: "closed",
-            kind: "circuit_open",
-            until: "2026-12-12T10:05:00.000Z",
-            strikes: 3,
-            epoch: 1,
-          },
-        ],
-      },
-    ])[0]!;
-    expect(
-      accountStripHeadroom({ entry: refusedEntry, model: "gemini-4-neon", nowMs: NOW }),
-    ).toEqual({ percent: 0, exhausted: true, stale: false });
-
-    // Opening the picker on an Auto thread whose active account is closed (`quota_hard`) must NOT preserve it.
-    const closedActiveIndex = buildModelPickerPoolIndex({
-      instanceEntries: deriveProviderInstanceEntries([
-        {
-          ...healthyAgy1,
-          poolHealth: [
-            {
-              scope: "gemini" as never,
-              state: "closed",
-              kind: "quota_hard",
-              strikes: 1,
-              epoch: 1,
-            },
-          ],
-        },
-        healthyAgy2,
-      ]),
-    });
-    const closedActivePool = closedActiveIndex.poolItemByInstanceId.get(healthyAgy1.instanceId)!;
-    expect(
-      resolvePoolTargetInstanceId({
-        poolItem: closedActivePool,
-        stripChoice: undefined,
-        activeInstanceId: healthyAgy1.instanceId,
-        accountRouting: { mode: "auto", poolId: closedActivePool.poolId },
-        model: "gemini-4-neon",
-        nowMs: NOW,
-      }),
-    ).toBe(healthyAgy2.instanceId);
-
-    // Sticky effort options are shared across pool sibling accounts.
+  it("shares remembered model options between the accounts of a pool", () => {
+    const first = ProviderInstanceId.make("antigravity");
+    const second = ProviderInstanceId.make("antigravity-2");
     expect(
       resolvePoolStickyModelOptions({
         stickyOptionsByModelByProvider: {
-          [healthyAgy1.instanceId]: {
+          [first]: {
             "gemini-4-neon": [{ id: "effort", value: "xhigh" }],
           },
         },
-        instanceId: healthyAgy2.instanceId,
+        instanceId: second,
         model: "gemini-4-neon",
-        poolMemberInstanceIds: [healthyAgy1.instanceId, healthyAgy2.instanceId],
+        poolMemberInstanceIds: [first, second],
       }),
     ).toEqual([{ id: "effort", value: "xhigh" }]);
   });
