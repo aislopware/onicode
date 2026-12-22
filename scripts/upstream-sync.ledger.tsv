@@ -11611,3 +11611,4 @@ e75ea8d597	take	fix(server): Claude scheduled jobs show as background work, so S
 e8d8f508ce	take	fix(web): decode DOS code pages in RTF previews (#60254)
 1731a16976	take	perf(server): stop selecting unused payload blobs when listing webhook deliveries (#60261)
 b213ec524a	take	perf(server): bound run-history reads on turn starts and dispatches (#60257) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
+c627b1f71e	take	fix(cli): skip trace spans with blank endTimeUnixNano in trace summary (#60273)
