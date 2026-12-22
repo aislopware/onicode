@@ -11935,3 +11935,4 @@ ea800f67a2	take	perf(web): short-circuit workflow inbox firstQuestion traversal 
 797aa748ff	take	perf(web): cache normalized archive paths and folder rows (#60836)
 6f05e8a8f3	take	fix(server): list project branches when a removed worktree folder remains (#60850)
 2f81838734	take	fix(github): stop linking hex colors as commits in GitHub text (#60841)
+c4cf149bd5	take	fix(server): keep spaced ion charges raised in Word attachment text (#60844)
