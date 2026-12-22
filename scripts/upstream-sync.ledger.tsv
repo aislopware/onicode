@@ -11573,3 +11573,4 @@ b41b90187d	take	feat(web): keep workflow definitions open across servers (#55581
 fd603003fc	take	perf(provider-acp): memoize process depths and avoid re-sorting every signal iteration (#60132)
 b77d8fd212	take	perf(web): EPUB preview skips absent SVG attributes before checking the allowlist (#60165)
 dec4dcdbf9	take	perf(server): decode Claude marketplace entries once per discovery (#60162)
+89e1caddf8	take	perf(effect-acp): decode session updates against only the members that can match (#60172)
