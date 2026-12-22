@@ -11938,3 +11938,4 @@ ea800f67a2	take	perf(web): short-circuit workflow inbox firstQuestion traversal 
 c4cf149bd5	take	fix(server): keep spaced ion charges raised in Word attachment text (#60844)
 e947c6720c	take	fix(web): focus secret request inputs in popped-out chats (#60780)
 d08e190761	take	perf(client-runtime): keep untouched thread search subjects cached across thread opens (#60853)
+a8beef1771	take	fix(server): always pass --base-dir in service update recovery command (#60859)
