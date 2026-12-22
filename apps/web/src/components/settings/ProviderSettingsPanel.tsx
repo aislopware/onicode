@@ -618,6 +618,7 @@ export function EnvironmentProviderSettings({
   });
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
+  const providerDetailRef = useRef<HTMLDivElement>(null);
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
   );
@@ -1146,7 +1147,11 @@ export function EnvironmentProviderSettings({
             </ScrollArea>
           </div>
 
-          <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
+          <div
+            ref={providerDetailRef}
+            data-provider-detail
+            className="min-w-0 @min-[48rem]/providers:min-h-0"
+          >
             {selectedRow ? (
               <ScrollArea scrollFade chainVerticalScroll className="@min-[48rem]/providers:h-full">
                 {/* Flat sections run dividers edge to edge and inset text like the list beside them. */}
@@ -1172,11 +1177,13 @@ export function EnvironmentProviderSettings({
         settings={settings}
         providers={serverProviders}
         readOnly={readOnly}
-        canWriteSettings={canWriteSettings}
-        canAddProvider={canAddProvider}
-        onUpdateSettings={updateSettings}
+        canManageProviders={canManageProviders}
+        canAddProvider={canAddProvider && canWriteSettings}
         onCreateInstance={enableInstance}
-        onSelectInstance={setSelectedInstanceId}
+        onSelectInstance={(instanceId) => {
+          setSelectedInstanceId(instanceId);
+          providerDetailRef.current?.scrollIntoView({ block: "center" });
+        }}
       />
 
       <UsageProviderSettings
