@@ -12203,3 +12203,4 @@ d7e740de0d	take	fix(server): reject unguarded cyclic $ref JSON schemas in runOut
 642780fefb	take	fix(desktop): WSL terminals open the user's shell instead of exiting at once (#61421)
 e5bfba75e0	take	feat(mobile): open a chat file link in the thread's diff on both mobile clients (#61469) (omitted: apps/mobile-nitro/src/features/review/ThreadReviewScreen.tsx, apps/mobile-nitro/src/features/thread/MessageMarkdown.tsx, apps/mobile-nitro/src/features/thread/messageLinks.ts, apps/mobile-nitro/src/routes.ts)
 34cb751696	take	fix(shared): link extensionless file paths with #L line anchors (#61454)
+45cb089a3d	take	fix(mobile): parse legacy review comments with the shared fence-aware scanner (#61450)
