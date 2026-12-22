@@ -43,6 +43,7 @@ jobs:
       test_packages: ${{ steps.detect.outputs.test_packages }}
       test_web: ${{ steps.detect.outputs.test_web }}
       test_server: ${{ steps.detect.outputs.test_server }}
+      test_onicode: ${{ steps.detect.outputs.test_onicode }}
       rust: ${{ steps.detect.outputs.rust }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
       select_tests: ${{ steps.detect.outputs.select_tests }}
@@ -698,6 +699,77 @@ jobs:
           report="${{ runner.temp }}/onicode-wire-benchmark.md"
           if test -f "$report"; then tee -a "$GITHUB_STEP_SUMMARY" < "$report"; fi
 
+  # A t3code sync runs this instead of the test jobs above: t3code already tested its own code, so
+  # only the tests Onicode added or changed can say something new. The nightly run still runs them all.
+  test_onicode:
+    name: Test Onicode
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_onicode == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # The desktop tests compile the browser secret helper.
+      - name: Start installing browser secret helper build libraries
+        uses: ./.github/actions/apt-install-start
+        with:
+          packages: libsecret-1-dev pkg-config
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @onicode/desktop ensure:electron
+
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Finish installing browser secret helper build libraries
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install-finish
+
+      - name: Test the apps and packages
+        run: |
+          mapfile -t files < <(grep -vE '^(apps/server|\.github)/' scripts/onicode-tests.txt)
+          vp test run "${files[@]}"
+
+      - name: Test the server
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p apps/server/tmp
+          mapfile -t files < <(grep '^apps/server/' scripts/onicode-tests.txt)
+          vp run test:cached -- --concurrency 4 "${files[@]}"
+
+      - name: Test the workflow scripts
+        if: ${{ !cancelled() }}
+        run: node --test .github/scripts/*.test.cjs
+
   # Split out of Check and Test: both paid ~7-9s to install a Rust toolchain
   # for checks that take under 3s, on the critical path of every PR.
   rust:
@@ -919,6 +991,7 @@ jobs:
         test,
         test_web,
         test_server,
+        test_onicode,
         rust,
         mobile_native_lint,
         mobile_native_ios,

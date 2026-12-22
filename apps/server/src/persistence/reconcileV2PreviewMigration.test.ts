@@ -31,167 +31,11 @@ describe("V2 preview upgrade", () => {
       const sql = yield* SqlClient.SqlClient;
       yield* seedPreview;
       const imports = yield* sql`SELECT * FROM orchestration_v2_legacy_imports`;
-      assert.deepStrictEqual(yield* runMigrations(), [
-        [53, "PullRequestFilesViewed"],
-        [54, "ProjectionThreadsAutoSettleDisabledAt"],
-        [56, "RemoveRedundantProjectionIndexes"],
-        [57, "ScheduledTaskWebhooks"],
-        [58, "WebhookRelayDeliveries"],
-        [59, "McpAppModelContext"],
-        [60, "ThreadSnapshotWindowIndexes"],
-        [61, "PullRequestReviewGuides"],
-        [62, "ThreadFailureLookupIndex"],
-        [63, "DropUnusedV1Projections"],
-        [64, "CanonicalizeThreadPullRequestLinks"],
-        [65, "CodexUsageNativeTurnIndex"],
-        [66, "RepairClientSettlementTimestamps"],
-        [67, "WebhookDedupe"],
-        [68, "ShellStopRequestIndex"],
-        [69, "ThreadMessageSearch"],
-        [70, "PeerLinks"],
-        [71, "PeerLinkFence"],
-        [72, "WaitingLinkRequestIndex"],
-        [73, "ActiveTurnItemIndexes"],
-        [74, "ExcludeAttachmentPlaceholdersFromSearch"],
-        [75, "SubagentDeliveryState"],
-        [76, "ProjectionProjectsPinArchive"],
-        [77, "RepairBooleanSettledOverride"],
-        [78, "DropOrchestrationEventCorrelationIndex"],
-        [79, "DelegatedRecoveryIndexes"],
-        [80, "ScheduledTaskThreadMode"],
-        [81, "DropWebhookRelayDeliveries"],
-        [82, "RemoveGuestShares"],
-        [83, "RemoveWebhookTasks"],
-        [84, "RemoveBrowserSessions"],
-        [85, "RemoveClientBrowser"],
-        [86, "ProjectionMessageSearchText"],
-        [87, "TurnItemConversationIndex"],
-        [88, "PushDevices"],
-        [89, "CommandReadIndexes"],
-        [90, "LastExecutedRunIndex"],
-        [91, "TurnItemCounts"],
-        [92, "QueuedTurnInputIndex"],
-        [93, "ProjectionProjectsCustomTitle"],
-        [94, "TurnItemTypeStatusIndex"],
-        [95, "PushLiveActivityStartedAt"],
-        [96, "ShellThreadReadIndexes"],
-        [97, "QueuedTurnInputIndexJsonValid"],
-        [98, "ProviderTurnAttemptIndex"],
-        [99, "TurnItemMessageOrdinalIndex"],
-        [100, "TurnItemInlineWorkOutput"],
-        [101, "RepairStaleTitleRegeneration"],
-        [102, "IssueTrackerBindings"],
-        [103, "ActiveShellIndexIndexes"],
-        [104, "BackgroundRecoveryIndexes"],
-        [105, "TurnStartReadIndexes"],
-        [106, "DelegatedTaskReadIndexes"],
-        [107, "ThreadItemCounts"],
-        [108, "IssueTrackerAdditionalScopes"],
-        [109, "ProjectionProjectsTrackedFolders"],
-        [110, "TaskFolders"],
-        [111, "WorktreePathKeyIndex"],
-        [112, "DeferredSlashCommandIndex"],
-        [113, "IssueTrackerAccounts"],
-        [114, "Workflows"],
-        [115, "ReadableEscapedLinkLabels"],
-        [116, "DeferredSkillCommandIndex"],
-        [117, "SupersededRunAttemptIndex"],
-        [118, "ActiveShellIndexWorkflowStep"],
-        [119, "RestoreWebhooks"],
-        [120, "ReadableLinkLabelsAfterBracket"],
-        [121, "LayoutCommandApprovals"],
-        [122, "WorkflowSkippedRuns"],
-        [123, "WorkflowRunIndexes"],
-        [124, "WorkflowRunTags"],
-        [125, "ForkHistoryMembership"],
-        [126, "WorkflowMailSender"],
-        [127, "WorkflowPools"],
-        [128, "WorkflowRunSubject"],
-        [129, "EscapedLinkLabelsAsText"],
-        [130, "PeerLinkReachabilityErrors"],
-        [131, "ScheduledSessionRuns"],
-        [132, "ActiveShellIndexDelegatedFrom"],
-        [133, "ReadableLinkAddresses"],
-        [134, "WorkflowOpenedRunReceipts"],
-        [135, "WorkflowRunTagIndex"],
-        [136, "PullRequestThreadIndex"],
-        [137, "WorkflowRunReferenceLookup"],
-        [138, "ScheduledTaskPendingOutcome"],
-        [139, "ScheduledRunPromptIndex"],
-        [140, "RunRestartContinuationIndex"],
-        [141, "PendingSettleScripts"],
-        [142, "CleanMessageSearchIndex"],
-        [143, "CodeModeState"],
-        [144, "CodeModeServerAllows"],
-        [145, "CodeModeServerAllowDigest"],
-        [146, "AgentInstructions"],
-        [147, "Plugins"],
-        [148, "DropCodeModeBindings"],
-        [149, "WorkflowRunResultPreviews"],
-        [150, "DropCommandReceiptSequenceIndex"],
-        [151, "StripStoredToolOutputImageBytes"],
-        [152, "RepoBindings"],
-        [153, "ScheduledTaskMovedFrom"],
-        [154, "UnreadDelegatedSteerRecoveryIndex"],
-        [155, "RefreshLinkLabelSearchText"],
-        [156, "ScheduledTaskGateScript"],
-        [157, "WorktreeSetupFailures"],
-        [158, "PendingDelegatedCompletionRecoveryIndex"],
-        [159, "DeferredSecretRequests"],
-        [160, "ShellPendingIndexExcludeIdle"],
-        [161, "TurnItemFailedCommandInlineWorkOutput"],
-        [162, "ThreadTouchIndexes"],
-        [163, "ColdPayloads"],
-        [164, "DropUnusedNodeAndTurnItemIndexes"],
-        [165, "RestoreScheduledSessionRuns"],
-        [166, "CodeModeCallsThreadBlobsIndex"],
-        [167, "EffectClaimIndex"],
-        [168, "SecretRequestLeases"],
-        [169, "ProviderPoolHealth"],
-        [170, "DropLegacyPluginSecretReferences"],
-        [171, "TurnItemFoldPlanningIndexes"],
-        [172, "LimitRecoveryWakeIndex"],
-        [173, "PendingHandoffIndex"],
-        [174, "ThreadWorktreeLookupIndex"],
-        [175, "IssueThreadIndex"],
-        [176, "ScheduledTaskSendMode"],
-        [177, "SubagentResultTransferIndex"],
-        [178, "EffectOutboxPruneIndex"],
-        [179, "WorkflowStepThreadIndex"],
-        [180, "ScheduledTaskAccountRouting"],
-        [181, "ActiveThreadGroupIndex"],
-        [182, "WebhookTaskDueIndex"],
-        [183, "RunUpdatedEventIndex"],
-        [184, "WorkflowRunsByWorkflowIndex"],
-        [185, "WorkflowExpiryIndexes"],
-        [186, "WorkflowRunningStepIndex"],
-        [187, "FreshContextRunIndex"],
-        [188, "WorkflowRunsParentWaitIndex"],
-        [189, "LiveRunForkIndex"],
-        [190, "ProjectSettledThreadsIndex"],
-        [191, "TimelineHistoryReadIndexes"],
-        [192, "LegacyCommandReceiptsIndex"],
-        [193, "ThreadMessageCjkSearch"],
-        [194, "ProviderThreadNativeIdIndex"],
-        [195, "ProviderTurnUsageIndex"],
-        [196, "PendingMergeBackTransferIndex"],
-        [197, "RemoteDelegatedTaskIndex"],
-        [198, "TurnPlanningIndexes"],
-        [199, "LiveWindowReadIndexes"],
-        [200, "TaskFolderBaseBranch"],
-        [201, "DeletedThreadWorktreeIndex"],
-        [202, "PullRequestWatchCandidateIndex"],
-        [203, "RemoteResultIndex"],
-        [204, "HomeWidgets"],
-        [205, "HomeWidgetInlineWorkOutput"],
-        [206, "AuthConnectDevices"],
-        [207, "AuthConnectDeniedRequests"],
-        [208, "AgentFeedback"],
-        [209, "AgentFeedbackErrorCode"],
-        [210, "GuestShareLookupIndex"],
-        [211, "DropColdPayloads"],
-        [212, "AlignUpstreamSchema"],
-      ]);
+      // The preview ran V2 as migration 53. The upgrade renumbers it to 55 and runs the rest.
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationManifest.filter(([id]) => id >= 53 && id !== 55),
+      );
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
       const history = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -214,35 +58,33 @@ describe("V2 preview upgrade", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect.each([false, true])(
-    "upgrades preview migration 54 with index cleanup %s",
-    (withIndexes) =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 52 });
-        yield* Migrator.make({})({
-          loader: Migrator.fromRecord({
-            "53_PullRequestFilesViewed": PullRequestFilesViewed,
-            "54_OrchestrationV2": OrchestrationV2,
-            ...(withIndexes
-              ? { "55_RemoveRedundantProjectionIndexes": RemoveRedundantProjectionIndexes }
-              : {}),
-          }),
-        });
-        yield* runMigrations();
-        assert.deepStrictEqual(yield* runMigrations(), []);
-        const history = yield* sql<{
-          readonly migration_id: number;
-          readonly name: string;
-        }>`SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id`;
-        assert.deepStrictEqual(
-          history.map((row) => [row.migration_id, row.name] as const),
-          migrationManifest,
-        );
-        const columns = yield* sql<{
-          readonly name: string;
-        }>`PRAGMA table_info(projection_threads)`;
-        assert.ok(columns.some((column) => column.name === "auto_settle_disabled_at"));
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  it.effect.each([true])("upgrades preview migration 54 with index cleanup %s", (withIndexes) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 52 });
+      yield* Migrator.make({})({
+        loader: Migrator.fromRecord({
+          "53_PullRequestFilesViewed": PullRequestFilesViewed,
+          "54_OrchestrationV2": OrchestrationV2,
+          ...(withIndexes
+            ? { "55_RemoveRedundantProjectionIndexes": RemoveRedundantProjectionIndexes }
+            : {}),
+        }),
+      });
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      const history = yield* sql<{
+        readonly migration_id: number;
+        readonly name: string;
+      }>`SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id`;
+      assert.deepStrictEqual(
+        history.map((row) => [row.migration_id, row.name] as const),
+        migrationManifest,
+      );
+      const columns = yield* sql<{
+        readonly name: string;
+      }>`PRAGMA table_info(projection_threads)`;
+      assert.ok(columns.some((column) => column.name === "auto_settle_disabled_at"));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

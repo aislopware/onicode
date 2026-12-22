@@ -1,6 +1,6 @@
 # Onicode
 
-Onicode is an open-source desktop (`apps/desktop` + `apps/web` renderer) and mobile (`apps/mobile`) GUI backed by a Node WebSocket server (`apps/server`), shared wire schemas (`packages/contracts`), and shared client runtime (`packages/client-runtime`). There is no web app. Never `git merge upstream/main`; port t3code commits one at a time via `node scripts/upstream-sync.ts`.
+Onicode is an open-source desktop (`apps/desktop` + `apps/web` renderer) and mobile (`apps/mobile`) GUI backed by a Node WebSocket server (`apps/server`), shared wire schemas (`packages/contracts`), and shared client runtime (`packages/client-runtime`). There is no web app. Sync t3code with `node scripts/upstream-sync.ts --pr`, never `git merge upstream/main`; do not review its commits one by one (`docs/operations/upstream-sync.md`). Keep Onicode features in their own files and change t3code's files as little as possible.
 
 ## Safety
 

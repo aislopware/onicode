@@ -1,32 +1,32 @@
 # Syncing from t3code
 
-Onicode is a fork of [t3code](https://github.com/pingdotgg/t3code), kept as the `upstream` remote. We take upstream fixes and features one reviewed commit at a time. Never `git merge upstream/main`. The rebrand (`@t3tools` → `@onicode`, `T3CODE_` → `ONICODE_`, `t3` paths → `oni`), the removed T3 services (Connect, relay, Clerk, telemetry, the hosted web app, the marketing site) and Onicode's own releases mean a blind merge brings back what we removed and quietly overwrites what we changed.
+Onicode is a fork of [t3code](https://github.com/pingdotgg/t3code), kept as the `upstream` remote. We take everything t3code ships, in one merge, and do not review its commits one by one.
 
 ```sh
-git fetch upstream
-node scripts/upstream-sync.ts pending        # upstream commits not yet taken or skipped, with risk tags
-node scripts/upstream-sync.ts show <sha>     # the commit, translated into Onicode's names
-node scripts/upstream-sync.ts port <sha>     # 3-way merge of each file into the working tree
-node scripts/upstream-sync.ts record <sha> take|skip "<Onicode commit, or why skipped>"
+git switch main && git pull
+node scripts/upstream-sync.ts --pr
 ```
 
-`port` translates the commit's before and after versions through the same rules the rebrand used, then merges each file against ours with `git merge-file`, so context that matches is applied and real divergence becomes a conflict. Upstream issue and PR references (`pingdotgg/t3code#N`, `github.com/pingdotgg/t3code/pull/N`) keep pointing upstream, so the `pingdotgg` check in step 2 lists them too; test files translate them to `aislopware/onicode` with the rest of their fixture data. It reports each file as `merged`, `CONFLICT`, `MISSING` (upstream changed a file Onicode removed) or `deleted`. Port one commit, commit it, then port the next, oldest first.
+This merges everything new in t3code, commits it on a `sync/t3code-<sha>` branch, opens the pull request, and merges it when CI is green. Leave out `--pr` to stop after the local commit. Pass a t3code commit to sync only up to it.
 
-For every commit:
+When both sides changed the same lines, the script lists the files and stops. Fix them, `git add` them, and run `node scripts/upstream-sync.ts --continue --pr`. Git remembers each fix and applies it when the same conflict returns. Sync often: the fewer commits in a sync, the fewer conflicts.
 
-1. Read it with `show` and decide. Skip anything that only serves T3's services or T3's release pipeline (`pending` flags commits whose paths are all in removed areas, but read them anyway). Take product fixes and features.
-2. After `port`, read the whole `git diff HEAD`, not only the conflicts. A clean merge can still call a module we deleted, re-add a T3 URL, or put back a nightly-channel branch. `git diff | grep -nE '(^|[^A-Za-z0-9])[Tt]3([^0-9]|$)|pingdotgg|telemetry'` is a quick check for names the translation missed.
-3. Resolve `CONFLICT` files by hand. For `MISSING`, check whether the change matters for something Onicode kept somewhere else; usually it doesn't, and the commit is taken without that file.
-4. Typecheck the affected packages and run the tests beside the change. A commit `pending` tags `[risky: …]` (contracts, migrations, the sidebar, mobile, desktop, auth, providers, CI, dependencies, or a large change), or one with a `CONFLICT` or `MISSING` file, gets these checks before it is committed. Untagged commits that merged cleanly may go up to about ten at a time between checks; when a batch fails, fix it at the commit that broke it.
-5. `record` it, then commit with the command `port` prints, so the ledger row lands in the same commit. That command keeps the upstream subject, adds a `Ported from pingdotgg/t3code@<sha>.` line, and sets the upstream author as the commit's author with its `Co-authored-by` trailers, so the people who wrote the change keep the credit. Record skips too, with the reason, so nobody reviews the same commit twice. The ledger is `scripts/upstream-sync.ledger.tsv`.
+## What the script does
 
-When upstream solves something Onicode has also solved, in a conflict or in a commit you would skip as already done, compare the two on the merits: correctness, simplicity, test coverage, and performance, measured when it matters. Adopt upstream's version when it is better. Keep Onicode's only when a fork decision requires it: the removed T3 services, desktop and mobile only, better-update releases, or one of Onicode's own features (device farm, provider pools, remote desktop and Tailscale, obu and computer use, push notifications, Sentry). That Onicode's came first is not a reason. Say which in the ledger note: `adopted upstream over Onicode's <X>: <why>` or `kept Onicode's <X>: <why>`.
+A plain `git merge upstream/main` conflicts everywhere because Onicode renamed the code (`@t3tools` → `@onicode`, `T3CODE_` → `ONICODE_`, `t3` paths → `oni`). So the script renames the t3code files that changed since the last sync, before and after the change, and lets git merge that difference into Onicode. `scripts/upstream-sync.json` holds the t3code commit of the last sync.
 
-The script reads the ledger and `HEAD` of the checkout it runs from. Run `pending` in the checkout of the branch you port onto. A checkout that is behind lists commits that branch already took.
+- Files in folders Onicode removed (the relay, the marketing site, `apps/mobile-nitro`) are left out. Changed files Onicode lacks elsewhere are left out and listed.
+- New database migrations get the next free Onicode number. Installed databases skip any number below their highest, so never reuse t3code's.
+- `package.json` files merge by key: t3code's versions win, dependencies Onicode dropped stay dropped, and Onicode keeps its own version.
+- Documents merge as usual, and keep Onicode's wording where both sides changed the same lines.
+- The lockfile, translations and the bundled HTML renderer are regenerated.
 
-For a large backlog, review in parallel but port serially. Read-only reviewers can each take a slice of `pending` and return a decision and adaptation per commit; one checkout then ports them in upstream order. Porting slices in parallel worktrees and cherry-picking them back conflicts between slices and tends to defer tests, which PR #77 paid for with six follow-up test fixes.
+It prints added lines that still name T3. Look at those before you merge.
 
-Keep one sync PR open at a time. Port commits that arrive while it is open onto its branch instead of opening a second PR. Every PR costs a PR CI run plus a full CI run on main after it merges. Two exceptions:
+## Tests
 
-- If the open PR's checks are already green, merge it first.
-- If its CI run has been going a while, let it finish, then port. A push cancels the PR's in-progress CI run.
+t3code already tested its code, so CI on a sync runs lint, type checks, the build, and only the tests Onicode added or changed. The script writes that list to `scripts/onicode-tests.txt`. The nightly run on `main` still runs every test. Do not run the suites or the scenarios locally for a sync.
+
+## Staying close to t3code
+
+Every line that differs from t3code can conflict in a later sync. Put Onicode features in their own files, touch t3code's files as little as possible, and do not rewrite or optimize code t3code owns.

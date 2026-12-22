@@ -19,6 +19,7 @@ export function decide(
     test_packages: string;
     test_web: boolean;
     test_server: boolean;
+    test_onicode: boolean;
     rust: boolean;
     mobile_native: boolean;
     select_tests: boolean;
