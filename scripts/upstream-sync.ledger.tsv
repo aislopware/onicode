@@ -11556,3 +11556,4 @@ bd1260648b	take	fix(web): Arabic prose with inline tildes stays right-to-left (#
 b3f115b2e4	take	fix(shared): a failed SQLite transaction fails with its own error, not two defects (#60085)
 089d7b931f	take	fix(server): usage-limit auto-resume retries a continuation refused right after the reset (#33737) (omitted: apps/mobile-nitro/src/features/thread/UsageLimitRecoveryCard.tsx)
 6a1c30f51c	take	fix(forgejo): retain unlinked Git commit authors in PR activity (#60091)
+afc195da31	take	fix(web): keep lines of raw HTML code blocks split by br (#60105)
