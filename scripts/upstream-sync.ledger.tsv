@@ -12518,3 +12518,4 @@ dfaa48d9de	take	fix(shared): keep grep matches whose filename looks like a summa
 13ddcf369c	take	fix(server): oni_thread_send refuses a reused clientRequestId for a different message (#62198)
 6c71b14453	take	fix(terminal-ghostty): open the spaced file of a Biome diagnostic header (#62186)
 e930a81828	take	fix(server): trust the OS certificate store for outbound requests (#45957)
+689eeb7de9	take	fix(web): keep both MathML scripts of a number raised and lowered in EPUB chapter titles (#62199)
