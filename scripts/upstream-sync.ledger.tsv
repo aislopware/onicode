@@ -12230,3 +12230,4 @@ d658bfd40f	take	fix(web): RTF preview shows the chosen entry of a drop-down form
 9950cb66e9	take	fix(server): keep stalled Chrome detection from blocking Claude startup (#60885)
 be27b27f1d	take	fix(shared): clamp relocated review comment diffs and labels to schema limits (#61473)
 8b27095803	take	perf(server): agent thread searches read only the fields they score (#61493)
+869357d157	take	fix(source-control): keep pull requests stacked on a reopened branch (#61490)
