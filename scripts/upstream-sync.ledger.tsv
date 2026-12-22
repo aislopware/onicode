@@ -11621,3 +11621,4 @@ e16894503f	take	fix(web): right-to-left image annotation labels read in order (#
 5ce2886be3	take	fix(web): audio chips play on the first click after their link renews (#59867)
 69db1177cb	take	perf(web): avoid repeatedly shifting Markdown siblings during expansion (#60280)
 b44c50fc9c	take	fix(test): spreadsheet Ctrl+C test no longer flakes when the key listener attaches late (#60305)
+3334902019	take	perf(web): defer startup work the first screen does not need (#59860)
