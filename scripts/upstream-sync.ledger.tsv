@@ -11263,3 +11263,4 @@ fcbe9f7178	take	fix(shared): preview text attachments with unfamiliar file types
 16aad1d166	take	fix(server): relinking a pull request refreshes its state on a settled thread (#59244)
 3b07c48d0c	take	fix(server): keep raised and lowered numbers in Excel attachment text (#59250)
 56802e2725	take	fix(web): a Markdown tab opened from a line link stays rendered after switching threads (#59255)
+f9a82a9561	take	perf(web): skip thread details panel renders when only provider check times change (#59232)
