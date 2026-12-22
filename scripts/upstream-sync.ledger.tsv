@@ -11316,3 +11316,4 @@ d82326e509	take	fix(mobile): link every bare URL in full, as web does (#59343) (
 de10af5551	take	fix(metrics): reject ambiguous client wire metric IDs (#59394)
 81a3727c69	take	fix(speech): Whisper Large v3 Turbo installed before the catalog update stays ready (#59392)
 cfb31f6018	take	fix(workflows): reject non-object options before scheduling a workflow (#59395)
+d9ee857de8	take	fix(shared): mobile no longer turns an inline host and port into a file chip (#59409)
