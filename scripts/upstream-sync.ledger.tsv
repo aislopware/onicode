@@ -11321,3 +11321,4 @@ d9ee857de8	take	fix(shared): mobile no longer turns an inline host and port into
 68aea6d43f	take	fix(workspace): recognize dash, ash and Korn shell files without extensions (#59404)
 0f8422e4f2	take	fix(metrics): attribute input timing to the measured renderer (#59393)
 a341b5d477	take	fix(desktop): recognize described Hyprland capture shortcuts (#59398)
+32292bfda0	take	fix(azure-devops): keep identical binary renames complete without reading blobs (#59403)
