@@ -34,6 +34,7 @@ import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopNetworkCost from "../app/DesktopNetworkCost.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
@@ -248,11 +249,22 @@ export class DesktopUpdates extends Context.Service<
   }
 >()("@onicode/desktop/updates/DesktopUpdates") {}
 
-const {
-  logInfo: logUpdaterInfo,
-  logWarning: logUpdaterWarning,
-  logError: logUpdaterError,
-} = DesktopObservability.makeComponentLogger("desktop-updater");
+const updaterLogger = DesktopObservability.makeComponentLogger("desktop-updater");
+const { logInfo: logUpdaterInfo, logWarning: logUpdaterWarning } = updaterLogger;
+
+// Sentry reads a log's text and the Errors in its cause, never its annotations; the redacted cause
+// rides along as an Error so a failed update says why there too.
+const logUpdaterError = (
+  message: string,
+  annotations?: { readonly errorTag?: string; readonly cause?: string } & Record<string, unknown>,
+) => {
+  if (annotations?.cause === undefined) return updaterLogger.logError(message, annotations);
+  const reported = new Error(annotations.cause);
+  reported.name = annotations.errorTag ?? "DesktopUpdaterError";
+  // The logger's own frames would merge every updater failure into one issue.
+  reported.stack = `${reported.name}: ${reported.message}`;
+  return updaterLogger.annotate(Effect.logError(message, Cause.fail(reported)), annotations);
+};
 
 function redactMessage(message: string): string {
   return (message.split(/[\r\n]/, 1)[0] ?? "")
@@ -424,6 +436,7 @@ export const make = Effect.gen(function* () {
   const desktopState = yield* DesktopState.DesktopState;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  const networkCost = yield* DesktopNetworkCost.DesktopNetworkCost;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -505,7 +518,12 @@ export const make = Effect.gen(function* () {
 
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
-    (feed) => feed.provider === "github" && feed.owner === "aislopware" && feed.repo === "onicode",
+    (feed) =>
+      feed.provider === "generic" &&
+      typeof feed.url === "string" &&
+      feed.url.startsWith(
+        "https://updates.jmango360.dev/feeds/59625ece-aea5-49b4-8978-1f045f907d92/",
+      ),
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
@@ -1282,9 +1300,15 @@ export const make = Effect.gen(function* () {
         return;
     }
     const state = yield* Ref.get(updateStateRef);
-    if (state.status === "available" && state.availableVersion !== previousInstallTarget) {
-      yield* downloadAvailableUpdate("background");
+    if (state.status !== "available" || state.availableVersion === previousInstallTarget) return;
+    // The offer stays on screen, so the user can still download it by hand.
+    if (yield* networkCost.isMetered()) {
+      yield* logUpdaterInfo("skipping background download on a metered network", {
+        version: state.availableVersion,
+      });
+      return;
     }
+    yield* downloadAvailableUpdate("background");
   });
 
   const forkPoller = (
@@ -1597,7 +1621,7 @@ export const make = Effect.gen(function* () {
           url: `http://localhost:${config.mockUpdateServerPort}`,
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
       } else if (policy.feedUrl !== undefined) {
-        // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
+        // The administrator's mirror replaces the better-update feed baked into app-update.yml.
         yield* electronUpdater.setFeedURL({
           provider: "generic",
           url: policy.feedUrl,

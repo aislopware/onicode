@@ -2,6 +2,7 @@ import {
   AuthAccessTokenType,
   type AuthClientPresentationMetadata,
   AuthEnvironmentBootstrapTokenType,
+  AuthTailnetIdentityTokenType,
   AuthTokenExchangeGrantType,
   type ClientConnectionMethod,
   type AuthEnvironmentScope,
@@ -149,7 +150,8 @@ export const bootstrapRemoteBearerSession = Effect.fn(
   "clientRuntime.authorization.bootstrapRemoteBearerSession",
 )(function* (input: {
   readonly httpBaseUrl: string;
-  readonly credential: string;
+  /** A pairing code, or `{ tailnet: true }` to sign in by this device's tailnet identity. */
+  readonly credential: string | { readonly tailnet: true };
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly timeoutMs?: number;
@@ -162,8 +164,11 @@ export const bootstrapRemoteBearerSession = Effect.fn(
       headers: {},
       payload: {
         grant_type: AuthTokenExchangeGrantType,
-        subject_token: input.credential,
-        subject_token_type: AuthEnvironmentBootstrapTokenType,
+        subject_token: typeof input.credential === "string" ? input.credential : "tailnet",
+        subject_token_type:
+          typeof input.credential === "string"
+            ? AuthEnvironmentBootstrapTokenType
+            : AuthTailnetIdentityTokenType,
         requested_token_type: AuthAccessTokenType,
         ...(input.scopes ? { scope: encodeOAuthScope(input.scopes) } : {}),
         ...clientMetadataTokenExchangeFields(input.clientMetadata),

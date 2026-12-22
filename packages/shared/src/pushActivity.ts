@@ -9,7 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import type { AgentAwarenessPhase, AgentAwarenessState } from "./agentAwareness.ts";
-import { graphemeFloor } from "./String.ts";
+import { graphemeCutIndex } from "./String.ts";
 
 /** How long finished work stays on the Live Activity and the ongoing notification. */
 export const PUSH_TERMINAL_DISPLAY_MS = 15 * 60_000;
@@ -75,7 +75,13 @@ function fit(value: string, fallback: string, maxLength = TEXT_MAX_LENGTH): stri
   if (text.length === 0) return fallback;
   if (text.length <= maxLength) return text;
   // The gateway counts UTF-16 units, so cut there, stepping back to a whole character.
-  return `${text.slice(0, graphemeFloor(text, maxLength - 1)).trimEnd()}…`;
+  const characters = Array.from(text);
+  let end = 0;
+  for (let units = 0; end < characters.length; end += 1) {
+    units += characters[end]!.length;
+    if (units > maxLength - 1) break;
+  }
+  return `${characters.slice(0, graphemeCutIndex(characters, end)).join("").trimEnd()}…`;
 }
 
 function row(state: AgentAwarenessState): PushActivityRow {

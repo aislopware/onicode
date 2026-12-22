@@ -69,62 +69,14 @@ export function buildShowcaseAgentActivity(
       deepLink: `/threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(definition.threadId)}`,
     });
   }
+  const environmentId = rows[0]?.environmentId;
+  if (environmentId === undefined) return null;
   return {
+    environmentId,
     title: "Onicode",
     subtitle: m(msg("Agent work in progress")),
     activeCount: rows.filter((row) => ACTIVE_PHASES.has(row.phase)).length,
     updatedAt: new Date(now).toISOString(),
     activities: rows,
-  };
-}
-
-function showcaseAgentAlert(activity: AgentActivityProps) {
-  const row = activity.activities[0];
-  if (!row) return null;
-  return {
-    title: row.threadTitle,
-    body: `${row.status}: ${row.projectTitle}`,
-    path: row.deepLink,
-    environmentId: row.environmentId,
-    threadId: row.threadId,
-  };
-}
-
-/** Matches the relay's androidActivityData FCM map for native rendering. */
-export function showcaseAndroidActivityData(
-  activity: AgentActivityProps,
-  now: number,
-): Record<string, string> {
-  const attentionCount = activity.activities.filter(
-    (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
-  ).length;
-  const hero = activity.activities[0];
-  const alert = showcaseAgentAlert(activity);
-  return {
-    oni_kind: "agent_activity",
-    updated_at: String(now),
-    active: String(activity.activeCount > 0),
-    activity_chip: attentionCount > 0 ? "Review" : "Active",
-    activity_title: `${activity.activeCount} active agents · ${attentionCount} need attention`,
-    activity_phase: hero?.phase ?? "",
-    activity_active_count: String(activity.activeCount),
-    activity_attention_count: String(attentionCount),
-    activity_body: hero ? `${hero.status}: ${hero.threadTitle} · ${hero.projectTitle}` : "",
-    ...Object.fromEntries(
-      activity.activities.map((row, index) => [
-        `activity_line_${index}`,
-        [row.status, row.threadTitle, row.projectTitle].join("\t"),
-      ]),
-    ),
-    activity_path: hero?.deepLink ?? "/",
-    activity_expires_at: String(now + 2 * 60 * 60_000),
-    ...(alert
-      ? {
-          alert_id: "showcase-alert",
-          alert_title: alert.title,
-          alert_body: alert.body,
-          alert_path: alert.path,
-        }
-      : {}),
   };
 }

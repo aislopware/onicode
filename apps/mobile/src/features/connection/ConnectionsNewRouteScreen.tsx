@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { ListRow } from "../../components/ui/ListRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { useAuth } from "@clerk/expo";
+import { useAuth } from "../cloud/clerk";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Haptics from "expo-haptics";
 import {
@@ -16,7 +16,14 @@ import {
 import type { EnvironmentId } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, View } from "react-native";
+import {
+  Linking,
+  Pressable,
+  type ScrollViewInstance,
+  StyleSheet,
+  type TextInputInstance,
+  View,
+} from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -40,6 +47,7 @@ import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { openAccount } from "../layout/account-presentation";
+import { TailnetDevicesSection, type TailnetPairingPrefill } from "./TailnetDevicesSection";
 
 type ConnectionsNewRouteParams = {
   readonly mode?: string;
@@ -103,6 +111,10 @@ function PairingForm({
   const [codeInput, setCodeInput] = useState(initialPairing.code);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Why a device picked from the tailnet still needs a pairing code.
+  const [pairingNotice, setPairingNotice] = useState<string | null>(null);
+  const codeInputRef = useRef<TextInputInstance>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
   const [ownAttempt, setOwnAttempt] = useState(false);
   const autoConnect = autoConnectReport(
@@ -136,6 +148,26 @@ function PairingForm({
   const clearError = () => {
     setSubmitError(null);
     setOwnAttempt(true);
+  };
+
+  const leave = () => {
+    // Replacing with Home would nest it inside any sheet below; return to the opener.
+    if (!navigation.canGoBack()) {
+      navigation.dispatch(StackActions.replace("Home"));
+    } else {
+      // Added from the Settings list, the new environment shows on Environments.
+      leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
+    }
+  };
+
+  const handleTailnetPairing = (prefill: TailnetPairingPrefill) => {
+    setHostInput(prefill.host);
+    setCodeInput("");
+    clearError();
+    setPairingNotice(prefill.notice);
+    // The device list sits below the form; bring the code field back into view.
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+    codeInputRef.current?.focus();
   };
 
   const handleHostChange = (value: string) => {
@@ -216,15 +248,7 @@ function PairingForm({
         ? Haptics.NotificationFeedbackType.Success
         : Haptics.NotificationFeedbackType.Error,
     );
-    if (outcome.ok) {
-      // Replacing with Home would nest it inside any sheet below; return to the opener.
-      if (!navigation.canGoBack()) {
-        navigation.dispatch(StackActions.replace("Home"));
-      } else {
-        // Added from the Settings list, the new environment shows on Environments.
-        leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
-      }
-    }
+    if (outcome.ok) leave();
   };
 
   const signIn = showSignIn ? (
@@ -261,6 +285,7 @@ function PairingForm({
       ]}
     >
       <ScrollView
+        ref={scrollRef}
         nestedScrollEnabled
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
@@ -302,6 +327,7 @@ function PairingForm({
               />
               <View className="ml-4 border-t border-border-subtle" />
               <PairingInputRow
+                ref={codeInputRef}
                 label={gt({ context: "pairing code field" })`Code`}
                 placeholder={gt`Pairing code`}
                 returnKeyType="go"
@@ -320,11 +346,33 @@ function PairingForm({
               )}
             >
               {pairingConnectionError ??
+                pairingNotice ??
                 (linked
                   ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`onicode auth pairing create\`, and enter it here.`
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
             </Text>
           </View>
+
+          <TailnetDevicesSection
+            routeFor={routeFor}
+            busy={connecting}
+            onSigningIn={(signingIn) => {
+              setIsSubmitting(signingIn);
+              if (!signingIn) return;
+              clearError();
+              setPairingNotice(null);
+            }}
+            onSignedIn={() => {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              leave();
+            }}
+            onError={(message) => {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+              setOwnAttempt(true);
+              setSubmitError(message);
+            }}
+            onNeedsPairing={handleTailnetPairing}
+          />
 
           {account === "signed-in" ? <T3ConnectSection /> : null}
           {!signInFirst ? signIn : null}

@@ -354,7 +354,8 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-update-" });
       const baseDir = path.join(root, ".onicode");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "onicode.exe");
+      const exe = (version: string) =>
+        path.join(baseDir, "runtime/versions", version, "onicode.exe");
       const shim = path.join(root, ".local/bin/onicode.cmd");
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });

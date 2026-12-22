@@ -13,11 +13,8 @@ Settings that `onicode.json` can declare resolve in this order (first non-inheri
 
 ## Schema reference
 
-Add `"$schema": "https://t3.codes/schema/onicode.json"` for editor autocomplete and validation:
-
 ```json
 {
-  "$schema": "https://t3.codes/schema/onicode.json",
   "iconPath": "assets/logo.svg",
   "defaultThreadEnvMode": "worktree",
   "worktreeSubmodules": "top-level",
@@ -68,7 +65,7 @@ Import `onicode.json` scripts or define local actions in **Settings → Projects
 | Field                 | Description                                                                                                                                                                                   |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`                | Display name in the actions menu.                                                                                                                                                             |
-| `command`             | Shell command run in a Onicode terminal at the project root.                                                                                                                                       |
+| `command`             | Shell command run in a Onicode terminal at the project root.                                                                                                                                  |
 | `icon`                | `"play"` (default), `"test"`, `"lint"`, `"configure"`, `"build"`, or `"debug"`.                                                                                                               |
 | `runOnWorktreeCreate` | Runs automatically when a new worktree is created. Skipped for agent-initiated worktrees below **Full access**.                                                                               |
 | `async`               | For `runOnWorktreeCreate` only: `true` (default) starts the agent immediately; `false` waits for the script to finish first.                                                                  |

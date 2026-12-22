@@ -86,9 +86,12 @@ export const BackgroundGitWork = Context.Reference<boolean>("onicode/vcs/Backgro
 });
 
 /** CheckpointStore admits one preparation at a time and its Git commands run serially. */
-export const CheckpointPreparation = Context.Reference<boolean>("onicode/vcs/CheckpointPreparation", {
-  defaultValue: () => false,
-});
+export const CheckpointPreparation = Context.Reference<boolean>(
+  "onicode/vcs/CheckpointPreparation",
+  {
+    defaultValue: () => false,
+  },
+);
 
 /** Shown to users when a Git command fails because another process holds the index lock. */
 export const GIT_INDEX_LOCKED_DETAIL =

@@ -177,6 +177,7 @@ const resolveDirectPairingBaseUrl = (
   state.devUrl ??
   resolveHeadlessConnectionString(state.host, state.port, {
     privateNetworkOnly: state.privateNetworkOnly,
+    tailnetOnly: state.tailnetOnly,
     platform,
   });
 
@@ -590,9 +591,11 @@ export const pairCommand = Command.make("pair", {
           notes.push(
             `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
           );
+        } else if (target.state.tailnetOnly) {
+          notes.push("This URL works only from devices on this machine's tailnet.");
         } else if (target.state.privateNetworkOnly) {
           notes.push(
-            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or use T3 Connect.",
+            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale.",
           );
         }
         if (target.variant === "dev" && target.state.devUrl === undefined) {

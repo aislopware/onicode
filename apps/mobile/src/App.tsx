@@ -1,10 +1,15 @@
+import { installAgentAwareness } from "./features/agent-awareness/agentAwareness";
+import { setAndroidNotificationStrings } from "./features/agent-awareness/androidNotifications";
+import { androidNotificationStrings } from "./features/agent-awareness/androidNotificationStrings";
+import { installCrashReporting } from "./features/diagnostics/crash-reporting-startup";
+import { ShakeToReport } from "./features/diagnostics/ShakeToReport";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
-import { useLocale } from "gt-react-native";
+import { useLocale, useMessages } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppState, Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -20,13 +25,12 @@ import {
   type NavigationState,
 } from "@react-navigation/native";
 import { pipe } from "effect/Function";
-import { DEFAULT_HOSTED_APP_URL } from "@onicode/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
 import * as Dialog from "./components/ui/Dialog";
-import { useAuth } from "@clerk/expo";
+import { useAuth } from "./features/cloud/clerk";
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { subscribeMovedThreadDrafts } from "@onicode/client-runtime/state/peerLinks";
 import { environmentCatalog } from "./connection/catalog";
@@ -41,6 +45,7 @@ import {
 } from "./features/sharing/IncomingShareProvider";
 import {
   installAgentNotificationNavigation,
+  isThreadNotificationStale,
   setAgentNotificationPathname,
 } from "./features/agent-awareness/notificationNavigation";
 import {
@@ -53,9 +58,10 @@ import {
   installAppearanceRuntime,
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
-import { I18nProvider } from "./i18n/I18nProvider";
+import { I18nProvider, useSettledLocale } from "./i18n/I18nProvider";
 import { appAtomRegistry } from "./state/atom-registry";
 import {
   moveComposerDraftContent,
@@ -67,6 +73,7 @@ import {
   foregroundReturnsAtom,
   installIdleThreadPages,
   threadEnvironment,
+  unconfirmedEnvironmentAtom,
 } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
@@ -140,6 +147,12 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
+import { installStoreUpdateChecks } from "./features/updates/store-update";
+import {
+  markCrashReportingAppLoaded,
+  registerCrashReportingNavigation,
+  replayScrollPauseTouchHandlers,
+} from "./lib/crash-reporting";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -170,13 +183,7 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 }
 
 const appLinking = {
-  prefixes: [
-    Linking.createURL("/"),
-    "onicode://",
-    "onicode-dev://",
-    "onicode-preview://",
-    DEFAULT_HOSTED_APP_URL,
-  ],
+  prefixes: [Linking.createURL("/"), "onicode://", "onicode-dev://", "onicode-preview://"],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
   ...(Platform.OS === "android" && {
@@ -243,6 +250,7 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
 }
 
 function handleNavigationReady(): void {
+  registerCrashReportingNavigation(rootNavigationRef);
   handleNavigationStateChange(rootNavigationRef.getRootState());
   flushRootNavigationQueue();
   if (Platform.OS === "android") {
@@ -266,7 +274,10 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
+const MISSING_THREAD_STALE_GRACE_MS = 30_000;
+
 const appServiceDisposers = [
+  installCrashReporting(),
   installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
   subscribeComposerDraftModelReconciliation({
@@ -292,9 +303,108 @@ const appServiceDisposers = [
   installIdleThreadPages(),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
-  installAgentNotificationNavigation(linkToAppPath),
+  installAgentNotificationNavigation(linkToAppPath, {
+    isThreadStale: ({ environmentId, threadId, deliveredAtMs }) => {
+      const envId = environmentId as EnvironmentId;
+      const tid = threadId as ThreadId;
+      const envShell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
+      if (envShell.status !== "live" || appAtomRegistry.get(unconfirmedEnvironmentAtom(envId))) {
+        return false;
+      }
+      const shell = appAtomRegistry.get(
+        environmentThreadShells.threadShellAtom({ environmentId: envId, threadId: tid }),
+      );
+      if (shell !== null) {
+        return isThreadNotificationStale(
+          {
+            ...shell.source,
+            pendingSubagentRequest: shell.pendingSubagentRequest,
+          },
+          Date.now(),
+          deliveredAtMs,
+        );
+      }
+      if (envShell.removedAt.has(tid)) return true;
+      return deliveredAtMs != null && Date.now() - deliveredAtMs >= MISSING_THREAD_STALE_GRACE_MS;
+    },
+    isForegroundAlertSuppressed: ({ environmentId, threadId }) => {
+      const envId = environmentId as EnvironmentId;
+      const tid = threadId as ThreadId;
+      const envShell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
+      if (envShell.status !== "live" || appAtomRegistry.get(unconfirmedEnvironmentAtom(envId))) {
+        return false;
+      }
+      if (envShell.removedAt.has(tid)) return true;
+      const shell = appAtomRegistry.get(
+        environmentThreadShells.threadShellAtom({ environmentId: envId, threadId: tid }),
+      );
+      return shell !== null && (shell.source.archivedAt != null || shell.source.deletedAt != null);
+    },
+    subscribeThreadUpdates: (trigger) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const schedule = () => {
+        if (AppState.currentState !== "active" || timer !== null) return;
+        timer = setTimeout(() => {
+          timer = null;
+          trigger();
+        }, 1_500);
+      };
+      const shellSubs = new Map<EnvironmentId, () => void>();
+      const syncSubs = () => {
+        const saved = new Set(
+          appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
+        );
+        for (const [envId, dispose] of shellSubs) {
+          if (!saved.has(envId)) {
+            dispose();
+            shellSubs.delete(envId);
+          }
+        }
+        for (const envId of saved) {
+          if (shellSubs.has(envId)) continue;
+          const stopShell = appAtomRegistry.subscribe(
+            environmentShell.stateValueAtom(envId),
+            (state) => {
+              if (
+                state.status === "live" &&
+                !appAtomRegistry.get(unconfirmedEnvironmentAtom(envId))
+              ) {
+                schedule();
+              }
+            },
+          );
+          const stopUnconfirmed = appAtomRegistry.subscribe(
+            unconfirmedEnvironmentAtom(envId),
+            (unconfirmed) => {
+              if (
+                !unconfirmed &&
+                appAtomRegistry.get(environmentShell.stateValueAtom(envId)).status === "live"
+              ) {
+                schedule();
+              }
+            },
+          );
+          shellSubs.set(envId, () => {
+            stopShell();
+            stopUnconfirmed();
+          });
+        }
+      };
+      const stopCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, syncSubs, {
+        immediate: true,
+      });
+      return () => {
+        stopCatalog();
+        for (const dispose of shellSubs.values()) dispose();
+        shellSubs.clear();
+        if (timer !== null) clearTimeout(timer);
+      };
+    },
+  }),
+  installAgentAwareness(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
+  installStoreUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
@@ -377,6 +487,7 @@ function SplashScreenCoordinator({
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
     markLaunchSplashHidden();
+    markCrashReportingAppLoaded();
     if (Platform.OS === "android") {
       // hide() lets Android draw. Give the first frame a chance to paint before starting speech.
       requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
@@ -395,6 +506,18 @@ function QuickActionsLanguage() {
     publishedLocale.current = locale;
     republishAppShortcuts();
   }, [locale]);
+  return null;
+}
+
+function AndroidNotificationLanguage() {
+  // Null until the saved language is on screen: native keeps the last one across launches.
+  const locale = useSettledLocale();
+  const m = useMessages();
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- publishes the app's language to the native notifications, which Android shows without JS
+  useEffect(() => {
+    if (Platform.OS === "android" && locale !== null)
+      setAndroidNotificationStrings(androidNotificationStrings(locale, m));
+  }, [locale, m]);
   return null;
 }
 
@@ -428,10 +551,12 @@ function AppContent() {
     <>
       {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
       <QuickActionsLanguage />
+      <AndroidNotificationLanguage />
       <SubscriptionUsageCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"
+        {...replayScrollPauseTouchHandlers}
         onTouchStartCapture={perfProbe?.touchStart}
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}
@@ -452,6 +577,7 @@ function AppContent() {
                 <Dialog.Host />
                 <ThreadArrangementHost />
                 <AccountSheetHost />
+                <ShakeToReport />
                 <ProjectChipIconRasterizer />
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>

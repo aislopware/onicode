@@ -1,7 +1,6 @@
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
-import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-onicode/legacy-mock-soup-allowlist.json" with { type: "json" };
@@ -20,7 +19,6 @@ const TEST_EXCLUDE = [
 const TEST_CONFIG_PACKAGES = [
   "apps/desktop",
   "apps/mobile",
-  "apps/mobile-nitro",
   "apps/server",
   "apps/web",
   "packages/client-runtime",
@@ -107,11 +105,8 @@ const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
     "Pick a glyph by meaning from PullRequestGlyph in apps/web/src/components/pullRequest/pullRequestIcons.tsx so every surface draws the same pull request the same way.",
 };
 
-// Vite+ supports remote configuration before its published types include it.
-const cacheUrl = remoteCacheUrl(import.meta.dirname);
 const taskCacheConfig = {
   scripts: false,
-  ...(cacheUrl ? { remote: { url: cacheUrl } } : {}),
 };
 
 // Every Effect diagnostic is listed: an unlisted one runs at its upstream default.
@@ -413,9 +408,9 @@ export default defineConfig({
       "apps/mobile/modules/oni-highlights/Vendor/**",
       "apps/mobile/modules/oni-highlights/cpp/generated/**",
       "apps/mobile/modules/oni-highlights/nitrogen/generated/**",
-      "apps/mobile-nitro/Modules/OniHighlights/lexer/Vendor/**",
-      "apps/mobile-nitro/Modules/OniHighlights/lexer/generated/**",
       "*.icon/**",
+      // Frozen Rust insta protocol snapshots must keep exact serde_json::to_string_pretty layout.
+      "packages/devicefarm-contracts/test/fixtures/**",
     ],
     sortPackageJson: {},
     overrides: [
@@ -567,8 +562,8 @@ export default defineConfig({
         rules: { "effecttsgo/global-json-in-effect": "off" },
       },
       {
-        // Plain JavaScript and the two Astro/docs apps are outside the Effect tsconfig.
-        files: ["**/*.{js,cjs,mjs,jsx}", "apps/marketing/**", "apps/docs/**"],
+        // Plain JavaScript files are outside the Effect tsconfig.
+        files: ["**/*.{js,cjs,mjs,jsx}"],
         rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
       },
       {
@@ -810,8 +805,6 @@ export default defineConfig({
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "**/testkit/**",
           "**/_generated/**",
-          // Real user quotes stay verbatim.
-          "apps/marketing/src/lib/tweets.ts",
         ],
         rules: { "onicode/no-em-dash-copy": "error" },
       },

@@ -1,3 +1,4 @@
+// oxlint-disable onicode/no-untranslated-copy -- Push status text is not translated yet.
 import type { PreparedConnection } from "@onicode/client-runtime/connection";
 import { enabledEnvironmentIds } from "@onicode/client-runtime/state/connections";
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
@@ -138,6 +139,9 @@ const decodeActivityEnvironment = Schema.decodeUnknownOption(
     Schema.Struct({ environmentId: Schema.String, updatedAt: Schema.optional(Schema.String) }),
   ),
 );
+
+const bearerToken = ({ httpAuthorization }: PreparedConnection) =>
+  httpAuthorization?._tag === "Bearer" ? httpAuthorization.token : null;
 
 async function activityEnvironment(activity: LiveActivity<AgentActivityProps>) {
   const props = await activity.getProps().catch(() => null);
@@ -592,7 +596,7 @@ function observePreparedConnections(): () => void {
             const changed =
               previous === undefined ||
               previous.httpBaseUrl !== prepared.value.httpBaseUrl ||
-              previous.httpAuthorization.token !== prepared.value.httpAuthorization.token;
+              bearerToken(previous) !== bearerToken(prepared.value);
             lastPrepared.set(environmentId, prepared.value);
             for (const waiter of preparedWaiters.get(environmentId) ?? []) waiter(prepared.value);
             if (changed) {

@@ -1,3 +1,4 @@
+// oxlint-disable onicode/no-untranslated-copy -- an Onicode-only screen, English for now
 import type { TailnetDevice } from "@onicode/contracts";
 import { foldSearchQuery } from "@onicode/shared/paletteSearch";
 

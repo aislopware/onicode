@@ -418,21 +418,23 @@ it.effect("signs a gateway server in through Onicode, then reopens the idle agen
   }),
 );
 
-it.effect("keeps the agent's own sign-in when Labs is off or Onicode can't sign the server in", () =>
-  Effect.gen(function* () {
-    for (const options of [{ enabled: false }, { enabled: true, oniCantSignIn: true }]) {
-      yield* withHarness(options, ({ service, calls }) =>
-        Effect.gen(function* () {
-          const started = yield* service.start(input);
-          assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
-          yield* service.complete({ ...input, callbackUrl });
-          assert.deepStrictEqual(calls.native, ["start", "complete"]);
-          assert.deepStrictEqual(calls.oniCompleted, []);
-          assert.strictEqual(calls.released(), 0);
-        }),
-      );
-    }
-  }),
+it.effect(
+  "keeps the agent's own sign-in when Labs is off or Onicode can't sign the server in",
+  () =>
+    Effect.gen(function* () {
+      for (const options of [{ enabled: false }, { enabled: true, oniCantSignIn: true }]) {
+        yield* withHarness(options, ({ service, calls }) =>
+          Effect.gen(function* () {
+            const started = yield* service.start(input);
+            assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
+            yield* service.complete({ ...input, callbackUrl });
+            assert.deepStrictEqual(calls.native, ["start", "complete"]);
+            assert.deepStrictEqual(calls.oniCompleted, []);
+            assert.strictEqual(calls.released(), 0);
+          }),
+        );
+      }
+    }),
 );
 
 it.effect("finishes a sign-in only with the owner that started it", () =>
@@ -829,7 +831,9 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
       Effect.gen(function* () {
         const listed = yield* service
           .gatewayServers({})
-          .pipe(Effect.provideService(HostProcess.Environment, { ONICODE_TEST_MCP_KEY: "key-secret" }));
+          .pipe(
+            Effect.provideService(HostProcess.Environment, { ONICODE_TEST_MCP_KEY: "key-secret" }),
+          );
         const keyed = listed.servers.find((server) => server.name === "keyed");
         assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${ONICODE_TEST_MCP_KEY}");
         assert.notInclude(JSON.stringify(listed), "key-secret");

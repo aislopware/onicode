@@ -15,7 +15,12 @@ const ONICODE_OFF =
 describe("OtelEnvironment", () => {
   it.effect.each([
     { name: "spec true", env: { OTEL_SDK_DISABLED: "true" }, disabled: true, warnings: [SPEC_OFF] },
-    { name: "onicode 1", env: { ONICODE_OTEL_SDK_DISABLED: "1" }, disabled: true, warnings: [ONICODE_OFF] },
+    {
+      name: "onicode 1",
+      env: { ONICODE_OTEL_SDK_DISABLED: "1" },
+      disabled: true,
+      warnings: [ONICODE_OFF],
+    },
     {
       name: "onicode false overrides spec true",
       env: { ONICODE_OTEL_SDK_DISABLED: "false", OTEL_SDK_DISABLED: "true" },

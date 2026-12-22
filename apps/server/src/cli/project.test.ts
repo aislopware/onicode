@@ -141,7 +141,9 @@ it.effect(
       assert.deepEqual((yield* readProjects(baseDir)).projects, []);
 
       const shared = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-v2-project-shared-"));
-      const liveBaseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-v2-project-live-"));
+      const liveBaseDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "oni-v2-project-live-"),
+      );
       yield* persistServerRuntimeState({
         path: NodePath.join(liveBaseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({

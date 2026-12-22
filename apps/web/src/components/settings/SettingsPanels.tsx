@@ -8,7 +8,6 @@ import {
   DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -43,10 +42,16 @@ import { createModelSelection, pickModelSelection } from "@onicode/shared/model"
 import { resolvePastedPath } from "@onicode/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import {
+  APP_VERSION,
+  HOSTED_APP_CHANNEL,
+  HOSTED_APP_CHANNEL_LABEL,
+  OFFERS_UPDATE_TRACKS,
+} from "../../branding";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
-import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+import { DeveloperToolsSettingsRow } from "./DeveloperToolsSettingsRow";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
@@ -78,7 +83,7 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
-import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -354,7 +359,7 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
-      {hasDesktopBridge ? (
+      {hasDesktopBridge && OFFERS_UPDATE_TRACKS ? (
         <SettingsRow
           {...setting("update-track")}
           description={
@@ -460,6 +465,7 @@ function AboutVersionSection() {
         />
       ) : null}
       {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
+      <DeveloperToolsSettingsRow />
       {switchChannel === null ? null : (
         <UpdateTrackSwitchDialog channel={switchChannel} onClose={() => setSwitchChannel(null)} />
       )}
@@ -531,7 +537,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
       ? [gt`Only when a thread needs you`]
       : []),
-    ...(isElectron && !settings.hostRequestNotificationsEnabled
+    ...(hasCloudPublicConfig() && isElectron && !settings.hostRequestNotificationsEnabled
       ? [gt`T3 Connect join requests`]
       : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
@@ -667,6 +673,18 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...getChangedBrowserSettingLabels(settings, messages),
     ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess
       ? [gt`Agent browser access`]
+      : []),
+    ...(settings.enableAgentBrowserUse !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserUse
+      ? [gt`Agents browse with obu`]
+      : []),
+    ...(settings.agentBrowserUseTarget !== DEFAULT_UNIFIED_SETTINGS.agentBrowserUseTarget
+      ? [gt`Browser obu drives`]
+      : []),
+    ...(settings.agentBrowserUsePort !== DEFAULT_UNIFIED_SETTINGS.agentBrowserUsePort
+      ? [gt`Browser debug port`]
+      : []),
+    ...(settings.remoteDesktopHostEnabled !== DEFAULT_UNIFIED_SETTINGS.remoteDesktopHostEnabled
+      ? [gt`Share this screen`]
       : []),
   ];
 
@@ -807,6 +825,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       browserAutoShowFloatingPreview: DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview,
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
+      enableAgentBrowserUse: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserUse,
+      agentBrowserUseTarget: DEFAULT_UNIFIED_SETTINGS.agentBrowserUseTarget,
+      agentBrowserUsePort: DEFAULT_UNIFIED_SETTINGS.agentBrowserUsePort,
+      remoteDesktopHostEnabled: DEFAULT_UNIFIED_SETTINGS.remoteDesktopHostEnabled,
     });
     setHiddenNavigationEntries([]);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
@@ -919,7 +941,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
-        {isElectron ? (
+        {hasCloudPublicConfig() && isElectron ? (
           <SettingsRow
             {...setting("host-request-notifications")}
             description={
@@ -2739,11 +2761,9 @@ export function MaintenanceSettingsPanel() {
 export function AboutSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const messages = useMessages();
   const primaryPolicy = usePrimaryManagedPolicy();
   // The Welcome page sets up this computer, so it needs one.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={gt`App`}>
@@ -2777,11 +2797,10 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
-        <MobileAppSettingsRow />
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}
-            description={gt`See your agents, import projects, and set up your phone.`}
+            description={gt`See your agents and import projects.`}
             control={
               // The agents hash opens setup itself, past the first-run sign-in step.
               <Button
@@ -2797,23 +2816,6 @@ export function AboutSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="legal" title={gt`Legal`}>
-        <SettingsRow
-          {...setting("privacy-policy")}
-          description={
-            telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data Onicode collects.`
-              : gt`How we handle your data. ${{ telemetryOff }}`
-          }
-          control={
-            <Button
-              render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
-              size="sm"
-              variant="outline"
-            >
-              <T>View policy</T>
-            </Button>
-          }
-        />
         <SettingsRow
           {...setting("open-source-licenses")}
           description={gt`Notices for dependencies, assets, and optional tools used by Onicode.`}

@@ -956,7 +956,10 @@ export const nativeBuildMode = Effect.fn("nativeClient.buildMode")(function* (ho
     };
   const requested = (yield* HostProcess.Environment).ONICODE_NATIVE_CLIENT_BUILD;
   if (requested === "local" || requested === "remote")
-    return { mode: requested, reason: `ONICODE_NATIVE_CLIENT_BUILD=${requested}` };
+    return {
+      mode: requested as NativeBuildMode,
+      reason: `ONICODE_NATIVE_CLIENT_BUILD=${requested}`,
+    };
   return { mode: "default" as const, reason: "" };
 });
 
@@ -1596,7 +1599,10 @@ const main = Command.make(
     const stamp = DateTime.formatIso(DateTime.makeUnsafe(started)).replaceAll(":", "-");
     const log = path.join(logs, `${stamp}-${platform}.log`);
     const result = yield* ensureClient(operations).pipe(
-      Effect.provideService(BuildLog, environment.ONICODE_NATIVE_CLIENT_VERBOSE === "1" ? null : log),
+      Effect.provideService(
+        BuildLog,
+        environment.ONICODE_NATIVE_CLIENT_VERBOSE === "1" ? null : log,
+      ),
       Effect.tapError(() => reportTelemetry(home, task, "failed", 0)),
     );
     if (result.installed && result.source)

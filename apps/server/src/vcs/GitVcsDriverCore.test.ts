@@ -2825,7 +2825,12 @@ it.effect("lets a worktree checkout that is still working run past five minutes"
     const worktreePath = path.join(cwd, "worktree");
 
     const creation = yield* driver
-      .createWorktree({ cwd, refName: "main", newRefName: "onicode/slow-checkout", path: worktreePath })
+      .createWorktree({
+        cwd,
+        refName: "main",
+        newRefName: "onicode/slow-checkout",
+        path: worktreePath,
+      })
       .pipe(Effect.forkChild);
     yield* Deferred.await(checkoutStarted);
     yield* TestClock.adjust("6 minutes");
@@ -7482,7 +7487,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
         assert.equal(traced, initial);
-        yield* git(cwd, ["update-ref", "refs/onicode/orchestration-v2/checkpoints/thread/turn", "HEAD"]);
+        yield* git(cwd, [
+          "update-ref",
+          "refs/onicode/orchestration-v2/checkpoints/thread/turn",
+          "HEAD",
+        ]);
         assert.equal(yield* snapshot, initial);
         yield* git(cwd, ["fetch", "origin"]);
         assert.equal(yield* snapshot, initial);
@@ -8258,7 +8267,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         // A local `onicode` branch is why launches start on the flat `oni-<hex>` temporary branch.
         yield* git(cwd, ["branch", parent]);
         yield* git(cwd, ["checkout", "-b", "oni-abcd1234"]);
-        yield* git(cwd, ["branch", "oni-fix-login"]);
+        yield* git(cwd, ["branch", "onicode-fix-login"]);
 
         const renamed = yield* driver.renameBranch({
           cwd,
@@ -8266,8 +8275,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           newBranch: "onicode/fix-login",
         });
 
-        assert.equal(renamed.branch, "oni-fix-login-1");
-        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "oni-fix-login-1");
+        assert.equal(renamed.branch, "onicode-fix-login-1");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "onicode-fix-login-1");
       }),
     );
 
@@ -10974,7 +10983,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.strictEqual(status.branchChanges?.deletions, 0);
         // gh pr create consumes this setting verbatim as the hosted target branch.
         assert.equal(
-          yield* driver.readConfigValue(worktreePath, "branch.feature/from-upstream.oni-merge-base"),
+          yield* driver.readConfigValue(
+            worktreePath,
+            "branch.feature/from-upstream.oni-merge-base",
+          ),
           "release",
         );
         assert.equal(changes.baseRef, "upstream/release");

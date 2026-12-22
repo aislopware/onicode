@@ -275,7 +275,7 @@ describe("TailnetAccess.signIn", () => {
               policy: {
                 schemaVersion: 1,
                 organization: "Example Corp",
-                limits: { clients: ["desktop", "local"] },
+                limits: { clients: ["desktop", "local-browser"] },
               },
             }),
           ),

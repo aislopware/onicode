@@ -14,11 +14,15 @@ import {
 import {
   type EnvironmentId,
   type ModelSelection,
+  type ProjectId,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
+  type ServerSettings,
+  type ThreadAccountRouting,
 } from "@onicode/contracts";
+import { buildModelPickerPoolIndex } from "./modelPickerPools";
 import type { EffortDisplay } from "@onicode/contracts/settings";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
@@ -76,6 +80,10 @@ export function ComposerControlsBar(props: {
   onMultipleModelSelectionsChange: ChatComposerProps["onMultipleModelSelectionsChange"];
   selectedModelSelection: ModelSelection;
   onProviderModelSelect: ChatComposerProps["onProviderModelSelect"];
+  accountRouting?: ThreadAccountRouting | null;
+  onAccountRoutingChange?: ChatComposerProps["onAccountRoutingChange"];
+  settings?: Pick<ServerSettings, "providerPools" | "projectSettingsOverrides">;
+  projectId?: ProjectId | null;
   activeThreadModelSelection: ChatComposerProps["activeThreadModelSelection"];
   selectedModelForPickerWithCustomFallback: string;
   lockedProvider: ChatComposerProps["lockedProvider"];
@@ -121,6 +129,10 @@ export function ComposerControlsBar(props: {
     onMultipleModelSelectionsChange,
     selectedModelSelection,
     onProviderModelSelect,
+    accountRouting,
+    onAccountRoutingChange,
+    settings,
+    projectId,
     activeThreadModelSelection,
     selectedModelForPickerWithCustomFallback,
     lockedProvider,
@@ -167,6 +179,11 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
+  const poolIndex = buildModelPickerPoolIndex({
+    instanceEntries: providerInstanceEntries,
+    settings,
+    projectId,
+  });
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -185,6 +202,32 @@ export function ComposerControlsBar(props: {
         },
       ]
     : [];
+  const pickerActiveInstanceId = providerCatalogPending
+    ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
+    : selectedInstanceId;
+  const activePoolItem = poolIndex.poolItemByInstanceId.get(pickerActiveInstanceId);
+  const activeInstanceEntry = providerInstanceEntries.find(
+    (entry) => entry.instanceId === pickerActiveInstanceId,
+  );
+  const isAutoInActivePool =
+    activePoolItem !== undefined &&
+    ((accountRouting?.mode === "auto" && accountRouting.poolId === activePoolItem.poolId) ||
+      (activePoolItem.pool.mode !== "manual" &&
+        !(accountRouting?.mode === "pinned" && accountRouting.poolId === activePoolItem.poolId)));
+  // Hide account chrome in Auto mode so users pick models without thinking about accounts;
+  // show the account name + color dot only when explicitly pinned.
+  const accountBadge =
+    activePoolItem !== undefined && activeInstanceEntry !== undefined && !isAutoInActivePool
+      ? activeInstanceEntry.displayName
+      : null;
+  const accountTooltipDetail =
+    activePoolItem !== undefined && activeInstanceEntry !== undefined
+      ? isAutoInActivePool
+        ? gt`Auto · ${{ account: activeInstanceEntry.displayName }}`
+        : gt`Pinned · ${{ account: activeInstanceEntry.displayName }}`
+      : null;
+  const triggerDetailWithAccount =
+    [accountTooltipDetail, effort.detail].filter(Boolean).join(" · ") || null;
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
@@ -213,6 +256,12 @@ export function ComposerControlsBar(props: {
       lockedProvider={lockedProvider}
       lockedContinuationGroupKey={lockedContinuationGroupKey}
       instanceEntries={providerInstanceEntries}
+      {...(settings ? { settings } : {})}
+      {...(projectId !== undefined ? { projectId } : {})}
+      {...(accountRouting !== undefined ? { accountRouting } : {})}
+      {...(onAccountRoutingChange ? { onAccountRoutingChange } : {})}
+      {...(accountBadge ? { accountBadge } : {})}
+      hideInstanceBadge={isAutoInActivePool}
       keybindings={keybindings}
       modelOptionsByInstance={modelOptionsByInstance}
       size={controlSize}
@@ -222,7 +271,7 @@ export function ComposerControlsBar(props: {
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
       )}
       triggerSuffix={effort.suffix}
-      triggerDetail={effort.detail}
+      triggerDetail={triggerDetailWithAccount}
       triggerShortcuts={
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }

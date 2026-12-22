@@ -214,16 +214,21 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
-      const modelSelection: ModelSelection | undefined =
+      const defaulted =
         input.model === undefined
-          ? (resolveNewThreadModelSelection({
+          ? resolveNewThreadModelSelection({
               defaultSelection: defaults.defaultModelSelection,
               fallbackSelection: defaults.fallbackModelSelection,
               providers: yield* providers.getProviders,
               settings: defaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
-            }).selection ?? undefined)
+            })
+          : undefined;
+      const accountRouting = defaulted?.accountRouting;
+      const modelSelection: ModelSelection | undefined =
+        input.model === undefined
+          ? (defaulted?.selection ?? undefined)
           : {
               instanceId: ProviderInstanceId.make(input.model.instanceId),
               model: input.model.model,
@@ -242,6 +247,7 @@ const make = Effect.gen(function* () {
           title: input.title,
           titleRenamed: true,
           modelSelection,
+          ...(accountRouting == null ? {} : { accountRouting }),
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
           workspaceStrategy: input.launch?.workspace ?? { type: "root" },

@@ -4,6 +4,7 @@ import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import type { RemoteDesktopHostCapabilities, RemoteDesktopInputBatch } from "./remoteDesktop.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import type {
   BrowserImportResult,
@@ -519,10 +520,11 @@ export const PersistedSavedEnvironmentRecordSchema = Schema.Struct({
 });
 export type PersistedSavedEnvironmentRecord = typeof PersistedSavedEnvironmentRecordSchema.Type;
 
-export type DesktopServerExposureMode = "local-only" | "network-accessible";
+export type DesktopServerExposureMode = "local-only" | "tailnet-only" | "network-accessible";
 
 export const DesktopServerExposureModeSchema = Schema.Literals([
   "local-only",
+  "tailnet-only",
   "network-accessible",
 ]);
 
@@ -1125,7 +1127,7 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
   pcm: Schema.Uint8Array,
 });
 
-export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
+export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access", "developer-tools"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 export interface DesktopBridge {
@@ -1171,6 +1173,14 @@ export interface DesktopBridge {
   getPreferredSystemLanguages: () => readonly string[];
   /** False when the OS turned off middle-click PRIMARY paste (`gtk-enable-primary-paste`). */
   getPrimaryPasteEnabled?: () => boolean;
+  /**
+   * This app's own error reports, apart from any environment's: whether Sentry runs now and the
+   * saved choice, which applies on restart. Null in builds that send no reports.
+   */
+  getErrorReporting?: () => { readonly running: boolean; readonly saved: boolean } | null;
+  setErrorReportingEnabled?: (enabled: boolean) => Promise<void>;
+  /** A JPEG of the app window, or null when it cannot be captured or error reporting is off. */
+  captureWindowScreenshot?: () => Promise<Uint8Array | null>;
   getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
   getLocalEnvironmentEnabled: () => boolean;
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
@@ -1183,6 +1193,27 @@ export interface DesktopBridge {
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
+  remoteDesktop: {
+    capabilities: () => Promise<RemoteDesktopHostCapabilities>;
+    /** Prompts for what is missing and reports what the OS allows afterwards. */
+    requestPermissions: () => Promise<RemoteDesktopHostCapabilities>;
+    /** While active, closing the window hides it on macOS: its renderer is the host. */
+    setHosting: (active: boolean) => Promise<void>;
+    /** Makes this renderer's next `getDisplayMedia` call capture the display; null disarms it. */
+    armCapture: (displayId: string | null) => Promise<boolean>;
+    input: (batch: RemoteDesktopInputBatch) => Promise<void>;
+    /** Releases the keys and buttons a viewer still held when it went away. */
+    endSession: (sessionId: string) => Promise<void>;
+    /** Lets a focused viewer receive menu shortcuts such as Cmd+Q instead of this app. */
+    captureKeyboard: (capture: boolean) => Promise<void>;
+    /** How many viewers are connected; the display stays awake while any is. */
+    setViewers: (count: number) => Promise<void>;
+    /** The clipboard's text if it changed since the last call, while viewers may control. */
+    readClipboard: () => Promise<string | null>;
+    /** Where the pointer is on that display, 0 to 1 from its top-left, or null when it is elsewhere. */
+    pointer: (displayId: string) => Promise<{ readonly x: number; readonly y: number } | null>;
+    writeClipboard: (text: string) => Promise<void>;
+  };
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
   getSnapShotState: () => Promise<DesktopSnapShotState>;
   setupSnapShot: (action: DesktopSnapShotSetupAction) => Promise<void>;

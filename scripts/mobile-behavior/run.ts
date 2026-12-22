@@ -36,7 +36,7 @@ const command = Command.make(
     out: Flag.String("out").pipe(Flag.withDescription("Directory for results and run state.")),
     device: Flag.String("device").pipe(
       Flag.withDescription(
-        "Simulator UDID; leave out for a Simlock lease, whose gateway picks it.",
+        "Simulator UDID; leave out for a Device Farm lease, whose hub picks it.",
       ),
       Flag.withDefault(""),
     ),

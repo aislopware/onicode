@@ -1,8 +1,29 @@
-import type { VersionMismatchDetails } from "@onicode/contracts";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
-import { parseMinimumSupportedVersion } from "@onicode/shared/versionSync";
 
-export { parseMinimumSupportedVersion };
+const MIN_SUPPORTED_VERSION_PREFIX = "minimumSupportedVersion:";
+
+/** Reads `minimumSupportedVersion` from an electron-updater / better-update YAML feed. */
+export function parseMinimumSupportedVersion(body: string | null | undefined): string | null {
+  if (typeof body !== "string" || body.length === 0) return null;
+  for (const rawLine of body.split(/\r?\n/u)) {
+    if (!rawLine.startsWith(MIN_SUPPORTED_VERSION_PREFIX)) continue;
+    let value = rawLine.slice(MIN_SUPPORTED_VERSION_PREFIX.length);
+    const commentIndex = value.indexOf("#");
+    if (commentIndex >= 0) {
+      value = value.slice(0, commentIndex);
+    }
+    value = value.trim();
+    if (
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'")))
+    ) {
+      value = value.slice(1, -1).trim();
+    }
+    return parseSemver(value) === null ? null : value.replace(/^v/, "");
+  }
+  return null;
+}
 
 /** What the release feeds say about this platform's store binary. */
 export interface StoreFeed {
@@ -77,58 +98,4 @@ export function parseStoreBuildFeed(body: string | null): StoreFeed["latest"] {
   } catch {
     return null;
   }
-}
-
-export interface MobileClientVersionMismatch {
-  readonly hostLabel: string;
-  readonly mismatch: VersionMismatchDetails;
-  readonly hasUsableEnvironment: boolean;
-}
-
-export function resolveMobileClientRequiredVersionMismatch(
-  environments: ReadonlyArray<{
-    readonly environmentLabel: string;
-    readonly isEnabled: boolean;
-    readonly connectionState: string;
-    readonly versionMismatch?: VersionMismatchDetails;
-  }>,
-): MobileClientVersionMismatch | null {
-  const enabledEnvironments = environments.filter((environment) => environment.isEnabled);
-  const clientBlocked = enabledEnvironments.filter(
-    (
-      environment,
-    ): environment is (typeof environments)[number] & {
-      readonly versionMismatch: VersionMismatchDetails;
-    } =>
-      environment.connectionState === "unsupported" &&
-      environment.versionMismatch !== undefined &&
-      (environment.versionMismatch.outdatedSide === "client" ||
-        environment.versionMismatch.outdatedSide === "both"),
-  );
-  if (clientBlocked.length === 0) return null;
-
-  const hasUsableEnvironment = enabledEnvironments.some(
-    (environment) => environment.connectionState !== "unsupported",
-  );
-
-  const minVersionHit = clientBlocked.find(
-    (environment) => environment.versionMismatch.reason === "client_below_min_version",
-  );
-  if (minVersionHit !== undefined) {
-    return {
-      hostLabel: minVersionHit.environmentLabel,
-      mismatch: minVersionHit.versionMismatch,
-      hasUsableEnvironment,
-    };
-  }
-
-  if (!hasUsableEnvironment) {
-    const first = clientBlocked[0]!;
-    return {
-      hostLabel: first.environmentLabel,
-      mismatch: first.versionMismatch,
-      hasUsableEnvironment,
-    };
-  }
-  return null;
 }

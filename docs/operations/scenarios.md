@@ -153,7 +153,7 @@ vp run scenarios --target desktop scenarios/replay-turn-streams.e2e.ts   # one f
 ```
 
 e2e starts the stack through [`start-app.ts`](../../scripts/scenarios/start-app.ts), runs the
-tests, and stops it. The stack is `vp run dev` on the throwaway home `.onicode/scenarios`: the
+tests, and stops it. The stack is `vp run dev:desktop` on the throwaway home `.onicode/scenarios`: the
 renderer's Vite server, the server, and a dev Electron window that the scenarios drive. Real
 providers are switched off in that home, the agents' own config directories point at empty ones,
 and the window keeps its Chromium profile there too, so nothing reads or writes the developer's
@@ -183,7 +183,7 @@ saved environment behind. Restart the stack when a result looks wrong.
 
 Run one at a time per checkout: a run recreates the checkout's scenario Onicode home and its `.e2e`
 output, and a starting dev window closes the checkout's other dev windows. That includes a
-`vp run dev` of your own in the same checkout. Use a second worktree for a second run.
+`vp run dev:desktop` of your own in the same checkout. Use a second worktree for a second run.
 
 ## Prove a fix
 

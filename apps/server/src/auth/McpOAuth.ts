@@ -631,13 +631,12 @@ export const layerMcpClientAuthenticator = Layer.effect(
     const environmentId = yield* environment.getEnvironmentId;
     const hostedAppUrl = yield* hostedAppUrlConfig.pipe(
       Effect.catch((cause) =>
-        Effect.logWarning("Outside MCP clients get app.t3.codes thread links", { cause }).pipe(
+        Effect.logWarning("Outside MCP clients get onicode:// thread links", { cause }).pipe(
           Effect.as(DEFAULT_HOSTED_APP_URL),
         ),
       ),
     );
     const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
-    // Without T3 Connect the hosted app cannot reach this server; link to the origin the client used.
     const threadLinkOrigin = (request: HttpServerRequest.HttpServerRequest) =>
       connectAllowed ? hostedAppUrl : requestUrls(request).issuer;
     return McpHttpServer.McpClientAuthenticator.of({

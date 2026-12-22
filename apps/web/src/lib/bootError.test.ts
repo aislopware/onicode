@@ -16,7 +16,9 @@ const notOnPath = (launcherPath: string | null): DesktopCliCommandState => ({
 describe("resolveTriageCommand", () => {
   it("prefers onicode on PATH, then the desktop launcher", async () => {
     const onPath = { ...notOnPath("/home/me/.onicode/bin/onicode"), onPath: true };
-    await expect(resolveTriageCommand(desktopWith(async () => onPath))).resolves.toBe("onicode triage");
+    await expect(resolveTriageCommand(desktopWith(async () => onPath))).resolves.toBe(
+      "onicode triage",
+    );
     await expect(
       resolveTriageCommand(desktopWith(async () => notOnPath("/home/me/.onicode/bin/onicode"))),
     ).resolves.toBe("/home/me/.onicode/bin/onicode triage");

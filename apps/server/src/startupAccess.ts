@@ -91,6 +91,27 @@ export const acceptsPrivateNetworkConnection = (socket: {
     (address) => address !== undefined && isPrivateNetworkAddress(address),
   );
 
+/**
+ * A tailnet-only listener binds every interface but serves only loopback, which Tailscale Serve
+ * also uses, and connections between tailnet addresses. Other VPNs share the 100.64.0.0/10 range,
+ * so on a machine running one this admits that VPN too.
+ */
+export const acceptsTailnetConnection = (socket: {
+  readonly localAddress?: string | undefined;
+  readonly remoteAddress?: string | undefined;
+}): boolean => {
+  const ends = [socket.localAddress, socket.remoteAddress].map((address) =>
+    address?.replace(/^::ffff:/i, ""),
+  );
+  return (
+    ends.every((address) => address !== undefined && isLoopbackHost(address)) ||
+    ends.every(
+      (address) =>
+        address !== undefined && NodeNet.isIPv4(address) && isSharedAddressSpaceHost(address),
+    )
+  );
+};
+
 const CLOSED_CONNECTION_LOG_INTERVAL_NANOS = 60_000_000_000n;
 
 /**
@@ -101,12 +122,15 @@ const CLOSED_CONNECTION_LOG_INTERVAL_NANOS = 60_000_000_000n;
 // Untraced: the captured context would otherwise tie every later warning to a span that ended at startup.
 export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
   server: NodeHttp.Server,
+  network: "private network" | "tailnet" = "private network",
 ) {
+  const accepts =
+    network === "tailnet" ? acceptsTailnetConnection : acceptsPrivateNetworkConnection;
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   let nextLogAt: bigint | undefined;
   let closedSinceLastLog = 0;
   server.on("connection", (socket) => {
-    if (acceptsPrivateNetworkConnection(socket)) return;
+    if (accepts(socket)) return;
     // Read before destroy: Node forgets localAddress once the handle closes.
     const addresses = { localAddress: socket.localAddress, remoteAddress: socket.remoteAddress };
     socket.destroy();
@@ -119,7 +143,7 @@ export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
           return;
         }
         nextLogAt = now + CLOSED_CONNECTION_LOG_INTERVAL_NANOS;
-        yield* Effect.logWarning("closed a connection outside the private network", {
+        yield* Effect.logWarning(`closed a connection outside the ${network}`, {
           ...addresses,
           ...(closedSinceLastLog > 0 ? { closedSinceLastLog } : {}),
         });
@@ -154,6 +178,7 @@ const resolveHeadlessConnectionHost = (
   host: string | undefined,
   interfaces: NetworkInterfacesMap,
   privateNetworkOnly: boolean,
+  tailnetOnly: boolean,
   platform: NodeJS.Platform,
 ): string => {
   if (!host) {
@@ -170,12 +195,15 @@ const resolveHeadlessConnectionHost = (
   const interfaceEntries = Object.entries(interfaces)
     .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
     .flatMap(([name, entries]) =>
-      privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
+      (privateNetworkOnly || tailnetOnly) && isVirtualInterface(name, platform)
+        ? []
+        : (entries ?? []),
     );
   const eligibleIpv4Entries = interfaceEntries.filter(
     (entry) =>
       !entry.internal &&
       isIpv4Family(entry.family) &&
+      (!tailnetOnly || isSharedAddressSpaceHost(entry.address)) &&
       (!privateNetworkOnly ||
         (isPrivateNetworkAddress(entry.address) &&
           !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)))),
@@ -195,7 +223,7 @@ const resolveHeadlessConnectionHost = (
   if (externalIpv4) {
     return externalIpv4.address;
   }
-  if (privateNetworkOnly) {
+  if (privateNetworkOnly || tailnetOnly) {
     return loopbackAddressFor(host);
   }
 
@@ -211,6 +239,7 @@ export const resolveHeadlessConnectionString = (
   options: {
     readonly interfaces?: NetworkInterfacesMap;
     readonly privateNetworkOnly?: boolean | undefined;
+    readonly tailnetOnly?: boolean | undefined;
     readonly platform: NodeJS.Platform;
   },
 ): string => {
@@ -218,6 +247,7 @@ export const resolveHeadlessConnectionString = (
     host,
     options.interfaces ?? NodeOS.networkInterfaces(),
     options.privateNetworkOnly === true,
+    options.tailnetOnly === true,
     options.platform,
   );
   return `http://${formatHostForUrl(connectionHost)}:${port}`;
@@ -292,7 +322,11 @@ const resolveServeConnectionString = Effect.gen(function* () {
   return resolveHeadlessConnectionString(
     serverConfig.host,
     resolveListeningPort(httpServer.address, serverConfig.port),
-    { privateNetworkOnly: serverConfig.privateNetworkOnly, platform },
+    {
+      privateNetworkOnly: serverConfig.privateNetworkOnly,
+      tailnetOnly: serverConfig.tailnetOnly,
+      platform,
+    },
   );
 });
 

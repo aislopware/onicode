@@ -14,7 +14,7 @@ import {
   UsageLimitSourceConfig,
   UsageLimitSourceId,
   type SettingsSecretValue,
-  type SimlockDeviceHostConfig,
+  type FarmDeviceHostConfig,
 } from "@onicode/contracts";
 import { createModelSelection } from "@onicode/shared/model";
 import { assert, it } from "@effect/vitest";
@@ -1012,10 +1012,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           provider: SecretProviderId.make("personal"),
           reference: "op://Private/Expo/token",
         };
-        const simlockReference = {
-          provider: SecretProviderId.make("personal"),
-          reference: "op://Private/Simlock/token",
-        };
         const antigravityReference = {
           provider: SecretProviderId.make("personal"),
           reference: "op://Private/Gemini/key",
@@ -1068,13 +1064,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               maxConcurrentSessions: 2,
             },
           ],
-          simlockDeviceHosts: [
+          farmDeviceHosts: [
             {
-              kind: "simlock",
+              kind: "farm",
               id: "pool",
               label: "Device pool",
-              gatewayUrl: "https://simlock.test:4700",
-              agentToken: simlockReference,
+              hubUrl: "https://farm.test:4700",
+              token: "farm-token",
+              sticky: true,
+              stopOnRelease: false,
+              iosMode: "slim",
               maxLeases: 2,
               maxLeaseMinutes: 60,
             },
@@ -1117,7 +1116,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         );
         assert.equal(legacy.textGenerators[router]?.apiKey, SECRET_REDACTED);
         assert.equal(legacy.easDeviceHosts[0]?.accessToken, SECRET_REDACTED);
-        assert.equal(legacy.simlockDeviceHosts[0]?.agentToken, SECRET_REDACTED);
+        assert.equal(legacy.farmDeviceHosts[0]?.token, SECRET_REDACTED);
         const configOf = (settings: ServerSettings, id: ProviderInstanceId) =>
           settings.providerInstances[id]?.config as Record<string, unknown> | undefined;
         assert.equal(configOf(legacy, antigravity)?.apiKey, SECRET_REDACTED);
@@ -1128,7 +1127,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           usageLimitSources: legacy.usageLimitSources,
           textGenerators: legacy.textGenerators,
           easDeviceHosts: legacy.easDeviceHosts,
-          simlockDeviceHosts: legacy.simlockDeviceHosts,
+          farmDeviceHosts: legacy.farmDeviceHosts,
           providerInstances: legacy.providerInstances,
         });
         assert.deepEqual(echoed.sourceControlHosts.bitbucket?.accessToken, reference);
@@ -1146,28 +1145,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           elevenlabs: usageReference,
         });
         assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
-        assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);
+        assert.equal(echoed.farmDeviceHosts[0]?.token, "farm-token");
         assert.deepEqual(configOf(echoed, antigravity)?.apiKey, antigravityReference);
         assert.deepEqual(configOf(echoed, openCode)?.serverPassword, openCodeReference);
         assert.isTrue(Option.isSome(yield* stored("github", "tokens", "ghe.acme.test")));
-        // A saved token goes only to the gateway it was saved for, however it is echoed.
-        const moved = (agentToken: SimlockDeviceHostConfig["agentToken"]) =>
+        // A saved token goes only to the hub it was saved for, however it is echoed.
+        const moved = (token: FarmDeviceHostConfig["token"]) =>
           serverSettings.updateSettings({
-            simlockDeviceHosts: [
+            farmDeviceHosts: [
               {
-                ...echoed.simlockDeviceHosts[0]!,
-                gatewayUrl: "https://elsewhere.test",
-                agentToken,
+                ...echoed.farmDeviceHosts[0]!,
+                hubUrl: "https://elsewhere.test",
+                token,
               },
             ],
           });
-        assert.equal((yield* moved(SECRET_REDACTED)).simlockDeviceHosts[0]?.agentToken, "");
-        yield* serverSettings.updateSettings({ simlockDeviceHosts: echoed.simlockDeviceHosts });
-        assert.equal((yield* moved(simlockReference)).simlockDeviceHosts[0]?.agentToken, "");
-        assert.equal(
-          (yield* moved("typed-token")).simlockDeviceHosts[0]?.agentToken,
-          "typed-token",
-        );
+        assert.equal((yield* moved(SECRET_REDACTED)).farmDeviceHosts[0]?.token, "");
+        yield* serverSettings.updateSettings({ farmDeviceHosts: echoed.farmDeviceHosts });
+        assert.equal((yield* moved("")).farmDeviceHosts[0]?.token, "");
+        assert.equal((yield* moved("typed-token")).farmDeviceHosts[0]?.token, "typed-token");
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
@@ -1399,7 +1395,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "cloudSpeechCredentials.openrouter",
         "cloudSpeechCredentials.elevenlabs",
         "easDeviceHosts.[].accessToken",
-        "simlockDeviceHosts.[].agentToken",
         "usageLimitSources.*.managementKey",
         "textGenerators.*.apiKey",
       ]);
@@ -1947,7 +1942,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(settings.usageHistoryRetentionDays, "unlimited");
       assert.isTrue(settings.requireConnectDeviceApproval);
       assert.isFalse(settings.enablePreviewTunnel);
+      assert.isFalse(settings.observability.errorReporting);
+      assert.equal(settings.usageHistoryRetentionDays, "unlimited");
       assert.isFalse(settings.enableAgentBrowserAccess);
+      assert.isFalse(settings.enableAgentBrowserUse);
       assert.isFalse(settings.promptSuggestionsEnabled);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});

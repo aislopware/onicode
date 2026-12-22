@@ -118,6 +118,16 @@ import {
   RelayEnvironmentMintResponse,
   RelayLinkProofRequest,
 } from "./relay.ts";
+import {
+  PushActivityRelayRequest,
+  PushActivityRelayResult,
+  PushDeviceId,
+  PushDeviceList,
+  PushGrant,
+  PushRegisterDeviceRequest,
+  PushRegistrationInfo,
+  PushTestResult,
+} from "./push.ts";
 
 const OptionalBearerHeaders = Schema.Struct({
   authorization: Schema.optionalKey(Schema.String),
@@ -145,12 +155,14 @@ export const EnvironmentRequestInvalidReason = Schema.Literals([
   "speech_unavailable",
   "speech_busy",
   "session_key_required",
+  "push_gateway_not_allowed",
 ]);
 export type EnvironmentRequestInvalidReason = typeof EnvironmentRequestInvalidReason.Type;
 
 export const EnvironmentAuthInvalidReason = Schema.Literals([
   "missing_credential",
   "invalid_credential",
+  "tailnet_identity_refused",
 ]);
 export type EnvironmentAuthInvalidReason = typeof EnvironmentAuthInvalidReason.Type;
 
@@ -310,7 +322,10 @@ export class EnvironmentInternalError extends Schema.TaggedError<EnvironmentInte
   }
 }
 
-export const EnvironmentResourceNotFoundReason = Schema.Literals(["thread_not_found"]);
+export const EnvironmentResourceNotFoundReason = Schema.Literals([
+  "thread_not_found",
+  "push_device_not_found",
+]);
 export type EnvironmentResourceNotFoundReason = typeof EnvironmentResourceNotFoundReason.Type;
 
 export class EnvironmentResourceNotFoundError extends Schema.TaggedError<EnvironmentResourceNotFoundError>()(
@@ -1195,6 +1210,64 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+const PushDeviceParams = Schema.Struct({ deviceId: PushDeviceId });
+const EnvironmentPushDeviceErrors = [
+  EnvironmentRequestInvalidError,
+  EnvironmentResourceNotFoundError,
+  ...EnvironmentScopedOperationErrors,
+] as const;
+
+/** Push registration is HTTP so a client in the background can reach it without a socket. */
+export class EnvironmentPushHttpApi extends HttpApiGroup.make("push")
+  .add(
+    HttpApiEndpoint.get("registration", "/api/push/registration", {
+      headers: OptionalBearerHeaders,
+      success: PushRegistrationInfo,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("devices", "/api/push/devices", {
+      headers: OptionalBearerHeaders,
+      success: PushDeviceList,
+      error: EnvironmentPushDeviceErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.put("registerDevice", "/api/push/devices/:deviceId", {
+      headers: OptionalBearerHeaders,
+      params: PushDeviceParams,
+      payload: PushRegisterDeviceRequest,
+      success: HttpApiSchema.NoContent,
+      error: EnvironmentPushDeviceErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.put("registerLiveActivity", "/api/push/devices/:deviceId/live-activity", {
+      headers: OptionalBearerHeaders,
+      params: PushDeviceParams,
+      payload: PushGrant,
+      success: HttpApiSchema.NoContent,
+      error: EnvironmentPushDeviceErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.delete("unregisterDevice", "/api/push/devices/:deviceId", {
+      headers: OptionalBearerHeaders,
+      params: PushDeviceParams,
+      success: HttpApiSchema.NoContent,
+      error: EnvironmentPushDeviceErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("sendTest", "/api/push/devices/:deviceId/test", {
+      headers: OptionalBearerHeaders,
+      params: PushDeviceParams,
+      success: PushTestResult,
+      error: EnvironmentPushDeviceErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
 class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
   .add(
     HttpApiEndpoint.post("linkProof", "/api/connect/link-proof", {
@@ -1268,18 +1341,28 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
  * What a linking environment asks of this one over its link, outside `/mcp`. The handler accepts
  * only a peer link's own session, so no agent's tool list ever carries it.
  */
-class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink").add(
-  HttpApiEndpoint.post("clientPairing", "/api/peer-link/client-pairing", {
-    headers: OptionalBearerHeaders,
-    payload: PeerLinkClientPairingRequest,
-    success: PeerLinkClientPairingCredential,
-    error: [
-      EnvironmentHttpUnauthorizedError,
-      EnvironmentHttpForbiddenError,
-      EnvironmentHttpInternalServerError,
-    ],
-  }),
-) {}
+const peerLinkErrors = [
+  EnvironmentHttpUnauthorizedError,
+  EnvironmentHttpForbiddenError,
+  EnvironmentHttpInternalServerError,
+] as const;
+class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink")
+  .add(
+    HttpApiEndpoint.post("clientPairing", "/api/peer-link/client-pairing", {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkClientPairingRequest,
+      success: PeerLinkClientPairingCredential,
+      error: peerLinkErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("pushActivity", "/api/peer-link/push-activity", {
+      headers: OptionalBearerHeaders,
+      payload: PushActivityRelayRequest,
+      success: PushActivityRelayResult,
+      error: peerLinkErrors,
+    }),
+  ) {}
 
 // Path tokens and optional body signatures authenticate webhooks; read raw bytes to verify signatures.
 const WebhookParams = Schema.Struct({
@@ -1312,5 +1395,6 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentVoiceHttpApi)
   .add(EnvironmentConnectHttpApi)
+  .add(EnvironmentPushHttpApi)
   .add(EnvironmentWebhooksHttpApi)
   .add(EnvironmentPeerLinkHttpApi) {}

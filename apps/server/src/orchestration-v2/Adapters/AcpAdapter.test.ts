@@ -2793,7 +2793,10 @@ describe("AcpAdapter", () => {
                 rawInput: { variant: "WebFetch", url: "https://github.com/aislopware/onicode" },
                 rawOutput: {
                   type: "WebFetch",
-                  Content: { url: "https://github.com/aislopware/onicode", content: "Onicode page" },
+                  Content: {
+                    url: "https://github.com/aislopware/onicode",
+                    content: "Onicode page",
+                  },
                 },
                 content: [{ type: "content", content: { type: "text", text: "Onicode page" } }],
               }),
@@ -2957,7 +2960,7 @@ describe("AcpAdapter", () => {
           "completed",
           "Web search: onicode code",
           ["onicode code"],
-          [{ url: "https://github.com/aislopware/onicode" }, { url: "https://github.com/aislopware/onicode" }],
+          [{ url: "https://github.com/aislopware/onicode" }],
         ],
         [
           "antigravity-web-search",
@@ -3082,40 +3085,42 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("strips Onicode instructions from a replayed long prompt before the display limit", () =>
-    Effect.gen(function* () {
-      const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
-      const acp = yield* openAcpHarness({
-        initialNativeThreadId: "persisted-session",
-        runtime: {
-          sessionId: "persisted-session",
-          // agy 1.6 replays Onicode's whole prompt envelope as one user_message_chunk on session/load.
-          onStart: Effect.fn("longReplay.onStart")(function* (ctrl) {
-            const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
-            const envelope = oniAcpPromptWithInstructions({
-              prompt,
-              state: {
-                interactionMode: "default",
-                hasOniMcp: false,
-                hasDeviceTools: false,
-                hasBrowserTools: false,
-              },
-            });
-            yield* ctrl.emitSessionUpdate(u.user(envelope), target, { isReplay: true });
-            yield* ctrl.emitSessionUpdate(u.msg("three", "step-1"), target, { isReplay: true });
-            return acpStartResult(target);
-          }),
-          onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
-        },
-      });
-      const loaded = yield* acp.harness.session.readThreadSnapshot({
-        providerThread: acp.thread.currentProviderThread(),
-      });
-      assert.deepEqual(
-        loaded.messages.map((m) => `${m.role}:${m.text}`),
-        [`user:${prompt.slice(0, 65_536)}`, "assistant:three"],
-      );
-    }).pipe(Effect.provide(layerTest)),
+  it.effect(
+    "strips Onicode instructions from a replayed long prompt before the display limit",
+    () =>
+      Effect.gen(function* () {
+        const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
+        const acp = yield* openAcpHarness({
+          initialNativeThreadId: "persisted-session",
+          runtime: {
+            sessionId: "persisted-session",
+            // agy 1.6 replays Onicode's whole prompt envelope as one user_message_chunk on session/load.
+            onStart: Effect.fn("longReplay.onStart")(function* (ctrl) {
+              const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
+              const envelope = oniAcpPromptWithInstructions({
+                prompt,
+                state: {
+                  interactionMode: "default",
+                  hasOniMcp: false,
+                  hasDeviceTools: false,
+                  hasBrowserTools: false,
+                },
+              });
+              yield* ctrl.emitSessionUpdate(u.user(envelope), target, { isReplay: true });
+              yield* ctrl.emitSessionUpdate(u.msg("three", "step-1"), target, { isReplay: true });
+              return acpStartResult(target);
+            }),
+            onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
+          },
+        });
+        const loaded = yield* acp.harness.session.readThreadSnapshot({
+          providerThread: acp.thread.currentProviderThread(),
+        });
+        assert.deepEqual(
+          loaded.messages.map((m) => `${m.role}:${m.text}`),
+          [`user:${prompt.slice(0, 65_536)}`, "assistant:three"],
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("unwraps long Onicode prompts replayed in chunks and echoed live", () =>

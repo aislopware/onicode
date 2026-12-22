@@ -7,17 +7,17 @@ import { runMigrations } from "../Migrations.ts";
 
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
 
-// Bucket sizes must match the `>> 10` / `>> 26` trigger shifts in 161_TimelineHistoryReadIndexes.ts.
+// Bucket sizes must match the `>> 10` / `>> 26` trigger shifts in 191_TimelineHistoryReadIndexes.ts.
 const ORDINAL_FINE_BUCKET_SIZE = 1024;
 const ORDINAL_FINE_BUCKETS_PER_COARSE = 65_536;
 
-layer("161_TimelineHistoryReadIndexes", (it) => {
+layer("191_TimelineHistoryReadIndexes", (it) => {
   it.effect(
     "keeps ordinal buckets exact across backfill, inserts, ordinal/thread moves, and deletes",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 160 });
+        yield* runMigrations({ toMigrationInclusive: 190 });
 
         const upsertItem = (
           id: string,

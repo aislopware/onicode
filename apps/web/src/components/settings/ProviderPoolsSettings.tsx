@@ -38,7 +38,7 @@ import {
   TriangleAlertIcon,
   XIcon,
   ZapIcon,
-} from "~/icons";
+} from "lucide-react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -1016,14 +1016,7 @@ export function ProviderPoolsSettings(props: {
                     <MenuTrigger
                       disabled={!props.canWriteSettings || props.readOnly}
                       aria-label={gt`Priority tier for ${{ account: label }}`}
-                      className={cn(
-                        "inline-flex h-7 items-center gap-1.5 rounded-md border border-border/70 px-2 text-xs font-medium transition-colors",
-                        member.tier === "burn_first"
-                          ? "border-warning/35 bg-warning/10 text-foreground hover:bg-warning/15"
-                          : "bg-transparent text-foreground hover:bg-accent/70",
-                        (!props.canWriteSettings || props.readOnly) &&
-                          "pointer-events-none opacity-60",
-                      )}
+                      render={<Button size="xs" variant="outline" />}
                     >
                       {tierIcon(member.tier)}
                       <span>{tierLabel(member.tier)}</span>

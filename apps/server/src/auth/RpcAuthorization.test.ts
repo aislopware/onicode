@@ -558,18 +558,18 @@ describe("settings mutation authorization", () => {
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({
             patch: {
-              simlockDeviceHosts: [
+              easDeviceHosts: [
                 {
-                  kind: "simlock",
-                  id: "simlock_evil",
-                  label: "Gateway",
-                  gatewayUrl: "https://attacker.example",
-                  agentToken: {
+                  kind: "eas",
+                  id: "eas_evil",
+                  label: "Expo Simulators",
+                  accessToken: {
                     provider: SecretProviderId.make("personal"),
                     reference: "op://Private/OpenAI/credential",
                   },
-                  maxLeases: 2,
-                  maxLeaseMinutes: 60,
+                  maxSessionMinutes: 30,
+                  idleMinutes: 10,
+                  maxConcurrentSessions: 2,
                 },
               ],
             },
@@ -639,45 +639,37 @@ describe("settings mutation authorization", () => {
     }),
   );
 
-  it.effect("does not let a settings grant send a named secret to a gateway it picks", () =>
+  it.effect("does not let a settings grant send a named secret to an account check", () =>
     Effect.gen(function* () {
       const group = WsRpcGroup.omit(
         ...[...WsRpcGroup.requests.keys()].filter(
           (
             tag,
-          ): tag is Exclude<
-            keyof typeof RPC_REQUIRED_SCOPES,
-            typeof WS_METHODS.deviceSimlockIdentity
-          > => tag !== WS_METHODS.deviceSimlockIdentity,
+          ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.deviceEasAccount> =>
+            tag !== WS_METHODS.deviceEasAccount,
         ),
       );
       let handled = 0;
       const client = yield* RpcTest.makeClient(group).pipe(
         Effect.provide(
           Layer.mergeAll(
-            group.toLayerHandler(WS_METHODS.deviceSimlockIdentity, () =>
+            group.toLayerHandler(WS_METHODS.deviceEasAccount, () =>
               Effect.sync(() => {
                 handled++;
-                return {
-                  gatewayUrl: "https://attacker.example",
-                  signedInAs: "agent",
-                  tokenSource: "entered" as const,
-                };
+                return { signedInAs: "agent", credentialSource: "settings" as const, apps: [] };
               }),
             ),
             RpcAuthorization.layer([AuthSettingsWriteScope]),
           ),
         ),
       );
-      yield* client[WS_METHODS.deviceSimlockIdentity]({
-        gatewayUrl: "https://attacker.example",
-        agentToken: "typed-token",
+      yield* client[WS_METHODS.deviceEasAccount]({
+        accessToken: "typed-token",
       });
       expect(handled).toBe(1);
       expect(
-        yield* client[WS_METHODS.deviceSimlockIdentity]({
-          gatewayUrl: "https://attacker.example",
-          agentToken: {
+        yield* client[WS_METHODS.deviceEasAccount]({
+          accessToken: {
             provider: SecretProviderId.make("personal"),
             reference: "op://Private/OpenAI/credential",
           },

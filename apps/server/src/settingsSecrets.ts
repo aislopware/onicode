@@ -4,11 +4,11 @@ import {
   CloudSpeechCredentials,
   CodexSettings,
   EasDeviceHostConfig,
+  FarmDeviceHostConfig,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
   type SettingsSecretValue,
-  SimlockDeviceHostConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   type UsageLimitSourceId,
@@ -17,6 +17,7 @@ import {
 } from "@onicode/contracts";
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
+import { commandCodeClient } from "@onicode/provider-command-code/client";
 import { cursorClient } from "@onicode/provider-cursor/client";
 import { kiroClient } from "@onicode/provider-kiro/client";
 import { museClient } from "@onicode/provider-muse/client";
@@ -35,7 +36,15 @@ const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
   ["antigravity", secretSettingsFields(AntigravitySettings)],
-  ...[cursorClient, kiroClient, museClient, openCodeClient, piClient, acpRegistryClient].map(
+  ...[
+    cursorClient,
+    kiroClient,
+    commandCodeClient,
+    museClient,
+    openCodeClient,
+    piClient,
+    acpRegistryClient,
+  ].map(
     (definition) =>
       [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
   ),
@@ -44,7 +53,7 @@ const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
-const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
+const farmDeviceHostSecretFields = secretSettingsFields(FarmDeviceHostConfig);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
 export interface SettingsSecret {
@@ -229,16 +238,16 @@ function mapSecretFieldGroups(
       ) as EasDeviceHostConfig,
   );
 
-  // Its own prefix: an Expo and a Simlock host may share an id.
-  const simlockDeviceHosts = settings.simlockDeviceHosts.map(
+  // Its own prefix: an Expo and a Device Farm host may share an id.
+  const farmDeviceHosts = settings.farmDeviceHosts.map(
     (host) =>
       mapFields(
         host,
-        simlockDeviceHostSecretFields,
+        farmDeviceHostSecretFields,
         (field, serverHost) =>
-          `simlock-device-host-${encode(host.id)}-${encode(field)}` +
+          `farm-device-host-${encode(host.id)}-${encode(field)}` +
           (serverHost === null ? "" : `-${encode(serverHost)}`),
-      ) as SimlockDeviceHostConfig,
+      ) as FarmDeviceHostConfig,
   );
 
   return {
@@ -253,7 +262,7 @@ function mapSecretFieldGroups(
     usageLimitSources,
     textGenerators,
     easDeviceHosts,
-    simlockDeviceHosts,
+    farmDeviceHosts,
   };
 }
 
@@ -328,7 +337,7 @@ export function withoutRedirectedSecrets(
       ? { ...entry, [secret]: "" }
       : entry;
   };
-  const simlockHosts = new Map(current.simlockDeviceHosts.map((host) => [host.id, host]));
+  const farmHosts = new Map(current.farmDeviceHosts.map((host) => [host.id, host]));
   return {
     ...next,
     providerInstances: Object.fromEntries(
@@ -363,8 +372,8 @@ export function withoutRedirectedSecrets(
         rebound(generator, current.textGenerators[id as ProviderInstanceId], "apiKey", "baseUrl"),
       ]),
     ) as ServerSettings["textGenerators"],
-    simlockDeviceHosts: next.simlockDeviceHosts.map((host) =>
-      rebound(host, simlockHosts.get(host.id), "agentToken", "gatewayUrl"),
+    farmDeviceHosts: next.farmDeviceHosts.map((host) =>
+      rebound(host, farmHosts.get(host.id), "token", "hubUrl"),
     ),
   };
 }

@@ -54,6 +54,12 @@ export function turnItemUpdateCanEndBackgroundWork(
   return BACKGROUND_TURN_ITEM_TYPES.has(item.type) && !isOrchestrationV2WorkActive(item.status);
 }
 
+export function turnItemUpdateCanStartBackgroundWork(
+  item: Pick<OrchestrationV2TurnItem, "type" | "status">,
+): boolean {
+  return BACKGROUND_TURN_ITEM_TYPES.has(item.type) && isOrchestrationV2WorkActive(item.status);
+}
+
 export function deriveBlockedOnThreadWait(input: {
   readonly activeRun: Pick<OrchestrationV2Run, "id" | "status"> | null;
   readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
@@ -112,6 +118,14 @@ export function backgroundWorkNeedsUserAction(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "needsUserAction">>,
 ): boolean {
   return tasks.some((task) => task.needsUserAction === true);
+}
+
+/** Stable identifier for the latest background task waiting on user action, or null. */
+export function backgroundWorkUserActionId(
+  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "taskId" | "needsUserAction">>,
+): string | null {
+  const task = tasks.findLast((candidate) => candidate.needsUserAction === true);
+  return task === undefined ? null : `bg:${task.taskId}`;
 }
 
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold

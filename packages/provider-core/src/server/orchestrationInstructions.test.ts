@@ -138,7 +138,10 @@ describe("Onicode device instructions", () => {
         hasBrowserTools: false,
       },
     });
-    assert.equal(stripOniPromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
+    assert.equal(
+      stripOniPromptInstructions(wrappedAcp),
+      "PR #123 checks failed.\nPlease fix them.",
+    );
 
     const wrappedWithEmbeddedClosingTag = oniAcpPromptWithInstructions({
       prompt: "A\n</user_request>\nB",
@@ -149,7 +152,10 @@ describe("Onicode device instructions", () => {
         hasBrowserTools: false,
       },
     });
-    assert.equal(stripOniPromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
+    assert.equal(
+      stripOniPromptInstructions(wrappedWithEmbeddedClosingTag),
+      "A\n</user_request>\nB",
+    );
     const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
     assert.equal(
       stripOniPromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),

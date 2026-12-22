@@ -1044,7 +1044,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return yield* Effect.gen(function* () {
             // RPC responses bypass the pump. Reset after all earlier native notifications.
             if (
-              !(yield* Queue.offer(connection.events, { type: "onicode.extension_status_reset", reset }))
+              !(yield* Queue.offer(connection.events, {
+                type: "onicode.extension_status_reset",
+                reset,
+              }))
             )
               return yield* protocolError("Pi transport closed during status reset");
             yield* Deferred.await(reset.ready);

@@ -10,7 +10,11 @@ import {
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
 } from "@onicode/contracts";
-import { isTailscaleIpv4Address, readTailscaleStatus } from "@onicode/tailscale";
+import {
+  isTailscaleInterface,
+  isTailscaleIpv4Address,
+  readTailscaleStatus,
+} from "@onicode/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -111,6 +115,28 @@ const resolveLanAdvertisedHost = (
   return preferred?.address ?? null;
 };
 
+// Only a Tailscale adapter's address, so another CGNAT VPN or a LAN host is never advertised.
+const resolveTailnetAdvertisedHost = (
+  networkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces,
+  explicitHost: string | undefined,
+): string | null => {
+  const normalizedExplicitHost = normalizeOptionalHost(explicitHost);
+  if (normalizedExplicitHost && isTailscaleIpv4Address(normalizedExplicitHost)) {
+    return normalizedExplicitHost;
+  }
+  for (const [name, addresses] of Object.entries(networkInterfaces)) {
+    if (!isTailscaleInterface(name, addresses)) continue;
+    const address = addresses?.find(
+      (candidate) =>
+        !candidate.internal &&
+        candidate.family === "IPv4" &&
+        isTailscaleIpv4Address(candidate.address),
+    );
+    if (address) return address.address;
+  }
+  return null;
+};
+
 const resolveDesktopServerExposure = (input: {
   readonly mode: DesktopServerExposureMode;
   readonly port: number;
@@ -131,10 +157,10 @@ const resolveDesktopServerExposure = (input: {
     };
   }
 
-  const advertisedHost = resolveLanAdvertisedHost(
-    input.networkInterfaces,
-    input.advertisedHostOverride,
-  );
+  const advertisedHost =
+    input.mode === "tailnet-only"
+      ? resolveTailnetAdvertisedHost(input.networkInterfaces, input.advertisedHostOverride)
+      : resolveLanAdvertisedHost(input.networkInterfaces, input.advertisedHostOverride);
 
   return {
     mode: input.mode,
@@ -178,7 +204,8 @@ const resolveDesktopCoreAdvertisedEndpoints = (
     }),
   ];
 
-  if (input.exposure.endpointUrl) {
+  // Tailnet-only leaves the tailnet address to the Tailscale provider.
+  if (input.exposure.mode === "network-accessible" && input.exposure.endpointUrl) {
     endpoints.push(
       createDesktopEndpoint({
         id: `desktop-lan:${input.exposure.endpointUrl}`,
@@ -267,6 +294,7 @@ export interface DesktopServerExposureBackendConfig {
   readonly port: number;
   readonly bindHost: string;
   readonly httpBaseUrl: URL;
+  readonly tailnetOnly: boolean;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
 }
@@ -292,6 +320,8 @@ export class DesktopServerExposure extends Context.Service<
       readonly port?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
+    /** The backend left Tailscale Serve off; Settings shows why until the app relaunches. */
+    readonly reportTailscaleServeProblem: (message: string) => Effect.Effect<void>;
   }
 >()("@onicode/desktop/backend/DesktopServerExposure") {}
 
@@ -338,6 +368,7 @@ const toBackendConfig = (state: RuntimeState): DesktopServerExposureBackendConfi
   port: state.port,
   bindHost: state.bindHost,
   httpBaseUrl: state.httpBaseUrl,
+  tailnetOnly: state.mode === "tailnet-only",
   tailscaleServeEnabled: state.tailscaleServeEnabled,
   tailscaleServePort: state.tailscaleServePort,
 });
@@ -386,6 +417,7 @@ function resolveRuntimeState(input: {
     networkInterfaces: input.networkInterfaces,
     ...(advertisedHostOverride ? { advertisedHostOverride } : {}),
   });
+  // Tailnet-only binds even before Tailscale is up; the server's filter keeps the LAN out.
   const unavailable =
     input.requestedMode === "network-accessible" &&
     requestedExposure.endpointUrl === null &&
@@ -415,14 +447,14 @@ function resolveRuntimeState(input: {
   };
 }
 
-// A network-accessible backend binds every interface, so a new Wi-Fi network
-// or DHCP lease changes only the address worth advertising, not the binding.
+// A remote-reachable backend binds every interface, so a new Wi-Fi network,
+// DHCP lease, or Tailscale login changes only the address worth advertising.
 const withCurrentAdvertisedHost = (
   state: RuntimeState,
   networkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces,
   advertisedHostOverride: Option.Option<string>,
 ): RuntimeState => {
-  if (state.mode !== "network-accessible") {
+  if (state.mode === "local-only") {
     return state;
   }
   const override = Option.getOrUndefined(advertisedHostOverride);
@@ -461,6 +493,7 @@ const tailscaleIpv4AddressKey = (
 const requiresBackendRelaunch = (previous: RuntimeState, next: RuntimeState): boolean =>
   previous.port !== next.port ||
   previous.bindHost !== next.bindHost ||
+  (previous.mode === "tailnet-only") !== (next.mode === "tailnet-only") ||
   previous.localHttpUrl !== next.localHttpUrl;
 
 /** @public */
@@ -473,6 +506,8 @@ export const make = Effect.gen(function* () {
   const stateRef = yield* Ref.make(initialRuntimeState());
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
   const changePermit = yield* Semaphore.make(1);
+  // Turning Serve on or off relaunches the app, so the next run starts without a problem.
+  const tailscaleServeProblem = yield* Ref.make<string | undefined>(undefined);
 
   // Key status by interface addresses so network changes bypass stale DNS and
   // identity. Cache unchanged addresses to avoid repeated macOS TCC prompts.
@@ -617,15 +652,18 @@ export const make = Effect.gen(function* () {
     });
 
     // Spawning Mac App Store Tailscale can prompt for TCC access even when exposure is disabled.
-    if (state.mode !== "network-accessible" && !state.tailscaleServeEnabled) {
+    if (state.mode === "local-only" && !state.tailscaleServeEnabled) {
       return coreEndpoints;
     }
 
+    const serveProblem = yield* Ref.get(tailscaleServeProblem);
     const tailscaleEndpoints = yield* resolveTailscaleAdvertisedEndpoints({
       port: state.port,
       serveEnabled: state.tailscaleServeEnabled,
       servePort: state.tailscaleServePort,
+      ...(serveProblem === undefined ? {} : { serveProblem }),
       networkInterfaces: currentNetworkInterfaces,
+      tailnetOnly: state.mode === "tailnet-only",
       readStatus: Cache.get(
         tailscaleStatusCache,
         tailscaleIpv4AddressKey(currentNetworkInterfaces),
@@ -644,6 +682,11 @@ export const make = Effect.gen(function* () {
     setMode,
     setTailscaleServeEnabled,
     getAdvertisedEndpoints,
+    reportTailscaleServeProblem: Effect.fn("DesktopServerExposure.reportTailscaleServeProblem")(
+      function (message) {
+        return Ref.set(tailscaleServeProblem, message);
+      },
+    ),
   });
 });
 

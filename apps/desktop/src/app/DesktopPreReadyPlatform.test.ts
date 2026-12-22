@@ -15,6 +15,8 @@ const {
   copyFileSyncMock,
   execFileSyncMock,
   readFileSyncMock,
+  linkSyncMock,
+  unlinkSyncMock,
   symlinkSyncMock,
 } = vi.hoisted(() => ({
   appendSwitchMock: vi.fn(),
@@ -27,6 +29,8 @@ const {
   copyFileSyncMock: vi.fn(),
   execFileSyncMock: vi.fn(),
   readFileSyncMock: vi.fn(),
+  linkSyncMock: vi.fn(),
+  unlinkSyncMock: vi.fn(),
   symlinkSyncMock: vi.fn(),
 }));
 
@@ -53,6 +57,8 @@ vi.mock("node:fs", () => ({
   mkdirSync: mkdirSyncMock,
   writeFileSync: writeFileSyncMock,
   copyFileSync: copyFileSyncMock,
+  linkSync: linkSyncMock,
+  unlinkSync: unlinkSyncMock,
   symlinkSync: symlinkSyncMock,
 }));
 
@@ -75,6 +81,8 @@ describe("DesktopPreReadyPlatform", () => {
     copyFileSyncMock.mockReset();
     execFileSyncMock.mockReset();
     readFileSyncMock.mockReset().mockReturnValue("{}");
+    linkSyncMock.mockReset();
+    unlinkSyncMock.mockReset();
     symlinkSyncMock.mockReset();
   });
 
@@ -129,7 +137,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/dev.onicode.Onicode/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
         assert.include(identity.handler ?? "", "ONICODE_HOME='/home/alice/.oni-desktop'");
-        assert.include(identity.desktopEntry ?? "", "Name=Onicode (Beta)");
+        assert.include(identity.desktopEntry ?? "", "Name=Onicode");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/onicode;");
         assert.include(
           identity.desktopEntry ?? "",
@@ -145,13 +153,17 @@ describe("DesktopPreReadyPlatform", () => {
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
 
-  it.effect.each([{ relaunchedByUpdater: "true", restored: true }])(
-    "restores the versioned AppImage path an update removed (updater relaunch: $relaunchedByUpdater)",
-    ({ relaunchedByUpdater, restored }) => {
+  it.effect.each([
+    { relaunchedByUpdater: "true", migrated: true },
+    { relaunchedByUpdater: "", migrated: false },
+  ])(
+    "moves an updated AppImage to its version-free name (updater relaunch: $relaunchedByUpdater)",
+    ({ relaunchedByUpdater, migrated }) => {
       vi.stubEnv("VITE_DEV_SERVER_URL", "");
+      vi.stubEnv("APPIMAGE", "/Apps/Onicode-0.16.0.AppImage");
       getSwitchValueMock.mockReturnValue("");
       const entryPath = "/xdg/applications/dev.onicode.Onicode.desktop";
-      const files = new Map([[entryPath, "Exec=/Applications/Onicode-0.1.8-x86_64.AppImage %U\n"]]);
+      const files = new Map([[entryPath, "Exec=/Apps/Onicode-0.15.0-x86_64.AppImage %U\n"]]);
       readFileSyncMock.mockImplementation((path: string) => files.get(path) ?? "{}");
       writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
         files.set(path, String(contents));
@@ -165,22 +177,29 @@ describe("DesktopPreReadyPlatform", () => {
               Layer.provide(
                 DesktopConfig.layerTest({
                   XDG_DATA_HOME: "/xdg",
-                  APPIMAGE: "/Applications/Onicode-x86_64.AppImage",
+                  APPIMAGE: "/Apps/Onicode-0.16.0.AppImage",
                   APPIMAGE_SILENT_INSTALL: relaunchedByUpdater,
                 }),
               ),
             ),
           );
+          const appImage = migrated ? "/Apps/Onicode.AppImage" : "/Apps/Onicode-0.16.0.AppImage";
+          assert.deepEqual(
+            linkSyncMock.mock.calls,
+            migrated ? [["/Apps/Onicode-0.16.0.AppImage", "/Apps/Onicode.AppImage"]] : [],
+          );
+          assert.deepEqual(
+            unlinkSyncMock.mock.calls,
+            migrated ? [["/Apps/Onicode-0.16.0.AppImage"]] : [],
+          );
           assert.deepEqual(
             symlinkSyncMock.mock.calls,
-            restored
-              ? [["Onicode-x86_64.AppImage", "/Applications/Onicode-0.1.8-x86_64.AppImage"]]
-              : [],
+            migrated ? [["Onicode.AppImage", "/Apps/Onicode-0.15.0-x86_64.AppImage"]] : [],
           );
-          assert.include(
-            files.get("/xdg/dev.onicode.Onicode/open-url"),
-            "app='/Applications/Onicode-x86_64.AppImage'",
-          );
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- asserts the stubbed APPIMAGE process env var
+          assert.equal(process.env.APPIMAGE, appImage);
+          assert.include(files.get(entryPath), "Exec=/xdg/dev.onicode.Onicode/open-url %U");
+          assert.include(files.get("/xdg/dev.onicode.Onicode/open-url"), `app='${appImage}'`);
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },

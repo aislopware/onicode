@@ -887,6 +887,7 @@ export function useThreadComposerState(input: {
         current.text !== draft.text ||
         JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
         JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
+        JSON.stringify(current.accountRouting) !== JSON.stringify(draft.accountRouting) ||
         current.runtimeMode !== draft.runtimeMode ||
         current.interactionMode !== draft.interactionMode ||
         current.attachments.length !== attachments.length ||
@@ -940,6 +941,7 @@ export function useThreadComposerState(input: {
       attachments,
       context: draft.context,
       modelSelection,
+      ...(draft.accountRouting !== undefined ? { accountRouting: draft.accountRouting } : {}),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend

@@ -1,4 +1,5 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
+import { stoppableDevices } from "@onicode/client-runtime/state/device";
 import type {
   DevicePlatform,
   DeviceServiceState,
@@ -47,6 +48,9 @@ import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPane
 
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
   `${device.hostId}\u0000${device.id}`;
+
+const isFarmDevice = (state: DeviceServiceState, device: DeviceSummary) =>
+  state.hosts.find((host) => host.id === device.hostId)?.kind === "farm";
 
 export function DevicePanel(props: {
   readonly mode: PreviewPanelMode;
@@ -114,7 +118,7 @@ export function DevicePanel(props: {
     : undefined;
 
   const grouped = groupDevices(state);
-  const stoppable = state.devices.filter((device) => device.booted && !device.physical);
+  const stoppable = stoppableDevices(state);
 
   const startOperation = (pending: DeviceSummary | null) => {
     const started = { scope, pending, error: null };
@@ -344,7 +348,9 @@ export function DevicePanel(props: {
                 (pendingDevice
                   ? pendingDevice.booted
                     ? gt`Opening device…`
-                    : gt`Starting device…`
+                    : isFarmDevice(state, pendingDevice)
+                      ? gt`Leasing device…`
+                      : gt`Starting device…`
                   : state.hostStatus === "installing"
                     ? (state.hostStatusDetail ?? gt`Installing device support…`)
                     : gt`Finding devices…`)
@@ -415,11 +421,12 @@ export function DevicePanel(props: {
                                     {state.hosts.find((host) => host.id === device.hostId)?.label}
                                   </span>
                                   <span className="shrink-0">
-                                    {`· ${device.version} ${device.physical ? `· ${gt({ context: "physical device, not a simulator" })`Physical`} ` : ""}· ${device.booted ? gt({ context: "device state" })`Running` : gt({ context: "device state" })`Stopped`}`}
+                                    {`· ${device.version} ${device.physical ? `· ${gt({ context: "physical device, not a simulator" })`Physical`} ` : ""}· ${device.booted ? (isFarmDevice(state, device) ? gt({ context: "device state" })`Leased` : gt({ context: "device state" })`Running`) : gt({ context: "device state" })`Stopped`}`}
                                   </span>
                                 </span>
                               </div>
-                              {device.booted && !device.physical ? (
+                              {device.booted &&
+                              (!device.physical || isFarmDevice(state, device)) ? (
                                 <Tooltip>
                                   <TooltipTrigger
                                     render={
@@ -430,7 +437,11 @@ export function DevicePanel(props: {
                                           isStopping(device) ||
                                           pendingDeviceKey === deviceKey(device)
                                         }
-                                        aria-label={gt`Stop ${{ name: device.name }}`}
+                                        aria-label={
+                                          isFarmDevice(state, device)
+                                            ? gt`Return ${{ name: device.name }} to farm`
+                                            : gt`Stop ${{ name: device.name }}`
+                                        }
                                         onClick={() => void stopDevices([device])}
                                       />
                                     }
@@ -438,7 +449,11 @@ export function DevicePanel(props: {
                                     {isStopping(device) ? <Spinner size="xs" /> : <Square />}
                                   </TooltipTrigger>
                                   <TooltipPopup>
-                                    {gt({ context: "verb, powers off a running device" })`Stop`}
+                                    {isFarmDevice(state, device)
+                                      ? gt({
+                                          context: "verb, returns a leased farm device",
+                                        })`Return to farm`
+                                      : gt({ context: "verb, powers off a running device" })`Stop`}
                                   </TooltipPopup>
                                 </Tooltip>
                               ) : null}

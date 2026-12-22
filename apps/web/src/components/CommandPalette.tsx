@@ -74,16 +74,16 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
-  MessageSquareDashedIcon,
   LinkIcon,
+  MessageSquareDashedIcon,
   MessageSquareIcon,
-  PaletteIcon,
-  RotateCcwIcon,
-  SettingsIcon,
   MonitorIcon,
+  PaletteIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  RotateCcwIcon,
+  SettingsIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -290,6 +290,9 @@ import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
+import { openBugReport } from "../bugReportStore";
+import { bugReportsSupported } from "../observability/crashReportingStartup";
+import { canOpenRemoteDesktop } from "./remoteDesktop/remoteDesktopPage.logic";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -2063,6 +2066,24 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  for (const environment of environments) {
+    if (!canOpenRemoteDesktop(environment, primaryEnvironmentId, import.meta.env.DEV)) continue;
+    actionItems.push({
+      kind: "action",
+      value: `action:remote-desktop:${environment.environmentId}`,
+      searchTerms: ["remote desktop", "screen", "share", "control", "vnc", environment.label],
+      title: gt`Open remote desktop`,
+      description: environment.label,
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/remote-desktop/$environmentId",
+          params: { environmentId: environment.environmentId },
+        });
+      },
+    });
+  }
+
   if (
     environments.some(
       (environment) => environment.serverConfig?.environment.capabilities.issues === true,
@@ -2159,6 +2180,19 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/settings" });
     },
   });
+
+  if (bugReportsSupported()) {
+    actionItems.push({
+      kind: "action",
+      value: "action:report-bug",
+      searchTerms: ["report", "bug", "feedback", "issue", "problem", "crash"],
+      title: gt`Report a bug`,
+      icon: <BugIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await openBugReport();
+      },
+    });
+  }
 
   // Every group, so an archived project's thread still opens its own settings.
   const currentProjectGroup =

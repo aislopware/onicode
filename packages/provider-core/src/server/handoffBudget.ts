@@ -373,3 +373,135 @@ export function handoffCoverage(input: {
     `Recover an omitted item only when the request needs it, with oni_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
   ].join("\n");
 }
+
+function compactLedgerLabel(value: unknown, maxChars = 160): string {
+  if (value === undefined || value === null) return "";
+  const raw = typeof value === "string" ? value : JSON.stringify(value);
+  if (!raw) return "";
+  const singleLine = raw.replace(/\s+/gu, " ").trim();
+  if (singleLine.length <= maxChars) return singleLine;
+  return `${singleLine.slice(0, maxChars - 3)}...`;
+}
+
+function isNonTerminalItemStatus(status: string): boolean {
+  return (
+    status === "pending" ||
+    status === "in_progress" ||
+    status === "running" ||
+    status === "waiting" ||
+    status === "streaming" ||
+    status === "interrupted"
+  );
+}
+
+/**
+ * Deterministic working-state continuation packet for cross-account failover handoffs
+ * (replaces bare "Continue where you left off." with zero extra LLM calls).
+ */
+export function buildFailoverContinuationPrompt(input: {
+  readonly failedInstanceId: string;
+  readonly reason: string;
+  readonly failedRunItems: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly latestTodoList?:
+    | Extract<OrchestrationV2TurnItem, { readonly type: "todo_list" }>
+    | undefined;
+  readonly worktreePath?: string | null | undefined;
+}): string {
+  const userMessage = input.failedRunItems.find(
+    (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+      item.type === "user_message",
+  );
+  const sideEffects: Array<string> = [];
+  for (const item of input.failedRunItems) {
+    if (item.type === "file_change") {
+      const paths = item.changes?.length
+        ? item.changes.map((c) => c.path).join(", ")
+        : item.fileName;
+      const note = isNonTerminalItemStatus(item.status)
+        ? "interrupted (verify git status)"
+        : item.status;
+      sideEffects.push(`- [file_change:${item.id}] ${paths} (${note})`);
+    } else if (item.type === "command_execution") {
+      const note = isNonTerminalItemStatus(item.status)
+        ? "outcome unknown; verify before repeating"
+        : `exit=${item.exitCode ?? "unknown"}`;
+      sideEffects.push(`- [command:${item.id}] ${compactLedgerLabel(item.input, 120)} (${note})`);
+    } else if (item.type === "dynamic_tool") {
+      const note = isNonTerminalItemStatus(item.status)
+        ? "outcome unknown; verify before repeating"
+        : item.status;
+      sideEffects.push(
+        `- [tool:${item.id}] ${item.toolName ?? "tool"} ${compactLedgerLabel(item.input, 100)} (${note})`,
+      );
+    } else if (item.type === "subagent") {
+      const note = isNonTerminalItemStatus(item.status)
+        ? "outcome unknown; verify before repeating"
+        : item.status;
+      const child = item.childThreadId ? ` child=${item.childThreadId}` : "";
+      sideEffects.push(
+        `- [subagent:${item.id}] ${item.driver}${child} ${compactLedgerLabel(item.prompt, 100)} (${note})`,
+      );
+    }
+  }
+  const latestPartial = [...input.failedRunItems]
+    .reverse()
+    .find(
+      (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
+        item.type === "assistant_message" && item.text.trim().length > 0,
+    );
+
+  const lines: Array<string> = [
+    `The previous account (${input.failedInstanceId}) stopped mid-turn (${input.reason}). Continue the task seamlessly on this account without repeating completed work or external side effects.`,
+  ];
+  if (userMessage && userMessage.text.trim().length > 0) {
+    // Unwrap prior failover continuation headers on multi-hop failovers so the original request
+    // stays readable instead of nesting "Interrupted request: The previous account (...) ...".
+    let requestText = userMessage.text.trim();
+    while (/^The previous account \([^)]+\) stopped mid-turn \(/u.test(requestText)) {
+      const marker = "\n\nInterrupted request: ";
+      const idx = requestText.indexOf(marker);
+      if (idx === -1) {
+        requestText = "";
+        break;
+      }
+      const remainder = requestText.slice(idx + marker.length);
+      const nextSection = remainder.search(
+        /\n(?:Workspace: |\nInterrupted run side-effect|\nLatest plan\/checklist|\nLast partial output)/u,
+      );
+      requestText = (nextSection === -1 ? remainder : remainder.slice(0, nextSection)).trim();
+    }
+    if (requestText.length > 0) {
+      lines.push("", `Interrupted request: ${compactLedgerLabel(requestText, 400)}`);
+    }
+  }
+  if (input.worktreePath) {
+    lines.push(`Workspace: ${input.worktreePath}`);
+  }
+  if (sideEffects.length > 0) {
+    lines.push(
+      "",
+      "Interrupted run side-effect & tool ledger (verify non-terminal items and `git status` before redoing):",
+      ...sideEffects.slice(-20),
+    );
+  }
+  if (input.latestTodoList && input.latestTodoList.steps.length > 0) {
+    const MAX_FAILOVER_TODO_STEPS = 25;
+    const shownSteps = input.latestTodoList.steps
+      .slice(0, MAX_FAILOVER_TODO_STEPS)
+      .map((step) => `- [${step.status}] ${compactLedgerLabel(step.text, 160)}`);
+    const omittedSteps = input.latestTodoList.steps.length - shownSteps.length;
+    lines.push(
+      "",
+      "Latest plan/checklist:",
+      ...shownSteps,
+      ...(omittedSteps > 0 ? [`- ... (${omittedSteps} more steps omitted)`] : []),
+    );
+  }
+  if (latestPartial) {
+    lines.push(
+      "",
+      `Last partial output before interruption: ${compactLedgerLabel(latestPartial.text, 300)}`,
+    );
+  }
+  return lines.join("\n");
+}

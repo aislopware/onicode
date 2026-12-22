@@ -22,6 +22,7 @@ import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts"
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
@@ -109,6 +110,7 @@ import {
   ProjectWriteFileError,
   ProjectMutationError,
   ProviderUploadFeedbackError,
+  ProviderInstanceId,
   ProviderSetupError,
   RelayClientInstallFailedError,
   type RelayClientInstallProgressEvent,
@@ -234,6 +236,11 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import {
+  ProviderPoolRouter,
+  shouldClearQuotaMarksForResetCreditOutcome,
+} from "./provider/ProviderPoolRouter.ts";
+import * as PublicAccess from "./publicAccess/PublicAccess.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -259,7 +266,10 @@ import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as BrowserUseService from "./browserUse/BrowserUseService.ts";
+import * as ComputerService from "./computer/ComputerService.ts";
 import * as DeviceService from "./device/DeviceService.ts";
+import * as RemoteDesktop from "./remoteDesktop/RemoteDesktop.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
@@ -326,6 +336,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
+import * as ServerSentry from "./observability/ServerSentry.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
@@ -2418,6 +2429,9 @@ export const layerServerConfigWsRpc = (options: {
               hostEnvironment,
               serverSettings.managedPolicy,
             ),
+            ...((yield* ServerSentry.isAvailable())
+              ? { errorReporting: config.errorReportingEnabled === true }
+              : {}),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
@@ -3406,6 +3420,9 @@ const layerWsRpc = (
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
         const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
         const deviceService = yield* DeviceService.DeviceService;
+        const computerService = yield* ComputerService.ComputerService;
+        const browserUseService = yield* BrowserUseService.BrowserUseService;
+        const remoteDesktop = yield* RemoteDesktop.RemoteDesktop;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
         const serverCommandId = (tag: string) =>
@@ -3439,6 +3456,7 @@ const layerWsRpc = (
         const previewManager = yield* PreviewManager.PreviewManager;
         const portDiscovery = yield* PortScanner.PortDiscovery;
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+        const providerPoolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
         const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
         const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
         const acpRegistryRuntimeCoordinator =
@@ -3456,6 +3474,8 @@ const layerWsRpc = (
         const serverSettings = yield* ServerSettings.ServerSettingsService;
         const peerLinks = yield* PeerLinks.PeerLinks;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
+        const tailnet = yield* TailnetAccess.TailnetAccess;
+        const publicAccess = yield* PublicAccess.PublicAccess;
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
         const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
         const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
@@ -3804,6 +3824,9 @@ const layerWsRpc = (
                           ? {}
                           : { generateTitle: input.generateTitle }),
                         modelSelection: input.modelSelection,
+                        ...(input.accountRouting === undefined
+                          ? {}
+                          : { accountRouting: input.accountRouting }),
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
@@ -4005,6 +4028,7 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
             ),
+          [WS_METHODS.publicAccessSubscribeStatus]: () => publicAccess.changes,
           [WS_METHODS.guestShareCreate]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(guestShares.create(input)),
@@ -4251,8 +4275,58 @@ const layerWsRpc = (
                     }),
                 ),
               );
+              if (
+                shouldClearQuotaMarksForResetCreditOutcome(outcome) &&
+                Option.isSome(providerPoolRouterOption)
+              ) {
+                yield* providerPoolRouterOption.value
+                  .clearQuotaMarks(input.instanceId)
+                  .pipe(Effect.ignore);
+              }
               return { outcome };
             }),
+          [WS_METHODS.providerSyncManagedClaudePools]: Effect.fn(
+            "ws.providerSyncManagedClaudePools",
+          )(function* () {
+            if (Option.isNone(providerPoolRouterOption)) {
+              return yield* new ProviderSetupError({
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                operation: "sync-managed-claude-pools",
+                detail: "Provider pool router is not available on this server.",
+              });
+            }
+            return yield* providerPoolRouterOption.value.syncManagedClaudePools().pipe(
+              Effect.mapError(
+                (error) =>
+                  new ProviderSetupError({
+                    instanceId: ProviderInstanceId.make("claudeAgent"),
+                    operation: "sync-managed-claude-pools",
+                    detail: error.message,
+                    cause: error,
+                  }),
+              ),
+            );
+          }),
+          [WS_METHODS.providerMutatePool]: Effect.fn("ws.providerMutatePool")(function* (input) {
+            if (Option.isNone(providerPoolRouterOption)) {
+              return yield* new ProviderSetupError({
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                operation: "mutate-provider-pool",
+                detail: "Provider pool router is not available on this server.",
+              });
+            }
+            return yield* providerPoolRouterOption.value.mutatePool(input).pipe(
+              Effect.mapError(
+                (error) =>
+                  new ProviderSetupError({
+                    instanceId: ProviderInstanceId.make("claudeAgent"),
+                    operation: "mutate-provider-pool",
+                    detail: error.message,
+                    cause: error,
+                  }),
+              ),
+            );
+          }),
           [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
           [WS_METHODS.providerAuthRespond]: (input) =>
             Effect.annotateCurrentSpan({ instanceId: input.instanceId }).pipe(
@@ -4288,6 +4362,7 @@ const layerWsRpc = (
           [WS_METHODS.peerLinksNames]: (_input) =>
             peerLinks.names.pipe(Effect.map((links) => ({ links }))),
           [WS_METHODS.peerLinksLink]: (input) => peerLinks.link(input),
+          [WS_METHODS.tailnetListDevices]: (_input) => tailnet.listDevices(),
           [WS_METHODS.peerLinksUnlink]: ({ environmentId }) => peerLinks.unlink(environmentId),
           [WS_METHODS.peerLinksSubscribeThread]: (input) => peerThreadRelay.subscribe(input),
           [WS_METHODS.peerLinksThreadHistoryPage]: (input) =>
@@ -4991,12 +5066,15 @@ const layerWsRpc = (
           [WS_METHODS.previewReportProfiles]: (input) => reportProfiles(input),
           [WS_METHODS.previewReportStatus]: (input) => previewManager.reportStatus(input),
           [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
+          [WS_METHODS.computerStatus]: (_input) => computerService.status,
+          [WS_METHODS.browserUseStatus]: (_input) => browserUseService.status,
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
           [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
           [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
-          [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),
+          [WS_METHODS.deviceFarmIdentity]: (input) => deviceService.farmIdentity(input),
+          [WS_METHODS.deviceFarmDiscover]: () => deviceService.farmDiscover,
           [WS_METHODS.deviceList]: (input) =>
             input.inspectOnly && !input.updateTool
               ? deviceService.inspect
@@ -5017,6 +5095,11 @@ const layerWsRpc = (
           [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
           [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
           [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
+          [WS_METHODS.remoteDesktopHost]: (input) => remoteDesktop.host(input),
+          [WS_METHODS.remoteDesktopAnswer]: (input) => remoteDesktop.answer(input),
+          [WS_METHODS.remoteDesktopConnect]: (input) =>
+            remoteDesktop.connect(input, currentSessionId),
+          [WS_METHODS.subscribeRemoteDesktop]: (_input) => remoteDesktop.state,
           [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
           [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
             Stream.callback<DiscoveredLocalServerList>((queue) =>
@@ -5211,6 +5294,7 @@ export const layer = Layer.unwrap(
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
+    const tailnet = yield* TailnetAccess.TailnetAccess;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
@@ -5260,6 +5344,7 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(Layer.succeed(TailnetAccess.TailnetAccess, tailnet)),
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),

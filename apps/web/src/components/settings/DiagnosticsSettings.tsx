@@ -48,6 +48,7 @@ import {
   formatProcessName,
   formatShortProcessName,
 } from "./DiagnosticsSettings.logic";
+import { ErrorReportingSettings } from "./ErrorReportingSettings";
 import { ExpandableText } from "./ExpandableText";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
 import {
@@ -1409,6 +1410,7 @@ function DiagnosticsSettingsBody() {
           <EmptyRows label={isInitialLoading ? gt`Loading span names...` : gt`No spans found.`} />
         )}
       </SettingsSection>
+      {exportFormEnvironmentId === environmentId && <ErrorReportingSettings />}
       {exportFormEnvironmentId === environmentId && <TelemetryExportSettings />}
     </SettingsPageContainer>
   );

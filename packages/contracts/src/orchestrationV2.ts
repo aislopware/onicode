@@ -91,6 +91,7 @@ import {
   RuntimeMode,
 } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { ThreadAccountRouting } from "./providerPool.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import { PROJECT_TRACKED_FOLDERS_MAX, ProjectIconOverride } from "./project.ts";
 import {
@@ -606,6 +607,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   title: TrimmedNonEmptyString,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
+  /** Optional pool routing mode; kept beside ModelSelection for backward wire compatibility. */
+  accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
@@ -975,6 +978,8 @@ export const OrchestrationV2Run = Schema.Struct({
   checkpointId: Schema.NullOr(CheckpointId),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
   restartContinuationOfRunId: Schema.optional(RunId),
+  /** The quota-failed run this one took over from on another pool account. */
+  failoverContinuationOfRunId: Schema.optionalKey(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
@@ -1455,6 +1460,11 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /**
+   * Continuation key the provider instance held when this provider thread was created.
+   * Stored so mutating an instance's pool/home/endpoint never resumes across incompatible history.
+   */
+  continuationKey: Schema.optional(Schema.String),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
 });
@@ -1984,6 +1994,9 @@ export const GoogleAccountVerificationUrl = TrimmedNonEmptyString.check(
   ),
 );
 
+export const OrchestrationV2ProviderLimitKind = Schema.Literals(["quota", "throttle", "unknown"]);
+export type OrchestrationV2ProviderLimitKind = typeof OrchestrationV2ProviderLimitKind.Type;
+
 /** Producers must redact credentials from diagnostic text before construction. */
 export const OrchestrationV2ProviderFailure = Schema.Struct({
   class: OrchestrationV2ProviderFailureClass,
@@ -1991,6 +2004,8 @@ export const OrchestrationV2ProviderFailure = Schema.Struct({
   code: Schema.NullOr(OrchestrationV2ProviderFailureCode),
   retryable: Schema.NullOr(Schema.Boolean),
   resetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Whether a usage limit spent the plan's quota or only throttled requests; steers pool failover. */
+  limitKind: Schema.optionalKey(OrchestrationV2ProviderLimitKind),
   verificationUrl: Schema.optionalKey(GoogleAccountVerificationUrl),
 });
 export type OrchestrationV2ProviderFailure = typeof OrchestrationV2ProviderFailure.Type;
@@ -2731,6 +2746,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   title: Schema.String,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
+  /** Optional pool routing mode; kept beside ModelSelection for backward wire compatibility. */
+  accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
@@ -2830,6 +2847,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   title: Schema.optionalKey(OrchestrationV2ThreadShell.fields.title),
   providerInstanceId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.providerInstanceId),
   modelSelection: Schema.optionalKey(OrchestrationV2ThreadShell.fields.modelSelection),
+  accountRouting: OrchestrationV2ThreadShell.fields.accountRouting,
   runtimeMode: Schema.optionalKey(OrchestrationV2ThreadShell.fields.runtimeMode),
   interactionMode: Schema.optionalKey(OrchestrationV2ThreadShell.fields.interactionMode),
   branch: Schema.optionalKey(OrchestrationV2ThreadShell.fields.branch),
@@ -3566,6 +3584,7 @@ export const OrchestrationV2Command = Schema.Union([
     title: TrimmedNonEmptyString,
     titleRenamed: Schema.optional(Schema.Boolean),
     modelSelection: ModelSelection,
+    accountRouting: Schema.optionalKey(ThreadAccountRouting),
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     branch: Schema.NullOr(GitRefName),
@@ -3872,6 +3891,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     modelSelection: ModelSelection,
+    keepModelSelection: Schema.optionalKey(Schema.Boolean),
+    accountRouting: Schema.optionalKey(Schema.NullOr(ThreadAccountRouting)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),
@@ -3902,9 +3923,12 @@ export const OrchestrationV2Command = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    accountRouting: Schema.optionalKey(Schema.NullOr(ThreadAccountRouting)),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
+    /** Opt-in 1-hop quota failover to another eligible pool member (independent of exact-reset checks). */
+    failoverContinuationOfRunId: Schema.optionalKey(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
@@ -4079,6 +4103,7 @@ export const OrchestrationV2Command = Schema.Union([
     task: TrimmedNonEmptyString,
     title: Schema.optional(TrimmedNonEmptyString),
     modelSelection: ModelSelection,
+    accountRouting: Schema.optionalKey(ThreadAccountRouting),
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
@@ -4121,6 +4146,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     modelSelection: ModelSelection,
+    accountRouting: Schema.optionalKey(Schema.NullOr(ThreadAccountRouting)),
   }),
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
@@ -4542,6 +4568,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   title: TrimmedNonEmptyString,
   generateTitle: Schema.optional(Schema.Boolean),
   modelSelection: ModelSelection,
+  accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   workspaceStrategy: Schema.Union([

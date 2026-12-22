@@ -17,6 +17,7 @@ interface ImportMetaEnv {
   readonly VITE_RELAY_OTLP_TRACES_TOKEN: string;
   readonly ONICODE_DESKTOP_UPDATE_REPOSITORY: string;
   readonly APP_VERSION: string;
+  readonly ONICODE_SENTRY_BUILD: boolean;
 }
 
 interface ImportMeta {

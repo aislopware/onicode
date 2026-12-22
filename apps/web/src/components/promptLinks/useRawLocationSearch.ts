@@ -16,7 +16,3 @@ function useRawLocation(field: "search" | "href", fallback: (location: ParsedLoc
 export function useRawLocationSearch() {
   return useRawLocation("search", (location) => location.searchStr);
 }
-
-export function useRawLocationHref() {
-  return useRawLocation("href", (location) => location.href);
-}

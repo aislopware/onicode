@@ -153,7 +153,7 @@ describe("resolveWorkEntryToolPresentation", () => {
       id: "clone",
       createdAt: "2026-09-19T00:00:00.000Z",
       tone: "tool",
-      label: "Onicode-code.oni_project_clone",
+      label: "onicode.oni_project_clone",
       toolLifecycleStatus: "inProgress",
       itemType: "dynamic_tool",
       toolData: { output: { isError: true } },
@@ -164,13 +164,13 @@ describe("resolveWorkEntryToolPresentation", () => {
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(true);
     const childFailure = {
       ...entry,
-      label: "Onicode-code.task_status",
+      label: "onicode.task_status",
       toolLifecycleStatus: "completed" as const,
       toolData: { output: { taskId: "child", status: "failed", summary: "command not found" } },
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });
-  it.each(["mcp__onicode__preview_click", "Onicode-code.preview_click"])(
+  it.each(["mcp__onicode__preview_click", "onicode.preview_click"])(
     "recognizes browser tool names across providers: %s",
     (label) => {
       expect(resolveWorkEntryToolPresentation({ label })).toEqual({

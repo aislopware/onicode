@@ -16,8 +16,10 @@ import {
   ProviderThreadId,
   ThreadId,
   TrimmedNonEmptyString,
+  ForwardCompatibleOptional,
 } from "./baseSchemas.ts";
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
+import { ProviderPoolHealthMarkSummary } from "./providerPool.ts";
 import {
   KeybindingCommand,
   KeybindingValue,
@@ -86,6 +88,10 @@ export const ServerProviderAuth = Schema.Struct({
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** Origin of the custom endpoint the instance sends its requests to. */
   endpoint: Schema.optional(TrimmedNonEmptyString),
+  /** Origin and base path of that endpoint; `endpoint` stays the origin for older clients. */
+  endpointUrl: Schema.optional(TrimmedNonEmptyString),
+  /** True when the instance currently relies on a shared OS keyring instead of an isolated profile token. */
+  usesSharedKeyring: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerProviderAuth = typeof ServerProviderAuth.Type;
 
@@ -218,6 +224,17 @@ export const ServerProviderContinuation = Schema.Struct({
 });
 export type ServerProviderContinuation = typeof ServerProviderContinuation.Type;
 
+export const ServerProviderManagedPool = Schema.Struct({
+  serverUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
+  pool: TrimmedNonEmptyString,
+  egressZone: Schema.optionalKey(TrimmedNonEmptyString),
+  countryCode: Schema.optionalKey(TrimmedNonEmptyString),
+  kind: Schema.optionalKey(Schema.Literals(["personal", "team"])),
+  activeAccounts: Schema.optionalKey(NonNegativeInt),
+  launcherVersion: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerProviderManagedPool = typeof ServerProviderManagedPool.Type;
+
 export const ServerProviderCompatibilityStatus = Schema.Literals([
   "unknown",
   "supported",
@@ -295,6 +312,7 @@ export const ServerProvider = Schema.Struct({
   iconUrl: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
   badgeLabel: Schema.optional(TrimmedNonEmptyString),
   continuation: Schema.optional(ServerProviderContinuation),
+  managedPool: Schema.optionalKey(ServerProviderManagedPool),
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
@@ -356,6 +374,8 @@ export const ServerProvider = Schema.Struct({
    */
   workspaceRescannedAt: Schema.optionalKey(IsoDateTime),
   usageLimits: Schema.optional(ServerProviderUsageLimits),
+  /** Live pool health/refusal/sniper marks projected by PoolHealthTracker (read-only). */
+  poolHealth: ForwardCompatibleOptional(Schema.Array(ProviderPoolHealthMarkSummary)),
   versionAdvisory: Schema.optionalKey(ServerProviderVersionAdvisory),
   compatibilityAdvisory: Schema.optionalKey(ServerProviderCompatibilityAdvisory),
   updateState: Schema.optionalKey(ServerProviderUpdateState),
@@ -776,6 +796,8 @@ export const ServerObservability = Schema.Struct({
   otlpLogsSource: Schema.optional(OtlpEndpointSource),
   otlpLogsVariable: Schema.optional(TrimmedNonEmptyString),
   otlpLogsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Present when this server build can send error reports to Sentry: whether it does now. */
+  errorReporting: Schema.optionalKey(Schema.Boolean),
   /** Older servers accept plain JSON only. External collectors and verbose logs need all spans. */
   browserTraceUpload: Schema.optionalKey(
     Schema.Struct({

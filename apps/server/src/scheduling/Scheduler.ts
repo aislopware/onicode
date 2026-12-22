@@ -15,11 +15,15 @@ export class Scheduler extends Context.Service<
       name: string,
       runDueWork: Effect.Effect<void, E, R>,
     ) => Effect.Effect<void, never, R | Scope.Scope>;
+    /** Runs one named source now instead of at the next tick. */
+    readonly kick: (name: string) => Effect.Effect<void>;
   }
 >()("onicode/scheduling/Scheduler") {}
 
 const make = Effect.gen(function* () {
-  const sources = yield* Ref.make(new Map<symbol, Effect.Effect<void>>());
+  const sources = yield* Ref.make(
+    new Map<symbol, { readonly name: string; readonly run: Effect.Effect<void> }>(),
+  );
   const register: Scheduler["Service"]["register"] = Effect.fnUntraced(function* <E, R>(
     name: string,
     runDueWork: Effect.Effect<void, E, R>,
@@ -41,7 +45,7 @@ const make = Effect.gen(function* () {
     );
     const id = Symbol(name);
     yield* Effect.acquireRelease(
-      Ref.update(sources, (current) => new Map(current).set(id, run)),
+      Ref.update(sources, (current) => new Map(current).set(id, { name, run })),
       () =>
         Ref.update(sources, (current) => {
           const next = new Map(current);
@@ -53,10 +57,22 @@ const make = Effect.gen(function* () {
     yield* forkParked(run);
   });
   const tick = Ref.get(sources).pipe(
-    Effect.flatMap((current) => Effect.forEach(current.values(), (run) => run, { discard: true })),
+    Effect.flatMap((current) =>
+      Effect.forEach(current.values(), ({ run }) => run, { discard: true }),
+    ),
   );
+  const kick: Scheduler["Service"]["kick"] = (name) =>
+    Ref.get(sources).pipe(
+      Effect.flatMap((current) =>
+        Effect.forEach(
+          current.values(),
+          (source) => (source.name === name ? source.run : Effect.void),
+          { discard: true },
+        ),
+      ),
+    );
   yield* forkParked(Effect.sleep("5 seconds").pipe(Effect.andThen(tick), Effect.forever));
-  return Scheduler.of({ register });
+  return Scheduler.of({ register, kick });
 });
 
 export const layer = Layer.effect(Scheduler, make);

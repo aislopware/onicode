@@ -14,6 +14,10 @@ import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,
 } from "@onicode/provider-core/server/driver";
+import {
+  CommandCodeDriver,
+  type CommandCodeDriverEnv,
+} from "@onicode/provider-command-code/server";
 import { KiroDriver, type KiroDriverEnv } from "@onicode/provider-kiro/server";
 
 export type BuiltInDriversEnv =
@@ -24,6 +28,7 @@ export type BuiltInDriversEnv =
   | CursorDriverEnv
   | FxDriverEnv
   | KiroDriverEnv
+  | CommandCodeDriverEnv
   | OpenCodeDriverEnv
   | PiDriverEnv
   | MuseDriverEnv;
@@ -36,6 +41,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   OpenCodeDriver,
   AntigravityDriver,
   KiroDriver,
+  CommandCodeDriver,
   PiDriver,
   MuseDriver,
   AcpRegistryDriver,

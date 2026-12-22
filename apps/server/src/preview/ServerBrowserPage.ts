@@ -460,7 +460,7 @@ const maskTree = (tree: string, dotted: RegExp) =>
     .join("\n");
 
 /** Chromium sizes the capture, so the reported size is read from the PNG header. */
-const pngSize = (base64: string) => {
+export const pngSize = (base64: string) => {
   const header = Buffer.from(base64.slice(0, 32), "base64");
   return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 };
@@ -500,7 +500,7 @@ const scaledSize = (size: { readonly width: number; readonly height: number }, s
  * A page's display ratio and CSS viewport, read in an isolated world since page script can
  * reassign `devicePixelRatio`, `innerWidth`, and `innerHeight` in its own, and its page zoom.
  */
-const readPageMetrics = async (cdp: CDPSession) => {
+export const readPageMetrics = async (cdp: CDPSession) => {
   const { frameTree } = await cdp.send("Page.getFrameTree");
   const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,

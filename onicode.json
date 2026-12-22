@@ -1,10 +1,9 @@
 {
-  "$schema": "https://t3.codes/schema/onicode.json",
-  "iconPath": "assets/dev/blueprint-web-apple-touch-180.png",
+  "iconPath": "assets/dev/app-icon-tile.png",
   "scripts": [
     {
       "name": "Dev",
-      "command": "vp run dev",
+      "command": "vp run dev:desktop",
       "icon": "play",
       "stopOnSettle": true
     },

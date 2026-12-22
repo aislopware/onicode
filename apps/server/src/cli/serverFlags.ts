@@ -72,6 +72,12 @@ const lanFlag = Flag.Boolean("lan").pipe(
   ),
   Flag.optional,
 );
+const tailnetOnlyFlag = Flag.Boolean("tailnet-only").pipe(
+  Flag.withDescription(
+    "Accept connections from your tailnet and this machine, not your local network (equivalent to ONICODE_TAILNET_ONLY).",
+  ),
+  Flag.optional,
+);
 
 export const sharedServerCommandFlags = {
   mode: modeFlag,
@@ -92,4 +98,5 @@ export const sharedServerCommandFlags = {
   tailscaleServeEnabled: tailscaleServeFlag,
   tailscaleServePort: tailscaleServePortFlag,
   lan: lanFlag,
+  tailnetOnly: tailnetOnlyFlag,
 } as const;

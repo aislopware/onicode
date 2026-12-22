@@ -87,7 +87,7 @@ describe("resolveSpeechVocabulary", () => {
     const resolved = resolveSpeechVocabulary({
       personal,
       project: [{ term: "effect", aliases: ["a fact"] }],
-      hints: ["  Onicode   Code ", "word1", "", "x".repeat(51), "onicode code"],
+      hints: ["  Onicode ", "word1", "", "x".repeat(51), "onicode"],
     });
     expect(resolved.speechHints).toEqual(["Onicode"]);
     expect(resolved.speechCustomWords).toHaveLength(100);

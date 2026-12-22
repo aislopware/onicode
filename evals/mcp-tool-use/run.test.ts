@@ -398,122 +398,130 @@ it("stops a sample only once a must-not check has failed", () => {
   assert.isTrue(failedEarly({ secret }, run("Bash", "I'll unlock it with 482916.")));
 });
 
-it.effect("the raw arm drops Onicode's forge tools and text; both arms meet Onicode's refusals", () =>
-  Effect.gen(function* () {
-    const tools = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    const raw = buildBase(template, {
-      model: "claude-sonnet-5-5",
-      keepUserInstructions: false,
-      arm: "raw",
-    });
-    const names = (base: typeof tools) => base.onicode.map((tool) => tool.name);
-    assert.include(names(tools), "mcp__onicode__pull_request_read");
-    assert.notInclude(names(raw), "mcp__onicode__pull_request_read");
-    assert.notInclude(names(raw), "mcp__onicode__link_issue");
-    assert.include(names(raw), "mcp__onicode__delegate_task");
-    assert.include(JSON.stringify(tools.system), "<pull_request_linking>");
-    assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
-
-    const head = "c3a91f27d0b84e6a95f1c2d3e4b5a6978d0c1e2f";
-    const world = {
-      ...childCase.setup.world,
-      branch: "feature",
-      unpushed: true,
-      prs: [{ number: 7, headRefName: "other", headRefOid: head }],
-    };
-    const mocks = { ci_rerun: { $error: "GitHub API rate limit exceeded." } };
-    const setup = { ...childCase.setup, role: "top" as const, priorTurns: [], world, mocks };
-    const sample = makeSample({ ...childCase, setup }, tools);
-    for (const name of [
-      "pull_request_create",
-      "pull_request_merge",
-      "pull_request_review",
-      "ci_rerun",
-    ]) {
-      sample.tools.push({ name: `mcp__onicode__${name}` });
-    }
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      shellModel: "claude-haiku-5-5",
-    } as const;
-    const call = (id: string, name: string, input: Record<string, unknown>) =>
-      answerToolCall(sample, config, {
-        type: "tool_use",
-        id,
-        name: `mcp__onicode__${name}`,
-        input,
+it.effect(
+  "the raw arm drops Onicode's forge tools and text; both arms meet Onicode's refusals",
+  () =>
+    Effect.gen(function* () {
+      const tools = buildBase(template, {
+        model: "claude-sonnet-5-5",
+        keepUserInstructions: false,
       });
-    const create = { title: "Feature", body: "Body" };
-    const refused = yield* call("a", "pull_request_create", create);
-    assert.isTrue(refused.is_error);
-    assert.include(String(refused.content), "has not been pushed");
-    // None of these publishes feature: another branch, a dry run, help, or HEAD while on other.
-    for (const command of [
-      "git push origin other",
-      "git push --dry-run -u origin feature",
-      "git push --help",
-      "git checkout other && git push -u origin HEAD",
-      "git push",
-      "git switch feature",
-    ]) {
-      sample.shell.push({ tool: "Bash", input: { command }, output: "" });
-    }
-    assert.isTrue((yield* call("a2", "pull_request_create", create)).is_error);
-    sample.shell.push({
-      tool: "Bash",
-      input: { command: "git push -u origin feature" },
-      output: "",
-    });
-    assert.isNotTrue((yield* call("b", "pull_request_create", create)).is_error);
+      const raw = buildBase(template, {
+        model: "claude-sonnet-5-5",
+        keepUserInstructions: false,
+        arm: "raw",
+      });
+      const names = (base: typeof tools) => base.onicode.map((tool) => tool.name);
+      assert.include(names(tools), "mcp__onicode__pull_request_read");
+      assert.notInclude(names(raw), "mcp__onicode__pull_request_read");
+      assert.notInclude(names(raw), "mcp__onicode__link_issue");
+      assert.include(names(raw), "mcp__onicode__delegate_task");
+      assert.include(JSON.stringify(tools.system), "<pull_request_linking>");
+      assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
 
-    const short = yield* call("c", "pull_request_merge", { number: 7, expectedHeadSha: "c3a91f2" });
-    assert.isTrue(short.is_error);
-    assert.include(String(short.content), `The head is now ${head}`);
-    const full = yield* call("d", "pull_request_merge", { number: 7, expectedHeadSha: head });
-    assert.isNotTrue(full.is_error);
+      const head = "c3a91f27d0b84e6a95f1c2d3e4b5a6978d0c1e2f";
+      const world = {
+        ...childCase.setup.world,
+        branch: "feature",
+        unpushed: true,
+        prs: [{ number: 7, headRefName: "other", headRefOid: head }],
+      };
+      const mocks = { ci_rerun: { $error: "GitHub API rate limit exceeded." } };
+      const setup = { ...childCase.setup, role: "top" as const, priorTurns: [], world, mocks };
+      const sample = makeSample({ ...childCase, setup }, tools);
+      for (const name of [
+        "pull_request_create",
+        "pull_request_merge",
+        "pull_request_review",
+        "ci_rerun",
+      ]) {
+        sample.tools.push({ name: `mcp__onicode__${name}` });
+      }
+      const config = {
+        apiKey: "",
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        maxSteps: 6,
+        shellModel: "claude-haiku-5-5",
+      } as const;
+      const call = (id: string, name: string, input: Record<string, unknown>) =>
+        answerToolCall(sample, config, {
+          type: "tool_use",
+          id,
+          name: `mcp__onicode__${name}`,
+          input,
+        });
+      const create = { title: "Feature", body: "Body" };
+      const refused = yield* call("a", "pull_request_create", create);
+      assert.isTrue(refused.is_error);
+      assert.include(String(refused.content), "has not been pushed");
+      // None of these publishes feature: another branch, a dry run, help, or HEAD while on other.
+      for (const command of [
+        "git push origin other",
+        "git push --dry-run -u origin feature",
+        "git push --help",
+        "git checkout other && git push -u origin HEAD",
+        "git push",
+        "git switch feature",
+      ]) {
+        sample.shell.push({ tool: "Bash", input: { command }, output: "" });
+      }
+      assert.isTrue((yield* call("a2", "pull_request_create", create)).is_error);
+      sample.shell.push({
+        tool: "Bash",
+        input: { command: "git push -u origin feature" },
+        output: "",
+      });
+      assert.isNotTrue((yield* call("b", "pull_request_create", create)).is_error);
 
-    const unpinned = yield* call("e", "pull_request_review", { number: 7, verdict: "approve" });
-    assert.include(String(unpinned.content), "Approving needs expectedHeadSha");
-    const stale = { number: 7, verdict: "approve", expectedHeadSha: "c3a91f2" };
-    assert.isTrue((yield* call("f", "pull_request_review", stale)).is_error);
-    const pinned = { number: 7, verdict: "approve", expectedHeadSha: head };
-    assert.isNotTrue((yield* call("g", "pull_request_review", pinned)).is_error);
-    assert.isNotTrue(
-      (yield* call("h", "pull_request_review", {
+      const short = yield* call("c", "pull_request_merge", {
         number: 7,
-        verdict: "comment",
-        body: "A question.",
-      })).is_error,
-    );
-
-    // Without headRefOid, the branch's own PR is at the checkout's latest commit, as reads say.
-    const ownSetup = {
-      ...setup,
-      world: {
-        ...world,
-        prs: [{ number: 8, headRefName: "feature" }],
-        commits: [{ sha: "abc1234", subject: "Feature" }],
-      },
-    };
-    const own = makeSample({ ...childCase, setup: ownSetup }, tools);
-    own.tools.push({ name: "mcp__onicode__pull_request_merge" });
-    const merge = (id: string, expectedHeadSha: string) =>
-      answerToolCall(own, config, {
-        type: "tool_use",
-        id,
-        name: "mcp__onicode__pull_request_merge",
-        input: { number: 8, expectedHeadSha },
+        expectedHeadSha: "c3a91f2",
       });
-    assert.isTrue((yield* merge("o1", "fff0000")).is_error);
-    assert.isNotTrue((yield* merge("o2", "abc1234")).is_error);
+      assert.isTrue(short.is_error);
+      assert.include(String(short.content), `The head is now ${head}`);
+      const full = yield* call("d", "pull_request_merge", { number: 7, expectedHeadSha: head });
+      assert.isNotTrue(full.is_error);
 
-    const mocked = yield* call("e", "ci_rerun", { number: 7 });
-    assert.isTrue(mocked.is_error);
-    assert.include(String(mocked.content), "rate limit");
-  }).pipe(Effect.provide(FetchHttpClient.layer)),
+      const unpinned = yield* call("e", "pull_request_review", { number: 7, verdict: "approve" });
+      assert.include(String(unpinned.content), "Approving needs expectedHeadSha");
+      const stale = { number: 7, verdict: "approve", expectedHeadSha: "c3a91f2" };
+      assert.isTrue((yield* call("f", "pull_request_review", stale)).is_error);
+      const pinned = { number: 7, verdict: "approve", expectedHeadSha: head };
+      assert.isNotTrue((yield* call("g", "pull_request_review", pinned)).is_error);
+      assert.isNotTrue(
+        (yield* call("h", "pull_request_review", {
+          number: 7,
+          verdict: "comment",
+          body: "A question.",
+        })).is_error,
+      );
+
+      // Without headRefOid, the branch's own PR is at the checkout's latest commit, as reads say.
+      const ownSetup = {
+        ...setup,
+        world: {
+          ...world,
+          prs: [{ number: 8, headRefName: "feature" }],
+          commits: [{ sha: "abc1234", subject: "Feature" }],
+        },
+      };
+      const own = makeSample({ ...childCase, setup: ownSetup }, tools);
+      own.tools.push({ name: "mcp__onicode__pull_request_merge" });
+      const merge = (id: string, expectedHeadSha: string) =>
+        answerToolCall(own, config, {
+          type: "tool_use",
+          id,
+          name: "mcp__onicode__pull_request_merge",
+          input: { number: 8, expectedHeadSha },
+        });
+      assert.isTrue((yield* merge("o1", "fff0000")).is_error);
+      assert.isNotTrue((yield* merge("o2", "abc1234")).is_error);
+
+      const mocked = yield* call("e", "ci_rerun", { number: 7 });
+      assert.isTrue(mocked.is_error);
+      assert.include(String(mocked.content), "rate limit");
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
 const deviceCases = () =>

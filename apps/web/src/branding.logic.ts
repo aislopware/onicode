@@ -4,7 +4,8 @@ export function formatAppDisplayName(input: {
   readonly baseName: string;
   readonly stageLabel: string;
 }): string {
-  if (input.stageLabel.trim().toLowerCase() === "latest") {
+  // Onicode ships one release channel, so its builds go by the plain name.
+  if (["latest", "beta"].includes(input.stageLabel.trim().toLowerCase())) {
     return input.baseName;
   }
 

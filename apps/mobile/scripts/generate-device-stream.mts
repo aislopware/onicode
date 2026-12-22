@@ -5,8 +5,12 @@ import { build } from "vite-plus";
 
 const mobileRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 
-async function generateWebViewScript(feature: string, name: string) {
-  const stem = `${name.toLowerCase()}-stream`;
+async function generateWebViewScript(
+  feature: string,
+  name: string,
+  stem = `${name.toLowerCase()}-stream`,
+  global = `Onicode${name}Stream`,
+) {
   const result = await build({
     configFile: false,
     logLevel: "silent",
@@ -16,7 +20,7 @@ async function generateWebViewScript(feature: string, name: string) {
       minify: true,
       lib: {
         entry: NodePath.join(mobileRoot, "src/features", feature, `${stem}.browser.ts`),
-        name: `Onicode${name}Stream`,
+        name: global,
         formats: ["iife"],
       },
     },
@@ -40,3 +44,5 @@ async function generateWebViewScript(feature: string, name: string) {
 
 export const generateDeviceStreamScript = () => generateWebViewScript("devices", "Device");
 export const generatePreviewStreamScript = () => generateWebViewScript("browser", "Preview");
+export const generateRemoteDesktopScript = () =>
+  generateWebViewScript("remote-desktop", "RemoteDesktop", "remote-desktop", "OniRemoteDesktop");

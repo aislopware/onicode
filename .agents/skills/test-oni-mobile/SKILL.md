@@ -17,7 +17,7 @@ and stop verification. Do not install or switch to another automation system.
 
 ## Use an isolated backend
 
-Reuse this task's healthy backend. Otherwise run `vp run dev` from the
+Reuse this task's healthy backend. Otherwise run `vp run dev:desktop` from the
 repository root, retain its terminal session, and read the actual backend port
 from the dev-runner output. Use the worktree's ignored `.onicode` state. Never run
 against `~/.onicode/userdata`. The Browser panel is not required for this workflow.
@@ -52,13 +52,6 @@ pool Android emulators are x86_64, the default; `--metro <url>` also opens it
 against Metro). Without a cached build for this checkout it builds first, which can
 outlast the lease, so run `vp run mobile:install <ios|android> --prepare` (with
 the same `--abi`) before you open the device.
-
-For the Nitro UI client (`apps/mobile-nitro`), add `--app nitro` to the same
-commands instead of building it with Xcode or Gradle. It installs
-`dev.onicode.nitrotrial.dev` (Android: `dev.onicode.nitrotrial`); run
-`vp run start` in `apps/mobile-nitro` and pass the dev server as launch
-arguments: `-NitroUIDevServerURL <url>` on iOS, `--es NitroUIDevServerURL <url>`
-on Android (`--metro <url>` does this for a session).
 
 Start `vp run dev:client` from `apps/mobile`, or reuse a healthy Metro belonging
 to this checkout. Open its printed development-client URL with AgentDevice

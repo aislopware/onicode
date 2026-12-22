@@ -237,6 +237,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@onicode/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@onicode/provider-core/server/processGroup";
+import { isManagedZoneConfigDir } from "../../provider/Drivers/ClaudeManaged.ts";
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
@@ -1664,6 +1665,7 @@ export const makeClaudeQueryRunner = (
     // On Linux the server's spawner is the process launcher, so the CLI never forks the server.
     const launchChild = platform === "linux" ? LaunchedChild.makeLaunch(spawner) : undefined;
     const hostEnvironment = yield* HostProcess.Environment;
+    const hostHome = yield* HostProcess.HomeDirectory;
     const portDiscovery = yield* PortScanner.PortDiscovery;
     const processRunner = yield* ProcessRunner.make();
     const psProcessTable = processRunner
@@ -1853,6 +1855,10 @@ export const makeClaudeQueryRunner = (
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
         env: {
           ...(sdkOptions.env ?? hostEnvironment),
+          // The managed launcher sets its zone's directory itself; here it only locates transcripts.
+          ...(isManagedZoneConfigDir(sdkOptions.env?.CLAUDE_CONFIG_DIR, hostHome, platform, path)
+            ? { CLAUDE_CONFIG_DIR: undefined }
+            : {}),
           // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
           ...(input.resume && !endsOnFailedRequest
             ? {
@@ -2382,6 +2388,7 @@ export const makeClaudeQueryRunner = (
               }),
             ),
           ),
+        hasListeningServer: portDiscovery.hasAgentServerForThreads(new Set([input.threadId])),
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
             const statuses = await queryRuntime.mcpServerStatus();
@@ -6800,9 +6807,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
   const hostHome = yield* HostProcess.HomeDirectory;
+  // A managed launcher's zone directory holds the user's own settings.
   const customHome =
     adapterOptions.settings.homePath.trim().length > 0 ||
-    adapterOptions.environment.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR;
+    (adapterOptions.environment.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR &&
+      !isManagedZoneConfigDir(
+        adapterOptions.environment.CLAUDE_CONFIG_DIR,
+        hostHome,
+        hostPlatform,
+        path,
+      ));
   const announcedBypassDowngrades = new Set<ThreadId>();
   // Native session ids, so a resumed session does not repeat its notice.
   const announcedAutoFallbacks = new Set<string>();
@@ -14711,9 +14725,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : modelResetAt && (!accountResetAt || modelResetAt > accountResetAt)
                 ? modelResetAt
                 : (accountResetAt ?? null);
+            // Pool failover moves a spent plan at once, but only backs off from a throttle.
+            const limitKind = /\bnot your usage limit\b/iu.test(
+              `${resultFailure?.message ?? ""}\n${message.subtype === "success" ? message.result : message.errors.join("\n")}`,
+            )
+              ? ("throttle" as const)
+              : limits.some(([type]) => type === "five_hour" || type.startsWith("seven_day"))
+                ? ("quota" as const)
+                : ("unknown" as const);
             const terminalFailure =
               resultFailure?.class === "usage_limit"
-                ? { ...resultFailure, resetAt }
+                ? { ...resultFailure, resetAt, limitKind }
                 : resultFailure;
             const status = interrupted
               ? "interrupted"
@@ -15884,7 +15906,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !heldTurnNotificationsByNativeThread.has(nativeThreadId) &&
               !sessionCronsByNativeThread.has(nativeThreadId) &&
               goalsByNativeThread.get(nativeThreadId)?.status !== "active" &&
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length === 0
+              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length === 0 &&
+              !(yield* existing.query.hasListeningServer)
             ) {
               replaceIdleProcess = true;
             } else if (yield* liveProcessMissedTranscriptMessages(existing)) {
@@ -15929,7 +15952,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !existing.stopping &&
             existing.startedWithApiModelId !== compiledSelection.apiModelId &&
             claudeProgramWasReplaced(existing.program, yield* readProgram) &&
-            !(yield* liveProcessRunsBackgroundWork(existing));
+            !(yield* liveProcessRunsBackgroundWork(existing)) &&
+            !(yield* existing.query.hasListeningServer);
           const canReuse =
             !startsUpdatedProgram &&
             !turnInput.resume &&
@@ -17652,6 +17676,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
               )) ||
               adoptedCompactions.has(sourceNativeThreadId) ||
+              // The copy could not be applied while it runs, so do not pay for the summary.
+              (yield* live.query.hasListeningServer) ||
               live.lastTurn !== turn ||
               live.stopping ||
               (yield* Ref.get(queryContext)) !== live
@@ -17805,9 +17831,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (openSource === undefined || planTail(openSource.entries, true) === undefined) {
               return null;
             }
-            if (yield* sourceBusy) return null;
             // Claude can still be writing the turn's last entries; only an exited process is done.
             const sourceProcess = yield* Ref.get(queryContext);
+            if (
+              sourceProcess?.nativeThreadId === source &&
+              (yield* sourceProcess.query.hasListeningServer)
+            ) {
+              return null;
+            }
+            if (yield* sourceBusy) return null;
             yield* closeLiveQueryForNativeThread(source);
             if (
               sourceProcess?.nativeThreadId === source &&
@@ -18672,10 +18704,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
   function* (
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
-    hooks: Pick<
+    {
+      managed,
+      ...hooks
+    }: Pick<
       ClaudeAdapterOptions,
       "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
-    > = {},
+    > & {
+      /** Set for a managed Claude launcher: its pool, and the zone directory it runs Claude in. */
+      readonly managed?: {
+        readonly pool: string | undefined;
+        readonly transcriptHome: string | undefined;
+      };
+    } = {},
   ) {
     const { instanceId, environment, enabled, config } = input;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -18690,7 +18731,11 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       environment,
       hostEnvironment,
     );
-    const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
+    const claudeEnvironment = {
+      ...(yield* makeClaudeEnvironment(config, baseEnvironment)),
+      ...(managed === undefined ? {} : { CLAUDE_CONFIG_DIR: managed.transcriptHome }),
+      ...(managed?.pool === undefined ? {} : { SCC_POOL: managed.pool }),
+    };
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(

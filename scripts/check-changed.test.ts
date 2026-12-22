@@ -20,6 +20,48 @@ import {
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 describe("check:changed", () => {
+  it("leaves docs, readme assets, bot/meta configs, and runner host setup inert", () => {
+    const packages = readWorkspace();
+    assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
+    assert.deepStrictEqual(decide(["assets/readme/hero-dark.webp"], packages, false).affected, []);
+    assert.deepStrictEqual(decide(["assets/README.md"], packages, false).affected, []);
+    assert.deepStrictEqual(decide([".coderabbit.config.ts"], packages, false).affected, []);
+    assert.deepStrictEqual(decide(["cubic.yaml"], packages, false).affected, []);
+    assert.deepStrictEqual(
+      decide([".github/codeql/codeql-config.yml"], packages, false).affected,
+      [],
+    );
+    assert.deepStrictEqual(decide([".github/workflows/codeql.yml"], packages, false).affected, []);
+    assert.deepStrictEqual(
+      decide(["infra/ci-runners/office-1/runners.sh"], packages, false).affected,
+      [],
+    );
+    assert.deepStrictEqual(
+      decide([".github/scripts/codeql-changes.cjs"], packages, false).affected,
+      ["@onicode/scripts"],
+    );
+    const triage = decide([".github/triage/PLAYBOOK.md"], packages, false);
+    assert.include(triage.affected, "onicode");
+    assert.isTrue(triage.outputs.test_server);
+  });
+
+  it("maps brand assets to their consuming apps and fails open on unknown asset directories", () => {
+    const packages = readWorkspace();
+    const brand = decide(["assets/prod/app-icon-tile.png"], packages, false);
+    assert.include(brand.affected, "@onicode/desktop");
+    assert.include(brand.affected, "@onicode/mobile");
+    assert.include(brand.affected, "@onicode/web");
+    assert.include(brand.affected, "@onicode/scripts");
+    assert.notInclude(brand.affected, "onicode");
+    assert.isFalse(brand.outputs.test_server);
+    assert.isTrue(brand.outputs.select_tests);
+
+    const unknown = decide(["assets/other/mystery.bin"], packages, false);
+    assert.strictEqual(unknown.outputs.test_packages, "");
+    assert.isTrue(unknown.outputs.test_server);
+    assert.isFalse(unknown.outputs.select_tests);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
@@ -82,30 +124,57 @@ describe("check:changed", () => {
       }),
   );
 
-  it("opens the built desktop app only for startup, settlement, and sidebar changes", () => {
+  it("tests a manifest's own package and its dependents, and everything for the root one", () => {
     const packages = readWorkspace();
-    const launches = (file: string) => decide([file], packages, false).outputs.desktop_launch;
-    for (const file of [
-      "apps/server/src/orchestration-v2/ThreadSettlementService.ts",
-      "apps/server/src/persistence/Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts",
-      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
-      "apps/desktop/src/backend/DesktopBackendManager.ts",
-      "apps/desktop/src/electron/ElectronProtocol.ts",
-      "packages/contracts/src/settings.ts",
-      "scripts/fixtures/desktop-launch/statev2.sqlite",
-    ]) {
-      assert.isTrue(launches(file), file);
+    const web = decide(["apps/web/package.json"], packages, false);
+    assert.include(web.affected, "@onicode/web");
+    assert.notInclude(web.affected, "onicode");
+    assert.isTrue(web.outputs.select_tests);
+    assert.include(
+      decide(["apps/server/package.json"], packages, false).affected,
+      "@onicode/desktop",
+    );
+    const root = decide(["package.json"], packages, false);
+    assert.strictEqual(root.outputs.test_packages, "");
+    assert.isFalse(root.outputs.select_tests);
+    assert.isFalse(decide(["apps/web/src/main.tsx"], packages, true).outputs.select_tests);
+  });
+
+  // A test that imports another package's file by relative path depends on it without declaring
+  // it, so a change there must still test the importer: through the dependency graph,
+  // TEST_ONLY_DEPS or EXTRA_OWNERS in ci-changes.cjs.
+  it("tests every package that imports another package's files by relative path", () => {
+    const packages = readWorkspace().filter((pkg) => pkg.dir !== ".");
+    const root = NodePath.resolve(import.meta.dirname, "..");
+    const ownerOf = (file: string) =>
+      packages
+        .filter((pkg) => file.startsWith(`${pkg.dir}/`))
+        .sort((a, b) => b.dir.length - a.dir.length)[0];
+    const files = NodeChildProcess.execFileSync("git", ["ls-files", "-z"], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    })
+      .split("\0")
+      .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !file.startsWith(".repos/"));
+    const specifier =
+      /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\s*\(\s*)["'](\.\.?\/[^"']+)["']/g;
+    const missed = new Set<string>();
+    for (const file of files) {
+      const importer = ownerOf(file);
+      if (!importer || !NodeFS.existsSync(NodePath.join(root, file))) continue;
+      const source = NodeFS.readFileSync(NodePath.join(root, file), "utf8");
+      for (const [, relative] of source.matchAll(specifier)) {
+        const target = NodePath.posix.normalize(
+          NodePath.posix.join(NodePath.posix.dirname(file), relative!),
+        );
+        if (target.startsWith("../") || ownerOf(target) === importer) continue;
+        if (!decide([target], packages, false).affected.includes(importer.name)) {
+          missed.add(`${file} -> ${target}`);
+        }
+      }
     }
-    for (const file of [
-      "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts",
-      "apps/web/src/components/chat/ChatView.tsx",
-      "apps/desktop/src/updates/DesktopRemoteUpdates.ts",
-      "packages/contracts/src/orchestration.ts",
-    ]) {
-      assert.isFalse(launches(file), file);
-    }
-    // A script-only change still builds the app it opens.
-    assert.isTrue(decide(["scripts/smoke-desktop-app.ts"], packages, false).outputs.build);
+    assert.deepStrictEqual([...missed], []);
   });
 });
 

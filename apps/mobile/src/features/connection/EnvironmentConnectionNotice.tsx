@@ -39,7 +39,7 @@ function noticeTitle(
   }
 }
 
-type ConnectionNoticeResource = "preview" | "review" | "terminal";
+type ConnectionNoticeResource = "preview" | "review" | "terminal" | "remoteDesktop";
 
 const OFFLINE_DETAIL = {
   preview: msg(
@@ -49,18 +49,23 @@ const OFFLINE_DETAIL = {
   terminal: msg(
     "Cached data remains available. The terminal will load when your connection returns.",
   ),
+  remoteDesktop: msg(
+    "Cached data remains available. The remote desktop will load when your connection returns.",
+  ),
 } satisfies Record<ConnectionNoticeResource, string>;
 
 const CONNECTING_DETAIL = {
   preview: msg("The preview will load as soon as the environment is ready."),
   review: msg("The review will load as soon as the environment is ready."),
   terminal: msg("The terminal will load as soon as the environment is ready."),
+  remoteDesktop: msg("The remote desktop will load as soon as the environment is ready."),
 } satisfies Record<ConnectionNoticeResource, string>;
 
 const RECONNECT_DETAIL = {
   preview: msg("Reconnect the environment to load the preview."),
   review: msg("Reconnect the environment to load the review."),
   terminal: msg("Reconnect the environment to load the terminal."),
+  remoteDesktop: msg("Reconnect the environment to load the remote desktop."),
 } satisfies Record<ConnectionNoticeResource, string>;
 
 function noticeDetail(

@@ -38,12 +38,12 @@ const buildVersion =
   process.env.APP_VERSION?.trim() ||
   resolveTaggedSourceVersion(NodePath.join(import.meta.dirname, "../.."), packageJson.version);
 const cliBuildChannel = /^[^-+]+-(?:nightly|preview)\./.test(buildVersion) ? "nightly" : "latest";
-// Official release workflows set the telemetry channel; local builds and forks use "dev".
+// Release builds set the release channel; local builds and forks use "dev".
 const TELEMETRY_CHANNELS = ["stable", "nightly", "preview", "dev"];
-const telemetryChannel = process.env.ONICODE_TELEMETRY_CHANNEL?.trim() || "dev";
+const telemetryChannel = process.env.ONICODE_RELEASE_CHANNEL?.trim() || "dev";
 if (!TELEMETRY_CHANNELS.includes(telemetryChannel)) {
   throw new Error(
-    `ONICODE_TELEMETRY_CHANNEL must be one of ${TELEMETRY_CHANNELS.join(", ")}, got "${telemetryChannel}".`,
+    `ONICODE_RELEASE_CHANNEL must be one of ${TELEMETRY_CHANNELS.join(", ")}, got "${telemetryChannel}".`,
   );
 }
 
@@ -170,6 +170,14 @@ export default mergeConfig(
         ),
         __ONICODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
         __ONICODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
+        // A build of the app with its own push gateway names it here, so its installs need no setup.
+        __ONICODE_PUSH_GATEWAY_URLS__: JSON.stringify(
+          repoEnv.ONICODE_PUSH_GATEWAY_URLS?.trim() ?? "",
+        ),
+        // A build with a Sentry project names it here; without one the server never starts Sentry.
+        __ONICODE_SENTRY_SERVER_DSN__: JSON.stringify(
+          repoEnv.ONICODE_SENTRY_SERVER_DSN?.trim() ?? "",
+        ),
         __ONICODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.ONICODE_RELAY_URL?.trim() ?? ""),
         __ONICODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
           repoEnv.ONICODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",

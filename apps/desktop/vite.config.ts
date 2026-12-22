@@ -1,7 +1,6 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
-import type { DesktopBridge } from "@onicode/contracts";
 import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
@@ -22,16 +21,9 @@ const devElectronCommand =
   NodeOS.platform() === "win32"
     ? "node scripts/dev-electron.mjs"
     : "exec node scripts/dev-electron.mjs";
-const clerkPublishableKey = repoEnv.ONICODE_CLERK_PUBLISHABLE_KEY?.trim();
-const clerkJwtTemplate = repoEnv.ONICODE_CLERK_JWT_TEMPLATE?.trim();
-const relayUrl = repoEnv.ONICODE_RELAY_URL?.trim();
-const connectConfig: DesktopBridge["connectConfig"] =
-  clerkPublishableKey && clerkJwtTemplate && relayUrl
-    ? { clerkPublishableKey, clerkJwtTemplate, relayUrl }
-    : null;
 const publicConfigDefine = {
-  __ONICODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
-  __ONICODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
+  // A build with a Sentry project names it here; without one the app never starts Sentry.
+  __ONICODE_SENTRY_DESKTOP_DSN__: JSON.stringify(repoEnv.ONICODE_SENTRY_DESKTOP_DSN?.trim() ?? ""),
 };
 
 // vp pack uses Rolldown directly, without Vite's ?raw loader.

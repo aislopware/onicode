@@ -59,16 +59,6 @@ public final class OniNativeControlsModule: Module {
       ViewName("ScrollEdgeBleed")
     }
 
-    AsyncFunction("generateDpopKey") { OniDpopKeys.generate() }
-
-    AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in
-      try OniDpopKeys.matches(privateKey: privateKey, publicKey: publicKey)
-    }
-
-    AsyncFunction("signDpop") { (privateKey: Data, signingInput: Data) in
-      try OniDpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
-    }
-
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
       try self.presentVideo(
         url: url,
@@ -127,6 +117,8 @@ public final class OniNativeControlsModule: Module {
         presentation?.dismiss()
         file?.dismiss()
         images?.dismiss()
+        // A reload drops the screen that asked for rotation without telling it to let go.
+        OniWorkspaceOrientationSubscriber.freeRotation = false
       }
     }
 
@@ -199,6 +191,13 @@ public final class OniNativeControlsModule: Module {
   @MainActor
   func dismissFile(identifier: String) async {
     dismissFilePresentation(identifier: identifier)
+  }
+
+  // Lets an iPhone turn sideways while a screen that needs the width is open. iPads always turn.
+  @JS
+  @MainActor
+  func setFreeRotation(enabled: Bool) async {
+    OniWorkspaceOrientationSubscriber.freeRotation = enabled
   }
 
   // Rotates the interface without Simulator menu UI scripting, which CI

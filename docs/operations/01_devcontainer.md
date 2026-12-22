@@ -13,7 +13,7 @@
 
 ## Out of scope
 
-- `vp run dev` opens a desktop window, so it is host-only. Mobile native builds (Xcode / Android SDK) are host-only too; headless desktop bundles and static checks run in the container.
+- `vp run dev:desktop` opens a desktop window, so it is host-only. Mobile native builds (Xcode / Android SDK) are host-only too; headless desktop bundles and static checks run in the container.
 
 ## Prebuilds
 

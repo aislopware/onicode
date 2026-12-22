@@ -289,7 +289,9 @@ describe("CodexAdapter runtime policy", () => {
       assert.deepEqual((yield* build("approval-required")).sandboxPolicy, { type: "readOnly" });
       assert.deepEqual((yield* build("full-access")).sandboxPolicy, { type: "dangerFullAccess" });
       // The folder list reaches the model without Onicode's MCP tools.
-      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), ["oni_code_workspace"]);
+      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), [
+        "oni_code_workspace",
+      ]);
       assert.include(
         autoAcceptEdits.additionalContext?.["oni_code_workspace"]?.value,
         "- api (Git repository): /work/api",
@@ -611,7 +613,8 @@ const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.m
 });
 const ONICODE_THREAD_ENV_KEY = "shell_environment_policy.set.ONICODE_THREAD_ID";
 const threadEnvOf = (params: unknown) =>
-  Predicate.hasProperty(params, "config") && Predicate.hasProperty(params.config, ONICODE_THREAD_ENV_KEY)
+  Predicate.hasProperty(params, "config") &&
+  Predicate.hasProperty(params.config, ONICODE_THREAD_ENV_KEY)
     ? params.config[ONICODE_THREAD_ENV_KEY]
     : undefined;
 

@@ -19,77 +19,61 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 
 ## Principals
 
-| Principal                                                               | How it gets in                                                                                                                           | What it may do                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anyone who reaches the port                                             | Network                                                                                                                                  | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows, or trigger a webhook whose secret URL they hold. Nothing else.                                                                                                                                                                                                                                                                                             |
-| Internet caller (Tailscale Funnel)                                      | Tailscale Funnel, only when the user enables **Public webhooks** or **Public agents**                                                    | Only the enabled route group on the dedicated public listener (`/api/hooks/*` for webhooks; `/mcp`, `/oauth/mcp/*`, `/.well-known/oauth-*` and signed `/api/attachments/upload/*` URLs for agents). Never reaches the main listener, internal provider tokens, or other API routes. OAuth endpoints rate-limit registrations, sign-ins, and token exchanges per minute, cap pending sign-ins at 20, and end a sign-in after 5 wrong approval codes. |
-| Full-scope client (desktop, paired phone, `onicode auth session issue`) | Pairing, token exchange                                                                                                                  | Everything the server's OS user can do. This is the default grant.                                                                                                                                                                                                                                                                                                                                                                                  |
-| Narrow client                                                           | Pairing link with explicit scopes                                                                                                        | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                                                                                                                                                                                                                                           |
-| Outside agent (subject `outside-agent`)                                 | OAuth sign-in on `/mcp` (approved in-app or with a single-use agent code) or a static agent token                                        | Only `/mcp`, within the read-only grant or runtime-mode ceiling the user chose (bounded by the approving session and managed policy). Every other route rejects it.                                                                                                                                                                                                                                                                                 |
-| Linked environment (peer link, subject `mcp-client`)                    | OAuth on `/mcp`, registering only with the peer-link software ID and a one-time pairing code                                             | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread; its forks and side chats keep the limit until each is adopted. Every other route rejects it.                                                              |
-| `onicode thread` (subject `thread-cli`)                                 | Short-lived session from the running server                                                                                              | Only `/mcp`, within the same access-level model.                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Profile replica (`profile-replica`)                                     | Mutual SIGMA-I (`Ed25519`/`X25519`) over `/profile-sync` (or a `/profile-sync/pipe` bridge), bound to `profile_id` and both `member_id`s | Only `/profile-sync`: exchanging signed ledger entries and content-addressed blobs with other active members of the same profile. `/profile-sync` rejects every other principal and grants zero loopback trust. Executable and credential-routing entries arrive inert and never run without local human approval.                                                                                                                                  |
-| Tailnet device                                                          | Tailscale sign-in on a direct tailnet socket, checked by `tailscale whois` and the tailnet policy                                        | A client session with the scopes that policy allows.                                                                                                                                                                                                                                                                                                                                                                                                |
-| Agent run by Onicode                                                    | Thread's runtime mode and thread credential                                                                                              | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                                                                                                                                                                                                                                                      |
-| Signed asset URL                                                        | Minted with `filesystem:read`                                                                                                            | Until it expires: one host media file, by device and inode identity; one workspace file or project icon, by its canonical path, rechecked on every request; or a workspace HTML preview's directory, so it can load sibling assets.                                                                                                                                                                                                                 |
-| Signed upload URL                                                       | Minted by `oni_attachment_prepare_upload` or the attachment upload RPC                                                                   | Until it expires (10 minutes), over Funnel too while **Public agents** is on: one pending attachment of exactly the signed size, written once.                                                                                                                                                                                                                                                                                                      |
-| Managed policy                                                          | Admin-deployed file, read at startup                                                                                                     | Ceilings and locks the server enforces for every client.                                                                                                                                                                                                                                                                                                                                                                                            |
-| Preview pages, HTML renders, file previews, agent output                | Rendered by clients                                                                                                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                                                                                                                                                                                                                                                      |
+| Principal                                                               | How it gets in                                                                                    | What it may do                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Anyone who reaches the port                                             | Network                                                                                           | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows, or trigger a webhook whose secret URL they hold. Nothing else.                                                                                                                                                                                                                                                                                             |
+| Internet caller (Tailscale Funnel)                                      | Tailscale Funnel, only when the user enables **Public webhooks** or **Public agents**             | Only the enabled route group on the dedicated public listener (`/api/hooks/*` for webhooks; `/mcp`, `/oauth/mcp/*`, `/.well-known/oauth-*` and signed `/api/attachments/upload/*` URLs for agents). Never reaches the main listener, internal provider tokens, or other API routes. OAuth endpoints rate-limit registrations, sign-ins, and token exchanges per minute, cap pending sign-ins at 20, and end a sign-in after 5 wrong approval codes. |
+| Full-scope client (desktop, paired phone, `onicode auth session issue`) | Pairing, token exchange                                                                           | Everything the server's OS user can do. This is the default grant.                                                                                                                                                                                                                                                                                                                                                                                  |
+| Narrow client                                                           | Pairing link with explicit scopes                                                                 | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                                                                                                                                                                                                                                           |
+| Outside agent (subject `outside-agent`)                                 | OAuth sign-in on `/mcp` (approved in-app or with a single-use agent code) or a static agent token | Only `/mcp`, within the read-only grant or runtime-mode ceiling the user chose (bounded by the approving session and managed policy). Every other route rejects it.                                                                                                                                                                                                                                                                                 |
+| Linked environment (peer link, subject `mcp-client`)                    | OAuth on `/mcp`, registering only with the peer-link software ID and a one-time pairing code      | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread; its forks and side chats keep the limit until each is adopted. Every other route rejects it.                                                              |
+| `onicode thread` (subject `thread-cli`)                                 | Short-lived session from the running server                                                       | Only `/mcp`, within the same access-level model.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Tailnet device                                                          | Tailscale sign-in on a direct tailnet socket, checked by `tailscale whois` and the tailnet policy | A client session with the scopes that policy allows.                                                                                                                                                                                                                                                                                                                                                                                                |
+| Agent run by Onicode                                                    | Thread's runtime mode and thread credential                                                       | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                                                                                                                                                                                                                                                      |
+| Signed asset URL                                                        | Minted with `filesystem:read`                                                                     | Until it expires: one host media file, by device and inode identity; one workspace file or project icon, by its canonical path, rechecked on every request; or a workspace HTML preview's directory, so it can load sibling assets.                                                                                                                                                                                                                 |
+| Signed upload URL                                                       | Minted by `oni_attachment_prepare_upload` or the attachment upload RPC                            | Until it expires (10 minutes), over Funnel too while **Public agents** is on: one pending attachment of exactly the signed size, written once.                                                                                                                                                                                                                                                                                                      |
+| Managed policy                                                          | Admin-deployed file, read at startup                                                              | Ceilings and locks the server enforces for every client.                                                                                                                                                                                                                                                                                                                                                                                            |
+| Preview pages, HTML renders, file previews, agent output                | Rendered by clients                                                                               | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                                                                                                                                                                                                                                                      |
 
 ## A real finding crosses one of these
 
 1. **No credential → session.** Any route or socket granting access without
    a valid credential, a pairing or agent approval credential redeemable twice,
    a public route answering while its switch is off, Funnel reaching non-public
-   routes (including `/profile-sync` or `/profile-sync/pipe`) or internal
-   provider tokens, `/profile-sync` granting loopback trust, or an internet
+   routes or internal
+   provider tokens, or an internet
    caller spoofing `tailscale-*` headers.
 2. **Scope escalation.** An RPC, HTTP route, or MCP tool running without its
    declared scope; pairing, token exchange, in-app agent approval, or static
    agent token issuance widening a grant; an `outside-agent`, `mcp-client`, or
-   `thread-cli` session reaching a non-`/mcp` route; a `profile-replica`
-   reaching any route other than `/profile-sync`; a read-only MCP grant
-   calling a write tool; any synced Class B executable or credential-routing
-   change (skills, plugins, MCP transports, workflows, default project scripts,
-   provider environment/URLs, custom theme CSS, or relay endpoints) running on
-   a receiver without local human approval under its owning scopes; or agents
-   (`oni.sync.*`) approving, admitting, removing members, or configuring relays
-   rather than staying strictly read-only plus reconcile; an agent bypassing
-   whole-script approval for `run_code` (or auto-approving it via an allowlist,
-   or elevating an MCP App via server-owned `_meta`); or a push-gateway delivery
+   `thread-cli` session reaching a non-`/mcp` route; or a push-gateway delivery
    exceeding its attested app, sealed grant, or closed `PushMessage` contract.
 3. **Mode or policy escalation.** An agent, outside agent, MCP client, or peer
    link acting above its runtime-mode ceiling, `linkOrigin`, `oni-mode-limit`
    header, or managed policy.
 4. **Revocation that doesn't take effect.** A revoked session, pairing link,
-   outside agent, peer link, or removed sync profile member that still works.
+   outside agent, or peer link that still works.
    Documented exception: signed asset URLs last until they expire.
 5. **Credential exposure.** Tokens or secrets reaching logs, traces,
    socket URLs (outside short-lived tickets), the access read model,
    or error messages. A token sent to an address that has not answered as the
-   expected environment, a token paired over HTTPS sent over plain HTTP, or a
-   Bitwarden vault sync (`secretBrokerApproverSync`) accepted over plaintext
-   non-loopback `ws://` or `http://` (anything other than localhost, real TLS,
-   an SSH tunnel, or verified Tailscale; raw CGNAT ranges and spoofed proxy
-   headers are never trusted).
+   expected environment, or a token paired over HTTPS sent over plain HTTP.
 6. **Impersonation and egress.** Another process impersonating an environment;
-   endpoint discovery, previews, or S3 profile sync relays used to reach
+   endpoint discovery, or previews used to reach
    arbitrary or link-local/metadata hosts (SSRF).
 7. **Client-side code execution.** Untrusted content running script in the
    desktop renderer or the mobile app, or with access to preload or IPC; or
    script execution or open redirect on the server-served `/oauth/mcp/*`
-   consent page; or `PanelCdpHost` / browser automation leaking across tab
-   isolation, escaping its CDP method allowlist, or misattributing `fromSurface`.
+   consent page; or browser automation leaking across tab isolation.
 8. **Filesystem writes escaping workspace path rules.** Reads are separate:
    `filesystem:read` intentionally covers the whole OS account. Workspace HTML
    preview tokens may read sibling assets inside their signed subfolder only
    after canonicalizing symlinks inside that root.
 9. **Local-only host execution & capture switches.** `remoteDesktopHostEnabled`
-   must stay device-local (never synced or toggled remotely, and WebRTC uses
-   direct peer/tailnet paths without public STUN/TURN); push-hook scripts,
-   worktree layout commands, and `run_code` scripts require explicit human
-   approval on the executing machine, with approval digests excluding volatile
-   metadata only where the executed payload is invariant.
+   must stay device-local (never toggled remotely, and WebRTC uses
+   direct peer/tailnet paths without public STUN/TURN); push-hook scripts
+   and worktree layout commands require explicit human approval on the executing
+   machine.
 
 ## Intended, not vulnerabilities
 
@@ -99,8 +83,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   what its shell can already do crosses no boundary, though it can still be an
   ordinary bug. That stops at what a shell as the server's OS user cannot reach:
   another client's device, what another scope guards by name (as
-  `providers:manage` does for provider configuration and secret broker
-  operations), a managed-policy ceiling or
+  `providers:manage` does for provider configuration), a managed-policy ceiling or
   lock, and access that outlives the session's revocation. Where the session
   can obtain that shell, file contents are within its reach, so reading a file
   via a route that does not check `filesystem:read` crosses no boundary.
@@ -144,44 +127,6 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   account on the same machine is not this attacker; neither is repository
   content or an agent below full access, which write inside a workspace without
   holding the OS account.
-- **Profile signing keys in local `0600` storage.** Sync profile member keys
-  live in `ServerSecretStore` as `0600` files under the user's data directory.
-  Disk backups (such as Time Machine) and VM clones carry those keys; reusing
-  them alongside the original machine triggers clone-guard detection and pauses
-  sync until resolved, rather than preventing key extraction by someone who
-  already holds the disk backup.
-- **Full-access peer-link fan-out and directional execution trust.** A full-access
-  peer link acts with the receiving OS user's reach; when Profile Sync is active, an
-  untrusted peer link is clamped to `auto` runtime mode without lowering the
-  administrator ceiling, while receiver-local `member_exec_trust` (default-denied under
-  `ManagedPolicy`) allows auto-applying eligible Class B updates from a pinned origin
-  member outside the hard approval boundary (`secret-provider`, `relay`, `device-host`,
-  remote-loading `theme-css`, and `runsOn` changes). Synced issue-tracker credentials
-  require an approved owning `issue-tracker-account` entry and a matching destination
-  fingerprint, and account metadata updates never re-bind a stored token onto a different
-  destination host.
-- **Zero-Exposure Bitwarden Broker boundaries.** The zero-exposure broker ships
-  enabled by default in Managed mode (same OS user, protecting against agent
-  exfiltration and credential leakage across threads) and optionally upgrades to
-  Isolated mode (separate OS user via `sudo onicode-broker install --client-uid $(id -u)`). On mobile
-  approvers, Bitwarden vault sync executes directly on-device via native
-  `liboni_vault_core` and credentials never traverse `onicode-server`. On macOS
-  Desktop, the local Settings UI (`secretBrokerApproverSync`, gated to local
-  environments and enforcing the localhost/TLS/SSH/verified Tailscale transport
-  check; raw CGNAT ranges and spoofed proxy headers are never trusted) forwards
-  the user's Bitwarden credentials over localhost to the local `onicode-server`
-  solely to pipe them on stdin into the local signed `Onicode Approver.app`
-  binary; `onicode-server` never writes them to disk or retains them after
-  spawning the approver. Pairing confirmation in Isolated mode
-  requires reading the 6-digit SAS directly from the approver's native prompt and
-  confirming via `sudo` (or biometric authorization from an already-enrolled
-  approver); hardening the SAS derivation against an actively compromised server
-  via commit-then-reveal is tracked in issue #1182.
-- **BYO Encrypted Relay availability after member removal.** Removing a profile
-  member rotates per-sender `SK_M` keys, protecting the confidentiality of all
-  future updates on a Folder or S3 relay. Revoking a lost device's ability to
-  delete or disrupt relay objects (availability) requires rotating the
-  underlying S3 credentials or folder access.
 
 ## Where enforcement lives
 
@@ -194,10 +139,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
 - Desktop preview tunnel: [`preview/LoopbackTunnel.ts`](apps/desktop/src/preview/LoopbackTunnel.ts) refuses local clients without the run's proxy credentials, except on ports the user forwarded, which any of the user's apps may reach by design (on Linux and macOS only this OS user's; on Windows any local user's); [`preview/PreviewTunnel.ts`](apps/server/src/preview/PreviewTunnel.ts) requires `terminal:operate`, dials loopback only without silently falling back on failure, treats wildcard host allowances as routing rather than a firewall, and refuses tailnet-forwarded loopback spoofing
-- Browser panel & code mode: [`browserUse/PanelCdpHost.ts`](apps/desktop/src/preview/PanelCdpHost.ts) (tab isolation, CDP allowlist, `fromSurface`); [`codeMode/CodeModeRunner.ts`](apps/server/src/codeMode/CodeModeRunner.ts) (whole-script approval, no always-allow, `--no-env-file`, `--no-orphans`)
 - Push gateway: [`infra/push-gateway/cloudflare.config.ts`](infra/push-gateway/cloudflare.config.ts) & [`infra/push-gateway/src/payloads.ts`](infra/push-gateway/src/payloads.ts) (stateless worker, App Attest / Play Integrity device attestation, grant revocation, session-owned devices, closed `PushMessage` schema)
-- Cross-environment profile sync: [`profileSync/ProfileCrypto.ts`](apps/server/src/profileSync/ProfileCrypto.ts), [`profileSync/ProfileMembership.ts`](apps/server/src/profileSync/ProfileMembership.ts), [`profileSync/ProfileTransport.ts`](apps/server/src/profileSync/ProfileTransport.ts), [`profileSync/ProfileRelay.ts`](apps/server/src/profileSync/ProfileRelay.ts), [`profileSync/ProfileProjector.ts`](apps/server/src/profileSync/ProfileProjector.ts), [`profileSync/ProfileSyncService.ts`](apps/server/src/profileSync/ProfileSyncService.ts), [`profileSync/DesktopProfilePipe.ts`](apps/desktop/src/profileSync/DesktopProfilePipe.ts)
-- Zero-exposure Bitwarden broker transport gate & hardware approvers: [`apps/server/src/secrets/brokerTransport.ts`](apps/server/src/secrets/brokerTransport.ts), [`native/onicode-broker`](native/onicode-broker), [`native/onicode-approver`](native/onicode-approver), [`apps/server/src/secrets/BrokerSupervisor.ts`](apps/server/src/secrets/BrokerSupervisor.ts), [`apps/server/src/secrets/BrokerClient.ts`](apps/server/src/secrets/BrokerClient.ts), [`apps/server/src/secrets/ApproverClient.ts`](apps/server/src/secrets/ApproverClient.ts), [`apps/mobile/modules/oni-biometric-vault`](apps/mobile/modules/oni-biometric-vault)
 
 ## How to audit and triage
 

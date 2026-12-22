@@ -342,7 +342,13 @@ it.layer(NodeServices.layer)("onicode update launcher", (it) => {
         yield* fs.makeDirectory(physicalVersions, { recursive: true });
         yield* fs.symlink(physicalHome, linkedHome);
         const launchedAs = path.join(physicalVersions, "1.0.0", "onicode.exe");
-        const targetEntryPath = path.join(linkedHome, "runtime", "versions", "2.0.0", "onicode.exe");
+        const targetEntryPath = path.join(
+          linkedHome,
+          "runtime",
+          "versions",
+          "2.0.0",
+          "onicode.exe",
+        );
         const shim = path.join(root, "bin", "onicode.cmd");
         yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
         yield* fs.writeFileString(shim, `@echo off\r\n"${launchedAs}" %*`);
@@ -612,7 +618,8 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
     stdoutInvalidUtf8: false,
     stderrInvalidUtf8: false,
   });
-  const blockedReason = "This database has migrations that onicode@0.1.8 does not know: 79_example.";
+  const blockedReason =
+    "This database has migrations that onicode@0.1.8 does not know: 79_example.";
 
   it.effect.each([
     {

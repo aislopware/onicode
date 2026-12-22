@@ -15,7 +15,7 @@ import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
 
-export const DESKTOP_HOST = "app";
+const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "onicode";
 const DESKTOP_DEVELOPMENT_SCHEME = "onicode-dev";
 
@@ -79,7 +79,6 @@ function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInpu
     "'unsafe-inline'",
     "'wasm-unsafe-eval'",
     ...(clerkOrigin ? [clerkOrigin] : []),
-    "https://challenges.cloudflare.com",
   ];
 
   // User-configured environment origins are unknown here, so allow supported network schemes.
@@ -112,7 +111,7 @@ function withContentSecurityPolicy(response: Response, policy: string): Response
 }
 
 // Must run synchronously before Electron emits ready.
-function registerDesktopSchemePrivilegesSync(): void {
+export function registerDesktopSchemePrivilegesSync(): void {
   Electron.protocol.registerSchemesAsPrivileged([
     {
       scheme: DESKTOP_PRODUCTION_SCHEME,

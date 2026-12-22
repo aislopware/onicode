@@ -13,10 +13,9 @@ const STALE_RUNTIME =
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
-/** agent-device 0.22.0's flags that take a value, so the launcher can find the command past them. */
+/** agent-device 0.22.5's flags that take a value, so the launcher can find the command past them. */
 const VALUE_FLAGS: ReadonlyArray<string> = [
   "--activity",
-  "--all",
   "--android-device-allowlist",
   "--app",
   "--app-url",
@@ -48,6 +47,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--device",
   "--device-baseline",
   "--device-mode",
+  "--device-needs",
   "--device-orientation",
   "--dsym",
   "--duration-ms",
@@ -61,7 +61,6 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--hold-ms",
   "--host",
   "--image-tag",
-  "--in-app",
   "--include",
   "--interval-ms",
   "--ios-simulator-device-set",
@@ -71,6 +70,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--jitter-px",
   "--keyframes",
   "--kind",
+  "--label",
   "--language",
   "--launch-args",
   "--launch-console",
@@ -87,6 +87,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--metro-host",
   "--metro-kind",
   "--metro-port",
+  "--modifiers",
   "--needs",
   "--network-profile",
   "--on-error",
@@ -152,7 +153,6 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--steps",
   "--steps-file",
   "--surface",
-  "--system",
   "--target",
   "--target-app",
   "--template",
@@ -178,6 +178,7 @@ const launcherSource = (
   entryPath: string,
   boundArgs: ReadonlyArray<string>,
   platform: NodeJS.Platform,
+  allowInsecureTransport = false,
 ) =>
   launcherTemplate.replace("__options__", () =>
     JSON.stringify({
@@ -187,6 +188,7 @@ const launcherSource = (
       staleRuntime: STALE_RUNTIME,
       node,
       platform,
+      allowInsecureTransport,
     }),
   );
 
@@ -196,6 +198,7 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   readonly dir: string;
   readonly entryPath: string;
   readonly boundArgs: ReadonlyArray<string>;
+  readonly allowInsecureTransport?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -205,7 +208,13 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
   yield* fs.writeFileString(
     launcherPath,
-    launcherSource(node, input.entryPath, input.boundArgs, platform),
+    launcherSource(
+      node,
+      input.entryPath,
+      input.boundArgs,
+      platform,
+      input.allowInsecureTransport === true,
+    ),
   );
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
@@ -245,6 +254,7 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
   readonly stateDir: string;
   readonly session: string;
   readonly targetArgs: ReadonlyArray<string>;
+  readonly allowInsecureTransport?: boolean;
 }) {
   const path = yield* Path.Path;
   return yield* writeLauncher({
@@ -252,6 +262,7 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
     dir: path.join(input.stateDir, TARGETS_DIR, input.session),
     entryPath: input.entryPath,
     boundArgs: input.targetArgs,
+    ...(input.allowInsecureTransport === true ? { allowInsecureTransport: true } : {}),
   });
 });
 

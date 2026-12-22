@@ -66,6 +66,8 @@ export function resolveBoundEndpoints(input: {
   readonly interfaces: NetworkInterfacesMap;
   /** A cloud VM's private network is its provider's, which no client shares. */
   readonly onCloudVm?: boolean;
+  /** The listener refuses LAN connections, so only tailnet addresses work. */
+  readonly tailnetOnly?: boolean | undefined;
   readonly isolatedBridges?: ReadonlySet<string>;
 }): ReadonlyArray<ServerDirectEndpoint> {
   if (isLoopbackHost(input.host)) return [];
@@ -94,7 +96,7 @@ export function resolveBoundEndpoints(input: {
           isAdvertisableAddress(address) || (NodeNet.isIPv6(address) && isTailnetHost(address)),
       );
   return [...new Set(addresses)]
-    .filter((address) => !input.onCloudVm || tailscaleAddresses.has(address))
+    .filter((address) => !(input.onCloudVm || input.tailnetOnly) || tailscaleAddresses.has(address))
     .map((address) => ({
       kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
@@ -209,6 +211,7 @@ export const make = Effect.gen(function* () {
       port: config.port,
       interfaces,
       onCloudVm: isCloudVm,
+      tailnetOnly: config.tailnetOnly,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
     });
     const servedUrl = yield* Ref.get(servedEndpoint);

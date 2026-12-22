@@ -1,4 +1,4 @@
-import { HOSTED_APP_CHANNEL } from "~/branding";
+import { OFFERS_UPDATE_TRACKS } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@onicode/contracts";
@@ -609,7 +609,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "open-threads-at-last-user-message",
     title: msg("Open threads at your last message"),
     to: "/settings/chat",
-    searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+    searchTerms: [
+      msg("Opening threads"),
+      msg("scroll position anchor jump bottom end last message reply start reading"),
+    ],
   },
   {
     id: "tool-call-visibility",
@@ -646,7 +649,8 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Guest links"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
+    searchTerms: [msg("beta share guest invite link teammate watch onicode connect tunnel")],
+    cloudOnly: true,
   },
   {
     id: "workflows-beta",
@@ -679,15 +683,6 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
-  },
-  {
-    id: "simlock-hosts",
-    title: msg("Simlock device hosts (alpha)"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [
-      msg("beta alpha simlock callstack simulator emulator ios android pool lease gateway"),
-    ],
   },
   {
     id: "worktree-fast-checkout",
@@ -886,6 +881,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "host-request-notifications",
     title: msg("T3 Connect join requests"),
+    cloudOnly: true,
     to: "/settings/general",
     desktopOnly: true,
     searchTerms: [msg("Notifications"), msg("Add machine")],
@@ -1160,10 +1156,12 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
-    id: "mobile-app",
-    title: msg("Mobile app"),
+    id: "developer-tools",
+    title: msg("Developer Tools access"),
     to: "/settings/about",
-    searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
+    searchTerms: [msg("macos xprotect gatekeeper syspolicyd cpu scan privacy security permission")],
+    macOnly: true,
+    localEnvironmentOnly: true,
   },
   {
     id: "welcome-page",
@@ -1173,10 +1171,23 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("onboarding setup first run getting started agents import projects")],
   },
   {
-    id: "privacy-policy",
-    title: msg("Privacy policy"),
-    to: "/settings/about",
-    searchTerms: [msg("Legal"), msg("telemetry analytics usage data tracking legal opt out")],
+    id: "error-reporting",
+    title: msg("Send error reports from this app"),
+    to: "/settings/diagnostics",
+    searchTerms: [msg("Sentry crash reports errors performance screen replay privacy telemetry")],
+  },
+  {
+    id: "report-bug",
+    title: msg("Report a bug"),
+    to: "/settings/diagnostics",
+    searchTerms: [msg("bug report feedback problem issue crash Sentry")],
+  },
+  {
+    id: "server-error-reporting",
+    title: msg("Send error reports from this server"),
+    to: "/settings/diagnostics",
+    scope: "environment",
+    searchTerms: [msg("Sentry crash reports errors performance privacy telemetry")],
   },
   {
     id: "telemetry-export",
@@ -1340,12 +1351,39 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
   },
   {
+    id: "agent-browser-use",
+    title: msg("Agents browse with obu"),
+    to: "/settings/browser",
+    scope: "project-defaults",
+    searchTerms: [
+      msg(
+        "browser use obu driver agent web automation stealth bot detection tokens oni-browser-use",
+      ),
+    ],
+  },
+  {
+    id: "agent-browser-use-target",
+    title: msg("Browser obu drives"),
+    to: "/settings/browser",
+    targetId: "browser-agent-access",
+    searchTerms: [
+      msg("browser use obu panel own chrome isolated personal real browser logins profile"),
+    ],
+  },
+  {
+    id: "agent-browser-use-port",
+    title: msg("Browser debug port"),
+    to: "/settings/browser",
+    targetId: "browser-agent-access",
+    searchTerms: [msg("browser use obu remote debugging port personal browser attach")],
+  },
+  {
     id: "device-sources",
     title: msg("Device sources"),
     to: "/settings/devices",
     searchTerms: [
       msg(
-        "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
+        "device hosts ssh remote mac mini identity key connection eas expo cloud device farm hub local simulators",
       ),
     ],
   },
@@ -1355,6 +1393,26 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/devices",
     targetId: "devices",
     searchTerms: [msg("allow simulator emulator ios android drive tools sessions")],
+  },
+  {
+    id: "agent-computer-access",
+    title: msg("Agents can use this computer"),
+    to: "/settings/devices",
+    scope: "project-defaults",
+    searchTerms: [
+      msg(
+        "computer use desktop apps cua-driver control click type screenshot accessibility screen recording providers",
+      ),
+    ],
+  },
+  {
+    id: "agent-computer-permission-mode",
+    title: msg("Driver approvals"),
+    to: "/settings/devices",
+    targetId: "computer-access",
+    searchTerms: [
+      msg("computer use cua-driver permission mode standard unrestricted bypass approvals"),
+    ],
   },
   {
     id: "device-hub",
@@ -1577,7 +1635,9 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Actions"),
     to: "/settings/projects",
     scope: "project-defaults",
-    searchTerms: [msg("commands scripts setup run dev server checkout worktree onicode.json import")],
+    searchTerms: [
+      msg("commands scripts setup run dev server checkout worktree onicode.json import"),
+    ],
   },
   {
     id: "project-repositories",
@@ -1604,7 +1664,11 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Network access"),
     to: "/settings/access",
     targetId: "connections-environment",
-    searchTerms: [msg("expose backend remote pairing local machine interfaces host restart")],
+    searchTerms: [
+      msg(
+        "expose backend remote pairing local machine interfaces host restart lan tailnet tailscale only",
+      ),
+    ],
     localBackendManagementOnly: true,
   },
   {
@@ -1615,6 +1679,18 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("serve magicdns endpoint remote secure network")],
     desktopOnly: true,
     localBackendManagementOnly: true,
+  },
+  {
+    id: "tailnet-sign-in",
+    title: msg("Tailscale sign-in"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [
+      msg(
+        "tailnet identity pairing code skip without same user devices acl grant capability policy",
+      ),
+    ],
+    environmentOnly: true,
   },
   {
     id: "wsl-backend",
@@ -1654,7 +1730,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/access",
     targetId: "connections-environment",
     searchTerms: [
-      msg("t3 connect devices approve deny trust revoke pairing code security account"),
+      msg("onicode connect devices approve deny trust revoke pairing code security account"),
     ],
     cloudOnly: true,
     managedTunnelOnly: true,
@@ -1665,7 +1741,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Hold webhooks while offline"),
     to: "/settings/access",
     targetId: "connections-environment",
-    searchTerms: [msg("webhook automations offline queue mailbox t3 connect")],
+    searchTerms: [msg("webhook automations offline queue mailbox onicode connect")],
     cloudOnly: true,
     managedTunnelOnly: true,
   },
@@ -1686,6 +1762,28 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("localhost loopback port forwarding open on this device browser tabs stream security"),
     ],
+  },
+  {
+    id: "public-access",
+    title: msg("Public access"),
+    to: "/settings/access",
+    environmentOnly: true,
+    searchTerms: [
+      msg(
+        "tailscale funnel internet public webhook url github chatgpt claude cloud agents mcp oauth",
+      ),
+    ],
+  },
+  {
+    id: "remote-desktop-host",
+    title: msg("Share this screen"),
+    to: "/settings/access",
+    searchTerms: [
+      msg(
+        "remote desktop screen sharing view control mouse keyboard vnc viewers watching disconnect screen recording accessibility",
+      ),
+    ],
+    primaryEnvironmentOnly: true,
   },
   {
     id: "connections-environment",
@@ -1709,7 +1807,9 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "remote-environments",
     title: msg("Environments"),
     to: "/settings/connections",
-    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
+    searchTerms: [
+      msg("add pair backend host code ssh config agent tunnel saved tailscale tailnet devices"),
+    ],
   },
   {
     id: "load-balancing",
@@ -1932,7 +2032,7 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
-      (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
+      (!item.releaseChannelOnly || OFFERS_UPDATE_TRACKS) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),
   );

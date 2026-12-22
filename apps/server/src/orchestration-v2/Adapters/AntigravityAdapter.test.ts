@@ -1541,7 +1541,9 @@ describe("AntigravityAdapter html_render pages", () => {
           ? attached.httpMcpServers[0].headers
           : [];
       assert.isTrue(
-        stdioEnv.some((e) => e.name === "ONICODE_ACP_MCP_TOOL_EXPOSURE" && e.value === "deferred-proxy"),
+        stdioEnv.some(
+          (e) => e.name === "ONICODE_ACP_MCP_TOOL_EXPOSURE" && e.value === "deferred-proxy",
+        ),
       );
       assert.isTrue(
         httpHeaders.some(
@@ -3167,7 +3169,10 @@ describe("AntigravityAdapter executed model", () => {
       const profile = yield* makeAgyProfile("oni-agy-model-");
       yield* profile.writeTranscript(SESSION_ID, [
         tStep(0, "USER_INPUT", undefined, { source: "USER_EXPLICIT" }),
-        tStep(1, "PLANNER_RESPONSE", "Onicode READY", { source: "MODEL", model: "gemini-test-high" }),
+        tStep(1, "PLANNER_RESPONSE", "Onicode READY", {
+          source: "MODEL",
+          model: "gemini-test-high",
+        }),
       ]);
       const agy = yield* openRunningCommand(
         {},

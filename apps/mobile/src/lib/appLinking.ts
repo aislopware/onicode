@@ -52,7 +52,7 @@ export async function consumeInitialAppURL(input: {
  * path merely ends in one of these names still opens.
  */
 const CLOUD_ONLY_LINK_PATH =
-  /^[a-z][\w+.-]*:\/*(?:[^/]*\/--\/)?(?:connect-onboarding|settings\/(?:auth|waitlist))\/*$/i;
+  /^[a-z][\w+.-]*:\/*(?:[^/]*\/--\/)?(?:connect-onboarding|settings\/(?:auth|legal|waitlist))\/*$/i;
 
 /** Converts the cached Android notification URL to an app-relative thread path. */
 export function takeCachedAndroidNotificationPath(

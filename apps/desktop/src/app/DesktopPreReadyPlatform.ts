@@ -18,7 +18,7 @@ import {
   appImageUrlHandlerPath,
   renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
-  replacedVersionedAppImagePath,
+  versionFreeAppImageMigration,
 } from "./DesktopLinuxUrlHandler.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
@@ -125,26 +125,37 @@ export const make = Effect.gen(function* () {
           } catch {}
         }
         const desktopEntryPath = NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName);
-        const { appImagePath } = linuxDesktopEntryConfig;
+        let appImagePath = Option.getOrUndefined(linuxDesktopEntryConfig.appImagePath);
         if (
-          Option.isSome(appImagePath) &&
+          appImagePath !== undefined &&
           Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
           Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true")
         ) {
+          let previousEntry = "";
           try {
-            const replacedPath = replacedVersionedAppImagePath({
-              previousEntry: NodeFS.readFileSync(desktopEntryPath, "utf8"),
-              appImagePath: appImagePath.value,
-            });
-            // Relative, so the pair survives a moved folder; symlink never overwrites a file.
-            if (replacedPath !== null) {
-              NodeFS.symlinkSync(NodePath.posix.basename(appImagePath.value), replacedPath);
-            }
+            previousEntry = NodeFS.readFileSync(desktopEntryPath, "utf8");
           } catch {}
+          const migration = versionFreeAppImageMigration({ previousEntry, appImagePath });
+          if (migration !== null) {
+            try {
+              // A hard link never replaces an existing file, unlike rename.
+              NodeFS.linkSync(appImagePath, migration.stablePath);
+              NodeFS.unlinkSync(appImagePath);
+              appImagePath = migration.stablePath;
+              // oxlint-disable-next-line effecttsgo/process-env-in-effect -- later services and the next update's installer read the AppImage path from here
+              process.env.APPIMAGE = appImagePath;
+            } catch {}
+            if (migration.replacedPath !== null) {
+              try {
+                // Relative, so the pair survives a moved folder; symlink never overwrites a file.
+                NodeFS.symlinkSync(NodePath.posix.basename(appImagePath), migration.replacedPath);
+              } catch {}
+            }
+          }
         }
         let execTarget =
           Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
-        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
+        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && appImagePath !== undefined) {
           const handlerPath = appImageUrlHandlerPath(
             applicationsDir,
             linux.linuxDesktopEntryName,
@@ -156,7 +167,7 @@ export const make = Effect.gen(function* () {
             NodeFS.writeFileSync(
               handlerPath,
               renderAppImageUrlHandler({
-                appImagePath: appImagePath.value,
+                appImagePath,
                 executablePath: process.execPath,
                 pid: process.pid,
                 oniHome: Option.map(linuxDesktopEntryConfig.oniHome, NodePath.posix.resolve),
@@ -169,10 +180,8 @@ export const make = Effect.gen(function* () {
         NodeFS.writeFileSync(
           desktopEntryPath,
           renderUrlHandlerDesktopEntry({
-            displayName: resolveDesktopAppBranding({
-              isDevelopment: linux.isDevelopment,
-              appVersion: Electron.app.getVersion(),
-            }).displayName,
+            displayName: resolveDesktopAppBranding({ isDevelopment: linux.isDevelopment })
+              .displayName,
             execTarget,
             scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
             ...(iconPath === undefined ? {} : { iconPath }),
@@ -203,6 +212,14 @@ export const make = Effect.gen(function* () {
         Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
       }
     }
+
+    // Remote desktop viewers show each frame on arrival when the sender asks for it; left alone,
+    // their jitter buffer holds frames for tens of milliseconds after every idle-to-motion change.
+    const fieldTrials = readCommandLineSwitchValue(Electron.app.commandLine, "force-fieldtrials");
+    Electron.app.commandLine.appendSwitch(
+      "force-fieldtrials",
+      `${fieldTrials ?? ""}WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/`,
+    );
 
     return { linux, linuxPasswordStoreCommandLine };
   });

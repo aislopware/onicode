@@ -285,7 +285,7 @@ const startApp = Effect.fn("startApp")(function* (input: {
     const app = yield* start({
       cwd: checkout,
       command: node,
-      args: devRunner("dev", []),
+      args: devRunner("dev:desktop", []),
       env: {
         ...env,
         // The welcome page offers to import the developer's own agent history; these are empty.

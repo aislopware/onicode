@@ -553,6 +553,17 @@ export class EnvironmentAuth extends Context.Service<
       AuthAccessTokenResult,
       ServerAuthInvalidCredentialError | ServerAuthInternalError
     >;
+    /** Issues a client session the caller already authorized, such as a tailnet identity. */
+    readonly issueAccessToken: (input: {
+      readonly subject: string;
+      readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+      readonly client: AuthClientMetadata;
+      /** As in `issueMcpClientSession`, read before the caller was authorized. */
+      readonly approvedAtRevocationCount: number;
+    }) => Effect.Effect<
+      AuthAccessTokenResult,
+      ServerAuthInvalidCredentialError | ServerAuthInternalError
+    >;
     readonly createPairingLink: (input?: {
       readonly callerSessionId?: AuthSessionId;
       readonly ttl?: Duration.Duration;
@@ -1270,6 +1281,22 @@ export const make = Effect.gen(function* () {
     expiresAt: issued.expiresAt,
   });
 
+  const issueAccessToken: EnvironmentAuth["Service"]["issueAccessToken"] = ({
+    approvedAtRevocationCount,
+    ...input
+  }) =>
+    issueUnlessOthersRevokedSince(
+      approvedAtRevocationCount,
+      sessions
+        .issue(input)
+        .pipe(
+          Effect.mapError((cause) => new ServerAuthAuthenticatedAccessTokenIssueError({ cause })),
+        ),
+    ).pipe(
+      Effect.flatMap(toAccessTokenResult),
+      Effect.withSpan("EnvironmentAuth.issueAccessToken"),
+    );
+
   const issuePairingLink = Effect.fn("EnvironmentAuth.issuePairingLink")(
     function* (input: Parameters<EnvironmentAuth["Service"]["createPairingLink"]>[0]) {
       const createdAt = yield* DateTime.now;
@@ -1865,6 +1892,7 @@ export const make = Effect.gen(function* () {
     issueStartupPairingUrl,
     authenticateMcpClient,
     revokeMcpClientToken,
+    issueAccessToken,
     otherSessionRevocationCount: Ref.get(otherSessionRevocations),
     issueMcpClientSession,
     consumeMcpApprovalCode,
@@ -1882,6 +1910,9 @@ const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {
     : undefined;
   return isMcpClientAccess(level) ? level : undefined;
 };
+
+/** Followed by the Tailscale node ID of the device a tailnet sign-in session belongs to. */
+export const TAILNET_SESSION_SUBJECT_PREFIX = "tailnet:";
 
 /** Subjects of sessions and links a pairing link created, keyed by how the client paired. */
 const LINK_PAIRED_SUBJECTS = { link: "one-time-token", connect: CLOUD_CONNECT_SUBJECT } as const;
@@ -1907,6 +1938,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   const sessions = (yield* stores.sessions.listActive()).filter(
     (session) =>
       disallowed.has(session.subject) ||
+      (!remoteAllowed && session.subject.startsWith(TAILNET_SESSION_SUBJECT_PREFIX)) ||
       // The startup link also pairs browsers on this machine; only a device elsewhere goes.
       (!remoteAllowed &&
         session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&

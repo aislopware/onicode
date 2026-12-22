@@ -87,7 +87,9 @@ it.effect(
               ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
               ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator.of({
                 reconcile: () => Effect.void,
-                rebuildOnHostPathChange: () => Effect.void,
+                reloadSecrets: () => Effect.void,
+                rebuild: () => Effect.void,
+                applySecret: () => Effect.succeed([]),
               }),
             ),
           ),

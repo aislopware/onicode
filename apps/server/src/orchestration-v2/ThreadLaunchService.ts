@@ -21,6 +21,7 @@ import {
   type OrchestrationV2ThreadLaunchInput,
   type ProviderDriverKind,
   type ProviderInteractionMode,
+  type ThreadAccountRouting,
   type ThreadGroup,
   type ThreadToolOverrides,
   ProjectId,
@@ -63,6 +64,7 @@ import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -122,6 +124,7 @@ export interface ThreadLaunchInput {
   /** The caller chose `title`, so a first message keeps it. */
   readonly titleRenamed?: boolean;
   readonly modelSelection: ModelSelection;
+  readonly accountRouting?: ThreadAccountRouting | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
@@ -356,6 +359,7 @@ const make = Effect.gen(function* () {
   const checkpointStore = yield* CheckpointStore.CheckpointStore;
   const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const poolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -1702,6 +1706,41 @@ const make = Effect.gen(function* () {
                 : { outputSchema: input.initialMessage.outputSchema }),
               ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
             };
+      // Resolve Auto-routed new threads (including reused empty drafts — fixes D15!) at launch time
+      // so drafts created earlier pick fresh headroom. Omitted `accountRouting` defaults to Auto on
+      // any non-manual pool; explicit `mode: "pinned"` is always respected.
+      const routedLaunch =
+        Option.isNone(launchReceipt) &&
+        input.accountRouting?.mode !== "pinned" &&
+        Option.isSome(poolRouterOption)
+          ? yield* projections.countActiveRunsByProviderInstance().pipe(
+              Effect.orElseSucceed(() => undefined),
+              Effect.flatMap((activeRunsByInstance) =>
+                poolRouterOption.value.selectForNewThread({
+                  modelSelection: input.modelSelection,
+                  accountRouting: input.accountRouting,
+                  projectId: input.projectId,
+                  threadId: candidateThreadId,
+                  activeRunsByInstance,
+                  willRunImmediately: initialMessage !== undefined,
+                }),
+              ),
+              Effect.orElseSucceed(() => null),
+            )
+          : null;
+      const launchModelSelection = routedLaunch?.modelSelection ?? input.modelSelection;
+      const launchAccountRouting =
+        routedLaunch?.accountRouting !== undefined
+          ? routedLaunch.accountRouting
+          : input.accountRouting;
+      let reservationBound = false;
+      const releaseLaunchReservationIfUnbound = () =>
+        !reservationBound && routedLaunch?.reservationId && Option.isSome(poolRouterOption)
+          ? poolRouterOption.value
+              .releaseReservation(routedLaunch.reservationId)
+              .pipe(Effect.ignore)
+          : Effect.void;
+      // A reused draft takes the launch's workspace AND freshly routed model/pool assignment.
       const claimDispatch =
         input.reuseExistingThread === true
           ? threads.dispatch({
@@ -1717,7 +1756,8 @@ const make = Effect.gen(function* () {
               projectId: input.projectId,
               title: input.title,
               ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
-              modelSelection: input.modelSelection,
+              modelSelection: launchModelSelection,
+              ...(launchAccountRouting == null ? {} : { accountRouting: launchAccountRouting }),
               runtimeMode: input.runtimeMode,
               interactionMode: input.interactionMode,
               branch: initialBranch,
@@ -1783,7 +1823,10 @@ const make = Effect.gen(function* () {
               type: "message.dispatch",
               commandId: messageCommandId,
               threadId,
-              modelSelection: input.modelSelection,
+              modelSelection: launchModelSelection,
+              ...(launchAccountRouting === undefined
+                ? {}
+                : { accountRouting: launchAccountRouting }),
               dispatchMode: { type: "defer_start", workspaceStrategy },
               createdBy: input.createdBy,
               creationSource: input.creationSource,
@@ -1799,6 +1842,7 @@ const make = Effect.gen(function* () {
                     interactionMode: input.interactionMode,
                   })
                 : (effect) => effect,
+              Effect.onError(() => releaseLaunchReservationIfUnbound()),
               Effect.mapError(mapError(input, "dispatch-message", threadId)),
             );
         }
@@ -1816,6 +1860,18 @@ const make = Effect.gen(function* () {
             threadId,
           )("Initial message was accepted without a durable run.");
         }
+        if (routedLaunch?.reservationId && Option.isSome(poolRouterOption)) {
+          if (accepted.replayed === true || messageWasAlreadyAccepted) {
+            yield* releaseLaunchReservationIfUnbound();
+          } else {
+            reservationBound = true;
+            yield* poolRouterOption.value
+              .bindReservationToRun(routedLaunch.reservationId, runId)
+              .pipe(Effect.ignore);
+          }
+        }
+      } else {
+        yield* releaseLaunchReservationIfUnbound();
       }
 
       // Fork preparation before the full projection read; it is only part of the reply.

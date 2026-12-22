@@ -23,6 +23,7 @@ import {
   fallbackTextGenerationModelSelection,
   modelFavoriteChanges,
   modelPreferencesMigrationPatch,
+  parsePersistedServerObservabilitySettings,
   resolveModelFavoriteSlug,
   resolveModelPreferences,
   isModelSelectionProviderEnabled,
@@ -212,6 +213,15 @@ describe("serverSettings helpers", () => {
     ]);
     expect(resolveProjectScripts(reset, secondProject)).toEqual([secondAction]);
     expect(resolveProjectScripts(secondUpdate, firstProject)).toEqual([firstAction]);
+  });
+
+  it("falls back cleanly when persisted settings are invalid, with error reporting off", () => {
+    expect(parsePersistedServerObservabilitySettings("{")).toEqual({
+      otlpTracesUrl: undefined,
+      otlpMetricsUrl: undefined,
+      otlpLogsUrl: undefined,
+      errorReporting: false,
+    });
   });
 
   it("still deep merges text generation selection when only options are provided", () => {

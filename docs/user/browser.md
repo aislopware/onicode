@@ -1,6 +1,6 @@
 # Built-in browser
 
-Onicode includes a built-in preview browser beside your conversation so you and your agents can inspect local dev servers, annotate UI issues, record flows, and test web apps without leaving the thread.
+Onicode includes a built-in preview browser beside your conversation so you and your agents can inspect local dev servers, annotate UI issues, record flows, and test web apps without leaving the thread. For how agents browse, see [Browser use](./browser-use.md).
 
 ## Open and navigate
 

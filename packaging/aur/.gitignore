@@ -1,9 +1,0 @@
-src/
-pkg/
-*.AppImage
-*.pkg.tar.zst
-.SRCINFO
-onicode-bin-*.png
-onicode-bin-*-LICENSE
-onicode-nightly-bin-*.png
-onicode-nightly-bin-*-LICENSE

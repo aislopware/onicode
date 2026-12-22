@@ -14,7 +14,7 @@ const UPSTREAM = "upstream/main";
 
 // The rebrand's own rules, so upstream text lines up with ours. Protected spans stay verbatim.
 const PROTECT =
-  /[Tt]3[ _-]?[Cc]onnect|T3CONNECT|T3_CONNECT|[Tt]3[ _.-]?[Cc]hat|T3CHAT|T3_CHAT|pingdotgg\/t3code|-t3\.\d+|t3\.codes|T3 Tools Inc\.?/g;
+  /[Tt]3[ _-]?[Cc]onnect|T3CONNECT|T3_CONNECT|[Tt]3[ _.-]?[Cc]hat|T3CHAT|T3_CHAT|pingdotgg\/(?:t3code|audio\.cpp|pierre|enriched-markdown|react-native-screens)|\bt3-20\d\d\.\d+\.\d+|-t3\.\d+|t3\.codes|T3 Tools Inc\.?/g;
 const unescaped = (source: string) => new RegExp(String.raw`(?<!(?<!\\)\\(?:\\\\)*)` + source, "g");
 const afterEscape = (source: string) =>
   new RegExp(String.raw`(?<=(?<!\\)(?:\\\\)*\\[nrt])` + source, "g");

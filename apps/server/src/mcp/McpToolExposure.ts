@@ -15,6 +15,19 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
 
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
 
+/** What a session's browser driver does itself, when it works the Browser panel's pages. */
+const DRIVEN_PAGE_TOOLS: ReadonlySet<string> = new Set([
+  "preview_navigate",
+  "preview_snapshot",
+  "preview_act",
+  "preview_evaluate",
+  "preview_wait_for",
+]);
+
+/** Two ways to read and act on one page make an agent mix their element refs. */
+export const isWithheld = (capabilities: ReadonlySet<string>, tool: string) =>
+  capabilities.has("preview-driver") && DRIVEN_PAGE_TOOLS.has(tool);
+
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
 const MAX_PROXY_SCHEMA_BYTES = 8_000;
@@ -41,7 +54,10 @@ export class McpToolExposure extends Context.Service<
     readonly search: (
       providerSessionId: string,
       query: string,
-      options?: { readonly mode?: McpToolExposureMode | undefined },
+      options?: {
+        readonly mode?: McpToolExposureMode | undefined;
+        readonly capabilities?: ReadonlySet<string> | undefined;
+      },
     ) => Effect.Effect<ReadonlyArray<ListedTool>>;
     readonly isListed: (
       providerSessionId: string,
@@ -106,6 +122,7 @@ export const make = (
           (tool) =>
             tool.name !== TOOL_SEARCH &&
             tool.name !== TOOL_CALL &&
+            (options?.capabilities === undefined || !isWithheld(options.capabilities, tool.name)) &&
             (tool.isEnabled === undefined || tool.isEnabled()),
         )
         .map((tool) => ({ tool, score: score(tool, terms) }))

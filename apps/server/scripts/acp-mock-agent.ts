@@ -26,7 +26,9 @@ const antigravityDefaultWithoutThoughtLevel =
 const antigravityResumeThoughtLevel = process.env.ONICODE_ACP_RESUME_THOUGHT_LEVEL;
 // Google-account agy can answer a reopened session without its model list.
 const loadOmitsConfigOptions = process.env.ONICODE_ACP_LOAD_OMITS_CONFIG_OPTIONS === "1";
-let resumesOmittingConfigOptions = Number(process.env.ONICODE_ACP_RESUMES_OMITTING_CONFIG_OPTIONS ?? 0);
+let resumesOmittingConfigOptions = Number(
+  process.env.ONICODE_ACP_RESUMES_OMITTING_CONFIG_OPTIONS ?? 0,
+);
 // GitHub Copilot CLI advertises URL-shaped session mode ids.
 const copilotModesProfile = process.env.ONICODE_ACP_COPILOT_MODES === "1";
 const copilotModeId = (name: string) =>
@@ -70,7 +72,8 @@ const hangPromptForever = process.env.ONICODE_ACP_HANG_PROMPT_FOREVER === "1";
 const agentVersion = process.env.ONICODE_ACP_AGENT_VERSION ?? "0.0.0";
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const idleError = process.env.ONICODE_ACP_IDLE_ERROR;
-const emitTrackedToolCallKindThenHang = process.env.ONICODE_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG;
+const emitTrackedToolCallKindThenHang =
+  process.env.ONICODE_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG;
 const trackedCommandField = process.env.ONICODE_ACP_TRACKED_COMMAND_FIELD ?? "command";
 const trackedCommand = process.env.ONICODE_ACP_TRACKED_COMMAND ?? "git status";
 // A JSON array of `update` objects written as they are, valid or not, for the tool call

@@ -1364,7 +1364,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
     const seedLaunched = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const layer = makeScheduledTaskServiceLayer({
       sql,
-      scheduler: { register: () => Effect.void },
+      scheduler: { register: () => Effect.void, kick: () => Effect.void },
       decorateLaunch: (real) => ({
         ...real,
         launch: (input) =>
@@ -1465,7 +1465,7 @@ it.effect("a launch that fails because the project is gone records that reason",
     const sql = yield* SqlClient.SqlClient;
     const layer = makeScheduledTaskServiceLayer({
       sql,
-      scheduler: { register: () => Effect.void },
+      scheduler: { register: () => Effect.void, kick: () => Effect.void },
     });
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
@@ -1507,7 +1507,7 @@ it.effect.each([
       const retargeted = yield* Deferred.make<void>();
       const layer = makeScheduledTaskServiceLayer({
         sql,
-        scheduler: { register: () => Effect.void },
+        scheduler: { register: () => Effect.void, kick: () => Effect.void },
         decorateThreadManagement: (real) => ({
           ...real,
           sendToThread: (input) =>
@@ -1735,6 +1735,7 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
     const layer = makeScheduledTaskServiceLayer({
       sql,
       scheduler: {
+        kick: () => Effect.void,
         register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
           name === "scheduled-tasks"
             ? Effect.context<R>().pipe(
@@ -1799,7 +1800,7 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       const layer = makeScheduledTaskServiceLayer({
         sql,
-        scheduler: { register: () => Effect.void },
+        scheduler: { register: () => Effect.void, kick: () => Effect.void },
         decorateLaunch: (real) => ({
           ...real,
           isNonGitProject: () => Effect.succeed(true),

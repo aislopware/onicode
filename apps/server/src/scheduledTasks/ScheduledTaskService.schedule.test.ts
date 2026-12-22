@@ -74,6 +74,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       ],
       // Capture the poll pass so the test drives each due interval directly.
       scheduler: {
+        kick: () => Effect.void,
         register: (name, work) =>
           name !== "scheduled-tasks"
             ? Effect.void
@@ -505,6 +506,7 @@ it.effect(
       const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
       const serviceLayer = makeScheduledTaskServiceLayer({
         scheduler: {
+          kick: () => Effect.void,
           register: (name, work) =>
             name !== "scheduled-tasks"
               ? Effect.void

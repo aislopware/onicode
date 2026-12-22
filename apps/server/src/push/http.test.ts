@@ -32,6 +32,7 @@ const serve = Effect.fn(function* (scopes: ReadonlyArray<AuthEnvironmentScope>) 
             Effect.provideService(EnvironmentAuthenticatedPrincipal, {
               sessionId: AuthSessionId.make("session-desktop"),
               subject: "test",
+              method: "bearer-access-token",
               scopes: new Set(scopes),
             }),
           ),

@@ -55,7 +55,7 @@ import {
   pushNotificationForState,
 } from "@onicode/shared/pushActivity";
 import { routineSpan } from "@onicode/shared/routineSpan";
-import { graphemeFloor } from "@onicode/shared/String";
+import { graphemePrefix } from "@onicode/shared/graphemes";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -114,7 +114,7 @@ const RELAY_MAX_THREADS = 200;
 const isRelayedThread = Schema.is(PushRelayedThread);
 
 const fitRelayText = (value: string, maxLength: number): string =>
-  value.length <= maxLength ? value : `${value.slice(0, graphemeFloor(value, maxLength - 1))}…`;
+  value.length <= maxLength ? value : `${graphemePrefix(value, maxLength - 1)}…`;
 
 function toRelayedThread(state: AgentAwarenessState): PushRelayedThread | null {
   const candidate = {

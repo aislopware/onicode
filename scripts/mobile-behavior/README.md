@@ -1,12 +1,12 @@
 # Mobile behavior
 
-`vp run mobile:behavior` checks what the iOS app does, from its own state rather than pixels: scroll position, dropped frames, composer drafts and focus, status labels, and which thread opens. It leases an iPhone 18 Pro and an iPad Pro 13 from the Simlock pool and runs the cases on both in parallel. It is the companion to `vp run mobile:e2e`, which checks layout. `vp run mobile:metrics` reuses its server, Metro, probe and leases ([`session.ts`](session.ts), [`pool.ts`](pool.ts)) to benchmark interactions.
+`vp run mobile:behavior` checks what the iOS app does, from its own state rather than pixels: scroll position, dropped frames, composer drafts and focus, status labels, and which thread opens. It leases an iPhone 18 Pro and an iPad Pro 13 from Device Farm and runs the cases on both in parallel. It is the companion to `vp run mobile:e2e`, which checks layout. `vp run mobile:metrics` reuses its server, Metro, probe and leases ([`session.ts`](session.ts), [`pool.ts`](pool.ts)) to benchmark interactions.
 
 No model runs. Each device gets its own server whose only provider, `evalbot`, is an Fx instance backed by [`fake-fx.ts`](fake-fx.ts). A `[[eval:…]]` marker in a message picks its scripted reply: a paced stream, a held turn, a question, two subagents, or a failure. Each device also gets its own Metro with the env-gated probe ([`behavior-probe.ts`](../../apps/mobile/src/features/development/behavior-probe.ts)) compiled in. The probe reads app state through Metro's Hermes inspector, and agent-device drives the touches.
 
 ## Run
 
-Needs `SIMLOCK_AGENT_DEVICE_URL` and `AGENT_DEVICE_DAEMON_AUTH_TOKEN`, like `mobile:e2e`.
+Needs `FARM_HUB` (and optionally `FARM_TOKEN` if not using Tailscale WhoIs), like `mobile:e2e`.
 
 ```sh
 vp run mobile:behavior                                    # both devices, 3 samples per case
@@ -29,4 +29,4 @@ A case fails when half or more of its graded samples fail, and is `incomplete` w
 
 Cases are data in [`cases.ts`](cases.ts): an `id`, a `kind` (`bad` fails on `main` today, `guard` must keep passing, `control` is ordinary use), its `source` issue, the `scenario` that produces its metrics, a `key` metric, and `checks`. A new flow goes in [`scenarios.ts`](scenarios.ts). Add a case before its fix, so it fails on `main` while the bug exists; flip it from `bad` to `guard` when the fix lands.
 
-Not covered: Live Activities and notification taps (they need a T3 Connect relay and delivered pushes), native editor scroll, the background-work pill and async questions (Fx has no background tasks), and 120 Hz pacing.
+Not covered: Live Activities and notification taps (they need delivered pushes), native editor scroll, the background-work pill and async questions (Fx has no background tasks), and 120 Hz pacing.

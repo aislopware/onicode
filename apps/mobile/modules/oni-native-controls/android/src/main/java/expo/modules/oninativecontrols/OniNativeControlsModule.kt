@@ -3,6 +3,7 @@ package expo.modules.oninativecontrols
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -24,6 +25,16 @@ import kotlinx.coroutines.withContext
 class OniNativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
 
+  private fun setFreeRotation(enabled: Boolean) {
+    val activity = appContext.currentActivity ?: return
+    if (activity.resources.configuration.smallestScreenWidthDp >= 600) return
+    activity.requestedOrientation = if (enabled) {
+      ActivityInfo.SCREEN_ORIENTATION_USER
+    } else {
+      ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+  }
+
   @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
   override fun definition() = ModuleDefinition {
     Name("OniNativeControls")
@@ -44,13 +55,15 @@ class OniNativeControlsModule : Module() {
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
-    AsyncFunction("generateDpopKey") { OniDpopKeys.generate() }
+    // Lets a phone turn sideways while a screen that needs the width is open. Tablets always turn.
+    AsyncFunction("setFreeRotation") { enabled: Boolean ->
+      setFreeRotation(enabled)
+    }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("dpopKeyMatches") { privateKey: ByteArray, publicKey: ByteArray ->
-      OniDpopKeys.matches(privateKey, publicKey)
+    // A reload drops the screen that asked for rotation without telling it to let go.
+    OnDestroy {
+      appContext.currentActivity?.runOnUiThread { setFreeRotation(false) }
     }
-
-    AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> OniDpopKeys.sign(key, input) }
 
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
       check(filePreviewPromise == null) { "A document viewer is already open." }

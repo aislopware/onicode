@@ -2,6 +2,7 @@ import { graphemePrefix } from "@onicode/shared/graphemes";
 
 import {
   CommandId,
+  type ProviderInstanceId,
   ProviderDriverKind,
   type RunId,
   idleCompactionOf,
@@ -59,6 +60,7 @@ import {
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  type ProviderPoolId,
   ProviderRequestKind,
   type RuntimeMode,
   type ScheduledTask,
@@ -67,6 +69,7 @@ import {
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
+  type ThreadAccountRouting,
   ThreadId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
@@ -79,6 +82,11 @@ import { expandAssistantCitationsForProvider } from "@onicode/shared/assistantCi
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@onicode/shared/model";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@onicode/shared/orchestrationV2ThreadError";
+import {
+  derivePoolHealthViewFromProvider,
+  providerHeadroom,
+  resolveEffectiveProviderPools,
+} from "@onicode/shared/providerPools";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@onicode/shared/serverSettings";
 import { formatThreadLink } from "@onicode/shared/threadLinks";
@@ -102,6 +110,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -134,6 +143,7 @@ import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1624,6 +1634,8 @@ const make = Effect.gen(function* () {
     return selection;
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
+  const poolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
+  const projectionStoreOption = yield* Effect.serviceOption(ProjectionStoreV2);
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -1872,6 +1884,73 @@ const make = Effect.gen(function* () {
 
   const loadProviders = providerRegistry.getProviders;
 
+  const validateExplicitPoolTarget = Effect.fn("OrchestratorMcpService.validateExplicitPoolTarget")(
+    function* (input: {
+      readonly poolId: ProviderPoolId;
+      readonly driverKind?: ProviderDriverKind | undefined;
+      readonly providerInstanceId?: ProviderInstanceId | undefined;
+      readonly providers: ReadonlyArray<ServerProvider>;
+      readonly projectId: ProjectId;
+    }) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError((error) =>
+          failure("orchestration_error", `Could not load server settings: ${error.message}`),
+        ),
+      );
+      const explicitPool = resolveEffectiveProviderPools({
+        settings,
+        providers: input.providers,
+        projectId: input.projectId,
+      }).find((candidate) => candidate.poolId === input.poolId);
+      if (explicitPool === undefined) {
+        return yield* failure("invalid_request", `Unknown provider pool "${input.poolId}".`);
+      }
+      if (input.driverKind !== undefined && explicitPool.driver !== input.driverKind) {
+        return yield* failure(
+          "invalid_request",
+          `Provider pool "${explicitPool.poolId}" uses driver "${explicitPool.driver}", not "${input.driverKind}".`,
+        );
+      }
+      if (
+        input.providerInstanceId !== undefined &&
+        !explicitPool.members.some((member) => member.instanceId === input.providerInstanceId)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          `Provider instance "${input.providerInstanceId}" does not belong to pool "${explicitPool.poolId}".`,
+        );
+      }
+      return explicitPool;
+    },
+  );
+
+  const validateScheduledAccountRouting = Effect.fn(
+    "OrchestratorMcpService.validateScheduledAccountRouting",
+  )(function* (input: {
+    readonly accountRouting: ThreadAccountRouting;
+    readonly modelSelectionInstanceId: ProviderInstanceId;
+    readonly projectId: ProjectId;
+  }) {
+    const providers = yield* loadProviders;
+    const targetProvider = providers.find(
+      (provider) => provider.instanceId === input.modelSelectionInstanceId,
+    );
+    const pool = yield* validateExplicitPoolTarget({
+      poolId: input.accountRouting.poolId,
+      ...(input.accountRouting.mode === "pinned"
+        ? { providerInstanceId: input.modelSelectionInstanceId }
+        : {}),
+      providers,
+      projectId: input.projectId,
+    });
+    if (targetProvider === undefined || targetProvider.driver !== pool.driver) {
+      return yield* failure(
+        "invalid_request",
+        `Provider pool "${pool.poolId}" (${pool.driver}) does not match scheduled task provider "${input.modelSelectionInstanceId}" (${targetProvider?.driver ?? "unknown"}).`,
+      );
+    }
+  });
+
   /** The folder the composer's model picker scans for this thread. */
   const parentWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
     parent.thread.worktreePath
@@ -1975,6 +2054,8 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    /** Pool routing moved an inherited target to another account of the same driver. */
+    readonly inheritsFromParentPool?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2051,13 +2132,15 @@ const make = Effect.gen(function* () {
     }
 
     const inheritedSelection = input.parent.thread.modelSelection;
+    const inheritsSelection =
+      instanceId === inheritedSelection.instanceId || input.inheritsFromParentPool === true;
     const requestedModel = input.target?.model;
     const antigravityTarget =
       requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
     const model =
       antigravityTarget?.model ??
       requestedModel ??
-      (instanceId === inheritedSelection.instanceId
+      (inheritsSelection
         ? inheritedSelection.model
         : input.skipProjectEnablementFilter === true
           ? // A retry only replays its accepted command, so it resolves as before preferences.
@@ -2093,15 +2176,12 @@ const make = Effect.gen(function* () {
         callerRuntimeMode: input.parent.thread.runtimeMode,
         picked: requestedOptions,
         descriptors: descriptors ?? [],
-        held:
-          instanceId === input.parent.thread.modelSelection.instanceId
-            ? input.parent.thread.modelSelection.options
-            : undefined,
+        held: inheritsSelection ? inheritedSelection.options : undefined,
       });
     }
 
     const inheritsOptions =
-      instanceId === inheritedSelection.instanceId &&
+      inheritsSelection &&
       (advertised?.slug ?? model) ===
         (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
     let options = inheritsOptions
@@ -2130,6 +2210,106 @@ const make = Effect.gen(function* () {
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
   });
+
+  /** The pool account a new child starts on; its reservation is freed unless a run takes it. */
+  const acquirePoolAccount = Effect.fn("OrchestratorMcpService.acquirePoolAccount")(
+    function* (input: {
+      readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+      readonly target: OrchestratorMcpTarget | undefined;
+      readonly providers: ReadonlyArray<ServerProvider>;
+      readonly threadId?: ThreadId;
+      /** A retry replays its accepted command, on the account it already has. */
+      readonly replays: boolean;
+    }) {
+      const { target, providers } = input;
+      const { thread } = input.parent;
+      const unrouted = {
+        target,
+        inheritsFromParentPool: false,
+        accountRouting: undefined as ThreadAccountRouting | undefined,
+        bindToRun: (_runId: RunId) => Effect.void,
+      };
+      if (input.replays) return unrouted;
+      const poolId = target?.poolId;
+      if (poolId !== undefined) {
+        yield* validateExplicitPoolTarget({
+          poolId,
+          driverKind: target?.driverKind,
+          providerInstanceId: target?.providerInstanceId,
+          providers,
+          projectId: thread.projectId,
+        });
+      }
+      if (target?.providerInstanceId !== undefined) {
+        return poolId === undefined
+          ? unrouted
+          : { ...unrouted, accountRouting: { mode: "pinned" as const, poolId } };
+      }
+      if (Option.isNone(poolRouterOption)) return unrouted;
+      const poolRouter = poolRouterOption.value;
+      const inheritsParentDriver =
+        poolId === undefined &&
+        (target?.driverKind === undefined ||
+          target.driverKind ===
+            providers.find((provider) => provider.instanceId === thread.modelSelection.instanceId)
+              ?.driver);
+      const orchestrationCapable = yield* loadOrchestrationCapableInstanceIds();
+      const model =
+        target?.model ?? (inheritsParentDriver ? thread.modelSelection.model : undefined);
+      const activeRunsByInstance = Option.isSome(projectionStoreOption)
+        ? yield* projectionStoreOption.value
+            .countActiveRunsByProviderInstance()
+            .pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+      const selection = yield* Effect.acquireRelease(
+        poolRouter.selectForDelegation({
+          ...(poolId === undefined ? {} : { poolId }),
+          ...(target?.driverKind === undefined ? {} : { driver: target.driverKind }),
+          ...(target?.driverKind === undefined && poolId === undefined
+            ? { preferredInstanceId: thread.modelSelection.instanceId }
+            : {}),
+          model,
+          projectId: thread.projectId,
+          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+          ...(poolId !== undefined
+            ? { accountRouting: { mode: "auto" as const, poolId } }
+            : inheritsParentDriver && thread.accountRouting != null
+              ? { accountRouting: thread.accountRouting }
+              : {}),
+          allowedInstanceIds: new Set(
+            providers
+              .filter(
+                (candidate) =>
+                  orchestrationCapable.has(candidate.instanceId) &&
+                  providerConstraints(candidate, true).length === 0,
+              )
+              .map((candidate) => candidate.instanceId),
+          ),
+          activeRunsByInstance,
+        }),
+        // A no-op once a run took the reservation.
+        (selected) =>
+          selected === null
+            ? Effect.void
+            : poolRouter.releaseReservation(selected.reservationId).pipe(Effect.ignore),
+      );
+      if (selection === null) {
+        return poolId === undefined
+          ? unrouted
+          : yield* failure(
+              "provider_unavailable",
+              `No eligible account is currently available in provider pool "${poolId}".`,
+            );
+      }
+      return {
+        target: { ...target, providerInstanceId: selection.instanceId },
+        inheritsFromParentPool: inheritsParentDriver,
+        accountRouting: selection.accountRouting,
+        bindToRun: (runId: RunId) =>
+          poolRouter.bindReservationToRun(selection.reservationId, runId).pipe(Effect.ignore),
+      };
+    },
+  );
 
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
@@ -2784,6 +2964,20 @@ const make = Effect.gen(function* () {
               requestKey: input.clientRequestId,
               operation: "schedule-task",
             });
+      const boundThreadId = bindToCurrentThread && parent !== undefined ? parent.thread.id : null;
+      if (boundThreadId !== null && input.accountRouting !== undefined) {
+        return yield* failure(
+          "invalid_request",
+          "accountRouting applies only to unbound scheduled tasks that launch new threads (pass bindToCurrentThread: false); bound tasks follow their bound thread's routing.",
+        );
+      }
+      if (boundThreadId === null && input.accountRouting != null) {
+        yield* validateScheduledAccountRouting({
+          accountRouting: input.accountRouting,
+          modelSelectionInstanceId: modelSelection.instanceId,
+          projectId,
+        });
+      }
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,
@@ -2798,6 +2992,13 @@ const make = Effect.gen(function* () {
             : "new_thread",
         workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
         modelSelection,
+        ...(boundThreadId !== null
+          ? {}
+          : input.accountRouting !== undefined
+            ? { accountRouting: input.accountRouting }
+            : parent?.thread.accountRouting != null
+              ? { accountRouting: parent.thread.accountRouting }
+              : {}),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
@@ -2894,6 +3095,19 @@ const make = Effect.gen(function* () {
           (threadId === null) === (existing.threadId === null)
             ? existing.workspaceStrategy
             : yield* scheduledTaskWorkspaceStrategy(threadId !== null, existing.projectId);
+        if (input.accountRouting !== undefined && threadId !== null) {
+          return yield* failure(
+            "invalid_request",
+            "accountRouting applies only to unbound scheduled tasks that launch new threads; bound tasks follow their bound thread's routing.",
+          );
+        }
+        if (input.accountRouting != null) {
+          yield* validateScheduledAccountRouting({
+            accountRouting: input.accountRouting,
+            modelSelectionInstanceId: existing.modelSelection.instanceId,
+            projectId: existing.projectId,
+          });
+        }
         const upsertInput: ScheduledTaskUpsertInput = {
           id: existing.id,
           requireExisting: true,
@@ -2919,6 +3133,7 @@ const make = Effect.gen(function* () {
           // Omitted keeps the stored mode, which may be one only Settings offers.
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
           modelSelection: existing.modelSelection,
+          ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,
@@ -3242,6 +3457,12 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const now = yield* Clock.currentTimeMillis;
+      const effectivePools = resolveEffectiveProviderPools({
+        settings,
+        providers: providers.filter(enabledForCaller),
+        projectId: parent?.thread.projectId ?? null,
+      }).filter((pool) => pool.members.length >= 2 || !pool.isImplicit);
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3302,6 +3523,64 @@ const make = Effect.gen(function* () {
             constraints: [...constraints],
           };
         }),
+        ...(effectivePools.length === 0
+          ? {}
+          : {
+              pools: effectivePools.map((pool) => {
+                const members = pool.members.map((member) => {
+                  const headroom = providerHeadroom(member.provider, now);
+                  const health = derivePoolHealthViewFromProvider(member.provider, null, now);
+                  const healthState =
+                    health?.state === "closed"
+                      ? ("closed" as const)
+                      : health?.state === "unproven"
+                        ? ("unproven" as const)
+                        : ("open" as const);
+                  const exhaustedHeadroomReset = headroom.exhausted
+                    ? (headroom.unblocksAt ?? headroom.resetsAt)
+                    : null;
+                  const markMs =
+                    health?.untilMs != null && Number.isFinite(health.untilMs)
+                      ? health.untilMs
+                      : NaN;
+                  const exhaustedHeadroomMs = exhaustedHeadroomReset
+                    ? Date.parse(exhaustedHeadroomReset)
+                    : NaN;
+                  const resetsAt =
+                    Number.isFinite(markMs) && Number.isFinite(exhaustedHeadroomMs)
+                      ? markMs >= exhaustedHeadroomMs
+                        ? DateTime.formatIso(DateTime.makeUnsafe(markMs))
+                        : exhaustedHeadroomReset
+                      : Number.isFinite(markMs)
+                        ? DateTime.formatIso(DateTime.makeUnsafe(markMs))
+                        : (exhaustedHeadroomReset ?? headroom.resetsAt);
+                  return {
+                    providerInstanceId: member.instanceId,
+                    displayName: member.provider.displayName ?? null,
+                    tier: member.tier,
+                    headroomPercent: headroom.headroomPercent,
+                    healthState,
+                    ...(resetsAt === null ? {} : { resetsAt }),
+                  };
+                });
+                return {
+                  poolId: pool.poolId,
+                  driverKind: pool.driver,
+                  label: pool.label,
+                  autoFailover: pool.autoFailover,
+                  snapBackMode: pool.snapBackMode,
+                  memberCount: members.length,
+                  burnFirstCount: members.filter((m) => m.tier === "burn_first").length,
+                  healthyCount: members.filter(
+                    (m) =>
+                      m.tier !== "paused" &&
+                      m.healthState !== "closed" &&
+                      (m.headroomPercent === null || m.headroomPercent > 0),
+                  ).length,
+                  members,
+                };
+              }),
+            }),
         features: {
           appOwnedSubagents: true,
           asyncPolling: true,
@@ -3364,13 +3643,20 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
+      const account = yield* acquirePoolAccount({
         parent,
         target: input.target,
+        providers,
+        replays: isRetryOfAcceptedDelegation,
+      });
+      const target = yield* resolveTargetRechecking({
+        parent,
+        target: account.target,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+        inheritsFromParentPool: account.inheritsFromParentPool,
       });
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
@@ -3483,6 +3769,9 @@ const make = Effect.gen(function* () {
               task: taskPrompt(input),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
+              ...(account.accountRouting === undefined
+                ? {}
+                : { accountRouting: account.accountRouting }),
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
@@ -3518,6 +3807,9 @@ const make = Effect.gen(function* () {
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
           );
+          if (childRunEvent?.event.type === "run.created") {
+            yield* account.bindToRun(childRunEvent.event.payload.id);
+          }
           if (
             childThreadId !== null &&
             childRunEvent?.event.type === "run.created" &&
@@ -3534,7 +3826,7 @@ const make = Effect.gen(function* () {
             : restore(readTask(scope, taskId, false, true));
         }),
       );
-    }),
+    }, Effect.scoped),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, false, true);
@@ -3798,11 +4090,18 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
+              const account = yield* acquirePoolAccount({
+                parent,
+                target: request.target,
+                providers,
+                threadId,
+                replays: isRetryOfAcceptedCreation,
+              });
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:
                   committedThread === null
-                    ? request.target
+                    ? account.target
                     : {
                         ...request.target,
                         providerInstanceId: committedThread.modelSelection.instanceId,
@@ -3811,6 +4110,7 @@ const make = Effect.gen(function* () {
                 cwd,
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
+                inheritsFromParentPool: account.inheritsFromParentPool,
               });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
@@ -3852,6 +4152,9 @@ const make = Effect.gen(function* () {
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
                   modelSelection: target.modelSelection,
+                  ...(account.accountRouting === undefined
+                    ? {}
+                    : { accountRouting: account.accountRouting }),
                   runtimeMode,
                   interactionMode,
                   branch: parent.thread.branch,
@@ -3931,6 +4234,7 @@ const make = Effect.gen(function* () {
               }
               const projection = yield* loadThreadRecords(threadId, ["runs"]);
               const run = projection.runs.at(-1);
+              if (run !== undefined) yield* account.bindToRun(run.id);
               yield* threadManagement
                 .dispatch({
                   type: "thread.created.record",
@@ -3977,7 +4281,7 @@ const make = Effect.gen(function* () {
                 providerInstanceId: resolvedModelSelection.instanceId,
                 model: resolvedModelSelection.model,
               } satisfies OrchestratorMcpCreatedThread;
-            }),
+            }).pipe(Effect.scoped),
           { concurrency: 1 },
         );
         return { threads: created };

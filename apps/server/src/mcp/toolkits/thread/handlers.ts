@@ -29,6 +29,8 @@ import {
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
+import * as ServerSettings from "../../../serverSettings.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
@@ -295,7 +297,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   oni_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined,
+    (input) => input.modelSelection === undefined && input.accountRouting === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -304,6 +306,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           threadId: thread.id,
           modelSelection: thread.modelSelection,
+          ...(thread.accountRouting === undefined ? {} : { accountRouting: thread.accountRouting }),
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
         };
@@ -311,11 +314,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
     writesThread((input) =>
       Effect.gen(function* () {
-        const modelSelection = yield* required(input.modelSelection, "modelSelection");
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+        const modelSelection = input.modelSelection ?? thread.modelSelection;
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
@@ -328,9 +331,50 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ? thread.modelSelection.options
               : undefined,
         });
-        const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+        if (input.accountRouting != null) {
+          const { poolId, mode } = input.accountRouting;
+          const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+            Effect.mapError(unavailable),
+          );
+          const pool = resolveEffectiveProviderPools({
+            settings,
+            providers,
+            projectId: thread.projectId,
+          }).find((candidate) => candidate.poolId === poolId);
+          const driver = providers.find(
+            (provider) => provider.instanceId === modelSelection.instanceId,
+          )?.driver;
+          const reason =
+            pool === undefined
+              ? `Unknown provider pool "${poolId}".`
+              : driver !== pool.driver
+                ? `Provider pool "${poolId}" (${pool.driver}) does not match provider "${modelSelection.instanceId}" (${driver ?? "unknown"}).`
+                : mode === "pinned" &&
+                    !pool.members.some((member) => member.instanceId === modelSelection.instanceId)
+                  ? `Provider instance "${modelSelection.instanceId}" is not a member of pool "${poolId}".`
+                  : undefined;
+          if (reason !== undefined) {
+            return yield* new OrchestratorMcpFailure({ code: "invalid_request", message: reason });
+          }
+        }
+        const accountRouting =
+          input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting };
+        const command = { threadId: thread.id, commandId: yield* newCommandId(), modelSelection };
         const result = yield* threads
-          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
+          .dispatch(
+            input.modelSelection === undefined
+              ? {
+                  ...command,
+                  ...accountRouting,
+                  type: "thread.model-selection.set",
+                  keepModelSelection: true,
+                }
+              : {
+                  ...command,
+                  ...accountRouting,
+                  type: modelSelectionCommandType(thread.providerInstanceId, modelSelection),
+                },
+          )
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };
       }),

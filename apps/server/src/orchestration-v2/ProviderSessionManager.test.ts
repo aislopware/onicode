@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type AgentBrowserUseTarget,
   EnvironmentId,
   EventId,
   type ModelSelection,
@@ -965,6 +966,16 @@ function runBrowserAccessScenario(input: {
   readonly enableAgentBrowserAccess: boolean;
   readonly projectOverride: boolean;
   readonly deviceOverride?: boolean;
+  readonly computer?: {
+    readonly enabled: boolean;
+    readonly projectOverride?: boolean;
+    readonly providers?: Readonly<Record<string, boolean>>;
+  };
+  readonly browserUse?: {
+    readonly enabled: boolean;
+    readonly target?: AgentBrowserUseTarget;
+    readonly projectOverride?: boolean;
+  };
   readonly enableAgentDeviceAccess?: boolean;
   readonly enableDeviceSupport?: boolean;
   readonly createThread?: boolean;
@@ -1026,6 +1037,12 @@ function runBrowserAccessScenario(input: {
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
             ServerSettings.layerTest({
               enableAgentBrowserAccess: input.enableAgentBrowserAccess,
+              enableAgentBrowserUse: input.browserUse?.enabled ?? false,
+              ...(input.browserUse?.target === undefined
+                ? {}
+                : { agentBrowserUseTarget: input.browserUse.target }),
+              enableAgentComputerAccess: input.computer?.enabled ?? false,
+              agentComputerAccessProviders: input.computer?.providers ?? {},
               ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
               ...(input.disabledAgentMcpServers === undefined
                 ? {}
@@ -1042,6 +1059,12 @@ function runBrowserAccessScenario(input: {
                   ...(input.deviceOverride === undefined
                     ? {}
                     : { enableAgentDeviceAccess: input.deviceOverride }),
+                  ...(input.computer?.projectOverride === undefined
+                    ? {}
+                    : { enableAgentComputerAccess: input.computer.projectOverride }),
+                  ...(input.browserUse?.projectOverride === undefined
+                    ? {}
+                    : { enableAgentBrowserUse: input.browserUse.projectOverride }),
                   ...(input.projectMcpServers === undefined
                     ? {}
                     : { mcpServers: input.projectMcpServers }),

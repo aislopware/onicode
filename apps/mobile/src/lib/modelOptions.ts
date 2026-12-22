@@ -134,7 +134,10 @@ function selectionDriver(
 }
 
 /** Whether the environment's managed policy leaves this driver out; the server refuses its turns. */
-function isDriverDisallowed(config: OniServerConfig | null | undefined, driver: string | undefined) {
+function isDriverDisallowed(
+  config: OniServerConfig | null | undefined,
+  driver: string | undefined,
+) {
   // Most environments have no policy, and the driver kind check runs a schema per provider.
   const policy = config?.managedPolicy;
   return (

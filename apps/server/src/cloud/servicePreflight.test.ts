@@ -36,7 +36,9 @@ it.each([1])("blocks legacy launcher protocol %i with exact recovery steps", (la
   const reason = result.status === "blocked" ? result.reason : "";
   expect(reason).toMatch(new RegExp(`\\b${launcherProtocol}\\b`));
   expect(reason).toMatch(new RegExp(`\\b${SERVICE_LAUNCHER_PROTOCOL}\\b`));
-  expect(reason).toContain("curl -fsSL https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.sh | ONICODE_VERSION=9.8.7 sh");
+  expect(reason).toContain(
+    "curl -fsSL https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.sh | ONICODE_VERSION=9.8.7 sh",
+  );
   expect(reason).toContain("~/.local/bin/onicode service install");
   expect(reason).toContain("onicode --version");
   expect(reason).toContain("which -a onicode");
@@ -236,7 +238,11 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
               };
             }),
         }),
-        runtime: { versionDir: "/onicode", entryPath: "/onicode/onicode", sentinelPath: "/onicode/.install-complete" },
+        runtime: {
+          versionDir: "/onicode",
+          entryPath: "/onicode/onicode",
+          sentinelPath: "/onicode/.install-complete",
+        },
         targetVersion: "9.8.7",
         databasePath: "/missing/statev2.sqlite",
         ...(protocol === undefined ? {} : { launcherProtocol: protocol }),

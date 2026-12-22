@@ -11,6 +11,7 @@ import {
 } from "@onicode/contracts";
 import type { ProviderDriverError } from "./Errors.ts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -32,9 +33,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
+import { providerAccountIdentityKey } from "@onicode/shared/providerPools";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
 import { usageProbeTime } from "@onicode/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
+import * as PoolHealthTracker from "./PoolHealthTracker.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -289,6 +292,11 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
   if (provider.driver === ProviderDriverKind.make("kiro")) {
     // Kiro is ready once `whoami` confirms the account, even when `--list-models` failed and
     // the snapshot fell back to the built-in list.
+    return true;
+  }
+
+  if (provider.driver === ProviderDriverKind.make("commandCode")) {
+    // Command Code's models are learned from the threads that ran them, never probed.
     return true;
   }
 
@@ -580,6 +588,30 @@ export const layer = Layer.effect(
       PubSub.unbounded<ReadonlyArray<ServerProvider>>(),
       PubSub.shutdown,
     );
+    const poolHealthTracker = Option.getOrUndefined(
+      yield* Effect.serviceOption(PoolHealthTracker.PoolHealthTracker),
+    );
+    // Live pool health joins snapshots on the way out, without rescanning providers.
+    const withPoolHealth = (
+      providers: ReadonlyArray<ServerProvider>,
+    ): Effect.Effect<ReadonlyArray<ServerProvider>> =>
+      poolHealthTracker === undefined
+        ? Effect.succeed(providers)
+        : Clock.currentTimeMillis.pipe(
+            Effect.flatMap((nowMs) =>
+              Effect.forEach(providers, (provider) =>
+                poolHealthTracker
+                  .getSummariesForIdentity(providerAccountIdentityKey(provider), nowMs)
+                  .pipe(
+                    Effect.map((summaries) => {
+                      if (summaries.length > 0) return { ...provider, poolHealth: summaries };
+                      const { poolHealth: _dropped, ...rest } = provider;
+                      return rest;
+                    }),
+                  ),
+              ),
+            ),
+          );
 
     const bootInstances = yield* instanceRegistry.listInstances;
     const bootSources = bootInstances.map(buildSnapshotSource);
@@ -1745,23 +1777,40 @@ export const layer = Layer.effect(
     });
 
     return {
-      getProviders: Ref.get(providersRef),
+      getProviders: Ref.get(providersRef).pipe(Effect.flatMap(withPoolHealth)),
       refresh: (provider?: ProviderDriverKind) =>
-        refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
+        refresh(provider).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withPoolHealth),
+        ),
       refreshInstance: (instanceId: ProviderInstanceId) =>
-        refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+        refreshInstance(instanceId).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withPoolHealth),
+        ),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
-        reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+        reloadSecretsAndRefresh(instanceId).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withPoolHealth),
+        ),
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(
         Effect.catchCause(recoverRefreshFailure),
+        Effect.flatMap(withPoolHealth),
       ),
       applySecretAndRefresh: (reference: SecretReference, value: string) =>
-        applySecretAndRefresh(reference, value).pipe(Effect.catchCause(recoverRefreshFailure)),
+        applySecretAndRefresh(reference, value).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withPoolHealth),
+        ),
       refreshWorkspaceSnapshot: (input) =>
-        refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
+        refreshWorkspaceSnapshot(input).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withPoolHealth),
+        ),
       rescanWorkspace,
       prepareUpdate,
-      refreshAfterUpdate,
+      refreshAfterUpdate: (provider, selectedInstanceId) =>
+        refreshAfterUpdate(provider, selectedInstanceId).pipe(Effect.flatMap(withPoolHealth)),
       preloadAdapter: (instanceId) => preloadAdapter(instanceId).pipe(Effect.asVoid),
       runtimeModeLimits,
       invalidateModelCaches,
@@ -1775,9 +1824,18 @@ export const layer = Layer.effect(
           Effect.asVoid,
         ),
       getProviderMaintenanceCapabilitiesForInstance,
-      setProviderMaintenanceActionState,
+      setProviderMaintenanceActionState: (input) =>
+        setProviderMaintenanceActionState(input).pipe(Effect.flatMap(withPoolHealth)),
       get streamChanges() {
-        return Stream.fromPubSub(changesPubSub);
+        const providerChanges = Stream.fromPubSub(changesPubSub);
+        return (
+          poolHealthTracker === undefined
+            ? providerChanges
+            : Stream.merge(
+                providerChanges,
+                poolHealthTracker.streamChanges.pipe(Stream.mapEffect(() => Ref.get(providersRef))),
+              )
+        ).pipe(Stream.mapEffect(withPoolHealth));
       },
     } satisfies ProviderRegistry["Service"];
   }),

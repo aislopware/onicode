@@ -446,7 +446,7 @@ class OniWorkspaceNavigationView(
   @Composable
   private fun tabIconPainter(tab: String) = painterResource(
     when (tab) {
-      "threads" -> R.drawable.t3_chats
+      "threads" -> R.drawable.oni_chats
       "pullRequests" -> R.drawable.oni_pull_requests
       "issues" -> R.drawable.oni_issues
       "workflows" -> R.drawable.oni_workflows

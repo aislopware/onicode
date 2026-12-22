@@ -45,7 +45,6 @@
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@onicode/shared": "workspace:*",
-    "@tanstack/oracles": "catalog:",
     "@types/node": "catalog:",
     "fast-check": "catalog:",
     "vite-plus": "catalog:"

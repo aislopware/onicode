@@ -47,7 +47,9 @@ An agent running on the same machine as the server in **Full access** mode can r
 
 ## Environment themes
 
-Environment themes come from the server serving your web app or the desktop app's local environment (or local [background service](./background-service.md) when the built-in local environment is off). Hosted `app.t3.codes` and remote connections do not apply them.
+Environment themes and defaults come from the desktop app's main local environment. With the desktop app's local environment off, they come from the
+[background service](./background-service.md) on the same machine while the app is connected to
+it. Other connections do not use them.
 
 Select a published theme in **Settings → Appearance** to track server updates, or **Duplicate** it for an independent editable copy.
 

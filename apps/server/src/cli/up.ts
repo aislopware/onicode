@@ -58,11 +58,13 @@ interface Setup {
   readonly service: BootService.BootServiceStatus;
   /** Null in builds without T3 Connect. Off when T3 Connect revoked the link. */
   readonly connect: boolean | null;
-  /** T3 Connect revoked the link; `t3 connect` links again. */
+  /** T3 Connect revoked the link; `onicode connect` links again. */
   readonly connectRevoked: boolean;
   readonly lan: boolean;
   /** An installed service with no ONICODE_LAN or ONICODE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
+  /** Only tailnet devices reach the port; this wins over `lan`. */
+  readonly tailnetOnly: boolean;
   readonly host: string | undefined;
 }
 
@@ -87,6 +89,9 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const lan = yield* Config.Boolean("ONICODE_LAN")
     .pipe(Config.option)
     .parse(ConfigProvider.fromEnv({ env: entries }));
+  const tailnetOnly = yield* Config.Boolean("ONICODE_TAILNET_ONLY")
+    .pipe(Config.withDefault(false))
+    .parse(ConfigProvider.fromEnv({ env: entries }));
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const { hasCloudPublicConfig: cloudEnabled } = yield* UpConnectHooks;
   const connectRevoked = cloudEnabled && Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
@@ -104,8 +109,10 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     service,
     connect,
     connectRevoked,
-    lan: Option.getOrElse(lan, () => servesThisHome),
-    lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.ONICODE_HOST === undefined,
+    lan: !tailnetOnly && Option.getOrElse(lan, () => servesThisHome),
+    lanFromOldDefault:
+      Option.isNone(lan) && servesThisHome && !tailnetOnly && entries.ONICODE_HOST === undefined,
+    tailnetOnly,
     host: entries.ONICODE_HOST,
   } satisfies Setup;
 });
@@ -199,14 +206,21 @@ const formatSetup = (setup: Setup, hints: Hints) => {
         ? `overridden · ONICODE_HOST=${setup.host}`
         : setup.lanFromOldDefault
           ? "on · kept from an older install"
-          : setup.lan
-            ? "on · pairing code only"
-            : "off",
+          : setup.tailnetOnly
+            ? "tailnet only"
+            : setup.lan
+              ? "on · pairing code only"
+              : "off",
     ],
   ];
   const notes = [
     ...(setup.host === undefined && setup.lan
       ? ["Anyone on your LAN or tailnet can reach the port. A pairing code is the only lock."]
+      : []),
+    ...(setup.host === undefined && setup.tailnetOnly
+      ? [
+          "Devices on your tailnet can reach the port with a pairing code, or with Tailscale sign-in if it is on.",
+        ]
       : []),
     ...(setup.lanFromOldDefault
       ? [`Older installs keep LAN access on. Turn it off: \`${hints.upNoLan}\`.`]
@@ -239,6 +253,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly baseDir: Option.Option<string>;
   readonly connect: Option.Option<boolean>;
   readonly lan: Option.Option<boolean>;
+  readonly tailnetOnly: Option.Option<boolean>;
   readonly yes: boolean;
   readonly headless: boolean;
 }) {
@@ -271,7 +286,12 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     connectHooks.hasCloudPublicConfig &&
     (yield* CliState.readCliDesiredCloudLink) &&
     (yield* CliState.readCliDesiredLinkMode) === "publish_only";
-  const plan = planRoutes({ ...before, installed: before.service.installed }, flags);
+  const pickedTailnetOnly = Option.getOrElse(flags.tailnetOnly, () => false);
+  const plan = planRoutes(
+    { ...before, installed: before.service.installed },
+    // Either answer about tailnet-only settles who on the local network gets in.
+    { ...flags, lan: Option.isSome(flags.tailnetOnly) ? Option.some(false) : flags.lan },
+  );
   const interactive = !flags.yes && interactiveTerminal();
   let routes = plan.routes;
   if (plan.ask.length > 0 && interactive) {
@@ -300,8 +320,11 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       }, or use --yes for the default. See \`onicode up --help\`.`,
     });
   }
+  // Turning LAN on ends tailnet-only; any other choice keeps it.
+  const tailnetOnly =
+    pickedTailnetOnly || (Option.isNone(flags.tailnetOnly) && before.tailnetOnly && !routes.lan);
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
-  if (routes.lan && !current.lan) {
+  if ((routes.lan && !current.lan) || (tailnetOnly && !before.tailnetOnly)) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
     if (!ManagedLimits.allowsRemoteClients(policy)) {
       return yield* ManagedLimits.refuseRemoteClients(policy);
@@ -312,11 +335,16 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     clearAuthorization: false,
   });
   // Nothing to run in the background, but a route left on still gets turned off.
-  if (!before.service.installed && !routes.connect && !routes.lan) {
+  if (!before.service.installed && !routes.connect && !routes.lan && !tailnetOnly) {
     if (current.connect || before.connectRevoked) {
       yield* disconnect;
     }
-    if (current.lan) yield* CliService.writeServiceEnv(baseDir, { ONICODE_LAN: "false" });
+    if (current.lan || before.tailnetOnly) {
+      yield* CliService.writeServiceEnv(baseDir, {
+        ONICODE_LAN: "false",
+        ONICODE_TAILNET_ONLY: undefined,
+      });
+    }
     return yield* Console.log(formatNextSteps(routes, false, hints));
   }
   const { installedVersion } = before.service;
@@ -331,7 +359,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (needsRestart(current, routes) || stopped);
+    (needsRestart(current, routes) || tailnetOnly !== before.tailnetOnly || stopped);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
@@ -361,15 +389,22 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     !routes.connect && (current.connect || before.connectRevoked)
       ? (yield* disconnect).status === "failed"
       : false;
-  const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.ONICODE_LAN;
+  const { ONICODE_LAN: previousLan, ONICODE_TAILNET_ONLY: previousTailnetOnly } =
+    (yield* CliService.readServiceEnv(baseDir)).entries;
   // Also with no service manager: the file records the choice that `onicode status` shows.
-  yield* CliService.writeServiceEnv(baseDir, { ONICODE_LAN: String(routes.lan) });
+  yield* CliService.writeServiceEnv(baseDir, {
+    ONICODE_LAN: String(routes.lan),
+    ONICODE_TAILNET_ONLY: tailnetOnly ? "true" : undefined,
+  });
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
   // A new T3 Connect link is undone too, with any tunnel the failed start saved, so a
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
-    ? CliService.writeServiceEnv(baseDir, { ONICODE_LAN: previousLan }).pipe(
+    ? CliService.writeServiceEnv(baseDir, {
+        ONICODE_LAN: previousLan,
+        ONICODE_TAILNET_ONLY: previousTailnetOnly,
+      }).pipe(
         Effect.andThen(
           !routes.connect || current.connect
             ? Effect.void
@@ -395,6 +430,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       ...baseDirArgs,
       // Explicit either way, so a ONICODE_LAN in the shell cannot override the choice.
       routes.lan ? "--lan" : "--no-lan",
+      tailnetOnly ? "--tailnet-only" : "--no-tailnet-only",
     ]);
     yield* Console.log(`${reason} Keep this command running:\n  ${command}`);
     // A host wins over --lan and --no-lan, as it does in service.env.
@@ -495,9 +531,15 @@ export const upCommand = Command.make("up", {
     ),
     Flag.optional,
   ),
+  tailnetOnly: Flag.Boolean("tailnet-only").pipe(
+    Flag.withDescription(
+      "Allow tailnet connections only, not the local network. Devices connect with a pairing code, or with Tailscale sign-in when it is on.",
+    ),
+    Flag.optional,
+  ),
   yes: Flag.Boolean("yes").pipe(
     Flag.withDescription(
-      "Ask nothing. Keep the access settings; a new machine gets T3 Connect. A restart stops running agent turns.",
+      "Ask nothing. Keep the access settings. A restart stops running agent turns.",
     ),
     Flag.withDefault(false),
   ),
@@ -509,8 +551,8 @@ export const upCommand = Command.make("up", {
   ),
   Command.withExamples([
     { command: "onicode up", description: "Choose remote access." },
-    { command: "onicode up --connect", description: "Turn on T3 Connect. Keep other settings." },
     { command: "onicode up --lan", description: "Allow LAN access with pairing codes." },
+    { command: "onicode up --tailnet-only", description: "Allow only devices on your tailnet." },
     { command: "onicode up --no-lan", description: "Stop LAN access." },
     { command: "onicode up --yes", description: "Take the defaults with no questions." },
     { command: "onicode status --json", description: "Read the settings from a script." },
@@ -527,12 +569,12 @@ export const connectCommand = Command.make("connect", {
     "Set up T3 Connect for this machine. Same as `onicode up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
   ),
   Command.withExamples([
-    { command: "t3 connect", description: "Sign in here and turn on T3 Connect." },
+    { command: "onicode connect", description: "Sign in here and turn on T3 Connect." },
     {
-      command: "t3 connect --for you@example.com --json",
+      command: "onicode connect --for you@example.com --json",
       description: "Ask to join that account. Approve from a signed-in device, even hours later.",
     },
-    { command: "t3 connect request status", description: "Check that request." },
+    { command: "onicode connect request status", description: "Check that request." },
   ]),
   Command.withHandler((flags) =>
     runCloudCommand(
@@ -555,6 +597,7 @@ export const connectCommand = Command.make("connect", {
           ...flags,
           connect: Option.some(true),
           lan: Option.none(),
+          tailnetOnly: Option.none(),
           yes: false,
         });
       }),
@@ -581,6 +624,7 @@ const setupJson = (setup: Setup) =>
         inheritedDefault: setup.lanFromOldDefault,
         hostOverride: setup.host ?? null,
       },
+      tailnetOnly: setup.tailnetOnly,
     },
     null,
     2,

@@ -13,6 +13,17 @@ import {
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
+import {
+  earliestPoolResetAt,
+  FALLBACK_STALE_USAGE_MS,
+  findPoolForInstance,
+  OVERAGE_MAX_READING_AGE_MS,
+  resolveBurnFirstSnapBackSuggestion,
+  resolveEffectiveProviderPools,
+  resolveLimitRecoveryPoolSuggestion,
+  WEEKLY_EXPIRING_HORIZON_MS,
+} from "@onicode/shared/providerPools";
+import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import { queuedRunEditBlockedReason } from "@onicode/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -48,7 +59,10 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
-import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import {
+  burnFirstSnapBackBannerItem,
+  useUsageLimitRecoveryBannerItem,
+} from "./chat/UsageLimitRecoveryBanner";
 import {
   isThreadEnvironmentLocked,
   resolveDraftHeroState,
@@ -3165,12 +3179,99 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const [dismissedSnapBackKey, setDismissedSnapBackKey] = useState<string | null>(null);
+  const activeThreadPools = resolveEffectiveProviderPools({
+    settings,
+    providers: providerStatuses,
+    projectId: activeProject?.id ?? null,
+  });
+  const poolResetDeadlines = (() => {
+    if (activeThreadPools.length === 0) return EMPTY_DEADLINES;
+    const deadlines: number[] = [];
+    for (const pool of activeThreadPools) {
+      for (const member of pool.members) {
+        const checkedAt = member.provider.usageLimits?.checkedAt;
+        if (checkedAt) {
+          const checkedAtMs = Date.parse(checkedAt);
+          if (Number.isFinite(checkedAtMs)) {
+            deadlines.push(
+              checkedAtMs + OVERAGE_MAX_READING_AGE_MS + 1,
+              checkedAtMs + FALLBACK_STALE_USAGE_MS + 1,
+            );
+          }
+        }
+        for (const window of member.provider.usageLimits?.windows ?? []) {
+          if (!window.resetsAt) continue;
+          const resetsAtMs = Date.parse(window.resetsAt);
+          if (Number.isFinite(resetsAtMs)) {
+            deadlines.push(resetsAtMs, resetsAtMs - WEEKLY_EXPIRING_HORIZON_MS);
+          }
+        }
+        for (const mark of member.provider.poolHealth ?? []) {
+          if (!mark.until) continue;
+          const untilMs = Date.parse(mark.until);
+          if (Number.isFinite(untilMs)) deadlines.push(untilMs);
+        }
+      }
+    }
+    return deadlines;
+  })();
+  const poolNowMs = useNowAfterDeadlines(poolResetDeadlines);
+  const activeThreadPool =
+    activeThreadShell !== null
+      ? ((activeThreadShell.accountRouting?.mode === "auto"
+          ? activeThreadPools.find(
+              (entry) => entry.poolId === activeThreadShell.accountRouting?.poolId,
+            )
+          : undefined) ??
+        findPoolForInstance(
+          activeThreadPools,
+          serverRuntime?.providerInstanceId ?? activeThreadShell.modelSelection.instanceId,
+        ))
+      : undefined;
+  const earliestPoolReset =
+    activeThreadShell?.accountRouting?.mode === "auto" &&
+    activeThreadPool !== undefined &&
+    activeThreadPool.autoFailover
+      ? (earliestPoolResetAt({
+          pool: activeThreadPool,
+          model: activeThreadShell.modelSelection.model,
+          nowMs: poolNowMs,
+        })?.resetsAt ?? null)
+      : null;
+  const effectiveLimitResetAt = (() => {
+    const runtimeReset = limitRecoveryResetAt;
+    if (runtimeReset === null) return earliestPoolReset;
+    if (earliestPoolReset === null) return runtimeReset;
+    const runtimeMs = Date.parse(runtimeReset);
+    const poolMs = Date.parse(earliestPoolReset);
+    if (!Number.isFinite(runtimeMs)) return earliestPoolReset;
+    if (!Number.isFinite(poolMs)) return runtimeReset;
+    return poolMs < runtimeMs ? earliestPoolReset : runtimeReset;
+  })();
+  const limitRecoveryPoolSuggestion =
+    limitRecoveryRun !== null && activeThreadShell !== null
+      ? resolveLimitRecoveryPoolSuggestion({
+          currentSelection: serverRuntime?.providerInstanceId
+            ? {
+                ...activeThreadShell.modelSelection,
+                instanceId: serverRuntime.providerInstanceId,
+              }
+            : activeThreadShell.modelSelection,
+          accountRouting: activeThreadShell.accountRouting,
+          providers: providerStatuses,
+          settings,
+          projectId: activeProject?.id ?? null,
+          nowMs: poolNowMs,
+        })
+      : null;
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
           runId: limitRecoveryRun.runId,
           errorCode: serverRuntime?.lastErrorCode ?? null,
           resetAt: limitRecoveryResetAt,
+          displayResetAt: effectiveLimitResetAt,
           isRetry: limitRecoveryResetAt !== (activeThreadShell.runtime?.usageLimitResetAt ?? null),
           stoppedAt:
             limitRecoveryRun.completedAt ??
@@ -3181,6 +3282,45 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          switchSuggestion:
+            limitRecoveryPoolSuggestion !== null
+              ? {
+                  targetName: resolveProviderInstanceDisplayName(
+                    limitRecoveryPoolSuggestion.targetProvider,
+                  ),
+                  headroomPercent: limitRecoveryPoolSuggestion.headroomPercent,
+                  startsFreshSession: limitRecoveryPoolSuggestion.startsFreshSession,
+                  onContinueOnAccount: async () => {
+                    const accountRouting =
+                      activeThreadShell.accountRouting?.mode === "auto"
+                        ? activeThreadShell.accountRouting
+                        : {
+                            mode: "pinned" as const,
+                            poolId: limitRecoveryPoolSuggestion.pool.poolId,
+                          };
+                    const result = await startThreadTurn({
+                      environmentId,
+                      input: {
+                        threadId: activeThreadShell.id,
+                        manualContinuationOfRunId: limitRecoveryRun.runId,
+                        modelSelection: limitRecoveryPoolSuggestion.modelSelection,
+                        accountRouting,
+                        message: {
+                          messageId: newMessageId(),
+                          role: "user",
+                          // oxlint-disable-next-line onicode/no-untranslated-copy -- fallback prompt dropped by servers supporting native resume
+                          text: "Continue where you left off.",
+                          attachments: [],
+                        },
+                        runtimeMode,
+                        interactionMode: activeThreadShell.interactionMode,
+                        dispatchMode: "start",
+                      },
+                    });
+                    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                  },
+                }
+              : null,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -3244,6 +3384,71 @@ export default function ChatView(props: ChatViewProps) {
           ]
         : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
+    const snapBackBannerItems: ComposerBannerStackItem[] = (() => {
+      if (
+        !isServerThread ||
+        activeThreadShell === null ||
+        serverRuntime === null ||
+        limitRecoveryRun !== null ||
+        activeThreadShell.accountRouting?.mode !== "auto" ||
+        activeThreadPool === undefined
+      ) {
+        return [];
+      }
+      const pendingSelection = composerModelSelectionApplies
+        ? composerSelectedModelSelection
+        : null;
+      if (
+        pendingSelection !== null &&
+        !activeThreadPool.members.some(
+          (member) => member.instanceId === pendingSelection.instanceId,
+        )
+      ) {
+        return [];
+      }
+      const currentInstanceId =
+        serverRuntime.providerInstanceId ?? activeThreadShell.modelSelection.instanceId;
+      const modelSlug = pendingSelection?.model ?? activeThreadShell.modelSelection.model;
+      const suggestion = resolveBurnFirstSnapBackSuggestion({
+        pool: activeThreadPool,
+        currentInstanceId,
+        model: modelSlug,
+        nowMs: poolNowMs,
+      });
+      if (suggestion === null) return [];
+      if (pendingSelection?.instanceId === suggestion.targetMember.instanceId) {
+        return [];
+      }
+      const snapBackKey = `${activeThreadShell.id}:${suggestion.targetMember.instanceId}:${currentInstanceId}`;
+      if (dismissedSnapBackKey === snapBackKey) return [];
+      return [
+        burnFirstSnapBackBannerItem(
+          {
+            id: snapBackKey,
+            targetName: resolveProviderInstanceDisplayName(suggestion.targetMember.provider),
+            currentName: resolveProviderInstanceDisplayName(suggestion.currentMember.provider),
+            headroomPercent: suggestion.headroomPercent,
+            onSwitch: () => {
+              setDismissedSnapBackKey(snapBackKey);
+              onProviderModelSelectStable(suggestion.targetMember.instanceId, modelSlug, {
+                accountRouting: { mode: "auto", poolId: activeThreadPool.poolId },
+              });
+            },
+            onDismiss: () => {
+              setDismissedSnapBackKey(snapBackKey);
+              onProviderModelSelectStable(
+                currentInstanceId,
+                activeThreadShell.modelSelection.model,
+                {
+                  accountRouting: { mode: "pinned", poolId: activeThreadPool.poolId },
+                },
+              );
+            },
+          },
+          messages,
+        ),
+      ];
+    })();
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
     );
@@ -3268,6 +3473,7 @@ export default function ChatView(props: ChatViewProps) {
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
+        ...snapBackBannerItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
         ...projectCloneItems,
@@ -3281,6 +3487,7 @@ export default function ChatView(props: ChatViewProps) {
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
+      ...snapBackBannerItems,
       ...extensionStatusItems,
       ...usageLimitsItems,
       ...projectCloneItems,
@@ -3600,6 +3807,7 @@ export default function ChatView(props: ChatViewProps) {
   const {
     getModelDisabledReason,
     handleRuntimeModeChangeStable,
+    onAccountRoutingChangeStable,
     onEnvModeChangeStable,
     onProviderModelSelectStable,
     onStartFromOriginChange,
@@ -4646,6 +4854,7 @@ export default function ChatView(props: ChatViewProps) {
                                   onChangeActivePendingUserInputCustomAnswer
                                 }
                                 onProviderModelSelect={onProviderModelSelectStable}
+                                onAccountRoutingChange={onAccountRoutingChangeStable}
                                 onOpenProviderSetup={openProviderSetupStable}
                                 getModelDisabledReason={getModelDisabledReason}
                                 handleRuntimeModeChange={handleRuntimeModeChangeStable}
@@ -4852,6 +5061,9 @@ export default function ChatView(props: ChatViewProps) {
                     providerInstanceId: activeProviderInstanceId,
                     model: activeUsageModel,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+                    accountRouting: activeThreadShell?.accountRouting ?? null,
+                    settings,
+                    projectId: activeProject?.id ?? null,
                     contextWindow: activeContextWindow,
                   }}
                   taskList={detailsTaskList}

@@ -6,6 +6,10 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./localApi": {
+      "types": "./src/localApi.ts",
+      "import": "./src/localApi.ts"
     }
   },
   "scripts": {

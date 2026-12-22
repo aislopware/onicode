@@ -1077,7 +1077,7 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 
 // Known Onicode inventory gates matches, so server-name separators can stay loose. Kiro titles "@onicode/<tool>".
 const ONICODE_MCP_TITLE_CALL =
-  /^(?:@|mcp[-_]{1,2})?onicode[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
+  /^(?:@|mcp[-_]{1,2})?onicode[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
 const ONICODE_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
@@ -1086,7 +1086,7 @@ const ONICODE_MCP_COMMAND_PROXY_ARGS =
   /^\s+(?<name>[A-Za-z0-9_.-]+)(?:\s+--arguments(?:=|\s+)(?<arguments>[\s\S]*))?$/;
 
 const ONICODE_MCP_TITLE_SUFFIX_CALL =
-  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(onicode[-_ ]?code MCP Server\)(?::|$)|[-_.]onicode[-_ ]?code$)/i;
+  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(onicode MCP Server\)(?::|$)|[-_.]onicode$)/i;
 
 /**
  * glm and Kimi use bare names. Kimi appends streamed JSON arguments. Require a
@@ -1104,7 +1104,7 @@ function unwrapOniToolCallProxy(
   identity: AcpMcpToolCallIdentity,
   rawInput: Record<string, unknown> | undefined,
 ): AcpMcpToolCallIdentity {
-  if (!/^onicode[-_ ]?code$/i.test(identity.server) || identity.tool !== ONICODE_MCP_TOOL_CALL_PROXY) {
+  if (!/^onicode$/i.test(identity.server) || identity.tool !== ONICODE_MCP_TOOL_CALL_PROXY) {
     return identity;
   }
   // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under `arguments`.
@@ -1177,13 +1177,16 @@ export function extractMcpToolCallIdentity(
     : undefined;
   const metaServerId = typeof meta?.serverId === "string" ? meta.serverId.trim() : "";
   const metaToolName = typeof meta?.toolName === "string" ? meta.toolName.trim() : "";
-  if (/^onicode[-_ ]?code$/i.test(metaServerId) && metaToolName.length > 0) {
+  if (/^onicode$/i.test(metaServerId) && metaToolName.length > 0) {
     if (
       metaToolName === ONICODE_MCP_TOOL_CALL_PROXY ||
       metaToolName.endsWith(`_${ONICODE_MCP_TOOL_CALL_PROXY}`) ||
       metaToolName.endsWith(`.${ONICODE_MCP_TOOL_CALL_PROXY}`)
     ) {
-      return unwrapOniToolCallProxy({ server: "onicode", tool: ONICODE_MCP_TOOL_CALL_PROXY }, rawInput);
+      return unwrapOniToolCallProxy(
+        { server: "onicode", tool: ONICODE_MCP_TOOL_CALL_PROXY },
+        rawInput,
+      );
     }
     for (const knownTool of ONICODE_MCP_TOOL_NAMES) {
       const boundary = metaToolName.length - knownTool.length - 1;
@@ -1200,8 +1203,8 @@ export function extractMcpToolCallIdentity(
   const gooseExtension =
     typeof gooseToolCall?.extensionName === "string" ? gooseToolCall.extensionName.trim() : "";
   const assertsForeignOrigin =
-    (metaServerId.length > 0 && !/^onicode[-_ ]?code$/i.test(metaServerId)) ||
-    (gooseExtension.length > 0 && !/^onicode[-_ ]?code$/i.test(gooseExtension));
+    (metaServerId.length > 0 && !/^onicode$/i.test(metaServerId)) ||
+    (gooseExtension.length > 0 && !/^onicode$/i.test(gooseExtension));
   // goose metadata also tags built-ins; retain their command/file projections instead of classifying as MCP.
   if (assertsForeignOrigin) {
     if (metaServerId.length === 0 || metaToolName.length === 0) return undefined;
@@ -1257,12 +1260,16 @@ export function extractMcpToolCallIdentity(
     ) {
       return { server: "onicode", tool: qualified[2] };
     }
-    if (qualified?.[1] && qualified[2] && !/^onicode[-_ ]?code$/i.test(qualified[1]))
+    if (qualified?.[1] && qualified[2] && !/^onicode$/i.test(qualified[1]))
       return { server: qualified[1], tool: qualified[2] };
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
-    const qualifiedMatch = ONICODE_MCP_TITLE_CALL.exec(name) ?? ONICODE_MCP_TITLE_SUFFIX_CALL.exec(name);
+    const qualifiedMatch =
+      ONICODE_MCP_TITLE_CALL.exec(name) ?? ONICODE_MCP_TITLE_SUFFIX_CALL.exec(name);
     if (qualifiedMatch?.groups?.tool === ONICODE_MCP_TOOL_CALL_PROXY) {
-      return unwrapOniToolCallProxy({ server: "onicode", tool: ONICODE_MCP_TOOL_CALL_PROXY }, rawInput);
+      return unwrapOniToolCallProxy(
+        { server: "onicode", tool: ONICODE_MCP_TOOL_CALL_PROXY },
+        rawInput,
+      );
     }
     const match = qualifiedMatch ?? ONICODE_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
@@ -1299,7 +1306,10 @@ function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined
     heredocEnd = SHELL_HEREDOC_START.exec(line)?.[1];
     for (const match of line.matchAll(ACP_MCP_FALLBACK_CALL)) {
       const tool = match[1];
-      if (tool === undefined || !(ONICODE_MCP_TOOL_NAMES.has(tool) || tool === ONICODE_MCP_TOOL_CALL_PROXY)) {
+      if (
+        tool === undefined ||
+        !(ONICODE_MCP_TOOL_NAMES.has(tool) || tool === ONICODE_MCP_TOOL_CALL_PROXY)
+      ) {
         continue;
       }
       // Arguments may span lines (multi-line JSON), end at the line (a following command), or come

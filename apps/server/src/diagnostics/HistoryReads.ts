@@ -48,9 +48,12 @@ type Observe = (
       ]
 ) => void;
 
-export class HistoryReads extends Context.Reference<Observe | null>("onicode/diagnostics/HistoryReads", {
-  defaultValue: () => null,
-}) {}
+export class HistoryReads extends Context.Reference<Observe | null>(
+  "onicode/diagnostics/HistoryReads",
+  {
+    defaultValue: () => null,
+  },
+) {}
 
 const age = (ms: number) => {
   const days = ms / 86_400_000;

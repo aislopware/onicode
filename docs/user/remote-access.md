@@ -1,55 +1,23 @@
 # Remote access
 
-Drive Onicode from your phone, browser (`app.t3.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
+Drive Onicode from your phone or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
-## T3 Connect (recommended)
+Other devices reach the host over your local network or your [Tailscale](https://tailscale.com) tailnet. Only [mobile notifications](./mobile-notifications.md) pass through a push gateway.
 
-T3 Connect links your host to your other devices without router port-forwarding.
+## Pair over a LAN or private network
 
-- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
-- **CLI / headless host**: Run `onicode up` (or `t3 connect` / `onicode up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `onicode status [--json]`.
-- **Other devices**: Sign in to the same T3 Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
-
-### Add a machine without signing in on it
-
-On the machine you want to add, run this command with a verified email address on your Onicode account. Check the address carefully. Whoever owns it can approve the request and control this machine.
-
-```sh
-t3 connect --for you@example.com
-```
-
-Save the code the command prints. You can close the terminal. In the Onicode desktop app, click the T3 Connect notification to review the request. The machine supplies its own name. Only select **Add machine** if the code matches the one you saved. The background service connects it automatically.
-
-Closing the notification, selecting **Not now**, or rejecting a request mutes join notifications for this account on this desktop for 24 hours. Requests made during that time stay silent. To turn off these notifications, go to **Settings → General → Notifications → T3 Connect join requests**.
-
-To review pending requests on any signed-in device, open your account menu → **T3 Connect**. Requests last up to 7 days and can expire earlier if the list fills up. If your request disappears before you approve it, run the command again and compare the new code.
-
-Run `t3 connect request status` to check progress or `t3 connect request cancel` to withdraw the request. If setup fails after the machine uses your approval, run the command again and approve the new code.
+- **Desktop host**: Set **Settings → Sharing & access → Network access** to **Tailnet only** or **LAN and tailnet** (restarts desktop) and create a one-time pairing link.
+- **CLI host**: Run `onicode up --lan` (background service) or `onicode serve --lan` (foreground), or `--tailnet-only` instead of `--lan` to accept only devices on your tailnet. Then run `onicode pair` to generate a QR code / pairing URL (`onicode://pair` opens directly in the desktop app).
+- **Custom certificate authorities**: On Android, install the CA certificate in Android security settings.
+- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Name your environments
 
 Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `onicode environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
 
-### Approve new devices
-
-By default, any device signed into your T3 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `onicode auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `onicode auth connect-device revoke <code>`.
-
-### More machines with T3 Chat
-
-Free T3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
-
-## Pair over a LAN or private network
-
-- **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
-- **CLI host**: Run `onicode up --lan` (background service) or `onicode serve --lan` (foreground), then run `onicode pair` to generate a QR code / pairing URL (`onicode://pair` opens directly in the desktop app).
-- **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
-- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
-
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). Onicode automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
-
-Routes Onicode finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a Onicode version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH). Onicode automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. Reorder or add routes in **Settings → Environments** (**Add route**).
 
 ### Tailscale HTTPS
 
@@ -57,6 +25,87 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 - **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
 - **CLI**: Run `onicode serve --tailscale-serve` or `onicode pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
+
+### Connect from your tailnet
+
+When a connected machine runs Tailscale, choose **Add environment → Tailscale** to see the
+devices on its tailnet, grouped by owner, with tagged devices last. Devices running an Onicode
+server that answers on its default port, 3773, are marked. On mobile, the list appears in
+**Add environment** once the phone is connected to a machine on the tailnet.
+
+Picking a server with **Tailscale sign-in** on connects right away. For any other server,
+Onicode fills in its address and asks for a pairing code.
+
+To let devices sign in without a code, open **Settings → Sharing & access** on the host and
+turn on **Tailscale sign-in**. Network access must be **Tailnet only** or **LAN and tailnet**.
+On mobile, open the machine under **Settings → Environments** and use the switch under
+**Sharing**. For a command-line host, use either switch from a connected app, or set
+`"tailnetSignIn": true` in its `settings.json` under `~/.onicode/userdata`. Onicode then
+asks Tailscale who each connecting device is and signs in:
+
+- Devices logged in to Tailscale as the same user as the host. A tagged host has no user, so
+  this does not apply to it.
+- Devices your tailnet policy grants the `onicode.com/cap/environment` capability.
+
+A grant also works with Headscale 0.29 and later. For example, to let a group reach tagged
+Onicode hosts read-only:
+
+```json
+"grants": [
+  {
+    "src": ["group:reviewers"],
+    "dst": ["tag:onicode"],
+    "ip": ["tcp:3773"],
+    "app": { "onicode.com/cap/environment": [{ "access": "read" }] }
+  }
+]
+```
+
+`{ "access": "read" }` lets those devices view threads, terminals, and files. Any other value,
+such as `{}`, gives the same permissions as a default pairing code. Sign-in only works when
+the connection arrives over the tailnet itself; `tailscale serve`, and Tailscale running in
+userspace networking mode, hide who is connecting, so those devices still need a pairing
+code. Signed-in devices appear under **Authorized clients**, where you can revoke them.
+
+### Public access
+
+By default, Onicode is only reachable on your machine, local network, or tailnet. To let external
+services or cloud apps reach specific endpoints on an environment, open **Settings → Sharing &
+access** (under **Connections**) on desktop — or **Settings → Environments →** the machine on
+mobile — and use the switches under **Public access**. Both switches are off by default:
+
+- **Public webhooks** publishes `/api/hooks/…` so services on the internet, such as GitHub, can
+  call the webhook addresses of [scheduled tasks](./project-settings.md#webhook-automations) and
+  [workflows](./workflows.md#triggers).
+- **Public agents** publishes `/mcp`, its sign-in endpoints and the one-time upload addresses its
+  tools hand out, so cloud apps, such as ChatGPT and Claude, can connect as
+  [outside agents](./outside-agents.md) and send files. Every app still needs your approval.
+
+Turning either switch on starts [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) at an
+address such as `https://<machine>.<tailnet>.ts.net:8443`. Turning one switch off stops its routes
+immediately; turning both off removes the Funnel route. Nothing else of Onicode's API is ever
+public.
+
+Funnel needs:
+
+- Tailscale installed, running, and logged in on the machine.
+- HTTPS certificates turned on for the tailnet, under **DNS** in the Tailscale admin console.
+- The `funnel` node attribute for this machine in the tailnet policy file, under **Access
+  controls**. Without it Tailscale refuses, and Settings says so.
+- Port 8443 free of other `tailscale serve` or `tailscale funnel` routes on the machine.
+- On Linux, [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)
+  for the user running Onicode (for example, `sudo tailscale set --operator=$USER`).
+
+If public access cannot start, Settings shows why. Fix the cause; Onicode tries again every 30
+seconds. There is no hosted relay: requests sent while the machine is offline or the switch is off
+fail, and nothing is held for later.
+
+A [managed policy](./managed-policy.md#clients) whose `clients` leaves out `remote` keeps public
+access off. A policy with `webhookTasks: false` also blocks **Public webhooks**.
+
+### Machines that are often offline
+
+Onicode learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 
 ### Balance new threads across machines
 
@@ -95,6 +144,90 @@ sudo onicode browser setup
 ```
 
 This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the Onicode server as root (Chrome's sandbox rejects root); if sandboxing is impossible on your host, set `ONICODE_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
+
+## Remote desktop
+
+See and control a machine's whole screen from the desktop app or your phone,
+for the moments an agent's work needs a GUI: a permission prompt, a simulator
+that will not boot, an installer.
+
+On the machine you want to reach, open the Onicode desktop app and turn on
+**Settings → Sharing & access → Remote desktop → Share this screen**. macOS
+asks for Screen Recording, and for Accessibility so viewers can use the mouse
+and keyboard. The setting is per machine and can only be turned on from that
+machine. Keep the app running there; while sharing is on, closing its window on
+macOS hides it instead.
+
+Then, from another device:
+
+- **Desktop:** open the command palette and choose **Open remote desktop**, or
+  use the screen button on the machine's row in **Settings → Environments**.
+  The header has a full screen button; in full screen, hold Esc to leave.
+- **Phone:** **Settings → Environments →** the machine **→ Remote desktop →
+  View screen**.
+
+On a phone the screen works like a laptop trackpad. Your finger moves the
+pointer from wherever it is, and taps click at the pointer, so a small target
+is easy to hit:
+
+| Gesture                        | Result                             |
+| ------------------------------ | ---------------------------------- |
+| Drag with one finger           | Move the pointer                   |
+| Tap                            | Click                              |
+| Tap twice                      | Double-click                       |
+| Tap with two fingers           | Right-click                        |
+| Tap with three fingers         | Middle-click                       |
+| Tap, then touch again and drag | Drag, or select                    |
+| Touch and hold, then drag      | Drag, or select                    |
+| Drag with two fingers          | Scroll                             |
+| Pinch                          | Zoom; the view follows the pointer |
+
+The screen opens zoomed in far enough to read, on the machine's pointer, and
+coming back to a screen returns to where you were reading. The magnifier in
+the toolbar switches between that and the whole screen. Opening the keyboard
+does not resize the picture: it only slides up when the keyboard would cover
+the pointer, and slides back when the keyboard closes.
+
+Turn the phone sideways for a wider picture. The toolbar moves to the side,
+and comes back above the keyboard while you type.
+
+The **⋯** menu switches to **Direct touch**, where a tap clicks under your
+finger, one finger moves the picture, a long press right-clicks, and a long
+press followed by a drag drags, with a magnifier above your finger showing
+what is under it. Two fingers scroll and pinch as before. It
+also has **Paste from this device**, which pastes your phone's clipboard into
+the machine, and the shortcuts a phone cannot type, such as ⌘Tab. The toolbar
+opens the keyboard and has the keys a phone keyboard lacks, through F12;
+⌃ ⌥ ⇧ ⌘ apply to the next key, click or drag. Press one twice to keep it held
+until you press it again.
+
+Things to know:
+
+- The picture travels directly between the two devices, not through the
+  Onicode server, so they need a route to each other: the same network or the
+  same tailnet. A connection that only reaches the server through SSH
+  forwarding or a public HTTPS proxy cannot open the screen.
+- Anyone whose connection may use that machine's terminals can view and
+  control its screen while sharing is on. **Sharing & access** lists who is
+  watching and can disconnect them.
+- Control works on macOS hosts. Windows and Linux hosts share their screen
+  view-only for now.
+- A host with several displays shows one at a time; pick it in the header on
+  desktop or the toolbar on a phone.
+- Shortcuts your own device reserves, such as ⌘Tab, never reach the app. On
+  desktop, send them from the keyboard menu in the header.
+- Text you copy on one side can be pasted on the other. A copy on the shared
+  machine reaches every connected viewer; the desktop app sends its own
+  clipboard when you click into the picture, and a phone sends it when you
+  choose **Paste from this device**. Only text is shared, up to 64,000
+  characters. If macOS on the shared machine asks before apps read the
+  clipboard, **Settings → Sharing & access → Remote desktop** there says so
+  and names the setting to change.
+- A dropped connection, such as a phone moving from Wi-Fi to mobile data,
+  reconnects by itself for up to 30 seconds. If the shared machine ends the
+  session, the viewer stops and offers **Retry**.
+- The shared machine's display stays awake while someone is connected.
+- Sound is not sent.
 
 ## Link another environment
 
@@ -142,8 +275,7 @@ Over a link with less than full access, the thread arrives limited the way that 
 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `onicode auth --help`.
 
-- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `onicode pair`, `onicode auth pairing create`, or `onicode auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from T3 Connect**: Open your account menu → **T3 Connect → Deregister** (or `t3 connect unlink` / `t3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
+- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `onicode pair`, `onicode auth pairing create`, or `onicode auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`). Re-pair with a fresh link to change an existing client's scopes.
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only
@@ -152,4 +284,4 @@ Switch off **Settings → Environments → Local environment** in the desktop ap
 
 ## Troubleshooting
 
-See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.
+Open **Settings → Environments**, select the machine, and choose **Details**: the first failed check names the cause. For MCP connections, see [Outside agents](./outside-agents.md).

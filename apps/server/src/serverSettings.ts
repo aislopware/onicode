@@ -10,6 +10,9 @@ import {
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
+  type ProviderPoolMutationInput,
+  type ProviderPoolMutationResult,
+  type ServerProvider,
   defaultInstanceIdForDriver,
   isProviderDriverKind,
   ProviderDriverKind,
@@ -61,6 +64,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@onicode/shared/serverSettings";
+import { applyProviderPoolMutation } from "@onicode/shared/providerPools";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -211,8 +215,9 @@ export function redactServerSettingsForClient(
 
 const mapObservabilityUrls = (
   observability: ServerSettings["observability"],
-  f: (url: string, key: keyof ServerSettings["observability"]) => string,
+  f: (url: string, key: Exclude<keyof ServerSettings["observability"], "errorReporting">) => string,
 ): ServerSettings["observability"] => ({
+  ...observability,
   otlpTracesUrl: f(observability.otlpTracesUrl, "otlpTracesUrl"),
   otlpMetricsUrl: f(observability.otlpMetricsUrl, "otlpMetricsUrl"),
   otlpLogsUrl: f(observability.otlpLogsUrl, "otlpLogsUrl"),
@@ -415,6 +420,12 @@ export class ServerSettingsService extends Context.Service<
       patch?: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Atomically mutates one provider pool under the settings write lock. */
+    readonly mutateProviderPool?: (
+      mutation: ProviderPoolMutationInput,
+      providers?: ReadonlyArray<ServerProvider>,
+    ) => Effect.Effect<ProviderPoolMutationResult, ServerSettingsError>;
+
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
     readonly updateProjectMcpServer: (
       projectId: ProjectId,
@@ -444,6 +455,36 @@ export class ServerSettingsService extends Context.Service<
     managedPolicy?: ManagedPolicySummary,
   ) => layerTest(overrides, managedPolicy);
 }
+
+/** Applies a pool mutation through `save`, which holds the write lock. */
+const poolMutationWith =
+  (
+    save: (
+      update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>,
+  ) =>
+  (
+    mutation: ProviderPoolMutationInput,
+    providers?: ReadonlyArray<ServerProvider>,
+  ): Effect.Effect<ProviderPoolMutationResult, ServerSettingsError> =>
+    Effect.suspend(() => {
+      let poolId: ProviderPoolMutationResult["poolId"];
+      return save((current) => {
+        const mutated = applyProviderPoolMutation({
+          providerPools: current.providerPools,
+          mutation,
+          providers,
+        });
+        poolId = mutated.poolId;
+        return Effect.succeed({ ...current, providerPools: mutated.providerPools });
+      }).pipe(
+        Effect.map((after) => ({
+          poolId,
+          pool: after.providerPools[poolId] ?? null,
+          providerPools: after.providerPools,
+        })),
+      );
+    }).pipe(Effect.withSpan("ServerSettingsService.mutateProviderPool"));
 
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
@@ -501,6 +542,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
+    mutateProviderPool: poolMutationWith(updateTestSettings),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
@@ -559,20 +601,6 @@ const PersistedServerSettings = Schema.Struct({
 // Parse first and decode second, so a managed policy can fill its defaults in between.
 const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
-
-/**
- * The settings on disk with the managed policy laid over them, read without the service: no
- * database, no write, no legacy migration. A missing or unreadable file reads as the defaults.
- */
-export const readServerSettingsFromDisk = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
-  const fs = yield* FileSystem.FileSystem;
-  const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
-  const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
-  return managed.applyLocks(
-    Option.isNone(raw) ? managed.defaults : decodeSettingsFile(raw.value, managed).settings,
-  );
-}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
 /** Why the server rejects the settings file on disk and runs on defaults, if it does. */
 export const readServerSettingsFileFailure = Effect.gen(function* () {
@@ -722,10 +750,13 @@ function decodeSettingsFile(
           requireConnectDeviceApproval: true,
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
+          enableAgentBrowserUse: false,
+          enableAgentComputerAccess: false,
           defaultRuntimeMode: "approval-required",
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,
           promptSuggestionsEnabled: false,
+          observability: { ...managed.defaults.observability, errorReporting: false },
         };
   return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
 }
@@ -1838,6 +1869,7 @@ const make = Effect.gen(function* () {
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
+    mutateProviderPool: poolMutationWith((update) => updateAndPersistSettings({}, update)),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),

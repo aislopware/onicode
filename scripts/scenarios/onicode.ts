@@ -5,8 +5,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { test as base } from "@e2e-dev/web";
 import {
-  CLIENT_VERSION_HEADER,
-  CLIENT_VERSION_QUERY_PARAM,
   CommandId,
   EnvironmentHttpApi,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -42,7 +40,6 @@ import {
 import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
-import serverPackageJson from "../../apps/server/package.json" with { type: "json" };
 import { APP_DIR, ONICODE_HOME, readDesktopStack } from "../e2e.config.ts";
 import {
   evaluateInMain,
@@ -98,18 +95,8 @@ const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
 
-const SCENARIO_CLIENT_VERSION = serverPackageJson.version;
-
-/** FetchHttpClient that sends Onicode's matching client version header on scenario API calls. */
-export const ScenarioHttpClientLayer: Layer.Layer<HttpClient.HttpClient> = Layer.effect(
-  HttpClient.HttpClient,
-  Effect.map(
-    HttpClient.HttpClient,
-    HttpClient.mapRequest(
-      HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, SCENARIO_CLIENT_VERSION),
-    ),
-  ),
-).pipe(Layer.provide(FetchHttpClient.layer));
+/** The HTTP client scenario API calls use. */
+export const ScenarioHttpClientLayer = FetchHttpClient.layer;
 
 const decodeLaunchedCli = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -174,7 +161,6 @@ const makeMcpClient = Effect.fn("scenario.makeMcpClient")(function* (
   const requestHeaders = () => ({
     accept: "application/json, text/event-stream",
     authorization,
-    [CLIENT_VERSION_HEADER]: SCENARIO_CLIENT_VERSION,
     ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
     ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
   });
@@ -304,7 +290,7 @@ const connectRpc = Effect.fn("scenario.connectRpc")(function* (origin: string, t
     RpcClient.layerProtocolSocket().pipe(
       Layer.provide(
         Socket.layerWebSocket(
-          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(SCENARIO_CLIENT_VERSION)}&wsTicket=${encodeURIComponent(ticket)}`,
+          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
         ),
       ),
       Layer.provide(RpcSerialization.layerJson),

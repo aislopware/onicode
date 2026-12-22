@@ -1,3 +1,21 @@
+import * as BrowserUseDriver from "./browserUse/BrowserUseDriver.ts";
+import * as BrowserUseService from "./browserUse/BrowserUseService.ts";
+import * as BrowserUseSessionReactor from "./browserUse/BrowserUseSessionReactor.ts";
+import * as ComputerDriver from "./computer/ComputerDriver.ts";
+import * as ComputerService from "./computer/ComputerService.ts";
+import * as PushActivityRelay from "./peer/PushActivityRelay.ts";
+import * as PreviewCdpBridge from "./preview/PreviewCdpBridge.ts";
+import * as PoolHealthTracker from "./provider/PoolHealthTracker.ts";
+import * as ProviderPoolResetSniper from "./provider/ProviderPoolResetSniper.ts";
+import * as ProviderPoolRouter from "./provider/ProviderPoolRouter.ts";
+import * as PublicAccess from "./publicAccess/PublicAccess.ts";
+import * as PushDevices from "./push/PushDevices.ts";
+import * as PushGatewayClient from "./push/PushGatewayClient.ts";
+import * as PushHttp from "./push/http.ts";
+import * as PushNotifications from "./push/PushNotifications.ts";
+import * as PushSigningKey from "./push/PushSigningKey.ts";
+import * as RemoteDesktop from "./remoteDesktop/RemoteDesktop.ts";
+import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import type { RelayManagedEndpointRuntimeConfig } from "@onicode/contracts/relay";
@@ -29,7 +47,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -41,7 +58,7 @@ import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import * as ServerConfig from "./config.ts";
 import packageJson from "../package.json" with { type: "json" };
-import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
+import { layerUntracedRequests, withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import {
   exemptLongUploadsFromRequestTimeout,
@@ -210,14 +227,9 @@ import * as HeldHooksWaker from "./relay/HeldHooksWaker.ts";
 import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
-  relayHookBaseUrl,
   ScheduledTaskWebhookOrigin,
+  WEBHOOK_ROUTE_PREFIX,
 } from "./scheduledTasks/ScheduledTaskService.ts";
-import {
-  CLOUD_ENDPOINT_RUNTIME_CONFIG,
-  decodeRuntimeConfig,
-  RELAY_URL_SECRET,
-} from "./cloud/config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
@@ -283,7 +295,7 @@ import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@onicode/shared/Net";
 import * as RelayClient from "@onicode/shared/relayClient";
-import { manageTailscaleServe } from "@onicode/tailscale";
+import { layerTailscaleFunnel, manageTailscaleServe } from "@onicode/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -422,7 +434,7 @@ const layerHttpServer = Layer.unwrap(
       authPolicy: EnvironmentAuthPolicy.resolveServerAuthPolicy(config),
       host: config.host,
       tailscaleServeEnabled: config.tailscaleServeEnabled,
-      privateNetworkOnly: config.privateNetworkOnly,
+      privateNetworkOnly: config.privateNetworkOnly || config.tailnetOnly,
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
@@ -435,7 +447,9 @@ const layerHttpServer = Layer.unwrap(
           ),
           () => Ref.getUnsafe(migrationProgress.current),
         );
-        if (config.privateNetworkOnly) {
+        if (config.tailnetOnly) {
+          runSync(closeNonPrivateNetworkConnections(server, "tailnet"));
+        } else if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
         }
         httpServer = server;
@@ -609,6 +623,18 @@ const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(layerPortScanner),
 );
 
+const layerComputer = ComputerService.layer.pipe(
+  Layer.provide(ComputerDriver.layer),
+  Layer.provide(layerServerSettings),
+);
+
+const layerBrowserUse = BrowserUseService.layer.pipe(
+  Layer.provide(BrowserUseDriver.layer),
+  Layer.provide(PreviewCdpBridge.layer),
+  Layer.provide(PreviewBrowser.layer),
+  Layer.provide(layerServerSettings),
+);
+
 const layerDevice = DeviceService.layer.pipe(
   Layer.provide(layerServerSettings),
   Layer.provide(ProcessRunner.layer),
@@ -664,28 +690,21 @@ const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   ),
 );
 
+// One shared value: a second build would hold its own status and never see Funnel come on.
+const layerPublicAccessState = PublicAccess.layer.pipe(
+  Layer.provide(Layer.mergeAll(ManagedPolicy.layer, layerServerSettings)),
+);
+
+// Hooks reach this machine through Tailscale Funnel, where t3code goes through its relay.
 const layerScheduledTaskWebhookOrigin = Layer.effect(
   ScheduledTaskWebhookOrigin,
   Effect.gen(function* () {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
-    return Effect.gen(function* () {
-      const [relayUrl, tunnelConfig] = yield* Effect.all([
-        secrets.get(RELAY_URL_SECRET),
-        secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-      ]).pipe(Effect.orElseSucceed(() => [Option.none(), Option.none()] as const));
-      if (Option.isNone(relayUrl) || Option.isNone(tunnelConfig)) {
-        return { relayHookBaseUrl: null };
-      }
-      const config = decodeRuntimeConfig(new TextDecoder().decode(tunnelConfig.value));
-      return {
-        relayHookBaseUrl: relayHookBaseUrl({
-          relayUrl: new TextDecoder().decode(relayUrl.value),
-          tunnelName: Option.isSome(config) ? config.value.tunnelName : undefined,
-        }),
-      };
-    });
+    const access = yield* PublicAccess.PublicAccess;
+    return Effect.map(access.webhookOrigin, (origin) => ({
+      relayHookBaseUrl: origin === null ? null : `${origin}${WEBHOOK_ROUTE_PREFIX}`,
+    }));
   }),
-);
+).pipe(Layer.provide(layerPublicAccessState));
 
 const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(
@@ -736,6 +755,10 @@ const layerThreadSettlementWorker = Layer.effectDiscard(
 const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
+
+const layerBrowserUseSessionWorker = Layer.effectDiscard(
+  BrowserUseSessionReactor.make.pipe(Effect.flatMap((reactor) => reactor.start())),
+);
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -801,6 +824,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
+  layerBrowserUseSessionWorker,
   StorageCleanup.layer.pipe(
     Layer.provide(Layer.merge(ProjectionStoreV2.layer, ThreadCommandExecutor.layer)),
   ),
@@ -842,7 +866,21 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* PushNotifications.PushNotifications;
+      yield* service.start();
+    }),
+  ).pipe(
+    Layer.provideMerge(PushNotifications.layer),
+    // The same links the routes below use, by layer memoization.
+    Layer.provide(PushActivityRelay.layer.pipe(Layer.provide(PeerLinks.layer))),
+    Layer.provide(PushGatewayClient.layer),
+    Layer.provide(PushSigningKey.layer),
+    Layer.provide(PushDevices.layer),
+  ),
   ProviderUsageLimitsIngestion.layer,
+  ProviderPoolResetSniper.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
@@ -875,7 +913,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
-  Layer.provideMerge(MilestoneHub.layer),
+  Layer.provideMerge(
+    Layer.merge(
+      MilestoneHub.layer,
+      ProviderPoolRouter.layer.pipe(Layer.provide(ProviderHostLive.layer)),
+    ),
+  ),
   Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
@@ -890,14 +933,27 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
-  Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerTerminal,
+      layerPreview,
+      layerDevice,
+      layerComputer,
+      layerBrowserUse,
+      RemoteDesktop.layer,
+    ),
+  ),
   Layer.provideMerge(HistoryReads.layer.pipe(Layer.provideMerge(layerPersistence))),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(ProviderRegistry.layer),
+  // Below ProviderRegistry so snapshots carry each account's pool health.
   Layer.provideMerge(
-    ProviderInstanceRegistryHydration.layer.pipe(
-      Layer.provide(SqlitePersistence.layerConfig),
-      Layer.provide(layerNativeTelemetry),
+    Layer.mergeAll(
+      PoolHealthTracker.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+      ProviderInstanceRegistryHydration.layer.pipe(
+        Layer.provide(SqlitePersistence.layerConfig),
+        Layer.provide(layerNativeTelemetry),
+      ),
     ),
   ),
   // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
@@ -952,6 +1008,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
   ),
   Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(layerPublicAccessState),
   Layer.provideMerge(
     Layer.mergeAll(
       CloudCliTokenManager.layer.pipe(
@@ -1003,6 +1060,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
+      Layer.provide(PushHttp.layer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
@@ -1016,6 +1074,7 @@ const layerMakeRoutes = Layer.mergeAll(
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
+    PreviewCdpBridge.layerBackend,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
@@ -1075,7 +1134,15 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
     ),
   ),
-  Layer.provide(PreviewBrowser.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      PreviewBrowser.layer,
+      // The instance browser use hands its sessions, by layer memoization.
+      PreviewCdpBridge.layer,
+      // Tailnet devices and sign-in, shared by the descriptor, /oauth/token and WebSocket.
+      TailnetAccess.layer,
+    ),
+  ),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(
     Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
@@ -1204,10 +1271,13 @@ const layerMakeServer = Layer.unwrap(
               if (typeof address === "string" || !("port" in address)) {
                 return false;
               }
+              const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
               return yield* manageTailscaleServe({
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),
+                onProblem: (message) =>
+                  receiver.reportTailscaleServeProblem(message).pipe(Effect.ignore),
               });
             }).pipe(
               Effect.onExit((exit) =>
@@ -1217,6 +1287,28 @@ const layerMakeServer = Layer.unwrap(
           }),
         ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
+    // Funnel forwards only to this listener, never to the main one, whose loopback trust it would
+    // otherwise inherit. It hands the main router only the public paths, as public requests, and
+    // follows the public access settings from activation until shutdown.
+    const mainRouter = yield* Deferred.make<HttpRouter.HttpRouter>();
+    const layerCaptureRouter = Layer.effectDiscard(
+      HttpRouter.HttpRouter.pipe(Effect.flatMap((router) => Deferred.succeed(mainRouter, router))),
+    );
+    const layerPublicAccess = Layer.effectDiscard(
+      Effect.forkScoped(
+        Effect.gen(function* () {
+          yield* awaitActivation;
+          // Taken after the build, so every global middleware is in it. Route failures are
+          // untyped there; as defects the server still answers them with a 500.
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context
+          const app = (yield* Deferred.await(mainRouter)).asHttpEffect().pipe(Effect.orDie);
+          // Traced like the main listener, so no span holds a webhook token.
+          yield* PublicAccess.run(app).pipe(Effect.provide(layerUntracedRequests));
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("Public access stopped", { cause })),
+        ),
+      ),
+    );
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
@@ -1452,10 +1544,13 @@ const layerMakeServer = Layer.unwrap(
       ).pipe(Effect.asVoid),
     }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
 
-    const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
-      disableLogger: !config.logWebSocketEvents,
-      routerConfig: HTTP_ROUTER_CONFIG,
-    }).pipe(
+    const layerRoutes = HttpRouter.serve(
+      Layer.merge(layerMakeRoutes, layerCaptureRouter).pipe(Layer.provide(layerLauncher)),
+      {
+        disableLogger: !config.logWebSocketEvents,
+        routerConfig: HTTP_ROUTER_CONFIG,
+      },
+    ).pipe(
       withUntracedRequests,
       withRootRequestSpans,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
@@ -1468,14 +1563,16 @@ const layerMakeServer = Layer.unwrap(
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerCloudDesiredLinkReconcile,
+      layerPublicAccess,
       HeapSnapshot.layer,
     );
 
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+      Layer.provide(layerTailscaleFunnel),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
-      Layer.merge(layerTailscaleServe),
+      Layer.merge(layerTailscaleServe.pipe(Layer.provide(layerDesktopTelemetryReceiver))),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(
         McpGateway.layer.pipe(

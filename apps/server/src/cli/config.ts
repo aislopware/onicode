@@ -6,7 +6,10 @@ import {
   type SignalExport,
 } from "@onicode/shared/observability";
 import * as OtelEnvironment from "@onicode/shared/otelEnvironment";
-import { parsePersistedServerObservabilitySettings } from "@onicode/shared/serverSettings";
+import {
+  noPersistedServerObservabilitySettings,
+  parsePersistedServerObservabilitySettings,
+} from "@onicode/shared/serverSettings";
 import { DesktopBackendBootstrap } from "@onicode/contracts";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
@@ -138,6 +141,10 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   lan: Config.Boolean("ONICODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  tailnetOnly: Config.Boolean("ONICODE_TAILNET_ONLY").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
 });
 
 const DevAuthTokenConfig = Config.Redacted("ONICODE_DEV_AUTH_TOKEN").pipe(
@@ -174,6 +181,7 @@ export interface CliServerFlags {
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
   readonly lan: Option.Option<boolean>;
+  readonly tailnetOnly: Option.Option<boolean>;
 }
 
 export interface CliAuthLocationFlags {
@@ -196,11 +204,12 @@ const resolveOptionPrecedence = <Value>(
 
 const loadPersistedObservabilitySettings = Effect.fn(function* (settingsPath: string) {
   const fs = yield* FileSystem.FileSystem;
-  const exists = yield* fs.exists(settingsPath).pipe(Effect.orElseSucceed(() => false));
+  const exists = yield* fs.exists(settingsPath).pipe(Effect.orElseSucceed(() => true));
   if (!exists) {
-    return { otlpTracesUrl: undefined, otlpMetricsUrl: undefined, otlpLogsUrl: undefined };
+    return noPersistedServerObservabilitySettings;
   }
 
+  // An unreadable file parses as invalid, which keeps error reporting off.
   const raw = yield* fs.readFileString(settingsPath).pipe(Effect.orElseSucceed(() => ""));
   return parsePersistedServerObservabilitySettings(raw);
 });
@@ -248,6 +257,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     tailscaleServeEnabled: flags.tailscaleServeEnabled ?? Option.none(),
     tailscaleServePort: flags.tailscaleServePort ?? Option.none(),
     lan: flags.lan ?? Option.none(),
+    tailnetOnly: flags.tailnetOnly ?? Option.none(),
   } satisfies CliServerFlags;
   const bootstrapFd = Option.getOrUndefined(normalizedFlags.bootstrapFd) ?? env.bootstrapFd;
   const bootstrapEnvelope =
@@ -400,8 +410,16 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
           Effect.map((launcher) => launcher.managed),
           Effect.orElseSucceed(() => false),
         ));
+  const tailnetOnly = Option.getOrElse(
+    resolveOptionPrecedence(
+      normalizedFlags.tailnetOnly,
+      Option.fromUndefinedOr(env.tailnetOnly),
+      Option.fromUndefinedOr(bootstrap?.tailnetOnly),
+    ),
+    () => false,
+  );
   const host = Option.getOrElse(explicitHost, () =>
-    privateNetworkOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
+    privateNetworkOnly || tailnetOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
   );
   const port = yield* Option.match(
     resolveOptionPrecedence(
@@ -469,6 +487,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     otlpTracesExport: traces?.export ?? signalExport,
     otlpMetricsExport: metrics?.export ?? signalExport,
     otlpLogsExport: logs?.export ?? signalExport,
+    errorReportingEnabled: persistedObservabilitySettings.errorReporting,
     ...(traces !== undefined ? { otlpTracesSource: traces.source } : {}),
     ...(traces?.variable !== undefined ? { otlpTracesVariable: traces.variable } : {}),
     ...(metrics !== undefined ? { otlpMetricsSource: metrics.source } : {}),
@@ -484,6 +503,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     serverTracePath,
     host,
     ...(privateNetworkOnly ? { privateNetworkOnly } : {}),
+    ...(tailnetOnly ? { tailnetOnly } : {}),
     staticDir,
     devUrl,
     ...(devAuthToken === undefined ? {} : { devAuthToken }),
@@ -529,6 +549,7 @@ export const resolveCliAuthConfig = (
       tailscaleServeEnabled: Option.none(),
       tailscaleServePort: Option.none(),
       lan: Option.none(),
+      tailnetOnly: Option.none(),
     },
     cliLogLevel,
     options,

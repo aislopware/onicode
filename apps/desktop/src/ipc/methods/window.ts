@@ -13,6 +13,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   REMOTE_CAPABLE_EDITOR_IDS,
   SystemSettingsPaneSchema,
+  type SystemSettingsPane,
   type DesktopEnvironmentBootstrap,
   type PickedThemeFile,
 } from "@onicode/contracts";
@@ -54,6 +55,7 @@ import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
+import { developerToolsGranted } from "../../permissions/DeveloperToolsPermission.ts";
 import { m } from "../../i18n/messages.ts";
 import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
 import * as IpcChannels from "../channels.ts";
@@ -556,6 +558,13 @@ export const writeClipboardPng = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const systemPermissionCheck = Effect.fn("desktop.ipc.window.systemPermissionCheck")(function* (
+  pane: SystemSettingsPane,
+) {
+  if (pane === "developer-tools") return developerToolsGranted;
+  return yield* safariPermissionCheck;
+});
+
 export const openSystemSettings = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL,
   payload: SystemSettingsPaneSchema,
@@ -568,7 +577,7 @@ export const openSystemSettings = DesktopIpc.makeIpcMethod({
     const opened = yield* shell.openSystemSettings(pane);
     if (opened && environment.isPackaged) {
       const permissions = yield* MacPermissions.MacPermissions;
-      const isGranted = yield* safariPermissionCheck;
+      const isGranted = yield* systemPermissionCheck(pane);
       yield* permissions.showHelper(pane, owner, isGranted);
     }
     return opened;
@@ -759,10 +768,10 @@ export const checkSystemPermission = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL,
   payload: SystemSettingsPaneSchema,
   result: Schema.Boolean,
-  handler: Effect.fn("desktop.ipc.window.checkSystemPermission")(function* () {
+  handler: Effect.fn("desktop.ipc.window.checkSystemPermission")(function* (pane) {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     if (environment.platform !== "darwin") return false;
-    const check = yield* safariPermissionCheck;
+    const check = yield* systemPermissionCheck(pane);
     return yield* Effect.promise(check);
   }),
 });

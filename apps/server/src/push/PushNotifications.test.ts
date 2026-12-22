@@ -281,7 +281,7 @@ const setup = Effect.fn(function* (options?: {
           label: "mac-mini",
           platform: { os: "darwin", arch: "arm64" },
           serverVersion: "0.0.0-test",
-          capabilities: {},
+          capabilities: { repositoryIdentity: true },
         }),
       }),
       Layer.mock(ProjectService.ProjectService)({

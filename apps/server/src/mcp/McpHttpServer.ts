@@ -1945,6 +1945,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
  * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
  * Calls are never gated, and every other client lists everything except `tool_search`/`tool_call`.
+ * No session lists a tool `McpToolExposure.isWithheld` from it.
  */
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
@@ -1953,6 +1954,9 @@ const layerDeferredListing = McpServer.visibility(
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+      if (Option.isSome(scope) && McpToolExposure.isWithheld(scope.value.capabilities, target)) {
+        return false;
+      }
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (
         providerSessionId !== undefined &&
@@ -1996,7 +2000,7 @@ const webhookPrincipal = Effect.serviceOption(McpInvocationContext.McpInvocation
   }),
 );
 
-/** Webhooks reach public addresses only, through a client pinned to the address it checked. */
+/** Webhooks reach public https, private/LAN and Tailscale addresses through a DNS-checked client. */
 const layerWebhookTransport = Layer.unwrap(
   Effect.gen(function* () {
     const transport = McpWebhookTransport.make(yield* McpWebhookTransport.allowedHosts);

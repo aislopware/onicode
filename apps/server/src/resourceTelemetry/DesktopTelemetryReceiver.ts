@@ -191,6 +191,9 @@ export class DesktopTelemetryReceiver extends Context.Service<
     ) => Effect.Effect<void, DesktopTelemetryControlError>;
     /** Tells the desktop parent that the server accepts requests, so it can skip readiness polling. */
     readonly announceServerReady: Effect.Effect<void, DesktopTelemetryControlError>;
+    readonly reportTailscaleServeProblem: (
+      message: string,
+    ) => Effect.Effect<void, DesktopTelemetryControlError>;
     readonly requestDesktopUpdate: (
       requestId: string,
       target?: DesktopUpdateTarget,
@@ -748,6 +751,11 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     announceServerReady: sendControlMessage({ version: 1, type: "serverReady" }).pipe(
       Effect.withSpan("DesktopTelemetryReceiver.announceServerReady"),
     ),
+    reportTailscaleServeProblem: Effect.fn("DesktopTelemetryReceiver.reportTailscaleServeProblem")(
+      function (message) {
+        return sendControlMessage({ version: 1, type: "tailscaleServeProblem", message });
+      },
+    ),
     requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(
       function (requestId, target) {
         return sendControlMessage({
@@ -825,6 +833,11 @@ export const layerTest = (
         return Effect.void;
       }),
       announceServerReady: Effect.void,
+      reportTailscaleServeProblem: Effect.fn(
+        "DesktopTelemetryReceiver.reportTailscaleServeProblem",
+      )(function () {
+        return Effect.void;
+      }),
       requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(function () {
         return Effect.void;
       }),

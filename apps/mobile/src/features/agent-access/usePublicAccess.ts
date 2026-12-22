@@ -3,9 +3,8 @@ import type { EnvironmentId } from "@onicode/contracts";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { publicMcpUrl } from "./agentAccess.logic";
 
-/** An environment's two public-access settings, Funnel's status, and the public MCP URL. */
+/** An environment's two public-access settings and Funnel's status. */
 export function usePublicAccess(environmentId: EnvironmentId) {
   const settingsAtom = serverEnvironment.settingsValueAtom(environmentId);
   const webhooks = useAtomValue(
@@ -16,5 +15,5 @@ export function usePublicAccess(environmentId: EnvironmentId) {
   const status =
     useEnvironmentQuery(serverEnvironment.publicAccessStatus({ environmentId, input: {} })).data ??
     null;
-  return { webhooks, agents, status, mcpUrl: publicMcpUrl(agents, status) };
+  return { webhooks, agents, status };
 }

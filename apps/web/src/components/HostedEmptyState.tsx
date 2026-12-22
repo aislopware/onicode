@@ -1,4 +1,3 @@
-import { useAuth } from "@clerk/react";
 import type { EnvironmentId } from "@onicode/contracts";
 import { Link } from "@tanstack/react-router";
 import { T } from "gt-react";
@@ -11,6 +10,7 @@ import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { InstallOniCommands } from "./InstallOniCommands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
+import { useAuth } from "./clerk/useAuth";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
 import { Button } from "./ui/button";
@@ -92,7 +92,7 @@ function T3ConnectSteps() {
         )}
       </SetupStep>
       <SetupStep number={2}>
-        <RunOnComputer command="t3 connect" />
+        <RunOnComputer command="onicode connect" />
         {isSignedIn ? (
           <div className="mt-4 space-y-1.5">
             <CloudEnvironmentConnectRows

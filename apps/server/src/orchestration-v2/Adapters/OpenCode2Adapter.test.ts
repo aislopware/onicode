@@ -1709,43 +1709,45 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("moves session on worktree change and forgets thread when deleted outside Onicode", () =>
-    Effect.gen(function* () {
-      const target = "/work/opencode2-feature";
-      const h = yield* openHarness(
-        withInstructions([
-          ...opening,
-          ...dirModels(target),
-          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-          ...openRequests(),
-          ...req("session.move", { sessionID: SESSION, directory: target }),
-          ...req(
-            "session.prompt",
-            { sessionID: SESSION, text: "<any>" },
-            {
-              status: 404,
-              body: {
-                _tag: "SessionNotFoundError",
-                sessionID: SESSION,
-                message: `Session not found: ${SESSION}`,
+  it.effect(
+    "moves session on worktree change and forgets thread when deleted outside Onicode",
+    () =>
+      Effect.gen(function* () {
+        const target = "/work/opencode2-feature";
+        const h = yield* openHarness(
+          withInstructions([
+            ...opening,
+            ...dirModels(target),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...openRequests(),
+            ...req("session.move", { sessionID: SESSION, directory: target }),
+            ...req(
+              "session.prompt",
+              { sessionID: SESSION, text: "<any>" },
+              {
+                status: 404,
+                body: {
+                  _tag: "SessionNotFoundError",
+                  sessionID: SESSION,
+                  message: `Session not found: ${SESSION}`,
+                },
               },
-            },
-          ),
-        ]),
-      );
-      const thread = yield* h.ensureThread({
-        existingProviderThread: baseProviderThread(yield* DateTime.now),
-        runtimePolicy: policy("full-access", target),
-      });
-      yield* thread.startTurn("hi").pipe(Effect.ignore);
-      assert.deepInclude(yield* h.awaitEventOf("turn.terminal"), {
-        status: "failed",
-        threadDisposition: "broken",
-      });
-      const again = yield* thread.startTurn("hi").pipe(Effect.flip);
-      assert.equal(again._tag, "ProviderAdapterProtocolError");
-      assert.include(again.message, "not registered");
-    }),
+            ),
+          ]),
+        );
+        const thread = yield* h.ensureThread({
+          existingProviderThread: baseProviderThread(yield* DateTime.now),
+          runtimePolicy: policy("full-access", target),
+        });
+        yield* thread.startTurn("hi").pipe(Effect.ignore);
+        assert.deepInclude(yield* h.awaitEventOf("turn.terminal"), {
+          status: "failed",
+          threadDisposition: "broken",
+        });
+        const again = yield* thread.startTurn("hi").pipe(Effect.flip);
+        assert.equal(again._tag, "ProviderAdapterProtocolError");
+        assert.include(again.message, "not registered");
+      }),
   );
 
   it.effect.each([
@@ -2553,48 +2555,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each(["html_preview", "mcp__acme__edit_document", "oniu-1a2b3c4d-github_search_issues"])(
-    "keeps MCP %s as a dynamic tool through its lifecycle",
-    (toolName) =>
-      Effect.gen(function* () {
-        const name = toolName === "html_preview" ? `onicode-web_${toolName}` : toolName;
-        const input = { html: "<p>Preview</p>" };
-        const { harness, thread } = yield* openResumed([
-          ...promptSeq(),
-          ...toolOk(
-            "call-wait",
-            name,
-            input,
-            [
-              { type: "text", text: "Reviewed" },
-              { type: "file", uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" },
-            ],
-            {},
-            true,
-          ),
-          execOk(),
-        ]);
-        yield* thread.turn("hi");
-        const items = harness
-          .eventsOf("turn_item.updated")
-          .flatMap((e) =>
-            e.turnItem.nativeItemRef?.nativeId?.endsWith("call-wait") ? [e.turnItem] : [],
-          );
-        assert.deepEqual(
-          items.map((i) => [i.type, i.status]),
+  it.effect.each([
+    "html_preview",
+    "mcp__acme__edit_document",
+    "oniu-1a2b3c4d-github_search_issues",
+  ])("keeps MCP %s as a dynamic tool through its lifecycle", (toolName) =>
+    Effect.gen(function* () {
+      const name = toolName === "html_preview" ? `onicode-web_${toolName}` : toolName;
+      const input = { html: "<p>Preview</p>" };
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        ...toolOk(
+          "call-wait",
+          name,
+          input,
           [
-            ["dynamic_tool", "running"],
-            ["dynamic_tool", "running"],
-            ["dynamic_tool", "completed"],
+            { type: "text", text: "Reviewed" },
+            { type: "file", uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" },
           ],
+          {},
+          true,
+        ),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      const items = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) =>
+          e.turnItem.nativeItemRef?.nativeId?.endsWith("call-wait") ? [e.turnItem] : [],
         );
-        const last = items.at(-1);
-        assert.equal(last?.type === "dynamic_tool" ? last.toolName : null, name);
-        assert.deepEqual(last?.type === "dynamic_tool" ? last.input : null, input);
-        assert.deepEqual(toolOutputImages(last?.type === "dynamic_tool" ? last.output : null), [
-          { mimeType: "image/png", data: "iVBORw0KGgo=" },
-        ]);
-      }),
+      assert.deepEqual(
+        items.map((i) => [i.type, i.status]),
+        [
+          ["dynamic_tool", "running"],
+          ["dynamic_tool", "running"],
+          ["dynamic_tool", "completed"],
+        ],
+      );
+      const last = items.at(-1);
+      assert.equal(last?.type === "dynamic_tool" ? last.toolName : null, name);
+      assert.deepEqual(last?.type === "dynamic_tool" ? last.input : null, input);
+      assert.deepEqual(toolOutputImages(last?.type === "dynamic_tool" ? last.output : null), [
+        { mimeType: "image/png", data: "iVBORw0KGgo=" },
+      ]);
+    }),
   );
 
   it.effect.each(["completed", "error", "cancelled"] as const)(
@@ -3147,7 +3151,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     (external) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "onicode oc2 #images-" });
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "onicode oc2 #images-",
+        });
         const [screenshot, chart, missing, unsupported] = [
           imgAttach("12345678", "screen shot.png"),
           imgAttach("abcdefab", "chart.webp", "image/webp"),

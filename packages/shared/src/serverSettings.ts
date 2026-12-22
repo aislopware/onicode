@@ -30,6 +30,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
+import { mergeProviderPoolsPreservingV2 } from "./providerPools.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
@@ -45,6 +46,16 @@ const ServerObservabilitySettingsJson = fromLenientJson(
 );
 const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
+);
+// Consent decodes on its own, so an invalid OTLP field cannot undo an opt-out.
+const decodeErrorReportingJson = Schema.decodeUnknownOption(
+  fromLenientJson(
+    Schema.Struct({
+      observability: Schema.optionalKey(
+        Schema.Struct({ errorReporting: Schema.optionalKey(Schema.Boolean) }),
+      ),
+    }),
+  ),
 );
 
 export function isModelSelectionProviderEnabled(
@@ -184,7 +195,15 @@ export interface PersistedServerObservabilitySettings {
   readonly otlpTracesUrl: string | undefined;
   readonly otlpMetricsUrl: string | undefined;
   readonly otlpLogsUrl: string | undefined;
+  readonly errorReporting: boolean;
 }
+
+export const noPersistedServerObservabilitySettings: PersistedServerObservabilitySettings = {
+  otlpTracesUrl: undefined,
+  otlpMetricsUrl: undefined,
+  otlpLogsUrl: undefined,
+  errorReporting: true,
+};
 
 function normalizePersistedServerSettingString(
   value: string | null | undefined,
@@ -199,7 +218,7 @@ function extractPersistedServerObservabilitySettings(input: {
     readonly otlpMetricsUrl?: string;
     readonly otlpLogsUrl?: string;
   };
-}): PersistedServerObservabilitySettings {
+}): Omit<PersistedServerObservabilitySettings, "errorReporting"> {
   return {
     otlpTracesUrl: normalizePersistedServerSettingString(input.observability?.otlpTracesUrl),
     otlpMetricsUrl: normalizePersistedServerSettingString(input.observability?.otlpMetricsUrl),
@@ -211,10 +230,16 @@ export function parsePersistedServerObservabilitySettings(
   raw: string,
 ): PersistedServerObservabilitySettings {
   const decoded = decodeServerObservabilitySettingsJson(raw);
-  if (Option.isSome(decoded)) {
-    return extractPersistedServerObservabilitySettings(decoded.value);
-  }
-  return { otlpTracesUrl: undefined, otlpMetricsUrl: undefined, otlpLogsUrl: undefined };
+  const errorReporting = Option.match(decodeErrorReportingJson(raw), {
+    onNone: () => false,
+    onSome: (settings) => settings.observability?.errorReporting ?? true,
+  });
+  return {
+    ...(Option.isSome(decoded)
+      ? extractPersistedServerObservabilitySettings(decoded.value)
+      : noPersistedServerObservabilitySettings),
+    errorReporting,
+  };
 }
 
 function shouldReplaceTextGenerationModelSelection(
@@ -434,6 +459,7 @@ export function applyServerSettingsPatch(
     backgroundActivity,
     worktreeCleanup: worktreeCleanupPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
+    providerPools: providerPoolsPatch,
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
@@ -677,6 +703,11 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }
+      : {}),
+    ...(providerPoolsPatch !== undefined
+      ? {
+          providerPools: mergeProviderPoolsPreservingV2(current.providerPools, providerPoolsPatch),
+        }
       : {}),
     ...(usageLimitSourcesPatch !== undefined
       ? {

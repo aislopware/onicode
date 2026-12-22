@@ -21,6 +21,8 @@ const DIAGNOSTIC_EXPLANATIONS: Record<TailscaleStderrDiagnostic, string | undefi
   "not-running": "Tailscale is not running; start it and try again",
   "permission-denied": "permission denied — `tailscale serve` may need elevated privileges",
   "unsupported-target": "this Tailscale install can only proxy to localhost",
+  "https-disabled": "HTTPS is not enabled on this tailnet",
+  "funnel-not-allowed": "this node is not allowed to use Funnel",
   unknown: undefined,
 };
 

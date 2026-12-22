@@ -5,8 +5,11 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  AuthAccessWriteScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  TAILNET_APP_CAPABILITY,
   type EnvironmentId,
   type ServerProvider,
 } from "@onicode/contracts";
@@ -33,6 +36,7 @@ import { useRemoteConnections } from "../../state/use-remote-environment-registr
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
+import { PublicAccessSection } from "./PublicAccessSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -76,6 +80,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const updateServer = useAtomCommand(serverEnvironment.updateServer);
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [connectionExpanded, setConnectionExpanded] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const pendingRef = useRef(false);
@@ -101,6 +106,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     ) ?? false;
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canWriteAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   // Provider updates run concurrently on the server; only environment-wide actions wait for them.
   const providerUpdateBlocked = !connected || pending !== null || running;
   const busy = providerUpdateBlocked || providerBusy || updatingProviders.size > 0;
@@ -361,6 +368,36 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   ) : null}
                 </SettingsSection>
+                <SettingsSection title={gt`Sharing`}>
+                  <SettingsSwitchRow
+                    label={gt`Tailscale sign-in`}
+                    subtitle={gt`Devices signed in to Tailscale as this machine's user, and devices your tailnet policy grants ${{ capability: TAILNET_APP_CAPABILITY }}, connect without a pairing code.`}
+                    value={config.settings.tailnetSignIn}
+                    disabled={busy || !canWriteAccess || !canWriteSettings}
+                    onValueChange={(tailnetSignIn) =>
+                      void run("tailnet-sign-in", async () => {
+                        const result = await updateSettings({
+                          environmentId,
+                          input: { patch: { tailnetSignIn } },
+                        });
+                        if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+                      })
+                    }
+                  />
+                </SettingsSection>
+                {connected ? (
+                  <>
+                    <PublicAccessSection environmentId={environmentId} />
+                    <SettingsSection title={gt`Remote desktop`}>
+                      <SettingsActionRow
+                        icon="desktopcomputer"
+                        label={gt`View screen`}
+                        description={gt`Watch and control this machine while its desktop app shares it.`}
+                        onPress={() => navigation.navigate("RemoteDesktop", { environmentId })}
+                      />
+                    </SettingsSection>
+                  </>
+                ) : null}
                 <SettingsSection title={gt`Providers`}>
                   <SettingsActionRow
                     icon="arrow.clockwise"

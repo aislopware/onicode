@@ -1620,6 +1620,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.providerInstallSubscribe,
       idleTtlMs: 0,
     }),
+    publicAccessStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:public-access-status",
+      tag: WS_METHODS.publicAccessSubscribeStatus,
+      idleTtlMs: 0,
+    }),
     startProviderInstall: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:install-start",
       tag: WS_METHODS.providerInstallStart,
@@ -1852,6 +1857,19 @@ export function createServerEnvironmentAtoms<R, E>(
         // Both ids are free-form strings; a delimiter could collide.
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
       },
+    }),
+    syncManagedClaudePools: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:sync-managed-claude-pools",
+      tag: WS_METHODS.providerSyncManagedClaudePools,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    mutateProviderPool: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mutate-provider-pool",
+      tag: WS_METHODS.providerMutatePool,
+      concurrency: configConcurrency,
     }),
     refreshProviders: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-providers",

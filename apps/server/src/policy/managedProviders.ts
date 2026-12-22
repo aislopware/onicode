@@ -16,6 +16,7 @@ import {
   type ServerSettings,
 } from "@onicode/contracts";
 import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
+import { commandCodeClient } from "@onicode/provider-command-code/client";
 import { cursorClient } from "@onicode/provider-cursor/client";
 import { fxClient } from "@onicode/provider-fx/client";
 import { kiroClient } from "@onicode/provider-kiro/client";
@@ -42,6 +43,7 @@ const known = (
   ] as const;
 
 const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
+  commandCodeClient,
   cursorClient,
   fxClient,
   kiroClient,

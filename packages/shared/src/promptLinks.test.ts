@@ -134,7 +134,7 @@ describe("link round trips", () => {
       model: "opus",
     });
     const path = promptLinkAppPath(link);
-    expect(path).toBe(new URL(link).pathname + new URL(link).search);
+    expect(path).toBe(`/new${new URL(link).search}`);
     expect(new URL(link).searchParams.get("repo")).toBe("https://bitbucket.org/aislopware/onicode");
     const parsed = parseNewThreadLink(new URL(link).search, {
       ...noSourceControl,
@@ -160,19 +160,19 @@ describe("link round trips", () => {
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("onicode://new?prompt=hi")).toBe("/new?prompt=hi");
     expect(promptLinkAppPath("onicode-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");
-    expect(promptLinkAppPath("https://app.t3.codes/env-1/thread-1?prompt=go")).toBe(
+    const hostedApp = "https://app.onicode.test";
+    expect(promptLinkAppPath(`${hostedApp}/env-1/thread-1?prompt=go`, hostedApp)).toBe(
       "/env-1/thread-1?prompt=go",
     );
-    expect(promptLinkAppPath("https://app.t3.codes/threads/env-1/thread-1")).toBe(
-      "/env-1/thread-1",
-    );
-    expect(promptLinkAppPath("https://app.t3.codes/threads/env-1/thread-1?prompt=go")).toBe(
+    expect(promptLinkAppPath(`${hostedApp}/env-1/thread-1?prompt=go`)).toBeNull();
+    expect(promptLinkAppPath("onicode://threads/env-1/thread-1")).toBe("/env-1/thread-1");
+    expect(promptLinkAppPath("onicode://threads/env-1/thread-1?prompt=go")).toBe(
       "/env-1/thread-1?prompt=go",
     );
     // The web app's own thread route, reloaded, is no link.
-    expect(promptLinkAppPath("https://app.t3.codes/env-1/thread-1")).toBeNull();
-    expect(promptLinkAppPath("https://app.t3.codes/threads/env-1")).toBeNull();
-    expect(promptLinkAppPath("https://app.t3.codes/settings/general")).toBeNull();
+    expect(promptLinkAppPath(`${hostedApp}/env-1/thread-1`, hostedApp)).toBeNull();
+    expect(promptLinkAppPath("onicode://threads/env-1")).toBeNull();
+    expect(promptLinkAppPath(`${hostedApp}/settings/general`, hostedApp)).toBeNull();
     expect(promptLinkAppPath("https://evil.test/new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("onicode://app/index.html")).toBeNull();
   });
@@ -181,8 +181,8 @@ describe("link round trips", () => {
     const canParse = URL.canParse;
     Reflect.deleteProperty(URL, "canParse");
     try {
-      expect(promptLinkAppPath("https://app.t3.codes/new?prompt=hi")).toBe("/new?prompt=hi");
-      expect(promptLinkAppPath("https://app.t3.codes/")).toBeNull();
+      expect(promptLinkAppPath("onicode://new?prompt=hi")).toBe("/new?prompt=hi");
+      expect(promptLinkAppPath("https://app.onicode.test/")).toBeNull();
       expect(promptLinkAppPath("not a url")).toBeNull();
     } finally {
       URL.canParse = canParse;

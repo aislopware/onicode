@@ -330,7 +330,9 @@ it.effect(
           },
           Services: {
             "svc:onicode": {
-              Web: { "onicode:443": { Handlers: { "/onicode": { Proxy: "http://127.0.0.1:3773" } } } },
+              Web: {
+                "onicode:443": { Handlers: { "/onicode": { Proxy: "http://127.0.0.1:3773" } } },
+              },
             },
           },
         }),

@@ -2,9 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
+  type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
+  type ServerSettings,
+  type ThreadAccountRouting,
   type UsageLimitSourceSnapshots,
 } from "@onicode/contracts";
 import {
@@ -72,6 +75,11 @@ export interface ThreadDetailsUsageInput {
   readonly model: string | null;
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly accountRouting?: ThreadAccountRouting | null | undefined;
+  readonly settings?:
+    | Pick<ServerSettings, "providerPools" | "projectSettingsOverrides">
+    | undefined;
+  readonly projectId?: ProjectId | null | undefined;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -91,6 +99,9 @@ export function ThreadDetailsUsage({
   providerInstanceId,
   model,
   sources,
+  accountRouting,
+  settings,
+  projectId,
   cwd,
 }: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
   readonly environmentId: EnvironmentId;
@@ -106,7 +117,11 @@ export function ThreadDetailsUsage({
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
-  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
+  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now, {
+    accountRouting,
+    settings,
+    projectId,
+  });
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);

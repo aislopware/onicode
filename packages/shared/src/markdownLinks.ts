@@ -4,6 +4,8 @@
 
 import type { ElementContent } from "hast";
 import type { PhrasingContent } from "mdast";
+// Adds `inlineMath` to mdast's node types.
+import type {} from "remark-math"; // oxlint-disable-line unicorn/require-module-specifiers -- type augmentation only
 import { decodeString } from "micromark-util-decode-string";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {

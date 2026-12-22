@@ -1,9 +1,10 @@
 import { ReadAloudPreference } from "./readAloud.ts";
-import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
+import { EasDeviceHostConfigs, FarmDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
   AuthSettingsWriteScope,
+  AuthTerminalOperateScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
 } from "./auth.ts";
@@ -62,6 +63,7 @@ import {
   ProviderInstanceId,
   ProviderDriverKind,
 } from "./providerInstance.ts";
+import { ProviderPoolConfig, ProviderPoolConfigMap, ProviderPoolId } from "./providerPool.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
@@ -496,6 +498,9 @@ export const ClientSettingsSchema = Schema.Struct({
   browserAutoShowFloatingPreview: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW)),
   ),
+
+  // Sharing this machine's screen is decided on this machine, so it is not a server setting.
+  remoteDesktopHostEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 
   browserProfiles: Schema.Array(BrowserProfile).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -1130,6 +1135,11 @@ export const ObservabilitySettings = Schema.Struct({
   otlpTracesUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   otlpMetricsUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   otlpLogsUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /**
+   * Sends crash reports, errors, performance traces and anonymous feature usage metrics to the
+   * build's Sentry project, if it has one.
+   */
+  errorReporting: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type ObservabilitySettings = typeof ObservabilitySettings.Type;
 
@@ -1265,6 +1275,17 @@ export const WorktreeCleanup = Schema.NullOr(
 );
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
+/** `unrestricted` turns off the driver's own approval checks, including its prompt-injection guards. */
+export const AgentComputerPermissionMode = Schema.Literals(["standard", "unrestricted"]);
+export type AgentComputerPermissionMode = typeof AgentComputerPermissionMode.Type;
+
+/**
+ * Where agents browse once obu's tools are on. `panel`: the Browser panel's tabs. `isolated`: a
+ * Chrome obu launches with a profile of its own. `personal`: the browser the user works in.
+ */
+export const AgentBrowserUseTarget = Schema.Literals(["panel", "isolated", "personal"]);
+export type AgentBrowserUseTarget = typeof AgentBrowserUseTarget.Type;
+
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
   "defaultModelSelection",
@@ -1275,6 +1296,8 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "defaultAutoPull",
   "defaultProjectScripts",
   "enableAgentBrowserAccess",
+  "enableAgentBrowserUse",
+  "enableAgentComputerAccess",
   "enableAgentDeviceAccess",
   "textGenerationModelSelection",
   "threadTitleInstructions",
@@ -1315,6 +1338,8 @@ export const ProjectSettingsOverrides = Schema.Struct({
   defaultAutoPull: Schema.optionalKey(Schema.Boolean),
   defaultProjectScripts: Schema.optionalKey(Schema.Array(ProjectScript)),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
+  enableAgentBrowserUse: Schema.optionalKey(Schema.Boolean),
+  enableAgentComputerAccess: Schema.optionalKey(Schema.Boolean),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelection),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
@@ -1504,9 +1529,8 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("paragraph" as const)),
   ),
   agentFeedback: Schema.Struct({
-    mode: AgentFeedbackMode.pipe(
-      Schema.withDecodingDefaultKey(Effect.succeed("on-request" as const)),
-    ),
+    // Onicode has no feedback team to send to, so agents get no feedback tool unless asked for.
+    mode: AgentFeedbackMode.pipe(Schema.withDecodingDefaultKey(Effect.succeed("off" as const))),
   }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoUpdateProviders: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -1576,15 +1600,34 @@ export const ServerSettings = Schema.Struct({
   ),
 
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Agents browse with obu's tools instead of the Browser panel's own page tools. */
+  enableAgentBrowserUse: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  agentBrowserUseTarget: AgentBrowserUseTarget.pipe(
+    Schema.withDecodingDefault(Effect.succeed("panel" as const)),
+  ),
+  /** The debug port the user's own browser listens on. Null lets obu find a running one. */
+  agentBrowserUsePort: Schema.NullOr(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  /** Agents drive this machine's desktop apps through cua-driver. */
+  enableAgentComputerAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Fixed when the driver starts, so a change restarts it. */
+  agentComputerPermissionMode: AgentComputerPermissionMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("standard" as const)),
+  ),
+  /** Providers set to false get no computer tools; absent ones follow enableAgentComputerAccess. */
+  agentComputerAccessProviders: Schema.Record(ProviderInstanceId, Schema.Boolean).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  /** Sign in tailnet devices of this machine's owner, and devices granted TAILNET_APP_CAPABILITY. */
+  tailnetSignIn: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Enabling the Device panel must not grant providers device control. */
   enableDeviceSupport: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   deviceOnboardingCompleted: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   githubStarPromptDismissed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   deviceHosts: SshDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   easDeviceHosts: EasDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  simlockDeviceHosts: SimlockDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  /** Alpha: Simlock device hosts. Off, the server ignores `simlockDeviceHosts`. */
-  simlockDeviceHostsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  farmDeviceHosts: FarmDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   sidebarAutoSettleAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS)),
   ),
@@ -1611,6 +1654,10 @@ export const ServerSettings = Schema.Struct({
   hideTaggedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: guest links for this machine's threads. Off refuses new links and pauses existing ones. */
   guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Publishes scheduled-task and workflow webhook addresses through Tailscale Funnel. */
+  publicWebhooksEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Publishes /mcp and its OAuth sign-in through Tailscale Funnel, for cloud assistants. */
+  publicAgentsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
    * Beta: thread groups, for this machine's threads on every client and for its agents. Off hides
    * groups and refuses agent edits; threads keep their group.
@@ -1734,6 +1781,8 @@ export const ServerSettings = Schema.Struct({
   providerInstances: Schema.Record(ProviderInstanceId, ProviderInstanceConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  /** Account pool routing configuration (kept out of ProviderInstanceConfig for wire safety). */
+  providerPools: ProviderPoolConfigMap.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   sourceControlHosts: Schema.Record(Schema.String, SourceControlHostSettings).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -2049,7 +2098,7 @@ const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new S
   ["codex", "claudeAgent"].map((instanceId) => ProviderInstanceId.make(instanceId)),
 );
 
-const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>
+export const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>
   DEFAULT_ENABLED_DEFAULT_INSTANCES.has(instanceId);
 
 const defaultEnabledForDriver = (driver: ProviderDriverKind): boolean =>
@@ -2377,13 +2426,25 @@ export const ServerSettingsPatch = Schema.Struct({
     ),
   ),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
+  enableAgentBrowserUse: Schema.optionalKey(Schema.Boolean),
+  agentBrowserUseTarget: Schema.optionalKey(AgentBrowserUseTarget),
+  agentBrowserUsePort: Schema.optionalKey(
+    Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 }))),
+  ),
+  publicWebhooksEnabled: Schema.optionalKey(Schema.Boolean),
+  publicAgentsEnabled: Schema.optionalKey(Schema.Boolean),
+  enableAgentComputerAccess: Schema.optionalKey(Schema.Boolean),
+  agentComputerPermissionMode: Schema.optionalKey(AgentComputerPermissionMode),
+  agentComputerAccessProviders: Schema.optionalKey(
+    Schema.Record(ProviderInstanceId, Schema.Boolean),
+  ),
+  tailnetSignIn: Schema.optionalKey(Schema.Boolean),
   enableDeviceSupport: Schema.optionalKey(Schema.Boolean),
   deviceOnboardingCompleted: Schema.optionalKey(Schema.Boolean),
   githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),
   deviceHosts: Schema.optionalKey(SshDeviceHostConfigs),
   easDeviceHosts: Schema.optionalKey(EasDeviceHostConfigs),
-  simlockDeviceHosts: Schema.optionalKey(SimlockDeviceHostConfigs),
-  simlockDeviceHostsEnabled: Schema.optionalKey(Schema.Boolean),
+  farmDeviceHosts: Schema.optionalKey(FarmDeviceHostConfigs),
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
@@ -2459,6 +2520,7 @@ export const ServerSettingsPatch = Schema.Struct({
       otlpTracesUrl: Schema.optionalKey(TrimmedString),
       otlpMetricsUrl: Schema.optionalKey(TrimmedString),
       otlpLogsUrl: Schema.optionalKey(TrimmedString),
+      errorReporting: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   /** Merges per host, replacing patched fields whole; redaction markers retain secrets, empty secrets remove them. A non-empty token map keeps the saved tokens of hosts it omits; an empty map clears them all. */
@@ -2466,6 +2528,10 @@ export const ServerSettingsPatch = Schema.Struct({
   offeredSourceControlProviders: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   // Replace whole maps to avoid half-merged driver configs.
   providerInstances: Schema.optionalKey(Schema.Record(ProviderInstanceId, ProviderInstanceConfig)),
+  // Merge per pool; null removes a pool entry.
+  providerPools: Schema.optionalKey(
+    Schema.Record(ProviderPoolId, Schema.NullOr(ProviderPoolConfig)),
+  ),
   // Merge per source to avoid racing other edits; null removes an entry.
   usageLimitSources: Schema.optionalKey(
     Schema.Record(UsageLimitSourceId, Schema.NullOr(UsageLimitSourceConfig)),
@@ -2532,11 +2598,27 @@ export function requiredScopesForServerSettingsPatch(
 ): ReadonlyArray<AuthEnvironmentScope> {
   let changesProviders = patch.removeProjectMcpServer !== undefined;
   let changesSettings = false;
-  let changesAccess = false;
+  let changesTerminal = false;
+  // Who may sign in is access management, not a preference.
+  let changesAccess = patch.tailnetSignIn !== undefined;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    // These publish the server beyond the tailnet.
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "publicWebhooksEnabled" ||
+      key === "publicAgentsEnabled"
+    ) {
       changesAccess = true;
+    } else if (
+      // Driving desktop apps or the user's own browser grants host-level control.
+      key === "enableAgentComputerAccess" ||
+      key === "agentComputerPermissionMode" ||
+      key === "enableAgentBrowserUse" ||
+      key === "agentBrowserUseTarget"
+    ) {
+      changesTerminal = true;
     } else if (
       key === "providers" ||
       key === "providerInstances" ||
@@ -2545,9 +2627,23 @@ export function requiredScopesForServerSettingsPatch(
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||
       // A server is a command Onicode runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      key === "enableAgentDeviceAccess" ||
+      key === "farmDeviceHosts"
     ) {
       changesProviders = true;
+    } else if (key === "observability" && typeof value === "object" && value !== null) {
+      const obs = value as Partial<ObservabilitySettings>;
+      if (
+        obs.otlpTracesUrl !== undefined ||
+        obs.otlpMetricsUrl !== undefined ||
+        obs.otlpLogsUrl !== undefined
+      ) {
+        changesProviders = true;
+      }
+      if (obs.errorReporting !== undefined) {
+        changesSettings = true;
+      }
     } else {
       changesSettings = true;
     }
@@ -2566,10 +2662,23 @@ export function requiredScopesForServerSettingsPatch(
   ) {
     changesProviders = true;
   }
+  // Project-level computer or browser-use overrides also expand host control.
+  for (const entry of Object.values(patch.projectSettingsOverrides ?? {})) {
+    if (
+      entry?.enableAgentComputerAccess !== undefined ||
+      entry?.enableAgentBrowserUse !== undefined
+    ) {
+      changesTerminal = true;
+    }
+    if (entry?.enableAgentDeviceAccess !== undefined) changesProviders = true;
+  }
   return [
-    ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
+    ...(changesSettings || (!changesProviders && !changesAccess && !changesTerminal)
+      ? [AuthSettingsWriteScope]
+      : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
+    ...(changesTerminal ? [AuthTerminalOperateScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
     ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
   ];

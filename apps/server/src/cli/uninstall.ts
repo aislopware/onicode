@@ -138,7 +138,9 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
   const home = yield* HostProcess.HomeDirectory;
   const candidates = [
     // Resolved as `onicode install` resolves it.
-    path.resolve(environment["ONICODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin")),
+    path.resolve(
+      environment["ONICODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin"),
+    ),
     // A relative PATH entry names a different folder in every working directory.
     ...(environment["PATH"] ?? environment["Path"] ?? "")
       .split(platform === "win32" ? ";" : ":")

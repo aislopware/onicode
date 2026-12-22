@@ -56,7 +56,9 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
         if (input.command !== "tar" || stagingDir === undefined) {
           return yield* Effect.die(`unexpected command ${input.command}`);
         }
-        yield* fs.writeFileString(path.join(stagingDir, "onicode"), "#!/bin/sh\n").pipe(Effect.orDie);
+        yield* fs
+          .writeFileString(path.join(stagingDir, "onicode"), "#!/bin/sh\n")
+          .pipe(Effect.orDie);
         return {
           stdout: "",
           stderr: "",
@@ -596,9 +598,15 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       yield* fs.makeDirectory(binDir);
       yield* fs.makeDirectory(customBinDir);
       // Chained: the launcher reaches its runtime through a second link.
-      yield* fs.symlink(path.join(versionsDir, "1.2.0", "onicode"), path.join(baseDir, "alias-onicode"));
+      yield* fs.symlink(
+        path.join(versionsDir, "1.2.0", "onicode"),
+        path.join(baseDir, "alias-onicode"),
+      );
       yield* fs.symlink(path.join(baseDir, "alias-onicode"), path.join(binDir, "onicode"));
-      yield* fs.symlink(path.join(versionsDir, "1.2.5", "onicode"), path.join(customBinDir, "onicode"));
+      yield* fs.symlink(
+        path.join(versionsDir, "1.2.5", "onicode"),
+        path.join(customBinDir, "onicode"),
+      );
       yield* fs.writeFileString(
         path.join(baseDir, "runtime", "launchers"),
         `${path.join(customBinDir, "onicode")}\n`,

@@ -234,3 +234,28 @@ export function deriveAuthClientMetadata(input: {
     ...(browser ? { browser } : {}),
   };
 }
+
+/** The socket's own view of both ends, which a proxy cannot rewrite. */
+export function readRequestSocketPeer(source: unknown): {
+  readonly remoteAddress: string | undefined;
+  readonly remotePort: number | undefined;
+  readonly localAddress: string | undefined;
+} {
+  const socket =
+    source && typeof source === "object"
+      ? (
+          source as {
+            readonly socket?: {
+              readonly remoteAddress?: string;
+              readonly remotePort?: number;
+              readonly localAddress?: string;
+            };
+          }
+        ).socket
+      : undefined;
+  return {
+    remoteAddress: socket?.remoteAddress,
+    remotePort: socket?.remotePort,
+    localAddress: socket?.localAddress,
+  };
+}

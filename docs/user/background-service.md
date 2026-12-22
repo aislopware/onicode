@@ -6,23 +6,25 @@ Run Onicode as a background user service on Linux, macOS, or Windows so your hos
 
 Install the `onicode` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
 
-| Task                                    | Command                                                   |
-| --------------------------------------- | --------------------------------------------------------- |
-| Set up access from other devices        | `onicode up`                                                   |
-| Check how other devices reach it        | `onicode status`                                               |
-| Install and start (or repair)           | `onicode service install`                                      |
-| Check status and log path               | `onicode service status`                                       |
-| Update to a newer release               | `onicode update`                                               |
-| Restart                                 | `onicode service restart`                                      |
-| Stop and remove from startup            | `onicode service uninstall`                                    |
+| Task                                    | Command                                                             |
+| --------------------------------------- | ------------------------------------------------------------------- |
+| Set up access from other devices        | `onicode up`                                                        |
+| Check how other devices reach it        | `onicode status`                                                    |
+| Install and start (or repair)           | `onicode service install`                                           |
+| Check status and log path               | `onicode service status`                                            |
+| Update to a newer release               | `onicode update`                                                    |
+| Restart                                 | `onicode service restart`                                           |
+| Stop and remove from startup            | `onicode service uninstall`                                         |
 | Remove service, launcher, and downloads | `onicode uninstall` (keeps `~/.onicode/userdata` and `service.env`) |
 
 - Pairing codes are never written to logs; run `onicode pair` or `onicode up` on the host to connect a device.
-- `onicode update` asks before restarting (pass `--yes` in scripts). Pin a version with `onicode update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
+- `onicode update` asks before restarting (pass `--yes` in scripts). Pin a version with `onicode update 0.0.42` or downgrade with `--allow-downgrade`.
 
 ## Local network access
 
-New services bind to localhost only. Run `onicode up --lan` (sets `ONICODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `onicode up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `ONICODE_HOST` overrides `ONICODE_LAN`. Hosted `app.t3.codes` always uses T3 Connect.
+New services bind to localhost only. Run `onicode up --lan` (sets `ONICODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `onicode up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `ONICODE_HOST` overrides `ONICODE_LAN`.
+
+Run `onicode up --tailnet-only` (sets `ONICODE_TAILNET_ONLY=true`) to answer only on this machine and its Tailscale addresses, so devices on your local network can't connect.
 
 ## Configure the service environment
 
@@ -41,8 +43,6 @@ ONICODE_HOST=127.0.0.1
 - **Linux**: Requires systemd user services with lingering enabled so Onicode starts at boot and survives logout.
 - **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `onicode` path in `~/Library/LaunchAgents/dev.aislopware.onicode.service.plist`. That path stays the same across updates, so the grant carries over; a service installed by an older version moves to it on its next update and needs the grant once more.
 - **Windows**: Runs windowless via Task Scheduler (`onicode-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
-
-> Note: Signing out of T3 Connect does not stop or uninstall the background service.
 
 ## Keep the server responsive under memory pressure (Linux)
 
@@ -70,7 +70,7 @@ lasts only on that device, and a different problem always shows. A notice hidden
 until the problem clears also shows again if the problem comes back later, or if
 no device was connected to that machine for a while. The thread warning icons
 stay. A machine running an older Onicode
-Code can't tell when a problem clears, so there only the timed choices are
+can't tell when a problem clears, so there only the timed choices are
 offered and a swipe hides the pill for an hour.
 
 ## Troubleshooting
@@ -82,10 +82,8 @@ Run `onicode service status` on the host to see the log path and health checks:
 | `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run Onicode as root. |
 | `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                           |
 | `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                |
-| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status onicode.service`, then run `onicode service install`.                                                      |
-| `restart-pending`                      | Run `onicode service restart` to switch to the newly installed version.                                                                              |
-
-For T3 Connect issues, see [T3 Connect troubleshooting](./t3-connect-troubleshooting.md).
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status onicode.service`, then run `onicode service install`.                                                |
+| `restart-pending`                      | Run `onicode service restart` to switch to the newly installed version.                                                                         |
 
 ## Reclaim database space
 

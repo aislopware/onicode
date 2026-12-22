@@ -116,13 +116,7 @@ function tool(
 }
 
 // Codex registers "onicode-direct" for Onicode tools kept out of Code Mode.
-const ONICODE_MCP_SERVER_ALIASES = new Set([
-  "onicode",
-  "oni_code",
-  "onicode",
-  "onicode-direct",
-  "oni_code_direct",
-]);
+const ONICODE_MCP_SERVER_ALIASES = new Set(["onicode", "onicode-direct", "onicode_direct"]);
 
 // `server: null` removes the server, so that call reads as a removal.
 const MCP_SERVER_REMOVE = tool(
@@ -422,7 +416,10 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
   oni_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   oni_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   oni_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  oni_thread_update: tool(["Update", "Updating", "Updated", "Onicode thread metadata"], "thread-update"),
+  oni_thread_update: tool(
+    ["Update", "Updating", "Updated", "Onicode thread metadata"],
+    "thread-update",
+  ),
   oni_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   oni_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   oni_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
@@ -470,7 +467,10 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
   ),
   oni_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   oni_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  oni_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
+  oni_project_create: tool(
+    ["Register", "Registering", "Registered", "a project"],
+    "project-create",
+  ),
   oni_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   oni_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   oni_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
@@ -493,7 +493,8 @@ const ONICODE_MCP_TOOL_DEFINITIONS = {
 /** Every Onicode MCP tool with row and summary copy; the server type-checks its toolkits against it. */
 export type OniMcpToolId = keyof typeof ONICODE_MCP_TOOL_DEFINITIONS;
 
-const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = ONICODE_MCP_TOOL_DEFINITIONS;
+const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> =
+  ONICODE_MCP_TOOL_DEFINITIONS;
 
 export const ONICODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ONICODE_MCP_TOOLS));
 
@@ -530,15 +531,14 @@ function parseOniMcpToolName(value: string): string | null {
       : null;
   }
 
-  const namespaceMatch =
-    /^(?<server>onicode[-_]code[-_]direct|onicode|oni_code|onicode)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
-      label,
-    );
+  const namespaceMatch = /^(?<server>onicode[-_]direct|onicode)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+    label,
+  );
   if (namespaceMatch?.groups) {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  const prefixed = /^(?:mcp[-_]{1,2})?onicode[-_ ]?code(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
+  const prefixed = /^(?:mcp[-_]{1,2})?onicode(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
   const candidate = prefixed?.groups?.tool ?? label;
   if (Object.hasOwn(ONICODE_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
@@ -570,9 +570,11 @@ const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefin
   oni_queue: (action) => `oni_queue_${action}`,
   oni_pending_request: (action) => `oni_pending_request_${action}`,
   oni_thread_transfer: (action) =>
-    ({ fork: "oni_thread_fork", merge_back: "oni_thread_merge_back", status: "oni_thread_transfers" })[
-      action
-    ],
+    ({
+      fork: "oni_thread_fork",
+      merge_back: "oni_thread_merge_back",
+      status: "oni_thread_transfers",
+    })[action],
 };
 
 /** Pass the call's input so an action tool resolves to the labels and summary of its action. */

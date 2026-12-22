@@ -26,9 +26,9 @@ const DOC_RULES = [
   {
     files: "docs/internals/04_environment-auth.md",
     applyTo:
-      "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/guest,apps/server/src/assets,apps/server/src/workspace}/**/*.ts",
+      "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/assets,apps/server/src/workspace}/**/*.ts",
     instructions:
-      "Hold auth, MCP, guest link, and filesystem boundary changes to docs/internals/04_environment-auth.md.",
+      "Hold auth, MCP, and filesystem boundary changes to docs/internals/04_environment-auth.md.",
   },
   {
     files: "docs/internals/05_remote.md",
@@ -38,14 +38,9 @@ const DOC_RULES = [
       "Hold remote route, peer link, SSH, and preview tunnel changes to docs/internals/05_remote.md.",
   },
   {
-    files: "docs/internals/06_t3-connect.md",
-    applyTo: "{infra/relay/src,apps/server/src/cloud}/**/*.ts",
-    instructions: "Hold relay and T3 Connect changes to docs/internals/06_t3-connect.md.",
-  },
-  {
     files: "SECURITY.md",
     applyTo:
-      "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/guest,apps/server/src/assets,apps/server/src/peer,apps/server/src/cloud,apps/server/src/policy,infra/relay/src}/**/*.ts",
+      "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/assets,apps/server/src/peer,apps/server/src/cloud,apps/server/src/policy,infra/push-gateway/src}/**/*.ts",
     instructions:
       "Check security boundary changes against the trust model and real-finding criteria in SECURITY.md.",
   },
@@ -120,9 +115,9 @@ const DOC_RULES = [
   {
     files: "docs/internals/18_client-parity.md",
     applyTo:
-      "{apps/web/src,apps/desktop/src,apps/mobile/src,apps/mobile-nitro/src,packages/client-runtime/src,packages/contracts/src}/**/*.{ts,tsx}",
+      "{apps/web/src,apps/desktop/src,apps/mobile/src,packages/client-runtime/src,packages/contracts/src}/**/*.{ts,tsx}",
     instructions:
-      "Hold client and contract changes to docs/internals/18_client-parity.md: a new feature ships on web/desktop, apps/mobile and apps/mobile-nitro in the same PR; a change to an existing feature reaches every client that has it, unless the PR's Surfaces section names a reason that page lists (never a follow-up, 'deferred', 'later' or 'separate PR'); shared non-rendering logic lives in packages/client-runtime; user-triggered capabilities reach an MCP tool.",
+      "Hold client and contract changes to docs/internals/18_client-parity.md: a new feature ships on web/desktop and apps/mobile in the same PR; a change to an existing feature reaches every client that has it, unless the PR's Surfaces section names a reason that page lists (never a follow-up, 'deferred', 'later' or 'separate PR'); shared non-rendering logic lives in packages/client-runtime; user-triggered capabilities reach an MCP tool.",
   },
   {
     files: "AGENTS.md",

@@ -18,10 +18,8 @@
   },
   "devDependencies": {
     "@onicode/shared": "workspace:*",
-    "@tanstack/oracles": "catalog:",
     "@types/node": "catalog:",
     "bun": "1.4.5",
-    "fast-check": "catalog:",
     "vite-plus": "catalog:"
   }
 }

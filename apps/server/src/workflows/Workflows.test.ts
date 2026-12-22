@@ -40,16 +40,17 @@ import {
   type WorkflowDefinition,
 } from "./workflow.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
-import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
-import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowsMigration from "../persistence/Migrations/114_Workflows.ts";
+import { workflowHooks } from "../persistence/Migrations/119_RestoreWebhooks.ts";
+import WorkflowSkippedRunsMigration from "../persistence/Migrations/122_WorkflowSkippedRuns.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
-import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
-import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
-import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
-import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
-import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
-import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WorkflowRunTagsMigration from "../persistence/Migrations/124_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../persistence/Migrations/126_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../persistence/Migrations/127_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "../persistence/Migrations/128_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/134_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/135_WorkflowRunTagIndex.ts";
+import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/149_WorkflowRunResultPreviews.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1106,7 +1107,9 @@ const harness = Effect.fnUntraced(function* (
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-workflows-" });
   const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
   yield* Effect.provide(
-    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+    WorkflowsMigration.pipe(
+      Effect.andThen(workflowHooks),
+      Effect.andThen(WorkflowSkippedRunsMigration),
       Effect.andThen(WorkflowRunTagsMigration),
       Effect.andThen(WorkflowMailSenderMigration),
       Effect.andThen(WorkflowPoolsMigration),
@@ -4051,6 +4054,8 @@ it.effect("a run that pauses gives its place back, and once resumed queues for i
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+/** In its pool and holding there, or paused; a run is also `waiting` for a moment as it queues. */
 
 it.effect("a pool grant committed before a restart preserves a requested resume", () =>
   Effect.gen(function* () {

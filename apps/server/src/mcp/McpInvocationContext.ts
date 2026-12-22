@@ -20,6 +20,7 @@ import { formatThreadLink, hostedThreadLink } from "@onicode/shared/threadLinks"
 
 const ALL_MCP_CAPABILITIES = [
   "preview",
+  "preview-driver",
   "orchestration",
   "worktree",
   "device",
@@ -176,7 +177,7 @@ export interface McpInvocationScope {
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
   /**
-   * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
+   * The origin this `/mcp` request reached, e.g. a peer over Tailscale. Remote clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
    */
   readonly origin?: string | undefined;

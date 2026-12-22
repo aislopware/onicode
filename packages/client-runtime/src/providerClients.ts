@@ -8,6 +8,7 @@ import {
 import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@onicode/provider-core/client";
 import { modelShortName } from "@onicode/provider-core/modelShortName";
+import { commandCodeClient } from "@onicode/provider-command-code/client";
 import { cursorClient } from "@onicode/provider-cursor/client";
 import { fxClient } from "@onicode/provider-fx/client";
 import { kiroClient } from "@onicode/provider-kiro/client";
@@ -74,6 +75,7 @@ export const providerClients = makeProviderClientRegistry([
     nativeCommandsShadowSkills: true,
   },
   kiroClient,
+  commandCodeClient,
   museClient,
   piClient,
   acpRegistryClient,

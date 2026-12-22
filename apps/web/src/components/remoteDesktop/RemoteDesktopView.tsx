@@ -5,7 +5,7 @@ import {
   type RemoteDesktopViewerStatus,
 } from "@onicode/client-runtime/remote-desktop/viewer";
 import type { EnvironmentId } from "@onicode/contracts";
-import { getMessages } from "gt-react";
+import { getMessages, T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -29,6 +29,7 @@ export function RemoteDesktopView(props: {
   /** The running viewer, for sending key chords; null while none is mounted. */
   readonly onViewer?: (viewer: RemoteDesktopViewer | null) => void;
 }) {
+  const gt = useGT();
   const { environmentId, displayId, control } = props;
   const connect = useAtomCommand(remoteDesktopEnvironment.connect, { reportFailure: false });
   const [attempt, setAttempt] = useState(0);
@@ -95,7 +96,7 @@ export function RemoteDesktopView(props: {
       {status.status === "connecting" ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-sm text-white/70">
           <Spinner size="sm" />
-          Connecting…
+          <T>Connecting…</T>
         </div>
       ) : status.status === "reconnecting" ? (
         <div
@@ -103,7 +104,7 @@ export function RemoteDesktopView(props: {
           className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 bg-black/60 text-sm text-white/80"
         >
           <Spinner size="sm" />
-          Reconnecting…
+          <T>Reconnecting…</T>
         </div>
       ) : status.status === "error" ? (
         <div
@@ -111,10 +112,10 @@ export function RemoteDesktopView(props: {
           className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background px-6 text-center"
         >
           <p className="max-w-sm text-sm text-muted-foreground">
-            {status.detail ?? "Could not connect to the host."}
+            {status.detail ?? gt`Could not connect to the host.`}
           </p>
           <Button size="sm" variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-            Retry
+            <T>Retry</T>
           </Button>
         </div>
       ) : null}

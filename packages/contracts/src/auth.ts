@@ -180,6 +180,9 @@ export const AuthAdministrativeClientScopes = [
 export const AuthTokenExchangeGrantType =
   "urn:ietf:params:oauth:grant-type:token-exchange" as const;
 export const AuthAccessTokenType = "urn:ietf:params:oauth:token-type:access_token" as const;
+/** The caller proves who it is by its tailnet address; the subject token is ignored. */
+export const AuthTailnetIdentityTokenType =
+  "urn:onicode:params:oauth:token-type:tailnet-identity" as const;
 export const AuthEnvironmentBootstrapTokenType =
   "urn:onicode:params:oauth:token-type:environment-bootstrap" as const;
 
@@ -232,7 +235,11 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   grant_type: Schema.Literal(AuthTokenExchangeGrantType),
   subject_token: TrimmedNonEmptyString,
   /** An access token renews its own session, with a DPoP proof from the key it is bound to. */
-  subject_token_type: Schema.Literals([AuthEnvironmentBootstrapTokenType, AuthAccessTokenType]),
+  subject_token_type: Schema.Literals([
+    AuthEnvironmentBootstrapTokenType,
+    AuthAccessTokenType,
+    AuthTailnetIdentityTokenType,
+  ]),
   requested_token_type: Schema.Literal(AuthAccessTokenType),
   scope: Schema.optionalKey(TrimmedNonEmptyString),
   client_label: Schema.optionalKey(TrimmedNonEmptyString),

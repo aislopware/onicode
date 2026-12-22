@@ -7,7 +7,12 @@ const CONNECT_LOOPBACK_CALLBACK_PATH = "/callback";
 
 const CONNECT_AUTHORIZE_PATH = "/connect";
 
-export const DEFAULT_HOSTED_APP_URL = "https://app.t3.codes";
+/** Onicode has no hosted web app, so links that open anywhere use the app's own scheme. */
+export const DEFAULT_HOSTED_APP_URL = "onicode://";
+
+/** `onicode://threads/…` by default, or the same path on a hosted app that was configured. */
+export const appLink = (path: `/${string}`, origin: string = DEFAULT_HOSTED_APP_URL): URL =>
+  origin === DEFAULT_HOSTED_APP_URL ? new URL(`onicode:/${path}`) : new URL(path, origin);
 
 export const CONNECT_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 

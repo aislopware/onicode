@@ -11,6 +11,30 @@ import { normalizeProviderAccentColor } from "../../providerInstances";
 
 const FALLBACK_ACCENT_COLOR = "#2563eb";
 
+/** Colors given to the accounts of a new pool, so they can be told apart. */
+const ACCOUNT_ACCENT_COLORS = [
+  "#2563eb",
+  "#7c3aed",
+  "#059669",
+  "#d97706",
+  "#e11d48",
+  "#0d9488",
+  "#d97757",
+  "#64748b",
+] as const;
+
+export function nextUnusedProviderAccentColor(usedColors: Iterable<string | undefined>): string {
+  const used = new Set(
+    [...usedColors]
+      .map((color) => normalizeProviderAccentColor(color)?.toLowerCase())
+      .filter((color): color is string => color !== undefined),
+  );
+  return (
+    ACCOUNT_ACCENT_COLORS.find((color) => !used.has(color)) ??
+    ACCOUNT_ACCENT_COLORS[used.size % ACCOUNT_ACCENT_COLORS.length]!
+  );
+}
+
 function ProviderCustomColorPanel(props: {
   readonly value: string;
   readonly onPreview: (value: string) => void;

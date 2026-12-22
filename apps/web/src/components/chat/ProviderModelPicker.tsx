@@ -1,9 +1,12 @@
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  type ProjectId,
   type ProviderInstanceId,
   type EnvironmentId,
   type ProviderDriverKind,
   type ResolvedKeybindingsConfig,
+  type ServerSettings,
+  type ThreadAccountRouting,
 } from "@onicode/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
@@ -108,6 +111,20 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+  settings?: Pick<ServerSettings, "providerPools" | "projectSettingsOverrides"> | undefined;
+  projectId?: ProjectId | null | undefined;
+  accountRouting?: ThreadAccountRouting | null | undefined;
+  onAccountRoutingChange?:
+    | ((
+        routing: ThreadAccountRouting | null,
+        instanceId: ProviderInstanceId,
+        model?: string,
+      ) => void)
+    | undefined;
+  /** Quiet pool/account label shown after the model name in the trigger (e.g. "AU" when pinned). */
+  accountBadge?: string | null;
+  /** Suppresses the per-instance accent badge when Auto routing is active in a pool. */
+  hideInstanceBadge?: boolean;
   keybindings?: ResolvedKeybindingsConfig;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   activeProviderIconClassName?: string;
@@ -127,7 +144,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
+  onInstanceModelChange: (
+    instanceId: ProviderInstanceId,
+    model: string,
+    accountRouting?: ThreadAccountRouting | null,
+  ) => void;
   /** Shown after the model name inside the same trigger, such as the effort level. */
   triggerSuffix?: ReactNode;
   /** Names the suffix for the tooltip and screen readers. */
@@ -195,7 +216,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
   const showInstanceBadge =
-    activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+    !props.hideInstanceBadge &&
+    activeEntry !== null &&
+    shouldShowInstanceBadge(activeEntry, props.instanceEntries);
   const instanceBadgeText =
     activeEntry !== null && showInstanceBadge
       ? resolveProviderInstanceInitials(activeEntry, props.instanceEntries)
@@ -238,9 +261,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ?.click();
   };
 
-  const handleInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {
+  const handleInstanceModelChange = (
+    instanceId: ProviderInstanceId,
+    model: string,
+    accountRouting?: ThreadAccountRouting | null,
+  ) => {
     if (props.disabled) return;
-    props.onInstanceModelChange(instanceId, model);
+    props.onInstanceModelChange(instanceId, model, accountRouting);
     if (!docked) {
       setIsMenuOpen(false);
       return;
@@ -334,6 +361,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       lockedProvider={props.lockedProvider}
       lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
       instanceEntries={props.instanceEntries}
+      {...(props.settings ? { settings: props.settings } : {})}
+      {...(props.projectId !== undefined ? { projectId: props.projectId } : {})}
+      {...(props.accountRouting !== undefined ? { accountRouting: props.accountRouting } : {})}
+      {...(props.onAccountRoutingChange
+        ? { onAccountRoutingChange: props.onAccountRoutingChange }
+        : {})}
       {...(props.keybindings ? { keybindings: props.keybindings } : {})}
       modelOptionsByInstance={props.modelOptionsByInstance}
       terminalOpen={props.terminalOpen ?? false}
@@ -475,6 +508,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               {triggerText}
             </SharedTooltipTrigger>
           )}
+          {props.accountBadge && !selectedEntries && props.triggerLabel === undefined ? (
+            <span className="max-w-24 shrink-0 truncate text-muted-foreground">
+              {props.accountBadge}
+            </span>
+          ) : null}
           {props.triggerSuffix}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">

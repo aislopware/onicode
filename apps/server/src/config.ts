@@ -27,6 +27,11 @@ declare const __ONICODE_TELEMETRY_CHANNEL__: ReleaseChannel | undefined;
 export const telemetryChannel: ReleaseChannel =
   typeof __ONICODE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __ONICODE_TELEMETRY_CHANNEL__;
 
+// The push gateways named when this server was built. The repository names none.
+declare const __ONICODE_PUSH_GATEWAY_URLS__: string | undefined;
+export const builtInPushGatewayUrls =
+  typeof __ONICODE_PUSH_GATEWAY_URLS__ === "undefined" ? "" : __ONICODE_PUSH_GATEWAY_URLS__;
+
 export const DEFAULT_PORT = 3773;
 
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);
@@ -78,6 +83,8 @@ export class ServerConfig extends Context.Service<
     readonly otlpTracesExport: SignalExport;
     readonly otlpMetricsExport: SignalExport;
     readonly otlpLogsExport: SignalExport;
+    /** The persisted consent to Sentry reporting; unset means off. */
+    readonly errorReportingEnabled?: boolean;
     readonly otlpTracesSource?: OtlpEndpointSource;
     readonly otlpTracesVariable?: string;
     readonly otlpMetricsSource?: OtlpEndpointSource;
@@ -90,6 +97,8 @@ export class ServerConfig extends Context.Service<
     readonly host: string | undefined;
     /** Set when the host was defaulted to a private-network listener for the service. */
     readonly privateNetworkOnly?: boolean | undefined;
+    /** Serve only loopback and tailnet connections, so the LAN cannot reach the port. */
+    readonly tailnetOnly?: boolean | undefined;
     readonly cwd: string;
     readonly baseDir: string;
     readonly staticDir: string | undefined;

@@ -28,6 +28,19 @@ export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
     ),
 });
 
+export const connectTailnet = createRuntimeCommand(connectionAtomRuntime, {
+  label: "mobile:connection:connect-tailnet",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.TailnetConnectionInput) => JSON.stringify(input),
+  },
+  execute: (input: ConnectionOnboarding.TailnetConnectionInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.registerTailnet(input)),
+    ),
+});
+
 export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime, {
   label: "mobile:connection:update-bearer",
   scheduler: onboardingScheduler,

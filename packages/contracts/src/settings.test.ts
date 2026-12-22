@@ -20,6 +20,7 @@ import {
   ServerSettings,
   ServerSettingsPatch,
   withIdleCompaction,
+  requiredScopesForServerSettingsPatch,
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
@@ -379,6 +380,22 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+describe("requiredScopesForServerSettingsPatch", () => {
+  it.each([
+    { patch: {}, scopes: ["settings:write"] },
+    { patch: { enablePreviewTunnel: false }, scopes: ["access:write"] },
+    { patch: { tailnetSignIn: true }, scopes: ["settings:write", "access:write"] },
+    { patch: { publicWebhooksEnabled: true }, scopes: ["access:write"] },
+    { patch: { publicAgentsEnabled: false }, scopes: ["access:write"] },
+    {
+      patch: { enablePreviewTunnel: false, keepAwakeWhileAgentsWork: true },
+      scopes: ["settings:write", "access:write"],
+    },
+  ] as const)("$patch needs $scopes", ({ patch, scopes }) => {
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual(scopes);
   });
 });
 

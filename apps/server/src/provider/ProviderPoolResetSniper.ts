@@ -234,7 +234,7 @@ export const layer = Layer.effectDiscard(
 
     const kickRecovery = () =>
       Option.isSome(schedulerOption)
-        ? (schedulerOption.value.kick?.("usage-limit-recovery") ?? Effect.void).pipe(Effect.ignore)
+        ? schedulerOption.value.kick("usage-limit-recovery").pipe(Effect.ignore)
         : Effect.void;
 
     const runSniperProbeLadder = Effect.fn("ProviderPoolResetSniper.runSniperProbeLadder")(

@@ -26,6 +26,15 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
+import {
+  earliestPoolResetAt,
+  findPoolForInstance,
+  resolveEffectiveProviderPools,
+  resolveLimitRecoveryPoolSuggestion,
+} from "@onicode/shared/providerPools";
+import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
+import { MessageId as MessageIdSchema } from "@onicode/contracts";
+import { uuidv4 } from "../../lib/uuid";
 import { threadHandoffClosesComposer } from "@onicode/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
@@ -77,7 +86,7 @@ import {
   type ApprovalResponder,
   type ThreadUserInputQuestion,
 } from "@onicode/client-runtime/state/thread-requests";
-import { useDeadlinePassed } from "../../lib/clock";
+import { useDeadlinePassed, useNowMinuteMs } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
@@ -2069,10 +2078,14 @@ function ThreadDetailBody(
                     >
                       <ThreadHandoffCard thread={props.selectedThread} />
                     </View>
-                    <UsageLimitRecoveryCard
+                    <ThreadLimitRecoveryCard
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      requestPending={
+                        props.activePendingApprovals.length > 0 ||
+                        props.activePendingUserInput !== null
+                      }
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}
@@ -2384,5 +2397,114 @@ function ThreadDetailBody(
         />
       ) : null}
     </View>
+  );
+}
+
+function ThreadLimitRecoveryCard({
+  thread,
+  environmentId,
+  requestPending,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly environmentId: EnvironmentId;
+  readonly requestPending: boolean;
+}) {
+  const serverConfig = useEnvironmentServerConfig(environmentId);
+  const nowMs = useNowMinuteMs();
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const runId = thread.latestRun?.runId;
+  const suggestion =
+    runId !== undefined && serverConfig !== null
+      ? resolveLimitRecoveryPoolSuggestion({
+          currentSelection: thread.runtime?.providerInstanceId
+            ? {
+                ...thread.modelSelection,
+                instanceId: thread.runtime.providerInstanceId,
+              }
+            : thread.modelSelection,
+          accountRouting: thread.accountRouting,
+          providers: serverConfig.providers,
+          settings: serverConfig.settings,
+          projectId: thread.projectId,
+          nowMs,
+        })
+      : null;
+  const activePool =
+    serverConfig !== null && thread.accountRouting?.mode === "auto"
+      ? (resolveEffectiveProviderPools({
+          settings: serverConfig.settings,
+          providers: serverConfig.providers,
+          projectId: thread.projectId,
+        }).find((pool) => pool.poolId === thread.accountRouting?.poolId) ??
+        findPoolForInstance(
+          resolveEffectiveProviderPools({
+            settings: serverConfig.settings,
+            providers: serverConfig.providers,
+            projectId: thread.projectId,
+          }),
+          thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+        ))
+      : undefined;
+  const earliestPoolReset =
+    activePool !== undefined && activePool.autoFailover
+      ? (earliestPoolResetAt({
+          pool: activePool,
+          model: thread.modelSelection.model,
+          nowMs,
+        })?.resetsAt ?? null)
+      : null;
+  const displayResetAt = (() => {
+    const runtimeReset = thread.runtime?.usageLimitResetAt ?? null;
+    if (runtimeReset === null) return earliestPoolReset;
+    if (earliestPoolReset === null) return runtimeReset;
+    const runtimeMs = Date.parse(runtimeReset);
+    const poolMs = Date.parse(earliestPoolReset);
+    if (!Number.isFinite(runtimeMs)) return earliestPoolReset;
+    if (!Number.isFinite(poolMs)) return runtimeReset;
+    return poolMs < runtimeMs ? earliestPoolReset : runtimeReset;
+  })();
+  return (
+    <UsageLimitRecoveryCard
+      thread={thread}
+      environmentId={environmentId}
+      requestPending={requestPending}
+      displayResetAt={displayResetAt}
+      switchSuggestion={
+        suggestion !== null && runId !== undefined
+          ? {
+              targetName: resolveProviderInstanceDisplayName(suggestion.targetProvider),
+              headroomPercent: suggestion.headroomPercent,
+              startsFreshSession: suggestion.startsFreshSession,
+              onContinueOnAccount: async () => {
+                const accountRouting =
+                  thread.accountRouting?.mode === "auto"
+                    ? thread.accountRouting
+                    : { mode: "pinned" as const, poolId: suggestion.pool.poolId };
+                const result = await startTurn({
+                  environmentId,
+                  input: {
+                    creationSource: "mobile",
+                    threadId: thread.id,
+                    manualContinuationOfRunId: runId,
+                    modelSelection: suggestion.modelSelection,
+                    accountRouting,
+                    message: {
+                      messageId: MessageIdSchema.make(uuidv4()),
+                      role: "user",
+                      // oxlint-disable-next-line onicode/no-untranslated-copy -- fallback prompt dropped by servers supporting native resume
+                      text: "Continue where you left off.",
+                      attachments: [],
+                    },
+                    runtimeMode: thread.runtimeMode,
+                    interactionMode: thread.interactionMode,
+                    dispatchMode: "start",
+                  },
+                });
+                if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+              },
+            }
+          : null
+      }
+    />
   );
 }

@@ -128,7 +128,9 @@ export const resolveServerInstallation = Effect.gen(function* () {
       baseDir: linked[1] || "/",
     } satisfies ServerInstallation;
   }
-  const match = /^(.*)\/lib\/node_modules\/onicode\/(?:dist\/bin\.mjs|bin\/onicode\.mjs)$/.exec(entry);
+  const match = /^(.*)\/lib\/node_modules\/onicode\/(?:dist\/bin\.mjs|bin\/onicode\.mjs)$/.exec(
+    entry,
+  );
   if (!match) {
     const runner = detectCliRunner(entry);
     return runner === null

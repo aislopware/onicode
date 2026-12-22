@@ -4,6 +4,31 @@
   "rules": { "types": "off", "nsTypes": "off" },
   // These executables are supplied by the OS or installed separately from npm.
   "ignoreBinaries": ["eas", "file", "mkfifo", "pkill", "pkg-config", "plutil", "sips"],
+  // t3code's library code for parts Onicode does not use (T3 Connect), kept as upstream has it.
+  "ignoreIssues": {
+    "packages/client-runtime/src/connection/routes.ts": ["exports", "nsExports"],
+    "packages/client-runtime/src/relativeTime.ts": ["exports", "nsExports"],
+    "packages/client-runtime/src/relay/errorPresentation.ts": ["exports", "nsExports"],
+    "packages/client-runtime/src/relay/hostRequestNotice.ts": ["exports", "nsExports"],
+    "packages/client-runtime/src/relay/managedRelay.ts": ["exports", "nsExports"],
+    "packages/client-runtime/src/relay/managedRelayState.ts": ["exports", "nsExports"],
+    "packages/client-runtime/src/state/connectMcpApproval.ts": ["exports", "nsExports"],
+    "packages/client-runtime/src/state/threadListLayout.ts": ["exports", "nsExports"],
+    "packages/client-runtime/src/state/threadSearch.ts": ["exports", "nsExports"],
+    "packages/contracts/src/relay.ts": ["exports", "nsExports"],
+    "packages/shared/src/connectAuth.ts": ["exports", "nsExports"],
+    "packages/shared/src/dpop.ts": ["exports", "nsExports"],
+    "packages/shared/src/hostRequest.ts": ["exports", "nsExports"],
+    "packages/shared/src/markdownLinks.ts": ["exports", "nsExports"],
+    "packages/shared/src/mobileSourceMaps.ts": ["exports", "nsExports"],
+    "packages/shared/src/oniMark.ts": ["exports", "nsExports"],
+    "packages/shared/src/oniProjectFile.ts": ["exports", "nsExports"],
+    "packages/shared/src/otelEnvironment.ts": ["exports", "nsExports"],
+    "packages/shared/src/relayJwt.ts": ["exports", "nsExports"],
+    "packages/shared/src/testing/fuzz.ts": ["exports", "nsExports"],
+    "packages/shared/src/usageLimits.ts": ["exports", "nsExports"],
+    "packages/tailscale/src/tailscale.ts": ["exports", "nsExports"],
+  },
   "workspaces": {
     ".": {
       // Keep vendored reference repositories outside the root project.
@@ -13,9 +38,6 @@
         ".coderabbit.config.ts",
         // scripts/i18n-untranslated.ts passes it to `vp lint --config`.
         "vite.i18n-audit.config.ts",
-        ".github/scripts/thread-transfer-report.cjs",
-        ".github/scripts/pr-limits.cjs",
-        ".github/scripts/test-delta.cjs",
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
@@ -48,11 +70,10 @@
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
-        "smoke-desktop-app.ts",
-        "verify-windows-desktop-artifact.ts",
       ],
       // The `onicode` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
+      "ignoreDependencies": ["agent-device"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
@@ -87,6 +108,11 @@
         "onnxruntime-node",
       ],
     },
+    "apps/farm": {
+      "entry": ["src/bin.ts!", "test/aot.smoke.ts", "packaging/homebrew/render.ts"],
+      // `scripts/build-farm.ts` compiles the standalone AOT binary with this pinned Bun.
+      "ignoreDependencies": ["bun"],
+    },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.
       "entry": [
@@ -119,20 +145,6 @@
       // reports an entire component module when nothing imports it.
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
     },
-    "apps/docs": {
-      // The blume CLI loads its config and component overrides by file name.
-      "entry": ["blume.config.ts!", "components.ts!"],
-    },
-    "apps/marketing": {
-      // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
-      // The build task in vite.config.ts depends on @onicode/docs#build and copies its output.
-      "ignoreDependencies": ["@astrojs/check", "@onicode/docs"],
-    },
-    "apps/mobile-nitro": {
-      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
-      // Nitro UI loads the bundler plugin by its path in app.json.
-      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx", "bundler/stripImportMetaEnv.ts"],
-    },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
@@ -142,6 +154,7 @@
         "scripts/generate-device-stream.mts",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
+        "src/features/remote-desktop/remote-desktop.browser.ts!",
       ],
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
@@ -158,26 +171,9 @@
       // React Native codegen discovers component specifications by filename.
       "entry": ["src/*NativeComponent.ts!"],
     },
-    "infra/task-cache": {
-      "ignore": ["vendor/**"],
-      // The bootstrap and Vite+ hook are loaded by shell/package configuration.
-      "entry": [
-        "alchemy.run.ts!",
-        "scripts/install.ts",
-        "scripts/install-ci.ts",
-        "src/runHook.ts",
-        "src/flush.ts",
-        "src/nativeRunHook.js",
-        "src/preload.mjs",
-      ],
-    },
-    "infra/state-key": {
-      "entry": ["alchemy.run.ts!"],
-    },
-    "infra/relay": {
-      // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
-      "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
-      "vitest": { "entry": ["{src,stories}/**/*.{test,story}.ts"] },
+    "infra/push-gateway": {
+      // The cf CLI loads its configuration by filename, and that names the Worker's entrypoint.
+      "entry": ["cloudflare.config.ts", "src/index.ts"],
     },
     "packages/*": {
       // These workspace packages are private to this monorepo.

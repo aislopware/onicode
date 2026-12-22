@@ -61,6 +61,10 @@ import IconCursorText from "@tabler/icons-react-native/IconCursorText";
 import IconDatabase from "@tabler/icons-react-native/IconDatabase";
 import IconDeviceDesktop from "@tabler/icons-react-native/IconDeviceDesktop";
 import IconDeviceLaptop from "@tabler/icons-react-native/IconDeviceLaptop";
+import IconBug from "@tabler/icons-react-native/IconBug";
+import IconDeviceMobileVibration from "@tabler/icons-react-native/IconDeviceMobileVibration";
+import IconZoomIn from "@tabler/icons-react-native/IconZoomIn";
+import IconZoomOut from "@tabler/icons-react-native/IconZoomOut";
 import IconDeviceMobile from "@tabler/icons-react-native/IconDeviceMobile";
 import IconDots from "@tabler/icons-react-native/IconDots";
 import IconPlusMinus from "@tabler/icons-react-native/IconPlusMinus";
@@ -251,6 +255,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "info.circle": IconInfoCircle,
   internaldrive: IconDatabase,
   iphone: IconDeviceMobile,
+  "iphone.radiowaves.left.and.right": IconDeviceMobileVibration,
+  ladybug: IconBug,
   keyboard: IconKeyboard,
   laptopcomputer: IconDeviceLaptop,
   link: IconLink,
@@ -264,6 +270,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   macmini: IconServer,
   macstudio: IconDeviceDesktop,
   magnifyingglass: IconSearch,
+  "minus.magnifyingglass": IconZoomOut,
+  "plus.magnifyingglass": IconZoomIn,
   mic: IconMicrophone,
   paintbrush: IconPalette,
   pencil: IconPencil,

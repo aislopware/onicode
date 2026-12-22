@@ -104,7 +104,9 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowseTabCompletion([], "x")).toBeNull();
     // The list also shows substring and fuzzy matches; Tab completes only the typed name.
-    expect(getFilesystemBrowseTabCompletion([entry("onicode"), entry("my-onicode")], "onicode")).toEqual({
+    expect(
+      getFilesystemBrowseTabCompletion([entry("onicode"), entry("my-onicode")], "onicode"),
+    ).toEqual({
       name: "onicode",
       isComplete: true,
     });
@@ -186,17 +188,19 @@ describe("browse navigation", () => {
 });
 
 describe("browse entry filtering", () => {
-  const entries = ["my-onicode", "onicode", "cotton", "Onicode-old", ".onicode", "docs"].map((name) => ({
-    name,
-    fullPath: `~/code/${name}`,
-  }));
+  const entries = ["my-onicode", "onicode", "cotton", "Onicode-old", ".onicode", "docs"].map(
+    (name) => ({
+      name,
+      fullPath: `~/code/${name}`,
+    }),
+  );
   const names = (query: string) =>
     filterFilesystemBrowseEntries(entries, query).visibleEntries.map((entry) => entry.name);
 
   it("matches substrings and subsequences, best match first", () => {
     expect(names("code")).toEqual(["onicode", "Onicode-old", "my-onicode"]);
     expect(names("onic")).toEqual(["onicode", "Onicode-old", "my-onicode"]);
-    expect(names("tcd")).toEqual(["onicode", "Onicode-old", "my-onicode"]);
+    expect(names("ncd")).toEqual(["onicode", "Onicode-old", "my-onicode"]);
     expect(names("xyz")).toEqual([]);
   });
 

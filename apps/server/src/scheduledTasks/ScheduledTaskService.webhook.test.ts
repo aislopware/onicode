@@ -108,6 +108,7 @@ const withService = <A, E>(
         ? {}
         : {
             scheduler: {
+              kick: () => Effect.void,
               register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
                 Effect.gen(function* () {
                   const context = yield* Effect.context<R>();

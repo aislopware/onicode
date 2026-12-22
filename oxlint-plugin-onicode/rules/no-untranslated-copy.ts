@@ -110,8 +110,6 @@ const WHOLE_TEXT_NAMES = new Set([
 // Names shown as-is in every language. Removed from the text before looking for words.
 const PROPER_NOUNS = [
   "Onicode",
-  "T3 Connect",
-  "T3 Chat",
   "GitHub",
   "GitLab",
   "Bitbucket",
@@ -132,7 +130,8 @@ const PROPER_NOUNS = [
   "OpenRouter",
   "Anthropic",
   "Tailscale",
-  "Simlock",
+  "Device Farm",
+  "vphone",
   "macOS",
   "Windows",
   "Linux",

@@ -28,6 +28,7 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import {
   acceptsPrivateNetworkConnection,
+  acceptsTailnetConnection,
   closeNonPrivateNetworkConnections,
   headlessServeOutput,
   loopbackUrlHostForAddress,
@@ -100,6 +101,16 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
       interfaces: { "br-lan": [ipv4("192.168.10.20")], docker0: [ipv4("172.17.0.1")] },
     }),
   ).toBe("http://192.168.10.20:3773");
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      platform: "linux",
+      tailnetOnly: true,
+      interfaces: {
+        cni0: [ipv4("100.64.0.1")],
+        "br-3f2a1b4c5d6e": [ipv4("100.64.1.1")],
+      },
+    }),
+  ).toBe("http://127.0.0.1:3773");
 });
 
 it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exists", () => {
@@ -174,6 +185,22 @@ describe("acceptsPrivateNetworkConnection", () => {
   });
 });
 
+describe("acceptsTailnetConnection", () => {
+  const accepts = (localAddress: string | undefined, remoteAddress: string | undefined) =>
+    acceptsTailnetConnection({ localAddress, remoteAddress });
+
+  it("serves loopback, which Tailscale Serve uses, and tailnet peers only", () => {
+    expect(accepts("127.0.0.1", "127.0.0.1")).toBe(true);
+    expect(accepts("::1", "::1")).toBe(true);
+    expect(accepts("::ffff:100.101.102.103", "::ffff:100.90.1.2")).toBe(true);
+    expect(accepts("192.168.1.20", "192.168.1.31")).toBe(false);
+    // A LAN client that reaches the tailnet address through this machine's routes.
+    expect(accepts("100.101.102.103", "192.168.1.31")).toBe(false);
+    expect(accepts("127.0.0.1", "100.90.1.2")).toBe(false);
+    expect(accepts(undefined, "100.90.1.2")).toBe(false);
+  });
+});
+
 describe("closeNonPrivateNetworkConnections", () => {
   it.effect("logs the local and remote address of a connection it closes", () =>
     Effect.gen(function* () {
@@ -196,6 +223,25 @@ describe("closeNonPrivateNetworkConnections", () => {
       const line = Logger.formatLogFmt.log(warnings[0]!);
       expect(line).toMatch(/localAddress\W+undefined/);
       expect(line).toMatch(/remoteAddress\W+undefined/);
+    }),
+  );
+
+  it.effect("names the tailnet when a tailnet-only gate closes a connection", () =>
+    Effect.gen(function* () {
+      const warnings: Array<Logger.Options<unknown>> = [];
+      const server = NodeHttp.createServer();
+      yield* closeNonPrivateNetworkConnections(server, "tailnet").pipe(
+        Effect.provide(
+          Logger.layer([Logger.make((entry) => warnings.push(entry))], {
+            mergeWithExisting: false,
+          }),
+        ),
+      );
+      const socket = new NodeNet.Socket();
+      server.emit("connection", socket);
+
+      expect(socket.destroyed).toBe(true);
+      expect(Logger.formatLogFmt.log(warnings[0]!)).toMatch(/outside the tailnet/);
     }),
   );
 });

@@ -12,13 +12,10 @@ describe("resolveOniMcpToolPresentation", () => {
       const presentation = resolveOniMcpToolPresentation(tool);
       for (const prefix of [
         "mcp__onicode__",
-        "mcp__onicode__",
-        "mcp__onicode__",
-        "Onicode-code.",
         "onicode.",
         "onicode-direct.",
         "mcp__onicode_direct__",
-        "oni_code/",
+        "onicode/",
         "onicode:",
         "mcp_onicode_",
         "Onicode ",

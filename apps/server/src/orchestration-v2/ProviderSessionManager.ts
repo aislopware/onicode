@@ -66,7 +66,10 @@ import {
   type McpProviderSessionTools,
 } from "@onicode/provider-core/server/mcpSession";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as BrowserUseService from "../browserUse/BrowserUseService.ts";
+import * as ComputerService from "../computer/ComputerService.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as OnicodeMcpServers from "../mcp/onicodeMcpServers.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -529,6 +532,8 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const computerService = yield* Effect.serviceOption(ComputerService.ComputerService);
+      const browserUseService = yield* Effect.serviceOption(BrowserUseService.BrowserUseService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
@@ -606,9 +611,10 @@ export const layerWithOptions = (
         ),
       });
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
           if (Option.isNone(serverSettings))
             return {
+              own: OnicodeMcpServers.NO_ONICODE_MCP_ACCESS,
               mcpProject: undefined,
               mcpGatewayEnabled: false,
               browser: true,
@@ -636,11 +642,18 @@ export const layerWithOptions = (
               const project = Option.isSome(projectService)
                 ? yield* projectService.value.getById(thread.projectId)
                 : Option.none();
+              const browser = browserOverridden ? false : settings.enableAgentBrowserAccess;
               if (Option.isNone(project))
                 return {
                   // Tool settings are keyed by id, so they apply without the project.
                   ...mcp,
-                  browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
+                  own: OnicodeMcpServers.onicodeMcpAccess({
+                    settings,
+                    projectId: null,
+                    providerInstanceId,
+                    browser,
+                  }),
+                  browser,
                   device:
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
@@ -650,6 +663,12 @@ export const layerWithOptions = (
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
               ...mcp,
+              own: OnicodeMcpServers.onicodeMcpAccess({
+                settings,
+                projectId: thread.projectId,
+                providerInstanceId,
+                browser: effective.enableAgentBrowserAccess,
+              }),
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
             };
@@ -678,6 +697,7 @@ export const layerWithOptions = (
                   Effect.orElseSucceed(() => []),
                 );
                 return {
+                  own: OnicodeMcpServers.NO_ONICODE_MCP_ACCESS,
                   browser: false,
                   device: false,
                   mcpProject: undefined,
@@ -824,7 +844,11 @@ export const layerWithOptions = (
         },
       );
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
-      const gatewayHooks = (threadId: ThreadId, fingerprint: string | undefined) => {
+      const gatewayHooks = (
+        threadId: ThreadId,
+        fingerprint: string | undefined,
+        ownServers: OnicodeMcpServers.OnicodeMcpServers,
+      ) => {
         if (Option.isNone(mcpGateway)) return {};
         const refreshGatewayTools = Effect.fn("ProviderSessionManagerV2.refreshGatewayTools")(
           function* (
@@ -843,8 +867,11 @@ export const layerWithOptions = (
             const updated = {
               ...session,
               mcpProject: mcpProjectFor(settings, thread),
-              ...gatewayHooks(threadId, configured.fingerprint),
-              tools: yield* routeThroughGateway(session, tools, settings.mcpGatewayEnabled),
+              ...gatewayHooks(threadId, configured.fingerprint, ownServers),
+              tools: OnicodeMcpServers.withOnicodeMcpServers(
+                yield* routeThroughGateway(session, tools, settings.mcpGatewayEnabled),
+                ownServers,
+              ),
             };
             yield* mcpSessions.set(updated);
             return updated;
@@ -871,8 +898,32 @@ export const layerWithOptions = (
               mcpGatewayEnabled,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
+              own,
               tools: configured,
-            } = yield* agentAccessSettings(threadId);
+            } = yield* agentAccessSettings(threadId, providerInstanceId);
+            const computer =
+              own.computer && Option.isSome(computerService)
+                ? Option.getOrUndefined(yield* computerService.value.mcpServer)
+                : undefined;
+            // Settled before the credential: a driver in the panel changes which tools it lists.
+            const browserUse =
+              own.browserUse !== undefined &&
+              Option.isSome(browserUseService) &&
+              (yield* browserUseService.value.ready)
+                ? own.browserUse
+                : undefined;
+            const drivesPanel = browserUse?.target === "panel";
+            const ownServersFor = (
+              scope: import("../mcp/McpInvocationContext.ts").McpThreadInvocationScope | undefined,
+            ) =>
+              scope !== undefined && browserUse !== undefined && Option.isSome(browserUseService)
+                ? browserUseService.value.mcpServer({ scope, ...browserUse }).pipe(
+                    Effect.map((browser) => ({
+                      computer,
+                      browser: Option.getOrUndefined(browser),
+                    })),
+                  )
+                : Effect.succeed({ computer });
             // Switching the gateway on must route even an unchanged server list.
             const routedFingerprint = mcpGatewayEnabled ? configured.fingerprint : undefined;
             const tools = yield* withEnvironmentReferences(threadId, configured);
@@ -883,6 +934,7 @@ export const layerWithOptions = (
               "issues",
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
+            if (drivesPanel) capabilities.add("preview-driver");
             if (deviceToolsAvailable) capabilities.add("device");
             const backgroundWait = yield* registry.get(providerInstanceId).pipe(
               Effect.flatMap((adapter) => adapter.getCapabilities()),
@@ -916,6 +968,7 @@ export const layerWithOptions = (
                 resolved.thread.threadId === threadId &&
                 resolved.thread.providerInstanceId === providerInstanceId &&
                 resolved.capabilities.has("preview") === browserToolsAvailable &&
+                resolved.capabilities.has("preview-driver") === drivesPanel &&
                 resolved.capabilities.has("device") === deviceToolsAvailable &&
                 // A failed capability read cannot tell that the live credential is wrong.
                 (Option.isNone(backgroundWait) ||
@@ -928,11 +981,15 @@ export const layerWithOptions = (
                 // secret store, so an interruption before the caller gets the credential
                 // releases the reservation, as during resolution.
                 yield* Effect.gen(function* () {
+                  const ownServers = yield* ownServersFor(resolved);
                   yield* mcpSessions.set({
                     ...existing,
                     mcpProject,
-                    ...gatewayHooks(threadId, routedFingerprint),
-                    tools: yield* routeThroughGateway(existing, tools, mcpGatewayEnabled),
+                    ...gatewayHooks(threadId, routedFingerprint, ownServers),
+                    tools: OnicodeMcpServers.withOnicodeMcpServers(
+                      yield* routeThroughGateway(existing, tools, mcpGatewayEnabled),
+                      ownServers,
+                    ),
                   });
                 }).pipe(
                   Effect.onInterrupt(() =>
@@ -962,12 +1019,21 @@ export const layerWithOptions = (
               capabilities,
               subagent,
             });
+            // The panel's driver acts as this credential's session, so it is built from its scope.
+            const ownServers = yield* ownServersFor(
+              yield* mcpSessionRegistry.resolve(
+                credential.config.authorizationHeader.replace(/^Bearer\s+/, ""),
+              ),
+            );
             yield* mcpSessions.set({
               ...credential.config,
               subagent,
               mcpProject,
-              ...gatewayHooks(threadId, routedFingerprint),
-              tools: yield* routeThroughGateway(credential.config, tools, mcpGatewayEnabled),
+              ...gatewayHooks(threadId, routedFingerprint, ownServers),
+              tools: OnicodeMcpServers.withOnicodeMcpServers(
+                yield* routeThroughGateway(credential.config, tools, mcpGatewayEnabled),
+                ownServers,
+              ),
               hasPendingWake: projectionStore
                 .getThreadRecords(threadId, ["runs", "subagents"])
                 .pipe(

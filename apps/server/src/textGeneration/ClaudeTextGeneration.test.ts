@@ -81,7 +81,8 @@ function withFakeClaudeEnv<A, E, R>(
     const hostEnv = yield* HostProcess.Environment;
     const fakeClaudeEnv: Record<string, string | undefined> = {
       ONICODE_FAKE_CLAUDE_OUTPUT: input.output,
-      ONICODE_FAKE_CLAUDE_EXIT_CODE: input.exitCode === undefined ? undefined : String(input.exitCode),
+      ONICODE_FAKE_CLAUDE_EXIT_CODE:
+        input.exitCode === undefined ? undefined : String(input.exitCode),
       ONICODE_FAKE_CLAUDE_STDERR: input.stderr,
       ONICODE_FAKE_CLAUDE_EXPECTED_TOOLS: input.expectedTools,
       ONICODE_FAKE_CLAUDE_ARGS_MUST_CONTAIN: input.argsMustContain,

@@ -20,6 +20,8 @@ export function ComposerModelControl(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
+  /** Suppresses per-account badge & name prefix when Auto routing is active inside a pool. */
+  readonly hideInstanceBadge?: boolean;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
@@ -41,7 +43,7 @@ export function ComposerModelControl(props: {
         m,
       ).label
     : "";
-  const badge = props.modelOption?.providerBadge;
+  const badge = props.hideInstanceBadge ? undefined : props.modelOption?.providerBadge;
   const label = props.modelOption?.label ?? props.selection?.model ?? gt`Choose model`;
   const providerNameLabel = badge
     ? providerInstanceNameLabel({

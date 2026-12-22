@@ -137,7 +137,7 @@ export function DevicePreviewScreen({
   });
 
   const shutDownDevice = async () => {
-    if (!preview || shuttingDown) return;
+    if (!preview || (preview.physical && !preview.isFarm) || shuttingDown) return;
     setShuttingDown(true);
     const result = await shutdown({
       environmentId,
@@ -242,13 +242,23 @@ export function DevicePreviewScreen({
           },
         ]
       : []),
-    {
-      id: "shutdown",
-      title: shuttingDown ? gt`Shutting down…` : gt`Shut down device`,
-      icon: "power",
-      disabled: !preview || shuttingDown,
-      onPress: () => void shutDownDevice(),
-    },
+    ...(preview?.physical && !preview.isFarm
+      ? []
+      : [
+          {
+            id: "shutdown",
+            title: preview?.isFarm
+              ? shuttingDown
+                ? gt`Returning…`
+                : gt`Return device to farm`
+              : shuttingDown
+                ? gt`Shutting down…`
+                : gt`Shut down device`,
+            icon: "power" as const,
+            disabled: !preview || shuttingDown,
+            onPress: () => void shutDownDevice(),
+          },
+        ]),
   ];
   const pressHome = () => streamRef.current?.home();
   const menuItems: AppBarMenuItem[] = [
@@ -412,6 +422,8 @@ function OpenDevicePreview({
       platform={session.platform}
       deviceId={session.deviceId}
       serveSimOnly={preview.serveSimOnly}
+      allowMjpeg={preview.allowMjpeg}
+      preferMjpeg={preview.preferMjpeg}
       colors={{
         background: themeVariables["--color-sheet-solid"],
         foreground: themeVariables["--color-foreground"],

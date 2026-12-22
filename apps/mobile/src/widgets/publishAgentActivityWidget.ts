@@ -1,9 +1,4 @@
 import type { MessageResolver } from "../i18n/messages";
-import type { AgentActivityWidgetSource } from "./agentActivityWidgetTimeline";
 
-export async function publishAgentActivityWidget(
-  _source: AgentActivityWidgetSource,
-  _resolve?: MessageResolver,
-) {}
-
+/** Upstream's relay feeds a home screen widget; ours only has the Live Activity. */
 export async function republishAgentActivityWidget(_resolve: MessageResolver) {}

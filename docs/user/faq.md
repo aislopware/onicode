@@ -4,7 +4,7 @@
 
 No. A harness turns an LLM into an agent (tools, execution loop, and results)—like Claude Code's Agent SDK or Codex App Server. Onicode drives those harnesses through one fast interface; it does not work without at least one installed agent.
 
-Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers). (Longer read: [What is a harness?](https://onicode.gg/blog/post/what-is-a-harness))
+Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers).
 
 ## Why use Onicode instead of Claude Code or the Codex app?
 
@@ -19,15 +19,11 @@ Yes.
 
 ## How much does Onicode cost?
 
-Nothing. You pay your own model/agent providers. T3 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
+Nothing. You pay your own model/agent providers.
 
 ## Can I fork or redistribute Onicode?
 
-Yes, for the source code. The [MIT License](https://github.com/aislopware/onicode/blob/main/LICENSE) covers source code only—not Onicode's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with Onicode Tools, Inc. See [TRADEMARK.md](https://github.com/aislopware/onicode/blob/main/TRADEMARK.md).
-
-## Can I connect more than 3 machines with T3 Connect?
-
-Yes. Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat**: T3 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with T3 Chat](./remote-access.md#more-machines-with-t3-chat).
+Yes, for the source code. The [MIT License](https://github.com/aislopware/onicode/blob/main/LICENSE) covers source code only—not Onicode's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial. See [TRADEMARK.md](https://github.com/aislopware/onicode/blob/main/TRADEMARK.md).
 
 ## Why is my Claude 5-hour limit draining so fast?
 
@@ -35,15 +31,11 @@ Since v0.1.7, Claude in Onicode drains your 5-hour limit at the same rate as Cla
 
 ## How do I use Onicode remotely?
 
-Your agents run wherever the Onicode server runs (desktop, server, or VPS). Run `onicode up` on that machine and connect via T3 Connect, LAN, Tailscale, or [app.t3.codes](https://app.t3.codes). See [Remote access](./remote-access.md).
+Your agents run wherever the Onicode server runs (desktop, server, or VPS). Run `onicode up` on that machine and pair your other devices over your LAN or Tailscale. See [Remote access](./remote-access.md).
 
 ## How do I use Onicode on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/onicode-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=dev.aislopware.onicode) app and connect it to your computer with T3 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
-
-## Why does T3 Connect keep disconnecting?
-
-Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
+Install the iOS or Android app and connect it to your computer with a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
 ## Will I get banned for using my subscription?
 
@@ -63,9 +55,9 @@ No. Onicode focuses on frontier coding agents.
 
 ## Does my code go to Onicode servers?
 
-No. Code and prompts go directly from your machine to your chosen provider. With T3 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); Onicode's relay coordinates the link without proxying your HTTP/WebSocket sessions.
+No. Code and prompts go directly from your machine to your chosen provider. Your devices reach your machine over your own network or Tailscale; only [mobile notifications](./mobile-notifications.md) pass through a push gateway.
 
-Onicode sends basic product usage events (provider, model, token totals—no prompts or file contents). Disable with `ONICODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1`. See [Product usage data](./telemetry.md).
+Onicode sends no product analytics. Release builds can send error reports to their publisher; see [Error reports and diagnostics](./telemetry.md).
 
 ## Worktrees are eating my disk. How do I clean them up?
 

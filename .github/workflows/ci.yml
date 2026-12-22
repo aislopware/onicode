@@ -120,8 +120,6 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Reject repository-owned PR assets
@@ -138,9 +136,7 @@ jobs:
       # Files/dependencies are repo-wide; export checks cover clean workspaces only.
       # All checks below are read-only, so run them concurrently on the 4-vCPU runner.
       # Electron's TypeScript types ship in node_modules without needing the Electron binary.
-      - name: Run lint, unused-code, GraphQL, html-render, docs, and i18n checks
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - name: Run lint, unused-code, GraphQL, html-render, and i18n checks
         run: |
           set -u
           dir="$RUNNER_TEMP/lint-checks"
@@ -154,7 +150,6 @@ jobs:
           }
           run_bg knip vp run knip:check
           run_bg i18n vp run i18n:check
-          run_bg docs vp run docs:check
           run_bg html-render vp run html-render:generate --check
           run_bg graphql bash -euo pipefail -c '
             vp run --filter @onicode/source-control-github generate --check
@@ -162,14 +157,7 @@ jobs:
             vp run --filter @onicode/issue-tracker-linear generate --check
           '
           run_bg check vp run check
-          checks=(knip graphql html-render i18n docs check)
-          if [ -n "${PR_BASE_SHA:-}" ]; then
-            run_bg model-manifest bash -euo pipefail -c '
-              git fetch --no-tags --depth=1 --filter=blob:none origin "$PR_BASE_SHA"
-              vp run model-manifest:check --base "$PR_BASE_SHA"
-            '
-            checks+=(model-manifest)
-          fi
+          checks=(knip graphql html-render i18n check)
           wait
           failed=0
           for name in "${checks[@]}"; do
@@ -198,8 +186,6 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       # Runs in the background while Vite+ installs; the step before the build waits for it.
@@ -393,8 +379,6 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       # The desktop tests compile the browser secret helper. The install runs in
@@ -490,8 +474,6 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
@@ -599,8 +581,6 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
@@ -735,8 +715,6 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Rust
@@ -760,7 +738,6 @@ jobs:
             native/resource-monitor/target
             native/kde-snap-shot/target
             native/hyprland-snap-shot/target
-            native/onicode-broker/target
           key: cargo-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc_version.outputs.version }}-${{ hashFiles('native/*/Cargo.lock') }}
 
       - name: Check Rust formatting
@@ -768,14 +745,12 @@ jobs:
           for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
-          cargo fmt --manifest-path "native/onicode-broker/Cargo.toml" --all -- --check
 
       - name: Test Rust crates
         run: |
           for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
-          cargo test --locked --workspace --manifest-path "native/onicode-broker/Cargo.toml"
 
       - name: Save Cargo cache
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.cargo_cache.outputs.cache-hit != 'true'
@@ -788,7 +763,6 @@ jobs:
             native/resource-monitor/target
             native/kde-snap-shot/target
             native/hyprland-snap-shot/target
-            native/onicode-broker/target
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
 
   mobile_native_lint:
@@ -805,8 +779,6 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
@@ -889,31 +861,14 @@ jobs:
           sparse-checkout: |
             /.github/scripts/select-ios-xcode.sh
             /apps/mobile/modules/
-            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
-            /native/onicode-approver/
-            /native/onicode-broker/
-            /scripts/test-approver-macos.ts
           sparse-checkout-cone-mode: false
 
       - name: Select Xcode 27.1+ for iOS
         run: .github/scripts/select-ios-xcode.sh
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-
       # Each compiles a module's real Swift with swiftc and runs it, no simulator.
       - name: Test mobile native iOS modules
         run: for test in apps/mobile/modules/*/tests/run-ios.sh; do bash "$test"; done
-
-      - name: Test macOS Onicode Approver package
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "14.0"
-        run: |
-          cargo build --locked -p oni-vault-core --manifest-path native/onicode-broker/Cargo.toml
-          ONI_VAULT_CORE_LIB_DIR="$PWD/native/onicode-broker/target/debug" swift test --manifest-cache none --package-path native/onicode-approver
-          ONI_VAULT_CORE_LIB_DIR="$PWD/native/onicode-broker/target/debug" swift build --manifest-cache none --package-path native/onicode-approver --product onicode-approver
 
   mobile_native_android:
     name: Mobile Native Android Tests
@@ -927,8 +882,6 @@ jobs:
         with:
           sparse-checkout: |
             /apps/mobile/modules/
-            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
-            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Java

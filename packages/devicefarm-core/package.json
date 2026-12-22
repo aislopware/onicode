@@ -34,7 +34,6 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@tanstack/oracles": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
     "fast-check": "catalog:",

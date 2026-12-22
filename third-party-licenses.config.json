@@ -812,6 +812,36 @@
       "sourceUrl": "https://github.com/image-js/iobuffer"
     },
     {
+      "name": "https-proxy-agent",
+      "version": "5.0.1",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/TooTallNate/node-https-proxy-agent",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2013 Nathan Rajlich <nathan@tootallnate.net>"]
+      }
+    },
+    {
+      "name": "agent-base",
+      "version": "6.0.2",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/TooTallNate/node-agent-base",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2013 Nathan Rajlich <nathan@tootallnate.net>"]
+      }
+    },
+    {
+      "name": "tr46",
+      "version": "0.0.3",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/Sebmaster/tr46.js",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Sebastian Mayr <npm@smayr.name>"]
+      }
+    },
+    {
       "name": "onnxruntime-node",
       "noticeFile": "third-party-licenses/onnxruntime-node-1.31.1.txt"
     },

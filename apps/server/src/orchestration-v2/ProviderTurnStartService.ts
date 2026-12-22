@@ -103,6 +103,7 @@ import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@onicode/shared/orchestrationV2ManualContinuation";
+import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -506,6 +507,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const poolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -3695,14 +3697,31 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
-              admission = yield* launches.acquire(
-                run.providerInstanceId,
-                thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
-                run.activeAttemptId,
-                input.launchSlot,
-                run.modelSelection.model,
-                thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
-              );
+              // An Auto child with another account to move to starts anyway: its refusal triggers the
+              // pool failover, instead of waiting here for this account's quota to reset.
+              const canFailOver =
+                thread.accountRouting?.mode === "auto" &&
+                Option.isSome(poolRouterOption) &&
+                (yield* launches.quotaBlocks).some(
+                  ([instanceId, model]) =>
+                    instanceId === run.providerInstanceId &&
+                    (model === null || model === run.modelSelection.model),
+                ) &&
+                (yield* poolRouterOption.value.hasEligibleFailoverTarget({
+                  threadId: thread.id,
+                  currentSelection: run.modelSelection,
+                  accountRouting: thread.accountRouting,
+                  projectId: thread.projectId,
+                }));
+              if (!canFailOver)
+                admission = yield* launches.acquire(
+                  run.providerInstanceId,
+                  thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
+                  run.activeAttemptId,
+                  input.launchSlot,
+                  run.modelSelection.model,
+                  thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                );
             }
           }
           const admissionValid = admission?.valid;

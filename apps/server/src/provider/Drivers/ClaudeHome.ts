@@ -12,7 +12,8 @@ import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
-import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
+import { managedPoolSlug, stripManagedHostVariables } from "./ClaudeManaged.ts";
+import { customClaudeApiEndpointHost, readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
@@ -80,6 +81,13 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
     CLAUDE_CODE_ENTRYPOINT: "onicode",
   };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
+  // An Onicode started from a managed Claude shell must not leak its pool or zone into others.
+  stripManagedHostVariables(
+    baseEnvironment,
+    yield* HostProcess.HomeDirectory,
+    yield* HostProcess.Platform,
+    yield* Path.Path,
+  );
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (Onicode itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
@@ -151,19 +159,59 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
   }
 });
 
+export interface ClaudeManagedContinuationScope {
+  readonly serverUrl?: string | undefined;
+  readonly pool?: string | undefined;
+  readonly egressZone?: string | undefined;
+  readonly transcriptHome: string;
+}
+
+function normalizedCustomEndpointOrigin(baseUrl: string | undefined): string | undefined {
+  const trimmed = baseUrl?.trim();
+  if (!trimmed || customClaudeApiEndpointHost(trimmed) === undefined) return undefined;
+  const parsed = URL.parse(trimmed);
+  return parsed ? parsed.origin.toLowerCase() : undefined;
+}
+
+/**
+ * Credential lock key for non-managed Claude instances: strictly based on the canonical
+ * config directory so sibling instances sharing `~/.claude` serialize sign-in/sign-out cleanly.
+ */
+export const makeClaudeCredentialKey = Effect.fn("makeClaudeCredentialKey")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
+  const canonicalHomePath = yield* fileSystem
+    .realPath(resolvedHomePath)
+    .pipe(Effect.orElseSucceed(() => resolvedHomePath));
+  return `claude:home:${canonicalHomePath}`;
+});
+
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (
     config: Pick<ClaudeSettings, "homePath">,
     environment?: NodeJS.ProcessEnv,
+    options?: { readonly managed?: ClaudeManagedContinuationScope | undefined },
   ): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
     const fileSystem = yield* FileSystem.FileSystem;
-    const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    // Two instances that reach one Claude home through a symlink share sessions, so they can resume.
-    // Only the key uses the real path: the spawn keeps the literal path, which names the Keychain login.
-    const canonicalHomePath = yield* fileSystem
-      .realPath(resolvedHomePath)
-      .pipe(Effect.orElseSucceed(() => resolvedHomePath));
-    return `claude:home:${canonicalHomePath}`;
+    if (options?.managed !== undefined) {
+      const canonicalTranscriptHome = yield* fileSystem
+        .realPath(options.managed.transcriptHome)
+        .pipe(Effect.orElseSucceed(() => options.managed!.transcriptHome));
+      const serverScope = options.managed.serverUrl?.trim().toLowerCase() || "local";
+      const zone = options.managed.egressZone?.trim().toLowerCase();
+      if (zone) {
+        return `claude:managed:${serverScope}:zone:${zone}:${canonicalTranscriptHome}`;
+      }
+      const slug =
+        (options.managed.pool ? managedPoolSlug(options.managed.pool) : undefined) ?? "default";
+      return `claude:managed:${serverScope}:pool:${slug}:${canonicalTranscriptHome}`;
+    }
+    const baseKey = yield* makeClaudeCredentialKey(config, environment);
+    const endpointOrigin = normalizedCustomEndpointOrigin(environment?.ANTHROPIC_BASE_URL);
+    return endpointOrigin === undefined ? baseKey : `${baseKey}:endpoint:${endpointOrigin}`;
   },
 );
 
@@ -174,7 +222,10 @@ export const makeClaudeCapabilitiesCacheKey = Effect.fn("makeClaudeCapabilitiesC
     environment?: NodeJS.ProcessEnv,
   ): Effect.fn.Return<string, never, Path.Path> {
     const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    return `${config.binaryPath}\0${resolvedHomePath}\0${cwd ?? ""}`;
+    const pool = environment?.SCC_POOL?.trim() ?? "";
+    return pool.length > 0
+      ? `${config.binaryPath}\0${resolvedHomePath}\0${cwd ?? ""}\0pool:${pool}`
+      : `${config.binaryPath}\0${resolvedHomePath}\0${cwd ?? ""}`;
   },
 );
 

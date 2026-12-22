@@ -425,6 +425,7 @@ it.effect("a gate that fails after the clock steps back does not reopen its slot
       }),
       // Capture the poll pass so the test drives the tick directly.
       scheduler: {
+        kick: () => Effect.void,
         register: (name, work) =>
           name !== "scheduled-tasks"
             ? Effect.void

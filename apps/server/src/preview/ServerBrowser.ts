@@ -71,9 +71,9 @@ import type * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Exit from "effect/Exit";
-import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { CDPSession, Download, FileChooser, Frame, Page } from "playwright-core";
@@ -86,6 +86,7 @@ import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
+import * as DriverCapture from "./driverCapture.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -423,6 +424,47 @@ interface PendingDialog {
   readonly dismiss: () => Promise<void>;
 }
 
+export interface ServerBrowserDriverTab {
+  readonly tabId: string;
+  readonly url: string;
+  readonly title: string;
+  readonly own: boolean;
+}
+
+export interface ServerBrowserDriverSession {
+  /** Rejects with `BrowserControlInterrupted` while a human controls the tab. */
+  readonly send: (method: string, params: unknown) => Promise<unknown>;
+  /** Settles when the tab is gone. */
+  readonly closed: Promise<void>;
+}
+
+/** What an agent's own browser driver needs from the tabs `ServerBrowser` holds. */
+export class ServerBrowserDrivers extends Context.Service<
+  ServerBrowserDrivers,
+  {
+    /** The thread's live tabs this agent session may act on, its own first, newest first. */
+    readonly tabs: (input: {
+      readonly threadId: string;
+      readonly agentSessionId: string;
+    }) => Effect.Effect<ReadonlyArray<ServerBrowserDriverTab>>;
+    /** A page-level CDP session beside Playwright's. */
+    readonly attach: (input: {
+      readonly threadId: string;
+      readonly tabId: string;
+      readonly agentSessionId: string;
+      readonly onEvent: (method: string, params: unknown) => void;
+    }) => Effect.Effect<
+      ServerBrowserDriverSession,
+      ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
+      Scope.Scope
+    >;
+  }
+>()("onicode/preview/ServerBrowser/ServerBrowserDrivers") {}
+
+/** How long a driver's pointer rests before the page is told where it stopped. */
+const DRIVER_POINTER_REST_MS = 40;
+const DRIVER_SIZING_TIMEOUT_MS = 5_000;
+
 interface ServerTab {
   readonly threadId: ThreadId;
   readonly tabId: string;
@@ -436,6 +478,8 @@ interface ServerTab {
   readonly createdAt: number;
   usedAt: number;
   readonly viewers: Set<ViewerState>;
+  /** Ends the driver sessions attached to this tab when it is dropped. */
+  readonly driverClosers: Set<() => void>;
   viewerAttached: PromiseWithResolvers<void> | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
@@ -1168,6 +1212,7 @@ const make = Effect.gen(function* () {
     const end =
       (tab.desktop || reopening) && !closeSession && sessionOpen(tab) ? "reconnect" : "gone";
     for (const viewer of tab.viewers) viewer.push({ _tag: end });
+    for (const close of tab.driverClosers) close();
     void tab.control.close().catch(constVoid);
     if (tab.desktop) void tab.desktop.close().catch(constVoid);
     else {
@@ -1308,6 +1353,7 @@ const make = Effect.gen(function* () {
       copyKeyedUntil: 0,
       createdAt: Date.now(),
       usedAt: Date.now(),
+      driverClosers: new Set(),
       viewers: new Set(),
       viewerAttached: null,
       consoleEntries: [],
@@ -4218,13 +4264,280 @@ const make = Effect.gen(function* () {
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
-  return ServerBrowser.of({
-    attachViewer,
-    clearProfile,
-    profileReporter,
-    openDownload,
-    answerFileChooser,
+  const driverTabs: ServerBrowserDrivers["Service"]["tabs"] = Effect.fn("ServerBrowser.driverTabs")(
+    function* (input) {
+      const live = [...tabs.values()]
+        .filter(
+          (tab) => tab.threadId === input.threadId && tab.control.agentMayAct(input.agentSessionId),
+        )
+        .map((tab) => ({ tab, own: tab.control.agentId === input.agentSessionId }))
+        .sort(
+          (left, right) =>
+            Number(right.own) - Number(left.own) || right.tab.createdAt - left.tab.createdAt,
+        );
+      return yield* Effect.promise(() =>
+        // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- one bounded title read per open tab
+        Promise.all(
+          live.map(async ({ tab, own }) => ({
+            tabId: tab.tabId,
+            url: tab.page.url(),
+            // A page blocked by a dialog never answers.
+            title: await withinStatusDeadline(
+              tab.page.title().catch(() => ""),
+              () => "",
+            ),
+            own,
+          })),
+        ),
+      );
+    },
+  );
+
+  const attachDriver: ServerBrowserDrivers["Service"]["attach"] = Effect.fn(
+    "ServerBrowser.attachDriver",
+  )(function* (input) {
+    const tab = yield* findTab(input.threadId, input.tabId);
+    let beforeDetach: () => Promise<unknown> = () => Promise.resolve();
+    const session = yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () => tab.page.context().newCDPSession(tab.page),
+        catch: (cause) => new ServerBrowserLaunchError({ cause }),
+      }),
+      // Not awaited: at shutdown the browser stops answering before a driver's socket closes,
+      // and waiting on a detach it never answers would keep the server from exiting.
+      (session) =>
+        Effect.sync(
+          () =>
+            void beforeDetach()
+              .catch(constVoid)
+              .then(() => session.detach())
+              .catch(constVoid),
+        ),
+    );
+    // Playwright subscribes to CDP events by name; a driver needs every one its session enabled.
+    const emitter = session as unknown as {
+      emit: (event: string | symbol, ...args: Array<unknown>) => boolean;
+    };
+    const emit = emitter.emit.bind(session);
+    emitter.emit = (event, ...args) => {
+      if (typeof event === "string" && event.includes(".")) input.onEvent(event, args[0]);
+      return emit(event, ...args);
+    };
+    const closed = Promise.withResolvers<void>();
+    const close = () => closed.resolve();
+    tab.driverClosers.add(close);
+    yield* Effect.addFinalizer(() => Effect.sync(() => tab.driverClosers.delete(close)));
+    if (tab.closing) close();
+    // A page that never answers must not hold the commands behind this one, or the detach.
+    const answered = <A>(change: Promise<A>, what = "a size change") => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`The page did not answer ${what} in time.`)),
+          DRIVER_SIZING_TIMEOUT_MS,
+        );
+      });
+      return Promise.race([change, late]).finally(() => clearTimeout(timer));
+    };
+    const pointer = pointerFor(tab);
+    // A driver walks the pointer to its target in many small moves, and Chromium answers each
+    // on the page's next frame. A tab nobody watches paints a few frames a second, so the walk
+    // alone outlasts the driver's deadline: the page hears only where the pointer came to rest.
+    let travel: { readonly params: unknown; readonly rest: ReturnType<typeof setTimeout> } | null =
+      null;
+    let arrived: Promise<void> = Promise.resolve();
+    let buttonsDown = 0;
+    const dropTravel = () => {
+      if (travel !== null) clearTimeout(travel.rest);
+      travel = null;
+    };
+    const arrive = () => {
+      if (travel === null) return arrived;
+      const { params } = travel;
+      dropTravel();
+      // The page may be gone by now; the command that needed the pointer there reports that.
+      arrived = arrived
+        .then(() =>
+          answered(session.send("Input.dispatchMouseEvent", params as never), "a pointer move"),
+        )
+        .then(constVoid, constVoid);
+      return arrived;
+    };
+    yield* Effect.addFinalizer(() => Effect.sync(dropTravel));
+    // A driver sizes the page for one capture with a metrics override, then clears it. The
+    // panel's own viewport setting stays as it was, so nothing the user chose changes.
+    let override: { readonly params: unknown } | null = null;
+    let stale = false;
+    let painted: { readonly width: number; readonly height: number } | null = null;
+    // One at a time: a driver pipelines, so a clear can arrive while its set still measures or
+    // while a capture is partway through its tiles.
+    let sizing: Promise<unknown> = Promise.resolve();
+    const inTurn = <A>(change: () => Promise<A>) => {
+      const turn = sizing.then(change);
+      sizing = turn.catch(constVoid);
+      return turn;
+    };
+    // Captures that missed their deadline and are not answered yet. Chromium puts back the size
+    // such a capture began at when it answers, which leaves the page's size `stale` until the
+    // driver's own is applied again. No other capture is taken in either state.
+    let unanswered = 0;
+    let repaired: Promise<void> = Promise.resolve();
+    const repairAfter = (answer: Promise<void>) => {
+      unanswered += 1;
+      repaired = answer.then(() =>
+        inTurn(async () => {
+          unanswered -= 1;
+          stale = true;
+          await answered<unknown>(
+            override === null
+              ? session.send("Emulation.clearDeviceMetricsOverride")
+              : session.send("Emulation.setDeviceMetricsOverride", override.params as never),
+          );
+          if (override === null) painted = null;
+          stale = false;
+        }),
+      );
+      repaired.catch(constVoid);
+    };
+    const restoreViewport = async () => {
+      const left = await inTurn(async () => {
+        // Chromium forgets the size to go back to when a clear arrives partway through a
+        // capture, so the clear is left to that capture's repair.
+        if (unanswered > 0) {
+          override = null;
+          return { repaired };
+        }
+        if (override === null && !stale) return null;
+        // Playwright holds a headless page's viewport; a desktop page takes its webview's size.
+        await answered<unknown>(
+          tab.desktop
+            ? session.send("Emulation.clearDeviceMetricsOverride")
+            : applySetting(tab, tab.setting),
+        );
+        // Only now: a clear that failed is tried again by the next one, or on detach.
+        override = null;
+        painted = null;
+        stale = false;
+        return null;
+      });
+      // Outside the turn, which the repair needs. A capture that never answers leaves the page
+      // sized, and the driver is told so.
+      if (left !== null) await answered(left.repaired);
+    };
+    // The session detaches behind it: a clear sent after the detach reaches no page.
+    beforeDetach = restoreViewport;
+    const refusal = () =>
+      !tab.control.agentMayAct(input.agentSessionId)
+        ? new BrowserControlInterrupted({
+            message: "This tab belongs to another agent session. Open your own tab to act.",
+            reason: "agentMismatch",
+          })
+        : tab.control.controller !== null
+          ? new BrowserControlInterrupted({
+              message: "A human controls this tab.",
+              reason: "humanControl",
+            })
+          : null;
+    return {
+      closed: closed.promise,
+      // Unqueued: a driver pipelines commands, and one that waits on the page must not hold
+      // back the input that page waits for. Control is checked per command instead.
+      send: async (method, params) => {
+        // Giving the page its size back is no action on it, so a human's hold does not stop it.
+        if (method === "Emulation.clearDeviceMetricsOverride") {
+          await restoreViewport();
+          return {};
+        }
+        const refused = refusal();
+        if (refused !== null) {
+          dropTravel();
+          throw refused;
+        }
+        // Before anything this awaits, so a set keeps its place ahead of the clear behind it.
+        if (method === "Emulation.setDeviceMetricsOverride") {
+          const size = asRecord(params);
+          tab.usedAt = Date.now();
+          return inTurn(async () => {
+            // Read before the override: under it a plain capture is as large as the emulated page.
+            if (tab.desktop && painted === null) {
+              painted = await DriverCapture.paintedSize(session);
+            }
+            // A human may have taken the tab while this waited its turn.
+            const taken = refusal();
+            if (taken !== null) throw taken;
+            override = { params };
+            if (tab.desktop) {
+              const sized = await answered(session.send(method, params as never));
+              stale = false;
+              return sized;
+            }
+            // Playwright holds a headless page's metrics and would not notice another session's,
+            // so the page takes the size the way the panel's own resize gives it one.
+            await answered(
+              tab.page.setViewportSize({ width: num(size?.width), height: num(size?.height) }),
+            );
+            return {};
+          });
+        }
+        // In turn as well, and before anything this awaits: a clear behind a capture must not
+        // resize the page under it or between two of its tiles.
+        if (method === "Page.captureScreenshot" && tab.desktop) {
+          tab.usedAt = Date.now();
+          return inTurn(async () => {
+            await arrive();
+            const taken = refusal();
+            if (taken !== null) throw taken;
+            if (unanswered > 0 || stale) throw DriverCapture.noFrames();
+            const measured = painted;
+            return DriverCapture.carried(
+              await DriverCapture.captureDesktopPage(
+                session,
+                asRecord(params) ?? {},
+                async () => measured ?? DriverCapture.paintedSize(session),
+                repairAfter,
+              ),
+            );
+          });
+        }
+        const mouse = method === "Input.dispatchMouseEvent" ? asRecord(params) : null;
+        // A drag's path is the gesture itself, so moves with a button down all reach the page.
+        if (mouse?.type === "mouseMoved" && buttonsDown === 0) {
+          dropTravel();
+          travel = { params, rest: setTimeout(() => void arrive(), DRIVER_POINTER_REST_MS) };
+          return {};
+        }
+        // Not for the move above: a driver fidgets the pointer while its agent is away.
+        tab.usedAt = Date.now();
+        await arrive();
+        if (mouse?.type === "mousePressed") {
+          buttonsDown += 1;
+          await pointer({ x: num(mouse.x), y: num(mouse.y) }, "click");
+        } else if (mouse?.type === "mouseReleased") {
+          buttonsDown = Math.max(0, buttonsDown - 1);
+        }
+        if (method === "Page.captureScreenshot") {
+          return DriverCapture.carried(await session.send(method, params as never));
+        }
+        return session.send(method as never, params as never);
+      },
+    };
   });
+
+  return Context.make(
+    ServerBrowser,
+    ServerBrowser.of({
+      attachViewer,
+      clearProfile,
+      profileReporter,
+      openDownload,
+      answerFileChooser,
+    }),
+  ).pipe(
+    Context.add(
+      ServerBrowserDrivers,
+      ServerBrowserDrivers.of({ tabs: driverTabs, attach: attachDriver }),
+    ),
+  );
 });
 
-export const layer = Layer.effect(ServerBrowser, make);
+export const layer = Layer.effectContext(make);

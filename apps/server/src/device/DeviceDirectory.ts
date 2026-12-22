@@ -21,7 +21,6 @@ export const ensureDeviceDirectory = Effect.fn("DeviceDirectory.ensure")(functio
   for (const part of path.relative(stateDir, directory).split(path.sep)) {
     current = path.join(current, part);
     yield* fs.makeDirectory(current, { recursive: true, mode: 0o700 });
-    if ((yield* HostProcess.Platform) === "win32") continue;
     const info = yield* fs.lstat(current);
     if (info.type !== "Directory")
       return yield* PlatformError.badArgument({
@@ -29,6 +28,8 @@ export const ensureDeviceDirectory = Effect.fn("DeviceDirectory.ensure")(functio
         method: "ensure",
         description: "Expected a device state directory",
       });
-    if ((info.mode & 0o777) !== 0o700) yield* fs.chmod(current, 0o700);
+    if ((yield* HostProcess.Platform) !== "win32" && (info.mode & 0o777) !== 0o700) {
+      yield* fs.chmod(current, 0o700);
+    }
   }
 });

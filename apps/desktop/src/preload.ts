@@ -8,13 +8,10 @@ import type {
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
 } from "@onicode/contracts";
-import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
-
-declare const __ONICODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",
@@ -32,8 +29,6 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
     (id === undefined || typeof id === "string")
   );
 }
-
-exposeClerkBridge({ passkeys: true });
 
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
@@ -109,7 +104,6 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 let cachedLocalEnvironmentEnabled: boolean | undefined;
 
 contextBridge.exposeInMainWorld("desktopBridge", {
-  connectConfig: __ONICODE_BUILD_CONNECT_CONFIG__,
   isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,
   restoreBundledFrontend: () => ipcRenderer.invoke(IpcChannels.RESTORE_BUNDLED_FRONTEND_CHANNEL),
   chooseCustomFrontend: () => ipcRenderer.invoke(IpcChannels.CHOOSE_CUSTOM_FRONTEND_CHANNEL),
@@ -155,6 +149,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
+  getErrorReporting: () => {
+    const result: unknown = ipcRenderer.sendSync(IpcChannels.GET_ERROR_REPORTING_CHANNEL);
+    return typeof result === "object" && result !== null
+      ? (result as { running: boolean; saved: boolean })
+      : null;
+  },
+  setErrorReportingEnabled: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.SET_ERROR_REPORTING_ENABLED_CHANNEL, enabled),
+  captureWindowScreenshot: () => ipcRenderer.invoke(IpcChannels.CAPTURE_WINDOW_SCREENSHOT_CHANNEL),
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
     return typeof result === "string" ? result : null;
@@ -187,6 +190,27 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>
     ipcRenderer.invoke(IpcChannels.SET_CLIENT_SETTINGS_CHANNEL, settings),
+  remoteDesktop: {
+    capabilities: () => ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_CAPABILITIES_CHANNEL),
+    requestPermissions: () =>
+      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_REQUEST_PERMISSIONS_CHANNEL),
+    setHosting: (active) =>
+      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_SET_HOSTING_CHANNEL, active),
+    armCapture: (displayId) =>
+      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_ARM_CAPTURE_CHANNEL, displayId),
+    input: (batch) => ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_INPUT_CHANNEL, batch),
+    endSession: (sessionId) =>
+      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_END_SESSION_CHANNEL, sessionId),
+    captureKeyboard: (capture) =>
+      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_CAPTURE_KEYBOARD_CHANNEL, capture),
+    setViewers: (count) =>
+      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_SET_VIEWERS_CHANNEL, count),
+    readClipboard: () => ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_READ_CLIPBOARD_CHANNEL),
+    writeClipboard: (text) =>
+      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_WRITE_CLIPBOARD_CHANNEL, text),
+    pointer: (displayId) =>
+      ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_POINTER_CHANNEL, displayId),
+  },
   requestSnapShotPermissions: (includeAccessibility) =>
     ipcRenderer.invoke(IpcChannels.REQUEST_SNAP_SHOT_PERMISSIONS_CHANNEL, includeAccessibility),
   getSnapShotState: () => ipcRenderer.invoke(IpcChannels.GET_SNAP_SHOT_STATE_CHANNEL),

@@ -294,16 +294,17 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   await act(() => readAloudWords.emit({ start: second, end: second + 3 }));
   expect(painted("oni-read-aloud-word")).toEqual(["cat"]);
   expect(
-    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.parentElement?.tagName,
+    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.parentElement
+      ?.tagName,
   ).toBe("STRONG");
   expect(painted("oni-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
   // Only the list item has a range; its second paragraph must not light the first.
   const stops = spoken.indexOf("The server stops");
   await act(() => readAloudWords.emit({ start: stops, end: stops + 3 }));
   expect(painted("oni-read-aloud-block")).toEqual(["The server stops."]);
-  expect([...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.textContent).toBe(
-    "The server stops.",
-  );
+  expect(
+    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.textContent,
+  ).toBe("The server stops.");
   // A tight item shows its words bare, so a quote under it must not take them.
   const logs = spoken.indexOf("Check the logs");
   await act(() => readAloudWords.emit({ start: logs, end: logs + 5 }));
@@ -312,9 +313,9 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   const docs = spoken.indexOf("Check the docs");
   await act(() => readAloudWords.emit({ start: docs, end: docs + 5 }));
   expect(painted("oni-read-aloud-block")).toEqual(["Check the docs."]);
-  expect([...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.textContent).toBe(
-    "Check the docs.",
-  );
+  expect(
+    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.textContent,
+  ).toBe("Check the docs.");
   // A link spoken by name shows no "on" or "GitHub"; the sublist under it must not take them.
   const on = spoken.indexOf("on GitHub");
   await act(() => readAloudWords.emit({ start: on, end: on + 2 }));
@@ -630,7 +631,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
     <ChatMarkdown
       cwd={undefined}
       text={[
-        "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
+        "- [Hosted](onicode://threads/env-1/thread-1)",
         `- [Short](${origin}/env-1/thread-1)`,
         `- [Canonical](${origin}/threads/env-1/thread-1)`,
         `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,

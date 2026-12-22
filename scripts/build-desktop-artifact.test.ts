@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher and module resolution to inspect electron-builder.
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,9 +13,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { fromYaml } from "@onicode/shared/schemaYaml";
 
 import {
   buildDesktopBundles,
@@ -23,6 +22,7 @@ import {
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
+  MacPasskeySigningConfigurationResolutionError,
   packWindowsServerAsar,
   pruneOnnxBindings,
   renderMacPasskeyEntitlements,
@@ -55,6 +55,11 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 
 // Keeps pnpm from auto-installing TypeScript, a types-only peer, into the app.
+
+const baseEntitlements = NodeFS.readFileSync(
+  NodePath.join(import.meta.dirname, "../apps/desktop/resources/entitlements.mac.plist"),
+  "utf8",
+);
 
 const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(function* (input: {
   readonly root: string;
@@ -316,54 +321,30 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
-  it.effect("omits update feeds for pull request preview builds", () =>
+  it.effect("bakes the better-update feed into macOS, Linux and Windows builds", () =>
     Effect.gen(function* () {
-      const preview = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.33-pr.8182.1",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-      const release = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.33",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
+      const feed = "https://updates.jmango360.dev/feeds/59625ece-aea5-49b4-8978-1f045f907d92";
+      const publish = (platform: "mac" | "linux" | "win", mockUpdates = false) =>
+        createBuildConfig(platform, "dir", "0.4.0", false, mockUpdates, 3012, undefined).pipe(
+          Effect.map((config) => config.publish),
+        );
 
-      const previewChannel = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.41-preview.20260912.1589",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-
-      assert.isNull(preview.publish);
-      assert.isNull(previewChannel.publish);
-      assert.deepStrictEqual(release.publish, [
-        {
-          provider: "github",
-          owner: "aislopware",
-          repo: "onicode",
-          releaseType: "release",
-        },
+      assert.deepStrictEqual(yield* publish("mac"), [
+        { provider: "generic", url: `${feed}/macos` },
       ]);
-    }).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "aislopware/onicode" } }),
-        ),
-      ),
-    ),
+      assert.deepStrictEqual(yield* publish("linux"), [
+        { provider: "generic", url: `${feed}/linux` },
+      ]);
+      assert.deepStrictEqual(yield* publish("win"), [
+        { provider: "generic", url: `${feed}/windows` },
+      ]);
+      assert.deepStrictEqual(yield* publish("mac", true), [
+        { provider: "generic", url: "http://localhost:3012" },
+      ]);
+      // Without a zip target electron-builder leaves app-update.yml out of the .app.
+      const macDir = yield* createBuildConfig("mac", "dir", "0.4.0", true, false, 3012, undefined);
+      assert.include((macDir.mac as { target: string[] }).target, "zip");
+    }),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
@@ -392,28 +373,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         resetAdHocDarwinSignature: false,
       });
     }),
-  );
-
-  it.effect("names updatable AppImages without a version and apart per channel", () =>
-    Effect.gen(function* () {
-      const appImageName = (version: string) =>
-        createBuildConfig("linux", "AppImage", version, false, false, undefined, undefined).pipe(
-          Effect.map((config) => (config.appImage as { artifactName: string }).artifactName),
-        );
-
-      const stable = yield* appImageName("0.0.37");
-      const nightly = yield* appImageName("0.0.38-nightly.20261026.3740");
-
-      assert.notInclude(stable, "${version}");
-      assert.notInclude(nightly, "${version}");
-      assert.notEqual(stable, nightly);
-    }).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "aislopware/onicode" } }),
-        ),
-      ),
-    ),
   );
 
   // pnpm writes "set this to true or false" placeholders into allowBuilds when a
@@ -897,70 +856,24 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("packages the macOS preview's PR bundle as untrusted", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workflow = yield* fs.readFileString(
-        yield* path.fromFileUrl(
-          new URL("../.github/workflows/desktop-macos-preview-publish.yml", import.meta.url),
-        ),
-      );
-      const { jobs } = yield* Schema.decodeEffect(
-        fromYaml(
-          Schema.Struct({
-            jobs: Schema.Record(
-              Schema.String,
-              Schema.Struct({
-                uses: Schema.optional(Schema.String),
-                with: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-              }),
-            ),
-          }),
-        ),
-      )(workflow);
-      const packaging = Object.values(jobs).filter(
-        (job) => job.uses === "./.github/workflows/release-desktop.yml",
-      );
-      assert.isNotEmpty(packaging);
-      for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
-    }),
-  );
-
-  it("derives macOS passkey signing configuration from the Clerk publishable key", () => {
+  it("resolves macOS signing configuration and renders required entitlements", () => {
     const configuration = resolveMacPasskeySigningConfiguration({
-      ONICODE_APPLE_TEAM_ID: "abc1234567",
+      BETTER_UPDATE_MACOS_TEAM_ID: "abc1234567",
       ONICODE_MACOS_PROVISIONING_PROFILE: "/tmp/onicode.provisionprofile",
-      ONICODE_CLERK_PUBLISHABLE_KEY: `pk_test_${btoa("example.clerk.accounts.dev$")}`,
+    });
+    assert.isDefined(configuration);
+    const entitlements = renderMacPasskeyEntitlements(baseEntitlements, configuration, {
+      touchIdKeychainAccessGroup: undefined,
+      browserPasskeys: false,
     });
 
     assert.deepStrictEqual(configuration, {
       appId: "dev.aislopware.onicode",
       teamId: "ABC1234567",
-      rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/onicode.provisionprofile",
     });
-  });
-
-  it("normalizes explicit macOS passkey RP domains and renders required entitlements", () => {
-    const configuration = resolveMacPasskeySigningConfiguration({
-      ONICODE_APPLE_TEAM_ID: "ABC1234567",
-      ONICODE_MACOS_PROVISIONING_PROFILE: "/tmp/onicode.provisionprofile",
-      ONICODE_CLERK_PASSKEY_RP_DOMAINS:
-        " Clerk.Example.com,example.clerk.accounts.dev,clerk.example.com ",
-    });
-    const entitlements = renderMacPasskeyEntitlements(configuration, {
-      touchIdKeychainAccessGroup: undefined,
-      browserPasskeys: false,
-    });
-
-    assert.deepStrictEqual(configuration.rpDomains, [
-      "clerk.example.com",
-      "example.clerk.accounts.dev",
-    ]);
-    assert.include(entitlements, "<string>ABC1234567.com.onicode.onicode</string>");
-    assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
-    assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
+    assert.include(entitlements, "<string>ABC1234567.dev.aislopware.onicode</string>");
+    assert.notInclude(entitlements, "associated-domains");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
     assert.match(
       entitlements,
@@ -1015,13 +928,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         configuration,
       ),
       {
-        touchIdKeychainAccessGroup: "ABC1234567.com.onicode.onicode.webauthn",
+        touchIdKeychainAccessGroup: "ABC1234567.dev.aislopware.onicode.webauthn",
         browserPasskeys: true,
       },
     );
 
     const entitlements = renderMacPasskeyEntitlements(
-      { ...configuration, rpDomains: ["clerk.example.com"], provisioningProfilePath: "" },
+      baseEntitlements,
+      { ...configuration, provisioningProfilePath: "" },
       resolveMacWebAuthnEntitlements(
         profile(
           `${teamWildcardGroups}<key>com.apple.developer.web-browser.public-key-credential</key><true/>`,
@@ -1031,12 +945,29 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
     assert.match(
       entitlements,
-      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.com\.onicode\.onicode\.webauthn<\/string>\s*<\/array>/u,
+      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.dev\.aislopware\.onicode\.webauthn<\/string>\s*<\/array>/u,
     );
     assert.match(
       entitlements,
       /<key>com\.apple\.developer\.web-browser\.public-key-credential<\/key>\s*<true\/>/u,
     );
+  });
+
+  it("claims no passkey entitlements without a provisioning profile", () => {
+    assert.isUndefined(
+      resolveMacPasskeySigningConfiguration({ ONICODE_APPLE_TEAM_ID: "ABC1234567" }),
+    );
+  });
+
+  it("wraps unknown passkey signing configuration defects without copying cause text", () => {
+    const secret = "pk_test_do-not-retain";
+    const cause = new Error(secret);
+    const error = MacPasskeySigningConfigurationResolutionError.fromCause(cause);
+
+    assert.instanceOf(error, MacPasskeySigningConfigurationResolutionError);
+    assert.strictEqual(error.cause, cause);
+    assert.equal(error.message, "Failed to resolve macOS passkey signing configuration.");
+    assert.notInclude(error.message, secret);
   });
 
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
@@ -1048,7 +979,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         );
 
       const onWindows = yield* signedWinConfig("win32");
-      assert.equal((onWindows.azureSignOptions as Record<string, unknown>).publisherName, "Onicode");
+      assert.equal(
+        (onWindows.azureSignOptions as Record<string, unknown>).publisherName,
+        "Onicode",
+      );
       assert.notProperty(onWindows, "signtoolOptions");
 
       const onLinux = yield* signedWinConfig("linux");

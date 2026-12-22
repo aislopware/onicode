@@ -17,7 +17,10 @@ export function oniToolSentence(labels: ReadonlyArray<string>): OniToolSentence 
   return ONICODE_TOOL_SENTENCES.get(labels.join("\n"));
 }
 
-const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<string, OniToolSentence>([
+const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
+  string,
+  OniToolSentence
+>([
   [
     "Link\nLinking\nLinked\na pull request",
     {

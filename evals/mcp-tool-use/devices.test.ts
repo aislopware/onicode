@@ -91,35 +91,37 @@ it.effect("answers device calls with Onicode's handlers over the case's world", 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("gives a native subagent Onicode's SubagentStart context instead of Onicode's append", () =>
-  Effect.gen(function* () {
-    const subagentContext = yield* Effect.promise(() => oniSubagentContext(model));
-    const native = {
-      ...buildBase(capture, { model, keepUserInstructions: false, nativeSubagent: true }),
-      subagentContext,
-    };
-    const system = (blocks: typeof base.system) =>
-      blocks.map((block) => String(block.text)).join("");
-    assert.include(system(base.system), oniSystemAppend(model));
-    assert.notInclude(system(native.system), oniSystemAppend(model));
-    const testCase = deviceCase({ role: "native-subagent" });
-    const shown = (sample: typeof native) =>
-      buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));
-    const reminders = shown(native)?.join("\n") ?? "";
-    // A ref without Onicode's hook gives the subagent nothing.
-    assert.equal(
-      reminders.includes("SubagentStart hook additional context"),
-      subagentContext !== "",
-    );
-    assert.include(reminders, subagentContext);
-    // Claude Code 2.1.310 records the hook's context after the task, and sends it that way.
-    const blocks = shown({ ...native, subagentContext: "## Onicode devices" }) ?? [];
-    assert.equal(blocks.at(-2), testCase.prompt);
-    assert.equal(
-      blocks.at(-1),
-      "<system-reminder>\nSubagentStart hook additional context: ## Onicode devices\n</system-reminder>",
-    );
-  }),
+it.effect(
+  "gives a native subagent Onicode's SubagentStart context instead of Onicode's append",
+  () =>
+    Effect.gen(function* () {
+      const subagentContext = yield* Effect.promise(() => oniSubagentContext(model));
+      const native = {
+        ...buildBase(capture, { model, keepUserInstructions: false, nativeSubagent: true }),
+        subagentContext,
+      };
+      const system = (blocks: typeof base.system) =>
+        blocks.map((block) => String(block.text)).join("");
+      assert.include(system(base.system), oniSystemAppend(model));
+      assert.notInclude(system(native.system), oniSystemAppend(model));
+      const testCase = deviceCase({ role: "native-subagent" });
+      const shown = (sample: typeof native) =>
+        buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));
+      const reminders = shown(native)?.join("\n") ?? "";
+      // A ref without Onicode's hook gives the subagent nothing.
+      assert.equal(
+        reminders.includes("SubagentStart hook additional context"),
+        subagentContext !== "",
+      );
+      assert.include(reminders, subagentContext);
+      // Claude Code 2.1.310 records the hook's context after the task, and sends it that way.
+      const blocks = shown({ ...native, subagentContext: "## Onicode devices" }) ?? [];
+      assert.equal(blocks.at(-2), testCase.prompt);
+      assert.equal(
+        blocks.at(-1),
+        "<system-reminder>\nSubagentStart hook additional context: ## Onicode devices\n</system-reminder>",
+      );
+    }),
 );
 
 it("pins agent-device's help to the version Onicode installs", () => {

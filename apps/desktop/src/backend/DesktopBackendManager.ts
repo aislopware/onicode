@@ -40,6 +40,7 @@ import { manageTailscaleServe } from "@onicode/tailscale";
 
 import { m } from "../i18n/messages.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
+import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
@@ -841,6 +842,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const backendOutputLogFactory = yield* DesktopObservability.DesktopBackendOutputLogFactory;
   const backendOutputLog = yield* backendOutputLogFactory.forInstance(spec.id);
   const desktopTelemetryPublisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
+  const serverExposure = yield* Effect.serviceOption(DesktopServerExposure.DesktopServerExposure);
   const desktopBrowserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1135,7 +1137,12 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             desktopBrowserStream: desktopBrowserHost.events,
             onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
             onDesktopTelemetryControl: (message) =>
-              desktopTelemetryPublisher.handleControlForSource(spec.id, message),
+              message.type === "tailscaleServeProblem"
+                ? Option.match(serverExposure, {
+                    onNone: () => Effect.void,
+                    onSome: (exposure) => exposure.reportTailscaleServeProblem(message.message),
+                  })
+                : desktopTelemetryPublisher.handleControlForSource(spec.id, message),
             onStarted: Effect.fn("desktop.backendInstance.onStarted")(function* (pid) {
               yield* updateActiveRun(runId, (run) => ({
                 ...run,

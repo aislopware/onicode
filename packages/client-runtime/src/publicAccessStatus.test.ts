@@ -23,7 +23,7 @@ it("locks a public access switch either way, and lets a refused capability only 
   );
   expect(publicAccessSwitchDenial(noWebhooks, "publicWebhooksEnabled", true)).toBeUndefined();
   expect(publicAccessSwitchDenial(noWebhooks, "publicAgentsEnabled", false)).toBeUndefined();
-  const localOnly = policy({ limits: { clients: ["local"] } });
+  const localOnly = policy({ limits: { clients: ["desktop", "local-browser"] } });
   expect(publicAccessSwitchDenial(localOnly, "publicAgentsEnabled", false)).toBe(
     "Example Corp's policy does not allow connecting from other devices.",
   );

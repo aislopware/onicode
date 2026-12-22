@@ -12,47 +12,60 @@ import androidx.core.content.ContextCompat
 internal data class ActivityRow(val status: String, val title: String, val project: String)
 
 internal enum class ActivityPhase(
+  // The word the environment sends in each row, always English.
   val status: String,
-  val heading: String,
-  val chip: String,
-  val action: String,
+  val label: AgentText,
+  val chip: AgentText,
+  val action: AgentText,
   val color: Int
 ) {
-  STARTING("Connecting", "Starting", "Working", "Open", R.color.agent_activity_working),
-  RUNNING("Working", "Working", "Working", "Open", R.color.agent_activity_working),
+  STARTING(
+    "Connecting",
+    AgentText.STATUS_CONNECTING,
+    AgentText.CHIP_WORKING,
+    AgentText.ACTION_OPEN,
+    R.color.agent_activity_working
+  ),
+  RUNNING(
+    "Working",
+    AgentText.STATUS_WORKING,
+    AgentText.CHIP_WORKING,
+    AgentText.ACTION_OPEN,
+    R.color.agent_activity_working
+  ),
   APPROVAL(
     "Approval",
-    "Approval needed",
-    "Approve",
-    "Approve",
+    AgentText.STATUS_APPROVAL,
+    AgentText.CHIP_APPROVE,
+    AgentText.ACTION_APPROVE,
     R.color.agent_activity_attention
   ),
   INPUT(
     "Input",
-    "Question for you",
-    "Answer",
-    "Answer",
+    AgentText.STATUS_INPUT,
+    AgentText.CHIP_ANSWER,
+    AgentText.ACTION_ANSWER,
     R.color.agent_activity_input
   ),
   STALE(
     "Waiting",
-    "Waiting for an update",
-    "Waiting",
-    "Open",
+    AgentText.STATUS_WAITING,
+    AgentText.CHIP_WAITING,
+    AgentText.ACTION_OPEN,
     R.color.agent_activity_waiting
   ),
   COMPLETED(
     "Done",
-    "Finished",
-    "Done",
-    "Open",
+    AgentText.STATUS_DONE,
+    AgentText.CHIP_DONE,
+    AgentText.ACTION_OPEN,
     R.color.agent_activity_done
   ),
   FAILED(
     "Failed",
-    "Failed",
-    "Failed",
-    "Open",
+    AgentText.STATUS_FAILED,
+    AgentText.CHIP_FAILED,
+    AgentText.ACTION_OPEN,
     R.color.agent_activity_failed
   );
 
@@ -64,7 +77,7 @@ internal enum class ActivityPhase(
   }
 }
 
-/** The relay orders rows and their deep link together; never reorder them in the client. */
+/** The environment orders rows and their deep link together; never reorder them in the client. */
 internal fun activityRows(data: Map<String, String>) = (0..4).mapNotNull {
   val parts = data["activity_line_$it"]?.split('\t', limit = 3) ?: return@mapNotNull null
   if (parts.size != 3 || parts[1].isBlank()) {
@@ -86,7 +99,11 @@ internal fun activityPhase(data: Map<String, String>, rows: List<ActivityRow>): 
     else -> rows.firstOrNull()?.let { ActivityPhase.forStatus(it.status) }
   }
 
-internal class ActivityPresentation(data: Map<String, String>, private val active: Boolean) {
+internal class ActivityPresentation(
+  data: Map<String, String>,
+  private val active: Boolean,
+  private val text: AgentNotificationText
+) {
   private val rows = activityRows(data)
   private val hero = rows.firstOrNull()
   val phase = activityPhase(data, rows)
@@ -94,9 +111,12 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     ?: rows.count { ActivityPhase.forStatus(it.status)?.finished != true }
   private val attentionCount = data["activity_attention_count"]?.toIntOrNull()?.coerceAtLeast(0)
     ?: rows.count { ActivityPhase.forStatus(it.status)?.needsUser == true }
-  private val failedCount = rows.count { it.status == ActivityPhase.FAILED.status }
-  val threadCount =
-    activeCount + rows.count { ActivityPhase.forStatus(it.status)?.finished == true }
+  private val failedCount = data["activity_failed_count"]?.toIntOrNull()?.coerceAtLeast(0)
+    ?: rows.count { it.status == ActivityPhase.FAILED.status }
+  private val completedCount = data["activity_done_count"]?.toIntOrNull()?.coerceAtLeast(0)
+    ?: rows.count { it.status == ActivityPhase.COMPLETED.status }
+  val threadCount = activeCount + failedCount + completedCount
+  private val multiThread = rows.size > 1 || threadCount > 1
   private val singleProject = rows.map { it.project }.distinct().size == 1
   private val legacyBody = (0..4).mapNotNull { data["activity_line_$it"]?.take(300) }
     .takeIf { it.isNotEmpty() }?.joinToString("\n")
@@ -104,39 +124,46 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
 
   val summary = when {
     hero == null -> data["activity_title"]?.takeIf { it.isNotBlank() }?.take(120)
-      ?: "Agent activity"
-    rows.size == 1 -> hero.title
-    attentionCount == 1 -> "1 needs you"
-    attentionCount > 1 -> "$attentionCount need you"
-    activeCount > 0 && failedCount > 0 -> "$failedCount failed"
-    activeCount > 0 -> "$activeCount working"
-    failedCount > 0 -> "Finished, $failedCount failed"
-    else -> "All finished"
+      ?: text[AgentText.ACTIVITY]
+    !multiThread -> hero.title
+    attentionCount > 0 -> text.format(AgentText.NEED_YOU, attentionCount)
+    activeCount > 0 && failedCount > 0 -> text.format(AgentText.FAILED_COUNT, failedCount)
+    // The environment leads with a result while others still work; the summary says which.
+    activeCount > 0 && phase == ActivityPhase.COMPLETED ->
+      text.format(AgentText.DONE_COUNT, completedCount)
+    activeCount > 0 -> text.format(AgentText.WORKING_COUNT, activeCount)
+    failedCount > 0 -> text.format(AgentText.FINISHED_FAILED_COUNT, failedCount)
+    else -> text[AgentText.ALL_FINISHED]
   }
 
   val chip = when {
-    !active -> if (phase == ActivityPhase.FAILED) "Failed" else "Done"
-    phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7) ?: "Active"
-    phase == ActivityPhase.RUNNING && activeCount > 1 ->
-      "${if (activeCount > 9) "9+" else activeCount} live"
-    else -> phase.chip
+    !active -> null
+    phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7)
+      ?: text[AgentText.CHIP_ACTIVE]
+    (phase == ActivityPhase.RUNNING || phase == ActivityPhase.STARTING) && activeCount > 1 ->
+      text.format(AgentText.CHIP_LIVE, if (activeCount > 9) "9+" else activeCount)
+    else -> text[phase.chip]
   }
 
-  val action = if (active) phase?.action ?: "Open" else null
+  val action = if (active) text[phase?.action ?: AgentText.ACTION_OPEN] else null
 
   fun applyTo(builder: NotificationCompat.Builder, context: Context) {
     val tint = phase?.let { ContextCompat.getColor(context, it.color) }
     if (tint != null) builder.setColor(tint)
     // Tint the summary only when it names an outcome or a request; a plain
     // "3 working" stays neutral so the accent keeps meaning something.
-    val tintedSummary = tint != null && rows.size > 1 && phase != ActivityPhase.RUNNING &&
+    val tintedSummary = tint != null && multiThread && phase != ActivityPhase.RUNNING &&
       phase != ActivityPhase.STARTING
     builder.setContentTitle(if (tintedSummary) tinted(summary, tint!!) else summary)
-    if (rows.size > 1) {
+    if (multiThread) {
       builder.setSubText(
         listOfNotNull(
-          hero!!.project.takeIf { singleProject && it.isNotBlank() },
-          if (activeCount > 0) "$activeCount active" else "$threadCount threads"
+          hero?.project?.takeIf { singleProject && it.isNotBlank() },
+          if (activeCount > 0) {
+            text.format(AgentText.ACTIVE_COUNT, activeCount)
+          } else {
+            text.format(AgentText.THREAD_COUNT, threadCount)
+          }
         ).joinToString(" · ")
       )
     }
@@ -151,7 +178,7 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
 
   private fun body(context: Context): CharSequence = when {
     hero == null -> legacyBody
-    rows.size == 1 -> statusLine(context, hero.copy(title = hero.project), "")
+    !multiThread -> statusLine(context, hero.copy(title = hero.project), "")
     else -> SpannableStringBuilder().apply {
       rows.forEachIndexed { index, row ->
         if (index > 0) append("\n")
@@ -164,7 +191,8 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     SpannableStringBuilder().apply {
       val status = ActivityPhase.forStatus(row.status)
       val color = ContextCompat.getColor(context, status?.color ?: R.color.agent_activity_waiting)
-      append(tinted(row.status, color, bold = true))
+      val label = status?.let { text[it.label] } ?: row.status
+      append(tinted(label, color, bold = true))
       append(" ").append(row.title)
       // Promoted cards drop text color, so the separator has to do the work of the dimming.
       if (trailing.isNotBlank()) {

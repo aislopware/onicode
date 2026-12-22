@@ -21,6 +21,7 @@ import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
+import { WeightedShardSequencer } from "./test/weightedShardSequencer";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -450,8 +451,6 @@ export default defineConfig(({ command, mode }) => {
     ],
     optimizeDeps: {
       include: [
-        "@clerk/clerk-js",
-        "@clerk/react/internal",
         "@pierre/diffs",
         "@pierre/diffs/edit",
         "@pierre/diffs/react",
@@ -484,6 +483,10 @@ export default defineConfig(({ command, mode }) => {
       ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
+      // Builds without a Sentry project drop the renderer's reporting chunk entirely.
+      "import.meta.env.ONICODE_SENTRY_BUILD": JSON.stringify(
+        (repoEnv.ONICODE_SENTRY_DESKTOP_DSN?.trim() ?? "") !== "",
+      ),
     },
     resolve: {
       tsconfigPaths: true,
@@ -565,6 +568,7 @@ export default defineConfig(({ command, mode }) => {
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
         ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
       ],
+      sequence: { sequencer: WeightedShardSequencer },
     },
   };
 });

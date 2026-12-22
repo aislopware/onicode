@@ -251,6 +251,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServeEnabled: Option.none<boolean>(),
         tailscaleServePort: Option.none<number>(),
         lan: Option.none<boolean>(),
+        tailnetOnly: Option.none(),
       };
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromEnv({ env: { ONICODE_DEV_AUTH_TOKEN: secret } }),
@@ -311,6 +312,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
+          tailnetOnly: Option.none(),
         },
         Option.some("Debug"),
       ).pipe(
@@ -347,6 +349,12 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         noBrowser: true,
         startupPresentation: "browser",
         desktopBootstrapToken: "desktop-token",
+        desktopBrowserControlFd: undefined,
+        desktopBrowserFd: undefined,
+        desktopTelemetryControlFd: undefined,
+        desktopTelemetryFd: undefined,
+        errorReportingEnabled: true,
+        resourceMonitorPath: undefined,
         autoBootstrapProjectFromCwd: true,
         logWebSocketEvents: true,
         tailscaleServeEnabled: false,
@@ -376,6 +384,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
+          tailnetOnly: Option.none(),
         },
         Option.none(),
       ).pipe(
@@ -412,6 +421,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
+          tailnetOnly: Option.none(),
         },
         Option.none(),
         {
@@ -447,6 +457,12 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         noBrowser: true,
         startupPresentation: "headless",
         desktopBootstrapToken: undefined,
+        desktopBrowserControlFd: undefined,
+        desktopBrowserFd: undefined,
+        desktopTelemetryControlFd: undefined,
+        desktopTelemetryFd: undefined,
+        errorReportingEnabled: true,
+        resourceMonitorPath: undefined,
         autoBootstrapProjectFromCwd: false,
         logWebSocketEvents: false,
         tailscaleServeEnabled: false,
@@ -469,6 +485,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     tailscaleServeEnabled: Option.none<boolean>(),
     tailscaleServePort: Option.none<number>(),
     lan: Option.none<boolean>(),
+    tailnetOnly: Option.none(),
   });
 
   it.effect("binds, selects a port for and announces 127.0.0.1 when the host is localhost", () =>

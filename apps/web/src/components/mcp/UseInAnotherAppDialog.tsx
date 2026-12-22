@@ -1,6 +1,4 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { useAuth } from "@clerk/react";
-import { useAtomValue } from "@effect/atom-react";
 import {
   managedCapabilityDenial,
   managedRuntimeModeDenial,
@@ -9,57 +7,45 @@ import { offersLinkedEnvironments } from "@onicode/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
   AuthMcpClientAccess,
-  AuthRelayReadScope,
-  type EnvironmentConnectReachability,
   type EnvironmentId,
   mcpClientScopes,
   sessionGrantsScope,
 } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useState } from "react";
 
-import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
-import { isManagedTunnelActive } from "~/cloud/t3ConnectState";
+import {
+  publicAccessStatusText,
+  publicAccessSwitchDenial,
+} from "@onicode/client-runtime/public-access-status";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
-import { useCloudLinkController } from "~/cloud/useCloudLinkController";
-import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
-import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import {
   namedClipboardTarget,
   useCopyToClipboard,
   writeTextToClipboard,
 } from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
+import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { readLocalApi } from "~/localApi";
-import {
-  type EnvironmentPresentation,
-  useEnvironmentIdentities,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { type EnvironmentPresentation, useEnvironmentIdentities } from "~/state/environments";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { mintMcpApprovalCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
-import { relayEnvironmentDiscovery } from "~/state/relay";
 import { useEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
-import { useAtomCommand } from "~/state/use-atom-command";
-import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { CommandBlock } from "../CommandBlock";
 import { AccessOption, accessConfig } from "../auth/ConnectAgentSurface";
+import { usePublicAccess } from "../settings/publicAccess";
 import { useAccessEnvironment } from "../settings/useAccessEnvironment";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { RadioGroup } from "../ui/radio-group";
-import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
-import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
 import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
 import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
@@ -70,19 +56,13 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
-        {environment !== null && hasCloudPublicConfig() ? (
+        {environment !== null ? (
           <Wizard key={environment.environmentId} environment={environment} title={title} />
         ) : (
           <>
             <WizardHeader title={title} />
             <WizardPanel>
-              <GateMessage
-                title={
-                  environment === null
-                    ? gt`Connect to an environment first.`
-                    : gt`T3 Connect is not available in this build.`
-                }
-              />
+              <GateMessage title={gt`Connect to an environment first.`} />
             </WizardPanel>
           </>
         )}
@@ -109,15 +89,16 @@ function Wizard({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const gate = useGate(environment);
+  const { mcpUrl } = usePublicAccess(environment.environmentId);
   const levels = useGrantableLevels(environment);
   const [step, setStep] = useState<Step>(0);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
   const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
-  const open = gate.gate.kind === "open";
+  const open = environment.connection.phase === "connected" && mcpUrl !== null;
   // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
   const hostedApproval =
+    hasCloudPublicConfig() &&
     environment.serverConfig?.environment.capabilities.mcpHostedApproval === true;
   const steps = hostedApproval ? HOSTED_APPROVAL_STEPS : STEPS;
   const shownStep = hostedApproval && step === 2 ? 1 : step;
@@ -139,8 +120,8 @@ function Wizard({
         ) : null}
       </WizardHeader>
       <WizardPanel>
-        {gate.gate.kind !== "open" ? (
-          <GateScreen environment={environment} gate={gate} />
+        {!open ? (
+          <PublicAgentsGate environment={environment} />
         ) : step === 0 ? (
           <AppStep choice={choice} onChoose={setChoice} />
         ) : step === 1 ? (
@@ -169,7 +150,7 @@ function Wizard({
         ) : choice !== null && (hostedApproval || access !== null) ? (
           <ConnectStep
             environment={environment}
-            mcpUrl={gate.gate.mcpUrl}
+            mcpUrl={mcpUrl}
             choice={choice}
             access={hostedApproval ? null : access}
           />
@@ -234,266 +215,45 @@ function useGrantableLevels(environment: EnvironmentPresentation) {
   );
 }
 
-function useGate(environment: EnvironmentPresentation) {
+/** Cloud apps call from the internet, so they need public agents on; this turns it on here. */
+function PublicAgentsGate({ environment }: { readonly environment: EnvironmentPresentation }) {
   const environmentId = environment.environmentId;
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const controller = useCloudLinkController(environmentId);
-  const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
-  const thisMachine =
-    environmentId === usePrimaryEnvironmentId() ||
-    isDesktopLocalConnectionTarget(environment.entry.target);
-  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
-    reportFailure: false,
-  });
-  const runCheck = useAtomCommand(checkReachability, { reportFailure: false });
-  const readState = useAtomCommand(readLinkState, { reportFailure: false });
-  const m = useMessages();
-  // The gate opens on a check it ran, or on a newer one the link state reports. A failed run
-  // counts only server checks newer than `since` (see afterFailedCheck); null waits for a retry.
-  const [check, setCheck] = useState<
-    | "idle"
-    | "running"
-    | { readonly result: EnvironmentConnectReachability | null; readonly since: string | null }
-  >("idle");
-  const [connecting, setConnecting] = useState(false);
-  const linkState = controller.linkState.data;
-  const reported = linkState?.reachability;
-  const serverConfig = environment.serverConfig;
-  const connected = environment.connection.phase === "connected";
-  const relayEntry = discovery.environments.get(environmentId);
-  const gate = resolveMcpGate(
-    {
-      signedIn: isSignedIn,
-      connected,
-      approvalCodes:
-        serverConfig === null
-          ? undefined
-          : serverConfig.environment.capabilities.mcpApprovalCodes === true,
-      canReadRelay,
-      linkState,
-      linkStateError: controller.linkState.error,
-      thisMachine,
-      relay:
-        !discovery.refreshing && (discovery.offline || Option.isSome(discovery.error))
-          ? { status: "failed" }
-          : discovery.listed
-            ? {
-                status: "listed",
-                endpoint: relayEntry?.environment.endpoint,
-                availability: relayEntry?.availability,
-              }
-            : { status: "loading" },
-      reachability:
-        typeof check === "string"
-          ? "checking"
-          : reported !== undefined && check.since !== null && reported.checkedAt > check.since
-            ? reported
-            : check.result,
-    },
-    m,
-  );
-  const runReachabilityCheck = async () => {
-    setCheck("running");
-    // A saved machine's address comes from T3 Connect's list, which can be stale.
-    if (!thisMachine) void refreshDiscovery();
-    const prior = readCachedCloudLinkState({ environmentId });
-    const result = await runCheck({ target: { environmentId } });
-    controller.linkState.refresh();
-    if (result._tag === "Success") {
-      setCheck({ result: result.value, since: result.value.checkedAt });
-      return;
-    }
-    const latest = await readState({ target: { environmentId } });
-    setCheck(afterFailedCheck(prior, latest._tag === "Success" ? latest.value : null));
-  };
-  const turnOn = async () => {
-    setConnecting(true);
-    const ok = await controller.reconcileCloudState({
-      managedTunnel: true,
-      publish: controller.publishAgentActivity,
-    });
-    if (!ok) setConnecting(false);
-  };
-  // A cached link state can name a tunnel on a disconnected machine; checking it would fail and
-  // spend the one automatic check.
-  const canCheck = connected && linkState !== null && isManagedTunnelActive(linkState, undefined);
-  const checkOnce = useEffectEvent(() => {
-    if (check === "idle") void runReachabilityCheck();
-  });
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- asks the server to check its tunnel once one exists
-  useEffect(() => {
-    if (canCheck) queueMicrotask(checkOnce);
-    // A tunnel that went away takes its check with it, so a new one is checked before it opens.
-    else queueMicrotask(() => setCheck("idle"));
-  }, [canCheck]);
-  // T3 Connect lists machines only once something asks, and a saved machine's gate reads that list.
-  const discoverIfUnasked = useEffectEvent(() => {
-    if (!thisMachine && !discovery.listed && !discovery.refreshing) void refreshDiscovery();
-  });
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- asks T3 Connect for its machine list once the wizard opens signed in
-  useEffect(() => {
-    if (isSignedIn) discoverIfUnasked();
-  }, [isSignedIn]);
-  // An opened tunnel ends the attempt, so a tunnel turned off later offers Turn on again.
-  if (connecting && gate.kind === "open") setConnecting(false);
-  // An open gate keeps polling so the URL goes away if the host turns its tunnel off.
-  const polling =
-    gate.kind === "open" || gate.kind === "offline" || (connecting && gate.kind === "turn-on");
-  const refreshLinkState = useEffectEvent(() => controller.linkState.refresh());
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- polls the server's link state while the tunnel starts or is in use; the server has no push for it
-  useEffect(() => {
-    if (!polling) return;
-    const interval = window.setInterval(() => refreshLinkState(), 5_000);
-    return () => window.clearInterval(interval);
-  }, [polling]);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- stops showing Connecting once a started tunnel has had time to come up
-  useEffect(() => {
-    if (!connecting) return;
-    const timeout = window.setTimeout(() => setConnecting(false), 90_000);
-    return () => window.clearTimeout(timeout);
-  }, [connecting]);
-  return {
-    gate,
-    connecting,
-    check: runReachabilityCheck,
-    // A disconnected machine cannot be checked; its list entry says when it is back.
-    refreshList: () => void refreshDiscovery(),
-    turnOn,
-    operationError: controller.operationError,
-    tunnelLimit: controller.tunnelLimit,
-  };
-}
-
-type Gate = ReturnType<typeof useGate>;
-
-function GateScreen({
-  environment,
-  gate: { gate, connecting, check, refreshList, turnOn, operationError, tunnelLimit },
-}: {
-  readonly environment: EnvironmentPresentation;
-  readonly gate: Gate;
-}) {
   const name = environment.label;
   const gt = useGT();
-  const turnOnHere = useT3ConnectTurnOn(environment.environmentId);
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
-  const retry = (onClick: () => void) => (
-    <Button variant="outline" onClick={onClick}>
-      <T>Check again</T>
-    </Button>
+  const m = useMessages();
+  const { agents, status } = usePublicAccess(environmentId);
+  const canChange = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const denial = publicAccessSwitchDenial(
+    useManagedPolicy(environmentId),
+    "publicAgentsEnabled",
+    agents,
+    m,
   );
-  const offlineTitle = gt`${{ environment: name }}'s T3 Connect is offline`;
-  const cannotCheckTitle = gt`Can't check T3 Connect on ${{ environment: name }}`;
-  const checkAgain = retry(() => void check());
-  switch (gate.kind) {
-    case "checking":
-      return (
-        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Spinner size="sm" tone="muted" />
-          <T>Checking T3 Connect…</T>
-        </p>
-      );
-    case "sign-in":
-      return (
-        <GateMessage
-          title={gt`Sign in to T3 Connect`}
-          lines={[
-            gt`Apps like Poke and Claude run in the cloud. They need a public address to reach ${{ environment: name }}.`,
-            gt`T3 Connect gives ${{ environment: name }} that address. Each app still needs your approval.`,
-          ]}
-        >
-          {/* Clerk's sign-in is its own modal, so this dialog closes first. */}
-          <Button
-            onClick={() => {
-              closeUseInAnotherApp();
-              openAuthPrompt();
-            }}
-          >
-            <T>Sign in to T3 Connect</T>
-          </Button>
-        </GateMessage>
-      );
-    case "disconnected":
-      return gate.relay === null ? (
-        <GateMessage title={gt`Connect to ${{ environment: name }} first.`} />
-      ) : (
-        <GateMessage title={gate.relay === "offline" ? offlineTitle : cannotCheckTitle}>
-          {retry(refreshList)}
-        </GateMessage>
-      );
-    case "update":
-      return <GateMessage title={gt`Update Onicode on ${{ environment: name }}`} />;
-    case "no-relay-read":
-      return (
-        <GateMessage
-          title={cannotCheckTitle}
-          lines={[gt`This device needs the View relay permission on ${{ environment: name }}.`]}
-        />
-      );
-    case "error":
-      return (
-        <GateMessage title={cannotCheckTitle} lines={[gate.message]}>
-          {checkAgain}
-        </GateMessage>
-      );
-    case "turn-on":
-    case "offline": {
-      if (gate.kind === "offline" && !connecting) {
-        const reachability = gate.reachability;
-        return (
-          <GateMessage
-            title={reachability ? offlineTitle : cannotCheckTitle}
-            lines={reachability ? [reachability.reason, gt`Fix: ${{ fix: reachability.fix }}`] : []}
-          >
-            {checkAgain}
-          </GateMessage>
-        );
-      }
-      return (
-        <GateMessage
-          title={gt`Turn on T3 Connect for ${{ environment: name }}`}
-          lines={[
-            gt`${{ environment: name }} gets a public https address, with no router setup.`,
-            gt`Only apps you approve can use it. You can turn it off in Settings.`,
-          ]}
-        >
-          {turnOnHere.kind === "here" ? (
-            <div className="space-y-2">
-              <Button disabled={connecting} onClick={() => void turnOn()}>
-                {connecting ? gt`Connecting…` : gt`Turn on`}
-              </Button>
-              {operationError ? (
-                <p className="text-xs text-destructive-foreground">{operationError}</p>
-              ) : null}
-              {tunnelLimit !== null ? (
-                <>
-                  <p className="text-sm text-destructive-foreground">
-                    <T>Your T3 Connect account is out of tunnels.</T>
-                  </p>
-                  <ManageAccessButton environment={environment} label={gt`Manage tunnels`} />
-                </>
-              ) : null}
-            </div>
-          ) : turnOnHere.kind === "policy" ? (
-            <p className="text-sm text-muted-foreground">{turnOnHere.reason}</p>
-          ) : (
-            <div className="space-y-2 text-sm">
-              <CommandBlock command="t3 connect link" />
-              <p>
-                <T>
-                  Restart Onicode on <Var>{name}</Var>.
-                </T>
-              </p>
-              {checkAgain}
-            </div>
-          )}
-        </GateMessage>
-      );
-    }
-    case "open":
-      return null;
+  if (environment.connection.phase !== "connected") {
+    return <GateMessage title={gt`Connect to ${{ environment: name }} first.`} />;
   }
+  const statusText = status === null ? null : publicAccessStatusText(status, m);
+  return (
+    <GateMessage
+      title={gt`Turn on public agents for ${{ environment: name }}`}
+      lines={[
+        gt`${{ environment: name }} gets a public https address for agents through Tailscale Funnel.`,
+        gt`Only apps you approve can use it. You can turn it off in Settings.`,
+        ...(statusText === null ? [] : [statusText]),
+      ]}
+    >
+      {agents ? null : denial !== undefined || !canChange ? (
+        <p className="text-sm text-muted-foreground">
+          {denial ?? gt`This device cannot change settings on ${{ environment: name }}.`}
+        </p>
+      ) : (
+        <Button onClick={() => updateSettings({ publicAgentsEnabled: true })}>
+          <T>Turn on</T>
+        </Button>
+      )}
+    </GateMessage>
+  );
 }
 
 function GateMessage({
@@ -872,16 +632,9 @@ function LinkedLine({
   );
 }
 
-/** Opens Sharing & access on this environment, where its clients and T3 Connect tunnels live. */
-function ManageAccessButton({
-  environment,
-  label,
-}: {
-  readonly environment: EnvironmentPresentation;
-  readonly label?: string;
-}) {
+/** Opens Sharing & access on this environment, where its clients live. */
+function ManageAccessButton({ environment }: { readonly environment: EnvironmentPresentation }) {
   const navigate = useNavigate();
-  const gt = useGT();
   return (
     <Button
       variant="ghost"
@@ -890,7 +643,7 @@ function ManageAccessButton({
         void navigate({ to: "/settings/access", search: { machine: environment.environmentId } });
       }}
     >
-      {label ?? gt`Manage access`}
+      <T>Manage access</T>
     </Button>
   );
 }

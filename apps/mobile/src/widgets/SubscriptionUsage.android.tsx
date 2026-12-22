@@ -1,3 +1,4 @@
+// oxlint-disable onicode/no-untranslated-copy -- an Onicode-only screen, English for now
 import {
   Box,
   Button,
@@ -63,10 +64,20 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     moreInApp: {} as Record<string, string>,
   };
   const providers = props.providers ?? [
-    // oxlint-disable-next-line onicode/no-untranslated-copy -- widget fallback until the app publishes translated text
-    { name: "Codex", detail: "Open Onicode to connect", windows: [], expiresAt: 0, totalWindows: 0 },
-    // oxlint-disable-next-line onicode/no-untranslated-copy -- widget fallback until the app publishes translated text
-    { name: "Claude", detail: "Open Onicode to connect", windows: [], expiresAt: 0, totalWindows: 0 },
+    {
+      name: "Codex",
+      detail: "Open Onicode to connect",
+      windows: [],
+      expiresAt: 0,
+      totalWindows: 0,
+    },
+    {
+      name: "Claude",
+      detail: "Open Onicode to connect",
+      windows: [],
+      expiresAt: 0,
+      totalWindows: 0,
+    },
   ];
 
   const pad = 14;

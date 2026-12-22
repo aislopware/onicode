@@ -1,7 +1,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
-const { entry, bound, valueFlags, staleRuntime, node, platform } = __options__;
+const { entry, bound, valueFlags, staleRuntime, node, platform, allowInsecureTransport } =
+  __options__;
 const refused = new Map([
   ["cdp", ["--platform", "--udid", "--config", "--session"]],
   ["connection", ["--platform", "--udid"]],
@@ -10,6 +11,7 @@ const managed = ["connect", "disconnect", "auth", "daemon"];
 const args = process.argv.slice(2);
 const end = args.indexOf("--");
 const options = end < 0 ? args : args.slice(0, end);
+const userOptions = [...options];
 const valued = new Set(valueFlags);
 let name = "";
 for (let index = 0; index < args.length; index++) {
@@ -130,6 +132,29 @@ const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
 delete env.AGENT_DEVICE_DAEMON_BASE_URL;
 delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
 delete env.AGENT_DEVICE_CONFIG;
+// A Device Farm hub on the tailnet may be plain HTTP. Only Onicode's own config opts in, never a URL the caller passed.
+const overrideFlags = [
+  "--daemon-base-url",
+  "--config",
+  "--remote-config",
+  "--metro-proxy-base-url",
+];
+const hasUserOverride = userOptions.some((arg) =>
+  arg
+    .split(/\s+/)
+    .some((token) => overrideFlags.some((flag) => token === flag || token.startsWith(flag + "="))),
+);
+if (allowInsecureTransport && !informational && !skip.includes("--config") && !hasUserOverride) {
+  const boundConfig = bound[bound.indexOf("--config") + 1];
+  if (bound.includes("--config") && boundConfig) {
+    try {
+      const configured = new URL(
+        JSON.parse(NodeFS.readFileSync(boundConfig, "utf8")).daemonBaseUrl,
+      );
+      if (configured.protocol === "http:") env.AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT = "1";
+    } catch {}
+  }
+}
 const child = NodeChildProcess.spawn(node, [entry, ...command], { stdio: "inherit", env });
 // Stopping the launcher must stop agent-device too, or the child outlives it and keeps the device.
 const forwardedSignals = ["SIGTERM", "SIGINT"];

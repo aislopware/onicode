@@ -8,6 +8,7 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
   ServerSettings as ServerSettingsValue,
+  ThreadAccountRouting,
   ThreadGroup,
 } from "@onicode/contracts";
 import {
@@ -272,7 +273,74 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
+import { classifyPoolFailureSignal } from "../provider/poolFailureClassifier.ts";
+import { buildFailoverContinuationPrompt } from "@onicode/provider-core/server/handoffBudget";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+
+function walkFailoverChain(
+  run: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): ReadonlyArray<OrchestrationV2Run> {
+  const byId = new Map(runs.map((entry) => [entry.id, entry]));
+  const chain: Array<OrchestrationV2Run> = [];
+  const seen = new Set<RunId>();
+  let cursor: OrchestrationV2Run | undefined = run;
+  while (cursor !== undefined && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    chain.unshift(cursor);
+    cursor =
+      cursor.failoverContinuationOfRunId === undefined
+        ? undefined
+        : byId.get(cursor.failoverContinuationOfRunId);
+  }
+  return chain;
+}
+
+function threadPromptCacheSignals(projection: {
+  readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
+  readonly thread: Pick<OrchestrationV2AppThread, "activeProviderThreadId">;
+}): {
+  readonly promptCacheExpiresAtMs: number | null;
+  readonly lastTurnCompletedAtMs: number | null;
+  readonly nativeThreadInstanceIds: ReadonlySet<ProviderInstanceId>;
+  readonly contextFitsHandoffBudget: boolean;
+} {
+  let promptCacheExpiresAtMs: number | null = null;
+  let lastTurnCompletedAtMs: number | null = null;
+  let latestUsedTokens = 0;
+  for (let i = projection.providerTurns.length - 1; i >= 0; i--) {
+    const turn = projection.providerTurns[i]!;
+    if (turn.providerThreadId !== projection.thread.activeProviderThreadId) continue;
+    if (lastTurnCompletedAtMs === null && turn.completedAt !== null) {
+      lastTurnCompletedAtMs = DateTime.toEpochMillis(turn.completedAt);
+    }
+    if (turn.tokenUsage) {
+      if (latestUsedTokens === 0) latestUsedTokens = turn.tokenUsage.usedTokens;
+      if (promptCacheExpiresAtMs === null && turn.tokenUsage.promptCacheExpiresAt) {
+        const parsed = Date.parse(turn.tokenUsage.promptCacheExpiresAt);
+        if (Number.isFinite(parsed)) promptCacheExpiresAtMs = parsed;
+      }
+    }
+    if (lastTurnCompletedAtMs !== null && promptCacheExpiresAtMs !== null) break;
+  }
+  const nativeThreadInstanceIds = new Set<ProviderInstanceId>();
+  for (const pt of projection.providerThreads) {
+    if (pt.nativeThreadRef !== null) {
+      nativeThreadInstanceIds.add(pt.providerInstanceId);
+    }
+  }
+  // 12k tokens fits inside the 16k handoff budget with room for the side-effect
+  // ledger, diffs, and prompt framing without dropping turns on cross-account snap-back.
+  const contextFitsHandoffBudget = latestUsedTokens <= 12_000;
+  return {
+    promptCacheExpiresAtMs,
+    lastTurnCompletedAtMs,
+    nativeThreadInstanceIds,
+    contextFitsHandoffBudget,
+  };
+}
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -698,6 +766,7 @@ export interface OrchestratorV2Shape {
     readonly eventType?: OrchestrationV2DomainEvent["type"];
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
+  readonly getLatestEventSequence: Effect.Effect<number, OrchestratorV2Error>;
   /** Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. */
   readonly streamDomainEventsFrom: (
     afterSequence: number,
@@ -1003,6 +1072,31 @@ function metadataUpdateContinuation(
   };
 }
 
+function accountRoutingsEqual(
+  left: ThreadAccountRouting | null | undefined,
+  right: ThreadAccountRouting | null | undefined,
+): boolean {
+  const a = left ?? null;
+  const b = right ?? null;
+  if (a === null || b === null) return a === b;
+  return a.mode === b.mode && a.poolId === b.poolId;
+}
+
+function resolveNextAccountRouting(
+  current: ThreadAccountRouting | null | undefined,
+  incoming: ThreadAccountRouting | null | undefined,
+  prevInstanceId: ProviderInstanceId,
+  nextInstanceId: ProviderInstanceId,
+): ThreadAccountRouting | null | undefined {
+  if (incoming === null) return null;
+  if (incoming !== undefined) return incoming;
+  if (current == null) return current;
+  // Older clients omit accountRouting: preserve Auto when they keep the current instance,
+  // and pin if they explicitly switch to a different instance.
+  if (prevInstanceId === nextInstanceId) return current;
+  return { ...current, mode: "pinned" as const };
+}
+
 // A later command for the first message would leave the new thread committed with no run,
 // and every client would show it idle until that command landed.
 function threadCreateInitialMessage(
@@ -1016,6 +1110,7 @@ function threadCreateInitialMessage(
     commandId: command.commandId,
     threadId: command.threadId,
     modelSelection: command.modelSelection,
+    ...(command.accountRouting === undefined ? {} : { accountRouting: command.accountRouting }),
     dispatchMode:
       workspaceStrategy === undefined
         ? { type: "start_immediately" }
@@ -1030,7 +1125,11 @@ function threadCreateInitialMessage(
 function mayStartSubagentFollowup(
   command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
 ): boolean {
-  if (command.scheduledTaskId !== undefined || command.restartContinuationOfRunId !== undefined)
+  if (
+    command.scheduledTaskId !== undefined ||
+    command.restartContinuationOfRunId !== undefined ||
+    command.failoverContinuationOfRunId !== undefined
+  )
     return false;
   if (isCompactionCommandMessage({ role: "user", ...command })) return false;
   if (command.notification !== undefined)
@@ -1974,6 +2073,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const poolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
   const runtimePolicy = yield* RuntimePolicyV2;
   // Dispatch records the checkpoint root. ProviderTurnStartService discovers the live folders after commit.
   const resolveCheckpointCwd = (thread: OrchestrationV2AppThread, modelSelection: ModelSelection) =>
@@ -3004,7 +3104,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      let modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      // Pre-flight route queued Auto runs at dequeue time (fixes D8: never strand a queued run on
+      // an exhausted account or miss a recovered Burn First member).
+      const dequeueReservation: { id?: string | undefined; bound: boolean } = { bound: false };
+      yield* Effect.addFinalizer(() =>
+        !dequeueReservation.bound &&
+        dequeueReservation.id !== undefined &&
+        Option.isSome(poolRouterOption)
+          ? poolRouterOption.value.releaseReservation(dequeueReservation.id).pipe(Effect.ignore)
+          : Effect.void,
+      );
+      if (
+        projection.thread.accountRouting?.mode === "auto" &&
+        Option.isSome(poolRouterOption) &&
+        (queuedMessage === undefined || !isNativeMaintenanceCommand(queuedMessage))
+      ) {
+        const activeRunsByInstance = yield* projectionStore
+          .countActiveRunsByProviderInstance()
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const cacheSignals = threadPromptCacheSignals(projection);
+        const routedQueued = yield* poolRouterOption.value
+          .selectForNextTurn({
+            threadId,
+            modelSelection,
+            accountRouting: projection.thread.accountRouting,
+            projectId: projection.thread.projectId,
+            activeRunsByInstance,
+            ...cacheSignals,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (routedQueued !== null) {
+          dequeueReservation.id = routedQueued.reservationId;
+          if (routedQueued.switched) {
+            modelSelection = routedQueued.modelSelection;
+          }
+        }
+      }
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -3753,6 +3889,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
+      // Preserve Auto routing on dequeued runs so pool-routed instance moves never silently pin (fixes D8).
+      const nextQueuedAccountRouting = resolveNextAccountRouting(
+        projection.thread.accountRouting,
+        projection.thread.accountRouting?.mode === "auto"
+          ? projection.thread.accountRouting
+          : undefined,
+        projection.thread.providerInstanceId,
+        queuedRun.providerInstanceId,
+      );
       yield* writeSystemEvents(
         [
           ...(selectionChanged
@@ -3769,6 +3914,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ...projection.thread,
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
+                    ...(nextQueuedAccountRouting === undefined
+                      ? {}
+                      : { accountRouting: nextQueuedAccountRouting }),
                     updatedAt: now,
                   },
                 },
@@ -3923,9 +4071,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ],
       );
+      if (dequeueReservation.id !== undefined && Option.isSome(poolRouterOption)) {
+        yield* poolRouterOption.value
+          .bindReservationToRun(dequeueReservation.id, queuedRun.id)
+          .pipe(Effect.ignore);
+        dequeueReservation.bound = true;
+      }
     },
     (effect, threadId, options?) =>
       effect.pipe(
+        Effect.scoped,
         Effect.catch((cause) => failQueuedRunStart(threadId, cause, options?.queuedRunId)),
       ),
   );
@@ -4056,6 +4211,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreeSetupPending(projection)
     )
       return;
+    const completedRun = projection.runs.find((run) => run.id === completedRunId);
+    const failoverChain =
+      completedRun?.failoverContinuationOfRunId === undefined
+        ? []
+        : walkFailoverChain(completedRun, projection.runs);
+    const failoverRootRun = failoverChain.length >= 2 ? failoverChain[0] : undefined;
+    // Completing a pool failover continuation also releases queued user messages held when the
+    // root run hit a usage limit or provider error (fixes D8 frozen queued user messages).
+    const settings =
+      failoverRootRun === undefined ? null : yield* serverSettings.getSettings.pipe(Effect.orDie);
     const { messages } = projection;
     const unattended = new Set(
       messages
@@ -4063,7 +4228,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const released = held.filter(
+      (run) =>
+        unattended.has(run.userMessageId) ||
+        (failoverRootRun !== undefined &&
+          settings !== null &&
+          run.ordinal > failoverRootRun.ordinal &&
+          !(
+            run.workspacePreparation?.type === "worktree" && projection.thread.worktreePath === null
+          ) &&
+          !instanceDisabledForProject(
+            settings,
+            projection.thread.projectId,
+            queuedRunModelSelection(projection, run).instanceId,
+          )),
+    );
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -4914,6 +5093,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
       providerInstanceId: command.modelSelection.instanceId,
       modelSelection: command.modelSelection,
+      ...(command.accountRouting === undefined ? {} : { accountRouting: command.accountRouting }),
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
       branch: command.branch,
@@ -5759,6 +5939,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    const isRoutingOnlyModelSelectionCommand =
+      command.type === "thread.model-selection.set" && command.keepModelSelection === true;
     const needsProviderState =
       toolOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||
@@ -6645,13 +6827,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.interaction-mode.set":
           return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
         case "thread.model-selection.set":
-        case "provider.switch":
+        case "provider.switch": {
+          if (isRoutingOnlyModelSelectionCommand) {
+            return {
+              ...thread,
+              ...(command.accountRouting === undefined
+                ? {}
+                : { accountRouting: command.accountRouting }),
+              updatedAt: now,
+            };
+          }
+          const nextAccountRouting = resolveNextAccountRouting(
+            thread.accountRouting,
+            command.accountRouting,
+            thread.providerInstanceId,
+            command.modelSelection.instanceId,
+          );
           return {
             ...thread,
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
+            ...(nextAccountRouting === undefined ? {} : { accountRouting: nextAccountRouting }),
             updatedAt: now,
           };
+        }
       }
     })();
     if (command.type === "thread.pull-request-watch.checks-reopen") {
@@ -8553,11 +8752,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: { readonly preserveQueueHold: boolean },
   ) {
+    const preflightReservation: { id?: string | undefined; bound: boolean } = { bound: false };
+    return yield* dispatchMessageBody(command, events, effects, preflightReservation, options).pipe(
+      Effect.ensuring(
+        Effect.suspend(() =>
+          !preflightReservation.bound &&
+          preflightReservation.id !== undefined &&
+          Option.isSome(poolRouterOption)
+            ? poolRouterOption.value.releaseReservation(preflightReservation.id).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+      ),
+    );
+  });
+
+  const dispatchMessageBody = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    preflightReservation: { id?: string | undefined; bound: boolean },
+    options?: { readonly preserveQueueHold: boolean },
+  ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,
       command.usageLimitContinuationOfRunId,
+      command.failoverContinuationOfRunId,
       command.steerFollowUpOfRunId,
       command.delegatedCompletion?.parentRunId,
       ...(command.dispatchMode.type === "steer_active" ||
@@ -8716,6 +8937,74 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
+    if (command.failoverContinuationOfRunId !== undefined) {
+      const source = projection.runs.find((run) => run.id === command.failoverContinuationOfRunId);
+      const failure = latestRootProviderFailure(source ?? null, projection.turnItems);
+      const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
+      const hasActiveBackgroundWork = projection.providerThreads.some((providerThread) =>
+        backgroundWorkHoldsCompletion(providerThread.pendingBackgroundTasks ?? []),
+      );
+      const recovery = projection.thread.limitRecovery;
+      const isAutoLimitSnooze =
+        recovery != null &&
+        source !== undefined &&
+        recovery.runId === source.id &&
+        projection.thread.snoozedUntil != null &&
+        DateTime.formatIso(projection.thread.snoozedUntil) === recovery.resetAt;
+      const manuallySnoozed =
+        projection.thread.snoozedUntil != null &&
+        DateTime.toEpochMillis(projection.thread.snoozedUntil) > nowMs &&
+        !isAutoLimitSnooze;
+      const failoverChain = source === undefined ? [] : walkFailoverChain(source, projection.runs);
+      let crossAccountHops = 0;
+      for (let i = 1; i < failoverChain.length; i += 1) {
+        if (failoverChain[i]!.providerInstanceId !== failoverChain[i - 1]!.providerInstanceId) {
+          crossAccountHops += 1;
+        }
+      }
+      const failureSignal = classifyPoolFailureSignal(failure);
+      const isSameInstanceResume =
+        source !== undefined &&
+        command.modelSelection !== undefined &&
+        command.modelSelection.instanceId === source.providerInstanceId;
+      const sameInstanceAllowed =
+        !isSameInstanceResume ||
+        (yield* serverSettings.getSettings.pipe(Effect.orDie)).autoResumeLimitedThreads;
+      if (
+        command.dispatchMode.type !== "start_immediately" ||
+        command.modelSelection === undefined ||
+        source === undefined ||
+        !sameInstanceAllowed ||
+        latestExecutedRun(projection.runs)?.id !== source.id ||
+        source.status !== "failed" ||
+        // Bound cross-account hops to 4 (matching ProviderPoolRouter) while permitting
+        // same-account recovery after hops are spent, with a 12-run overall chain ceiling.
+        (!isSameInstanceResume && crossAccountHops >= 4) ||
+        failoverChain.length >= 12 ||
+        projection.thread.providerInstanceId !== source.providerInstanceId ||
+        failureSignal === null ||
+        projection.thread.accountRouting?.mode !== "auto" ||
+        projection.thread.archivedAt !== null ||
+        projection.thread.deletedAt !== null ||
+        projection.thread.settledOverride === "settled" ||
+        manuallySnoozed ||
+        hasActiveBackgroundWork ||
+        projection.runtimeRequests.some((request) => request.status === "pending")
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: now,
+          payload: { ...projection.thread },
+        });
+        return;
+      }
+    }
+
     if (command.restartContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
       const now = yield* DateTime.now;
@@ -8830,6 +9119,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // spawned the work, which delegatedTaskRuns traces through its delivery message.
     const taskSourceRunId =
       command.restartContinuationOfRunId ??
+      command.failoverContinuationOfRunId ??
       (command.delegatedCompletion === undefined ? command.steerFollowUpOfRunId : undefined);
     const continuedTaskId = projection.runs.find((run) =>
       taskSourceRunId === undefined
@@ -9071,6 +9361,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const continuedRunId =
       command.restartContinuationOfRunId ??
       command.usageLimitContinuationOfRunId ??
+      command.failoverContinuationOfRunId ??
       command.manualContinuationOfRunId;
     const outputSchema =
       command.outputSchema ??
@@ -9738,6 +10029,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(command.failoverContinuationOfRunId === undefined
+          ? {}
+          : { failoverContinuationOfRunId: command.failoverContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
@@ -9977,9 +10271,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
     const now = yield* DateTime.now;
+    // Pre-flight pool routing + Cold-Cache/Epoch Snap-Back for existing idle Auto threads.
+    // Skip newly created / defer_start threads because launch/delegation already routed them.
+    let preflightAccountRouting = command.accountRouting;
+    const createdInThisCommand = (yield* Ref.get(events)).some(
+      (stored) => stored.type === "thread.created" && stored.threadId === command.threadId,
+    );
+    const isExplicitDifferentInstanceOverride =
+      command.modelSelection !== undefined &&
+      command.modelSelection.instanceId !== projection.thread.providerInstanceId &&
+      command.accountRouting?.mode !== "auto";
+    const eligibleForPreflightRouting =
+      Option.isSome(poolRouterOption) &&
+      !createdInThisCommand &&
+      dispatchMode.type !== "defer_start" &&
+      continuedRunId === undefined &&
+      !isNativeMaintenanceCommand(command) &&
+      command.accountRouting !== null &&
+      command.accountRouting?.mode !== "pinned" &&
+      !isExplicitDifferentInstanceOverride &&
+      (command.accountRouting?.mode === "auto" ||
+        projection.thread.accountRouting?.mode === "auto") &&
+      !projection.providerThreads.some((providerThread) =>
+        backgroundWorkHoldsCompletion(providerThread.pendingBackgroundTasks ?? []),
+      ) &&
+      !projection.runtimeRequests.some((request) => request.status === "pending");
+    if (eligibleForPreflightRouting) {
+      const activeRunsByInstance = yield* projectionStore
+        .countActiveRunsByProviderInstance()
+        .pipe(Effect.orElseSucceed(() => undefined));
+      const cacheSignals = threadPromptCacheSignals(projection);
+      const effectiveRouting = command.accountRouting ?? projection.thread.accountRouting;
+      const routedTurn = yield* poolRouterOption.value
+        .selectForNextTurn({
+          threadId: command.threadId,
+          modelSelection,
+          accountRouting: effectiveRouting,
+          projectId: projection.thread.projectId,
+          activeRunsByInstance,
+          ...cacheSignals,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (routedTurn !== null) {
+        preflightReservation.id = routedTurn.reservationId;
+        if (routedTurn.switched) {
+          modelSelection = routedTurn.modelSelection;
+        }
+        if (routedTurn.accountRouting !== undefined) {
+          preflightAccountRouting = routedTurn.accountRouting;
+        }
+      }
+    }
+    const nextAccountRouting = resolveNextAccountRouting(
+      projection.thread.accountRouting,
+      preflightAccountRouting,
+      projection.thread.providerInstanceId,
+      modelSelection.instanceId,
+    );
     if (
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
-      projection.thread.providerInstanceId !== modelSelection.instanceId
+      projection.thread.providerInstanceId !== modelSelection.instanceId ||
+      !accountRoutingsEqual(projection.thread.accountRouting, nextAccountRouting)
     ) {
       yield* emit(
         events,
@@ -9996,6 +10348,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...projection.thread,
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
+          ...(nextAccountRouting === undefined ? {} : { accountRouting: nextAccountRouting }),
           updatedAt: now,
         },
       });
@@ -10202,6 +10555,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(command.failoverContinuationOfRunId === undefined
+          ? {}
+          : { failoverContinuationOfRunId: command.failoverContinuationOfRunId }),
         ...(dispatchMode.type === "defer_start" && dispatchMode.workspaceStrategy !== undefined
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
@@ -10460,6 +10816,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies PendingOrchestrationEffectV2;
       if (dispatchMode.type !== "defer_start") {
         yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
+      }
+      if (preflightReservation.id !== undefined && Option.isSome(poolRouterOption)) {
+        yield* poolRouterOption.value
+          .bindReservationToRun(preflightReservation.id, runId)
+          .pipe(Effect.ignore);
+        preflightReservation.bound = true;
       }
       return;
     }
@@ -11078,6 +11440,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.usageLimitContinuationOfRunId === undefined
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+      ...(command.failoverContinuationOfRunId === undefined
+        ? {}
+        : { failoverContinuationOfRunId: command.failoverContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
       ...output,
@@ -11572,6 +11937,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       request: { type: "provider-turn.start", runId },
     } satisfies PendingOrchestrationEffectV2;
     yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
+    if (preflightReservation.id !== undefined && Option.isSome(poolRouterOption)) {
+      yield* poolRouterOption.value
+        .bindReservationToRun(preflightReservation.id, runId)
+        .pipe(Effect.ignore);
+      preflightReservation.bound = true;
+    }
   });
 
   // A native background subagent keeps working, and delegating, after the latest run settles.
@@ -11683,6 +12054,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
+        ...(command.accountRouting === undefined ? {} : { accountRouting: command.accountRouting }),
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
       const task: OrchestrationV2Subagent = {
@@ -14549,6 +14921,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    return queuedMessage?.delegatedCompletion?.parentRunId;
   });
 
   const dispatchRunOutputSubmit = Effect.fn("Orchestrator.dispatchRunOutputSubmit")(function* (
@@ -17867,6 +18240,134 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
+      // Hold a delegated child's failure notice when pool auto-failover can take over immediately
+      // on another eligible account (supports multi-hop across 3+ accounts + non-quota failures).
+      if (
+        terminalStatus === "failed" &&
+        Option.isSome(poolRouterOption) &&
+        childControls.thread.accountRouting?.mode === "auto" &&
+        options.task.cancelledRunId === undefined &&
+        !childControls.providerThreads.some((providerThread) =>
+          backgroundWorkHoldsCompletion(providerThread.pendingBackgroundTasks ?? []),
+        )
+      ) {
+        const failureRecords = yield* projectionStore.getThreadRecords(
+          childThreadId,
+          ["turnItems", "runtimeRequests"],
+          {
+            turnItemRunIds: [childRun.id],
+            runtimeRequestStatuses: ["pending"],
+          },
+        );
+        const failure = latestRootProviderFailure(childRun, failureRecords.turnItems);
+        const failureSignal = classifyPoolFailureSignal(failure);
+        if (failureSignal !== null && failureRecords.runtimeRequests.length === 0) {
+          const chain = walkFailoverChain(childRun, childControls.runs);
+          const visitedInstanceIds = new Set(chain.map((r) => r.providerInstanceId));
+          const hopsSoFar = Math.max(0, chain.length - 1);
+          const activeRunsByInstance = yield* projectionStore
+            .countActiveRunsByProviderInstance()
+            .pipe(Effect.orElseSucceed(() => undefined));
+          const target = yield* poolRouterOption.value.selectFailoverTarget({
+            threadId: childThreadId,
+            currentSelection: childControls.thread.modelSelection,
+            accountRouting: childControls.thread.accountRouting,
+            projectId: childControls.thread.projectId,
+            limitKind: failure?.limitKind ?? "unknown",
+            failureKind: failureSignal,
+            visitedInstanceIds,
+            hopsSoFar,
+            activeRunsByInstance,
+          });
+          if (target !== null) {
+            const latestTodo = failureRecords.turnItems.findLast(
+              (item): item is Extract<typeof item, { readonly type: "todo_list" }> =>
+                item.type === "todo_list",
+            );
+            const isVerificationRequired =
+              failure?.code === "VALIDATION_REQUIRED" || failure?.verificationUrl !== undefined;
+            const continuationText = target.sameAccountResume
+              ? "Continue where you left off."
+              : buildFailoverContinuationPrompt({
+                  failedInstanceId: childControls.thread.modelSelection.instanceId,
+                  reason:
+                    failureSignal === "auth_broken"
+                      ? isVerificationRequired
+                        ? "account verification required"
+                        : "authentication expired"
+                      : failureSignal === "provider_5xx" || failureSignal === "spawn_crash"
+                        ? "provider error"
+                        : "usage limit reached",
+                  failedRunItems: failureRecords.turnItems,
+                  latestTodoList: latestTodo,
+                  worktreePath: childControls.thread.worktreePath,
+                });
+            const failoverKey = `pool-failover:${childThreadId}:${childRun.id}`;
+            // Callers already hold threadDispatch(parent). Lock only threadDispatch(child) directly
+            // (bypassing messageIntake(child)) to preserve strict parent -> child lock order.
+            const failoverOutcome = yield* threadDispatch
+              .withLock(
+                childThreadId,
+                dispatchWithReceiptEffect({
+                  type: "message.dispatch",
+                  commandId: CommandId.make(failoverKey),
+                  messageId: MessageId.make(failoverKey),
+                  threadId: childThreadId,
+                  modelSelection: target.targetModelSelection,
+                  accountRouting: childControls.thread.accountRouting,
+                  failoverContinuationOfRunId: childRun.id,
+                  text: continuationText,
+                  attachments: [],
+                  dispatchMode: { type: "start_immediately" },
+                  createdBy: "agent",
+                  creationSource: "server",
+                }),
+              )
+              .pipe(
+                Effect.flatMap((result) => {
+                  const createdRunEvent = result.storedEvents.find(
+                    (stored) => stored.event.type === "run.created",
+                  );
+                  const createdRunId =
+                    createdRunEvent?.event.type === "run.created"
+                      ? createdRunEvent.event.payload.id
+                      : undefined;
+                  const bindOrRelease =
+                    createdRunId !== undefined
+                      ? poolRouterOption.value.bindReservationToRun(
+                          target.reservationId,
+                          createdRunId,
+                        )
+                      : poolRouterOption.value.releaseReservation(target.reservationId);
+                  return bindOrRelease.pipe(
+                    Effect.as({
+                      createdRun: createdRunId !== undefined,
+                      replayed: result.replayed,
+                    }),
+                  );
+                }),
+                Effect.catchCause(() =>
+                  poolRouterOption.value
+                    .releaseReservation(target.reservationId)
+                    .pipe(Effect.as({ createdRun: false, replayed: false })),
+                ),
+              );
+            if (failoverOutcome.createdRun) {
+              if (!failoverOutcome.replayed) {
+                yield* poolRouterOption.value.recordFailoverHop({
+                  threadId: childThreadId,
+                  fromInstanceId: childControls.thread.modelSelection.instanceId,
+                  toInstanceId: target.targetInstanceId,
+                  fromZone: target.fromZone,
+                  toZone: target.toZone,
+                });
+              }
+              return;
+            }
+          }
+        }
+      }
+
       // A run queued behind the report can end the task without saying anything.
       const reportFrom = { ...childRun, status: outcome };
       let reportRuns = delegatedTaskReportRuns(childControls, reportFrom);
@@ -18315,19 +18816,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ];
       });
-      yield* writeSystemEvents([
-        ...(input.leadingEvents ?? []),
-        ...taskEvents,
-        {
-          type: "run.updated",
-          threadId,
-          runId: updatedParentRun.id,
-          ...(updatedParentRun.rootNodeId === null ? {} : { nodeId: updatedParentRun.rootNodeId }),
-          providerInstanceId: updatedParentRun.providerInstanceId,
-          occurredAt: now,
-          payload: updatedParentRun,
-        },
-      ]);
+      yield* writeSystemEvents(
+        [
+          ...(input.leadingEvents ?? []),
+          ...taskEvents,
+          {
+            type: "run.updated",
+            threadId,
+            runId: updatedParentRun.id,
+            ...(updatedParentRun.rootNodeId === null
+              ? {}
+              : { nodeId: updatedParentRun.rootNodeId }),
+            providerInstanceId: updatedParentRun.providerInstanceId,
+            occurredAt: now,
+            payload: updatedParentRun,
+          },
+        ],
+        [],
+        { updateDelegatedCompletionOnly: true },
+      );
       if (nextDelivery !== null) {
         yield* offerDelegatedCompletionDelivery(threadId, parentRun.id, input.retryDelayMs);
       }
@@ -19216,7 +19723,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchQueuedRunReorder(command, events);
         break;
       case "queued-run.cancel":
-        yield* dispatchQueuedRunCancel(command, events);
+        updateDelegatedCompletionOnlyRunId = yield* dispatchQueuedRunCancel(command, events);
         break;
       case "queued-run.edit":
         yield* dispatchQueuedRunEdit(command, events, effects);
@@ -20032,6 +20539,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  const recordedPoolOutcomeRuns = new Set<RunId>();
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -20041,7 +20549,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.
       const terminal = delegatedTaskTerminalStatus(run.status) !== null;
-      if (terminal) checkedSteers.delete(threadId);
+      if (terminal) {
+        checkedSteers.delete(threadId);
+        // Feed terminal outcome into PoolHealthTracker BEFORE releasing bound reservations/canaries
+        // and BEFORE failover target selection runs. Deduplicate per runId so subsequent checkpoint
+        // updates on the same terminal run never double-count strikes or re-release canaries.
+        if (Option.isSome(poolRouterOption) && !recordedPoolOutcomeRuns.has(run.id)) {
+          recordedPoolOutcomeRuns.add(run.id);
+          if (recordedPoolOutcomeRuns.size > 4096) {
+            const oldest = recordedPoolOutcomeRuns.values().next().value;
+            if (oldest !== undefined) recordedPoolOutcomeRuns.delete(oldest);
+          }
+          const poolRouter = poolRouterOption.value;
+          if (run.status === "completed") {
+            yield* poolRouter
+              .recordFirstOutput({
+                instanceId: run.providerInstanceId,
+                model: run.modelSelection.model,
+                runId: run.id,
+                runStartedAtMs:
+                  run.startedAt !== null
+                    ? DateTime.toEpochMillis(run.startedAt)
+                    : DateTime.toEpochMillis(run.requestedAt),
+              })
+              .pipe(Effect.ignore);
+          } else if (run.status === "failed") {
+            const failureItems = yield* projectionStore
+              .getThreadRecords(threadId, ["turnItems"], {
+                turnItemTypes: ["error"],
+                turnItemRunIds: [run.id],
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            const failure =
+              failureItems === null ? null : latestRootProviderFailure(run, failureItems.turnItems);
+            const failureSignal = classifyPoolFailureSignal(failure);
+            if (failureSignal !== null) {
+              const resetAtMs =
+                failure?.resetAt != null && Number.isFinite(Date.parse(failure.resetAt))
+                  ? Date.parse(failure.resetAt)
+                  : null;
+              const activeCounts = yield* projectionStore
+                .countActiveRunsByProviderInstance()
+                .pipe(Effect.orElseSucceed(() => undefined));
+              yield* poolRouter
+                .recordFailure({
+                  instanceId: run.providerInstanceId,
+                  model: run.modelSelection.model,
+                  kind: failureSignal,
+                  resetAtMs,
+                  activeRuns: activeCounts?.get(run.providerInstanceId),
+                  runId: run.id,
+                })
+                .pipe(Effect.ignore);
+            }
+          }
+          yield* poolRouter.releaseReservationsForRun(run.id).pipe(Effect.ignore);
+        }
+      }
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
       if (awaitingCapture) yield* reactAfterFailedCapture(stored);
       if (terminal && !awaitingCapture) {
@@ -20311,6 +20875,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     withoutParentSpan,
     Effect.forkScoped,
   );
+
+  // Release any Unproven single-canary gate on FIRST model output (assistant text or reasoning)
+  // so recovered Burn First accounts flip `unproven -> open` in ~1-2s instead of waiting for end-of-run.
+  if (Option.isSome(poolRouterOption)) {
+    const poolRouter = poolRouterOption.value;
+    const firstOutputSeenRuns = new Set<RunId>();
+    yield* eventSink
+      .stream({
+        afterSequence: terminalEventsAfterSequence,
+        eventType: "turn-item.updated",
+      })
+      .pipe(
+        Stream.filter((stored) => {
+          if (stored.event.type !== "turn-item.updated") return false;
+          const item = stored.event.payload;
+          if (item.runId === null || firstOutputSeenRuns.has(item.runId)) return false;
+          return (
+            (item.type === "assistant_message" && item.text.length > 0) ||
+            (item.type === "reasoning" && item.text.length > 0)
+          );
+        }),
+        Stream.runForEach((stored) =>
+          Effect.gen(function* () {
+            if (stored.event.type !== "turn-item.updated") return;
+            const item = stored.event.payload;
+            if (item.runId === null) return;
+            firstOutputSeenRuns.add(item.runId);
+            if (firstOutputSeenRuns.size > 512) {
+              const oldest = firstOutputSeenRuns.values().next().value;
+              if (oldest !== undefined) firstOutputSeenRuns.delete(oldest);
+            }
+            const run = yield* projectionStore
+              .getRun(stored.event.threadId, item.runId)
+              .pipe(Effect.orElseSucceed(() => undefined));
+            if (run === undefined) return;
+            yield* poolRouter
+              .recordFirstOutput({
+                instanceId: run.providerInstanceId,
+                model: run.modelSelection.model,
+                runId: run.id,
+                runStartedAtMs:
+                  run.startedAt !== null
+                    ? DateTime.toEpochMillis(run.startedAt)
+                    : DateTime.toEpochMillis(run.requestedAt),
+              })
+              .pipe(Effect.ignore);
+          }),
+        ),
+        withoutParentSpan,
+        Effect.forkScoped,
+      );
+  }
 
   const recoverDelegatedTasks = Effect.gen(function* () {
     // Settle unread steers first. Stop can discard one without another run update to notify the parent.
@@ -20953,6 +21569,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       ),
     streamDomainEvents: domainEventsFromLatest(),
+    getLatestEventSequence: eventSink
+      .latestSequence()
+      .pipe(Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause }))),
     streamDomainEventsFrom,
     streamReactorEvents: (reactor, afterSequence) =>
       afterSequence === undefined

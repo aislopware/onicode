@@ -36,7 +36,15 @@ export const serveFakeGitHubProject = Effect.fn("devFakeGitHub.serve")(function*
   }
   yield* git(["init", "-q", "-b", "main"]);
   yield* git(["add", "."]);
-  yield* git(["-c", "user.email=bench@onicode.dev", "-c", "user.name=bench", "commit", "-qm", "init"]);
+  yield* git([
+    "-c",
+    "user.email=bench@onicode.dev",
+    "-c",
+    "user.name=bench",
+    "commit",
+    "-qm",
+    "init",
+  ]);
   for (let index = 0; index < DIFF_FILES; index++) {
     yield* fs.writeFileString(
       path.join(project, `src/module${index}.ts`),

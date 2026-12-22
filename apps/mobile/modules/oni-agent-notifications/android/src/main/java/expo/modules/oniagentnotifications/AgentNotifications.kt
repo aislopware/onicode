@@ -1,8 +1,8 @@
 package expo.modules.oniagentnotifications
 
-import android.app.NotificationChannel
-import android.app.Notification
 import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -17,7 +17,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
-import java.security.MessageDigest
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -31,67 +30,111 @@ class AgentMessagingService : ExpoFirebaseMessagingService() {
 
 class AgentActivityDismissReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    AgentNotifications.dismiss(context)
+    intent.getStringExtra(AgentNotifications.EXTRA_ENVIRONMENT)?.let {
+      AgentNotifications.dismiss(context, it)
+    }
   }
 }
 
 class AgentActivityExpiryReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    AgentNotifications.expire(context)
+    intent.getStringExtra(AgentNotifications.EXTRA_ENVIRONMENT)?.let {
+      AgentNotifications.expire(context, it)
+    }
   }
 }
 
-/** Handles data pushes natively so delivery does not depend on a running JS bridge. */
+/**
+ * Handles gateway data pushes natively so delivery does not depend on a running JS bridge.
+ * Each environment pushes its own activity, so each gets its own ongoing card and state.
+ */
 object AgentNotifications {
+  internal const val EXTRA_ENVIRONMENT = "environment_id"
+  private const val EXTRA_ALERT_PATH = "oni_alert_path"
   private const val STORE = "oni-agent-notifications"
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
   private const val ACTIVITY_TAG = "oni-agent-activity"
   private const val ALERT_TAG = "oni-agent-alert"
-  private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
-  private const val ACTIVITY_ID = 73001
+  private const val ENVIRONMENT_PREFIX = "environment:"
+  private const val THREAD_ALERT_TIMES = "threadAlertTimes"
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
   private const val MAX_LIFETIME_MS = 24 * 60 * 60 * 1000L
 
+  private fun store(context: Context) = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+
+  private fun key(environmentId: String, name: String) = "$ENVIRONMENT_PREFIX$environmentId|$name"
+
+  internal fun activityId(environmentId: String) = "activity:$environmentId".hashCode()
+
   @Synchronized
-  fun configure(
-    context: Context,
-    deviceId: String,
-    userId: String,
-    scheme: String,
-    ongoingEnabled: Boolean
-  ) {
-    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
-    // JS identity is empty on a cold start. Compare the durable identity here
-    // so reopening preserves cards, dismissal and replay history for this user.
-    if (prefs.getString("userId", null) != userId ||
-      prefs.getString("deviceId", null) != deviceId
-    ) {
-      clear(context)
-    }
+  fun configure(context: Context, deviceId: String, scheme: String, ongoingEnabled: Boolean) {
+    val prefs = store(context)
+    // A new install id means a new registration; pushes for the old one must not show.
+    if (prefs.getString("deviceId", null) != deviceId) clear(context)
     val wasEnabled = prefs.getBoolean("ongoing", false)
-    prefs.edit().putString(
-      "deviceId",
-      deviceId
-    ).putString("userId", userId).putString("scheme", scheme)
+    prefs.edit().putString("deviceId", deviceId).putString("scheme", scheme)
       .putBoolean("enabled", true).putBoolean("ongoing", ongoingEnabled).apply()
-    if (ongoingEnabled && !wasEnabled) prefs.edit().putBoolean("dismissed", false).apply()
-    if (!ongoingEnabled) cancelActivity(context)
+    if (ongoingEnabled && !wasEnabled) {
+      val editor = prefs.edit()
+      prefs.all.keys.filter { it.startsWith(ENVIRONMENT_PREFIX) && it.endsWith("|dismissed") }
+        .forEach { editor.remove(it) }
+      editor.apply()
+    }
+    if (!ongoingEnabled) environments(prefs).forEach { cancelActivity(context, it) }
     channels(context)
+  }
+
+  /** Saves the app's language; blank or missing texts stay English. */
+  @Synchronized
+  fun setStrings(context: Context, strings: Map<String, String>) {
+    AgentNotificationText.save(context, strings)
+    // Creating a channel again only renames it.
+    if (store(context).getBoolean("enabled", false)) channels(context)
   }
 
   @Synchronized
   fun clear(context: Context) {
-    cancelActivity(context)
-    context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
+    environments(store(context)).forEach { cancelActivity(context, it) }
+    store(context).edit().clear().apply()
     val manager = manager(context)
     manager.activeNotifications.filter {
       it.tag == ACTIVITY_TAG || it.tag == ALERT_TAG ||
-        it.tag?.startsWith(ALERT_THREAD_TAG) == true ||
         it.tag?.startsWith("$ALERT_TAG-summary:") == true
     }
       .forEach { manager.cancel(it.tag, it.id) }
+  }
+
+  @Synchronized
+  fun clearEnvironment(context: Context, environmentId: String) {
+    cancelActivity(context, environmentId)
+    val manager = manager(context)
+    val group = "$ALERT_TAG:$environmentId"
+    manager.activeNotifications
+      .filter {
+        (it.tag == ALERT_TAG && it.notification.group == group) ||
+          it.tag == "$ALERT_TAG-summary:$group"
+      }
+      .forEach { manager.cancel(it.tag, it.id) }
+    val prefs = store(context)
+    val editor = prefs.edit()
+    prefs.all.keys.filter { it.startsWith("$ENVIRONMENT_PREFIX$environmentId|") }
+      .forEach { editor.remove(it) }
+    val encodedPrefix = "/threads/${Uri.encode(environmentId)}/"
+    val rawPrefix = "/threads/$environmentId/"
+    prefs.getString(THREAD_ALERT_TIMES, null)?.let { saved ->
+      val kept = saved.lines().filterNot { line ->
+        val path = line.split('\t', limit = 2).getOrNull(1)
+        path != null && (path.startsWith(encodedPrefix) || path.startsWith(rawPrefix))
+      }
+      if (kept.isEmpty()) {
+        editor.remove(THREAD_ALERT_TIMES)
+      } else {
+        editor.putString(THREAD_ALERT_TIMES, kept.joinToString("\n"))
+      }
+    }
+    editor.apply()
   }
 
   @Volatile private var threadOnScreen: String? = null
@@ -101,47 +144,76 @@ object AgentNotifications {
   }
 
   @Synchronized
-  fun dismiss(context: Context) {
-    context.getSharedPreferences(
-      STORE,
-      Context.MODE_PRIVATE
-    ).edit().putBoolean("dismissed", true).apply()
-    cancelActivity(context)
+  fun activeAlertPaths(context: Context): List<String> =
+    manager(context).activeNotifications
+      .filter { it.tag == ALERT_TAG }
+      .mapNotNull { it.notification.extras.getString(EXTRA_ALERT_PATH) }
+
+  @Synchronized
+  fun activeAlerts(context: Context): List<Map<String, Any>> =
+    manager(context).activeNotifications
+      .filter { it.tag == ALERT_TAG }
+      .mapNotNull { notification ->
+        val path = notification.notification.extras.getString(EXTRA_ALERT_PATH)
+          ?: return@mapNotNull null
+        mapOf("path" to path, "deliveredAtMs" to notification.postTime.toDouble())
+      }
+
+  /** Someone looking at a thread has seen its news, so the alert it left behind goes. */
+  @Synchronized
+  fun clearThread(context: Context, path: String) {
+    val manager = manager(context)
+    val id = path.hashCode()
+    val alert = manager.activeNotifications.firstOrNull { it.tag == ALERT_TAG && it.id == id }
+      ?: return
+    val group = alert.notification.group
+    manager.cancel(ALERT_TAG, id)
+    if (group != null) {
+      val scheme = store(context).getString("scheme", "onicode") ?: "onicode"
+      updateGroupSummary(context, scheme, group, excludedId = id)
+    }
   }
 
   @Synchronized
-  fun expire(context: Context, now: Long = System.currentTimeMillis()) {
-    val expiresAt = context.getSharedPreferences(
-      STORE,
-      Context.MODE_PRIVATE
-    ).getLong("expiresAt", 0)
+  fun dismiss(context: Context, environmentId: String) {
+    store(context).edit().putBoolean(key(environmentId, "dismissed"), true).apply()
+    cancelActivity(context, environmentId)
+  }
+
+  @Synchronized
+  fun expire(context: Context, environmentId: String, now: Long = System.currentTimeMillis()) {
+    val expiresAt = store(context).getLong(key(environmentId, "expiresAt"), 0)
     // An already-dispatched alarm must not remove a newer run's card.
-    if (expiresAt > 0 && expiresAt <= now) cancelActivity(context)
+    if (expiresAt > 0 && expiresAt <= now) cancelActivity(context, environmentId)
   }
 
   @Synchronized
   fun receive(context: Context, data: Map<String, String>) {
-    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    val prefs = store(context)
     val updatedAt = data["updated_at"]?.toLongOrNull() ?: return
-    val deviceId = prefs.getString("deviceId", null)
-    val userId = prefs.getString("userId", null)
     val registered = prefs.getBoolean("enabled", false) &&
-      deviceId != null && userId != null &&
-      data["device_id"] == deviceId &&
-      data["user_hash"] == userHash(userId, deviceId)
-    val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
-    if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+      data["device_id"] == prefs.getString("deviceId", null)
+    val ageMs = System.currentTimeMillis() - updatedAt
+    // Alerts match FCM's 24h TTL so Doze/offline deliveries still arrive; activity stays 10m fresh.
+    val alertFresh = ageMs in -MAX_MESSAGE_AGE_MS..MAX_LIFETIME_MS
+    val activityFresh = ageMs in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
+    if (registered && alertFresh &&
+      NotificationManagerCompat.from(context).areNotificationsEnabled()
+    ) {
       channels(context)
       val scheme = prefs.getString("scheme", "onicode") ?: "onicode"
       val alerted = showAlert(context, prefs, scheme, data)
-      updateActivity(context, prefs, data, updatedAt, alerted)
+      val environmentId = data["environment_id"]?.takeIf { it.isNotBlank() }
+      // Messages without `active` carry no activity change; the card stays as it is.
+      if (activityFresh && environmentId != null && data.containsKey("active")) {
+        updateActivity(context, environmentId, data, updatedAt, alerted)
+      }
     }
   }
 
-  // The relay sends this hash instead of the account id, which FCM would see.
-  private fun userHash(userId: String, deviceId: String): String =
-    MessageDigest.getInstance("SHA-256").digest("$userId:$deviceId".toByteArray())
-      .joinToString("") { "%02x".format(it) }
+  private fun environments(prefs: SharedPreferences): Set<String> =
+    prefs.all.keys.filter { it.startsWith(ENVIRONMENT_PREFIX) }
+      .map { it.removePrefix(ENVIRONMENT_PREFIX).substringBeforeLast('|') }.toSet()
 
   private fun showAlert(
     context: Context,
@@ -149,11 +221,10 @@ object AgentNotifications {
     scheme: String,
     data: Map<String, String>
   ): Boolean {
-    // Queue retries carry the same alert id. Keep a bounded history even when
+    // Retries carry the same alert id. Keep a bounded history even when
     // notification A is retried after notification B has already arrived.
     val alertId = data["alert_id"]
-    val seen = prefs.getString("seenAlertsOrdered", null)?.split('\n')
-      ?: prefs.getStringSet("seenAlerts", emptySet()).orEmpty().toList()
+    val seen = prefs.getString("seenAlertsOrdered", null)?.split('\n').orEmpty()
     if (alertId != null && alertId !in seen) {
       // Consume suppressed alerts so retries cannot resurface them later.
       val resumed = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(
@@ -165,7 +236,7 @@ object AgentNotifications {
       if (!onScreen && current) {
         postAlert(context, scheme, data, alertId)
       }
-      prefs.edit().remove("seenAlerts").putString(
+      prefs.edit().putString(
         "seenAlertsOrdered",
         (seen.takeLast(63) + alertId).joinToString("\n")
       ).apply()
@@ -188,122 +259,161 @@ object AgentNotifications {
     val title = data["alert_title"].orEmpty().take(120)
     // Grouped alerts list up to five 120-character thread titles.
     val body = data["alert_body"].orEmpty().take(608)
-    val threadGroup = data["alert_group"]?.takeIf { it.isNotBlank() }
-    // alert_id is unique per turn; keying on the thread makes its next alert replace this one.
-    // The tag carries the whole group, since distinct groups can share a String hash.
-    val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
-    val id = if (threadGroup != null) 0 else alertId.hashCode()
-    val group = threadGroup ?: ALERT_TAG
+    // A thread keeps one alert: its newest news replaces what it said before.
+    val id = (data["alert_path"]?.takeIf { it.startsWith("/threads/") } ?: alertId).hashCode()
+    // One machine's threads gather in one stack.
+    val group = "$ALERT_TAG:${data["environment_id"].orEmpty()}"
+    val updatedAt = data["updated_at"]?.toLongOrNull() ?: 0L
+    val path = data["alert_path"]
     val notification = base(context, ALERT_CHANNEL)
+      .setWhen(updatedAt)
       .setContentTitle(title).setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setAutoCancel(true)
       .setGroup(group)
-      .setContentIntent(
-        contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
-      )
-      .build()
-    manager(context).notify(tag, id, notification)
-    postGroupSummary(context, scheme, group, data)
-  }
-
-  // updated_at is when the relay read the thread's current state, so unlike the turn's own
-  // time it never moves backward: a push stamped earlier than the thread's last alert is late.
-  private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
-    val group = data["alert_group"]?.takeIf { it.isNotBlank() }
-    val at = data["updated_at"]?.toLongOrNull()
-    if (group == null || at == null) return true
-    val times = prefs.getString("threadAlertTimes", null)?.lines().orEmpty()
-      .mapNotNull { line ->
-        val parts = line.split('\t', limit = 2)
-        parts.getOrNull(1)?.let { key -> parts[0].toLongOrNull()?.let { key to it } }
+      .setContentIntent(contentIntent(context, scheme, path, id))
+      .apply {
+        if (path != null) extras.putString(EXTRA_ALERT_PATH, path)
       }
-      .toMap()
-    val late = at < (times[group] ?: Long.MIN_VALUE)
-    if (!late) {
-      val kept = (times - group).entries.toList().takeLast(63).map { "${it.value}\t${it.key}" }
-      prefs.edit().putString("threadAlertTimes", (kept + "$at\t$group").joinToString("\n")).apply()
-    }
-    return !late
+      .build()
+    manager(context).notify(ALERT_TAG, id, notification)
+    updateGroupSummary(context, scheme, group)
   }
 
-  private fun postGroupSummary(
+  private fun updateGroupSummary(
     context: Context,
     scheme: String,
     group: String,
-    data: Map<String, String>
+    excludedId: Int? = null
   ) {
-    val children = manager(context).activeNotifications.filter {
-      it.tag == ALERT_TAG && it.notification.group == group
+    val manager = manager(context)
+    val summaryTag = "$ALERT_TAG-summary:$group"
+    // `cancel()` is asynchronous over Binder on some API levels, so filter out `excludedId`.
+    val children = manager.activeNotifications
+      .filter { it.tag == ALERT_TAG && it.id != excludedId && it.notification.group == group }
+      .sortedByDescending { it.notification.`when` }
+    // A summary over one alert, or none, has nothing left to gather.
+    if (children.size < 2) {
+      manager.cancel(summaryTag, 0)
+      return
     }
-    if (children.size <= 1) return
     val style = NotificationCompat.InboxStyle()
     children.forEach {
-      style.addLine(it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+      val extras = it.notification.extras
+      style.addLine(
+        "${extras.getCharSequence(Notification.EXTRA_TITLE)} · " +
+          "${extras.getCharSequence(Notification.EXTRA_TEXT)}"
+      )
     }
+    val leadNotification = children.first().notification
+    val lead = leadNotification.extras
+    val title = lead.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+    val body = lead.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+    val path = lead.getString(EXTRA_ALERT_PATH)
     val summary = base(context, ALERT_CHANNEL)
-      .setContentTitle(data["alert_title"].orEmpty().take(120))
-      .setContentText(data["alert_body"].orEmpty().take(608))
+      .setWhen(leadNotification.`when`)
+      .setContentTitle(title)
+      .setContentText(body)
       .setStyle(style)
       .setGroup(group)
       .setGroupSummary(true)
       .setSilent(true)
       .setAutoCancel(true)
-      .setContentIntent(contentIntent(context, scheme, data["alert_path"], 0))
+      .setContentIntent(contentIntent(context, scheme, path, group.hashCode()))
       .build()
-    manager(context).notify("$ALERT_TAG-summary:$group", 0, summary)
+    manager.notify(summaryTag, 0, summary)
   }
 
   /**
-   * Renders a relay-shaped payload without the registration, freshness and
-   * foreground checks, for the showcase capture's staged notifications.
+   * Pushes can arrive out of order; a late one must not post older news for a thread, even once
+   * its newer alert was dismissed. The newest time per thread is kept for the last 64 threads.
    */
-  @Synchronized
-  fun showcase(context: Context, scheme: String, data: Map<String, String>) {
-    channels(context)
-    data["alert_id"]?.let { postAlert(context, scheme, data, it) }
-    showActivity(context, scheme, data, data["active"] == "true", RUNNING_LIFETIME_MS)
+  private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
+    val path = data["alert_path"]?.takeIf { it.startsWith("/threads/") }
+    val at = data["updated_at"]?.toLongOrNull()
+    if (path == null || at == null) return true
+    val times = prefs.getString(THREAD_ALERT_TIMES, null)?.lines().orEmpty()
+      .mapNotNull { line ->
+        val parts = line.split('\t', limit = 2)
+        parts.getOrNull(1)?.let { key -> parts[0].toLongOrNull()?.let { key to it } }
+      }
+      .toMap()
+    val current = at >= (times[path] ?: Long.MIN_VALUE)
+    if (current) {
+      val kept = (times - path).entries.toList().takeLast(63).map { "${it.value}\t${it.key}" }
+      prefs.edit().putString(THREAD_ALERT_TIMES, (kept + "$at\t$path").joinToString("\n")).apply()
+    }
+    return current
   }
 
   private fun updateActivity(
     context: Context,
-    prefs: SharedPreferences,
+    environmentId: String,
     data: Map<String, String>,
     updatedAt: Long,
     alerted: Boolean
   ) {
+    val prefs = store(context)
+    val k = { name: String -> key(environmentId, name) }
     val terminal = singleTerminal(data)
     // Only a one-row card on the alert's own thread is known to show nothing more
     // than the alert. Grouped alerts and cards with other rows stay visible.
     val covered = terminal?.takeIf { alerted && data["alert_path"] == data["activity_path"] }
-    if (covered != null) coverTerminal(prefs, covered, updatedAt)
-    if (updatedAt < prefs.getLong("lastUpdate", 0)) {
+    if (covered != null &&
+      (
+        updatedAt >= prefs.getLong(k("lastUpdate"), 0) ||
+          prefs.getString(k("lastTerminal"), null) == covered
+        )
+    ) {
+      prefs.edit().putString(k("coveredTerminal"), covered).apply()
+    }
+    val isCovered = { value: String? ->
+      value != null &&
+        value == prefs.getString(k("coveredTerminal"), null)
+    }
+    if (updatedAt < prefs.getLong(k("lastUpdate"), 0)) {
       // A newer replay of this same finish may already show the card.
-      if (isCovered(prefs, prefs.getString("lastTerminal", null))) cancelActivity(context)
+      if (isCovered(
+          prefs.getString(k("lastTerminal"), null)
+        )
+      ) {
+        cancelActivity(context, environmentId)
+      }
       return
     }
-    prefs.edit().putLong("lastUpdate", updatedAt).putString("lastTerminal", terminal).apply()
+    prefs.edit().putLong(k("lastUpdate"), updatedAt).putString(k("lastTerminal"), terminal).apply()
+    presentActivity(context, environmentId, data, updatedAt, isCovered(terminal))
+  }
+
+  /** Shows, refreshes or removes an environment's card for the newest update it has seen. */
+  private fun presentActivity(
+    context: Context,
+    environmentId: String,
+    data: Map<String, String>,
+    updatedAt: Long,
+    covered: Boolean
+  ) {
+    val prefs = store(context)
+    val k = { name: String -> key(environmentId, name) }
     val active = data["active"] == "true"
-    // Use absolute state expiry: a replay must not extend a finished card or
-    // make an abandoned host look active indefinitely. Older relays omit it.
-    val expiresAt = data["activity_expires_at"]?.toLongOrNull()
+    // Absolute expiry: a replay must not extend a finished card or keep an abandoned host active.
+    val expiresAt = data["activity_expires_at"]?.toLongOrNull()?.takeIf { it > 0 }
       ?: if (active) updatedAt + RUNNING_LIFETIME_MS else 0L
     val remainingMs = (expiresAt - System.currentTimeMillis()).coerceAtMost(MAX_LIFETIME_MS)
-    val wasActive = prefs.getBoolean("lastActive", false)
-    prefs.edit().putBoolean("lastActive", active).apply()
+    val wasActive = prefs.getBoolean(k("lastActive"), false)
+    prefs.edit().putBoolean(k("lastActive"), active).apply()
     if (remainingMs <= 0 || !prefs.getBoolean("ongoing", false)) {
-      cancelActivity(context)
-      prefs.edit().putBoolean("dismissed", false).apply()
+      cancelActivity(context, environmentId)
+      prefs.edit().putBoolean(k("dismissed"), false).apply()
       return
     }
     // Dismissing a run includes its finished card. A new run, or toggling
     // activity off/on, arms it again; terminal replays stay dismissed.
-    if (active && !wasActive) prefs.edit().putBoolean("dismissed", false).apply()
-    if (prefs.getBoolean("dismissed", false) || isCovered(prefs, terminal)) {
-      cancelActivity(context)
+    if (active && !wasActive) prefs.edit().putBoolean(k("dismissed"), false).apply()
+    if (prefs.getBoolean(k("dismissed"), false) || covered) {
+      cancelActivity(context, environmentId)
     } else {
-      val scheme = prefs.getString("scheme", "onicode") ?: "onicode"
-      showActivity(context, scheme, data, active, remainingMs)
+      showActivity(context, environmentId, data, active, remainingMs)
     }
   }
 
@@ -317,73 +427,71 @@ object AgentNotifications {
       .takeIf { finished && single && expiresAt != null }
   }
 
-  private fun isCovered(prefs: SharedPreferences, terminal: String?) =
-    terminal != null && terminal == prefs.getString("coveredTerminal", null)
-
-  private fun coverTerminal(prefs: SharedPreferences, terminal: String?, updatedAt: Long) {
-    if (updatedAt >= prefs.getLong("lastUpdate", 0) ||
-      prefs.getString("lastTerminal", null) == terminal
-    ) {
-      prefs.edit().putString("coveredTerminal", terminal).apply()
-    }
-  }
-
   private fun showActivity(
     context: Context,
-    scheme: String,
+    environmentId: String,
     data: Map<String, String>,
     active: Boolean,
     remainingMs: Long
   ) {
+    val id = activityId(environmentId)
+    val scheme = store(context).getString("scheme", "onicode") ?: "onicode"
     val dismissIntent = PendingIntent.getBroadcast(
       context,
-      ACTIVITY_ID,
-      Intent(context, AgentActivityDismissReceiver::class.java),
+      id,
+      Intent(context, AgentActivityDismissReceiver::class.java)
+        .putExtra(EXTRA_ENVIRONMENT, environmentId),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    val presentation = ActivityPresentation(data, active)
-    val openThread = contentIntent(context, scheme, data["activity_path"], ACTIVITY_ID)
-    // Retained results still need Android's ongoing flag to remain promoted.
-    val ongoing = active || Build.VERSION.SDK_INT >= 36
+    val text = AgentNotificationText.load(context)
+    val presentation = ActivityPresentation(data, active, text)
+    val openThread = contentIntent(context, scheme, data["activity_path"], id)
     val builder = base(context, ACTIVITY_CHANNEL)
-      .setOngoing(ongoing).setOnlyAlertOnce(true).setSilent(true)
+      .setOngoing(active).setOnlyAlertOnce(true).setSilent(true)
       .setTimeoutAfter(remainingMs)
       // Live Updates must remain uncolorized to qualify for promotion.
       .setColorized(false)
-      .setRequestPromotedOngoing(ongoing)
-      .setShortCriticalText(if (ongoing) presentation.chip else null)
+      .setRequestPromotedOngoing(active)
+      .setShortCriticalText(presentation.chip)
       .setContentIntent(openThread)
       .setDeleteIntent(dismissIntent)
     presentation.applyTo(builder, context)
     val action = presentation.action
-    if (action != null && openThread != null) builder.addAction(0, action, openThread)
-    if (ongoing) builder.addAction(0, "Dismiss", dismissIntent)
-    manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, builder.build())
+    if (action != null) {
+      if (openThread != null) builder.addAction(0, action, openThread)
+      builder.addAction(0, text[AgentText.ACTION_DISMISS], dismissIntent)
+    }
+    manager(context).notify(ACTIVITY_TAG, id, builder.build())
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       // Notification timeouts were added in API 26. One inexact alarm also
       // expires cards on Android 7, including when the app process has exited.
-      // No exact-alarm permission, foreground service or periodic work needed.
       val expiresAt = System.currentTimeMillis() + remainingMs
-      context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit()
-        .putLong("expiresAt", expiresAt).apply()
-      context.getSystemService(
-        AlarmManager::class.java
-      ).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, expiresAt, expiryIntent(context))
+      store(context).edit().putLong(key(environmentId, "expiresAt"), expiresAt).apply()
+      context.getSystemService(AlarmManager::class.java)
+        .setAndAllowWhileIdle(
+          AlarmManager.RTC_WAKEUP,
+          expiresAt,
+          expiryIntent(context, environmentId)
+        )
     }
   }
 
-  private fun expiryIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
-    context,
-    ACTIVITY_ID,
-    Intent(context, AgentActivityExpiryReceiver::class.java),
-    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-  )
+  private fun expiryIntent(context: Context, environmentId: String): PendingIntent =
+    PendingIntent.getBroadcast(
+      context,
+      activityId(environmentId),
+      Intent(context, AgentActivityExpiryReceiver::class.java)
+        .putExtra(EXTRA_ENVIRONMENT, environmentId),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
-  private fun cancelActivity(context: Context) {
-    manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)
+  private fun cancelActivity(context: Context, environmentId: String) {
+    manager(context).cancel(ACTIVITY_TAG, activityId(environmentId))
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-      context.getSystemService(AlarmManager::class.java).cancel(expiryIntent(context))
-      context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().remove("expiresAt").apply()
+      context.getSystemService(
+        AlarmManager::class.java
+      ).cancel(expiryIntent(context, environmentId))
+      store(context).edit().remove(key(environmentId, "expiresAt")).apply()
     }
   }
 
@@ -391,12 +499,17 @@ object AgentNotifications {
 
   private fun channels(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
+      val text = AgentNotificationText.load(context)
       manager(context).createNotificationChannels(
         listOf(
-          NotificationChannel(ALERT_CHANNEL, "Agent alerts", NotificationManager.IMPORTANCE_HIGH),
+          NotificationChannel(
+            ALERT_CHANNEL,
+            text[AgentText.ALERT_CHANNEL],
+            NotificationManager.IMPORTANCE_HIGH
+          ),
           NotificationChannel(
             ACTIVITY_CHANNEL,
-            "Ongoing agent activity",
+            text[AgentText.ACTIVITY_CHANNEL],
             NotificationManager.IMPORTANCE_LOW
           ),
         )
@@ -418,7 +531,7 @@ object AgentNotifications {
       .setDefaults(if (channel == ALERT_CHANNEL) Notification.DEFAULT_ALL else 0)
       .setSmallIcon(R.drawable.agent_activity_mark)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-      .setShowWhen(false)
+      .setShowWhen(channel == ALERT_CHANNEL)
 
   private fun contentIntent(
     context: Context,

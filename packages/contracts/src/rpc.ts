@@ -5,6 +5,12 @@ import {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
+import {
+  ProviderPoolMutationInput,
+  ProviderPoolMutationResult,
+  ProviderSyncManagedClaudePoolsInput,
+  ProviderSyncManagedClaudePoolsResult,
+} from "./providerPool.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
@@ -253,6 +259,8 @@ import {
   GuestShareCreateInput,
   GuestShareCreateResult,
 } from "./guestShare.ts";
+import { PublicAccessStatus } from "./publicAccess.ts";
+import { TailnetDevicesResult } from "./tailnet.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   PullRequestActionInput,
@@ -390,15 +398,27 @@ import {
   DeviceEasAccount,
   DeviceEasAccountError,
   DeviceEasAccountInput,
-  DeviceSimlockIdentity,
-  DeviceSimlockIdentityError,
-  DeviceSimlockIdentityInput,
+  DeviceFarmDiscoverResult,
+  DeviceFarmIdentity,
+  DeviceFarmIdentityError,
+  DeviceFarmIdentityInput,
   DeviceHostSummary,
   DeviceOpenInput,
   DeviceServiceState,
   DeviceSession,
   DeviceShutdownInput,
 } from "./device.ts";
+import { BrowserUseStatus } from "./browserUse.ts";
+import { ComputerAccessStatus } from "./computer.ts";
+import {
+  RemoteDesktopAnswerInput,
+  RemoteDesktopConnectInput,
+  RemoteDesktopConnectResult,
+  RemoteDesktopError,
+  RemoteDesktopHost,
+  RemoteDesktopHostRequest,
+  RemoteDesktopState,
+} from "./remoteDesktop.ts";
 import {
   ServerConfigStreamEvent,
   DesktopUpdateCommitInput,
@@ -636,12 +656,16 @@ export const WS_METHODS = {
   deviceList: "device.list",
   deviceTestHost: "device.testHost",
   deviceEasAccount: "device.easAccount",
-  deviceSimlockIdentity: "device.simlockIdentity",
+  deviceFarmIdentity: "device.farmIdentity",
+  deviceFarmDiscover: "device.farmDiscover",
   deviceOpen: "device.open",
   deviceClose: "device.close",
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+
+  computerStatus: "computer.status",
+  browserUseStatus: "browserUse.status",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -669,6 +693,10 @@ export const WS_METHODS = {
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
+  tailnetListDevices: "tailnet.listDevices",
+  publicAccessSubscribeStatus: "publicAccess.subscribeStatus",
+  providerMutatePool: "provider.mutatePool",
+  providerSyncManagedClaudePools: "provider.syncManagedClaudePools",
   peerLinksSubscribeThread: "peerLinks.subscribeThread",
   peerLinksThreadHistoryPage: "peerLinks.threadHistoryPage",
   peerLinksThreadItem: "peerLinks.threadItem",
@@ -812,6 +840,10 @@ export const WS_METHODS = {
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
+  remoteDesktopHost: "remoteDesktop.host",
+  remoteDesktopAnswer: "remoteDesktop.answer",
+  remoteDesktopConnect: "remoteDesktop.connect",
+  subscribeRemoteDesktop: "subscribeRemoteDesktop",
   subscribeServerConfig: "subscribeServerConfig",
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
@@ -911,6 +943,18 @@ const WsProviderConsumeResetCreditRpc = Rpc.make(WS_METHODS.providerConsumeReset
   payload: ProviderConsumeResetCreditInput,
   success: ProviderConsumeResetCreditResult,
   error: Schema.Union([ProviderSetupError, UsageLimitSourceError, EnvironmentAuthorizationError]),
+});
+
+const WsProviderSyncManagedClaudePoolsRpc = Rpc.make(WS_METHODS.providerSyncManagedClaudePools, {
+  payload: ProviderSyncManagedClaudePoolsInput,
+  success: ProviderSyncManagedClaudePoolsResult,
+  error: ProviderSetupRpcError,
+});
+
+const WsProviderMutatePoolRpc = Rpc.make(WS_METHODS.providerMutatePool, {
+  payload: ProviderPoolMutationInput,
+  success: ProviderPoolMutationResult,
+  error: ProviderSetupRpcError,
 });
 
 const WsProviderAuthStartRpc = Rpc.make(WS_METHODS.providerAuthStart, {
@@ -1124,6 +1168,19 @@ const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
   payload: Schema.Struct({}),
   success: Schema.Struct({ links: Schema.Array(PeerLinkSummary) }),
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsPublicAccessSubscribeStatusRpc = Rpc.make(WS_METHODS.publicAccessSubscribeStatus, {
+  payload: Schema.Struct({}),
+  success: PublicAccessStatus,
+  stream: true,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsTailnetListDevicesRpc = Rpc.make(WS_METHODS.tailnetListDevices, {
+  payload: Schema.Struct({}),
+  success: TailnetDevicesResult,
+  error: EnvironmentAuthorizationError,
 });
 
 /** The unexpired links' names, readable with thread read access. */
@@ -2303,16 +2360,34 @@ const WsDeviceEasAccountRpc = Rpc.make(WS_METHODS.deviceEasAccount, {
   error: Schema.Union([DeviceEasAccountError, EnvironmentAuthorizationError]),
 });
 
-const WsDeviceSimlockIdentityRpc = Rpc.make(WS_METHODS.deviceSimlockIdentity, {
-  payload: DeviceSimlockIdentityInput,
-  success: DeviceSimlockIdentity,
-  error: Schema.Union([DeviceSimlockIdentityError, EnvironmentAuthorizationError]),
+const WsDeviceFarmIdentityRpc = Rpc.make(WS_METHODS.deviceFarmIdentity, {
+  payload: DeviceFarmIdentityInput,
+  success: DeviceFarmIdentity,
+  error: Schema.Union([DeviceFarmIdentityError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceFarmDiscoverRpc = Rpc.make(WS_METHODS.deviceFarmDiscover, {
+  payload: Schema.Struct({}),
+  success: DeviceFarmDiscoverResult,
+  error: Schema.Union([DeviceFarmIdentityError, EnvironmentAuthorizationError]),
 });
 
 const WsDeviceListRpc = Rpc.make(WS_METHODS.deviceList, {
   payload: DeviceListInput,
   success: DeviceServiceState,
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsComputerStatusRpc = Rpc.make(WS_METHODS.computerStatus, {
+  payload: Schema.Struct({}),
+  success: ComputerAccessStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsBrowserUseStatusRpc = Rpc.make(WS_METHODS.browserUseStatus, {
+  payload: Schema.Struct({}),
+  success: BrowserUseStatus,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsDeviceConfigureRpc = Rpc.make(WS_METHODS.deviceConfigure, {
@@ -2347,6 +2422,32 @@ const WsDeviceActionRpc = Rpc.make(WS_METHODS.deviceAction, {
   payload: DeviceActionInput,
   success: DeviceDetail,
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+// The desktop app on the host holds this open while it shares, and answers each request it yields.
+const WsRemoteDesktopHostRpc = Rpc.make(WS_METHODS.remoteDesktopHost, {
+  payload: RemoteDesktopHost,
+  success: RemoteDesktopHostRequest,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsRemoteDesktopAnswerRpc = Rpc.make(WS_METHODS.remoteDesktopAnswer, {
+  payload: RemoteDesktopAnswerInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsRemoteDesktopConnectRpc = Rpc.make(WS_METHODS.remoteDesktopConnect, {
+  payload: RemoteDesktopConnectInput,
+  success: RemoteDesktopConnectResult,
+  error: Schema.Union([RemoteDesktopError, EnvironmentAuthorizationError]),
+});
+
+const WsSubscribeRemoteDesktopRpc = Rpc.make(WS_METHODS.subscribeRemoteDesktop, {
+  payload: Schema.Struct({}),
+  success: RemoteDesktopState,
+  error: EnvironmentAuthorizationError,
+  stream: true,
 });
 
 const WsSubscribeDeviceStateRpc = Rpc.make(WS_METHODS.subscribeDeviceState, {
@@ -2793,6 +2894,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,
+  WsPublicAccessSubscribeStatusRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
@@ -2800,6 +2902,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
+  WsProviderMutatePoolRpc,
+  WsProviderSyncManagedClaudePoolsRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,
   WsChatGptReconnectProfileRpc,
@@ -2827,6 +2931,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
+  WsTailnetListDevicesRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,
@@ -3020,17 +3125,24 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
+  WsComputerStatusRpc,
+  WsBrowserUseStatusRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,
   WsDeviceEasAccountRpc,
-  WsDeviceSimlockIdentityRpc,
+  WsDeviceFarmIdentityRpc,
+  WsDeviceFarmDiscoverRpc,
   WsDeviceOpenRpc,
   WsDeviceCloseRpc,
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
   WsSubscribeDeviceStateRpc,
+  WsRemoteDesktopHostRpc,
+  WsRemoteDesktopAnswerRpc,
+  WsRemoteDesktopConnectRpc,
+  WsSubscribeRemoteDesktopRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,

@@ -13,7 +13,7 @@ Open the right panel in a project thread and choose **Device** (first-time setup
 
 ## Host prerequisites
 
-Devices run on the environment's server machine (or an SSH/Simlock device host):
+Devices run on the environment's server machine (or an SSH or Device Farm host):
 
 - **iOS Simulators**: macOS with Xcode.
 - **Android Emulators**: Android SDK Platform-Tools, Android Emulator, Command-line Tools (latest), an AVD created in Android Studio, and `ffmpeg` with `libx264` on `PATH` (or `SERVE_EMU_FFMPEG`). Set `ANDROID_HOME` for custom SDK paths.
@@ -29,7 +29,7 @@ When an agent opens a device, it floats over chat by default (disable **Settings
 
 ## Remote connections
 
-Device video streams through the environment server (works over LAN, Tailscale, and T3 Connect). Live video requires HTTPS or `localhost`—plain HTTP remote origins fall back to still images on iOS and disable video on Android (except Expo Simulators).
+Device video streams through the environment server (works over LAN and Tailscale). Live video requires HTTPS or `localhost`—plain HTTP remote origins fall back to still images on iOS and disable video on Android (except Expo Simulators).
 
 ## SSH device hosts
 
@@ -41,21 +41,32 @@ Use simulators/emulators on another macOS or Linux machine (e.g., a Mac build ho
 
 > Note: Remote simulators cannot reach `localhost` dev servers (like Metro) on your main host without port forwarding or a reachable network address.
 
-## Simlock hosts (alpha)
+## Device Farm
 
-Connect to a [Simlock](https://incubator.callstack.com/simlock/) device pool (requires Simlock 0.9.0 or later with `capabilities.stream.enabled` and `capabilities.input.enabled`):
+[Device Farm](https://github.com/aislopware/devicefarm) pools physical Android and iOS devices,
+virtual iPhones (`vphone`), iOS simulators, and Android emulators across machines behind a single
+hub.
 
-1. Enable **Settings → Labs → Simlock device hosts (alpha)** and **Settings → Devices → Use devices**.
-2. Choose **Add source → Simlock pool** with an agent token (`simlock --gateway token create --role agent`) and an HTTPS gateway URL, such as one from Tailscale Serve (give each Onicode server its own token; treat it like worker shell access). Agents' `agent-device` commands refuse to send the token over plain HTTP to another machine.
-3. Closing a device with **Return device to the pool** releases the lease; simulators and emulators are wiped. Toolbar tools/rotation/screenshots are unavailable in the UI (agents can still invoke them via `device_open`).
+Turn on **Use devices** in **Settings → Devices**, then choose **Add source → Device Farm**.
+If your server already has `farm` CLI hubs configured (`~/.config/farm/config.toml`, `FARM_HUB`,
+or a local `~/.farm` daemon), Onicode detects them automatically for one-click setup.
 
-### Enrolled phones and tablets
-
-The enrolled phones and tablets that are ready on a connected, undrained worker appear in the list next to its simulators and emulators, marked **Physical**, one entry per model and OS version. Worker setup is covered in Simlock's [Use a real phone](https://incubator.callstack.com/simlock/docs/using-devices/agent-device#use-a-real-phone).
-
-- A phone is not wiped when its lease ends. Simlock removes apps that weren't on the phone when it was enrolled, except App Store and TestFlight apps on an iPhone; settings, files, accounts, keychain items, and the data of every other app stay for whoever leases it next.
-- A leased phone has no stop button in the device list. Open it and choose **Return device to the pool**.
-- An iPhone's screen needs iOS 27 or later and a worker on Xcode 27 or later, and it takes no clicks or typing from the panel. Agents can still drive it.
+- **Authentication:** Leave the bearer token blank when your server connects over Tailscale WhoIs
+  or uses credentials from its `farm` CLI config. Add a bearer token for remote or
+  token-authenticated hubs. Use HTTPS or a Tailscale tailnet whenever sending a
+  bearer token, because the token is attached to hub requests.
+- **Sticky leases & virtual device shutdown:** Sticky leases prefer re-leasing the same device
+  between sessions. Turning on **Stop virtual devices on return** shuts down virtual simulators,
+  emulators, and `vphone` instances when returned to the farm without deleting enrolled simulators.
+  **iOS simulator boot** defaults to **Slim**, skipping heavy background Apple daemons for faster
+  boot. Physical phones are shared across leases and are not automatically factory-reset on return.
+- **Live updates & controls:** The Device panel receives live fleet updates from the hub over SSE,
+  supports AVCC H.264 and MJPEG streaming, direct touch/keyboard/button input where supported, and
+  native screenshots. Active leases renew up to the configured lease limit and then return to the
+  farm; choose **Return device to farm** (or click the return button in the device list) when done.
+- **Agent automation:** Devices whose farm agent exposes `agent-device` can be driven directly by
+  agents through `device.*` without installing local CLI helpers. Devices without `agent-device`
+  remain available to view, interact with, and screenshot in the Device panel.
 
 ## Device tool updates
 

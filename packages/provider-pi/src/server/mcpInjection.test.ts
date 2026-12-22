@@ -78,7 +78,10 @@ describe("pi Onicode MCP injection", () => {
       assert.equal(gated.env[ONICODE_MCP_BROWSER_TOOLS_ENV], preview ? "1" : "0");
     }
     assert.equal(launch.env[ONICODE_PI_RUNTIME_MODE_ENV], "approval-required");
-    assert.equal(launch.env[ONICODE_PI_MCP_EXTENSION_PATH_ENV], "/tmp/cache/pi-oni-mcp-extension.ts");
+    assert.equal(
+      launch.env[ONICODE_PI_MCP_EXTENSION_PATH_ENV],
+      "/tmp/cache/pi-oni-mcp-extension.ts",
+    );
 
     const permissionOnly = buildPiRpcLaunch({
       launchArgs: [],

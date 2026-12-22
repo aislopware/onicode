@@ -829,6 +829,30 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./providerPools": {
+      "types": "./src/providerPools.ts",
+      "import": "./src/providerPools.ts"
+    },
+    "./pushActivity": {
+      "types": "./src/pushActivity.ts",
+      "import": "./src/pushActivity.ts"
+    },
+    "./oniMark": {
+      "types": "./src/oniMark.ts",
+      "import": "./src/oniMark.ts"
+    },
+    "./sentry": {
+      "types": "./src/sentry.ts",
+      "default": "./src/sentry.ts"
+    },
+    "./sentryScrub": {
+      "types": "./src/sentryScrub.ts",
+      "default": "./src/sentryScrub.ts"
+    },
+    "./testing/fuzz": {
+      "types": "./src/testing/fuzz.ts",
+      "import": "./src/testing/fuzz.ts"
     }
   },
   "scripts": {
@@ -838,6 +862,7 @@
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
     "@onicode/contracts": "workspace:*",
+    "@sentry/core": "catalog:",
     "culori": "catalog:",
     "effect": "catalog:",
     "ffi-rs": "1.3.2",

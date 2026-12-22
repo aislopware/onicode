@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 
 import * as ServerConfig from "../config.ts";
-import * as FeatureMetrics from "./FeatureMetrics.ts";
 import { RPC_SPAN_PREFIX } from "./RpcInstrumentation.ts";
 import packageJson from "../../package.json" with { type: "json" };
 
@@ -26,7 +25,7 @@ export const isAvailable = Effect.fn("ServerSentry.isAvailable")(function* () {
   if (builtInDsn.length === 0) return false;
   const config = yield* ServerConfig.ServerConfig;
   // Local development stays out of Sentry unless ONICODE_SENTRY_DEV=1 asks for it.
-  return !config.dev || (yield* reportsInDevelopment);
+  return config.devUrl === undefined || (yield* reportsInDevelopment);
 });
 
 // Spans that fire thousands of times a minute and only add noise to a trace.
@@ -118,7 +117,7 @@ export const start = Effect.fn("ServerSentry.start")(function* () {
       Sentry.init({
         dsn: builtInDsn,
         release: `onicode-server@${packageJson.version}`,
-        environment: SharedSentry.sentryEnvironment(ServerConfig.releaseChannel),
+        environment: SharedSentry.sentryEnvironment(ServerConfig.telemetryChannel),
         tracesSampleRate: SharedSentry.TRACES_SAMPLE_RATE,
         dataCollection: SharedSentry.privateDataCollection,
         // Outgoing requests go to providers and other third parties; keep trace headers off them.
@@ -142,22 +141,13 @@ export const start = Effect.fn("ServerSentry.start")(function* () {
         beforeSend: scrub,
         beforeSendSpan: scrub,
         beforeBreadcrumb: scrub,
-        beforeSendMetric: FeatureMetrics.sentryMetricBeforeSend,
       }),
     ),
     () => Effect.promise(() => Sentry.close(2_000)),
   );
 
-  const instrumentation = SharedSentry.makeSentryEffectInstrumentation({
+  return SharedSentry.makeSentryEffectInstrumentation({
     ignoredSpanNames,
     isExpectedFailure: isExpectedServerSpanFailure,
   });
-  return {
-    ...instrumentation,
-    metrics: {
-      count: Sentry.metrics.count,
-      distribution: Sentry.metrics.distribution,
-      inSpan: instrumentation.inSpan,
-    } satisfies FeatureMetrics.SentryMetricsApi,
-  };
 });

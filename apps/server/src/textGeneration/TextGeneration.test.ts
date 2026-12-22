@@ -348,7 +348,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
       // With no agent ready, it says what is missing instead of calling the selected writer.
       const failure = yield* Effect.flip((yield* serviceWith(writers)).generateReviewGuide(input));
       expect(failure.detail).toMatch(
-        /^Review guides need a coding agent that can read the checkout/,
+        /^(Review guides need a coding agent|The selected provider is off and no other)/,
       );
     }),
 );

@@ -1,3 +1,4 @@
+// oxlint-disable onicode/no-untranslated-copy -- an Onicode-only screen, English for now
 import { groupTailnetDevices } from "@onicode/client-runtime/connection";
 import type { EnvironmentId, TailnetDevice } from "@onicode/contracts";
 import { useRef, useState } from "react";

@@ -12778,3 +12778,23 @@ c3e39eab76	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/featu
 8d45ecd74a	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/review/ChangedFilesInspectorPane.tsx
 6ca92188f8	skip	removed or Onicode-owned files only: apps/server/src/persistence/reconcileV2PreviewMigration.test.ts
 7249b0aff7	skip	removed or Onicode-owned files only: apps/mobile-nitro/src/features/newChat/NewChatScreen.tsx, apps/mobile-nitro/src/features/newChat/ProjectCloneBanner.tsx, apps/mobile-nitro/src/state/newChat.ts
+cc62333de6	take	ported on top of the t3code realignment
+08b1b9986d	take	ported on top of the t3code realignment
+90c16cee02	take	ported on top of the t3code realignment
+940e9fbf54	take	ported on top of the t3code realignment
+19fcd0ed0b	take	ported on top of the t3code realignment
+70cb0d701a	take	ported on top of the t3code realignment
+31ac790196	take	ported on top of the t3code realignment
+f98e3e58dd	take	ported on top of the t3code realignment
+5367637c20	take	ported on top of the t3code realignment
+34882ba7d0	take	ported on top of the t3code realignment
+58bc331d9d	take	ported on top of the t3code realignment
+eec38283f8	take	ported on top of the t3code realignment
+178eae8f07	take	ported on top of the t3code realignment
+ae3f14f27c	take	ported on top of the t3code realignment
+2c78c48f54	take	ported on top of the t3code realignment
+aa8f53cd7e	take	ported on top of the t3code realignment
+5d4647a0de	skip	apps/mobile-nitro only, which Onicode does not have
+f40ecbe89c	skip	apps/mobile-nitro only, which Onicode does not have
+5c265eea17	skip	direct LAN/Tailscale routes for T3 Connect hosts; Onicode has no Connect and already pairs directly
+3700a24c42	take	ported on top of the t3code realignment

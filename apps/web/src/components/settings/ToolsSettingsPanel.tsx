@@ -13,7 +13,10 @@ import {
   type ServerSettings,
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { ONICODE_TOOLS_TITLE, alwaysAllowedCount } from "@onicode/client-runtime/state/shared-settings";
+import {
+  ONICODE_TOOLS_TITLE,
+  alwaysAllowedCount,
+} from "@onicode/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@onicode/client-runtime/state/server";

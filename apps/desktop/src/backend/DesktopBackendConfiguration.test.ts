@@ -50,6 +50,7 @@ const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExp
     port: 4888,
     bindHost: "0.0.0.0",
     httpBaseUrl: new URL("http://127.0.0.1:4888"),
+    tailnetOnly: false,
     tailscaleServeEnabled: true,
     tailscaleServePort: 8443,
   }),
@@ -57,6 +58,7 @@ const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExp
   setMode: () => Effect.die("unexpected setMode"),
   setTailscaleServeEnabled: () => Effect.die("unexpected setTailscaleServeEnabled"),
   getAdvertisedEndpoints: Effect.succeed([]),
+  reportTailscaleServeProblem: () => Effect.die("unexpected reportTailscaleServeProblem"),
 } satisfies DesktopServerExposure.DesktopServerExposure["Service"]);
 
 function layerEnvironment(

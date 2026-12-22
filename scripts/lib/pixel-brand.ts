@@ -1,12 +1,7 @@
 // The app icon's pixel art and the raster helpers the brand export shares. Colours are packed for a
-// little-endian `Uint32Array` over RGBA bytes, as in `@onicode/shared/oniSplashScene`; 0 is clear.
+// little-endian `Uint32Array` over RGBA bytes, as in `brand-scene.ts`; 0 is clear.
 import { ONI_MARK_ROWS } from "@onicode/shared/oniMark";
-import {
-  ONI_SCENE_COLORS as C,
-  oniBayer,
-  oniSkyBands,
-  packRgb,
-} from "@onicode/shared/oniSplashScene";
+import { ONI_SCENE_COLORS as C, oniBayer, oniSkyBands, packRgb } from "./brand-scene.ts";
 
 export interface Raster {
   readonly width: number;

@@ -1,6 +1,5 @@
 import type {
   DesktopAppBranding,
-  DesktopAppStageLabel,
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
 } from "@onicode/contracts";
@@ -15,7 +14,6 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
-import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import { CLIENT_SETTINGS_FILE_NAME } from "@onicode/shared/clientSettingsFile";
 import type { OtlpProtocol } from "@onicode/shared/observability";
 
@@ -91,27 +89,14 @@ export class DesktopEnvironment extends Context.Service<
 
 const APP_BASE_NAME = "Onicode";
 
-function resolveDesktopAppStageLabel(input: {
-  readonly isDevelopment: boolean;
-  readonly appVersion: string;
-}): DesktopAppStageLabel {
-  if (input.isDevelopment) {
-    return "Dev";
-  }
-
-  return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Beta";
-}
-
+// macOS names the Keychain item that protects saved credentials after the app, so releases must stay
+// plain "Onicode".
 export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
-  readonly appVersion: string;
 }): DesktopAppBranding {
-  const stageLabel = resolveDesktopAppStageLabel(input);
-  return {
-    baseName: APP_BASE_NAME,
-    stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
-  };
+  return input.isDevelopment
+    ? { baseName: APP_BASE_NAME, stageLabel: "Dev", displayName: `${APP_BASE_NAME} (Dev)` }
+    : { baseName: APP_BASE_NAME, stageLabel: "Beta", displayName: APP_BASE_NAME };
 }
 
 function normalizeDesktopArch(arch: string): DesktopRuntimeArch {
@@ -171,10 +156,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     input.isPackaged && input.platform === "win32"
       ? path.join(input.resourcesPath, "server.asar")
       : appRoot;
-  const branding = resolveDesktopAppBranding({
-    isDevelopment,
-    appVersion: input.appVersion,
-  });
+  const branding = resolveDesktopAppBranding({ isDevelopment });
   const displayName = branding.displayName;
   const stateDir = resolveDesktopStateDir({
     baseDir,

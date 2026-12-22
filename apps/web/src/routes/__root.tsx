@@ -13,7 +13,7 @@ import {
 } from "@tanstack/react-router";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { BugIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
@@ -28,6 +28,7 @@ import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
+import { BugReportDialogHost } from "../components/BugReportDialog";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
 import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
@@ -37,6 +38,7 @@ import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
+import { RemoteDesktopHosting } from "../components/desktop/RemoteDesktopHosting";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
 import { isShellLessPage } from "../components/sidebar/mainAppLocation";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
@@ -57,6 +59,8 @@ import {
   selectProjectGroupingSettings,
 } from "@onicode/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
+import { openBugReport, useBugReportStore } from "../bugReportStore";
+import { bugReportsSupported, reportedErrorId } from "../observability/crashReportingStartup";
 import { configureClientTracing } from "../observability/clientTracing";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
@@ -206,6 +210,7 @@ function RootRouteBranch() {
         <DesktopWebLinkCoordinator />
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
+      {primaryEnvironmentAuthenticated ? <RemoteDesktopHosting /> : null}
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
       <SshPasswordPromptDialog />
@@ -224,6 +229,7 @@ function RootRouteBranch() {
       {isElectron ? <DesktopHostRequestNotice /> : null}
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />
+      <BugReportDialogHost />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
@@ -303,6 +309,7 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
           </Button>
         ) : null}
         <CopyErrorButton report={report} />
+        <ReportErrorButton error={error} />
       </div>
 
       <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
@@ -314,6 +321,32 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
         </pre>
       </div>
     </StandalonePage>
+  );
+}
+
+function ReportErrorButton({ error }: { readonly error: unknown }) {
+  const [session, setSession] = useState<number>();
+  const sent = useBugReportStore(
+    (state) => session !== undefined && state.sentSessions.includes(session),
+  );
+  if (!bugReportsSupported()) return null;
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={sent}
+        onClick={async () => {
+          const opened = await openBugReport({ associatedEventId: reportedErrorId(error) });
+          if (opened !== undefined) setSession(opened);
+        }}
+      >
+        {sent ? <CheckIcon className="text-success" /> : <BugIcon />}
+        {sent ? <T>Report sent</T> : <T>Report this bug</T>}
+      </Button>
+      {/* The error screen replaces the app shell and its dialog host. */}
+      <BugReportDialogHost />
+    </>
   );
 }
 

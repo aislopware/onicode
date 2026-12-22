@@ -201,22 +201,58 @@ const emptyRecording = (): RecordedRegistration => ({
 
 describe("DesktopLinuxUrlHandler", () => {
   it.each([
-    { from: "Onicode-0.1.8-x86_64.AppImage", to: "Onicode-x86_64.AppImage", restored: true },
-    { from: "Onicode-x86_64.AppImage", to: "Onicode-x86_64.AppImage", restored: false },
-  ])("finds the launch path an update from $from to $to removed", ({ from, to, restored }) => {
+    {
+      from: "Onicode-0.15.0.AppImage",
+      to: "Onicode-0.16.0.AppImage",
+      stable: "Onicode.AppImage",
+      replaced: true,
+    },
+    {
+      from: "Onicode-0.5.0-x86_64.AppImage",
+      to: "Onicode-0.16.0.AppImage",
+      stable: "Onicode.AppImage",
+      replaced: true,
+    },
+    {
+      from: "Onicode-0.15.0-arm64.AppImage",
+      to: "Onicode-0.16.0-arm64.AppImage",
+      stable: "Onicode-arm64.AppImage",
+      replaced: true,
+    },
+    {
+      from: "onicode.AppImage",
+      to: "Onicode-0.16.0.AppImage",
+      stable: "Onicode.AppImage",
+      replaced: false,
+    },
+    {
+      from: "../Onicode-0.15.0.AppImage",
+      to: "Onicode-0.16.0.AppImage",
+      stable: "Onicode.AppImage",
+      replaced: false,
+    },
+    {
+      from: "Onicode-0.16.0.AppImage",
+      to: "Onicode-0.16.0.AppImage",
+      stable: "Onicode.AppImage",
+      replaced: false,
+    },
+    { from: "Onicode-0.15.0.AppImage", to: "Onicode.AppImage", stable: null, replaced: false },
+  ])("moves $to to $stable after an update from $from", ({ from, to, stable, replaced }) => {
     for (const dir of ["/home/alice/Applications", '/home/al ice/My "100%" $Apps\\x']) {
       const previous = dir + "/" + from;
-      const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-        displayName: "Onicode (Beta)",
-        execTarget: previous,
-        scheme: "onicode",
-      });
-      assert.equal(
-        DesktopLinuxUrlHandler.replacedVersionedAppImagePath({
-          previousEntry,
+      assert.deepEqual(
+        DesktopLinuxUrlHandler.versionFreeAppImageMigration({
+          previousEntry: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
+            displayName: "Onicode",
+            execTarget: previous,
+            scheme: "onicode",
+          }),
           appImagePath: dir + "/" + to,
         }),
-        restored ? previous : null,
+        stable === null
+          ? null
+          : { stablePath: dir + "/" + stable, replacedPath: replaced ? previous : null },
       );
     }
   });

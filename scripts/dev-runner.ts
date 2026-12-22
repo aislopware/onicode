@@ -29,6 +29,8 @@ Object.assign(process.env, loadRepoEnv());
 
 const BASE_SERVER_PORT = 13773;
 const BASE_WEB_PORT = 5733;
+// Clear of common CDP ports such as 9222 and 9333 that a developer's own browser may hold.
+const BASE_DEBUG_PORT = 19222;
 const MAX_HASH_OFFSET = 3000;
 const MAX_PORT = 65535;
 const DESKTOP_DEV_LOOPBACK_HOST = "127.0.0.1";
@@ -425,6 +427,8 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
 
   if (isDesktopMode) {
     output.HOST = DESKTOP_DEV_LOOPBACK_HOST;
+    // Scenarios and test-oni-app drive the dev window over CDP.
+    output.ONICODE_DESKTOP_REMOTE_DEBUGGING_PORT ??= String(BASE_DEBUG_PORT + webOffset);
     delete output.ONICODE_DESKTOP_WS_URL;
   }
 
@@ -676,7 +680,12 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
         );
       }
     }
-    const source = path.join(yield* HostProcess.HomeDirectory, ".onicode", "userdata", "statev2.sqlite");
+    const source = path.join(
+      yield* HostProcess.HomeDirectory,
+      ".onicode",
+      "userdata",
+      "statev2.sqlite",
+    );
     // A V1 state.sqlite counts as data too: the server imports it only while
     // statev2.sqlite is missing, so seeding would hide it.
     if (
@@ -710,7 +719,9 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
   if (input.mode !== "dev:web") {
     const crate = path.join(repoRoot, "native/resource-monitor");
     const binary =
-      (yield* HostProcess.Platform) === "win32" ? "oni-resource-monitor.exe" : "oni-resource-monitor";
+      (yield* HostProcess.Platform) === "win32"
+        ? "oni-resource-monitor.exe"
+        : "oni-resource-monitor";
     if (
       !(yield* exists(path.join(crate, "target/release", binary))) &&
       !(yield* exists(path.join(crate, "target/debug", binary)))
@@ -839,7 +850,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   const baseDir = env.ONICODE_HOME ?? (yield* DEFAULT_ONI_HOME);
 
   yield* Effect.logInfo(
-    `[dev-runner] mode=${input.mode} source=${source}${selectionSuffix} serverPort=${String(env.ONICODE_PORT)} webPort=${String(env.PORT)} baseDir=${baseDir}`,
+    `[dev-runner] mode=${input.mode} source=${source}${selectionSuffix} serverPort=${String(env.ONICODE_PORT)} webPort=${String(env.PORT)}${env.ONICODE_DESKTOP_REMOTE_DEBUGGING_PORT ? ` cdpPort=${env.ONICODE_DESKTOP_REMOTE_DEBUGGING_PORT}` : ""} baseDir=${baseDir}`,
   );
 
   // Before the share block: --dry-run only resolves and prints. Sharing would

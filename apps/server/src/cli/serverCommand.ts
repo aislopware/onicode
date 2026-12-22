@@ -92,13 +92,19 @@ export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliSe
       });
     }
   }
-  return yield* runServerCommand(flags, { rejectRunningServer: true });
+  // Onicode has no web app to open: people pair the desktop and mobile apps.
+  return yield* runServerCommand(flags, {
+    rejectRunningServer: true,
+    startupPresentation: "headless",
+  });
 });
 
 export const startCommand = Command.make("start", { ...sharedServerCommandFlags }).pipe(
   Command.withDescription("Same as `onicode`."),
   Command.unlisted,
-  Command.withHandler((flags) => runServerCommand(flags, { rejectRunningServer: true })),
+  Command.withHandler((flags) =>
+    runServerCommand(flags, { rejectRunningServer: true, startupPresentation: "headless" }),
+  ),
 );
 
 // Serve never bootstraps a project, so it does not offer the flag that asks for one.

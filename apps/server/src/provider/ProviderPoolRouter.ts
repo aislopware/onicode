@@ -52,7 +52,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as PoolHealthTrackerModule from "./PoolHealthTracker.ts";
@@ -331,20 +330,6 @@ export class ProviderPoolRouter extends Context.Service<
   ProviderPoolRouter,
   ProviderPoolRouterShape
 >()("onicode/provider/ProviderPoolRouter") {}
-
-function providerMetricKind(driver: string): FeatureMetrics.ProviderKind {
-  switch (driver) {
-    case "claudeAgent":
-    case "codex":
-    case "antigravity":
-    case "cursor":
-    case "opencode":
-    case "muse":
-      return driver;
-    default:
-      return "other";
-  }
-}
 
 /** Filters `modelSelection.options` to options declared supported by the target provider's model. */
 function revalidateSelectionForTarget(
@@ -704,11 +689,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
 
     // Wake recovery worker immediately (<50ms) so blocked/snoozed threads adopt the new priority or member.
     yield* kickRecovery();
-    yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-      action: "mutate_pool",
-      provider: providerMetricKind(result.pool?.driver ?? "other"),
-      outcome: "ok",
-    });
     return result;
   });
 
@@ -794,11 +774,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       );
 
       if (reserved === null || pickedCandidate === null) {
-        yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-          action: "route_thread",
-          provider: providerMetricKind(pool.driver),
-          outcome: "exhausted",
-        });
         return {
           modelSelection: input.modelSelection,
           accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
@@ -838,11 +813,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       const nextSelection = switched
         ? revalidateSelectionForTarget(input.modelSelection, candidate.member.provider)
         : input.modelSelection;
-      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-        action: "route_thread",
-        provider: providerMetricKind(pool.driver),
-        outcome: switched ? "ok" : "unchanged",
-      });
       return {
         modelSelection: nextSelection,
         accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
@@ -1178,15 +1148,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       });
     }
 
-    yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-      action:
-        decision.reasonCode === "snap_back_burn_first" || decision.reasonCode === "snap_back_delta"
-          ? "snap_back"
-          : "route_next_turn",
-      provider: providerMetricKind(pool.driver),
-      outcome: "ok",
-    });
-
     return {
       modelSelection: revalidateSelectionForTarget(input.modelSelection, best.member.provider),
       accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
@@ -1289,11 +1250,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       );
 
       if (reserved === null || pickedCandidate === null) {
-        yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-          action: "route_delegate",
-          provider: providerMetricKind(pool.driver),
-          outcome: "exhausted",
-        });
         return null;
       }
 
@@ -1316,12 +1272,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
           token: canaryToken,
         });
       }
-
-      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-        action: "route_delegate",
-        provider: providerMetricKind(pool.driver),
-        outcome: "ok",
-      });
 
       return {
         instanceId: candidate.member.instanceId,
@@ -1586,11 +1536,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       effectiveFailureKind === "provider_5xx" &&
       (yield* healthTracker.isDriverWideOutage(pool.driver, nowMs))
     ) {
-      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-        action: "failover",
-        provider: providerMetricKind(pool.driver),
-        outcome: "blocked_guard",
-      });
       return null;
     }
 
@@ -1672,11 +1617,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     }
 
     if (crossAccountHopsExhausted && !sameInstanceEligible) {
-      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-        action: "failover",
-        provider: providerMetricKind(pool.driver),
-        outcome: "blocked_guard",
-      });
       return null;
     }
 
@@ -1740,11 +1680,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       );
 
       if (reserved === null || pickedCandidate === null) {
-        yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-          action: "failover",
-          provider: providerMetricKind(pool.driver),
-          outcome: "exhausted",
-        });
         return null;
       }
 
@@ -1787,12 +1722,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         input.currentSelection,
         candidate.member.provider,
       );
-
-      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-        action: sameAccountResume ? "same_account_resume" : "failover",
-        provider: providerMetricKind(pool.driver),
-        outcome: "ok",
-      });
 
       return {
         targetInstanceId: candidate.member.instanceId,
@@ -2109,11 +2038,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       );
 
       if (!managedDetection.isManaged) {
-        yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-          action: "sync_managed_pools",
-          provider: "claudeAgent",
-          outcome: "unchanged",
-        });
         return {
           managed: false,
           pools: [],
@@ -2130,11 +2054,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       );
 
       if (status === undefined || !status.pools || status.pools.length === 0) {
-        yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-          action: "sync_managed_pools",
-          provider: "claudeAgent",
-          outcome: "failed",
-        });
         return yield* new ProviderPoolSyncError({
           message:
             "Managed Claude did not report any pools. Ensure `claude managed status` succeeds and launcher >= 0.1.123 is installed.",
@@ -2375,12 +2294,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
 
       yield* providerRegistry.refresh(ProviderDriverKind.make("claudeAgent")).pipe(Effect.ignore);
       yield* kickRecovery();
-
-      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-        action: "sync_managed_pools",
-        provider: "claudeAgent",
-        outcome: "ok",
-      });
 
       const trimmedServerUrl = status.serverUrl?.trim() ?? "";
       const trimmedLauncherVersion = status.launcherVersion?.trim() ?? "";

@@ -46,7 +46,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
 
     it.effect("keeps local builds off if the marker cannot be checked", () =>
       Effect.gen(function* () {
-        const { home, env, fs, path } = yield* isolatedHome({ ONICODE_NATIVE_CLIENT_BUILD: "local" });
+        const { home, env, fs, path } = yield* isolatedHome({
+          ONICODE_NATIVE_CLIENT_BUILD: "local",
+        });
         yield* fs.writeFileString(path.join(home, ".config"), "not a directory");
         const result = yield* nativeBuildMode(home).pipe(
           Effect.provideService(HostProcess.Environment, env),
@@ -71,7 +73,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
 
     it.effect("still uses a client that is already cached here", () =>
       Effect.gen(function* () {
-        const { fs, path, env, home } = yield* isolatedHome({ ONICODE_NATIVE_CLIENT_BUILD: "remote" });
+        const { fs, path, env, home } = yield* isolatedHome({
+          ONICODE_NATIVE_CLIENT_BUILD: "remote",
+        });
         const directory = path.join(
           home,
           ".cache/onicode/native-clients/artifacts/android/development-x86_64",

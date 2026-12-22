@@ -108,7 +108,8 @@ it.layer(layerTest)("onicode uninstall command", (it) => {
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-cli-test-" });
         const baseDir = path.join(home, ".onicode");
-        const entry = (version: string) => path.join(baseDir, "runtime/versions", version, "onicode");
+        const entry = (version: string) =>
+          path.join(baseDir, "runtime/versions", version, "onicode");
         const installed = entry("0.1.0");
         for (const executable of [installed, entry(packageJson.version)]) {
           yield* fs.makeDirectory(path.dirname(executable), { recursive: true });

@@ -225,15 +225,15 @@ describe("scoreThreadSearch", () => {
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
     const busy = { activityAt: NOW, opens: { openedAt: NOW, score: 6, picks: [] } };
     expect(
-      rankTitles("t3 connect", [
+      rankTitles("onicode connect", [
         thread("Diagnose Connect provisioning failures", {
           ...busy,
           branch: "onicode/diagnose-connect",
           projectTitle: "onicode",
         }),
-        thread("T3 Connect Tunnel Lifecycle Review", { projectTitle: "onicode" }),
+        thread("Onicode Connect Tunnel Lifecycle Review", { projectTitle: "onicode" }),
       ])[0],
-    ).toBe("T3 Connect Tunnel Lifecycle Review");
+    ).toBe("Onicode Connect Tunnel Lifecycle Review");
     expect(
       rankTitles("onicode", [
         thread("Fix sidebar lag", { ...busy, projectTitle: "onicode", branch: "onicode/sidebar" }),
@@ -523,7 +523,10 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       pullRequests: [
         {
           number: 22889,
-          references: ["aislopware/onicode#22889", "https://github.com/aislopware/onicode/pull/22889"],
+          references: [
+            "aislopware/onicode#22889",
+            "https://github.com/aislopware/onicode/pull/22889",
+          ],
         },
       ],
     });
@@ -567,7 +570,10 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       thread("Crash report", { issues: [issue("#22889", `${issueUrl}#top`)] }),
     ];
     const others = [
-      thread("Longer number", { ...busy, pullRequests: [pullRequest("aislopware/onicode", 228890)] }),
+      thread("Longer number", {
+        ...busy,
+        pullRequests: [pullRequest("aislopware/onicode", 228890)],
+      }),
       thread("Repo named issues", { pullRequests: [pullRequest("acme/issues", 7)] }),
       thread("Linear work", {
         issues: [issue("ENG-41", "https://linear.app/acme/issue/ENG-41/x")],
@@ -877,6 +883,7 @@ describe("scoreMessageMatch", () => {
       ["changed files", '"file"', null],
       ["Open किताबें", '"open किताब"', null],
       ["Open शक्\u200Dति", '"open शक्"', null],
+      ["フ\u309aロ テスト", '"プロ テスト"', { quality: 1.25, offset: 0 }],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }

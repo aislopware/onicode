@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { useMessages, T, useGT, Var } from "gt-react-native";
+import { useMessages, T, useGT, Var, part, plural } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
@@ -10,9 +10,16 @@ import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type EnvironmentId,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@onicode/contracts";
+import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
+import { resolveMemberHealthStatus } from "@onicode/client-runtime/state/provider-pool-ui";
+import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
@@ -23,10 +30,13 @@ import type { MenuAction } from "@react-native-menu/menu";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useNowMinuteMs } from "../../lib/clock";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -40,15 +50,31 @@ import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
-export function SettingsProviderAccountsRouteScreen() {
+export type SettingsProviderAccountsRouteParams = {
+  readonly environmentId?: EnvironmentId;
+  readonly instanceId?: ProviderInstanceId;
+};
+
+export function SettingsProviderAccountsRouteScreen({
+  route,
+}: StaticScreenProps<SettingsProviderAccountsRouteParams | undefined>) {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, configPending } = useSettingsEnvironmentFilter();
-  const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
+  const { availableTargets, selectedTargets, configPending } = useSettingsEnvironmentFilter();
+  const pinnedEnvironmentId = route.params?.environmentId;
+  const focusedInstanceId = route.params?.instanceId;
+  const visibleTargets =
+    pinnedEnvironmentId !== undefined
+      ? availableTargets.filter((target) => target.environmentId === pinnedEnvironmentId)
+      : selectedTargets;
+  const permittedEnvironments = useEnvironmentsWithScope(visibleTargets, AuthProvidersManageScope);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
   return (
-    <SettingsScreen title={gt`Providers`} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={gt`Providers`}
+      {...(pinnedEnvironmentId === undefined ? { menus: [environmentMenu] } : {})}
+    >
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -56,48 +82,157 @@ export function SettingsProviderAccountsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {selectedTargets.length === 0 ? (
+        {visibleTargets.length === 0 ? (
           <Text className="text-foreground-muted">
             {configPending ? <T>Loading…</T> : <T>Select a connected environment.</T>}
           </Text>
         ) : (
-          selectedTargets.map((environment) => (
-            <SettingsSection key={environment.environmentId} title={environment.label}>
-              {!permittedEnvironments.has(environment.environmentId) ? (
-                <View className="gap-1 p-4">
-                  <Text className="text-base text-foreground">
-                    <T>Limited permissions</T>
-                  </Text>
-                  <Text className="text-sm text-foreground-muted">
-                    {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
-                  </Text>
-                </View>
-              ) : (
-                <EnvironmentProviders
-                  environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
-                />
-              )}
-            </SettingsSection>
-          ))
+          visibleTargets.map((environment) => {
+            const envProviders = managedProviders(environment, providersByEnvironment);
+            return (
+              <View key={environment.environmentId} className="gap-5">
+                {permittedEnvironments.has(environment.environmentId) ? (
+                  <EnvironmentPoolsSection environment={environment} providers={envProviders} />
+                ) : null}
+                <SettingsSection title={environment.label}>
+                  {!permittedEnvironments.has(environment.environmentId) ? (
+                    <View className="gap-1 p-4">
+                      <Text className="text-base text-foreground">
+                        <T>Limited permissions</T>
+                      </Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
+                      </Text>
+                    </View>
+                  ) : (
+                    <EnvironmentProviders
+                      environment={environment}
+                      providers={envProviders}
+                      focusedInstanceId={focusedInstanceId}
+                    />
+                  )}
+                </SettingsSection>
+              </View>
+            );
+          })
         )}
       </ScreenScrollView>
     </SettingsScreen>
   );
 }
 
-function EnvironmentProviders({
+function EnvironmentPoolsSection({
   environment,
   providers,
 }: {
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
-  const accounts = providers.filter(canManageProvider);
+  const gt = useGT();
+  const navigation = useNavigation();
+  const nowMs = useNowMinuteMs();
+  const pools = resolveEffectiveProviderPools({
+    settings: environment.serverConfig.settings,
+    providers,
+  }).filter((pool) => pool.members.length >= 2 || !pool.isImplicit);
+  if (pools.length === 0) return null;
+
+  return (
+    <SettingsSection title={gt`Account pools`}>
+      {pools.map((pool, index) => {
+        const burnFirstMember = pool.members.find((member) => member.tier === "burn_first");
+        const hasAuthBroken = pool.members.some(
+          (member) => resolveMemberHealthStatus(member, nowMs).kind === "auth_broken",
+        );
+        const countText = gt`${plural(
+          { count: pool.members.length },
+          {
+            one: part`${{ count: pool.members.length }} account`,
+            other: part`${{ count: pool.members.length }} accounts`,
+          },
+        )}`;
+        const detail = hasAuthBroken
+          ? gt`${{ count: countText }} · Sign in required`
+          : burnFirstMember !== undefined
+            ? gt`${{ count: countText }} · Burn First: ${{ account: resolveProviderInstanceDisplayName(burnFirstMember.provider) }}`
+            : gt`${{ count: countText }} · Balanced`;
+        return (
+          <RowPressable
+            key={pool.poolId}
+            accessibilityRole="button"
+            accessibilityLabel={gt`${{ pool: pool.label }}, ${{ detail }}`}
+            onPress={() =>
+              navigation.navigate("SettingsProviderPool", {
+                environmentId: environment.environmentId,
+                poolId: pool.poolId,
+              })
+            }
+            className={
+              index > 0 ? "border-t border-border-subtle bg-grouped-card" : "bg-grouped-card"
+            }
+          >
+            <View className="min-h-[56px] flex-row items-center gap-3 px-4 py-3">
+              <ProviderIcon provider={pool.driver} size={20} />
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text className="text-base font-oni-medium text-foreground" numberOfLines={1}>
+                  {pool.label}
+                </Text>
+                <Text
+                  className={
+                    hasAuthBroken
+                      ? "text-xs text-danger-foreground"
+                      : "text-xs text-foreground-muted"
+                  }
+                  numberOfLines={1}
+                >
+                  {detail}
+                </Text>
+              </View>
+              <SymbolView
+                name="chevron.right"
+                size={13}
+                tintColorClassName="accent-foreground-tertiary"
+              />
+            </View>
+          </RowPressable>
+        );
+      })}
+    </SettingsSection>
+  );
+}
+
+function EnvironmentProviders({
+  environment,
+  providers,
+  focusedInstanceId,
+}: {
+  readonly environment: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly focusedInstanceId: ProviderInstanceId | undefined;
+}) {
+  const rawAccounts = providers.filter(canManageProvider);
+  const accounts =
+    focusedInstanceId === undefined
+      ? rawAccounts
+      : [...rawAccounts].sort(
+          (left, right) =>
+            Number(right.instanceId === focusedInstanceId) -
+            Number(left.instanceId === focusedInstanceId),
+        );
   // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
   const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
+  const hasManagedClaude = providers.some(
+    (provider) => provider.driver === CLAUDE_DRIVER && provider.managedPool !== undefined,
+  );
+  const antigravityAccounts = providers.filter((provider) => provider.driver === "antigravity");
+  const canAddGoogleAccount =
+    antigravityAccounts.some((provider) => provider.installed) &&
+    isManagedDriverAllowed(
+      environment.serverConfig.managedPolicy,
+      ProviderDriverKind.make("antigravity"),
+    );
   const canAddClaude = isManagedDriverAllowed(
     environment.serverConfig.managedPolicy,
     CLAUDE_DRIVER,
@@ -125,8 +260,191 @@ function EnvironmentProviders({
           divider={accounts.length + index > 0}
         />
       ))}
+      {hasManagedClaude ? <SyncManagedClaudePoolsRow environment={environment} /> : null}
+      {canAddGoogleAccount ? (
+        <AddGoogleAccountRow environment={environment} providers={providers} />
+      ) : null}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
+  );
+}
+
+const MOBILE_ANTIGRAVITY_SWATCHES = [
+  "#2563eb",
+  "#7c3aed",
+  "#059669",
+  "#d97706",
+  "#e11d48",
+  "#0d9488",
+  "#d97757",
+  "#64748b",
+] as const;
+
+function SyncManagedClaudePoolsRow({ environment }: { readonly environment: SettingsTarget }) {
+  const gt = useGT();
+  const m = useMessages();
+  const syncCommand = useAtomCommand(serverEnvironment.syncManagedClaudePools, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [syncing, setSyncing] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const sync = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    setNote(null);
+    const result = await syncCommand({ environmentId: environment.environmentId, input: {} });
+    setSyncing(false);
+    if (result._tag === "Success") {
+      const syncedPools = result.value.pools;
+      const createdCount = syncedPools.filter((pool) => pool.created).length;
+      const updatedCount = syncedPools.filter((pool) => pool.updated).length;
+      setNote(
+        createdCount > 0 || updatedCount > 0
+          ? gt`${plural(
+              { count: syncedPools.length },
+              {
+                one: part`Synced ${{ count: syncedPools.length }} pool (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`,
+                other: part`Synced ${{ count: syncedPools.length }} pools (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`,
+              },
+            )}`
+          : gt`${plural(
+              { count: syncedPools.length },
+              {
+                one: part`${{ count: syncedPools.length }} pool is up to date.`,
+                other: part`All ${{ count: syncedPools.length }} pools are up to date.`,
+              },
+            )}`,
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setNote(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : gt`Could not sync Managed Claude pools.`,
+      );
+    }
+  };
+  return (
+    <View className="border-t border-border-subtle">
+      <SettingsActionRow
+        label={syncing ? gt`Syncing Managed Claude pools…` : gt`Sync Managed Claude pools`}
+        {...(note ? { description: note } : {})}
+        loading={syncing}
+        disabled={syncing}
+        onPress={() => void sync()}
+      />
+    </View>
+  );
+}
+
+function AddGoogleAccountRow({
+  environment,
+  providers,
+}: {
+  readonly environment: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const startAuth = useAtomCommand(serverEnvironment.startProviderAuth, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const addAccount = async () => {
+    if (adding) return;
+    setAdding(true);
+    setError(null);
+    const existingIds = new Set<string>([
+      ...Object.keys(environment.serverConfig.settings.providerInstances ?? {}),
+      ...providers.map((provider) => provider.instanceId),
+    ]);
+    let index = 2;
+    while (existingIds.has(`antigravity-${index}`)) index += 1;
+    const instanceId = ProviderInstanceId.make(`antigravity-${index}`);
+    const antigravityProviders = providers.filter((provider) => provider.driver === "antigravity");
+    const usedColors = new Set(
+      antigravityProviders
+        .map((provider) => provider.accentColor?.toLowerCase())
+        .filter((color): color is string => Boolean(color)),
+    );
+    const accentColor =
+      MOBILE_ANTIGRAVITY_SWATCHES.find((swatch) => !usedColors.has(swatch.toLowerCase())) ??
+      MOBILE_ANTIGRAVITY_SWATCHES[
+        antigravityProviders.length % MOBILE_ANTIGRAVITY_SWATCHES.length
+      ]!;
+    const createResult = await mutate({
+      environmentId: environment.environmentId,
+      input: {
+        patch: {},
+        providerInstanceMutation: {
+          operation: "upsert",
+          instanceId,
+          instance: {
+            driver: ProviderDriverKind.make("antigravity"),
+            displayName: gt`Antigravity ${{ number: index }}`,
+            accentColor,
+            enabled: true,
+          },
+        },
+      },
+    });
+    if (createResult._tag === "Failure") {
+      setAdding(false);
+      if (!isAtomCommandInterrupted(createResult)) {
+        const failure = squashAtomCommandFailure(createResult);
+        setError(
+          failure instanceof Error
+            ? (errorDisplayMessage(failure, m) ?? failure.message)
+            : gt`Could not add Google account.`,
+        );
+      }
+      return;
+    }
+    let lastAuthFailure: unknown = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const authResult = await startAuth({
+        environmentId: environment.environmentId,
+        input: { instanceId },
+      });
+      if (authResult._tag === "Success") {
+        lastAuthFailure = null;
+        break;
+      }
+      if (isAtomCommandInterrupted(authResult)) {
+        lastAuthFailure = null;
+        break;
+      }
+      lastAuthFailure = squashAtomCommandFailure(authResult);
+      if (attempt < 4) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+    if (lastAuthFailure !== null) {
+      setError(
+        lastAuthFailure instanceof Error
+          ? (errorDisplayMessage(lastAuthFailure, m) ?? lastAuthFailure.message)
+          : gt`Added account, but could not start Google sign-in. Open it above to sign in.`,
+      );
+    }
+    setAdding(false);
+  };
+  return (
+    <View className="border-t border-border-subtle">
+      <SettingsActionRow
+        label={adding ? gt`Adding Google account…` : gt`Add Google account`}
+        {...(error ? { description: error } : {})}
+        loading={adding}
+        disabled={adding}
+        onPress={() => void addAccount()}
+      />
+    </View>
   );
 }
 

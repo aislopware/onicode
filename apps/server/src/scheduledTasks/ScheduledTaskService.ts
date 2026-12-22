@@ -6,6 +6,7 @@ import {
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
+  ThreadAccountRouting,
   ThreadId,
   ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskDeleteInput,
@@ -228,6 +229,9 @@ const decodeWorkspaceStrategyJson = Schema.decodeUnknownEffect(
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
+const decodeAccountRoutingJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ThreadAccountRouting),
+);
 const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
@@ -260,6 +264,7 @@ interface ScheduledTaskRow {
   readonly send_mode: string;
   readonly workspace_strategy_json: string;
   readonly model_selection_json: string;
+  readonly account_routing_json: string | null;
   readonly runtime_mode: string;
   readonly interaction_mode: string;
   readonly created_by: string;
@@ -473,6 +478,10 @@ const decodeRow = Effect.fnUntraced(
     const webhook = schedule.type === "webhook" ? webhookEndpoint(row, origin) : undefined;
     const workspaceStrategy = yield* decodeWorkspaceStrategyJson(row.workspace_strategy_json);
     const modelSelection = yield* decodeModelSelectionJson(row.model_selection_json);
+    const accountRouting =
+      row.account_routing_json === null
+        ? undefined
+        : yield* decodeAccountRoutingJson(row.account_routing_json);
     return yield* decodeTask({
       id: row.task_id,
       title: row.title,
@@ -485,6 +494,7 @@ const decodeRow = Effect.fnUntraced(
       sendMode: row.send_mode,
       workspaceStrategy,
       modelSelection,
+      ...(accountRouting === undefined ? {} : { accountRouting }),
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
       createdBy: row.created_by,
@@ -635,6 +645,7 @@ export const layer = Layer.effect(
         send_mode,
         workspace_strategy_json,
         model_selection_json,
+        account_routing_json,
         runtime_mode,
         interaction_mode,
         created_by,
@@ -681,6 +692,7 @@ export const layer = Layer.effect(
         send_mode,
         workspace_strategy_json,
         model_selection_json,
+        account_routing_json,
         runtime_mode,
         interaction_mode,
         created_by,
@@ -790,6 +802,7 @@ export const layer = Layer.effect(
           send_mode,
           workspace_strategy_json,
           model_selection_json,
+          account_routing_json,
           runtime_mode,
           interaction_mode,
           created_by,
@@ -817,6 +830,7 @@ export const layer = Layer.effect(
           ${task.sendMode},
           ${JSON.stringify(task.workspaceStrategy)},
           ${JSON.stringify(task.modelSelection)},
+          ${task.accountRouting == null ? null : JSON.stringify(task.accountRouting)},
           ${task.runtimeMode},
           ${task.interactionMode},
           ${task.createdBy},
@@ -851,6 +865,7 @@ export const layer = Layer.effect(
           send_mode = COALESCE(${sendMode ?? null}, scheduled_tasks.send_mode),
           workspace_strategy_json = excluded.workspace_strategy_json,
           model_selection_json = excluded.model_selection_json,
+          account_routing_json = excluded.account_routing_json,
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           gate_script = excluded.gate_script,
@@ -1615,6 +1630,9 @@ export const layer = Layer.effect(
                       title: active.title,
                       titleRenamed: true,
                       modelSelection: active.modelSelection,
+                      ...(active.accountRouting == null
+                        ? {}
+                        : { accountRouting: active.accountRouting }),
                       runtimeMode: active.runtimeMode,
                       interactionMode: active.interactionMode,
                       workspaceStrategy,
@@ -2265,6 +2283,13 @@ export const layer = Layer.effect(
       }
       const gateScript =
         input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+      // Omitted keeps the stored routing while the task stays on the same account and project.
+      const accountRouting =
+        input.accountRouting === undefined &&
+        existingTask?.projectId === input.projectId &&
+        existingTask.modelSelection.instanceId === input.modelSelection.instanceId
+          ? existingTask.accountRouting
+          : input.accountRouting;
       const task: ScheduledTask = {
         id,
         title: input.title,
@@ -2278,6 +2303,7 @@ export const layer = Layer.effect(
         sendMode: input.sendMode ?? existingTask?.sendMode ?? "queue",
         workspaceStrategy: input.workspaceStrategy,
         modelSelection: input.modelSelection,
+        ...(accountRouting == null ? {} : { accountRouting }),
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         createdBy: existingTask?.createdBy ?? initial?.createdBy ?? input.createdBy ?? "user",

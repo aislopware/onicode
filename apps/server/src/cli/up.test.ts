@@ -180,6 +180,24 @@ it.layer(
       envAfter: "ONICODE_LAN=true\n",
     },
     {
+      label: "the local network closes to all but the tailnet",
+      installed: true,
+      env: "ONICODE_LAN=true\n",
+      args: ["--tailnet-only"],
+      installs: 0,
+      restarts: 1,
+      envAfter: "ONICODE_LAN=false\nONICODE_TAILNET_ONLY=true\n",
+    },
+    {
+      label: "tailnet only opens to the local network",
+      installed: true,
+      env: "ONICODE_LAN=false\nONICODE_TAILNET_ONLY=true\n",
+      args: ["--lan"],
+      installs: 0,
+      restarts: 1,
+      envAfter: "ONICODE_LAN=true\n",
+    },
+    {
       label: "a new service starts with its settings",
       installed: false,
       env: "",
@@ -342,10 +360,16 @@ it.layer(
 });
 
 it("rewrites only the named service.env keys and keeps the user's lines", () => {
-  const before = ["# my settings", "ONICODE_PORT=4000", "export ONICODE_LAN=0", "ONICODE_LAN=1", ""];
-  expect(upsertServiceEnv(before.join("\n"), { ONICODE_LAN: "true", ONICODE_HOST: undefined })).toBe(
-    ["# my settings", "ONICODE_PORT=4000", "ONICODE_LAN=true", ""].join("\n"),
-  );
+  const before = [
+    "# my settings",
+    "ONICODE_PORT=4000",
+    "export ONICODE_LAN=0",
+    "ONICODE_LAN=1",
+    "",
+  ];
+  expect(
+    upsertServiceEnv(before.join("\n"), { ONICODE_LAN: "true", ONICODE_HOST: undefined }),
+  ).toBe(["# my settings", "ONICODE_PORT=4000", "ONICODE_LAN=true", ""].join("\n"));
   expect(upsertServiceEnv("", { ONICODE_LAN: "false" })).toBe("ONICODE_LAN=false\n");
   expect(
     upsertServiceEnv('ONICODE_LAN="a\nb"\nCUSTOM="x\nONICODE_LAN=y"\nONICODE_LAN=true\n', {

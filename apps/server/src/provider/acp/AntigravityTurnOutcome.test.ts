@@ -228,6 +228,7 @@ describe("watchAntigravityPromptOutcome", () => {
           message: "You have reached your Antigravity quota for this period.",
           code: "RESOURCE_EXHAUSTED",
           retryable: true,
+          limitKind: "quota",
           resetAt: "1970-01-01T01:00:00.000Z",
         }),
       );
@@ -255,6 +256,7 @@ describe("watchAntigravityPromptOutcome", () => {
             message: "You have reached your Antigravity quota for this period.",
             code: "RESOURCE_EXHAUSTED",
             retryable: true,
+            limitKind: "quota",
             resetAt: "2026-11-09T01:05:00.000Z",
           }),
         );
@@ -297,6 +299,7 @@ describe("watchAntigravityPromptOutcome", () => {
           message: "Resource has been exhausted (e.g. check quota).",
           code: "RESOURCE_EXHAUSTED",
           retryable: true,
+          limitKind: "quota",
           resetAt: "1970-01-01T00:00:42.000Z",
         }),
       );
@@ -588,6 +591,7 @@ describe("watchAntigravityPromptOutcome", () => {
           message: "You have reached your Antigravity quota for this period.",
           code: "QUOTA_EXHAUSTED",
           retryable: true,
+          limitKind: "quota",
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer)),

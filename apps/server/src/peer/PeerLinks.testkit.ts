@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   type AuthMcpClientAccess,
   type ExecutionEnvironmentDescriptor,
+  type PushActivityRelayRequest,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -34,7 +35,9 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as PeerHttp from "./http.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PushNotifications from "../push/PushNotifications.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TailnetAccess from "../tailnet/TailnetAccess.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
@@ -89,6 +92,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const descriptor = yield* Ref.make(initial);
     const bearers = yield* Ref.make<ReadonlyArray<string>>([]);
     const probes = yield* Ref.make(0);
+    const relayed = yield* Ref.make<ReadonlyArray<PushActivityRelayRequest>>([]);
     const asleep = yield* Ref.make(false);
     const unanswered = yield* Queue.unbounded<void>();
     const wake = yield* Deferred.make<void>();
@@ -124,8 +128,34 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
             Layer.provide(McpOAuth.layer),
           ),
         ),
-        Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
+        Layer.provide(
+          PeerHttp.layer.pipe(
+            Layer.provide(PeerClientPairing.layerIssuer),
+            // Every device chose this environment's card.
+            Layer.provide(
+              Layer.succeed(
+                PushNotifications.PushNotifications,
+                PushNotifications.PushNotifications.of({
+                  registrationInfo: { environmentKey: "", gatewayUrls: [] },
+                  alertsOnInput: Effect.succeed(false),
+                  listDevices: () => Effect.succeed([]),
+                  registerDevice: () => Effect.void,
+                  registerLiveActivity: () => Effect.void,
+                  unregisterDevice: () => Effect.void,
+                  sendTest: () => Effect.die("unused sendTest"),
+                  acceptRelay: ({ request }) =>
+                    Ref.update(relayed, (seen) => [...seen, request]).pipe(
+                      Effect.as(request.deviceIds),
+                    ),
+                  start: () => Effect.void,
+                  drain: Effect.void,
+                }),
+              ),
+            ),
+          ),
+        ),
         Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
+        Layer.provide(TailnetAccess.layerUnavailable),
         Layer.provide(AuthHttp.layerAuthenticatedAuth),
       ),
       McpHttpServer.layerMcpTransport(tools).pipe(
@@ -156,6 +186,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       auth,
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
       descriptor,
+      /** What linked environments asked its card to show. */
+      relayed,
       bearers,
       /** How often its descriptor was asked for, as a probe of whether it answers. */
       probes,

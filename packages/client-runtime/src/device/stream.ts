@@ -11,8 +11,7 @@ import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@onicode/contracts";
-import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 export type DeviceStreamStatus = "connecting" | "streaming" | "error";
 
@@ -80,6 +79,8 @@ const decodeLeaseEnd = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.String })),
 );
 const leaseEnded = (reason: string, resolve: M) => resolve(msg`Device lease ended: ${{ reason }}`);
+/** Socket and decoder text is not a catalog message; marking it keeps braces out of ICU. */
+const verbatim = (text: string, resolve: M) => resolve(msg`${{ text }}`);
 const decodeTransportLocked = Schema.decodeUnknownOption(
   Schema.Struct({
     error: Schema.Literal("stream_transport_locked"),
@@ -114,19 +115,21 @@ export interface DeviceStreamEvents {
    * device serves WebRTC only; the owner should show the canvas again.
    */
   readonly onCanvasVideo?: () => void;
-  readonly onInputConnected: (connected: boolean, detail?: string) => void;
+  readonly onInputConnected: (connected: boolean, detail?: string, unavailable?: boolean) => void;
 }
 
 export interface DeviceStreamTarget {
   readonly platform: DevicePlatform;
   readonly deviceId: string;
   readonly access: DeviceHubAccess;
-  /** Native iOS WebViews can use MJPEG without cross-origin fetch or secure-context support. */
+  /** Native iOS WebViews and MJPEG-only farm devices stream MJPEG instead of WebCodecs. */
   readonly preferMjpeg?: boolean;
   readonly panelId?: 1 | 3;
   readonly videoOnly?: boolean;
-  /** The host speaks only serve-sim's AVCC stream and input socket, on both platforms (Simlock). */
+  /** The host speaks serve-sim's AVCC stream and input socket on both platforms (Device Farm). */
   readonly serveSimOnly?: boolean;
+  /** Set alongside serveSimOnly when the host also serves stream.mjpeg (Device Farm). */
+  readonly allowMjpeg?: boolean;
 }
 
 export type DeviceHardwareButton = "home" | "back" | "recents" | "power" | "appSwitcher";
@@ -268,9 +271,18 @@ const AVCC_TAGS: Record<number, AvccChunk["type"] | undefined> = {
   2: "keyframe",
   3: "delta",
   4: "seed",
-  // Simlock's final frame on a lease that ended, carrying `{ reason }`.
+  // Device Farm's final frame on a lease that ended, carrying `{ reason }`.
   7: "end",
 };
+
+const seedMimeType = (bytes: Uint8Array): string =>
+  bytes.length >= 4 &&
+  bytes[0] === 0x89 &&
+  bytes[1] === 0x50 &&
+  bytes[2] === 0x4e &&
+  bytes[3] === 0x47
+    ? "image/png"
+    : "image/jpeg";
 
 export class AvccDemuxer {
   private buffer = new Uint8Array(64 * 1024);
@@ -421,6 +433,7 @@ export function createDeviceStreamClient(
   const sink = "present" in output ? output : createCanvasFrameSink(output);
   // Android normally streams over serve-emu's socket; a serve-sim-only host serves it like iOS.
   const serveSimOnly = target.serveSimOnly === true;
+  const allowMjpeg = target.allowMjpeg === true;
   const avcc = platform === "ios" || serveSimOnly;
   const vendor = avcc ? "/vendor/serve-sim" : "/vendor/serve-emu";
   const device = encodeURIComponent(deviceId);
@@ -428,7 +441,7 @@ export function createDeviceStreamClient(
     withDeviceHubQuery(`${access.httpBase}${vendor}${path}`, access);
   const wsUrl = (path: string) => withDeviceHubQuery(`${access.wsBase}${vendor}${path}`, access);
   const useWebCodecs =
-    isWebCodecsSupported() && !(platform === "ios" && target.preferMjpeg && !serveSimOnly);
+    isWebCodecsSupported() && !(target.preferMjpeg && (platform === "ios" || allowMjpeg));
 
   let stopped = true;
   let lastHomePress = -Infinity;
@@ -546,8 +559,20 @@ export function createDeviceStreamClient(
       if (released || stopped) return;
       if (timer !== null) clearTimeout(timer);
       timer = null;
-      if (image.naturalWidth > 0 && image.naturalHeight > 0) frameReceived();
-      else {
+      if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+        if (screen === null || (screen.width <= 1 && screen.height <= 1)) {
+          const orientation =
+            image.naturalWidth > image.naturalHeight ? "landscape_left" : "portrait";
+          screen = {
+            ...screen,
+            width: image.naturalWidth,
+            height: image.naturalHeight,
+            orientation,
+          };
+          events.onScreen(screen);
+        }
+        frameReceived();
+      } else {
         // Multipart images may not emit load until the response ends.
         timer = setTimeout(check, MJPEG_FRAME_CHECK_MS);
       }
@@ -555,8 +580,8 @@ export function createDeviceStreamClient(
     const error = () => {
       if (released) return;
       const failure = resolve(msg("Could not receive the device stream. Reconnect to try again."));
-      // An <img> cannot read the 409 that a WebRTC-only serve-sim answers with.
-      if (typeof RTCPeerConnection === "undefined") fail(failure);
+      // Device Farm exposes no serve-sim WebRTC route; fail directly instead of probing /api.
+      if (serveSimOnly || typeof RTCPeerConnection === "undefined") fail(failure);
       else void switchToWebRtc(failure, false);
     };
     image.addEventListener("load", check);
@@ -593,8 +618,20 @@ export function createDeviceStreamClient(
 
   const paint = (source: CanvasImageSource, width: number, height: number) => {
     if (stopped) return;
-    if (!avcc && (screen?.width !== width || screen.height !== height)) {
-      screen = { width, height, orientation: width > height ? "landscape_left" : "portrait" };
+    if (
+      (!avcc && (screen?.width !== width || screen.height !== height)) ||
+      (avcc &&
+        width > 1 &&
+        height > 1 &&
+        (screen === null || (screen.width <= 1 && screen.height <= 1)))
+    ) {
+      const orientation = width > height ? "landscape_left" : "portrait";
+      screen = {
+        ...screen,
+        width,
+        height,
+        orientation,
+      };
       events.onScreen(screen);
     }
     if (!sink.present(source, width, height)) {
@@ -615,6 +652,10 @@ export function createDeviceStreamClient(
 
   const recoverDecoder = () => {
     if (serveSimOnly) {
+      if (allowMjpeg) {
+        fallBackToMjpeg();
+        return;
+      }
       // A new AVCC request starts a fresh capture with a keyframe; there is no MJPEG.
       closeDecoder();
       controller?.abort();
@@ -657,8 +698,7 @@ export function createDeviceStreamClient(
     const support = await VideoDecoder.isConfigSupported(full).catch(() => ({ supported: false }));
     if (!isCurrent() || epoch !== decoderEpoch) return false;
     if (!support.supported) {
-      if (platform === "android")
-        fail(resolve(msg`This browser cannot decode ${{ codec: config.codec }}.`));
+      if (!avcc) fail(resolve(msg`This browser cannot decode ${{ codec: config.codec }}.`));
       return false;
     }
     try {
@@ -666,8 +706,7 @@ export function createDeviceStreamClient(
       videoDecoder.configure(full);
       return true;
     } catch (cause) {
-      if (platform === "android")
-        fail(resolve(msg`Video decoder: ${{ message: (cause as Error).message }}`));
+      if (!avcc) fail(resolve(msg`Video decoder: ${{ message: (cause as Error).message }}`));
       return false;
     }
   };
@@ -742,7 +781,6 @@ export function createDeviceStreamClient(
     try {
       const response = await fetch(httpUrl(videoPath), {
         signal: videoController.signal,
-        credentials: access.credentials ? "include" : "same-origin",
       });
       if (!isCurrent()) {
         await response.body?.cancel();
@@ -761,13 +799,15 @@ export function createDeviceStreamClient(
           return;
         }
       }
-      // Simlock routes this path for as long as the lease lives, so a 404 means it ended.
+      // A leased-device host routes this path for as long as the lease lives, so a 404 means it ended.
       if (serveSimOnly && response.status === 404) {
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => {});
+        if (!isCurrent()) return;
         return fail(resolve(msg("This device is no longer available. Open it again to continue.")));
       }
       if (target.panelId && [400, 404, 405, 410].includes(response.status)) {
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => {});
+        if (!isCurrent()) return;
         setStatus(
           "error",
           resolve(msg("This Device Hub does not provide fixed Duo display feeds.")),
@@ -798,7 +838,9 @@ export function createDeviceStreamClient(
           if (videoController.signal.aborted) break;
           switch (chunk.type) {
             case "seed":
-              void createImageBitmap(new Blob([chunk.payload as BlobPart], { type: "image/jpeg" }))
+              void createImageBitmap(
+                new Blob([chunk.payload as BlobPart], { type: seedMimeType(chunk.payload) }),
+              )
                 .then((bitmap) => {
                   try {
                     if (isCurrent() && decodedVideoGeneration !== feedGeneration)
@@ -822,14 +864,16 @@ export function createDeviceStreamClient(
               if (!configured) {
                 await reader.cancel().catch(() => {});
                 if (!isCurrent()) return;
-                if (serveSimOnly)
-                  setStatus(
-                    "error",
-                    resolve(
-                      msg`This browser cannot decode this device's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
-                    ),
-                  );
-                else if (target.videoOnly)
+                if (serveSimOnly) {
+                  if (allowMjpeg) fallBackToMjpeg();
+                  else
+                    setStatus(
+                      "error",
+                      resolve(
+                        msg`This browser cannot decode this device's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
+                      ),
+                    );
+                } else if (target.videoOnly)
                   setStatus(
                     "error",
                     resolve(
@@ -857,7 +901,7 @@ export function createDeviceStreamClient(
       if (!isCurrent()) return;
       retryDetail ??= videoController.signal.aborted
         ? resolve(msg("Video decoder fell behind. Reconnecting…"))
-        : (cause as Error).message;
+        : verbatim((cause as Error).message, resolve);
     }
     if (isCurrent()) {
       if (leaseEnd !== undefined) return fail(leaseEnded(leaseEnd, resolve));
@@ -881,7 +925,6 @@ export function createDeviceStreamClient(
     try {
       const response = await fetch(httpUrl(`/helper/${device}/stream.mjpeg`), {
         signal: controller.signal,
-        credentials: access.credentials ? "include" : "same-origin",
       });
       if (stopped || generation !== session) return;
       if (response.status === 401 || response.status === 403) return handleUnauthorized();
@@ -900,7 +943,6 @@ export function createDeviceStreamClient(
     try {
       const response = await fetch(httpUrl(`/api?device=${device}`), {
         signal: probe.signal,
-        credentials: access.credentials ? "include" : "same-origin",
       });
       if (!response.ok) return null;
       const api = decodeServeSimApi(await response.json());
@@ -940,7 +982,6 @@ export function createDeviceStreamClient(
       keepalive: true,
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ sessionId: current.sessionId }),
-      credentials: access.credentials ? "include" : "same-origin",
     }).catch(() => {});
   };
 
@@ -1066,7 +1107,6 @@ export function createDeviceStreamClient(
           sessionId: current.sessionId,
           codec: "h264",
         }),
-        credentials: access.credentials ? "include" : "same-origin",
       });
       if (!isCurrent()) {
         await response.body?.cancel();
@@ -1087,7 +1127,7 @@ export function createDeviceStreamClient(
         return retry(resolve(msg("Device stream returned an invalid answer. Retrying…")));
       await connection.setRemoteDescription(answer.value);
     } catch (cause) {
-      retry((cause as Error).message);
+      retry(verbatim((cause as Error).message, resolve));
     }
   };
 
@@ -1206,7 +1246,15 @@ export function createDeviceStreamClient(
       if (socket !== ws || stopped || bytes.length < 1) return;
       if (bytes[0] === IOS_TAG_INPUT_ADMITTED) {
         iosInputAdmitted = true;
-        events.onInputConnected(!iosInputUnavailable);
+        events.onInputConnected(
+          !iosInputUnavailable,
+          iosInputUnavailable
+            ? serveSimOnly
+              ? resolve(msg("View-only stream (direct touch input unavailable)"))
+              : resolve(msg("Simulator input is unavailable"))
+            : undefined,
+          iosInputUnavailable,
+        );
         return;
       }
       try {
@@ -1220,10 +1268,27 @@ export function createDeviceStreamClient(
             iosInputUnavailable = config.value.inputUnavailable === true;
             events.onInputConnected(
               iosInputAdmitted && !iosInputUnavailable,
-              iosInputUnavailable ? resolve(msg("Simulator input is unavailable")) : undefined,
+              iosInputUnavailable
+                ? serveSimOnly
+                  ? resolve(msg("View-only stream (direct touch input unavailable)"))
+                  : resolve(msg("Simulator input is unavailable"))
+                : undefined,
+              iosInputUnavailable,
             );
             const previous = screen;
-            screen = config.value;
+            screen =
+              config.value.width <= 1 &&
+              config.value.height <= 1 &&
+              previous &&
+              previous.width > 1 &&
+              previous.height > 1
+                ? {
+                    ...config.value,
+                    width: previous.width,
+                    height: previous.height,
+                    orientation: previous.orientation,
+                  }
+                : config.value;
             if (screen.hingePose && screen.hingePose !== previous?.hingePose)
               rotationCursor = screen.hingePose === "laptop" ? "landscape_left" : "portrait";
             else if (screen.orientation !== previous?.orientation)
@@ -1268,7 +1333,10 @@ export function createDeviceStreamClient(
         );
       events.onInputConnected(
         false,
-        event.reason || (event.code === 1006 ? "input socket refused" : `closed ${event.code}`),
+        verbatim(
+          event.reason || (event.code === 1006 ? "input socket refused" : `closed ${event.code}`),
+          resolve,
+        ),
       );
       // A rejected HTTP upgrade surfaces as 1006, including an expired stream ticket.
       if (
@@ -1291,14 +1359,21 @@ export function createDeviceStreamClient(
     let opened = false;
     ws.binaryType = "arraybuffer";
     socket = ws;
+    // serve-emu accepts the upgrade for a device that is not running and closes it
+    // right after, so a full socket counts as connected only once video arrives.
+    let admitted = false;
     ws.onopen = () => {
       if (stopped || socket !== ws) return;
       opened = true;
-      if (!inputOnly) connecting();
-      events.onInputConnected(true);
+      if (inputOnly) events.onInputConnected(true);
+      else connecting();
     };
     ws.onmessage = (event) => {
       if (stopped || socket !== ws || inputOnly) return;
+      if (!admitted && event.data instanceof ArrayBuffer) {
+        admitted = true;
+        events.onInputConnected(true);
+      }
       if (typeof event.data === "string") {
         // The encoder restarts at a new size when the device rotates; the
         // next keyframe carries a fresh SPS, so the decoder is rebuilt from it.
@@ -1343,7 +1418,7 @@ export function createDeviceStreamClient(
       socket = null;
       closeDecoder();
       if (stopped) return;
-      events.onInputConnected(false, event.reason || `closed ${event.code}`);
+      events.onInputConnected(false, verbatim(event.reason || `closed ${event.code}`, resolve));
       if (
         event.code === 1008 ||
         event.code === 4401 ||
@@ -1352,7 +1427,7 @@ export function createDeviceStreamClient(
         return handleUnauthorized();
       if (!inputOnly) {
         configuring = false;
-        connecting(event.reason || undefined);
+        connecting(event.reason ? verbatim(event.reason, resolve) : undefined);
       }
       // A full socket re-probes, so one failed /api read does not pin SEMU on a WebRTC host.
       scheduleRetry("input", () => (inputOnly ? connectAndroid(true) : void startAndroid()));
@@ -1385,6 +1460,7 @@ export function createDeviceStreamClient(
     if (serveSimOnly) {
       if (!target.videoOnly) void connectIosInput();
       if (useWebCodecs) void readIosVideo();
+      else if (allowMjpeg) fallBackToMjpeg();
       else
         fail(
           resolve(msg("This browser cannot decode this device's stream (WebCodecs unavailable).")),
@@ -1550,7 +1626,7 @@ export function createDeviceStreamClient(
       }
     },
     rotate: () => {
-      if (platform !== "ios") return;
+      if (!avcc) return;
       const current = screen?.supportsHingeAngle
         ? (rotationCursor ?? screen.orientation)
         : (screen?.orientation ?? "portrait");
@@ -1562,7 +1638,7 @@ export function createDeviceStreamClient(
       } else send(taggedJson(IOS_MSG_ORIENTATION, { orientation: next }));
     },
     setOrientation: (orientation) => {
-      if (platform === "ios") send(taggedJson(IOS_MSG_ORIENTATION, { orientation }));
+      if (avcc) send(taggedJson(IOS_MSG_ORIENTATION, { orientation }));
     },
   };
 }

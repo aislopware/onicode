@@ -2,10 +2,13 @@ import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  type ProjectId,
   type ProviderInstanceId,
   type EnvironmentId,
   type ProviderDriverKind,
   type ResolvedKeybindingsConfig,
+  type ServerSettings,
+  type ThreadAccountRouting,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@onicode/contracts";
 import { resolveSelectableModel } from "@onicode/shared/model";
@@ -30,6 +33,15 @@ import {
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
+import { ModelPickerAccounts, type AccountChoice } from "./ModelPickerAccounts";
+import {
+  buildModelPickerPoolIndex,
+  hasEligibleAutoMember,
+  resolveAutoPoolTargetInstanceId,
+  resolvePoolTargetInstanceId,
+  type ModelPickerPoolItem,
+} from "./modelPickerPools";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
 import {
@@ -359,13 +371,28 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+  settings?: Pick<ServerSettings, "providerPools" | "projectSettingsOverrides"> | undefined;
+  projectId?: ProjectId | null | undefined;
+  accountRouting?: ThreadAccountRouting | null | undefined;
+  /** Shows a pool as one provider with an account choice under its models. */
+  onAccountRoutingChange?:
+    | ((
+        routing: ThreadAccountRouting | null,
+        instanceId: ProviderInstanceId,
+        model?: string,
+      ) => void)
+    | undefined;
   keybindings?: ResolvedKeybindingsConfig;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   terminalOpen: boolean;
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
+  onInstanceModelChange: (
+    instanceId: ProviderInstanceId,
+    model: string,
+    accountRouting?: ThreadAccountRouting | null,
+  ) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
@@ -383,7 +410,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     searchInputRef,
     keybindings: providedKeybindings,
     modelOptionsByInstance,
-    instanceEntries,
+    instanceEntries: allInstanceEntries,
     getModelDisabledReason,
     onInstanceModelChange,
     onToggleModel,
@@ -398,18 +425,73 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
-  const activeEntry = props.instanceEntries.find(
-    (entry) => entry.instanceId === props.activeInstanceId,
+  const [accountChoiceByPoolId, setAccountChoiceByPoolId] = useState<
+    ReadonlyMap<string, AccountChoice>
+  >(() => new Map());
+  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+  const { onAccountRoutingChange, accountRouting, lockedProvider } = props;
+  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
+  const matchesLockedProvider = (
+    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
+  ): boolean => {
+    if (lockedProvider === null) return true;
+    if (entry.driverKind !== lockedProvider) return false;
+    if (!lockedContinuationGroupKey) return true;
+    return entry.continuationGroupKey === lockedContinuationGroupKey;
+  };
+  const isLockedOut = (entry: ProviderInstanceEntry) => !matchesLockedProvider(entry);
+  const poolByInstanceId: ReadonlyMap<ProviderInstanceId, ModelPickerPoolItem> =
+    onAccountRoutingChange
+      ? buildModelPickerPoolIndex({
+          instanceEntries: allInstanceEntries,
+          settings: props.settings,
+          projectId: props.projectId,
+        }).poolItemByInstanceId
+      : new Map();
+  const accountChoiceForPool = (pool: ModelPickerPoolItem): AccountChoice => {
+    const choice = accountChoiceByPoolId.get(pool.poolId);
+    if (choice !== undefined && choice !== "auto") return choice;
+    const routedHere = accountRouting?.poolId === pool.poolId ? accountRouting.mode : null;
+    const auto = choice === "auto" || routedHere === "auto" || pool.pool.mode !== "manual";
+    return auto &&
+      (choice === "auto" || routedHere !== "pinned") &&
+      hasEligibleAutoMember(pool, isLockedOut)
+      ? "auto"
+      : pool.members.some((member) => member.instanceId === props.activeInstanceId)
+        ? props.activeInstanceId
+        : pool.representative.instanceId;
+  };
+  /** The account that stands for an instance's pool in the list, else the instance itself. */
+  const shownInstanceId = (instanceId: ProviderInstanceId): ProviderInstanceId => {
+    const pool = poolByInstanceId.get(instanceId);
+    if (!pool) return instanceId;
+    return resolvePoolTargetInstanceId({
+      poolItem: pool,
+      stripChoice: accountChoiceForPool(pool),
+      activeInstanceId: props.activeInstanceId,
+      accountRouting,
+      model: pool.members.some((member) => member.instanceId === props.activeInstanceId)
+        ? props.model
+        : undefined,
+      nowMs,
+      isLockedOut,
+      preserveCurrentWhenHealthy: true,
+    });
+  };
+  const instanceEntries = allInstanceEntries.filter(
+    (entry) => shownInstanceId(entry.instanceId) === entry.instanceId,
   );
+  const activeInstanceId = shownInstanceId(props.activeInstanceId);
+  const activeEntry = instanceEntries.find((entry) => entry.instanceId === activeInstanceId);
   const activeModel = resolveModelPickerSelectedModel({
     driverKind: activeEntry?.driverKind,
     model: props.model,
-    options: modelOptionsByInstance.get(props.activeInstanceId) ?? [],
+    options: modelOptionsByInstance.get(activeInstanceId) ?? [],
   });
   const activeModelSlug =
     activeModel?.slug ?? (props.model === ANTIGRAVITY_DEFAULT_MODEL ? "" : props.model);
   const activeModelKey = activeModelSlug
-    ? modelPickerModelKey(props.activeInstanceId, activeModelSlug)
+    ? modelPickerModelKey(activeInstanceId, activeModelSlug)
     : null;
   const selectedModelKeys = props.selectedModels?.map((selection) => {
     const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
@@ -425,11 +507,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const activeInstanceHasSelectableUnavailableModel =
     activeEntry !== undefined &&
-    (modelOptionsByInstance.get(props.activeInstanceId) ?? []).some((option) =>
+    (modelOptionsByInstance.get(activeInstanceId) ?? []).some((option) =>
       shouldIncludeModelPickerOption({
         entry: activeEntry,
         option,
-        activeInstanceId: props.activeInstanceId,
+        activeInstanceId,
         activeModel: activeModelSlug,
       }),
     ) &&
@@ -437,50 +519,51 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const activeInstanceNeedsSetup =
     onOpenProviderSetup !== undefined &&
     activeEntry !== undefined &&
-    shouldOfferModelPickerSetup(
-      activeEntry,
-      modelOptionsByInstance.get(props.activeInstanceId) ?? [],
-    );
-  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
-    () => {
-      if (
-        props.lockedProvider !== null ||
-        activeInstanceHasSelectableUnavailableModel ||
-        activeInstanceNeedsSetup
-      ) {
-        return props.activeInstanceId;
-      }
-      const hasPickableFavorite = favorites.some((favorite) => {
-        const entry = instanceEntries.find((entry) => entry.instanceId === favorite.provider);
-        return (
-          entry !== undefined &&
-          (modelOptionsByInstance.get(favorite.provider) ?? []).some(
-            (option) =>
-              option.slug === favorite.model &&
-              shouldIncludeModelPickerOption({
-                entry,
-                option,
-                activeInstanceId: props.activeInstanceId,
-                activeModel: activeModelSlug,
-              }),
-          )
-        );
-      });
-      return hasPickableFavorite ? "favorites" : props.activeInstanceId;
-    },
-  );
+    shouldOfferModelPickerSetup(activeEntry, modelOptionsByInstance.get(activeInstanceId) ?? []);
+  const [selectedRailId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(() => {
+    if (
+      props.lockedProvider !== null ||
+      activeInstanceHasSelectableUnavailableModel ||
+      activeInstanceNeedsSetup
+    ) {
+      return activeInstanceId;
+    }
+    const hasPickableFavorite = favorites.some((favorite) => {
+      const provider = shownInstanceId(favorite.provider);
+      const entry = instanceEntries.find((entry) => entry.instanceId === provider);
+      return (
+        entry !== undefined &&
+        (modelOptionsByInstance.get(provider) ?? []).some(
+          (option) =>
+            option.slug === favorite.model &&
+            shouldIncludeModelPickerOption({
+              entry,
+              option,
+              activeInstanceId,
+              activeModel: activeModelSlug,
+            }),
+        )
+      );
+    });
+    return hasPickableFavorite ? "favorites" : activeInstanceId;
+  });
+  // Another account chosen in the same pool keeps that pool's tab open.
+  const selectedInstanceId =
+    selectedRailId === "favorites" ? selectedRailId : shownInstanceId(selectedRailId);
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
-  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
+  const favoritesSet = new Set(
+    favorites.map((fav) => providerModelKey(shownInstanceId(fav.provider), fav.model)),
+  );
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
       new Set<ProviderInstanceId>(
         activeModel?.isLegacy &&
-          !favoritesSet.has(providerModelKey(props.activeInstanceId, activeModelSlug))
-          ? [props.activeInstanceId]
+          !favoritesSet.has(providerModelKey(activeInstanceId, activeModelSlug))
+          ? [activeInstanceId]
           : [],
       ),
   );
@@ -489,14 +572,22 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     () =>
       new Set<string>(
         activeModel?.subProvider
-          ? [modelPickerSubProviderSectionKey(props.activeInstanceId, activeModel.subProvider)]
+          ? [modelPickerSubProviderSectionKey(activeInstanceId, activeModel.subProvider)]
           : [],
       ),
   );
   const serverKeybindings = useAtomValue(primaryServerKeybindingsAtom);
   const keybindings = providedKeybindings ?? serverKeybindings;
   const [searchHeight, setSearchHeight] = useState(0);
-  const toggleFavorite = useToggleEnvironmentModelFavorite(props.environmentId);
+  const toggleInstanceFavorite = useToggleEnvironmentModelFavorite(props.environmentId);
+  /** A pool shows a favorite saved under any of its accounts, so removing it removes each one. */
+  const toggleFavorite = (instanceId: ProviderInstanceId, slug: string) => {
+    const saved = favorites.filter(
+      (favorite) => favorite.model === slug && shownInstanceId(favorite.provider) === instanceId,
+    );
+    if (saved.length === 0) toggleInstanceFavorite(instanceId, slug);
+    for (const favorite of saved) toggleInstanceFavorite(favorite.provider, slug);
+  };
 
   const focusSearchInput = () => {
     searchInputRef.current?.focus({ preventScroll: true });
@@ -539,20 +630,39 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (getModelDisabledReason?.(instanceId, modelSlug)) {
       return null;
     }
-    const options = modelOptionsByInstance.get(instanceId);
+    const pool = poolByInstanceId.get(instanceId);
+    const autoRouted = pool !== undefined && accountChoiceForPool(pool) === "auto";
+    // Auto picks the account again for this model; a pinned account is the one shown.
+    const targetId =
+      (autoRouted
+        ? resolveAutoPoolTargetInstanceId({
+            poolItem: pool,
+            activeInstanceId: props.activeInstanceId,
+            model: modelSlug,
+            nowMs,
+            isLockedOut,
+          })
+        : undefined) ?? instanceId;
+    const options = modelOptionsByInstance.get(targetId);
     if (!options) {
       return null;
     }
-    const entry = instanceEntries.find((candidate) => candidate.instanceId === instanceId);
+    const entry = allInstanceEntries.find((candidate) => candidate.instanceId === targetId);
     if (!entry) {
       return null;
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
     if (!resolvedModel) return null;
     if (additive && onToggleModel) {
-      onToggleModel(instanceId, resolvedModel);
+      onToggleModel(targetId, resolvedModel);
+    } else if (onAccountRoutingChange) {
+      onInstanceModelChange(
+        targetId,
+        resolvedModel,
+        pool ? { mode: autoRouted ? "auto" : "pinned", poolId: pool.poolId } : null,
+      );
     } else {
-      onInstanceModelChange(instanceId, resolvedModel);
+      onInstanceModelChange(targetId, resolvedModel);
     }
     return resolvedModel;
   };
@@ -562,24 +672,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     terminalOpen: props.terminalOpen,
     modelPickerOpen: true,
   } as const;
-  const lockedProvider = props.lockedProvider;
-  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
   const canOpenProviderSetup = onOpenProviderSetup !== undefined;
 
   const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
-  const matchesLockedProvider = (
-    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
-  ): boolean => {
-    if (lockedProvider === null) return true;
-    if (entry.driverKind !== lockedProvider) return false;
-    if (!lockedContinuationGroupKey) return true;
-    return entry.continuationGroupKey === lockedContinuationGroupKey;
-  };
-
   const selectableUnavailableInstanceIds = (() => {
     const instanceIds = new Set<ProviderInstanceId>();
     if (activeInstanceHasSelectableUnavailableModel) {
-      instanceIds.add(props.activeInstanceId);
+      instanceIds.add(activeInstanceId);
     }
     if (canOpenProviderSetup) {
       for (const entry of instanceEntries) {
@@ -608,7 +707,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           !shouldIncludeModelPickerOption({
             entry,
             option: model,
-            activeInstanceId: props.activeInstanceId,
+            activeInstanceId,
             activeModel: activeModelSlug,
           })
         ) {
@@ -970,6 +1069,30 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     announce(gt`Model: ${{ name: name ?? selectedSlug }}`, "model-picker");
   };
 
+  const selectedPool =
+    isSearching || selectedInstanceId === "favorites"
+      ? undefined
+      : poolByInstanceId.get(selectedInstanceId);
+  const chooseAccount = (pool: ModelPickerPoolItem, choice: AccountChoice) => {
+    setAccountChoiceByPoolId((current) => new Map(current).set(pool.poolId, choice));
+    // Several models each keep the account they were picked on.
+    if (props.selectedModels !== undefined) return;
+    // A pool the thread does not use takes the choice with its next model pick.
+    if (poolByInstanceId.get(props.activeInstanceId) !== pool) return;
+    onAccountRoutingChange?.(
+      { mode: choice === "auto" ? "auto" : "pinned", poolId: pool.poolId },
+      resolvePoolTargetInstanceId({
+        poolItem: pool,
+        stripChoice: choice,
+        activeInstanceId: props.activeInstanceId,
+        model: activeModelSlug || undefined,
+        nowMs,
+        isLockedOut,
+      }),
+      activeModelSlug || undefined,
+    );
+  };
+
   return (
     // One provider, so moving between provider icons does not repeat the hover delay.
     <TooltipProvider>
@@ -997,7 +1120,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             selectedInstanceId={selectedInstanceId}
             onSelectInstance={handleSelectInstance}
             onFocusSearch={focusSearchInput}
-            instanceEntries={sidebarInstanceEntries}
+            instanceEntries={sidebarInstanceEntries.map((entry) => {
+              const pool = poolByInstanceId.get(entry.instanceId);
+              return pool ? { ...entry, displayName: pool.label } : entry;
+            })}
             badgeTextByInstanceId={badgeTextByInstanceId}
             showFavorites
             {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
@@ -1273,6 +1399,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
+            {selectedPool ? (
+              <ModelPickerAccounts
+                pool={selectedPool}
+                value={accountChoiceForPool(selectedPool)}
+                shownInstanceId={shownInstanceId(selectedPool.representative.instanceId)}
+                autoDisabled={!hasEligibleAutoMember(selectedPool, isLockedOut)}
+                model={activeModelSlug || undefined}
+                nowMs={nowMs}
+                isLockedOut={isLockedOut}
+                onValueChange={(choice) => chooseAccount(selectedPool, choice)}
+              />
+            ) : null}
             {props.listFooter}
           </div>
         </Combobox>

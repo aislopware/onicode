@@ -502,7 +502,12 @@ const SessionClaims = Schema.Struct({
   sid: AuthSessionId,
   sub: Schema.String,
   scopes: AuthEnvironmentScopes,
-  method: Schema.Literals(["browser-session-cookie", "bearer-access-token", "dpop-access-token"]),
+  // Sessions from versions that had only bearer tokens name no method.
+  method: Schema.Literals([
+    "browser-session-cookie",
+    "bearer-access-token",
+    "dpop-access-token",
+  ]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("bearer-access-token" as const))),
   jkt: Schema.optionalKey(Schema.String),
   rtc: Schema.optionalKey(RuntimeMode),
   /** Signed, so a client cannot shed its peer link's limits. */

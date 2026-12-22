@@ -434,7 +434,11 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
         { restore: true },
       );
       updateComposerDraftSettings(draftKey, {
-        ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
+        ...(kept.modelSelection !== undefined
+          ? { modelSelection: kept.modelSelection, accountRouting: kept.accountRouting }
+          : kept.accountRouting !== undefined
+            ? { accountRouting: kept.accountRouting }
+            : {}),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
@@ -541,7 +545,14 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       );
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
       updateComposerDraftSettings(draftKey, {
-        ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
+        ...(queuedMessage.modelSelection
+          ? {
+              modelSelection: queuedMessage.modelSelection,
+              accountRouting: queuedMessage.accountRouting,
+            }
+          : queuedMessage.accountRouting !== undefined
+            ? { accountRouting: queuedMessage.accountRouting }
+            : {}),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
         ...(queuedMessage.interactionMode
           ? { interactionMode: queuedMessage.interactionMode }
@@ -1012,6 +1023,9 @@ export function createThreadOutboxDelivery(): {
             idleCompaction: "onReturn",
           },
           modelSelection: sendSettings.modelSelection,
+          ...(queuedMessage.accountRouting !== undefined
+            ? { accountRouting: queuedMessage.accountRouting }
+            : {}),
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1053,6 +1067,9 @@ export function createThreadOutboxDelivery(): {
           attachments: prepared.attachments,
         },
         modelSelection: sendSettings.modelSelection,
+        ...(queuedMessage.accountRouting !== undefined
+          ? { accountRouting: queuedMessage.accountRouting }
+          : {}),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
@@ -1246,6 +1263,9 @@ export function createThreadOutboxDelivery(): {
           ),
           uploadedAttachments: prepared.attachments,
           modelSelection: sendSettings.modelSelection,
+          ...(queuedMessage.accountRouting !== undefined
+            ? { accountRouting: queuedMessage.accountRouting }
+            : {}),
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           workspaceMode: workspace.workspaceMode,

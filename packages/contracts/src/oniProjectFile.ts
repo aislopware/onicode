@@ -7,7 +7,8 @@ import type { ProjectScopedServerSettingKey, ServerSettings } from "./settings.t
 
 export const ONICODE_PROJECT_FILE_NAME = "onicode.json";
 
-export const ONICODE_PROJECT_FILE_SCHEMA_URL = "https://t3.codes/schema/onicode.json";
+export const ONICODE_PROJECT_FILE_SCHEMA_URL =
+  "https://github.com/aislopware/onicode/schema/onicode.json";
 
 const ONICODE_PROJECT_FILE_PATH_MAX_LENGTH = 512;
 const ONICODE_PROJECT_FILE_COMMAND_MAX_LENGTH = 4096;

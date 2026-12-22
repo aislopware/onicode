@@ -4,20 +4,13 @@ Onicode clients and servers can run on different machines and must share a compa
 
 ## Update everything at once
 
-The desktop app and servers running as a Onicode background service download updates for their current track in advance. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day.
+The desktop app and servers running as a Onicode background service download updates in advance. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. On a connection Windows or NetworkManager marks as metered, the desktop app shows the update as ready to download and waits for you to click it.
 
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
 
 - Hover to preview what will update; click while running to view per-machine progress or retry failures.
 - Confirmation dialogs show which machines are skipped (offline or manual-only) and how many active threads will pause/resume.
 - Choose **Later** on the desktop restart countdown to restart when ready.
-
-## Switch between Stable and Nightly
-
-In the desktop app, change **Settings → About → Update track** to switch connected machines together.
-
-- Moving a background service to an older Stable release requires running `onicode update --channel stable --allow-downgrade` on that host.
-- A switch is blocked if the machine's database has schema changes the target track doesn't support yet. macOS desktop apps must switch on that Mac.
 
 ## Continue threads after restarts
 
@@ -29,12 +22,11 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 ## Update a connected server manually
 
-| Situation                           | Action                                                                                                |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
-| Installed `onicode` CLI                  | Run `onicode update <version>` on the host (then `onicode service restart` if you declined the restart prompt). |
-| `npx` server                        | Stop the server and relaunch with `npx onicode@<version>` and your usual flags.                            |
-| Package manager (Nix, AUR)          | Update via your package manager.                                                                      |
+| Situation                           | Action                                                                                                          |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).                  |
+| Installed `onicode` CLI             | Run `onicode update <version>` on the host (then `onicode service restart` if you declined the restart prompt). |
+| `npx` server                        | Stop the server and relaunch with `npx onicode@<version>` and your usual flags.                                 |
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
 
@@ -57,5 +49,4 @@ Turn on **Automatically update provider CLIs** in **Settings → Providers → A
   1. Stop the service: `systemctl --user stop onicode`.
   2. Copy the database file that the message names, with any `-wal` and `-shm` files beside it. For the default Onicode home: `mkdir -m 700 ~/oni-backup && cp ~/.onicode/userdata/statev2.sqlite* ~/oni-backup/`. Versions before 0.1.0 use `state.sqlite` instead of `statev2.sqlite`.
   3. Run the command from the message (`onicode update --yes --base-dir <Onicode home>`). It returns right away and the service finishes the upgrade; follow "Upgrading database (N of M)" in `userdata/logs/boot-service.log` in that Onicode home. If the upgrade is interrupted, finished steps are kept and only the interrupted one starts over. Later updates can run from the app again, however long the database upgrade takes.
-- **macOS Alpha → Beta**: Open `/Applications/Onicode (Beta).app` manually and re-pin it to the Dock.
 - **Desktop won't start?** If the recovery window reports an incompatible migration history, use the build that last wrote to the database or install a compatible update. Select **Update** if available or **Copy details** for a bug report.

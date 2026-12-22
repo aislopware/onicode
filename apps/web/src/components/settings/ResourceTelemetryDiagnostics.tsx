@@ -1164,7 +1164,9 @@ function ResourceTelemetryDiagnosticsBody({
               icon={<HardDriveIcon className="size-3.5" />}
               label={gt`Read throughput`}
               value={allOni ? formatRate(allOni.ioReadBytesPerSecond) : "..."}
-              detail={allOni ? gt`${{ bytes: formatBytes(allOni.ioReadBytes) }} observed` : undefined}
+              detail={
+                allOni ? gt`${{ bytes: formatBytes(allOni.ioReadBytes) }} observed` : undefined
+              }
             />
             <IconStat
               icon={<DatabaseIcon className="size-3.5" />}

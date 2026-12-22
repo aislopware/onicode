@@ -200,6 +200,7 @@ export function SettingsProviderPoolRouteScreen({
 
   const dispatchMutation = (mutation: ProviderPoolMutationInput) => {
     if (!canWriteSettings || !environmentId || serverConfig === null) return;
+    // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
     const clientOpId = `mobile-pool-op-${Date.now()}-${++opSeqRef.current}`;
     const readLatestServerPools = () =>
       registry.get(environmentServerConfigsAtom).get(environmentId)?.settings.providerPools ??

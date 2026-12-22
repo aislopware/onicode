@@ -6,7 +6,7 @@ import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, type ReactNode, useState } from "react";
-import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { msg, type Msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -16,9 +16,12 @@ import {
   allowsPreviewTunnel,
   isManagedSettingPath,
   type AuthClientSession,
+  AuthSettingsWriteScope,
+  TAILNET_APP_CAPABILITY,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
   type AdvertisedEndpoint,
+  type DesktopServerExposureMode,
   type DesktopServerExposureState,
   type DesktopWslState,
   EnvironmentId,
@@ -52,6 +55,8 @@ import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { PublicAccessSettings } from "./PublicAccessSettings";
+import { RemoteDesktopHostSettings } from "./RemoteDesktopHostSettings";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { textDirection } from "~/textDirection";
@@ -147,6 +152,7 @@ import {
 import {
   AdvertisedEndpointListRow,
   AuthorizedClientsHeaderAction,
+  clientSessionLabel,
   NetworkAccessDescription,
   PairingClientsList,
 } from "./AuthorizedClientsSettings";
@@ -171,6 +177,41 @@ const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 // Colons are invalid in distro names, keeping picker sentinels collision-free.
 const BACKEND_VALUE_DEFAULT_WSL = "backend:default-wsl";
 const BACKEND_VALUE_WSL_OFF = "backend:wsl-off";
+
+const NETWORK_ACCESS_MODES: Record<
+  DesktopServerExposureMode,
+  {
+    readonly label: string | Msg;
+    readonly confirmTitle: string;
+    readonly confirmDescription: string;
+    readonly confirmAction: string;
+  }
+> = {
+  "local-only": {
+    label: msg({ context: "network access mode" })`Off`,
+    confirmTitle: msg("Turn off network access?"),
+    confirmDescription: msg(
+      "Devices connected over your local network or tailnet will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. Onicode will restart.",
+    ),
+    confirmAction: msg("Restart and turn off"),
+  },
+  "tailnet-only": {
+    label: msg("Tailnet only"),
+    confirmTitle: msg("Allow tailnet access only?"),
+    confirmDescription: msg(
+      "Only devices on your tailnet can connect; your local network can't. Pair devices or turn on Tailscale sign-in to give them access. Onicode will restart.",
+    ),
+    confirmAction: msg("Restart and apply"),
+  },
+  "network-accessible": {
+    label: msg("LAN and tailnet"),
+    confirmTitle: msg("Allow LAN and tailnet access?"),
+    confirmDescription: msg(
+      "Let your other devices connect over your local network and tailnet. Pair devices to give them access. Onicode will restart.",
+    ),
+    confirmAction: msg("Restart and apply"),
+  },
+};
 
 // Subscribes on its own so desktop download progress does not re-render the page.
 function LocalVersionStatusLabel() {
@@ -450,6 +491,7 @@ function ConnectionsSettingsContent({
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
   const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
+  const canWriteSettings = useEnvironmentScope(accessEnvironmentId, AuthSettingsWriteScope);
   const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
   const showsAccess = view === "access";
@@ -508,7 +550,7 @@ function ConnectionsSettingsContent({
     );
   })();
   const isLocalBackendNetworkAccessible = desktopBridge
-    ? desktopServerExposureState?.mode === "network-accessible"
+    ? desktopServerExposureState !== null && desktopServerExposureState.mode !== "local-only"
     : isServerNetworkAccessible({
         authPolicy: currentAuthPolicy,
         directEndpoints: accessEnvironment?.serverConfig?.directEndpoints,
@@ -527,7 +569,7 @@ function ConnectionsSettingsContent({
     isTailscaleServePortValid,
   );
 
-  const handleDesktopServerExposureChange = async (checked: boolean) => {
+  const handleDesktopServerExposureChange = async (mode: DesktopServerExposureMode) => {
     if (
       !desktopBridge ||
       primaryEnvironmentId === null ||
@@ -537,7 +579,7 @@ function ConnectionsSettingsContent({
     setIsUpdatingDesktopServerExposure(true);
     setDesktopServerExposureMutationError(null);
     try {
-      await desktopBridge.setServerExposureMode(checked ? "network-accessible" : "local-only");
+      await desktopBridge.setServerExposureMode(mode);
       refreshDesktopNetworkAccessState();
       setPendingDesktopServerExposureMode(null);
       setIsUpdatingDesktopServerExposure(false);
@@ -561,8 +603,7 @@ function ConnectionsSettingsContent({
 
   const handleConfirmDesktopServerExposureChange = () => {
     if (pendingDesktopServerExposureMode === null) return;
-    const checked = pendingDesktopServerExposureMode === "network-accessible";
-    void handleDesktopServerExposureChange(checked);
+    void handleDesktopServerExposureChange(pendingDesktopServerExposureMode);
   };
 
   const handleConfirmTailscaleServeSetup = async () => {
@@ -882,15 +923,35 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     setDefaultAdvertisedEndpointKey(endpointDefaultPreferenceKey(endpoint));
   };
 
-  const renderNetworkAccessToggle = () => (
-    <Switch
-      checked={desktopServerExposureState?.mode === "network-accessible"}
-      disabled={!desktopServerExposureState || isUpdatingDesktopServerExposure}
-      onCheckedChange={(checked) => {
-        setPendingDesktopServerExposureMode(checked ? "network-accessible" : "local-only");
+  const renderNetworkAccessSelect = () => (
+    <Select
+      value={desktopServerExposureState?.mode ?? null}
+      onValueChange={(mode) => {
+        if (mode !== null && mode !== desktopServerExposureState?.mode) {
+          setPendingDesktopServerExposureMode(mode);
+        }
       }}
-      aria-label={gt`Enable network access`}
-    />
+    >
+      <SelectTrigger
+        size="sm"
+        className="w-full sm:w-40"
+        aria-label={gt`Network access`}
+        disabled={!desktopServerExposureState || isUpdatingDesktopServerExposure}
+      >
+        <SelectValue>
+          {(mode: DesktopServerExposureMode | null) =>
+            mode === null ? gt`Loading...` : m(NETWORK_ACCESS_MODES[mode].label)
+          }
+        </SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        {(["local-only", "tailnet-only", "network-accessible"] as const).map((mode) => (
+          <SelectItem hideIndicator key={mode} value={mode}>
+            {m(NETWORK_ACCESS_MODES[mode].label)}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
   const renderEndpointRows = () =>
     isAdvertisedEndpointListExpanded
@@ -1246,7 +1307,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <span className="block text-destructive">{desktopServerExposureError}</span>
         ) : null
       }
-      control={renderNetworkAccessToggle()}
+      control={renderNetworkAccessSelect()}
       managed={isLocalBackendNetworkAccessible ? undefined : remoteClientsDenial}
     />
   );
@@ -1290,6 +1351,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   );
 
   const accessServerConfig = accessEnvironment?.serverConfig ?? null;
+  const renderTailnetSignInRow = () => (
+    <SettingsRow
+      title={searchableSetting("tailnet-sign-in").title}
+      description={gt`Devices signed in to Tailscale as this machine's user, and devices your tailnet policy grants ${{ capability: TAILNET_APP_CAPABILITY }}, connect without a pairing code.`}
+      control={
+        <Switch
+          checked={accessServerConfig?.settings.tailnetSignIn ?? false}
+          disabled={!canWriteAccess || !canWriteSettings}
+          onCheckedChange={(checked) => updateAccessSettings({ tailnetSignIn: checked })}
+          aria-label={gt`Enable Tailscale sign-in`}
+        />
+      }
+    />
+  );
   const renameDialog = renameEnvironment ? (
     <RenameEnvironmentDialog
       open
@@ -1437,6 +1512,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
+            {accessServerConfig !== null ? renderTailnetSignInRow() : null}
             {canReadRelay || canManageRelay ? (
               <CloudLinkRow
                 environmentId={accessEnvironmentId}
@@ -1453,7 +1529,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               />
             ) : null}
             {isPrimaryAccess && accessEnvironment ? (
-              <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
+              <LocalEnvironmentMcpUrlRow
+                environmentId={accessEnvironment.environmentId}
+                entry={accessEnvironment.entry}
+              />
             ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow
@@ -1488,6 +1567,24 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               </details>
             ) : null}
           </SettingsSection>
+
+          {accessServerConfig !== null ? (
+            <PublicAccessSettings environmentId={accessEnvironmentId} />
+          ) : null}
+
+          {isPrimaryAccess && desktopBridge?.remoteDesktop ? (
+            <RemoteDesktopHostSettings
+              bridge={desktopBridge.remoteDesktop}
+              clientLabels={
+                new Map(
+                  desktopClientSessions.map((session) => [
+                    session.sessionId,
+                    clientSessionLabel(session),
+                  ]),
+                )
+              }
+            />
+          ) : null}
 
           {canReadAccess || canWriteAccess ? (
             <FoldedSettingsSection
@@ -1568,14 +1665,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             <AlertDialogPopup>
               <AlertDialogHeader>
                 <AlertDialogTitle>
-                  {pendingDesktopServerExposureMode === "network-accessible"
-                    ? gt`Enable network access?`
-                    : gt`Disable network access?`}
+                  {pendingDesktopServerExposureMode
+                    ? m(NETWORK_ACCESS_MODES[pendingDesktopServerExposureMode].confirmTitle)
+                    : null}
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  {pendingDesktopServerExposureMode === "network-accessible"
-                    ? gt`Let your other devices connect to Onicode over the network. Pair devices to give them access. Onicode will restart.`
-                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. Onicode will restart.`}
+                  {pendingDesktopServerExposureMode
+                    ? m(NETWORK_ACCESS_MODES[pendingDesktopServerExposureMode].confirmDescription)
+                    : null}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1600,9 +1697,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   <span className="[text-box:trim-both_cap_alphabetic]">
                     {isUpdatingDesktopServerExposure
                       ? gt`Restarting…`
-                      : pendingDesktopServerExposureMode === "network-accessible"
-                        ? gt`Restart and enable`
-                        : gt`Restart and disable`}
+                      : pendingDesktopServerExposureMode
+                        ? m(NETWORK_ACCESS_MODES[pendingDesktopServerExposureMode].confirmAction)
+                        : null}
                   </span>
                 </Button>
               </AlertDialogFooter>

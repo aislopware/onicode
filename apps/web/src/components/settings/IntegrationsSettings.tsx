@@ -4,6 +4,8 @@ import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
+import { BrowserUseSettings } from "./BrowserUseSettings";
+import { ComputerAccessSettings } from "./ComputerAccessSettings";
 import {
   AuthSettingsWriteScope,
   BrowserImportFailureReason,
@@ -886,7 +888,7 @@ function DeviceIntegrationSettings() {
       </SettingsSection>
       <DeviceSourcesSettings
         supportsEas={state.supportsEasHosts === true}
-        supportsSimlock={state.supportsSimlockHosts === true}
+        supportsFarm={state.supportsFarmHosts === true}
       />
     </>
   );
@@ -1694,6 +1696,7 @@ export function BrowserSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
+        <BrowserUseSettings />
       </SettingsSection>
       <SettingsSection id="browser" title={gt`Browsing`}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
@@ -1731,6 +1734,7 @@ export function DevicesSettingsPanel() {
   return (
     <SettingsPageContainer>
       <DeviceIntegrationSettings />
+      <ComputerAccessSettings />
     </SettingsPageContainer>
   );
 }

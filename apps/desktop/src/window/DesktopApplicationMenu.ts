@@ -13,6 +13,7 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as DesktopCrashReporting from "../app/DesktopCrashReporting.ts";
 import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -207,6 +208,8 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronApp = yield* ElectronApp.ElectronApp;
   const clientSettings = yield* Effect.serviceOption(DesktopClientSettings.DesktopClientSettings);
+  // Builds without a Sentry project have nowhere to send a report.
+  const bugReportsAvailable = (yield* DesktopCrashReporting.DesktopCrashReporting).available;
   const context = yield* Effect.context<DesktopApplicationMenuRuntimeServices>();
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
@@ -242,6 +245,9 @@ export const make = Effect.gen(function* () {
     };
     const settingsClick = () => {
       runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
+    };
+    const reportBugClick = () => {
+      runMenuEffect("report-bug", dispatchMenuAction("report-bug"));
     };
     const pasteAsTextClick = (
       _item: Electron.MenuItem,
@@ -473,6 +479,12 @@ export const make = Effect.gen(function* () {
         role: "help",
         label: m(msg({ context: "menu bar title" })`Help`),
         submenu: [
+          ...(bugReportsAvailable
+            ? [
+                { label: m(msg("Report a Bug…")), click: reportBugClick },
+                { type: "separator" as const },
+              ]
+            : []),
           {
             label: m(msg("Check for Updates...")),
             click: checkForUpdatesClick,

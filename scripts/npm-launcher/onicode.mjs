@@ -75,12 +75,14 @@ async function download(url, file) {
   return hash.digest("hex");
 }
 
-const executable = (dir) => path.join(dir, process.platform === "win32" ? "onicode.exe" : "onicode");
+const executable = (dir) =>
+  path.join(dir, process.platform === "win32" ? "onicode.exe" : "onicode");
 
 async function install(dir, key) {
   const archive = `oni-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
   const base = (
-    process.env.ONICODE_RELEASE_BASE_URL || "https://github.com/aislopware/onicode/releases/download"
+    process.env.ONICODE_RELEASE_BASE_URL ||
+    "https://github.com/aislopware/onicode/releases/download"
   ).replace(/\/+$/, "");
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;

@@ -4,6 +4,7 @@ import {
   AuthAccessWriteScope,
   AuthStandardClientScopes,
   AuthGrantScope,
+  AuthTailnetIdentityTokenType,
   EnvironmentAuthInvalidError,
   type EnvironmentAuthCredentialFailureReason,
   type EnvironmentAuthInvalidReason,
@@ -40,7 +41,8 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
-import { deriveAuthClientMetadata } from "./utils.ts";
+import { deriveAuthClientMetadata, readRequestSocketPeer } from "./utils.ts";
+import * as TailnetAccess from "../tailnet/TailnetAccess.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -296,6 +298,7 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    const tailnet = yield* TailnetAccess.TailnetAccess;
 
     return handlers
       .handle(
@@ -432,19 +435,32 @@ export const layer = HttpApiBuilder.group(
                 proof.consume,
               );
             }
+            const client = deriveAuthClientMetadata({
+              request,
+              presented: {
+                ...(args.payload.client_label ? { label: args.payload.client_label } : {}),
+                ...(args.payload.client_device_type
+                  ? { deviceType: args.payload.client_device_type }
+                  : {}),
+                ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
+              },
+            });
+            if (args.payload.subject_token_type === AuthTailnetIdentityTokenType) {
+              return yield* tailnet
+                .signIn({ peer: readRequestSocketPeer(request.source), client })
+                .pipe(
+                  Effect.catchTags({
+                    TailnetSignInRefusedError: (refusal) =>
+                      Effect.logInfo("tailnet sign-in refused", { reason: refusal.reason }).pipe(
+                        Effect.andThen(failEnvironmentAuthInvalid("tailnet_identity_refused")),
+                      ),
+                  }),
+                );
+            }
             return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
               args.payload.subject_token,
               requestedScopes,
-              deriveAuthClientMetadata({
-                request,
-                presented: {
-                  ...(args.payload.client_label ? { label: args.payload.client_label } : {}),
-                  ...(args.payload.client_device_type
-                    ? { deviceType: args.payload.client_device_type }
-                    : {}),
-                  ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
-                },
-              }),
+              client,
               proof
                 ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
                 : undefined,

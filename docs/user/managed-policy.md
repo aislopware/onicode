@@ -23,8 +23,7 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
   },
   "limits": {
     "maxRuntimeMode": "auto-accept-edits",
-    "clients": ["desktop", "local-browser"],
-    "telemetry": false
+    "clients": ["desktop", "local-browser"]
   }
 }
 ```
@@ -35,11 +34,11 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 
 Use **one** source per machine (having both a native policy and a policy file prevents Onicode from starting):
 
-| OS          | Native policy                                                                     | Policy file (admin-writable only)                 |
-| ----------- | --------------------------------------------------------------------------------- | ------------------------------------------------- |
-| **macOS**   | Device configuration profile for `dev.aislopware.onicode`                             | `/Library/Application Support/Onicode/policy.json` |
+| OS          | Native policy                                                                      | Policy file (admin-writable only)                  |
+| ----------- | ---------------------------------------------------------------------------------- | -------------------------------------------------- |
+| **macOS**   | Device configuration profile for `dev.aislopware.onicode`                          | `/Library/Application Support/Onicode/policy.json` |
 | **Windows** | GPO template or `Policy` (`REG_SZ`) under `HKLM\SOFTWARE\Policies\Onicode\Onicode` | `C:\Program Files\Onicode\policy.json`             |
-| **Linux**   | —                                                                                 | `/etc/onicode/policy.json`                         |
+| **Linux**   | —                                                                                  | `/etc/onicode/policy.json`                         |
 
 - **macOS profile**: Generate `macos/onicode.mobileconfig` with `onicode policy templates <dir> --policy policy.json` (or `plutil -convert xml1 -o dev.aislopware.onicode.plist policy.json`). Deploy as a single device profile (profiles cannot represent `null`; use a policy file if needed).
 - **Windows GPO**: Generate `windows/onicode.admx` and `windows/en-US/onicode.adml` with `onicode policy templates <dir>`, import into `PolicyDefinitions`/Intune under **Computer Configuration → Administrative Templates → Onicode**, set **Organization**, run `gpupdate /target:computer /force`, and restart Onicode.
@@ -75,12 +74,10 @@ Key constraints:
   "limits": {
     "maxRuntimeMode": "auto-accept-edits",
     "clients": ["desktop"],
-    "connect": false,
     "webhookTasks": false,
     "browserCookieImport": false,
     "previewTunnel": false,
     "worktreeLayoutCommands": false,
-    "telemetry": false,
     "providers": {
       "allowedDrivers": ["claudeAgent", "codex"],
       "instances": {
@@ -101,12 +98,11 @@ Key constraints:
 
 When `maxRuntimeMode` is set, users cannot modify provider launch settings (`binaryPath`, `launchArgs`, config home, or env vars)—pin required values (including absolute `binaryPath`s so user `PATH` entries can't shadow them) in `providers.instances`. Leave `acpRegistry` out of `allowedDrivers` if you don't want users adding arbitrary ACP Registry agents.
 
-### Clients and T3 Connect
+### Clients
 
 `clients` allows any subset of `desktop`, `local-browser`, and `remote` (keep `desktop` on desktop machines).
 
-- Omitting `remote` restricts the server to loopback, revokes paired devices, disables LAN/Tailscale Serve/T3 Connect, and refuses startup if a Tailscale Serve route still forwards to Onicode (or if a legacy service has LAN enabled—run `onicode up --no-lan`).
-- Set `"connect": false` to disable T3 Connect while allowing LAN/Tailscale remote access.
+- Omitting `remote` restricts the server to loopback, revokes paired devices, disables LAN, Tailscale Serve and [public access](./remote-access.md#public-access), and refuses startup if a Tailscale Serve route still forwards to Onicode (or if a legacy service has LAN enabled—run `onicode up --no-lan`).
 
 ### Other capabilities
 
@@ -115,7 +111,6 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 - `previewTunnel: false`: Disables remote `localhost` tunneling and port forwarding (streams tabs instead).
 - `worktreeLayoutCommands: false`: Disables `onicode.json` `worktreeLayout` `create`/`remove` commands.
 - `linkedEnvironments: false`: Disables [linked environments](remote-access.md), including existing links: Onicode stops reading, waiting on, or interrupting threads through them and stops checking whether linked machines are reachable. Users can still unlink and revoke access. Policies that lock the older `linkedEnvironmentsEnabled` setting to `false` keep working and mean the same.
-- `telemetry: false`: Disables product usage data and relay tracing for the server, desktop app, and server-opened browsers (does not control `app.t3.codes` or mobile).
 
 ### Providers
 
@@ -125,8 +120,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 ### Updates
 
 - `mode`: `"auto"` or `"off"` (when updates are managed externally).
-- `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `oni-*` archives and `SHA256SUMS` under `v<version>/`).
-- `allowNightly: false`: Disables the nightly channel.
+- `feedUrl`: Custom update mirror. The desktop update files (`latest*.yml`, copied from Onicode's update feeds) and installers go at the root; the `oni-*` archives and `SHA256SUMS` of a GitHub release go under `v<version>/`.
 
 ## What a policy does not cover
 

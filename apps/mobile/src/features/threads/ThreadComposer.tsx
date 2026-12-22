@@ -62,6 +62,7 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import {
   type ComposerDraftInsertion,
   captureComposerDraftInsertion,
@@ -345,6 +346,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     text: draftMessage,
     attachments: draftAttachments,
     context: draftContext,
+    accountRouting: draftAccountRouting,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
   const ownsActiveDraft = () =>
@@ -869,6 +871,30 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         option.selection.instanceId === currentModelSelection.instanceId &&
         option.selection.model === currentModelSelection.model,
     ) ?? null;
+  const effectiveAccountRouting =
+    draftAccountRouting !== undefined
+      ? draftAccountRouting
+      : (props.selectedThread.accountRouting ?? null);
+  const activePool = props.serverConfig
+    ? findPoolForInstance(
+        resolveEffectiveProviderPools({
+          settings: props.serverConfig.settings,
+          providers: props.serverConfig.providers,
+          projectId: props.selectedThread.projectId,
+        }),
+        currentModelSelection.instanceId,
+      )
+    : undefined;
+  const isAutoInActivePool =
+    activePool !== undefined &&
+    activePool.members.length >= 2 &&
+    ((effectiveAccountRouting?.mode === "auto" &&
+      effectiveAccountRouting.poolId === activePool.poolId) ||
+      (activePool.mode !== "manual" &&
+        !(
+          effectiveAccountRouting?.mode === "pinned" &&
+          effectiveAccountRouting.poolId === activePool.poolId
+        )));
   const openSettings = () => {
     settingsSheetPresentation.open();
   };
@@ -952,6 +978,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         prompt={draftMessage}
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
+        hideInstanceBadge={isAutoInActivePool}
         onPress={openSettings}
       />
     </View>

@@ -141,13 +141,17 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       }),
       Effect.timeoutOrElse({
         duration: RELEASE_INDEX_TIMEOUT,
-        orElse: () => Effect.fail(new CliUpdateError({ reason: "Timed out listing onicode releases." })),
+        orElse: () =>
+          Effect.fail(new CliUpdateError({ reason: "Timed out listing onicode releases." })),
       }),
     );
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
         (cause) =>
-          new CliUpdateError({ reason: "The onicode release index had an unexpected shape.", cause }),
+          new CliUpdateError({
+            reason: "The onicode release index had an unexpected shape.",
+            cause,
+          }),
       ),
     );
     const version = newestCliReleaseVersion(releases, channel, {
@@ -227,7 +231,10 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
         (cause) =>
-          new CliUpdateError({ reason: `Could not record the onicode launcher at ${launcher}.`, cause }),
+          new CliUpdateError({
+            reason: `Could not record the onicode launcher at ${launcher}.`,
+            cause,
+          }),
       ),
     );
 

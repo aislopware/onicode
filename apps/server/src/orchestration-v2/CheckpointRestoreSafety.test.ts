@@ -765,7 +765,9 @@ it.effect.each([
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const worktreePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-restore-child-" });
+    const worktreePath = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "oni-restore-child-",
+    });
     const projectId = ProjectId.make("restore-project");
     const parentId = ThreadId.make("restore-parent");
     const childId = ThreadId.make("restore-child");

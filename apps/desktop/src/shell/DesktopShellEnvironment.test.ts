@@ -195,7 +195,8 @@ describe("DesktopShellEnvironment", () => {
           "/tmp/.mount_T3-Codold123/usr/bin:/launcher/bin:/opt/onicode.AppDir/usr/bin";
         const cachedPath = "/cached/bin:/tmp/.mount_T3-Codcache1/usr/bin";
         const discoveredPath = "/fresh/bin:/tmp/.mount_T3-Codprobe1/usr/bin";
-        const retainedPath = "/tmp/tools:/tmp/.mount_Other123/usr/bin:/opt/onicode.AppDir-backup/bin";
+        const retainedPath =
+          "/tmp/tools:/tmp/.mount_Other123/usr/bin:/opt/onicode.AppDir-backup/bin";
         const cleanInherited = scrub
           ? `/launcher/bin${runtime.APPDIR ? "" : ":/opt/onicode.AppDir/usr/bin"}`
           : inheritedPath;

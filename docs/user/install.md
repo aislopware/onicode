@@ -20,11 +20,11 @@ curl -fsSL https://raw.githubusercontent.com/aislopware/onicode/main/scripts/ins
 irm https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.ps1 | iex
 ```
 
-Set `ONICODE_CHANNEL=nightly` for nightly builds or `ONICODE_VERSION=<ver>` to pin a version. To try once without installing, run `npx onicode@latest` (requires Node.js; always runs the latest stable release).
+Set `ONICODE_VERSION=<ver>` to pin a version. To try once without installing, run `npx onicode@latest` (requires Node.js; always runs the latest stable release).
 
-| Task                          | Command                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------- |
-| Start server and open web app | `onicode` (or `onicode ./my-project`)                                             |
+| Task                          | Command                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| Start server and open web app | `onicode` (or `onicode ./my-project`)                                        |
 | Start server without browser  | `onicode serve`                                                              |
 | Set up remote access          | `onicode up` ([Remote access](./remote-access.md))                           |
 | Run in the background         | `onicode service install` ([Background service](./background-service.md))    |
@@ -46,22 +46,68 @@ node apps/server/dist/bin.mjs
 
 ## Desktop app
 
-Choose your installer on the [download page](https://github.com/aislopware/onicode/blob/main/docs/user/install.md) or install via a package manager:
+Download the installer for your platform:
 
-| Platform                | Command                                                          |
-| ----------------------- | ---------------------------------------------------------------- |
-| macOS                   | `brew install --cask onicode`                                    |
-| Windows                 | `winget install Onicode.Onicode` or `scoop install extras/onicode` |
-| Debian / Ubuntu         | `sudo apt install ./Onicode-*.deb`                               |
-| Arch Linux              | `yay -S onicode-bin` (or `yay -S onicode-nightly-bin`)             |
-| Nix (flakes, Nix 2.30+) | `nix profile add github:NixOS/nixpkgs/nixos-unstable#onicode`     |
+| Platform       | Download                                                                                                          |
+| -------------- | ----------------------------------------------------------------------------------------------------------------- |
+| macOS          | [Onicode for Mac](https://updates.jmango360.dev/feeds/59625ece-aea5-49b4-8978-1f045f907d92/macos/latest/download) |
+| Linux AppImage | [AppImage](https://updates.jmango360.dev/feeds/59625ece-aea5-49b4-8978-1f045f907d92/linux/latest/download)        |
+| Debian, Ubuntu | [.deb](https://updates.jmango360.dev/feeds/59625ece-aea5-49b4-8978-1f045f907d92/linux/latest/download?format=deb) |
+| Windows        | [Installer](https://updates.jmango360.dev/feeds/59625ece-aea5-49b4-8978-1f045f907d92/windows/latest/download)     |
 
 If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
 
-- **Ubuntu and Debian**: Install the `.deb` package. Onicode asks for your password when it installs an update.
-- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./Onicode-*.AppImage && ./Onicode-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
-- **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
-- **NixOS / Home Manager**: Add `pkgs.onicode` to `environment.systemPackages` or `home.packages` (`onicode-desktop` launches the app; `onicode` is included). Update via Nix rather than the in-app updater.
+macOS scans each new program before it first runs, so agents that build or
+download programs can keep XProtect busy and use a lot of CPU. To skip those
+scans for agents the desktop app runs on this Mac, choose **Allow** on the Welcome
+page or next to **Developer Tools access** in **Settings → About**, then drag Onicode
+into the list. If Privacy & Security has no Developer Tools entry, run
+`spctl developer-mode enable-terminal` in Terminal once and try again. The grant
+does not cover the background service or Onicode servers on other machines.
+
+### Linux
+
+To launch the AppImage, open a terminal in its download folder. Replace
+`Onicode.AppImage` below with the exact filename you downloaded:
+
+```bash
+chmod +x ./Onicode.AppImage
+./Onicode.AppImage
+```
+
+After its first update, the AppImage is named `Onicode.AppImage` (`Onicode-arm64.AppImage`
+on ARM) in the same folder and keeps that name through later updates. Point
+launchers and shortcuts there; the downloaded filename keeps working as a link to it.
+Extracted AppImage copies cannot update themselves — if you extracted the app,
+point your shortcut to the original AppImage or install the `.deb` on Debian or Ubuntu.
+
+On Debian and Ubuntu, add Onicode's APT repository once, and `apt upgrade` keeps
+it current with the rest of the system:
+
+```bash
+sudo install -d /etc/apt/keyrings
+sudo curl -fsSLo /etc/apt/keyrings/onicode.asc https://onicode-apt.jmango360.dev/key.asc
+echo "deb [signed-by=/etc/apt/keyrings/onicode.asc] https://onicode-apt.jmango360.dev latest main" |
+  sudo tee /etc/apt/sources.list.d/onicode.list
+sudo apt update && sudo apt install onicode
+```
+
+To install a downloaded `.deb` without the repository, run
+`sudo apt install ./onicode_*.deb`. Either way the app also updates itself like
+the AppImage and asks for your password to install each update. If your desktop
+has no password prompt, that update fails; run `sudo apt upgrade` with the
+repository added, or download the new `.deb` and install it the same way.
+
+### Windows
+
+Run the downloaded installer. It installs Onicode for your user, with no
+administrator prompt, and the app updates itself from then on. The installer is
+not code-signed, so Windows SmartScreen may say it protected your PC: choose
+**More info**, then **Run anyway**.
+
+To run agents and projects in WSL, choose a distro in **Settings → Sharing &
+access**, and install the provider CLIs inside that distro. Onicode installs its
+own server runtime there; the first launch after an app update takes longer.
 
 ### The `onicode` command
 
@@ -75,10 +121,16 @@ Select a WSL distro in **Settings → Sharing & access** to run agents and proje
 
 ## Mobile app
 
-Install from the [App Store](https://apps.apple.com/us/app/onicode-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=dev.aislopware.onicode) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
+The iOS and Android apps are not distributed publicly. Build one for your own phone from
+source, following [Onicode Mobile](../../apps/mobile/README.md#your-own-app). The phone connects
+to a server on another machine. Follow [remote access](./remote-access.md) to link it with a
+pairing URL.
 
-- Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/aislopware/onicode/releases?q=android-beta-).
-- If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
+If the app crashes during launch, open Settings → Diagnostics on the next launch
+that succeeds. It lists startup crashes from the last 7 days with the error and
+component stack that platform crash reports leave out. Copy the report and paste it
+into a GitHub issue. Error messages can quote values from the app, so read it over
+before sharing.
 
 ## Providers
 
@@ -109,8 +161,8 @@ If a working CLI times out during Onicode's readiness check, increase its probe 
 ONICODE_CODEX_PROBE_TIMEOUT_MS=60000 ONICODE_CLAUDE_PROBE_TIMEOUT_MS=60000 onicode serve
 ```
 
-| Provider     | Environment variable                   |
-| ------------ | -------------------------------------- |
+| Provider     | Environment variable                    |
+| ------------ | --------------------------------------- |
 | Codex        | `ONICODE_CODEX_PROBE_TIMEOUT_MS`        |
 | Claude       | `ONICODE_CLAUDE_PROBE_TIMEOUT_MS`       |
 | Grok Build   | `ONICODE_CURSOR_PROBE_TIMEOUT_MS`       |

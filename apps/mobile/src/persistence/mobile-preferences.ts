@@ -25,6 +25,7 @@ import {
   ProjectId,
   type ProviderInstanceId,
   PullRequestMergeMethod,
+  PushDevicePreferences,
   type SidebarProjectGroupingMode,
 } from "@onicode/contracts";
 import { ToolCallVisibility } from "@onicode/contracts/settings";
@@ -125,6 +126,16 @@ export type PullRequestActivityVisibility = typeof PullRequestActivityVisibility
 const isThreadListFilters = Schema.is(ThreadListFilters);
 const isPullRequestActivityVisibility = Schema.is(PullRequestActivityVisibility);
 const isWorkspaceSelections = Schema.is(WorkspaceSelections);
+
+/** Push alerts and agent activity for this device, sent to every environment it registers with. */
+export const AgentNotificationPreferences = Schema.Struct({
+  enabled: Schema.Boolean,
+  ...PushDevicePreferences.fields,
+  /** The environment whose card shows them all; absent for the first saved, null for one each. */
+  activityHub: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export type AgentNotificationPreferences = typeof AgentNotificationPreferences.Type;
+const isAgentNotificationPreferences = Schema.is(AgentNotificationPreferences);
 const isPullRequestListPreferences = Schema.is(PullRequestListPreferences);
 const ThreadProject = Schema.Struct({
   environmentId: Schema.NonEmptyString,
@@ -218,6 +229,11 @@ export interface Preferences {
   readonly workspaceSelections?: WorkspaceSelections;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
+  readonly agentNotifications?: AgentNotificationPreferences;
+  /** Whether this device sends error reports in builds that have Sentry. Unset means on. */
+  readonly errorReportingEnabled?: boolean;
+  /** Whether shaking the device opens a bug report. Unset means on. */
+  readonly shakeToReportEnabled?: boolean;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -331,7 +347,21 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workspaceSelections?: WorkspaceSelections;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
+    agentNotifications?: AgentNotificationPreferences;
+    errorReportingEnabled?: boolean;
+    shakeToReportEnabled?: boolean;
   } = {};
+
+  if (isAgentNotificationPreferences(parsed.agentNotifications)) {
+    preferences.agentNotifications = parsed.agentNotifications;
+  }
+  if (parsed.errorReportingEnabled !== undefined) {
+    // An unreadable consent counts as an opt-out, so the next save keeps reporting off.
+    preferences.errorReportingEnabled = parsed.errorReportingEnabled === true;
+  }
+  if (typeof parsed.shakeToReportEnabled === "boolean") {
+    preferences.shakeToReportEnabled = parsed.shakeToReportEnabled;
+  }
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
 
@@ -745,8 +775,9 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     }
 
     let legacyAbsent = false;
+    let legacyJson: string | null = null;
     if (parsed === null) {
-      const legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
+      legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
       legacyAbsent = legacyJson === null;
       const legacyPreferences = parsePayload(legacyJson);
       parsed = legacyPreferences;
@@ -765,6 +796,21 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     }
 
     const preferences = parsed === null ? {} : sanitizePreferences(parsed);
+    // A store that is damaged or cannot be read may hold an error reporting opt-out. Damaged ones
+    // are replaced by the next save, so keep reporting off there too.
+    const damaged =
+      (fallbackJson !== null && fallback === null) ||
+      (parsed === null && (Option.isSome(storedJson) || legacyJson !== null));
+    if (
+      preferences.errorReportingEnabled !== false &&
+      (damaged || fallbackResult._tag === "Failure" || (parsed === null && !databaseAvailable))
+    ) {
+      const optedOut = { ...preferences, errorReportingEnabled: false };
+      if (damaged && parsed !== null) {
+        yield* saveJson(yield* encode(PREFERENCES_KEY, optedOut));
+      }
+      return optedOut;
+    }
     const fallbackAbsent = fallbackResult._tag === "Success" && fallbackJson === null;
     const freshInstall = databaseAvailable && Option.isNone(storedJson) && legacyAbsent;
     if (fallbackAbsent && (freshInstall || (parsed !== null && parsed === storedPreferences))) {
