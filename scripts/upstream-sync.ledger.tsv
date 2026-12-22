@@ -12051,3 +12051,4 @@ fc867678f5	take	fix(web): keep task completion markers in timeline previews (#61
 8ed3065892	take	fix(server): keep spaced superscripts and subscripts in PowerPoint and Excel attachment text (#61118)
 b2e1e550a4	take	perf(shared): scan 3+ char ASCII thread searches without folding text (#61109)
 7bd151fc2e	take	fix(composer): restart remaining nested ordered items when Enter lifts an empty item (#61111)
+2fb6728537	take	fix(server): let the desktop app preview .dmg files (#61149)
