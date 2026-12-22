@@ -12649,3 +12649,4 @@ b77f904a64	take	fix(review): order CommonJS JSON dependencies before their impor
 b2c846d040	take	fix(server): html_preview reports what a page threw (#62567)
 13b5d1472a	take	perf(mobile): cache ZIP tree builds and flatten in place (#62519) (omitted: apps/mobile-nitro/src/features/files/FileScreen.tsx, apps/mobile-nitro/src/features/files/ZipArchiveView.tsx, apps/mobile-nitro/src/features/files/attachmentViewer.ts, apps/mobile-nitro/src/features/files/zipFile.ts, apps/mobile-nitro/src/features/files/zipTree.ts)
 354d6cf6b6	take	fix(antigravity): long replies stay visible when a background wakeup runs tools (#62576)
+a382090f2e	take	fix(claude): switching to a prepared compaction no longer compacts the thread again (#62563)
