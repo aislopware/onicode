@@ -11168,3 +11168,4 @@ e614ea731f	take	perf(workspace): avoid per-byte arrays in ignore glob matching (
 a42523634f	take	perf(server): limit delivery lane indexing to queued messages (#59056)
 23bc4c44be	take	fix(shared): preview .har attachments as text (#59058)
 dec49259aa	take	fix(github): combine inline review comments at the same position (#59060)
+c9b87b7616	take	perf(workspace): skip file read effects on ignore cache hits (#59061)
