@@ -11044,3 +11044,4 @@ bc2e04e301	take	fix(web): Diagnostics metric tiles no longer cut their labels in
 acfbfbfb48	take	fix(opencode): re-read usage limits on the provider health interval (#58085)
 14b10074bd	take	fix(web): terminal box-drawing lines meet across rows (#58187)
 5872e71563	take	fix(server): healthy Codex no longer starts app-server on every health check (#58147)
+28df6c2120	take	fix(server): idle side chats stop syncing PR links inherited from a settled parent (#58804)
