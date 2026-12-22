@@ -12569,3 +12569,4 @@ c0a45206b3	take	fix(server): resolve basedOn chains for Word character style scr
 9fbc77b91c	take	perf(web): preserve project icon fallback references across unrelated updates (#62325) (omitted: apps/mobile-nitro/src/features/home/HomeScreen.tsx, apps/mobile-nitro/src/features/home/ThreadListRow.tsx)
 21ade2d370	take	fix(timeline): collapse adjacent compaction rows in the same run (#62339)
 d690956b6f	take	perf(shared): index read-aloud resync lookups and binary-search formula ranges (#62388)
+802adc2e7f	take	perf(web): opening a pull request that rewrites a large file no longer freezes the app (#62367)
