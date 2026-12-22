@@ -12375,3 +12375,4 @@ ac042a2c86	take	fix(server): do not treat cleared default-checked ODT checkboxes
 1f0ffc23e9	take	perf(mobile): skip word diffs that can never fit the highlight limit (#61811) (omitted: apps/mobile-nitro/src/features/review/nativeReviewDiffAdapter.ts)
 048a7c0493	take	refactor(pi): type-check the MCP extension and embed it in the server bundle (#61862)
 fe98aaf155	take	fix(client-runtime): match HTTP MCP header names case-insensitively (#61837)
+26912a9cda	take	perf(server): refining a palette search reuses older settled candidates (#61825)
