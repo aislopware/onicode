@@ -12222,3 +12222,4 @@ e90f32ed31	take	fix(provider-acp): html_render shows inline when omp calls it th
 6ad912b1c9	take	perf(shared): Find in Thread skips Markdown parsing for bracketed logs (#61480)
 3cb4a58296	take	perf(server): Find in Thread reuses long replies' parses past 32 of them (#61495)
 68a2567e1b	take	fix(server): Antigravity usage survives a deleted conversation database (#61526)
+9a08a3d00b	take	perf(server): use Git's built-in monitor for local status refreshes (#60956)
