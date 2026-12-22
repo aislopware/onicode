@@ -11304,3 +11304,4 @@ c4905e1895	take	perf(web): skip pull request chip renders on unrelated server co
 e98e9e5744	take	perf(shared): avoid copying every active key on lock acquisition and release (#59357)
 6cb2077889	take	perf(release): classify repeated bundle package names only once (#59328)
 1e52e39df2	take	fix(web): the timeline minimap tooltip keeps raised and lowered numbers apart (#59359)
+5592b0a427	take	fix(web): drags follow the cursor on WSLg (#59355)
