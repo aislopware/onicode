@@ -12477,3 +12477,4 @@ b696318ecd	take	fix(web): right-to-left thoughts keep their opening words in the
 de5af2aad9	take	perf(shared): skip Markdown parsing for plain thread logs with pipes and shell operators (#62056)
 9925327145	take	fix(server): forward termination signals from agent-device launcher to child (#62068)
 e1d44e41b3	take	fix(terminal-ghostty): open spaced source paths in sanitizer summary rows (#62080)
+c77e3da42f	take	test(server): rejected-stored-input story requires a fresh native thread (#62106)
