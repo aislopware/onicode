@@ -11230,3 +11230,4 @@ e0730f305d	take	fix: move No project threads between machines (#59012) (omitted:
 34ee9829b7	take	fix(workspace): find accented text while the search index loads (#59171)
 6df99f5224	take	perf(web): skip terminal key-up encoding when Kitty releases are disabled (#59191)
 4a2eb13268	take	perf(client-runtime): skip repository path comparisons for a single checkout (#59198)
+c05bc60712	take	fix(server): keep Word and PowerPoint equation bars in attachment text (#59185)
