@@ -357,6 +357,23 @@ export const parseVphoneScreenDimensions = (
   return undefined;
 };
 
+export interface VphoneIdentity {
+  readonly udid: string;
+  readonly product: string;
+  readonly os: string;
+}
+
+/** UDID, product type, and iOS version from a vphone `device.info` payload. */
+export const parseVphoneIdentity = (info: unknown): VphoneIdentity | undefined => {
+  const object = info as Json | undefined;
+  if (!isObject(object)) return undefined;
+  const { udid, model, ios_version: os } = object;
+  if (typeof udid !== "string" || typeof model !== "string" || typeof os !== "string") {
+    return undefined;
+  }
+  return udid === "" || model === "" || os === "" ? undefined : { udid, product: model, os };
+};
+
 /** `WxH` from `props.screen`, as `wm size` and AVD configs report it. */
 export const parseScreenProp = (device: DeviceInfo): readonly [number, number] | undefined => {
   const raw = device.props.screen;
