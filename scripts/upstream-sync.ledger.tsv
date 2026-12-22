@@ -11559,3 +11559,4 @@ b3f115b2e4	take	fix(shared): a failed SQLite transaction fails with its own erro
 afc195da31	take	fix(web): keep lines of raw HTML code blocks split by br (#60105)
 ceac7e8b3d	take	fix(desktop): keep the main window draggable when a thread pops out (#60094)
 b21821c4f5	take	fix(server): keep MathML fence brackets in EPUB text (#60108)
+2e3ea8fef5	take	fix(chat): show include lists beside their tool argument label (#60123) (omitted: apps/mobile-nitro/src/features/thread/Timeline.tsx)
