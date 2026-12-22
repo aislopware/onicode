@@ -12628,3 +12628,4 @@ e243298615	take	fix(web): linked pull request titles are readable in thread deta
 53fabbbf95	take	perf(server): walk Linux socket owners in a worker thread on busy hosts (#62166)
 62d56a150c	take	perf(shared): skip complex escape cleanup on simple SGR notebook output (#62507)
 57c3030485	take	fix(ssh): a symlink loop in an Include directory no longer breaks host discovery (#62538)
+4f54f61a8a	take	perf: the Issues page shows at once after a new start (#62392)
