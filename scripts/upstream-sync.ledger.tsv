@@ -12495,3 +12495,4 @@ bc5b3368f3	take	perf(shared): stop code metadata traversal at inline containers 
 c9704d2f30	take	fix(client-runtime): provider picker stays unlocked after an MCP provider change (#62104)
 8508e88831	take	fix(web,mobile): system voice read aloud plays at the chosen speed above 1x on Safari and iOS (#62093)
 8128d021eb	take	fix(terminal-ghostty): link the spaced file of a pylint message (#62069)
+9aa95653c1	take	fix(server): omit stray colons in notebook error summaries (#62119)
