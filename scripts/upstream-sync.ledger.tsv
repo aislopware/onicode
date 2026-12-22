@@ -11769,3 +11769,4 @@ b0a0e21cef	take	perf(server): history pages read each row's size and payload by 
 fa4db47cf0	take	perf(terminal-ghostty): index link overlap checks to avoid quadratic scans on long lines (#60634)
 89adcd6455	take	fix(web): keep RTL project names readable in command palette descriptions (#60644)
 fed61597b1	take	fix(speech): keep read-aloud word timings when spans split without spaces (#60635)
+ec7ffd5e09	take	fix(speech): oversized partial files no longer fail model downloads with HTTP 416 (#60645)
