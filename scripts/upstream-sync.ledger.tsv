@@ -11363,3 +11363,4 @@ a1d77f27bb	take	fix(server): keep commas inside quoted ETags in If-None-Match (#
 1d6c8eb81b	take	fix(client-runtime): recognize block comments before import paths (#59521)
 160ea0e97f	take	fix(server): keep cursor control fragments out of notebook extracts (#59599)
 666ad4e236	take	fix(client-runtime): archived delegate children leave the Subagents list (#59627) (omitted: apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx)
+e5fc2fc732	take	fix(web): terminal links open Node frames under colon-named folders at their full path (#59629)
