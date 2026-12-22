@@ -12557,3 +12557,4 @@ cce051714a	take	fix(pi): oversized RPC responses fail their request instead of t
 65d6d27292	take	fix(server): imported Codex sessions are titled after the request, not an unreadable image error (#62324)
 a26f18673f	take	fix(mobile-nitro): translate pull request completion popover (#62268) (omitted: apps/mobile-nitro/src/features/pull-requests/PullRequestCompletions.tsx)
 4803d5fa0c	take	fix(shared): preserve quoted and escaped edge whitespace in Git config values (#62260)
+03f2f204a3	take	fix(web): confirm before replacing drafts with pending API keys on prompt links (#62328)
