@@ -11130,3 +11130,4 @@ e2e3d179da	take	perf(web): skip settings model picker renders when only provider
 d79d8e93f3	take	fix(server): reset PR watch rebase state when a push starts recomputing merge status (#58983)
 84c6502682	take	fix(shared): Find matches phrases that mix composed and decomposed accents (#58999)
 379b2c99e4	take	fix(web): terminal path links open fish errors at their line (#59000)
+53cc319349	take	fix(server): Macs advertise their Bonjour Local Hostname for Open in VS Code (#52832)
