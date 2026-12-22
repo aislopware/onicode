@@ -1,46 +1,6 @@
-import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
-import {
-  SOURCE_CONTROL_MEDIA_ASSET,
-  type AssetResource,
-  type EnvironmentId,
-} from "@onicode/contracts";
+import { assetImageCacheKey } from "@onicode/client-runtime/state/asset-image-cache-key";
+import type { AssetResource, EnvironmentId } from "@onicode/contracts";
 import type { ImageSource } from "expo-image";
-
-/**
- * Signed URLs change on each mint and reconnect, so a URL-keyed cache misses every time.
- * Content that cannot change caches under its identity, and host files under the revision the
- * server read. Anything else stays keyed by URL.
- */
-export function assetImageCacheKey(
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-  fileRevision?: string,
-): string | undefined {
-  switch (resource._tag) {
-    case "attachment":
-      return `oni-attachment:${JSON.stringify([environmentId, resource.attachmentId])}`;
-    case SOURCE_CONTROL_MEDIA_ASSET: {
-      const media = sourceControlClients.mediaUrl(resource.url);
-      return media?.immutable
-        ? `oni-media:${JSON.stringify([environmentId, media.fetchUrl])}`
-        : undefined;
-    }
-    case "media-file":
-    case "workspace-file":
-    case "draft-workspace-file":
-      return fileRevision === undefined
-        ? undefined
-        : `oni-file:${JSON.stringify([
-            environmentId,
-            resource._tag === "draft-workspace-file" ? resource.cwd : resource.threadId,
-            resource.path,
-            fileRevision,
-          ])}`;
-    // A tool can replace the image at its index, and nothing cheap identifies its bytes.
-    default:
-      return undefined;
-  }
-}
 
 export function assetImageSource(
   environmentId: EnvironmentId,
