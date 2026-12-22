@@ -11420,3 +11420,4 @@ d244900df4	take	fix(server): keep spaced numbers distinct in EPUB and ODT equati
 60640909ff	take	fix(web): show Keybindings read-only while a project is selected (#59776)
 e2088b0b02	take	perf(server): cap default macOS checkout.workers to avoid APFS contention (#59743)
 39b5c3cd24	take	fix(mobile): use danger-foreground text token for Read Aloud error alerts (#59759)
+bcca74f102	take	fix(scenarios): keep spaces and parentheses inside proof image links (#59750)
