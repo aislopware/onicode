@@ -11129,3 +11129,4 @@ e2e3d179da	take	perf(web): skip settings model picker renders when only provider
 18b5412706	take	fix(server): preserve operator limits in EPUB equations (#58994)
 d79d8e93f3	take	fix(server): reset PR watch rebase state when a push starts recomputing merge status (#58983)
 84c6502682	take	fix(shared): Find matches phrases that mix composed and decomposed accents (#58999)
+379b2c99e4	take	fix(web): terminal path links open fish errors at their line (#59000)
