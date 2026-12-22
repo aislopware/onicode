@@ -10986,3 +10986,4 @@ ffe28430ab	take	fix(server): expand inline assistant citations in oni_thread_rea
 862f499352	take	fix(shared): decode Bash-escaped commas in pasted project paths (#58698)
 96e200ac66	take	fix(shared): honor a leading sep=; directive in CSV previews (#58706)
 00e74cfb1e	take	fix(server): preserve subscripts in EPUB attachment text (#58648)
+47560e86a6	take	fix(client-runtime): review order puts declaration files imported by package name before their importer (#58688)
