@@ -11979,3 +11979,4 @@ a6b4d7aff3	take	perf(linear): skip redundant team fetch in setState and overlap 
 d1a872624f	take	fix(web): format the diagnostics sampling interval in the app language (#60925)
 c415c73379	take	perf(web): speed up TIFF preview pixel packing in image decode worker (#60930)
 99bb134b09	take	fix(shared): detect semicolon CSV when the first data row is ragged (#60914)
+4709c22d70	take	fix(terminal-ghostty): link spaced file paths in mandoc messages (#60937)
