@@ -155,6 +155,11 @@ const ONICODE_PROMPT_INSTRUCTIONS_ENVELOPE =
 const ONICODE_RUNTIME_INSTRUCTIONS =
   /^\s*<runtime_info>In case you're asked: you are running in Onicode/;
 
+/** Whether text opens like Onicode's prompt envelope, before its end has been seen. */
+export function startsWithOniPromptInstructions(text: string): boolean {
+  return /^<oni_code(?:_orchestration)?_instructions>/.test(text);
+}
+
 /** Unwraps Onicode's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripOniPromptInstructions(text: string): string {
   if (ONICODE_RUNTIME_INSTRUCTIONS.test(text)) return "";

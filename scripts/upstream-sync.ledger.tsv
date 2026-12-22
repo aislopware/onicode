@@ -11409,3 +11409,4 @@ e655f25e56	take	fix(web): keep citation comments visible when Cite is clicked in
 4d0b5b9ffb	take	fix(server): keep MathML accents distinct from EPUB equation limits (#59017)
 8052c74c1c	take	fix(web): terminal drags work on WSLg (#59713)
 80cec63468	take	fix(web): terminal links open a gdb frame source path with spaces as one link (#59727)
+3786c7d240	take	fix(acp): long echoed or replayed prompts no longer show Onicode's instructions (#59740)
