@@ -11469,3 +11469,4 @@ c0880a1a71	take	fix(web): Voice and Read aloud device preferences are read-only 
 26c346e2e6	take	fix(server): resume a move left behind by a restart once its thread is unarchived (#59868)
 29c2c3181f	take	fix(gitlab): a merge request GitLab answers 404 for shows as not found (#59879)
 fab2bb0459	take	perf(web): terminal links no longer slow down quadratically on long lines (288 KB bundle line: 238 → 80 ms) (#59884)
+8f712c20ae	take	fix(web): the Issues list announces Loading issues, not Loading pull requests (#59888)
