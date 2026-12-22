@@ -12042,3 +12042,4 @@ e64c218e0e	take	fix(gitlab): strip `@` prefix from all handles in issue assignme
 d5dbb11a20	take	fix(server): ODT attachment text keeps Writer form check boxes and their labels (#61114)
 fc867678f5	take	fix(web): keep task completion markers in timeline previews (#61115)
 0720113cd7	take	fix(web): keep a raised ODS number whose span ends in a space (#61102)
+0d8263b4dc	take	fix(desktop): paste Windows screenshots into chat under WSLg (#60912)
