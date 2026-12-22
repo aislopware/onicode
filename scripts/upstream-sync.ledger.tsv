@@ -11650,3 +11650,4 @@ b5466a74df	take	fix(web): right-to-left titles keep their opening words in the r
 1a86569a21	take	perf(shared): compare checkpoint file summaries directly instead of Schema.toEquivalence (#60131)
 039fc2cd3a	take	perf(mobile): large HTML blocks convert to native Markdown in linear time (#60359)
 6a04bbf198	take	perf(server): cut per-file diff Git spawns and reserve interactive Git capacity (#53261)
+0ae1bb9626	take	fix(web): terminal links open the script of a Raku stack frame at its line (#60352)
