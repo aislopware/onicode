@@ -12369,3 +12369,4 @@ ea1048b8e9	take	fix(policy): clear disallowed speech cleanup model selections un
 10634b2326	take	fix(terminal-ghostty): link the spaced source path of UBSan runtime errors (#61808)
 dd2cb44cc9	take	fix(mobile): a thread tapped during Back no longer opens without a Back button (#60428)
 6a4330c53a	take	perf(cursor): coalesce streamed text and reasoning snapshots (#61753)
+422a1debc5	take	fix(speech): honor identifier boundaries in fuzzy dictionary corrections (#44494)
