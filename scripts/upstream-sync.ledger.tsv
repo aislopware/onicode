@@ -12545,3 +12545,4 @@ e6cb4d2b65	take	fix(shared): keep a details summary when a table cell is copied 
 59bcf6c03f	take	fix(terminal-ghostty): link spaced fish script errors at their line (#62261)
 c31051287c	take	fix(server): automatic pull backs off missing or non-repository project folders (#62302)
 4283b108cc	take	fix(server): skip empty or unopenable preview browser select menus (#62294)
+75b4995502	take	fix(server): cancelling a workflow paused at its onEnd keeps every cleanup try (#62292)
