@@ -11148,3 +11148,4 @@ e9c64d633a	take	fix(server): Usage counts transcripts in symlinked project folde
 66c0cdc48b	take	fix(web): keep Home and End in the composer while editing a draft (#56681)
 47dde5f9a2	take	fix(desktop): the onicode command installs inside WSL in WSL-only mode (#59009)
 8e6ceb91a1	take	fix(web): issue comment counts use the app language's thousands separator (#52985)
+a9024d663a	take	fix(web): keep footnote numbers separate when copying tables (#59048)
