@@ -12562,3 +12562,4 @@ a26f18673f	take	fix(mobile-nitro): translate pull request completion popover (#6
 650fd63981	take	fix(server): keep ODT text when a heading has a negative outline level (#62329)
 c0a45206b3	take	fix(server): resolve basedOn chains for Word character style scripts (#62335)
 9068108e5e	take	fix(web): switching projects keeps a draft holding only an image that is still preparing (#62327)
+4c102a8ba2	take	feat(models): add Claude Opus 5.6 and Sonnet 5.6 (#62362)
