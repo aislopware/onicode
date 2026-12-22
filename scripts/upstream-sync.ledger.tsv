@@ -11100,3 +11100,4 @@ fca4aa1763	take	fix(web): switching projects keeps a draft holding only pasted A
 d7d9993e91	take	fix(server): retain Grok turn totals when model counts are all zero (#58925)
 3114cf0c6c	take	fix(server): omit invisible MathML padding from EPUB attachment text (#58930)
 069b922659	take	perf(web): skip git actions renders when only provider check times change (#58936)
+bb92de1485	take	fix(server): delegated worktree children skip a broken discovered repository in folders with more than 8 (#58937)
