@@ -11455,3 +11455,4 @@ e9da3db3e0	take	perf(server): read plain ASCII runs at once when extracting RTF 
 f887baaea9	take	fix(web): link Bash errors from script paths with spaces (#59840)
 8fafa1d837	take	fix(web): Settings and Usage modals clear the native titlebar at lg width (#59853)
 60731df456	take	chore(release): prepare v0.1.17
+de40ef175a	take	fix(web): environment-wide settings say to select All projects, the step that unlocks them (#59865)
