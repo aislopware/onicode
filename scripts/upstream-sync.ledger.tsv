@@ -11036,3 +11036,4 @@ adb7fd8876	take	fix(web): preserve microphone disconnect error during empty mic 
 39c9e06365	take	fix(antigravity): sync managed runtime state from active.json (#58781)
 41a83f9620	take	fix(desktop): wait for active remote update operations before rejecting a stale offer (#58738)
 803b640bf9	take	fix(markdown): keep skill and file links clickable with math enabled (#58778)
+26da37c29f	take	fix(shared): preview NuGet nuspec attachments as text (#58711)
