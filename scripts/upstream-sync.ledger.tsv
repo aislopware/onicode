@@ -12441,3 +12441,4 @@ c107b68a91	take	test(source-control-gitlab): build the upload secret fixture at 
 339d431293	take	fix(terminal-ghostty): open the spaced file of a SwiftLint violation (#61941)
 d8ffbbad3c	take	fix(web): detect Vite CSS preload failures in chunk reload guard (#61948)
 7a37d50d81	take	perf(shared): speed up Open VSX theme package checksum verification (#61957)
+a51d631f74	take	fix(web): withdraw active permission update toast on cleanup (#61982)
