@@ -11464,3 +11464,4 @@ fd9e3a450e	take	fix(web): Changes row shows placeholders instead of +0 −0 whil
 b30331705b	take	fix(web): Authorized clients says Loading instead of 0 clients before access loads (#59866)
 a849eacd13	take	fix(server): forks can still read omitted history after the source thread is deleted (#59874)
 27fcf02455	take	fix(desktop): preview annotation outlines now appear inside display:contents wrappers (#59835)
+c0880a1a71	take	fix(web): Voice and Read aloud device preferences are read-only while a project is selected (#59872)
