@@ -11631,3 +11631,4 @@ da9571c6cb	take	fix(markdown): preserve full-width parentheses in file paths (#6
 e3338b088a	take	fix(web): RTF preview shows Symbol font characters as symbols (#60299)
 a549e55a28	take	perf(server): skip submodule traversal when rewind finds no gitlinks (#53260)
 1b7ab49875	take	fix(server): steering no longer backgrounds a command later calls in its batch wait on (#60333)
+ea1bb8ceff	take	perf(server): ACP session ownership lookups use the native-id index (#60338)
