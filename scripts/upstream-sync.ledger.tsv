@@ -12522,3 +12522,4 @@ e930a81828	take	fix(server): trust the OS certificate store for outbound request
 5a287bbd84	take	fix(web): hide Writer script field code in ODT previews (#62197)
 337ffc02b9	take	fix(web): decode inlined PDF binary assets without fetch (#62150)
 cea1bfcbb5	take	perf(client-runtime): refresh LRU order on thread shell decode cache hits (#62157)
+694f13f825	take	fix(web): arrows keep their shaft while typing in text fields with ligature fonts (#62192)
