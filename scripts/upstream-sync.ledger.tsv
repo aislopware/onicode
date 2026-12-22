@@ -11491,3 +11491,4 @@ a866e19c94	take	fix(mobile): Android tab labels stay on one line in long languag
 a2c5b34f26	take	fix(mobile): iOS empty thread list card keeps the rows' side margins (#37362)
 cd7033c272	take	fix(web): chat links replace Google's 16px fallback globe with GlobeIcon (#53640)
 2392dc22e6	take	fix(server): long migrations no longer roll back an update at the 30-minute deadline (#59933)
+6e8a33948e	take	fix(server): prevent voice notes from failing on ChatGPT sharing (#59940)
