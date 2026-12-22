@@ -2622,6 +2622,7 @@ export function requiredScopesForServerSettingsPatch(
     } else if (
       key === "providers" ||
       key === "providerInstances" ||
+      key === "providerPools" ||
       key === "usageLimitSources" ||
       key === "textGenerators" ||
       key === "secretProviders" ||

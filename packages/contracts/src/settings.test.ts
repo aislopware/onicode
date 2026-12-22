@@ -387,6 +387,7 @@ describe("requiredScopesForServerSettingsPatch", () => {
   it.each([
     { patch: {}, scopes: ["settings:write"] },
     { patch: { enablePreviewTunnel: false }, scopes: ["access:write"] },
+    { patch: { providerPools: {} }, scopes: ["providers:manage"] },
     { patch: { tailnetSignIn: true }, scopes: ["settings:write", "access:write"] },
     { patch: { publicWebhooksEnabled: true }, scopes: ["access:write"] },
     { patch: { publicAgentsEnabled: false }, scopes: ["access:write"] },

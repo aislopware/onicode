@@ -103,7 +103,7 @@ export interface ResolvedProviderPoolMember {
   readonly provider: ServerProvider;
   readonly identityKey: string;
   readonly identityHash: string;
-  /** Set when synced `identityHash` disagreed with the local instance so `burn_first` was downgraded. */
+  /** @deprecated Never set: members match by `instanceId` only. */
   readonly identityMismatch?: boolean | undefined;
 }
 
@@ -143,8 +143,8 @@ export interface RankedPoolCandidate {
 }
 
 /**
- * Deterministic non-PII 16-hex SHA-256 fingerprint of `providerAccountIdentityKey` for
- * cross-machine ProfileSync member binding without storing plaintext emails.
+ * Deterministic non-PII 16-hex SHA-256 fingerprint of `providerAccountIdentityKey`, for grouping
+ * instances signed in to the same account. Never used to match stored pool members.
  */
 export function computeProviderIdentityHash(identityKey: string): string {
   return bytesToHex(sha256(utf8ToBytes(`onicode-pool-identity-v1:${identityKey}`))).slice(0, 16);
@@ -188,16 +188,6 @@ function resolveMemberTier(
     return "balanced";
   }
   return raw;
-}
-
-function legacyModeForMembers(
-  members: ReadonlyArray<Pick<ProviderPoolMemberConfig, "role" | "tier">>,
-  fallbackMode: ProviderPoolRoutingMode = "balanced_headroom",
-): ProviderPoolRoutingMode {
-  if (members.some((member) => resolveMemberTier(member) === "burn_first")) {
-    return "priority_drain";
-  }
-  return fallbackMode === "manual" ? "manual" : "balanced_headroom";
 }
 
 export function poolMeterScopeForModel(
@@ -572,11 +562,24 @@ function defaultPoolLabel(driver: ProviderDriverKind, managed: boolean): string 
   return driver;
 }
 
+/** The disabled snapshot a removed (or never configured) opt-in default instance leaves behind. */
+function isDeletedOptInPlaceholder(
+  provider: ServerProvider,
+  configuredInstances: ServerSettings["providerInstances"] | undefined,
+): boolean {
+  return (
+    !provider.enabled &&
+    configuredInstances !== undefined &&
+    !Object.hasOwn(configuredInstances, provider.instanceId) &&
+    !isUnconfiguredDefaultInstanceEnabled(provider.instanceId)
+  );
+}
+
 /**
  * Resolves explicit `settings.providerPools` plus zero-config implicit pools when 2+ eligible
  * subscription accounts exist for a driver (Managed Claude, Personal Claude, Antigravity).
- * Uses non-PII `identityHash` dual-key binding so synced `burn_first` members attach to the exact
- * right underlying account even when `instanceId` numbering differs across machines.
+ * Explicit members match by `instanceId` only, so signing in to another account, a gateway URL
+ * change or a disabled instance never drops a member from its pool.
  */
 export function resolveEffectiveProviderPools(input: {
   readonly settings:
@@ -587,21 +590,6 @@ export function resolveEffectiveProviderPools(input: {
   readonly projectId?: ProjectId | null | undefined;
 }): ReadonlyArray<ResolvedProviderPool> {
   const byId = new Map(input.providers.map((provider) => [provider.instanceId, provider]));
-  const providerIdentityMeta = new Map(
-    input.providers.map((provider) => {
-      const identityKey = providerAccountIdentityKey(provider);
-      const identityHash = computeProviderIdentityHash(identityKey);
-      return [
-        provider.instanceId,
-        {
-          identityKey,
-          identityHash,
-          resolved: hasResolvedAccountIdentity(provider),
-        },
-      ] as const;
-    }),
-  );
-
   const explicit = input.settings?.providerPools ?? {};
   const pools: Array<ResolvedProviderPool> = [];
   const claimedInstances = new Set<ProviderInstanceId>();
@@ -615,113 +603,51 @@ export function resolveEffectiveProviderPools(input: {
       instanceId,
     );
 
-  const configuredInstances = input.settings?.providerInstances;
-  const isDeletedOptInPlaceholder = (provider: ServerProvider): boolean =>
-    !provider.enabled &&
-    configuredInstances !== undefined &&
-    !Object.hasOwn(configuredInstances, provider.instanceId) &&
-    !isUnconfiguredDefaultInstanceEnabled(provider.instanceId);
-
   const matchMemberProvider = (
     driver: ProviderDriverKind,
     memberConfig: ProviderPoolMemberConfig,
-  ): { readonly provider: ServerProvider; readonly identityMismatch: boolean } | undefined => {
-    // 1. Exact `identityHash` match across same-driver local instances wins first.
-    if (memberConfig.identityHash) {
-      const sameDriverMatches = input.providers.filter(
-        (candidate) =>
-          candidate.driver === driver &&
-          !isDeletedOptInPlaceholder(candidate) &&
-          projectAllows(candidate.instanceId) &&
-          providerIdentityMeta.get(candidate.instanceId)?.identityHash ===
-            memberConfig.identityHash,
-      );
-      const eligibleMatch = sameDriverMatches.find((candidate) =>
-        isProviderEligibleForAutoPool(candidate),
-      );
-      const matched = eligibleMatch ?? sameDriverMatches[0];
-      if (matched !== undefined) {
-        return { provider: matched, identityMismatch: false };
-      }
-    }
-
-    // 2. Fallback to `instanceId` only when `identityHash` is unset (legacy) or unresolved;
-    // never admit a different verified account into another account's synced slot.
-    const byInstance = byId.get(memberConfig.instanceId);
-    if (
-      byInstance === undefined ||
-      byInstance.driver !== driver ||
-      isDeletedOptInPlaceholder(byInstance)
-    ) {
-      return undefined;
-    }
-    if (!projectAllows(byInstance.instanceId)) return undefined;
-    const meta = providerIdentityMeta.get(byInstance.instanceId);
-    if (memberConfig.identityHash) {
-      if (meta?.resolved === true && meta.identityHash !== memberConfig.identityHash) {
-        return undefined;
-      }
-      // Local identity is not yet resolved: allow temporary fallback but mark `identityMismatch`
-      // so `burn_first` safely downgrades to `balanced` until the account identity is verified.
-      return { provider: byInstance, identityMismatch: meta?.resolved !== true };
-    }
-    return { provider: byInstance, identityMismatch: false };
+  ): ServerProvider | undefined => {
+    const provider = byId.get(memberConfig.instanceId);
+    return provider === undefined ||
+      provider.driver !== driver ||
+      isDeletedOptInPlaceholder(provider, input.settings?.providerInstances) ||
+      !projectAllows(provider.instanceId)
+      ? undefined
+      : provider;
   };
 
   for (const [rawPoolId, config] of Object.entries(explicit) as Array<
     [ProviderPoolId, ProviderPoolConfig]
   >) {
-    const matchedEntries = config.members.flatMap((memberConfig) => {
-      const match = matchMemberProvider(config.driver, memberConfig);
-      return match === undefined ? [] : [{ memberConfig, ...match }];
+    const matchedEntries = normalizeProviderPoolConfig(config).members.flatMap((memberConfig) => {
+      const provider = matchMemberProvider(config.driver, memberConfig);
+      return provider === undefined ? [] : [{ memberConfig, provider }];
     });
 
-    const eligibleIdentities = new Set<string>();
-    for (const entry of matchedEntries) {
-      if (isProviderEligibleForAutoPool(entry.provider)) {
-        eligibleIdentities.add(providerAccountIdentityKey(entry.provider));
-      }
-    }
-
     const isManaged = matchedEntries.some((entry) => entry.provider.managedPool !== undefined);
-    // Exact identityHash matches take precedence over mismatched instanceId fallbacks so a
-    // synced member from another machine can never hijack an exact match (e.g. reactivating a paused account).
-    const exactMatchIdentities = new Set<string>();
-    for (const entry of matchedEntries) {
-      if (!entry.identityMismatch) {
-        exactMatchIdentities.add(providerAccountIdentityKey(entry.provider));
-      }
-    }
+    // Two usable instances on one account are one capacity slot. A disabled or signed-out member
+    // is never routed to, so it stays listed with its real state.
     const seenIdentities = new Set<string>();
     const members: Array<ResolvedProviderPoolMember> = [];
-    for (const entry of matchedEntries) {
-      const identityKey = providerAccountIdentityKey(entry.provider);
-      if (entry.identityMismatch && exactMatchIdentities.has(identityKey)) {
-        continue;
+    for (const { memberConfig, provider } of matchedEntries) {
+      const identityKey = providerAccountIdentityKey(provider);
+      if (isProviderEligibleForAutoPool(provider)) {
+        if (seenIdentities.has(identityKey)) continue;
+        seenIdentities.add(identityKey);
       }
-      if (!isProviderEligibleForAutoPool(entry.provider) && eligibleIdentities.has(identityKey)) {
-        continue;
-      }
-      if (seenIdentities.has(identityKey)) continue;
-      seenIdentities.add(identityKey);
-      claimedInstances.add(entry.provider.instanceId);
+      claimedInstances.add(provider.instanceId);
 
-      const resolvedTier = resolveMemberTier(entry.memberConfig, { isManagedClaude: isManaged });
-      // Never let a mismatched local account silently inherit Burn First from another machine.
-      const effectiveTier: ProviderPoolMemberTier =
-        entry.identityMismatch && resolvedTier === "burn_first" ? "balanced" : resolvedTier;
-
+      const tier = resolveMemberTier(memberConfig, { isManagedClaude: isManaged });
       members.push({
-        instanceId: entry.provider.instanceId,
-        role: legacyRoleForTier(effectiveTier),
-        tier: effectiveTier,
-        ...(entry.memberConfig.maxConcurrentRuns === undefined
+        instanceId: provider.instanceId,
+        role: legacyRoleForTier(tier),
+        tier,
+        ...(memberConfig.maxConcurrentRuns === undefined
           ? {}
-          : { maxConcurrentRuns: entry.memberConfig.maxConcurrentRuns }),
-        provider: entry.provider,
+          : { maxConcurrentRuns: memberConfig.maxConcurrentRuns }),
+        provider,
         identityKey,
         identityHash: computeProviderIdentityHash(identityKey),
-        ...(entry.identityMismatch ? { identityMismatch: true } : {}),
       });
     }
     if (members.length === 0) continue;
@@ -1756,9 +1682,66 @@ export function resolveLimitRecoveryPoolSuggestion(input: {
   };
 }
 
+const isImplicitPoolId = (poolId: string): boolean =>
+  poolId === IMPLICIT_ANTIGRAVITY_POOL_ID ||
+  poolId === IMPLICIT_CLAUDE_MANAGED_POOL_ID ||
+  poolId === IMPLICIT_CLAUDE_PERSONAL_POOL_ID;
+
+/**
+ * Upgrades a stored pool: drops the retired `identityHash` and keeps one row per instance. The
+ * last row wins, because re-adding an account used to append a second row for it.
+ */
+function normalizeProviderPoolConfig(pool: ProviderPoolConfig): ProviderPoolConfig {
+  const lastIndex = new Map(pool.members.map((member, index) => [member.instanceId, index]));
+  if (
+    lastIndex.size === pool.members.length &&
+    !pool.members.some((member) => member.identityHash !== undefined)
+  ) {
+    return pool;
+  }
+  return {
+    ...pool,
+    members: pool.members.flatMap((member, index) => {
+      if (lastIndex.get(member.instanceId) !== index) return [];
+      const { identityHash: _retired, ...rest } = member;
+      return [rest];
+    }),
+  };
+}
+
+/** `normalizeProviderPoolConfig` for every stored pool; returns the same map when nothing changed. */
+export function normalizeProviderPools(
+  pools: ServerSettings["providerPools"],
+): ServerSettings["providerPools"] {
+  const entries = Object.entries(pools).map(
+    ([poolId, pool]) => [poolId, normalizeProviderPoolConfig(pool)] as const,
+  );
+  return entries.every(([poolId, pool]) => pools[poolId as ProviderPoolId] === pool)
+    ? pools
+    : (Object.fromEntries(entries) as ServerSettings["providerPools"]);
+}
+
+/** Removes an instance from every pool, except `exceptPoolId`. */
+export function removeInstanceFromProviderPools(
+  pools: ServerSettings["providerPools"],
+  instanceId: ProviderInstanceId,
+  exceptPoolId?: ProviderPoolId,
+): ServerSettings["providerPools"] {
+  return Object.fromEntries(
+    Object.entries(pools).flatMap(([poolId, pool]): Array<[string, ProviderPoolConfig]> => {
+      const members = pool.members.filter((member) => member.instanceId !== instanceId);
+      if (poolId === exceptPoolId || members.length === pool.members.length) {
+        return [[poolId, pool]];
+      }
+      // An emptied built-in pool stays as an override, or it would come back as an implicit pool.
+      return members.length > 0 || isImplicitPoolId(poolId) ? [[poolId, { ...pool, members }]] : [];
+    }),
+  ) as ServerSettings["providerPools"];
+}
+
 /**
  * Merges an incoming `providerPools` settings patch into existing pools while preserving v2
- * additive fields (`tier`, `identityHash`, `snapBackMode`, `allowCrossZoneSpillover`) when an
+ * additive fields (`tier`, `snapBackMode`, `allowCrossZoneSpillover`) when an
  * older mobile client writes back a v1-decoded pool object (D14 wire-compat protection).
  */
 export function mergeProviderPoolsPreservingV2(
@@ -1766,11 +1749,12 @@ export function mergeProviderPoolsPreservingV2(
   patch: Readonly<Record<string, ProviderPoolConfig | null>>,
 ): ServerSettings["providerPools"] {
   const next: Record<string, ProviderPoolConfig> = { ...current };
-  for (const [poolId, incoming] of Object.entries(patch)) {
-    if (incoming === null) {
+  for (const [poolId, patched] of Object.entries(patch)) {
+    if (patched === null) {
       delete next[poolId];
       continue;
     }
+    const incoming = normalizeProviderPoolConfig(patched);
     const existing = Object.hasOwn(current, poolId) ? current[poolId as ProviderPoolId] : undefined;
     if (existing === undefined) {
       next[poolId] = {
@@ -1793,13 +1777,11 @@ export function mergeProviderPoolsPreservingV2(
           resolvedTier = resolveMemberTier({ role: incomingMember.role });
         }
       }
-      const identityHash = incomingMember.identityHash ?? prior?.identityHash;
       return {
         ...incomingMember,
         ...(resolvedTier === undefined
           ? {}
           : { tier: resolvedTier, role: legacyRoleForTier(resolvedTier) }),
-        ...(identityHash === undefined ? {} : { identityHash }),
       };
     });
     next[poolId] = {
@@ -1840,63 +1822,88 @@ function slugifyCustomPoolId(
   }
 }
 
+/** Whether `provider` would be a pool member once it is enabled, installed or signed in. */
+function couldJoinAutoPool(provider: ServerProvider): boolean {
+  return (
+    provider.auth.status !== "authenticated" ||
+    isProviderEligibleForAutoPool({
+      ...provider,
+      enabled: true,
+      installed: true,
+      availability: "available",
+    })
+  );
+}
+
 /**
  * Pure atomic pool mutation reducer shared by the server `provider.mutatePool` RPC and
- * desktop/mobile 0ms optimistic UI overlays.
+ * desktop/mobile 0ms optimistic UI overlays. A mutation that cannot apply leaves the pools
+ * unchanged and says why in `rejected`.
  */
 export function applyProviderPoolMutation(input: {
   readonly providerPools: ServerSettings["providerPools"];
   readonly mutation: ProviderPoolMutationInput;
   readonly providers?: ReadonlyArray<ServerProvider> | undefined;
+  readonly providerInstances?: ServerSettings["providerInstances"] | undefined;
 }): {
   readonly poolId: ProviderPoolId;
   readonly pool: ProviderPoolConfig | null;
   readonly providerPools: ServerSettings["providerPools"];
+  readonly rejected?: string;
 } {
+  const { mutation } = input;
+  const pools = normalizeProviderPools(input.providerPools);
   const providerById = new Map(
     (input.providers ?? []).map((provider) => [provider.instanceId, provider]),
   );
-  const identityHashFor = (instanceId: ProviderInstanceId): string | undefined => {
-    const provider = providerById.get(instanceId);
-    if (provider === undefined || !hasResolvedAccountIdentity(provider)) return undefined;
-    return computeProviderIdentityHash(providerAccountIdentityKey(provider));
-  };
-  const findMemberIndex = (
-    members: ReadonlyArray<ProviderPoolMemberConfig>,
-    instanceId: ProviderInstanceId,
-  ): number => {
-    const targetHash = identityHashFor(instanceId);
-    if (targetHash !== undefined) {
-      const byHash = members.findIndex((member) => member.identityHash === targetHash);
-      if (byHash >= 0) return byHash;
-    }
-    const exactId = members.findIndex(
-      (member) =>
-        member.instanceId === instanceId &&
-        (targetHash === undefined ||
-          member.identityHash === undefined ||
-          member.identityHash === targetHash),
-    );
-    if (exactId >= 0) return exactId;
-    return targetHash === undefined
-      ? members.findIndex((member) => member.instanceId === instanceId)
-      : -1;
-  };
-  const isManagedPool = (pool: ProviderPoolConfig): boolean =>
-    pool.members.some((member) => providerById.get(member.instanceId)?.managedPool !== undefined);
+  const storedPool = (poolId: ProviderPoolId): ProviderPoolConfig | undefined =>
+    Object.hasOwn(pools, poolId) ? pools[poolId] : undefined;
 
-  const nextPools: Record<string, ProviderPoolConfig> = { ...input.providerPools };
-  const mutation = input.mutation;
+  const save = (
+    poolId: ProviderPoolId,
+    pool: ProviderPoolConfig,
+    base: ServerSettings["providerPools"] = pools,
+  ) => ({ poolId, pool, providerPools: { ...base, [poolId]: pool } });
+  const drop = (poolId: ProviderPoolId) => {
+    const { [poolId]: _dropped, ...providerPools } = pools;
+    return { poolId, pool: null, providerPools };
+  };
+  const reject = (poolId: ProviderPoolId, rejected: string) => ({
+    poolId,
+    pool: storedPool(poolId) ?? null,
+    providerPools: pools,
+    rejected,
+  });
+  const WRONG_PROVIDER = "This account belongs to another provider, so it cannot join this pool.";
+  const isWrongDriver = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
+    const provider = providerById.get(instanceId);
+    return provider !== undefined && provider.driver !== driver;
+  };
 
   const ensureExplicitPool = (poolId: ProviderPoolId): ProviderPoolConfig | undefined => {
-    const existing = Object.hasOwn(nextPools, poolId) ? nextPools[poolId] : undefined;
-    if (existing !== undefined) return existing;
-    if (input.providers === undefined) return undefined;
+    const existing = storedPool(poolId);
+    if (existing !== undefined || input.providers === undefined) return existing;
     const implicit = resolveEffectiveProviderPools({
-      settings: { providerPools: input.providerPools, projectSettingsOverrides: {} },
+      settings: { providerPools: pools, projectSettingsOverrides: {} },
       providers: input.providers,
     }).find((candidate) => candidate.poolId === poolId);
     if (implicit === undefined) return undefined;
+    // Accounts that are not ready yet join too: once stored, the pool no longer picks them up.
+    const managed = implicit.members.some((member) => member.provider.managedPool !== undefined);
+    const known = new Set([
+      ...implicit.members.map((member) => member.instanceId),
+      ...Object.values(pools).flatMap((pool) => pool.members.map((member) => member.instanceId)),
+    ]);
+    const identities = new Set(implicit.members.map((member) => member.identityKey));
+    const notReady = input.providers.filter(
+      (provider) =>
+        provider.driver === implicit.driver &&
+        (provider.managedPool !== undefined) === managed &&
+        !known.has(provider.instanceId) &&
+        !identities.has(providerAccountIdentityKey(provider)) &&
+        !isDeletedOptInPlaceholder(provider, input.providerInstances) &&
+        couldJoinAutoPool(provider),
+    );
     return {
       driver: implicit.driver,
       label: TrimmedNonEmptyString.make(implicit.label),
@@ -1905,86 +1912,70 @@ export function applyProviderPoolMutation(input: {
       softReservePercent: implicit.softReservePercent,
       preferSameEgressZone: implicit.preferSameEgressZone,
       allowCrossZoneSpillover: implicit.allowCrossZoneSpillover,
-      members: implicit.members.map((member) => ({
-        instanceId: member.instanceId,
-        role: legacyRoleForTier(member.tier),
-        tier: member.tier,
-        ...(member.maxConcurrentRuns === undefined
-          ? {}
-          : { maxConcurrentRuns: member.maxConcurrentRuns }),
-        ...(hasResolvedAccountIdentity(member.provider)
-          ? { identityHash: member.identityHash }
-          : {}),
+      members: [...implicit.members, ...notReady].map(({ instanceId }) => ({
+        instanceId,
+        role: legacyRoleForTier("balanced"),
+        tier: "balanced",
       })),
     };
   };
 
-  if (mutation.op === "deletePool") {
-    delete nextPools[mutation.poolId];
-    return {
-      poolId: mutation.poolId,
-      pool: null,
-      providerPools: nextPools as ServerSettings["providerPools"],
-    };
-  }
-
   if (mutation.op === "createPool") {
-    const taken = new Set(Object.keys(nextPools));
-    const poolId = mutation.poolId ?? slugifyCustomPoolId(mutation.label, taken, mutation.driver);
-    // Never silently overwrite an existing explicit pool when a duplicate explicit `poolId` is sent.
-    const alreadyExists = Object.hasOwn(nextPools, poolId) ? nextPools[poolId] : undefined;
-    if (alreadyExists !== undefined) {
-      return {
-        poolId,
-        pool: alreadyExists,
-        providerPools: nextPools as ServerSettings["providerPools"],
-      };
+    const poolId =
+      mutation.poolId ??
+      slugifyCustomPoolId(mutation.label, new Set(Object.keys(pools)), mutation.driver);
+    if (storedPool(poolId) !== undefined) {
+      return reject(poolId, "A pool with this ID already exists.");
     }
-    const members: Array<ProviderPoolMemberConfig> = (mutation.members ?? []).map((entry) => {
-      const provider = providerById.get(entry.instanceId);
-      const isManaged = provider?.managedPool !== undefined;
-      const tier = resolveMemberTier(
-        { role: "primary", ...(entry.tier === undefined ? {} : { tier: entry.tier }) },
-        { isManagedClaude: isManaged },
-      );
-      const identityHash = identityHashFor(entry.instanceId);
-      return {
-        instanceId: entry.instanceId,
-        role: legacyRoleForTier(tier),
-        tier,
-        ...(entry.maxConcurrentRuns === undefined
-          ? {}
-          : { maxConcurrentRuns: entry.maxConcurrentRuns }),
-        ...(identityHash === undefined ? {} : { identityHash }),
-      };
-    });
-    const created: ProviderPoolConfig = {
+    const requested = mutation.members ?? [];
+    if (requested.some((entry) => isWrongDriver(entry.instanceId, mutation.driver))) {
+      return reject(poolId, WRONG_PROVIDER);
+    }
+    const created = normalizeProviderPoolConfig({
       driver: mutation.driver,
       label: mutation.label,
-      mode: legacyModeForMembers(members, "balanced_headroom"),
+      mode: "balanced_headroom",
       autoFailover: mutation.autoFailover ?? true,
       preferSameEgressZone: true,
       allowCrossZoneSpillover: mutation.allowCrossZoneSpillover ?? false,
       ...(mutation.snapBackMode === undefined ? {} : { snapBackMode: mutation.snapBackMode }),
-      members,
-    };
-    nextPools[poolId] = created;
-    return {
+      members: requested.map((entry) => {
+        const tier = resolveMemberTier(
+          { role: "primary", ...(entry.tier === undefined ? {} : { tier: entry.tier }) },
+          { isManagedClaude: providerById.get(entry.instanceId)?.managedPool !== undefined },
+        );
+        return {
+          instanceId: entry.instanceId,
+          role: legacyRoleForTier(tier),
+          tier,
+          ...(entry.maxConcurrentRuns === undefined
+            ? {}
+            : { maxConcurrentRuns: entry.maxConcurrentRuns }),
+        };
+      }),
+    });
+    return save(
       poolId,
-      pool: created,
-      providerPools: nextPools as ServerSettings["providerPools"],
-    };
+      created,
+      created.members.reduce(
+        (current, member) => removeInstanceFromProviderPools(current, member.instanceId),
+        pools,
+      ),
+    );
   }
 
   const base = ensureExplicitPool(mutation.poolId);
-  if (base === undefined) {
-    return {
-      poolId: mutation.poolId,
-      pool: null,
-      providerPools: nextPools as ServerSettings["providerPools"],
-    };
+
+  if (mutation.op === "deletePool") {
+    // Without an empty override a built-in pool would come straight back with every member active.
+    return base !== undefined && isImplicitPoolId(mutation.poolId)
+      ? save(mutation.poolId, { ...base, members: [] })
+      : drop(mutation.poolId);
   }
-  const managed = isManagedPool(base);
+
+  if (base === undefined) {
+    return reject(mutation.poolId, "This pool no longer exists.");
+  }
 
   if (mutation.op === "updatePoolPolicy") {
     const { label: _prevLabel, softReservePercent: _prevSoftReserve, ...rest } = base;
@@ -1993,7 +1984,7 @@ export function applyProviderPoolMutation(input: {
       mutation.softReservePercent === undefined
         ? base.softReservePercent
         : (mutation.softReservePercent ?? undefined);
-    const updated: ProviderPoolConfig = {
+    return save(mutation.poolId, {
       ...rest,
       ...(nextLabel === undefined ? {} : { label: nextLabel }),
       ...(nextSoftReserve === undefined ? {} : { softReservePercent: nextSoftReserve }),
@@ -2006,195 +1997,111 @@ export function applyProviderPoolMutation(input: {
         ? {}
         : { allowCrossZoneSpillover: mutation.allowCrossZoneSpillover }),
       ...(mutation.snapBackMode === undefined ? {} : { snapBackMode: mutation.snapBackMode }),
-    };
-    nextPools[mutation.poolId] = updated;
-    return {
-      poolId: mutation.poolId,
-      pool: updated,
-      providerPools: nextPools as ServerSettings["providerPools"],
-    };
-  }
-
-  if (mutation.op === "setMemberTier") {
-    const tier = managed && mutation.tier === "burn_first" ? ("balanced" as const) : mutation.tier;
-    const existingIndex = findMemberIndex(base.members, mutation.instanceId);
-    const existingMember = existingIndex >= 0 ? base.members[existingIndex] : undefined;
-    const storedInstanceId = existingMember?.instanceId ?? mutation.instanceId;
-    const identityHash = existingMember?.identityHash ?? identityHashFor(mutation.instanceId);
-    const nextMember: ProviderPoolMemberConfig = {
-      ...(existingMember ?? { instanceId: storedInstanceId, role: legacyRoleForTier(tier) }),
-      instanceId: storedInstanceId,
-      role: legacyRoleForTier(tier),
-      tier,
-      ...(identityHash === undefined ? {} : { identityHash }),
-    };
-    const withoutMember =
-      existingIndex >= 0
-        ? base.members.filter((_, index) => index !== existingIndex)
-        : [...base.members];
-    const insertAt =
-      mutation.targetIndex !== undefined
-        ? Math.max(0, Math.min(withoutMember.length, mutation.targetIndex))
-        : existingIndex >= 0
-          ? existingIndex
-          : withoutMember.length;
-    const members = [
-      ...withoutMember.slice(0, insertAt),
-      nextMember,
-      ...withoutMember.slice(insertAt),
-    ];
-    const hasBurnFirst = members.some((member) => resolveMemberTier(member) === "burn_first");
-    const updated: ProviderPoolConfig = {
-      ...base,
-      mode: legacyModeForMembers(members, base.mode),
-      ...(hasBurnFirst && base.snapBackMode === undefined ? { snapBackMode: "next_turn" } : {}),
-      members,
-    };
-    nextPools[mutation.poolId] = updated;
-    return {
-      poolId: mutation.poolId,
-      pool: updated,
-      providerPools: nextPools as ServerSettings["providerPools"],
-    };
+    });
   }
 
   if (mutation.op === "reorderMembers") {
-    const ordered: Array<ProviderPoolMemberConfig> = [];
-    const seenIndices = new Set<number>();
-    for (const instanceId of mutation.orderedInstanceIds) {
-      // Match exact stored slot IDs first so cross-machine swapped slots and dormant members with
-      // colliding IDs are never double-translated through local provider identity hashes.
-      const exactStoredIndex = base.members.findIndex((member) => member.instanceId === instanceId);
-      const index =
-        exactStoredIndex >= 0 ? exactStoredIndex : findMemberIndex(base.members, instanceId);
-      if (index < 0 || seenIndices.has(index)) continue;
-      seenIndices.add(index);
-      ordered.push(base.members[index]!);
-    }
-    base.members.forEach((member, index) => {
-      if (!seenIndices.has(index)) {
-        ordered.push(member);
-      }
+    const byId = new Map(base.members.map((member) => [member.instanceId, member]));
+    const ordered = [...new Set(mutation.orderedInstanceIds)].flatMap((instanceId) => {
+      const member = byId.get(instanceId);
+      byId.delete(instanceId);
+      return member === undefined ? [] : [member];
     });
-    const updated: ProviderPoolConfig = { ...base, members: ordered };
-    nextPools[mutation.poolId] = updated;
-    return {
-      poolId: mutation.poolId,
-      pool: updated,
-      providerPools: nextPools as ServerSettings["providerPools"],
-    };
+    return save(mutation.poolId, { ...base, members: [...ordered, ...byId.values()] });
   }
 
-  if (mutation.op === "enrollMember") {
-    const requestedTier = mutation.tier ?? "balanced";
-    const tier = managed && requestedTier === "burn_first" ? "balanced" : requestedTier;
-    const identityHash = identityHashFor(mutation.instanceId);
-    const existingIndex = findMemberIndex(base.members, mutation.instanceId);
-    const existingMember = existingIndex >= 0 ? base.members[existingIndex] : undefined;
-    const storedInstanceId = existingMember?.instanceId ?? mutation.instanceId;
-    const nextMember: ProviderPoolMemberConfig = {
-      instanceId: storedInstanceId,
-      role: legacyRoleForTier(tier),
-      tier,
-      ...(mutation.maxConcurrentRuns === undefined
-        ? {}
-        : { maxConcurrentRuns: mutation.maxConcurrentRuns }),
-      ...(identityHash === undefined ? {} : { identityHash }),
-    };
-    const members =
-      existingIndex >= 0
-        ? base.members.map((member, index) => (index === existingIndex ? nextMember : member))
-        : [...base.members, nextMember];
-    const hasBurnFirst = members.some((member) => resolveMemberTier(member) === "burn_first");
-    const updated: ProviderPoolConfig = {
-      ...base,
-      mode: legacyModeForMembers(members, base.mode),
-      ...(hasBurnFirst && base.snapBackMode === undefined ? { snapBackMode: "next_turn" } : {}),
-      members,
-    };
-    nextPools[mutation.poolId] = updated;
-    return {
-      poolId: mutation.poolId,
-      pool: updated,
-      providerPools: nextPools as ServerSettings["providerPools"],
-    };
-  }
-
-  if (mutation.op === "updateMember") {
-    const existingIndex = findMemberIndex(base.members, mutation.instanceId);
-    const members = base.members.map((member, index) => {
-      if (index !== existingIndex) return member;
-      const tier =
-        mutation.tier === undefined
-          ? member.tier
-          : managed && mutation.tier === "burn_first"
-            ? ("balanced" as const)
-            : mutation.tier;
-      const { maxConcurrentRuns: _prevMax, ...rest } = member;
-      const nextMax =
-        mutation.maxConcurrentRuns === undefined
-          ? member.maxConcurrentRuns
-          : (mutation.maxConcurrentRuns ?? undefined);
-      const identityHash = member.identityHash ?? identityHashFor(mutation.instanceId);
-      return {
-        ...rest,
-        ...(tier === undefined ? {} : { tier, role: legacyRoleForTier(tier) }),
-        ...(nextMax === undefined ? {} : { maxConcurrentRuns: nextMax }),
-        ...(identityHash === undefined ? {} : { identityHash }),
-      };
-    });
-    const updated: ProviderPoolConfig = {
-      ...base,
-      mode: legacyModeForMembers(members, base.mode),
-      members,
-    };
-    nextPools[mutation.poolId] = updated;
-    return {
-      poolId: mutation.poolId,
-      pool: updated,
-      providerPools: nextPools as ServerSettings["providerPools"],
-    };
-  }
-
-  // removeMember
-  const removeIndex = findMemberIndex(base.members, mutation.instanceId);
-  const remaining =
-    removeIndex >= 0 ? base.members.filter((_, index) => index !== removeIndex) : [...base.members];
-  const isImplicitPoolId =
-    mutation.poolId === IMPLICIT_ANTIGRAVITY_POOL_ID ||
-    mutation.poolId === IMPLICIT_CLAUDE_MANAGED_POOL_ID ||
-    mutation.poolId === IMPLICIT_CLAUDE_PERSONAL_POOL_ID;
-  if (remaining.length === 0) {
-    if (isImplicitPoolId) {
-      // Retain an empty explicit override so removing the last member of an implicit pool does
-      // not cause implicit pool synthesis to immediately restore all members.
-      const emptyPool: ProviderPoolConfig = {
+  const managed = base.members.some(
+    (member) => providerById.get(member.instanceId)?.managedPool !== undefined,
+  );
+  const allowedTier = (tier: ProviderPoolMemberTier): ProviderPoolMemberTier =>
+    managed && tier === "burn_first" ? "balanced" : tier;
+  // Member edits never change `mode`: Burn First ranks first by tier alone.
+  const saveMembers = (
+    members: ReadonlyArray<ProviderPoolMemberConfig>,
+    others: ServerSettings["providerPools"] = pools,
+  ) =>
+    save(
+      mutation.poolId,
+      {
         ...base,
-        members: [],
-      };
-      nextPools[mutation.poolId] = emptyPool;
-      return {
-        poolId: mutation.poolId,
-        pool: emptyPool,
-        providerPools: nextPools as ServerSettings["providerPools"],
-      };
-    }
-    delete nextPools[mutation.poolId];
-    return {
-      poolId: mutation.poolId,
-      pool: null,
-      providerPools: nextPools as ServerSettings["providerPools"],
-    };
+        ...(base.snapBackMode === undefined &&
+        members.some((member) => resolveMemberTier(member) === "burn_first")
+          ? { snapBackMode: "next_turn" }
+          : {}),
+        members,
+      },
+      others,
+    );
+  const existingIndex = base.members.findIndex(
+    (member) => member.instanceId === mutation.instanceId,
+  );
+  const existing = base.members[existingIndex];
+
+  if (mutation.op === "removeMember") {
+    const members = base.members.filter((member) => member.instanceId !== mutation.instanceId);
+    return members.length > 0 || isImplicitPoolId(mutation.poolId)
+      ? save(mutation.poolId, { ...base, members })
+      : drop(mutation.poolId);
   }
-  const updated: ProviderPoolConfig = {
-    ...base,
-    mode: legacyModeForMembers(remaining, base.mode),
-    members: remaining,
+
+  if (mutation.op === "enrollMember" && existing === undefined) {
+    if (isWrongDriver(mutation.instanceId, base.driver)) {
+      return reject(mutation.poolId, WRONG_PROVIDER);
+    }
+    const provider = providerById.get(mutation.instanceId);
+    const duplicate =
+      provider === undefined
+        ? undefined
+        : base.members
+            .map((member) => providerById.get(member.instanceId))
+            .find(
+              (member) =>
+                member !== undefined &&
+                isProviderEligibleForAutoPool(member) &&
+                providerAccountIdentityKey(member) === providerAccountIdentityKey(provider),
+            );
+    if (duplicate !== undefined) {
+      return reject(
+        mutation.poolId,
+        `This account is already in the pool as ${duplicate.displayName ?? duplicate.instanceId}.`,
+      );
+    }
+    const tier = allowedTier(mutation.tier ?? "balanced");
+    return saveMembers(
+      [
+        ...base.members,
+        {
+          instanceId: mutation.instanceId,
+          role: legacyRoleForTier(tier),
+          tier,
+          ...(mutation.maxConcurrentRuns === undefined
+            ? {}
+            : { maxConcurrentRuns: mutation.maxConcurrentRuns }),
+        },
+      ],
+      // An account belongs to one pool; routing would otherwise pick whichever is stored first.
+      removeInstanceFromProviderPools(pools, mutation.instanceId, mutation.poolId),
+    );
+  }
+
+  if (existing === undefined) {
+    return reject(mutation.poolId, "This account is no longer in the pool.");
+  }
+
+  const tier = mutation.tier === undefined ? existing.tier : allowedTier(mutation.tier);
+  const { maxConcurrentRuns: previousMax, ...rest } = existing;
+  const requestedMax = mutation.op === "setMemberTier" ? undefined : mutation.maxConcurrentRuns;
+  const maxConcurrentRuns = requestedMax === undefined ? previousMax : (requestedMax ?? undefined);
+  const updated: ProviderPoolMemberConfig = {
+    ...rest,
+    ...(tier === undefined ? {} : { tier, role: legacyRoleForTier(tier) }),
+    ...(maxConcurrentRuns === undefined ? {} : { maxConcurrentRuns }),
   };
-  nextPools[mutation.poolId] = updated;
-  return {
-    poolId: mutation.poolId,
-    pool: updated,
-    providerPools: nextPools as ServerSettings["providerPools"],
-  };
+  const members = base.members.filter((member) => member !== existing);
+  const targetIndex =
+    mutation.op === "setMemberTier" && mutation.targetIndex !== undefined
+      ? Math.min(members.length, mutation.targetIndex)
+      : existingIndex;
+  members.splice(targetIndex, 0, updated);
+  return saveMembers(members);
 }
