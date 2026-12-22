@@ -91,6 +91,23 @@ type UsageLimitsProbeResult =
       };
     };
 
+// These providers can leave a window out of an answer without the account having lost it.
+const PARTIAL_USAGE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "antigravity"]);
+
+/** Another account or plan has other windows, so only the same one keeps those an answer left out. */
+function keepsMissingWindows(
+  published: ServerProvider,
+  probed: Partial<Pick<ServerProvider["auth"], "email" | "type" | "label">>,
+) {
+  const { auth } = published;
+  return (
+    PARTIAL_USAGE_DRIVERS.has(published.driver) &&
+    (probed.email ?? auth.email)?.toLowerCase() === auth.email?.toLowerCase() &&
+    (probed.type ?? auth.type) === auth.type &&
+    (probed.label ?? auth.label) === auth.label
+  );
+}
+
 function unpackUsageLimitsProbe(result: UsageLimitsProbeResult) {
   if (result !== undefined && "usageLimits" in result) {
     return result;
@@ -367,6 +384,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                   published: state.snapshot.usageLimits,
                   probed: probedSnapshot.usageLimits,
                   retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
+                  keepMissingWindows: keepsMissingWindows(state.snapshot, probedSnapshot.auth),
                 });
           const workspaceId =
             switchedAccount ||
@@ -542,6 +560,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             published: state.snapshot.usageLimits,
             probed,
             retainedWorkspace: probedAuth?.workspaceId ? undefined : state.snapshot,
+            keepMissingWindows: keepsMissingWindows(state.snapshot, probedAuth ?? {}),
           });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
@@ -643,10 +662,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* (
     deferFailure: boolean,
+    usageOnly: boolean,
   ) {
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (!snapshot.enabled) return;
-    const usageRead = intervalUsageRead(snapshot);
+    const usageRead = usageOnly
+      ? (input.refreshUsageOnInterval ?? input.checkUsageLimits)
+      : intervalUsageRead(snapshot);
     if (!usageRead) {
       if (needsProviderRefresh(snapshot)) {
         yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true, deferFailure });
@@ -656,7 +678,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     yield* usageRefreshSemaphore.withPermits(1)(applyUsageLimitsProbe(usageRead));
   });
 
-  const shouldRefreshOnInterval = Effect.gen(function* () {
+  const intervalWork = Effect.gen(function* () {
     const state = yield* Ref.get(snapshotStateRef);
     // A disabled instance has nothing to probe; a periodic check would only
     // republish a snapshot that differs in checkedAt.
@@ -664,14 +686,23 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       !state.snapshot.enabled ||
       (!intervalUsageRead(state.snapshot) && !needsProviderRefresh(state.snapshot))
     ) {
-      return false;
+      return "none" as const;
     }
     const instanceId = state.snapshot.instanceId;
     const [genericDemand, instanceDemand] = yield* Effect.all([
       host.shouldRunBackgroundWork({ type: "provider-status" }),
       host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
     ]);
-    return genericDemand || instanceDemand;
+    if (genericDemand || instanceDemand) return "check" as const;
+    // Runs go on spending with the app hidden or the computer locked, and account routing needs to
+    // see that. Only the usage of accounts that report it is worth reading then.
+    return host.hasActiveRuns !== undefined &&
+      state.snapshot.usageLimits !== undefined &&
+      state.snapshot.usageLimits.unavailable?.reason !== "unsupported" &&
+      canRefreshUsage(state.snapshot) &&
+      (yield* host.hasActiveRuns)
+      ? ("usage" as const)
+      : ("none" as const);
   });
 
   const getRefreshInterval =
@@ -723,15 +754,20 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ).pipe(
           Effect.flatMap((intervalElapsed) =>
             intervalElapsed && Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) > 0
-              ? shouldRefreshOnInterval.pipe(
-                  Effect.flatMap((shouldRefresh) =>
-                    shouldRefresh
-                      ? Ref.set(recheckPendingRef, false).pipe(
+              ? intervalWork.pipe(
+                  Effect.flatMap((work) =>
+                    work === "none"
+                      ? Effect.void
+                      : Ref.set(recheckPendingRef, false).pipe(
                           Effect.andThen(
-                            refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending)),
+                            refreshSemaphore.withPermits(1)(
+                              refreshOnInterval(
+                                !recheckPending,
+                                work === "usage" && !recheckPending,
+                              ),
+                            ),
                           ),
-                        )
-                      : Effect.void,
+                        ),
                   ),
                 )
               : Effect.void,

@@ -5,10 +5,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { hasActiveWork } from "../background/KeepAwake.ts";
 import * as ServerConfig from "../config.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ServerLifecycleEvents from "../serverLifecycleEvents.ts";
@@ -31,6 +33,8 @@ export const layer = Layer.effect(
     const lifecycleEvents = yield* Effect.serviceOption(
       ServerLifecycleEvents.ServerLifecycleEvents,
     );
+    // Optional so hosts built without a database still construct.
+    const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
     // Optional so hosts built without the preview layer still construct.
     const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
     // Optional like the services above; without it the bundled policy still applies.
@@ -57,6 +61,19 @@ export const layer = Layer.effect(
         subscribe: serverSettings.subscribeChanges,
       },
       shouldRunBackgroundWork: backgroundPolicy.shouldRunScopeWork,
+      ...Option.match(sql, {
+        onNone: () => ({}),
+        onSome: (client) => ({
+          hasActiveRuns: hasActiveWork.pipe(
+            Effect.provideService(SqlClient.SqlClient, client),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("could not read whether agents are running", { cause }).pipe(
+                Effect.as(false),
+              ),
+            ),
+          ),
+        }),
+      }),
       isBaseDirShared: Effect.sync(() => isOtherServerOnBaseDir(config.baseDir, config.stateDir)),
       ...Option.match(lifecycleEvents, {
         onNone: () => ({}),

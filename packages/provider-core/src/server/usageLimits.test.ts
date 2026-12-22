@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
+
+import {
+  applyUsageLimitsUpdate,
+  resolveUsageLimitsAfterProbe,
+  usageObservations,
+  usageProbeTime,
+} from "./usageLimits.ts";
 
 const checkedAt = "2026-09-03T12:00:00.000Z";
 const session = {
@@ -110,5 +117,72 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
+  });
+
+  it("keeps windows a partial or empty answer left out, until they reset", () => {
+    const fable = { ...weekly, id: "seven_day_fable", resetsAt: "2026-09-08T00:00:00.000Z" };
+    const full = { checkedAt, windows: [session, fable] };
+    const partial = {
+      checkedAt: "2026-09-03T12:05:00.000Z",
+      windows: [{ ...session, usedPercent: 45 }],
+    };
+    const merged = resolveUsageLimitsAfterProbe({
+      published: full,
+      probed: partial,
+      keepMissingWindows: true,
+    });
+    expect(merged).toEqual({ ...partial, windows: [...partial.windows, fable] });
+    // The kept window was not measured again.
+    expect(usageObservations(provider(merged))).toEqual([
+      { startedAt: partial.checkedAt, windows: partial.windows, complete: true },
+    ]);
+
+    const empty = { checkedAt: "2026-09-03T12:05:00.000Z", windows: [] };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: full, probed: empty, keepMissingWindows: true }),
+    ).toBe(full);
+    const afterReset = { checkedAt: "2026-09-08T00:00:01.000Z", windows: [] };
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: full,
+        probed: afterReset,
+        keepMissingWindows: true,
+      }),
+    ).toBe(afterReset);
+    expect(resolveUsageLimitsAfterProbe({ published: full, probed: partial })).toBe(partial);
+  });
+});
+
+const provider = (usageLimits: ServerProvider["usageLimits"]): ServerProvider => ({
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  driver: ProviderDriverKind.make("claudeAgent"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt,
+  models: [],
+  slashCommands: [],
+  skills: [],
+  ...(usageLimits ? { usageLimits } : {}),
+});
+
+describe("usageObservations", () => {
+  it("dates a streamed window apart from the reading it joined", () => {
+    const at = "2026-09-03T14:00:00.000Z";
+    const streamed = { ...session, usedPercent: 51 };
+    const limits = applyUsageLimitsUpdate({
+      previous: { ...published, credentialFingerprint: "account-1" },
+      checkedAt: at,
+      update: { windows: [streamed] },
+    });
+    expect(usageObservations(provider(limits))).toEqual([
+      { startedAt: checkedAt, windows: published.windows, complete: true },
+      { startedAt: at, windows: [streamed], complete: false },
+    ]);
+    expect(usageProbeTime(provider(limits))).toBe(checkedAt);
+    // The fingerprint identifies the account, so a stream event must not remove it.
+    expect(limits?.credentialFingerprint).toBe("account-1");
   });
 });
