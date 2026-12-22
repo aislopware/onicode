@@ -11162,3 +11162,4 @@ e701838484	take	fix(server): force file token storage for Antigravity Google sig
 e84f109883	take	fix(server): a WSL server can no longer take over the Windows desktop's loopback port (#59014)
 6100f39170	take	fix(web): expanded subagent details no longer grow the page (#59036)
 5074f4816d	take	perf(web): skip thread indexing when the home page has one project (#59044)
+34e6e0e058	take	fix(server): Antigravity threads recover after saved media outgrows the request limit (#57144)
