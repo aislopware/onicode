@@ -11477,3 +11477,4 @@ d0d693cbdb	take	fix(clients): the : menu no longer offers OpenCode built-in skil
 2f108d1b30	take	fix(web): restore readable contrast for inline voice messages (#59903)
 9f3d7d9e0d	take	fix(shared): preserve Unicode next-line breaks in command output (#59899)
 3f3a6d140b	take	fix(web): Settings says Loading, not Reconnect or unsupported, while an environment's config arrives (#59909)
+ee092fb701	take	fix(shared): start Read from here after German and French-style closing quotes (#59914)
