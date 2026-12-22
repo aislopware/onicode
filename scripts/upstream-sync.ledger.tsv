@@ -12246,3 +12246,4 @@ e42ac9a633	take	fix(terminal-ghostty): link valgrind frame sources in files or f
 d87c8b5e07	take	fix(terminal-ghostty): link PHP error scripts in folders with a space (#61532)
 1affce7817	take	fix(cursor-origin): accept pull request and commit page URLs in repository lookup (#61587)
 30d33dc386	take	perf(mobile): streaming replies prepare only the open Markdown block (#61586) (omitted: apps/mobile-nitro/src/features/markdown/Markdown.tsx, apps/mobile-nitro/src/features/markdown/markdownDocument.test.ts, apps/mobile-nitro/src/features/markdown/markdownDocument.ts)
+26e5ffbe11	take	fix(server): provider handoff keeps Read, Grep and MCP tool calls (#61588)
