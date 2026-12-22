@@ -12436,3 +12436,4 @@ c107b68a91	take	test(source-control-gitlab): build the upload secret fixture at 
 1f1a5eae4b	take	perf(mobile-nitro): pause live clocks while the app is in the background (#61850) (omitted: apps/mobile-nitro/src/lib/useSecondClock.ts)
 688af3d744	take	perf(web): skip MarkdownThreadLink renders on unrelated environment changes (#61893)
 3ca02fa6ae	take	fix(web): download files inside a literal tilde folder (#61942)
+4e41c85e61	take	fix(shared): drop canceled CSI sequences before ESC E and control strings (#61946)
