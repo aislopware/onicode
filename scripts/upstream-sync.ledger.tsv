@@ -11618,3 +11618,4 @@ c627b1f71e	take	fix(cli): skip trace spans with blank endTimeUnixNano in trace s
 b5b9a38d6a	take	fix(opencode): new OpenCode 2 threads start on OpenCode's default model (#60284)
 e16894503f	take	fix(web): right-to-left image annotation labels read in order (#60277)
 98d14a5f7f	take	fix(shared): keep status labels when ANSI commands tab forward (#60288)
+5ce2886be3	take	fix(web): audio chips play on the first click after their link renews (#59867)
