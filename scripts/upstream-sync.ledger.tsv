@@ -10896,3 +10896,4 @@ e6f435f13a	take	fix(gitlab): preserve nonbreaking spaces in merge request source
 1d15747347	take	perf(server): resuming a workflow no longer rereads its completed steps (#58476) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 2bb955a9f1	take	fix(server): agents at a project's root get worktree children in folders with more than 8 repositories (#58473)
 f9834d702a	take	fix(web): terminal links open roff diagnostic lines at their line (#58472)
+94e580354f	take	fix(shared): prose inside <preview_annotation> blocks stays plain text (#58474)
