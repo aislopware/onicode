@@ -525,6 +525,7 @@
         "kiro",
         "pi",
         "muse",
+        "commandCode",
         "acpRegistry"
       ],
       "instances": {
