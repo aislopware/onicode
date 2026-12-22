@@ -12538,3 +12538,4 @@ cf882ca952	take	fix(terminal-ghostty): link spaced Ruby backtrace frame paths (#
 cefeb0450a	take	fix(web): ODP previews leave out slide comments (#62230)
 455175b0b8	take	perf(mobile): reuse the last clean preferences read instead of rereading SQLite and Keychain (#62226)
 2a3d4b3e5b	take	perf(server): resource telemetry history reuses the process tree layout for unchanged samples (#62203)
+2e2e73828a	take	fix(server): read_issue no longer sends a Linear key to the project's GitHub (#62274)
