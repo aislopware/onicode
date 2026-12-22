@@ -69,12 +69,13 @@ const interruptOnHangup = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     (onSighup) => Effect.sync(() => process.removeListener("SIGHUP", onSighup)),
   );
 
-// The server only logs this and runs on defaults, which hides every custom provider.
+// The server only logs this. A running one keeps its last good settings, but a start on defaults
+// hides every custom provider.
 const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
   const failure = yield* readServerSettingsFileFailure;
   if (Option.isNone(failure)) return;
   yield* Console.log(
-    `Settings file rejected: ${failure.value.settingsPath}\n  Onicode is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
+    `Settings file rejected: ${failure.value.settingsPath}\n  Until this file is fixed, Onicode cannot save changes and starts on default settings:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
   );
 });
 

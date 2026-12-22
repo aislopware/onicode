@@ -465,6 +465,7 @@ function makeMutableServerSettingsService(
           yield* PubSub.publish(changes, next);
           return next;
         }),
+      updateProviderSetup: () => Effect.die("Unexpected provider setup update"),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
       updateProjectSettingsOverrides: () => Effect.die("Unexpected project settings update"),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),

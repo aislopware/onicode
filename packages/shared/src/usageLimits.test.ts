@@ -2232,7 +2232,7 @@ describe("multi-account pool limit grouping & weighting", () => {
     expect(byId.get("seven_day_opus")).toBe(100);
     expect(byId.get("seven_day_sonnet")).toBe(20);
 
-    // The server, not the clock, reopens a hard mark; its passed time is not a reset to show.
+    // A mark closes its account only until its deadline.
     const expiredOverlay = overlayPoolHealthOnUsageLimits(
       ProviderDriverKind.make("claudeAgent"),
       claudeLimits,
@@ -2249,8 +2249,7 @@ describe("multi-account pool limit grouping & weighting", () => {
       Date.parse("2026-09-03T16:05:00.000Z"),
     );
     const pastUntil = expiredOverlay.windows.find((w) => w.id === "seven_day_opus");
-    expect(pastUntil?.usedPercent).toBe(100);
-    expect(pastUntil?.resetsAt).toBeUndefined();
+    expect(pastUntil?.usedPercent).toBe(30);
 
     // A later refusal reset time supersedes an earlier 5h window.resetsAt (e.g. weekly limit hit).
     const laterUntilOverlay = overlayPoolHealthOnUsageLimits(

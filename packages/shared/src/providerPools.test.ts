@@ -12,7 +12,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyProviderPoolMutation,
-  computeProviderIdentityHash,
   derivePoolHealthViewFromProvider,
   dynamicWeeklyReservePercent,
   earliestPoolResetAt,
@@ -21,7 +20,6 @@ import {
   IMPLICIT_CLAUDE_PERSONAL_POOL_ID,
   isProviderEligibleForAutoPool,
   mergeProviderPoolsPreservingV2,
-  providerAccountIdentityKey,
   providerAllowsFullBurn,
   providerHeadroom,
   rankPoolMembers,
@@ -676,107 +674,6 @@ describe("providerPools", () => {
     expect(pools.some((p) => p.poolId === IMPLICIT_CLAUDE_PERSONAL_POOL_ID)).toBe(true);
   });
 
-  it("binds synced Burn First members by non-PII identityHash and downgrades mismatches safely", () => {
-    const familyOnMacMini = makeProvider({
-      instanceId: "antigravity-3",
-      driver: "antigravity",
-      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
-    });
-    const familyHash = computeProviderIdentityHash(providerAccountIdentityKey(familyOnMacMini));
-
-    // On MacBook Pro, family account lives on `antigravity-1` while `antigravity-3` is personal.
-    const familyOnMacBook = makeProvider({
-      instanceId: "antigravity-1",
-      driver: "antigravity",
-      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
-    });
-    const personalOnMacBook = makeProvider({
-      instanceId: "antigravity-3",
-      driver: "antigravity",
-      auth: { status: "authenticated", type: "oauth-personal", email: "private@gmail.com" },
-    });
-
-    const [reboundPool] = resolveEffectiveProviderPools({
-      settings: {
-        providerPools: {
-          [ProviderPoolId.make("antigravity-accounts")]: {
-            driver: ProviderDriverKind.make("antigravity"),
-            mode: "priority_drain",
-            autoFailover: true,
-            members: [
-              {
-                instanceId: ProviderInstanceId.make("antigravity-3"),
-                role: "primary",
-                tier: "burn_first",
-                identityHash: familyHash,
-              },
-            ],
-          },
-        },
-        projectSettingsOverrides: {},
-      },
-      providers: [familyOnMacBook, personalOnMacBook],
-    });
-    expect(reboundPool?.members[0]?.instanceId).toBe("antigravity-1");
-    expect(reboundPool?.members[0]?.tier).toBe("burn_first");
-
-    // If family account is absent on MacBook and `antigravity-3` holds a DIFFERENT verified account,
-    // NEVER admit that unrelated local account into `familyHash`'s membership slot!
-    const mismatchResolved = resolveEffectiveProviderPools({
-      settings: {
-        providerPools: {
-          [ProviderPoolId.make("antigravity-accounts")]: {
-            driver: ProviderDriverKind.make("antigravity"),
-            mode: "priority_drain",
-            autoFailover: true,
-            members: [
-              {
-                instanceId: ProviderInstanceId.make("antigravity-3"),
-                role: "primary",
-                tier: "burn_first",
-                identityHash: familyHash,
-              },
-            ],
-          },
-        },
-        projectSettingsOverrides: {},
-      },
-      providers: [personalOnMacBook],
-    });
-    expect(mismatchResolved).toHaveLength(0);
-
-    // If local `antigravity-3` has not resolved its account identity yet (cold boot before email
-    // probe), allow temporary fallback but downgrade `burn_first` safely to `balanced`.
-    const unresolvedOnBoot = makeProvider({
-      instanceId: "antigravity-3",
-      driver: "antigravity",
-      auth: { status: "authenticated", type: "oauth-personal" },
-    });
-    const [downgradedPool] = resolveEffectiveProviderPools({
-      settings: {
-        providerPools: {
-          [ProviderPoolId.make("antigravity-accounts")]: {
-            driver: ProviderDriverKind.make("antigravity"),
-            mode: "priority_drain",
-            autoFailover: true,
-            members: [
-              {
-                instanceId: ProviderInstanceId.make("antigravity-3"),
-                role: "primary",
-                tier: "burn_first",
-                identityHash: familyHash,
-              },
-            ],
-          },
-        },
-        projectSettingsOverrides: {},
-      },
-      providers: [unresolvedOnBoot],
-    });
-    expect(downgradedPool?.members[0]?.tier).toBe("balanced");
-    expect(downgradedPool?.members[0]?.identityMismatch).toBe(true);
-  });
-
   it("preserves frozen v0.40 wire compatibility and protects v2.2 fields from legacy mobile whole-pool writes (D14)", () => {
     const p1 = makeProvider({
       instanceId: "antigravity-3",
@@ -845,14 +742,14 @@ describe("providerPools", () => {
     const encoded = encodeProviderPoolConfig(v2Pool);
     // 2. Frozen v0.40 client decodes cleanly (every legacy literal is strictly valid!).
     const decodedByV040 = decodeFrozenV040PoolConfig(encoded);
-    expect(decodedByV040.mode).toBe("priority_drain");
+    expect(decodedByV040.mode).toBe("balanced_headroom");
     expect(decodedByV040.members.map((m) => [m.instanceId, m.role])).toEqual([
       ["antigravity-3", "primary"],
       ["antigravity", "primary"],
       ["antigravity-2", "manual_only"],
     ]);
 
-    // 3. When legacy v0.40 writes back the stripped pool (without tier/identityHash/snapBackMode/allowCrossZoneSpillover),
+    // 3. When legacy v0.40 writes back the stripped pool (without tier/snapBackMode/allowCrossZoneSpillover),
     // mergeProviderPoolsPreservingV2 preserves all v2.2 metadata intact!
     const merged = mergeProviderPoolsPreservingV2(withOptions.providerPools, {
       [created.poolId]: decodedByV040 as unknown as ProviderPoolConfig,
@@ -861,9 +758,6 @@ describe("providerPools", () => {
     expect(preserved.allowCrossZoneSpillover).toBe(true);
     expect(preserved.snapBackMode).toBe("next_turn");
     expect(preserved.members[0]?.tier).toBe("burn_first");
-    expect(preserved.members[0]?.identityHash).toBe(
-      computeProviderIdentityHash(providerAccountIdentityKey(p1)),
-    );
     expect(preserved.members[2]?.tier).toBe("paused");
   });
 
@@ -954,8 +848,9 @@ describe("providerPools", () => {
         poolId: s1.poolId,
       },
     });
-    expect(s5.pool).toBeNull();
-    expect(s5.providerPools[s1.poolId]).toBeUndefined();
+    // A built-in pool stays as an empty override, or it would return as an implicit pool.
+    expect(s5.pool?.members).toEqual([]);
+    expect(s5.providerPools[s1.poolId]?.members).toEqual([]);
 
     // Managed Claude pool clamps burn_first to balanced (SCC owns intra-pool placement).
     const cm1 = applyProviderPoolMutation({
@@ -996,7 +891,7 @@ describe("providerPools", () => {
     expect(dynamicWeeklyReservePercent(NOW, NOW, windowMs)).toBe(3);
   });
 
-  it("enforces hard egress-zone isolation across automatic purposes and exact identityHash precedence across machines", () => {
+  it("enforces hard egress-zone isolation across automatic purposes and never overwrites a pool on createPool", () => {
     const nowIso = "2026-12-12T10:00:00.000Z";
     const claudeMain = makeProvider({
       instanceId: "claudeAgent",
@@ -1030,61 +925,11 @@ describe("providerPools", () => {
     const auCandidate = ranked.find((c) => c.member.provider.instanceId === "claude-au");
     expect(auCandidate).toBeUndefined();
 
-    // Cross-machine identityHash collision: exact identityHash match MUST beat stale instanceId fallback
-    // so a paused account is never accidentally reactivated by another member's slot id.
     const localAgy2 = makeProvider({
       instanceId: "antigravity-2",
       driver: "antigravity",
       auth: { status: "authenticated", type: "oauth-personal", email: "paused@gmail.com" },
     });
-    const pausedHash = computeProviderIdentityHash(providerAccountIdentityKey(localAgy2));
-    const otherHash = computeProviderIdentityHash(
-      providerAccountIdentityKey(
-        makeProvider({
-          instanceId: "antigravity-9",
-          driver: "antigravity",
-          auth: {
-            status: "authenticated",
-            type: "oauth-personal",
-            email: "other-machine@gmail.com",
-          },
-        }),
-      ),
-    );
-    const [resolvedCrossMachine] = resolveEffectiveProviderPools({
-      settings: {
-        providerPools: {
-          [IMPLICIT_ANTIGRAVITY_POOL_ID]: {
-            driver: ProviderDriverKind.make("antigravity"),
-            mode: "priority_drain",
-            autoFailover: true,
-            members: [
-              // Stale slot id "antigravity-2" belonging to OTHER account on another machine!
-              {
-                instanceId: ProviderInstanceId.make("antigravity-2"),
-                identityHash: otherHash,
-                role: "primary",
-                tier: "burn_first",
-              },
-              // Exact identityHash match for local "antigravity-2" which IS paused!
-              {
-                instanceId: ProviderInstanceId.make("antigravity-7"),
-                identityHash: pausedHash,
-                role: "manual_only",
-                tier: "paused",
-              },
-            ],
-          },
-        },
-        projectSettingsOverrides: {},
-      },
-      providers: [localAgy2],
-    });
-    expect(resolvedCrossMachine?.members).toHaveLength(1);
-    expect(resolvedCrossMachine?.members[0]?.provider.instanceId).toBe("antigravity-2");
-    expect(resolvedCrossMachine?.members[0]?.tier).toBe("paused");
-    expect(resolvedCrossMachine?.members[0]?.role).toBe("manual_only");
-
     // createPool with an explicit poolId that already exists never silently overwrites it.
     const existingPools = applyProviderPoolMutation({
       providerPools: {},
@@ -1112,94 +957,6 @@ describe("providerPools", () => {
     expect(collisionResult.providerPools[IMPLICIT_ANTIGRAVITY_POOL_ID]?.label).toBe(
       "Original Pool",
     );
-  });
-
-  it("matches cross-machine pool members by identityHash across tier, reorder, and removal mutations", () => {
-    const localAgy2 = makeProvider({
-      instanceId: "antigravity-2",
-      driver: "antigravity",
-      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
-    });
-    const localAgy1 = makeProvider({
-      instanceId: "antigravity",
-      driver: "antigravity",
-      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
-    });
-    const otherAgy = makeProvider({
-      instanceId: "antigravity-9",
-      driver: "antigravity",
-      auth: { status: "authenticated", type: "oauth-personal", email: "other@gmail.com" },
-    });
-    const familyHash = computeProviderIdentityHash(providerAccountIdentityKey(localAgy2));
-    const personalHash = computeProviderIdentityHash(providerAccountIdentityKey(localAgy1));
-    const otherHash = computeProviderIdentityHash(providerAccountIdentityKey(otherAgy));
-
-    // Synced pool where Machine A used "antigravity-2" for OTHER and "antigravity-7" for family.
-    const syncedPools = {
-      [IMPLICIT_ANTIGRAVITY_POOL_ID]: {
-        driver: ProviderDriverKind.make("antigravity"),
-        mode: "balanced_headroom" as const,
-        autoFailover: true,
-        members: [
-          {
-            instanceId: ProviderInstanceId.make("antigravity-2"),
-            identityHash: otherHash,
-            role: "primary" as const,
-            tier: "balanced" as const,
-          },
-          {
-            instanceId: ProviderInstanceId.make("antigravity"),
-            identityHash: personalHash,
-            role: "primary" as const,
-            tier: "balanced" as const,
-          },
-          {
-            instanceId: ProviderInstanceId.make("antigravity-7"),
-            identityHash: familyHash,
-            role: "primary" as const,
-            tier: "balanced" as const,
-          },
-        ],
-      },
-    };
-
-    // Mutating local "antigravity-2" (family@gmail.com) must hit the identityHash-matched slot
-    // ("antigravity-7") without touching the foreign "antigravity-2" slot or duplicating entries.
-    const tiered = applyProviderPoolMutation({
-      providerPools: syncedPools,
-      providers: [localAgy1, localAgy2],
-      mutation: {
-        op: "setMemberTier",
-        poolId: IMPLICIT_ANTIGRAVITY_POOL_ID,
-        instanceId: ProviderInstanceId.make("antigravity-2"),
-        tier: "burn_first",
-        targetIndex: 0,
-      },
-    });
-    const membersAfterTier = tiered.pool?.members ?? [];
-    expect(membersAfterTier).toHaveLength(3);
-    expect(membersAfterTier[0]).toMatchObject({
-      instanceId: "antigravity-7",
-      identityHash: familyHash,
-      tier: "burn_first",
-    });
-    expect(membersAfterTier[1]).toMatchObject({
-      instanceId: "antigravity-2",
-      identityHash: otherHash,
-      tier: "balanced",
-    });
-
-    // Removing local "antigravity-2" removes the family@gmail.com entry, not the foreign slot.
-    const removed = applyProviderPoolMutation({
-      providerPools: tiered.providerPools,
-      providers: [localAgy1, localAgy2],
-      mutation: {
-        op: "removeMember",
-        poolId: IMPLICIT_ANTIGRAVITY_POOL_ID,
-        instanceId: ProviderInstanceId.make("antigravity-2"),
-      },
-    });
-    expect(removed.pool?.members.map((m) => m.identityHash)).toEqual([otherHash, personalHash]);
   });
 
   it("treats near-100% floating-point residuals (>=99.5%) as exhausted and never suggests Burn First snap-back at 0%", () => {

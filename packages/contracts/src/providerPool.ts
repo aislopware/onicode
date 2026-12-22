@@ -103,7 +103,7 @@ export const ProviderPoolMemberConfig = Schema.Struct({
   role: ProviderPoolMemberRole.pipe(Schema.withDecodingDefault(Effect.succeed("primary"))),
   maxConcurrentRuns: Schema.optionalKey(PositiveInt),
   tier: ForwardCompatibleOptional(ProviderPoolMemberTier),
-  /** Non-PII 16-hex SHA-256 of `providerAccountIdentityKey` for cross-machine identity binding. */
+  /** Retired and ignored. Kept so files and clients that still carry it decode. */
   identityHash: ForwardCompatibleOptional(TrimmedNonEmptyString),
 });
 export type ProviderPoolMemberConfig = typeof ProviderPoolMemberConfig.Type;
