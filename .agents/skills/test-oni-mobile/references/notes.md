@@ -22,7 +22,7 @@ From the repository root:
   "$agent_device_command" "${agent_device_target_args[@]}"
 ```
 
-For a backend on the device's host the origin is `http://127.0.0.1:<server-port>` on iOS and `http://10.0.2.2:<server-port>` on Android.
+For a backend on the device's host the origin is `http://127.0.0.1:<server-port>` on an iOS Simulator and `http://10.0.2.2:<server-port>` on an Android Emulator. A physical device needs a LAN origin or `adb reverse`.
 
 Test with meaningful projects and threads. Before reading or seeding SQLite, read the [fixture reference](../../test-oni-app/references/sqlite-fixtures.md); stop the test server before writing to it.
 

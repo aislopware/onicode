@@ -5,7 +5,7 @@ description: Test Onicode's web and desktop UI in its built-in Browser panel aga
 
 # Test Onicode desktop
 
-The affected flow works in the running app (`vp run dev:desktop`) and looks right: look at the rendered result, fix what feels off, and capture the state that proves it.
+The affected flow works in the running app (reuse your dev server or start `vp run dev:desktop`) and looks right: look at the rendered result, fix what feels off, and capture the state that proves it.
 
 - Never run against `~/.onicode/userdata`, and never set `VITE_HTTP_URL` or `VITE_WS_URL`. State belongs in the worktree's ignored `.onicode`.
 - Use only the built-in Browser panel; do not install or switch to another automation system.
