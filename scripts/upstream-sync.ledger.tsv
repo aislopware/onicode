@@ -12641,3 +12641,4 @@ e132872c8d	take	fix(server): a verified provider sign-in clears the earlier fail
 14de2d2719	take	perf(server): refreshing a pull request asks GitHub for its checks only once (#62534)
 b77f904a64	take	fix(review): order CommonJS JSON dependencies before their importers (#62530)
 3180281ef2	take	fix(gitlab): render emoji shortcodes in merge request comments and descriptions (#62541)
+4e552cefc1	take	fix(server): keep RTF notes and text boxes inside their table cell (#62552)
