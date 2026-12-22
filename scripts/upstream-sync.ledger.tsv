@@ -11332,3 +11332,4 @@ fea2135bd0	take	fix(desktop): recognize PATH aliases to the installed WSL launch
 d8e07759c1	take	fix(desktop): reopen a launch made while the previous instance is still closing (#59424) (omitted: apps/desktop/src/app/DesktopClerk.test.ts, apps/desktop/src/app/DesktopClerk.ts)
 12f54fd6c2	take	fix(workspace): recognize CRLF shebangs in extensionless scripts (#59452)
 5e8beaf12a	take	fix(desktop): resume renderer sampling after a backward clock correction (#59399)
+f2bb5aa5c5	take	fix(shared): preserve command output on reverse index at the top (#59473)
