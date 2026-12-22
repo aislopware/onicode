@@ -3,7 +3,7 @@ import type { AgentFeedbackMode } from "@onicode/contracts";
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
 /** Omit feedback instructions when the tool is disabled. */
-const AGENT_FEEDBACK_INSTRUCTIONS = {
+export const AGENT_FEEDBACK_INSTRUCTIONS = {
   off: "",
   "on-request": "Use `oni_feedback` only when the user asks you to send Onicode feedback.",
   auto: "`oni_feedback` reports are wanted and cheap. Send one, then continue, when a Onicode tool or `onicode` command fails or gives a wrong result, the user corrects how you use Onicode, or a Onicode capability you looked for is missing. Once per problem; also when the user asks. Only about Onicode, never the user's code or other tools.",

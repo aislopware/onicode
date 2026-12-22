@@ -1,5 +1,6 @@
 import type { ProviderInteractionMode } from "@onicode/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
+import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle Onicode, so
 // only Codex carries this line.
@@ -147,23 +148,65 @@ export function oniAcpPromptWithInstructions(input: {
   return `<oni_code_instructions>\n${instructions.join("\n\n")}\n</oni_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
+const ONICODE_PROMPT_START = /^<oni_code(?:_orchestration)?_instructions>/;
 const ONICODE_PROMPT_INSTRUCTIONS_ENVELOPE =
   /^<oni_code(?:_orchestration)?_instructions>[\s\S]*?<\/oni_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
-// buildRuntimeInstructions' block always opens with this and is always the prompt's last block.
-const ONICODE_RUNTIME_INSTRUCTIONS =
-  /^\s*<runtime_info>In case you're asked: you are running in Onicode/;
+const ONICODE_RUNTIME_START = "<runtime_info>In case you're asked: you are running in Onicode";
+const FEEDBACK_LINES = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).filter((line) => line !== "");
+
+/** Skips an optional `open...close` section; indexOf keeps the scan linear. */
+const skipSection = (text: string, open: string, close: string): string | null => {
+  if (!text.startsWith(open)) return text;
+  const end = text.indexOf(close, open.length);
+  return end === -1 ? null : text.slice(end + close.length).trimStart();
+};
+
+/** Whether `text` is exactly a buildRuntimeInstructions block; a quoted one with more text after is not. */
+function isOniRuntimeBlock(text: string): boolean {
+  const infoEnd = text.indexOf("</runtime_info>");
+  if (infoEnd === -1 || /[\r\n]/.test(text.slice(0, infoEnd))) return false;
+  const rest = skipSection(
+    text.slice(infoEnd + "</runtime_info>".length).trimStart(),
+    "<pull_request_linking>",
+    "</pull_request_linking>",
+  );
+  if (rest === null) return false;
+  const feedback = FEEDBACK_LINES.find((line) => rest.startsWith(line)) ?? "";
+  return (
+    skipSection(
+      rest.slice(feedback.length).trimStart(),
+      "<workspace_folders>",
+      "</workspace_folders>",
+    ) === ""
+  );
+}
 
 /** Whether text opens like Onicode's prompt envelope, before its end has been seen. */
 export function startsWithOniPromptInstructions(text: string): boolean {
-  return /^<oni_code(?:_orchestration)?_instructions>/.test(text);
+  return ONICODE_PROMPT_START.test(text);
+}
+
+/** The display cut can split the envelope or a trailing runtime block. */
+export function mayContainOniPromptInstructions(text: string): boolean {
+  return ONICODE_PROMPT_START.test(text) || text.includes(ONICODE_RUNTIME_START);
+}
+
+/** Where the user's text ends before a trailing runtime block, or -1 when the text ends otherwise. */
+export function oniRuntimeSuffixStart(text: string): number {
+  const start = text.lastIndexOf(ONICODE_RUNTIME_START);
+  if (start === -1 || !isOniRuntimeBlock(text.slice(start))) return -1;
+  return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length;
 }
 
 /** Unwraps Onicode's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripOniPromptInstructions(text: string): string {
-  if (ONICODE_RUNTIME_INSTRUCTIONS.test(text)) return "";
-  const match = ONICODE_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
-  if (match === null) return text;
-  return match[1] ?? match[2] ?? "";
+  if (ONICODE_PROMPT_START.test(text)) {
+    const match = ONICODE_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
+    return match?.[1] ?? match?.[2] ?? text;
+  }
+  // ACP can append changed runtime instructions to a plain follow-up without a separator.
+  const end = oniRuntimeSuffixStart(text);
+  return end === -1 ? text : text.slice(0, end);
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>

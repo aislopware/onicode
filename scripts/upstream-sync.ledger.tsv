@@ -11704,3 +11704,4 @@ d23b9535d7	take	fix(server): a Claude child stays open until each held backgroun
 feeecd8178	take	fix(acp): keep context when a prompt starts with an absolute path (#60475)
 16af1964cb	take	fix(server): invalidate background compaction when runs roll back (#60484)
 7d35cfe7f0	take	fix(server): detect Zed Preview app bundles on macOS (#60464)
+d0b5a7aaf8	take	fix(acp): strip runtime instructions from replayed follow-ups (#60470)
