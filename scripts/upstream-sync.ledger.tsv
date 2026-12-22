@@ -11395,3 +11395,4 @@ a3f1d1a1d8	take	fix(usage): reject negative reported costs instead of subtractin
 a4164796f9	take	fix(web): let long error toasts expand and drop error class prefixes (#47873)
 5ff9f60f9f	take	fix(shared): EPUB preview titles keep emoji whole at the name limit (#48273)
 0581063c1d	take	fix(server): separate numeric EPUB footnote markers from nearby text (#59412)
+48c7b26a1f	take	fix(server): keep a PowerPoint charge sign raised when it is its own run (#59711)
