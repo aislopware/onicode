@@ -11925,3 +11925,4 @@ a299781874	take	fix(shared): a repeated /btw no longer stops the side chat befor
 4cd2f0fcee	take	fix(clients): do not fork a duplicate side chat after an unknown start-turn outcome (#59558) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/features/thread/composerLocalCommands.ts)
 04bfea2130	take	perf(workspace): reuse sparse sets and ASCII bytes in ignore matcher (#60835)
 a5799bfd89	take	fix(server): keep webhook replay keys when a paused delivery already dispatched (#59552)
+5a4a5920ec	take	fix(server): recover scratch moves after a receiver loses upload ownership (#60673)
