@@ -11570,3 +11570,4 @@ b030eb61f6	take	fix(desktop): a starting WSL backend is no longer probed 40 time
 d127b4d215	take	fix(opencode): a cold OpenCode 2 location no longer drops the directory's models (#60128)
 b41b90187d	take	feat(web): keep workflow definitions open across servers (#55581)
 3d8a97b92b	take	perf(server): thread purges no longer walk every context transfer (#60161) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
+fd603003fc	take	perf(provider-acp): memoize process depths and avoid re-sorting every signal iteration (#60132)
