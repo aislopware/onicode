@@ -11616,3 +11616,4 @@ c627b1f71e	take	fix(cli): skip trace spans with blank endTimeUnixNano in trace s
 78631f2601	take	fix(server): self-hosted web app serves favicon.ico as an icon (#60283)
 336b6608d8	take	fix(cli): wait for HTTP quota sources in onicode usage limits (#60275)
 b5b9a38d6a	take	fix(opencode): new OpenCode 2 threads start on OpenCode's default model (#60284)
+e16894503f	take	fix(web): right-to-left image annotation labels read in order (#60277)
