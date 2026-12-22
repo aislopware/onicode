@@ -10830,3 +10830,4 @@ e62b3d65f9	take	fix(client-runtime): changing read aloud speed no longer replays
 ad336c618b	take	perf(shared): format pretty JSON strings in a single pass (#58320)
 7819a3e650	take	perf(acp): cut MCP path lookups by two-thirds during session setup (#58272)
 813213155d	take	fix(server): keep spreadsheet sheet names from creating extra rows (#58311)
+9b2b9de017	take	perf(workspace): narrow regex range lookups to matching files (#58319)
