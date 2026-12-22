@@ -12526,3 +12526,4 @@ cea1bfcbb5	take	perf(client-runtime): refresh LRU order on thread shell decode c
 ee2cfc3002	take	fix(terminal-ghostty): link spaced Typst and Gleam diagnostic locations (#62208)
 e76a02215f	take	fix(shared): keep parsing bare repo config after Unicode line-separator comments (#62207)
 2c4daef530	take	fix(server): preview browser downloads Chrome 159.0.8154.112 with the December security fixes (#62233)
+b720a66cc7	take	fix(server): Keep PR unlink tombstones and skip shared-checkout discovery (#62097) (omitted: apps/mobile-nitro/src/state/forge.ts)
