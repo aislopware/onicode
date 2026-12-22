@@ -12007,3 +12007,4 @@ a7871cf317	take	perf(server): storage cleanup probes only worktrees inside plain
 3fe3797b2d	take	perf(client-runtime): index only the visible rows an older history page names (#60953)
 77d01777e4	take	fix(web): a whitespace-only secret field still takes a composer paste (#61064)
 f2e435ab44	take	fix(web): Resource monitor tiles draw borders only between tiles (#61060)
+ecac20cf02	take	fix(web): focus lost while a requested panel loads returns when the request times out (#61065)
