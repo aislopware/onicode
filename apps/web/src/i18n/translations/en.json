@@ -7798,6 +7798,15 @@
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "b80b9f86f2172c46": "All projects",
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " hidden"]
+      }
+    ]
+  ],
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
   "98fc8937fe327596": "Thread title cannot be empty",
@@ -12451,7 +12460,6 @@
   "9d82ebf35bfb4043": "Nothing has happened here yet.",
   "72676bb6ee0259c2": "State",
   "b41dac24853bef0c": "Involvement",
-  "5bcb1854d06fdb27": [["hidden"], " hidden"],
   "e339f34bb2e4ad66": "Any",
   "2b234896c0ffea22": [
     [
@@ -13425,7 +13433,16 @@
       }
     ]
   ],
-  "ddadb39f4b251309": [["count"], "+ files"],
+  "4b385e7de73cb88a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "+ files"],
+        "other": [["count"], "+ files"]
+      }
+    ]
+  ],
   "f192df1431dc553d": ["viewed in ", ["app"]],
   "b220feac2662ad6e": "viewed",
   "5ed25b84783d8069": "These ticks are kept here, not on the host",
