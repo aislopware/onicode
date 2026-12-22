@@ -11915,3 +11915,4 @@ b06635c667	take	fix(web): show exit status and output tail in worktree setup det
 fec207e353	take	fix(server): format start time in dictated dotted time ranges (#60830)
 b082c8812c	take	fix(server): keep confirming thread handoff fenced on link or auth refusals (#59547)
 88dd2b8920	take	fix(server): keep handoff pending uploads until thread import commits (#59535)
+2be0b173ce	take	fix(web): reset archive list scroll on folder navigation (#60815)
