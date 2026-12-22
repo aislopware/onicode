@@ -12182,3 +12182,4 @@ b125fd12cf	take	fix(shared): match zero-padded pull request reference queries in
 a63537d790	take	fix(shared): strip multiple leading HTML comments on the same line before a plan title (#61396)
 6c2a4bafe4	take	fix(server): match small test model tokens on word boundaries in TextGenerators (#61415)
 7774583db3	take	perf(server): open symbol searches without rescanning the same separator (#61409)
+4e5b93afcf	take	fix(clients): thread headers name a scratch project the same way everywhere (#61424) (omitted: apps/mobile-nitro/src/features/thread/ThreadScreen.tsx)
