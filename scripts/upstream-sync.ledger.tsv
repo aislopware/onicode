@@ -12403,3 +12403,4 @@ eaf5a8a67e	take	fix(server): MCP session grants apply only to forms that offer o
 2a770ded18	take	refactor: move embedded HTML, CSS, and JavaScript into source files (#61881) (omitted: apps/server/src/cloud/cliAuth.raw.html, apps/server/src/cloud/cliAuthHtml.ts)
 101e241927	take	fix(shared): keep trailing bare URL suffixes after a leading UTF-8 BOM (#61884)
 9252e3a734	take	fix(opencode): surface usage-limit retries and reset time (#61693)
+9d4f3b76f8	take	fix(terminal-ghostty): link the Ruby file in minitest failure headers (#61873)
