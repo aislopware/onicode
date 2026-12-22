@@ -12408,3 +12408,4 @@ eaf5a8a67e	take	fix(server): MCP session grants apply only to forms that offer o
 234bae7046	take	fix(terminal-ghostty): keep quoted paths with symbols in the first folder intact (#61883)
 7ff4873100	take	fix(server): format ODT form time durations as clock times (#61887)
 601f5dd0c2	take	fix(client-runtime): apply immediate device framing snaps while held (#61877)
+f96d91fcea	take	fix(terminal-ghostty): link spaced ksh bracketed script locations (#61906)
