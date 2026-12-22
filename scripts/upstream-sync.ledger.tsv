@@ -12390,3 +12390,4 @@ b9f800f4ac	take	fix(web): rebind speech level meter after seek and stop old trac
 8ecac7cf1c	take	fix(shared): honor CSV separator directives after leading blank lines (#61805)
 0eb6dc4ecb	take	perf(web): mount hover prefetch atoms without subscribing pages (#61790)
 db6180544e	take	fix: GitLab merge request images and videos load in private projects (#23501) (omitted: apps/mobile-nitro/src/features/forge/ForgeMarkdown.tsx, apps/mobile-nitro/src/features/issues/IssueScreen.tsx, apps/mobile-nitro/src/features/pull-requests/PullRequestDiscussionScreen.tsx, apps/mobile-nitro/src/features/pull-requests/PullRequestScreen.tsx, apps/mobile-nitro/src/features/pull-requests/guide/PullRequestGuideStopScreen.tsx)
+b5005f643a	take	fix(server): Claude status starts the capabilities probe alongside claude --version (#40192)
