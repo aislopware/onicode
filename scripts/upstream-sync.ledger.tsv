@@ -12638,3 +12638,4 @@ da03388767	take	fix(terminal-ghostty): link spaced script paths in numbered stac
 b15645ab24	take	fix(client-runtime): command labels name the real program behind wrappers and first steps (#62488)
 c5bf62b6c5	take	perf(web): show panels as soon as their code loads (#62513)
 e132872c8d	take	fix(server): a verified provider sign-in clears the earlier failed attempt (#62545)
+14de2d2719	take	perf(server): refreshing a pull request asks GitHub for its checks only once (#62534)
