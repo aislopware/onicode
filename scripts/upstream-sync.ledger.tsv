@@ -11107,3 +11107,4 @@ d5145a741a	take	fix(web): pasting into a focused preview panel no longer fills t
 40a6a44675	take	fix(shared): preview build.zig.zon attachments as text (#58946)
 0289da44c1	take	fix(forgejo): required checks with brace or class patterns no longer stay pending (#58854)
 631e689d32	take	fix(mobile): show and edit thread group icons and colors (#58658) (omitted: apps/mobile-nitro/src/features/home/ThreadGroupEditSheet.tsx, apps/mobile-nitro/src/features/home/ThreadListParts.tsx, apps/mobile-nitro/src/features/home/ThreadListRow.tsx, apps/mobile-nitro/src/features/home/threadGroupActions.ts, apps/mobile-nitro/src/features/settings/LabsScreen.tsx, apps/mobile-nitro/src/navigation/detailScreens.tsx and 6 more)
+e2b8d72fe4	take	fix(server): Word captions holding a text box no longer drop the document text (#58945)
