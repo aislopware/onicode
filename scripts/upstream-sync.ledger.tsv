@@ -10959,3 +10959,4 @@ a80ad0b2e3	take	fix(web): let keyboard users follow links in XLSX previews (#586
 23dfb6ce4a	take	fix(client-runtime): sent skill mentions stay chips after a reload (#58588) (omitted: apps/mobile-nitro/src/features/thread/mentionLinks.ts)
 6ebf4f9109	take	fix(server): background compaction no longer stores every unwatched usage tick (#58623)
 b6c01d4ad7	take	perf(provider-acp): skip re-encoding unchanged tool output on input-only updates (#58634)
+f1e22739aa	take	perf(server): applying a prepared Claude compaction parses each transcript once (#58636)
