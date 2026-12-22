@@ -11170,3 +11170,4 @@ a42523634f	take	perf(server): limit delivery lane indexing to queued messages (#
 dec49259aa	take	fix(github): combine inline review comments at the same position (#59060)
 c9b87b7616	take	perf(workspace): skip file read effects on ignore cache hits (#59061)
 74d64452d7	take	fix(server): reference Antigravity global skills via short paths in skills.json (#49731)
+831355c6bc	take	perf(workspace): stop sizing files when Git exclusions no longer fit (#59062)
