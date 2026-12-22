@@ -12303,3 +12303,4 @@ cc4cbe7cca	take	fix(client-runtime): ignore outside repositories in turn diff lo
 03c5335eda	take	perf(shared): skip regex scans on non-matching Markdown lines (#61697)
 14f644ad86	take	fix(web,mobile): a bare Windows path with a literal %20 opens that file (#61668)
 8b6b234671	take	fix(web): keep literal tilde project paths workspace-relative (#61666) (omitted: apps/mobile-nitro/src/features/files/FileScreen.tsx, apps/mobile-nitro/src/features/files/FilesScreen.tsx)
+a8c9703880	take	fix(terminal-ghostty): keep :number in file URL query and fragment (#61709)
