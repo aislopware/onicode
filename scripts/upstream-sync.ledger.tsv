@@ -12309,3 +12309,4 @@ e76ef8064b	take	fix(terminal-ghostty): link spaced LuaJIT script paths in errors
 7105cc69cb	take	fix(terminal-ghostty): link Nim errors with a spaced position under a spaced folder (#61723)
 0bf6eb5210	take	fix(web): Copy as PNG preserves color-scheme and custom properties on sprite icons (#61722)
 aa25549a12	take	fix(server): omit empty shared branch in service protect undo (#61728)
+c1bd1337c1	take	fix(terminal-ghostty): link the spaced module path of a webpack error (#61721)
