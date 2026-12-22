@@ -12022,3 +12022,4 @@ dad9b96c3b	take	perf(server): orphan sweep reads only unfinished runs, not every
 b700c494c8	take	fix(mobile-nitro): bottom chrome counts in the screen's safe area on Android (#60263) (omitted: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridOniUIKit.kt, apps/mobile-nitro/Modules/ONIUIKit/ios/HybridOniUIKit.swift, apps/mobile-nitro/Modules/ONIUIKit/src/ONIUIKit.nitro.ts, apps/mobile-nitro/src/features/files/FilesScreen.tsx, apps/mobile-nitro/src/features/home/HomeScreen.tsx, apps/mobile-nitro/src/features/home/HostPressurePill.tsx and 12 more)
 f5bb42ca5a	take	fix(shared): recognize uppercase and mixed-case sep=; in CSV previews (#60967)
 e9706b797d	take	fix(provider-opencode): count reported spend when token counts are zero (#60980)
+81255fdd1c	take	fix(shared): ignore disabled project overrides for writer and review guide models (#61015)
