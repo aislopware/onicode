@@ -119,8 +119,6 @@ export function oniAcpPromptWithInstructions(input: {
   readonly state: OniAcpInstructionState;
   readonly previousState?: OniAcpInstructionState;
 }): string {
-  // Native slash commands must remain at the start of the prompt.
-  if (input.prompt.trimStart().startsWith("/")) return input.prompt;
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasOniMcp === input.state.hasOniMcp &&
