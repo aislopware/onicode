@@ -11267,3 +11267,4 @@ f9a82a9561	take	perf(web): skip thread details panel renders when only provider 
 244d0afa35	take	fix(web): keep raised and lowered numbers in pull request link hover excerpts (#59258)
 16397d2fb2	take	feat(web): filter sidebar projects and threads by environment (#25069)
 a9a6c6546a	take	fix(web): terminal links open the source of a valgrind frame at its line (#59266)
+e9a553a553	take	fix(desktop): Google sign-in in browser tabs gets past the email step again (#45883)
