@@ -12377,3 +12377,4 @@ ac042a2c86	take	fix(server): do not treat cleared default-checked ODT checkboxes
 fe98aaf155	take	fix(client-runtime): match HTTP MCP header names case-insensitively (#61837)
 26912a9cda	take	perf(server): refining a palette search reuses older settled candidates (#61825)
 62507d03a7	take	perf(server): repository discovery skips ignored packages and rereads no .gitmodules (#61731)
+478729fb68	take	perf(search): skip Markdown parsing for literal braces in thread logs (#61867)
