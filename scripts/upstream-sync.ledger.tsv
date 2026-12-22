@@ -11537,3 +11537,4 @@ e437d05703	take	fix(web): terminal links open a gdb breakpoint source path with 
 b55b5fb002	take	fix(server): preserve compound derivative scope in document attachments (#60047)
 6bd2189cd3	take	fix(web): recognize timeline scroll gestures in popped-out chats (#60007)
 a280d0299d	take	perf(web): avoid synchronous clientWidth forced layout in usePreviewPanelInlineSize (#59190)
+cea5e0fc0d	take	fix(server): provider updates no longer hang indefinitely when a session is busy (#59792)
