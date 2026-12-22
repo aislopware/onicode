@@ -11083,3 +11083,4 @@ cffefc4b0f	take	fix(mobile): add bottom safe-area padding to iOS KeyboardSheetBo
 b833fec49a	take	perf(speech): collect read-aloud word offsets in one pass (#58897)
 9351c4ed7a	take	perf(workspace): avoid decoding ASCII prefixes for search highlights (#58898)
 e6a453d4c7	take	perf(web): stop scanning PR findings after the handoff excerpt (#58901)
+6421523bad	take	perf(shared): speed up binary detection in file previews (#58899)
