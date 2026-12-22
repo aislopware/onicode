@@ -11123,3 +11123,4 @@ e2e3d179da	take	perf(web): skip settings model picker renders when only provider
 8514e45b25	take	fix(server): keep separate SVG labels distinct in EPUB attachment text (#58984)
 3ebb719383	take	fix(server): usage-limit cancel test no longer misses events that commit before its watch subscribes (#58989)
 53262fd9d9	take	fix(client-runtime): allow snoozing until the second 1:30 when clocks fall back (#58981) (omitted: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridOniUIKit.kt)
+6b6a9f2955	take	fix(web): screen readers hear when a diff file path was copied (#58988)
