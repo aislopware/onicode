@@ -11486,3 +11486,4 @@ a70a5691a5	take	fix(server): shared sessions are marked stopped after their last
 0ce03e7dc7	take	fix(web): file downloads show a pending toast while the file is fetched (#59931)
 e39fcdc7ce	take	fix(desktop): restore macOS scroll bounce (#29047)
 aa58290c6f	take	fix(server): keep picture descriptions in Word footnotes and endnotes (#59932)
+5756924e63	take	fix(chat): show the bot icon while waiting on subagents (#59810) (omitted: apps/mobile-nitro/src/features/thread/Timeline.tsx)
