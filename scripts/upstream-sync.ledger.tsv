@@ -11913,3 +11913,4 @@ f522f52209	take	fix(server): recognize versioned Ruby shebangs on extensionless 
 b06635c667	take	fix(web): show exit status and output tail in worktree setup details after failure (#60807)
 67d7c7b2db	take	fix(client-runtime): keep nested projects separate on Windows UNC shares (#60782)
 fec207e353	take	fix(server): format start time in dictated dotted time ranges (#60830)
+b082c8812c	take	fix(server): keep confirming thread handoff fenced on link or auth refusals (#59547)
