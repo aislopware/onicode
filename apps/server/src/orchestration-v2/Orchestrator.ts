@@ -6023,7 +6023,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command))
       : null;
     let providerSwitchPlan = null;
-    if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+    // A routing-only change ignores the selection it carries, which may name an account the thread left.
+    if (
+      !isRoutingOnlyModelSelectionCommand &&
+      (command.type === "thread.model-selection.set" || command.type === "provider.switch")
+    ) {
       yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>

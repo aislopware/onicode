@@ -12,6 +12,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -755,6 +756,19 @@ it.effect(
         threadId,
         modelSelection: { ...modelSelection, model: "gpt-6" },
       });
+      // A stale window saves only its Auto choice, naming an account the thread has left.
+      const accountRouting = { mode: "auto", poolId: ProviderPoolId.make("codex-pool") } as const;
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("routing-control"),
+        threadId,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex-old"), model: "gpt-5" },
+        keepModelSelection: true,
+        accountRouting,
+      });
+      const routed = (yield* projections.getThread(threadId))!;
+      assert.deepEqual(routed.modelSelection, { ...modelSelection, model: "gpt-6" });
+      assert.deepEqual(routed.accountRouting, accountRouting);
       const sessionId = ProviderSessionId.make("session:control-dispatch");
       yield* projections.apply({
         id: EventId.make("attach-control"),
