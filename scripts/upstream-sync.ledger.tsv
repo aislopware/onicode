@@ -12487,3 +12487,4 @@ c827536432	take	fix(server): a restart during a scheduled task's first launch no
 1659824581	take	fix(shared): saved notebook output drops unfinished escapes canceled by a later escape (#62074)
 76aa4b905e	take	fix(server): rewound Codex chats import their rewound rollout on an mtime tie (#62112)
 690de8211c	take	test(client-runtime): knownConfigDigest reconnect story fails on a wrong digest (#62114)
+390269a551	take	fix(shared): keep the chosen background activity policy when custom values match another preset (#62079)
