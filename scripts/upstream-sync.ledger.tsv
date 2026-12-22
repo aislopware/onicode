@@ -11479,3 +11479,4 @@ d0d693cbdb	take	fix(clients): the : menu no longer offers OpenCode built-in skil
 3f3a6d140b	take	fix(web): Settings says Loading, not Reconnect or unsupported, while an environment's config arrives (#59909)
 ee092fb701	take	fix(shared): start Read from here after German and French-style closing quotes (#59914)
 4e123bedf6	take	fix(server): allow selected-file commits when the Git directory contains a newline (#59910)
+9ee8673443	take	fix(server): Cursor, OpenCode and ACP agents know their reasoning effort (#59862)
