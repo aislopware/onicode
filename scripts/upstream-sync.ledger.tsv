@@ -10870,3 +10870,4 @@ a930d15d3e	take	fix(server): preserve exponents in Word and PowerPoint attachmen
 3ff2d61bff	take	perf(server): cut overlapping usage transcript opens by 30-36% by sharing cold reads (#58404)
 dfdd898df9	take	fix(server): opening a long thread after removing queued messages no longer walks its whole run history (#58432)
 7b62c11263	take	perf(server): cut Antigravity warm-restart exact usage scan by 66% (#58393)
+921b8da361	take	fix(server): unsynced PR links no longer block inactivity auto-settle (#58430)
