@@ -11291,3 +11291,4 @@ c567c1a07c	take	fix(mobile): link bare URLs with a double hyphen in the host (#5
 2fc0e60056	take	perf(test): reuse package owner lookups while grouping cached tests (#59326)
 10af962d63	take	perf(metrics): append Chromium CPU profile chunks without recopying earlier chunks (#59332)
 07437ce50f	take	perf(metrics): stop diffing React hook slots after the probe fills (#59331)
+a2298df9bc	take	fix(packaging): reject stale duplicate CLI entries when preparing the server cache (#59324)
