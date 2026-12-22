@@ -11376,3 +11376,4 @@ d2497ace2a	take	perf(server): index legacy command receipts for maintenance prun
 d61c5c7bf8	take	fix(desktop): recognize mixed-case GNOME session tokens for clock and paste settings (#59665)
 c2fcb2bd82	take	perf(web): skip thread chip hover card renders when only provider check times change (#59668)
 e8a481e832	take	fix(server): keep numbers raised or lowered by a Word character style (#59676)
+07d7df3806	take	fix(server): let dedicated review threads auto-settle when their PR merges (#59472)
