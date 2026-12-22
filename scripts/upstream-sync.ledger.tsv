@@ -12409,3 +12409,4 @@ eaf5a8a67e	take	fix(server): MCP session grants apply only to forms that offer o
 7ff4873100	take	fix(server): format ODT form time durations as clock times (#61887)
 601f5dd0c2	take	fix(client-runtime): apply immediate device framing snaps while held (#61877)
 f96d91fcea	take	fix(terminal-ghostty): link spaced ksh bracketed script locations (#61906)
+9b2ff156f0	take	perf(server): worktree size walks share workers and resolve directories natively (#61878)
