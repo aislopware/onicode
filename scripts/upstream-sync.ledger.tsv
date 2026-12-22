@@ -12317,3 +12317,4 @@ f4f6795822	take	perf(client-runtime): structural ticks reuse unchanged thread st
 0678aa58d3	take	feat(mobile): Settings → Tools lists MCP servers and their sign-ins on both mobile apps (#61475) (omitted: apps/mobile-nitro/src/features/keyboard/CommandPalette.tsx, apps/mobile-nitro/src/features/settings/EnvironmentPicker.tsx, apps/mobile-nitro/src/features/settings/SettingsScreen.tsx, apps/mobile-nitro/src/features/settings/SettingsTab.tsx, apps/mobile-nitro/src/features/settings/ToolsScreen.tsx, apps/mobile-nitro/src/features/thread/McpSignInSheet.tsx and 2 more)
 39224bcbb3	take	fix(web): skip disconnected primary in triage environment picker (#61734)
 78ebf24473	take	perf(web): skip ThreadServersPanel renders on unrelated environment config updates (#61690)
+66144831a5	take	fix(desktop): dev and build runs no longer dirty the generated annotation stylesheet (#61739)
