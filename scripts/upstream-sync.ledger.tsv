@@ -11199,3 +11199,4 @@ b7c5f86c07	take	fix(server): resume worktree handoffs without a continuation pro
 b4702d2d49	take	fix(server): keep equation array rows apart in Word and PowerPoint attachments (#59110)
 1edb3b47ef	take	perf(shared): remove 100 ms WAL idle checkpoint to cut disk writes (#58958)
 0138ed3591	take	fix(client-runtime): keep Greek reviewers visible when a search prefix ends in sigma (#59123)
+226618c998	take	fix(server): refuse updates whose database backup cannot fit in btrfs metadata (#59121)
