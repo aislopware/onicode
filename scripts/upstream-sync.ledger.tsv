@@ -12224,3 +12224,4 @@ e90f32ed31	take	fix(provider-acp): html_render shows inline when omp calls it th
 68a2567e1b	take	fix(server): Antigravity usage survives a deleted conversation database (#61526)
 9a08a3d00b	take	perf(server): use Git's built-in monitor for local status refreshes (#60956)
 fa1236bb44	take	fix(desktop): SnapShot accessibility omits bounds for elements scrolled out of view (#61534)
+18c8d04f50	take	fix(web): hide the unavailable side panel action in thread pop-outs (#60972)
