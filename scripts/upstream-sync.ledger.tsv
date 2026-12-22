@@ -11337,3 +11337,4 @@ f2bb5aa5c5	take	fix(shared): preserve command output on reverse index at the top
 693c43a6f6	take	fix(web): name the bulk-select checkboxes when importing projects (#59496)
 cb329cae48	take	fix(review): count README, LICENSE and other extensionless docs as prose (#59494)
 24668be9ab	take	fix(server): keep unmatched inline backticks in search previews (#59484)
+88f3c3a943	take	fix(server): read IPython JSON outputs in notebook attachments (#59485)
