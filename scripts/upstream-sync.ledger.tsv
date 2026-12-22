@@ -12315,3 +12315,4 @@ c1bd1337c1	take	fix(terminal-ghostty): link the spaced module path of a webpack 
 f4f6795822	take	perf(client-runtime): structural ticks reuse unchanged thread structure rows (#61735)
 9670ee2ee2	take	fix(web): scope visible animation tracking to each ownerDocument (#61712)
 0678aa58d3	take	feat(mobile): Settings → Tools lists MCP servers and their sign-ins on both mobile apps (#61475) (omitted: apps/mobile-nitro/src/features/keyboard/CommandPalette.tsx, apps/mobile-nitro/src/features/settings/EnvironmentPicker.tsx, apps/mobile-nitro/src/features/settings/SettingsScreen.tsx, apps/mobile-nitro/src/features/settings/SettingsTab.tsx, apps/mobile-nitro/src/features/settings/ToolsScreen.tsx, apps/mobile-nitro/src/features/thread/McpSignInSheet.tsx and 2 more)
+39224bcbb3	take	fix(web): skip disconnected primary in triage environment picker (#61734)
