@@ -11379,3 +11379,4 @@ e8a481e832	take	fix(server): keep numbers raised or lowered by a Word character 
 07d7df3806	take	fix(server): let dedicated review threads auto-settle when their PR merges (#59472)
 6458935f87	take	fix(desktop): annotation outline no longer clips popup items to scroll boxes beneath them (#59648)
 7a4b0dcbae	take	fix(dev): reserve the explicit server port when choosing a web port (#59685)
+1544d0c820	take	fix(server): ODT attachments keep formulas (#59683)
