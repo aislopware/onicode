@@ -12026,3 +12026,4 @@ e9706b797d	take	fix(provider-opencode): count reported spend when token counts a
 a5ee470f16	take	fix(server): find in thread counts what answered question cards show (#61086)
 d3c5949d94	take	perf(web): speed up indexing of fully quoted CSV previews (#60966)
 ba3d6d7a48	take	refactor(mobile-nitro): every bottom inset goes through one module (#60262) (omitted: apps/mobile-nitro/src/features/browser/BrowserChrome.tsx, apps/mobile-nitro/src/features/connection/WelcomeScreen.tsx, apps/mobile-nitro/src/features/files/FilePreviews.tsx, apps/mobile-nitro/src/features/files/FileScreen.tsx, apps/mobile-nitro/src/features/files/VideoFilePreview.tsx, apps/mobile-nitro/src/features/forge/ForgeUI.tsx and 17 more)
+eb54453b89	take	fix(web): drop stale saved file overlay when rereading a deleted file fails (#61030)
