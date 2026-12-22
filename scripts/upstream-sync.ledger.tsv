@@ -11826,3 +11826,4 @@ e8727667a6	take	fix(server): re-check host under lock in DeviceService.open and 
 4d8b4dbf1a	take	fix(server): serialize MCP OAuth background refresh scheduling with refreshLock and signOut (#59589)
 7bc4535534	take	fix(server): abort Antigravity install mutations on lock compromise (#59597)
 33f31efe2a	take	fix(desktop): prevent before-quit from aborting an active update install (#59594)
+65285474f4	take	fix(server): canonicalize symlinked paths in workspace leases (#59529)
