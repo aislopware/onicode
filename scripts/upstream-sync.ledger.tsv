@@ -11180,3 +11180,4 @@ d20f7f79f6	take	perf(workspace): reuse buffered lines for adjacent grep matches 
 802ac612a0	take	perf(web): skip chat composer renders on unrelated server config updates (#59065)
 324f07ab6d	take	perf(server): skip legacy detection for UTF-8 records in mixed Git output (#59078)
 ec64d3947e	take	fix(shared): preview .http request files as text (#59083)
+e132c21cab	take	perf(desktop): check Windows WSL services via advapi32 FFI instead of reg.exe (#59059)
