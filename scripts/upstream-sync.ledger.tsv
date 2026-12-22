@@ -11301,3 +11301,4 @@ b83f359a45	take	perf(server): scan binary git index flags in-process for checkpo
 067434642d	take	fix(provider-core): let delegated reviewers verify fixes in the same thread (#54356)
 8fbbeb57aa	take	perf(client-runtime): stop reading tool output as JSON after the first non-JSON line (#59350)
 c4905e1895	take	perf(web): skip pull request chip renders on unrelated server config updates (#59337)
+e98e9e5744	take	perf(shared): avoid copying every active key on lock acquisition and release (#59357)
