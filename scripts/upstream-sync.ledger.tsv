@@ -11656,3 +11656,4 @@ b5466a74df	take	fix(web): right-to-left titles keep their opening words in the r
 f3ea8dfc14	take	fix(web): terminal links open a Graphviz error file at its line (#60364)
 f9f0c5de4b	take	perf(web): skip timeline user message and move row renders on unrelated environment updates (#60357)
 3c79d39838	take	fix(shared): highlight full decomposed Turkish dotted I in thread search (#60365)
+2c95d1ee6e	take	perf(client-runtime): live thought preview stops reading after the first sentence (#60375)
