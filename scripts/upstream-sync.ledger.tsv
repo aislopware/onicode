@@ -11978,3 +11978,4 @@ a6b4d7aff3	take	perf(linear): skip redundant team fetch in setState and overlap 
 08808dccee	take	fix(server): a failed turn shows its own diff (#60931)
 d1a872624f	take	fix(web): format the diagnostics sampling interval in the app language (#60925)
 c415c73379	take	perf(web): speed up TIFF preview pixel packing in image decode worker (#60930)
+99bb134b09	take	fix(shared): detect semicolon CSV when the first data row is ragged (#60914)
