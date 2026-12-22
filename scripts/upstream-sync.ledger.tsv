@@ -11635,3 +11635,4 @@ ea1bb8ceff	take	perf(server): ACP session ownership lookups use the native-id in
 f56a3d3664	take	test(web): cover fractional wheel carry-over from terminal scrollbar to grid (#60312)
 64c6c74aff	take	perf(github): answer an HTTP 304 with the value already decoded (#60343)
 8ea167cb4c	take	fix(web): terminal history recall announces after a separate erase frame (#60329)
+4c86d6b8d4	take	test(web): cover spaced extensionless Bash script errors (#60327)
