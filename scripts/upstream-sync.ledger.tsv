@@ -12035,3 +12035,4 @@ b4fc3210fb	take	fix(terminal-ghostty): link spaced and absolute file paths in gr
 e82a877591	take	fix(mobile-nitro): attachments Nitro cannot draw open as text or in the system viewer (#61113) (omitted: apps/mobile-nitro/src/features/files/AttachmentScreen.tsx, apps/mobile-nitro/src/features/files/FilePreviews.tsx, apps/mobile-nitro/src/features/files/FileScreen.tsx, apps/mobile-nitro/src/features/files/ZipArchiveView.tsx, apps/mobile-nitro/src/features/files/attachmentViewer.test.ts, apps/mobile-nitro/src/features/files/attachmentViewer.ts and 2 more)
 328d137693	take	fix(shared): open colon skill completion after full-width punctuation (#61048)
 bb4e926bae	take	fix(mobile): allow Android searchable lists and pickers to scroll above the keyboard (#61031)
+28d84c0cac	take	fix(web): attach images with generic MIME types as images (#61099)
