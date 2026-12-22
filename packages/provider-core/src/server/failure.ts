@@ -107,6 +107,39 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   attachment_unreadable: "an attachment could not be read",
 };
 
+const PROCESS_EXIT_TAGS = new Set([
+  "AcpProcessExitedError",
+  "CodexAppServerProcessExitedError",
+  "ClaudeCodeStartupExitError",
+]);
+const MODEL_REJECTED_TAGS = new Set(["AcpModelSelectionError", "CursorModelUnavailableError"]);
+
+/** The structured code of a failure that only its cause names, so recovery never parses its text. */
+function causeFailureCode(cause: unknown): string | null {
+  const seen = new Set<unknown>();
+  let streamClosed = false;
+  for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
+    seen.add(cause);
+    try {
+      if (Cause.isCause(cause)) {
+        cause = Cause.squash(cause);
+        continue;
+      }
+      if (typeof cause !== "object") break;
+      const tag = (cause as Record<string, unknown>)._tag;
+      if (typeof tag === "string") {
+        if (PROCESS_EXIT_TAGS.has(tag)) return "process_exited_nonzero";
+        if (MODEL_REJECTED_TAGS.has(tag)) return "model_unavailable";
+        if (tag === "ProviderAdapterEventStreamError") streamClosed = true;
+      }
+      cause = (cause as Record<string, unknown>).cause;
+    } catch {
+      break;
+    }
+  }
+  return streamClosed ? "event_stream_closed" : null;
+}
+
 /**
  * Walks a cause chain for curated text without reading arbitrary provider
  * defect text. `known` is the message of a domain error Onicode raised itself;
@@ -354,13 +387,13 @@ export function makeProviderFailure(input: {
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
+  const rawCode = input.code ?? stringField(input.cause, "code") ?? causeFailureCode(input.cause);
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
 
   return {
-    class: input.class ?? "unknown",
+    class: input.class ?? (code === "event_stream_closed" ? "transport_error" : "unknown"),
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
     retryable: requestTooLarge ? false : (input.retryable ?? null),

@@ -16,7 +16,6 @@ import {
   derivePoolHealthViewFromProvider,
   dynamicWeeklyReservePercent,
   earliestPoolResetAt,
-  evaluateVoluntaryThreadMove,
   IMPLICIT_ANTIGRAVITY_POOL_ID,
   IMPLICIT_CLAUDE_MANAGED_POOL_ID,
   IMPLICIT_CLAUDE_PERSONAL_POOL_ID,
@@ -778,162 +777,6 @@ describe("providerPools", () => {
     expect(downgradedPool?.members[0]?.identityMismatch).toBe(true);
   });
 
-  it("enforces Cold-Cache, Fidelity, and Epoch invariants on voluntary Snap-Back", () => {
-    const family = makeProvider({
-      instanceId: "antigravity-3",
-      driver: "antigravity",
-      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
-    });
-    const personal = makeProvider({
-      instanceId: "antigravity",
-      driver: "antigravity",
-      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
-    });
-    const [pool] = resolveEffectiveProviderPools({
-      settings: {
-        providerPools: {
-          [ProviderPoolId.make("antigravity-accounts")]: {
-            driver: ProviderDriverKind.make("antigravity"),
-            mode: "priority_drain",
-            autoFailover: true,
-            snapBackMode: "next_turn",
-            members: [
-              {
-                instanceId: ProviderInstanceId.make("antigravity-3"),
-                role: "primary",
-                tier: "burn_first",
-              },
-              {
-                instanceId: ProviderInstanceId.make("antigravity"),
-                role: "primary",
-                tier: "balanced",
-              },
-            ],
-          },
-        },
-        projectSettingsOverrides: {},
-      },
-      providers: [family, personal],
-    });
-    const ranked = rankPoolMembers({ pool: pool!, nowMs: NOW, purpose: "next_turn" });
-    const burnCandidate = ranked[0]!;
-    const balancedCandidate = ranked[1]!;
-
-    // Warm prompt cache on B-born thread: never move voluntarily.
-    expect(
-      evaluateVoluntaryThreadMove({
-        currentInstanceId: ProviderInstanceId.make("antigravity"),
-        bestCandidate: burnCandidate,
-        currentCandidate: balancedCandidate,
-        currentUnusable: false,
-        snapBackMode: "next_turn",
-        sameContinuationKey: false,
-        targetHasNativeThread: false,
-        contextFitsHandoffBudget: true,
-        promptCacheWarm: true,
-        alreadyMovedInEpoch: false,
-      }).shouldMove,
-    ).toBe(false);
-
-    // Cold cache + fits handoff budget: snap back to Burn First!
-    expect(
-      evaluateVoluntaryThreadMove({
-        currentInstanceId: ProviderInstanceId.make("antigravity"),
-        bestCandidate: burnCandidate,
-        currentCandidate: balancedCandidate,
-        currentUnusable: false,
-        snapBackMode: "next_turn",
-        sameContinuationKey: false,
-        targetHasNativeThread: false,
-        contextFitsHandoffBudget: true,
-        promptCacheWarm: false,
-        alreadyMovedInEpoch: false,
-      }),
-    ).toEqual({ shouldMove: true, reasonCode: "snap_back_burn_first", suggestBanner: false });
-
-    // Existing native thread on A (A->B->A delta): snap back immediately even if B is warm!
-    expect(
-      evaluateVoluntaryThreadMove({
-        currentInstanceId: ProviderInstanceId.make("antigravity"),
-        bestCandidate: burnCandidate,
-        currentCandidate: balancedCandidate,
-        currentUnusable: false,
-        snapBackMode: "next_turn",
-        sameContinuationKey: false,
-        targetHasNativeThread: true,
-        contextFitsHandoffBudget: false,
-        promptCacheWarm: true,
-        alreadyMovedInEpoch: false,
-      }),
-    ).toEqual({ shouldMove: true, reasonCode: "snap_back_delta", suggestBanner: false });
-
-    // Deep B-born thread exceeding handoff budget: stay safe on B and suggest banner instead of silent loss.
-    expect(
-      evaluateVoluntaryThreadMove({
-        currentInstanceId: ProviderInstanceId.make("antigravity"),
-        bestCandidate: burnCandidate,
-        currentCandidate: balancedCandidate,
-        currentUnusable: false,
-        snapBackMode: "next_turn",
-        sameContinuationKey: false,
-        targetHasNativeThread: false,
-        contextFitsHandoffBudget: false,
-        promptCacheWarm: false,
-        alreadyMovedInEpoch: false,
-      }),
-    ).toEqual({ shouldMove: false, reasonCode: "warm_cache_kept", suggestBanner: true });
-
-    // Already moved in this epoch: never oscillate!
-    expect(
-      evaluateVoluntaryThreadMove({
-        currentInstanceId: ProviderInstanceId.make("antigravity"),
-        bestCandidate: burnCandidate,
-        currentCandidate: balancedCandidate,
-        currentUnusable: false,
-        snapBackMode: "next_turn",
-        sameContinuationKey: true,
-        targetHasNativeThread: true,
-        contextFitsHandoffBudget: true,
-        promptCacheWarm: false,
-        alreadyMovedInEpoch: true,
-      }).shouldMove,
-    ).toBe(false);
-
-    // Unproven canary or 0%-headroom Burn First: NEVER voluntarily migrate a healthy thread (or suggest banner)!
-    expect(
-      evaluateVoluntaryThreadMove({
-        currentInstanceId: ProviderInstanceId.make("antigravity"),
-        bestCandidate: { ...burnCandidate, isCanary: true, reasonCode: "burn_first_canary" },
-        currentCandidate: balancedCandidate,
-        currentUnusable: false,
-        snapBackMode: "next_turn",
-        sameContinuationKey: true,
-        targetHasNativeThread: true,
-        contextFitsHandoffBudget: true,
-        promptCacheWarm: false,
-        alreadyMovedInEpoch: false,
-      }),
-    ).toEqual({ shouldMove: false, reasonCode: "warm_cache_kept", suggestBanner: false });
-
-    expect(
-      evaluateVoluntaryThreadMove({
-        currentInstanceId: ProviderInstanceId.make("antigravity"),
-        bestCandidate: {
-          ...burnCandidate,
-          headroom: { ...burnCandidate.headroom, headroomPercent: 0 },
-        },
-        currentCandidate: balancedCandidate,
-        currentUnusable: false,
-        snapBackMode: "new_threads_only",
-        sameContinuationKey: true,
-        targetHasNativeThread: true,
-        contextFitsHandoffBudget: true,
-        promptCacheWarm: false,
-        alreadyMovedInEpoch: false,
-      }),
-    ).toEqual({ shouldMove: false, reasonCode: "warm_cache_kept", suggestBanner: false });
-  });
-
   it("preserves frozen v0.40 wire compatibility and protects v2.2 fields from legacy mobile whole-pool writes (D14)", () => {
     const p1 = makeProvider({
       instanceId: "antigravity-3",
@@ -1503,7 +1346,7 @@ describe("providerPools", () => {
     ).toBeNull();
   });
 
-  it("blocks Burn First snap-back on unproven/circuit-open/overage-capped accounts and hides stale percentages", () => {
+  it("blocks Burn First snap-back on marked and overage-capped accounts and hides stale percentages", () => {
     const balanced = makeProvider({
       instanceId: "antigravity-2",
       driver: "antigravity",
@@ -1549,78 +1392,33 @@ describe("providerPools", () => {
       },
     });
 
-    // Unproven canary state must NOT claim the Burn First account has recovered.
-    const unprovenPool = makePoolWithBurnFirst({
-      ...baseBurnFirst,
-      poolHealth: [
-        {
-          scope: TrimmedNonEmptyString.make("gemini"),
-          state: "unproven",
-          kind: "quota_hard",
-          strikes: 1,
-          epoch: 1,
-        },
-      ],
-    });
-    expect(
+    const suggestionWithMark = (mark: {
+      readonly scope: string;
+      readonly kind: "quota_hard" | "auth_broken" | "circuit_open" | "spawn_crash";
+    }) =>
       resolveBurnFirstSnapBackSuggestion({
-        pool: unprovenPool,
+        pool: makePoolWithBurnFirst({
+          ...baseBurnFirst,
+          poolHealth: [
+            {
+              scope: TrimmedNonEmptyString.make(mark.scope),
+              state: "closed",
+              kind: mark.kind,
+              until: "2026-12-12T10:05:00.000Z",
+              strikes: 1,
+              epoch: 0,
+            },
+          ],
+        }),
         currentInstanceId: balanced.instanceId,
         model: "gemini-4-neon",
         nowMs: NOW,
-      }),
-    ).toBeNull();
-
-    // Global circuit_open (*:circuit) and spawn_crash (*:crash) marks must block snap-back and ranking.
-    const circuitPool = makePoolWithBurnFirst({
-      ...baseBurnFirst,
-      poolHealth: [
-        {
-          scope: TrimmedNonEmptyString.make("*:circuit"),
-          state: "closed",
-          kind: "circuit_open",
-          until: "2026-12-12T10:05:00.000Z",
-          strikes: 3,
-          epoch: 1,
-        },
-      ],
-    });
-    expect(
-      derivePoolHealthViewFromProvider(circuitPool.members[0]!.provider, "gemini", NOW),
-    ).toMatchObject({ state: "closed", circuitOpen: true, kind: "circuit_open" });
-    expect(
-      resolveBurnFirstSnapBackSuggestion({
-        pool: circuitPool,
-        currentInstanceId: balanced.instanceId,
-        model: "gemini-4-neon",
-        nowMs: NOW,
-      }),
-    ).toBeNull();
-
-    const crashPool = makePoolWithBurnFirst({
-      ...baseBurnFirst,
-      poolHealth: [
-        {
-          scope: TrimmedNonEmptyString.make("*:crash"),
-          state: "closed",
-          kind: "spawn_crash",
-          until: "2026-12-12T10:05:00.000Z",
-          strikes: 2,
-          epoch: 1,
-        },
-      ],
-    });
-    expect(
-      derivePoolHealthViewFromProvider(crashPool.members[0]!.provider, "gemini", NOW),
-    ).toMatchObject({ state: "closed", circuitOpen: true, kind: "spawn_crash" });
-    expect(
-      resolveBurnFirstSnapBackSuggestion({
-        pool: crashPool,
-        currentInstanceId: balanced.instanceId,
-        model: "gemini-4-neon",
-        nowMs: NOW,
-      }),
-    ).toBeNull();
+      });
+    expect(suggestionWithMark({ scope: "gemini", kind: "quota_hard" })).toBeNull();
+    expect(suggestionWithMark({ scope: "*:auth", kind: "auth_broken" })).toBeNull();
+    // A crash or outage, which only older servers mark, says nothing about the account.
+    expect(suggestionWithMark({ scope: "*:crash", kind: "spawn_crash" })).not.toBeNull();
+    expect(suggestionWithMark({ scope: "*:circuit", kind: "circuit_open" })).not.toBeNull();
 
     // Claude Burn First with unverified/paid overage cap (>=97% used) must NOT snap back.
     const claudeBurnFirst = makeProvider({
@@ -1840,8 +1638,8 @@ describe("providerPools", () => {
     ]);
   });
 
-  it("keeps quota_hard closed past until, preserves quotaClosed under circuit_open, and scopes Cursor/OpenCode windows", () => {
-    // 1. Expired `quota_hard` stays closed until sniper flips it to `unproven`, matching server.
+  it("opens a mark at its deadline, reads the latest one of a scope, and scopes Cursor/OpenCode windows", () => {
+    // 1. A mark past its deadline closes nothing, whatever set it.
     const expiredHard = makeProvider({
       instanceId: "antigravity",
       driver: "antigravity",
@@ -1861,13 +1659,9 @@ describe("providerPools", () => {
         },
       ],
     });
-    expect(derivePoolHealthViewFromProvider(expiredHard, "gemini", NOW)).toMatchObject({
-      state: "closed",
-      kind: "quota_hard",
-      quotaClosed: true,
-    });
+    expect(derivePoolHealthViewFromProvider(expiredHard, "gemini", NOW)).toBeUndefined();
 
-    // 2. Concurrent `circuit_open` + `quota_hard` keeps `quotaClosed: true` and deterministic scope precedence.
+    // 2. The mark that ends last decides when the account is back.
     const dualMarked = makeProvider({
       instanceId: "antigravity-2",
       driver: "antigravity",
@@ -1901,11 +1695,8 @@ describe("providerPools", () => {
     });
     expect(derivePoolHealthViewFromProvider(dualMarked, "gemini", NOW)).toMatchObject({
       state: "closed",
-      kind: "circuit_open",
-      circuitOpen: true,
-      quotaClosed: true,
+      kind: "quota_hard",
       untilMs: Date.parse("2026-12-12T11:00:00.000Z"),
-      epoch: 5,
     });
 
     // 3. Cursor: expiry-aware comparison between `autoPercentUsed` and `apiPercentUsed`;
