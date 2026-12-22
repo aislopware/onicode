@@ -12161,3 +12161,4 @@ b7b59ded6a	take	perf(server): speed up resource telemetry merging and history ag
 a18bb574b5	take	feat(mobile): add the MCP gateway switch to Labs on mobile (#61213) (omitted: apps/mobile-nitro/src/features/settings/LabsScreen.tsx)
 202d1247e8	take	feat(mobile): add the Suggest next prompt switch to Settings > Threads (#61215) (omitted: apps/mobile-nitro/src/features/settings/ServerSettingsScreen.tsx, apps/mobile-nitro/src/features/settings/SettingsScreen.tsx)
 2d7eb5a7ce	take	perf(client-runtime): streamed shell patches skip the linked pull request rescan (#61381)
+3d6064f982	take	fix(mobile-nitro): lists scroll to their end after a row grows on iOS (#61218) (omitted: patches/nitro-ui-renderer@0.6.1.patch)
