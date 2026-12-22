@@ -10902,3 +10902,4 @@ c486f74ba5	take	fix(server): keep table columns separate in inline ODT frames (#
 ab0a71548d	take	fix(server): allow slow Git repository discovery (#58448)
 d16eed566f	take	fix(web): compact raw HTML definition lists detect right-to-left text direction (#58494)
 c17b23f559	take	fix(web): theme editor Inspect probes CSS-variable color utilities (#58477)
+572172edaf	take	perf(web): only read and repaint visible minimap strips (#58450)
