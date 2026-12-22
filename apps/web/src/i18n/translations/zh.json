@@ -21642,6 +21642,7 @@
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
   "8faf155ecd440d70": "自动故障转移",
   "e3b57af805357d99": "当运行所用账号额度用尽、退出登录或反复失败时，在其他账号上继续运行。",
+  "8f1622ba1a00c3db": ["自动故障转移: ", ["pool"]],
   "347da5d8620720af": "从你的 Device Farm 中心租用真机、虚拟 iPhone、模拟器和仿真器。",
   "35b0b7f9698cbffd": [
     "此项目的 ",
@@ -22208,7 +22209,6 @@
   "dea5cc2909c8379a": "你的 tailnet 策略不允许此机器使用 Funnel。请在 Tailscale 管理控制台的 Access controls 下为它添加 \"funnel\" 节点属性。",
   "deb62cccbe72fbd4": "请在“系统设置”→“隐私与安全性”中授予 Onicode 完全磁盘访问权限，然后重试。",
   "df109b0c0b06c0c6": "此服务器的 Onicode 构建不会发送错误报告。",
-  "df1c964d1cca7033": ["Auto-failover for ", ["pool"]],
   "df6d4b7ef17a888e": "固定租用",
   "e141b954e7b99708": "Onicode 尚不识别此条件。仍可保存，但只有运行时提供该条件时才可能匹配。",
   "e1488f19097b6d06": "此机器上未安装 Tailscale。",

@@ -923,7 +923,7 @@ export function ProviderPoolsSettings(props: {
                     </div>
                     {healthLine.text ? (
                       <div className="mt-0.5 flex items-center gap-2 text-xs">
-                        <span className={cn("truncate", healthLine.tone)}>{healthLine.text}</span>
+                        <span className={cn("min-w-0", healthLine.tone)}>{healthLine.text}</span>
                         {healthLine.showSignIn ? (
                           <Button
                             size="micro"
@@ -1251,7 +1251,7 @@ export function ProviderPoolsSettings(props: {
                   <Switch
                     checked={pool.autoFailover}
                     disabled={!canManage}
-                    aria-label={gt`Auto-failover for ${{ pool: pool.label }}`}
+                    aria-label={gt`Automatic failover: ${{ pool: pool.label }}`}
                     onCheckedChange={(checked) =>
                       dispatchMutation({
                         op: "updatePoolPolicy",

@@ -24884,6 +24884,7 @@
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
   "8faf155ecd440d70": "Automatyczne przełączanie kont",
   "e3b57af805357d99": "Kontynuuje przebieg na innym koncie, gdy jego konto wyczerpie limit, zostanie wylogowane lub ciągle zawodzi.",
+  "8f1622ba1a00c3db": ["Automatyczne przełączanie kont: ", ["pool"]],
   "347da5d8620720af": "Wypożyczaj fizyczne telefony, wirtualne iPhone'y, symulatory i emulatory z huba Device Farm.",
   "35b0b7f9698cbffd": [
     "Plik ",
@@ -25475,7 +25476,6 @@
   "dea5cc2909c8379a": "Zasady twojego tailnetu nie zezwalają na Funnel na tym komputerze. Dodaj dla niego atrybut węzła \"funnel\" w konsoli administracyjnej Tailscale w sekcji Access controls.",
   "deb62cccbe72fbd4": "Nadaj Onicode pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie.",
   "df109b0c0b06c0c6": "Kompilacja Onicode na tym serwerze nie wysyła raportów błędów.",
-  "df1c964d1cca7033": ["Auto-failover for ", ["pool"]],
   "df6d4b7ef17a888e": "Stałe wypożyczenia",
   "e141b954e7b99708": "Onicode nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
   "e1488f19097b6d06": "Tailscale nie jest zainstalowany na tym komputerze.",

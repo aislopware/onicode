@@ -18043,7 +18043,7 @@
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
   "8faf155ecd440d70": "Automatic failover",
   "e3b57af805357d99": "Continue a run on another account when its own runs out, is signed out or keeps failing.",
-  "df1c964d1cca7033": ["Auto-failover for ", ["pool"]],
+  "8f1622ba1a00c3db": ["Automatic failover: ", ["pool"]],
   "c48924ae36bfed6c": "Auto-reclaim Burn First",
   "09a4945c35c36ab6": "When a Burn First account recovers quota, return Auto threads at the next cold turn boundary.",
   "fcaafd1120c4c4fa": ["Auto-reclaim policy for ", ["pool"]],

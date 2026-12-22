@@ -23057,6 +23057,7 @@
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
   "8faf155ecd440d70": "Automatiskt kontobyte",
   "e3b57af805357d99": "Fortsätter en körning på ett annat konto när dess konto tar slut, loggas ut eller fortsätter att misslyckas.",
+  "8f1622ba1a00c3db": ["Automatiskt kontobyte: ", ["pool"]],
   "347da5d8620720af": "Låna fysiska telefoner, virtuella iPhones, simulatorer och emulatorer från din Device Farm-hubb.",
   "35b0b7f9698cbffd": [
     "Projektets ",
@@ -23643,7 +23644,6 @@
   "dea5cc2909c8379a": "Din tailnet-policy tillåter inte Funnel på den här datorn. Lägg till nodattributet \"funnel\" för den i Tailscales administratörskonsol under Access controls.",
   "deb62cccbe72fbd4": "Ge Onicode Full skivåtkomst i Systeminställningar → Integritet och säkerhet och försök sedan igen.",
   "df109b0c0b06c0c6": "Den här serverns Onicode-version skickar inte felrapporter.",
-  "df1c964d1cca7033": ["Auto-failover for ", ["pool"]],
   "df6d4b7ef17a888e": "Klibbiga lån",
   "e141b954e7b99708": "Onicode känner inte igen det här villkoret än. Det kan ändå sparas, men det kanske inte matchar om inte körmiljön tillhandahåller det.",
   "e1488f19097b6d06": "Tailscale är inte installerat på den här datorn.",

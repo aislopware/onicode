@@ -23300,6 +23300,7 @@
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
   "8faf155ecd440d70": "Basculement automatique",
   "e3b57af805357d99": "Poursuit une exécution sur un autre compte quand le sien est épuisé, déconnecté ou échoue sans cesse.",
+  "8f1622ba1a00c3db": ["Basculement automatique: ", ["pool"]],
   "347da5d8620720af": "Louez des téléphones physiques, iPhones virtuels, simulateurs et émulateurs depuis votre hub Device Farm.",
   "35b0b7f9698cbffd": [
     "Le ",
@@ -23891,7 +23892,6 @@
   "dea5cc2909c8379a": "La politique de votre tailnet n’autorise pas Funnel sur cette machine. Ajoutez-lui l’attribut de nœud \"funnel\" dans la console d’administration Tailscale, sous Access controls.",
   "deb62cccbe72fbd4": "Accordez à Onicode l’accès complet au disque dans Réglages Système → Confidentialité et sécurité, puis réessayez.",
   "df109b0c0b06c0c6": "La version d’Onicode de ce serveur n’envoie pas de rapports d’erreurs.",
-  "df1c964d1cca7033": ["Auto-failover for ", ["pool"]],
   "df6d4b7ef17a888e": "Locations persistantes",
   "e141b954e7b99708": "Onicode ne reconnaît pas encore cette condition. Vous pouvez l’enregistrer, mais elle ne correspondra peut-être pas, sauf si l’environnement d’exécution la fournit.",
   "e1488f19097b6d06": "Tailscale n’est pas installé sur cette machine.",

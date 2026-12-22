@@ -23211,6 +23211,7 @@
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
   "8faf155ecd440d70": "Troca automática de conta",
   "e3b57af805357d99": "Continua uma execução em outra conta quando a dela se esgota, perde o login ou falha repetidamente.",
+  "8f1622ba1a00c3db": ["Troca automática de conta: ", ["pool"]],
   "347da5d8620720af": "Reserve celulares físicos, iPhones virtuais, simuladores e emuladores do seu hub Device Farm.",
   "35b0b7f9698cbffd": [
     "O ",
@@ -23801,7 +23802,6 @@
   "dea5cc2909c8379a": "A política da sua tailnet não permite o Funnel nesta máquina. Adicione o atributo de nó \"funnel\" para ela no console de administração do Tailscale, em Access controls.",
   "deb62cccbe72fbd4": "Dê ao Onicode Acesso Total ao Disco em Ajustes do Sistema → Privacidade e Segurança e tente novamente.",
   "df109b0c0b06c0c6": "A build do Onicode deste servidor não envia relatórios de erros.",
-  "df1c964d1cca7033": ["Auto-failover for ", ["pool"]],
   "df6d4b7ef17a888e": "Reservas fixas",
   "e141b954e7b99708": "O Onicode ainda não reconhece esta condição. Ela pode ser salva, mas talvez não corresponda a menos que o runtime a forneça.",
   "e1488f19097b6d06": "O Tailscale não está instalado nesta máquina.",
