@@ -10858,3 +10858,4 @@ bd6a616427	take	fix(gitlab): stop autolinking 8-digit hex colors as commit SHAs 
 0919322fea	take	perf(web): skip project enumeration for unfiltered issue lists (#58363)
 aeaaa3455f	take	fix(server): editing a provider's model list no longer stops its running sessions (#58342)
 7e73481b26	take	fix(server): match accented text with literal punctuation in project search (#58388)
+a930d15d3e	take	fix(server): preserve exponents in Word and PowerPoint attachment text (#58379)
