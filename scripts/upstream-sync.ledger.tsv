@@ -11623,3 +11623,4 @@ e16894503f	take	fix(web): right-to-left image annotation labels read in order (#
 b44c50fc9c	take	fix(test): spreadsheet Ctrl+C test no longer flakes when the key listener attaches late (#60305)
 3334902019	take	perf(web): defer startup work the first screen does not need (#59860)
 7f1fc05dc2	take	fix(web): terminal links open the file of a scalac error at its line (#60287)
+d799b287e9	take	fix(terminal-ghostty): keep adjacent Markdown links separate (#60301)
