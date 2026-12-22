@@ -11209,3 +11209,4 @@ db6b8872a3	take	fix(server): keep worktrees still used by another thread (#59129
 570135a87d	take	fix(server): preserve left scripts in Word and PowerPoint equations (#59141)
 c94ad6ca3d	take	perf(web): skip lifecycle and model-switch row renders when only provider check times change (#59113)
 f28e1ad9f6	take	fix(shared): preview .dbml attachments as text (#59144)
+2ecfc90462	take	fix(server): keep raised and lowered digits in RTF attachment text (#59147)
