@@ -11069,3 +11069,4 @@ b8c023b5be	take	feat(web): review pasted API keys inline and secure them togethe
 1a1bc32091	take	fix(server): distinguish literal text from EPUB MathML cell separators (#58848)
 ad2abec02f	take	fix(mobile): show recent searches inline without the clock icon (#58783) (omitted: apps/mobile-nitro/src/features/home/ThreadSearchRecents.tsx)
 80af522f9d	take	fix(release): exclude mobile-only fixes from desktop summary counts (#58864)
+7896ac5192	take	fix(web): terminal links open the Python file of a pydocstyle message at its line (#58852)
