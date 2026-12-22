@@ -27,7 +27,11 @@ import {
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
 
-import { exhaustedUsageWindow, isUsageWindowExhaustedPercent } from "./usageLimits.ts";
+import {
+  bindingUsageWindows,
+  exhaustedUsageWindow,
+  isUsageWindowExhaustedPercent,
+} from "./usageLimits.ts";
 
 export const IMPLICIT_CLAUDE_MANAGED_POOL_ID = ProviderPoolId.make("claude-managed");
 export const IMPLICIT_CLAUDE_PERSONAL_POOL_ID = ProviderPoolId.make("claude-accounts");
@@ -209,7 +213,8 @@ export function poolMeterScopeForModel(
 
 function hasSubscriptionEvidence(provider: ServerProvider): boolean {
   return (
-    provider.managedPool !== undefined ||
+    // Before the first gateway read a managed pool's server is unknown, and so is its account.
+    Boolean(provider.managedPool?.serverUrl?.trim()) ||
     Boolean(provider.auth.email?.trim()) ||
     (provider.usageLimits !== undefined &&
       provider.usageLimits.unavailable === undefined &&
@@ -313,84 +318,11 @@ export function providerAccountIdentityKey(provider: ServerProvider): string {
 
 export function hasResolvedAccountIdentity(provider: ServerProvider): boolean {
   return (
-    provider.managedPool !== undefined ||
+    // Before the first gateway read a managed pool's server is unknown, and so is its account.
+    Boolean(provider.managedPool?.serverUrl?.trim()) ||
     Boolean(provider.auth.email?.trim()) ||
     Boolean(provider.usageLimits?.credentialFingerprint?.trim())
   );
-}
-
-function effectiveWindowUsedPercent(window: ServerProviderUsageWindow, nowMs: number): number {
-  const resetMs = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
-  if (Number.isFinite(resetMs) && resetMs <= nowMs) return 0;
-  return window.usedPercent;
-}
-
-function relevantWindowsForModel(
-  provider: ServerProvider,
-  model: string | undefined,
-  nowMs: number,
-): ReadonlyArray<ServerProviderUsageWindow> {
-  const windows = provider.usageLimits?.windows ?? [];
-  if (windows.length === 0) return [];
-  const claudePlanWindowsExist =
-    provider.driver === "claudeAgent" &&
-    windows.some(
-      (window) =>
-        window.id === "five_hour" ||
-        window.id === "seven_day" ||
-        window.id.startsWith("seven_day_") ||
-        window.kind === "session" ||
-        window.kind === "weekly",
-    );
-  const codexPlanWindowsExist =
-    provider.driver === "codex" &&
-    windows.some((window) => window.id === "primary" || window.id === "secondary");
-  const filteredPlan = claudePlanWindowsExist
-    ? windows.filter((window) => window.id !== "monthly_spend")
-    : codexPlanWindowsExist
-      ? windows.filter((window) => window.id !== "individual")
-      : windows;
-  if (model === undefined) return filteredPlan;
-  const scoped = filteredPlan.filter(
-    (window) =>
-      (window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")),
-  );
-  if (provider.driver === "antigravity") {
-    const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-    const family = slug.match(/^(gemini|claude|gpt)-/u)?.[1];
-    if (family !== undefined) {
-      return scoped.filter((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/u)?.[1];
-        return pool === undefined || (pool === "gemini") === (family === "gemini");
-      });
-    }
-  }
-  if (provider.driver === "opencode") {
-    return scoped.filter(
-      (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-    );
-  }
-  if (provider.driver === "cursor") {
-    const api = scoped.find((window) => window.id === "apiPercentUsed");
-    const auto = scoped.find((window) => window.id === "autoPercentUsed");
-    if (/^(auto|default|grok|composer)/u.test(model)) {
-      if (auto && api) {
-        return effectiveWindowUsedPercent(auto, nowMs) <= effectiveWindowUsedPercent(api, nowMs)
-          ? [auto]
-          : [api];
-      }
-      if (api) return [api];
-      // Cursor auto-family models fall back to `api` when `auto` is spent, so an exhausted `auto`
-      // window alone without an `api` reading cannot mark the account exhausted.
-      if (auto && !isUsageWindowExhaustedPercent(effectiveWindowUsedPercent(auto, nowMs))) {
-        return [auto];
-      }
-      return [];
-    }
-    return api ? [api] : [];
-  }
-  return scoped;
 }
 
 function windowDurationMs(window: ServerProviderUsageWindow): number {
@@ -417,7 +349,7 @@ export function providerHeadroom(
   model?: string,
 ): ProviderHeadroomSnapshot {
   const limits = provider.usageLimits;
-  const exhaustedWin = exhaustedUsageWindow(provider, nowMs, model);
+  const exhaustedWin = exhaustedUsageWindow(provider, nowMs, model ?? null);
   if (limits === undefined || limits.unavailable !== undefined || limits.needsUsageAccess) {
     return {
       headroomPercent: null,
@@ -431,7 +363,7 @@ export function providerHeadroom(
   }
   const checkedAtMs = Date.parse(limits.checkedAt);
   const ageMs = Number.isFinite(checkedAtMs) ? Math.max(0, nowMs - checkedAtMs) : Infinity;
-  const windows = relevantWindowsForModel(provider, model, nowMs);
+  const windows = bindingUsageWindows(provider, model, nowMs);
   if (windows.length === 0) {
     return {
       headroomPercent: null,

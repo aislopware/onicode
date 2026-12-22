@@ -22,6 +22,7 @@ import {
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
+import { usageObservations } from "@onicode/provider-core/server/usageLimits";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   DEFAULT_ANTIGRAVITY_CACHE_IDLE_MS,
@@ -1074,17 +1075,19 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   const recordUsageObservation: ProviderPoolRouterShape["recordUsageObservation"] = Effect.fn(
     "ProviderPoolRouter.recordUsageObservation",
   )(function* (provider) {
-    const windows = provider.usageLimits?.windows ?? [];
-    const checkedAtMs = Date.parse(provider.usageLimits?.checkedAt ?? "");
-    if (windows.length === 0 || !Number.isFinite(checkedAtMs)) return;
     const identityKey = providerAccountIdentityKey(provider);
-    for (const scope of scopesForProvider(provider)) {
-      yield* healthTracker.recordUsageObservation({
-        identityKey,
-        scope,
-        checkedAtMs,
-        windows: filterWindowsForScope(provider, scope, windows),
-      });
+    for (const observation of usageObservations(provider)) {
+      // Streamed windows say nothing about the ones they leave out.
+      const checkedAtMs = Date.parse(observation.startedAt);
+      if (!observation.complete || !Number.isFinite(checkedAtMs)) continue;
+      for (const scope of scopesForProvider(provider)) {
+        yield* healthTracker.recordUsageObservation({
+          identityKey,
+          scope,
+          checkedAtMs,
+          windows: filterWindowsForScope(provider, scope, observation.windows),
+        });
+      }
     }
   });
 
