@@ -12478,3 +12478,4 @@ de5af2aad9	take	perf(shared): skip Markdown parsing for plain thread logs with p
 9925327145	take	fix(server): forward termination signals from agent-device launcher to child (#62068)
 e1d44e41b3	take	fix(terminal-ghostty): open spaced source paths in sanitizer summary rows (#62080)
 c77e3da42f	take	test(server): rejected-stored-input story requires a fresh native thread (#62106)
+f86a4c9f4b	take	fix(web): keep ThemeJsonEditor syntax overlay aligned on trailing newlines (#62092)
