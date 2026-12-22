@@ -11234,3 +11234,4 @@ c05bc60712	take	fix(server): keep Word and PowerPoint equation bars in attachmen
 a41dd786b2	take	perf(web): encode terminal focus reports directly into scratch space (#59193)
 decbfd0e3a	take	perf(web): reuse scratch storage for terminal mouse position reports (#59199)
 821f41ed75	take	perf(web): reuse scratch space for terminal key text (#59192)
+b79546f46b	take	feat(voice): add Cohere Transcribe 2 local dictation models (#50877)
