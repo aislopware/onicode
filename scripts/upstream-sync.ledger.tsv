@@ -12558,3 +12558,4 @@ cce051714a	take	fix(pi): oversized RPC responses fail their request instead of t
 a26f18673f	take	fix(mobile-nitro): translate pull request completion popover (#62268) (omitted: apps/mobile-nitro/src/features/pull-requests/PullRequestCompletions.tsx)
 4803d5fa0c	take	fix(shared): preserve quoted and escaped edge whitespace in Git config values (#62260)
 03f2f204a3	take	fix(web): confirm before replacing drafts with pending API keys on prompt links (#62328)
+43ab82015e	take	fix(server): keep encoded line breaks inside RTF cells from splitting rows (#62332)
