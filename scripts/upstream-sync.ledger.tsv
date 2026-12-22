@@ -12396,3 +12396,4 @@ b5005f643a	take	fix(server): Claude status starts the capabilities probe alongsi
 b0a2dff4ea	take	fix(forgejo): draft and ready pull requests through WIP title prefixes (#61174)
 a922c7b06a	take	fix(server): keep ODT form numbers, times and labels in attachment text (#61858)
 ab8c5e8698	take	perf(server): file rewinds build full shells only for threads in the restored worktree (#61828)
+06193b2fca	take	fix(mobile): iPad columns resize after reopening a saved PR and rotating (#61856)
