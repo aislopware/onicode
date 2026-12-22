@@ -11503,3 +11503,4 @@ a264ff5e33	take	fix(server): stop asking MCP clients for an unsupported threadId
 df6bd40c36	take	perf(client-runtime): threads that finish while you are elsewhere open from a saved copy (#59955) (omitted: apps/mobile-nitro/src/App.tsx, apps/mobile-nitro/src/connection/cache.ts, apps/mobile-nitro/src/state/threads.ts)
 aba85780c7	take	fix(acp): integer form answers are no longer silently rounded (#59977)
 c2ef796cdb	take	fix(web): unsent voice recordings survive the server's 24-hour upload cleanup (#59982)
+a8462e77ff	take	fix(shared): replay explicit line scrolling in command output (#59967)
