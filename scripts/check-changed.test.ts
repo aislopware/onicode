@@ -140,6 +140,26 @@ describe("check:changed", () => {
     assert.isFalse(decide(["apps/web/src/main.tsx"], packages, true).outputs.select_tests);
   });
 
+  it("runs only Onicode's own tests for a t3code sync", () => {
+    const packages = readWorkspace();
+    const files = ["scripts/upstream-sync.json", "pnpm-lock.yaml", "apps/server/src/bin.ts"];
+    assert.deepInclude(decide(files, packages, true).outputs, {
+      build: true,
+      test: false,
+      test_web: false,
+      test_server: false,
+      test_onicode: true,
+      rust: false,
+    });
+    assert.deepInclude(decide(files.slice(1), packages, false).outputs, {
+      test: true,
+      test_web: true,
+      test_server: true,
+      test_onicode: false,
+    });
+    assert.isFalse(decide(null, packages, false).outputs.test_onicode);
+  });
+
   // A test that imports another package's file by relative path depends on it without declaring
   // it, so a change there must still test the importer: through the dependency graph,
   // TEST_ONLY_DEPS or EXTRA_OWNERS in ci-changes.cjs.

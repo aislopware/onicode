@@ -8,6 +8,7 @@ import {
 } from "@onicode/contracts";
 import { isReasoningControl } from "@onicode/client-runtime/model-traits";
 import { type CustomModelDefinition, normalizeCustomModelSlug } from "@onicode/shared/model";
+import { foldSearchText } from "@onicode/shared/path";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { MessageResolver } from "../../i18n/messages";
@@ -180,13 +181,13 @@ export function ProviderModelsSection({
   ).length;
   const flagMissingReasoning = models.some(hasReasoningControl);
   const showFilter = models.length > FILTER_THRESHOLD;
-  const normalizedFilter = filter.trim().normalize("NFC").toLowerCase();
+  const normalizedFilter = foldSearchText(filter.trim());
   const isFiltering = showFilter && normalizedFilter.length > 0;
   const visibleModels = isFiltering
     ? displayModels.filter(
         (model) =>
-          model.name.normalize("NFC").toLowerCase().includes(normalizedFilter) ||
-          model.slug.normalize("NFC").toLowerCase().includes(normalizedFilter),
+          foldSearchText(model.name).includes(normalizedFilter) ||
+          foldSearchText(model.slug).includes(normalizedFilter),
       )
     : displayModels;
 

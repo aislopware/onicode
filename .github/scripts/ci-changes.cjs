@@ -76,6 +76,10 @@ const BUILD_ONLY_DEPS = { onicode: ["@onicode/web"] };
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^native\/apple-speech\/.*\.swift$|^apps\/mobile\/modules\/[^/]+\/tests\/(run-(ios|android)\.sh|ios\/|android\/)|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//s;
 
+// Every t3code sync moves this commit, and nothing else does. t3code already ran its own tests on
+// the code a sync brings in, so only the tests Onicode added or changed run (scripts/onicode-tests.txt).
+const SYNC_STATE = "scripts/upstream-sync.json";
+
 const OWN_TEST_JOB = new Set(["onicode", "@onicode/web", "@onicode/monorepo"]);
 
 function readWorkspace() {
@@ -175,17 +179,19 @@ function decide(files, packages, full) {
     (pkg) => pkg.hasTest && !OWN_TEST_JOB.has(pkg.name) && affected.has(pkg.name),
   );
   const has = (name) => affected.has(name);
+  const isSync = files?.includes(SYNC_STATE) ?? false;
 
   return {
     affected: [...affected].sort(),
     outputs: {
       build: has("@onicode/desktop") || has("onicode") || has("@onicode/web"),
-      test: tested.length > 0,
+      test: !isSync && tested.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
-      test_web: has("@onicode/web"),
-      test_server: has("onicode"),
-      rust: everything || rust,
+      test_web: !isSync && has("@onicode/web"),
+      test_server: !isSync && has("onicode"),
+      test_onicode: isSync,
+      rust: (everything && !isSync) || rust,
       // Pull requests may run only the web and mobile tests their change reaches (changed-tests.cjs).
       select_tests: !everything,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),

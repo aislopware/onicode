@@ -1,16 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- standalone git sync CLI runs synchronously outside Effect
-// Ports t3code (the `upstream` remote) into Onicode one reviewed commit at a time.
-// See docs/operations/upstream-sync.md. Never `git merge upstream/main`: the rebrand makes
-// a blind merge resurrect removed T3 features and silently undo Onicode changes.
+// Merges everything new in t3code (the `upstream` remote) into Onicode in one go.
+// See docs/operations/upstream-sync.md. A plain `git merge upstream/main` conflicts everywhere
+// because Onicode renamed the code, so this renames upstream's side first.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 const repoRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
-const ledgerPath = NodePath.join(repoRoot, "scripts/upstream-sync.ledger.tsv");
-const UPSTREAM = "upstream/main";
 
 // The rebrand's own rules, so upstream text lines up with ours. Protected spans stay verbatim.
 const PROTECT =
@@ -103,346 +100,547 @@ export const translateText = (text: string, path = "") =>
 export const translatePath = (path: string) => path.split("/").map(rebrand).join("/");
 
 // Paths are literal: a name like `src/[id].tsx` must not match `src/i.tsx`.
-const git = (args: ReadonlyArray<string>, input?: Buffer) =>
-  NodeChildProcess.execFileSync("git", ["--literal-pathspecs", ...args], {
+
+const STATE = "scripts/upstream-sync.json";
+const FORK_TESTS = "scripts/onicode-tests.txt";
+const MIGRATIONS = "apps/server/src/persistence/Migrations.ts";
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const LOCALE_FILE = /^(apps\/[^/]+)\/src\/i18n\/translations\/([^/]+)\.json$/;
+
+// Written by a tool from the merged source instead of merged as text.
+const isGenerated = (path: string) =>
+  path === "pnpm-lock.yaml" ||
+  path === "packages/shared/src/htmlRender/assets.generated.ts" ||
+  LOCALE_FILE.test(path);
+
+const run = (command: string, args: ReadonlyArray<string>, input?: string | Buffer) =>
+  NodeChildProcess.execFileSync(command, args, {
     cwd: repoRoot,
     input,
-    maxBuffer: 256 * 1024 * 1024,
+    maxBuffer: 2 ** 31 - 1,
+    stdio: ["pipe", "pipe", "inherit"],
   });
-const gitText = (args: ReadonlyArray<string>) => git(args).toString("utf8").trim();
-const blobAt = (rev: string, path: string): Buffer | undefined => {
-  const result = NodeChildProcess.spawnSync("git", ["show", `${rev}:${path}`], {
-    cwd: repoRoot,
-    maxBuffer: 256 * 1024 * 1024,
-  });
-  return result.status === 0 ? result.stdout : undefined;
-};
-const modeAt = (rev: string, path: string) =>
-  git(["ls-tree", "-z", rev, "--", path]).toString("utf8").split(" ")[0] || undefined;
+const git = (...args: ReadonlyArray<string>) => run("git", args).toString("utf8").trim();
+const gitList = (...args: ReadonlyArray<string>) =>
+  run("git", args).toString("utf8").split("\0").filter(Boolean);
+const show = (command: string, args: ReadonlyArray<string>, cwd = repoRoot) =>
+  NodeChildProcess.execFileSync(command, args, { cwd, stdio: "inherit" });
+const absolute = (path: string) => NodePath.join(repoRoot, path);
 
-/** Writes a blob as git checks it out: a symlink (120000), or a file with its executable bit. */
-export const writeBlob = (absolute: string, data: Buffer, mode: string | undefined) => {
-  NodeFS.mkdirSync(NodePath.dirname(absolute), { recursive: true });
-  // Writing to an existing link would change its target instead.
-  if (
-    mode === "120000" ||
-    NodeFS.lstatSync(absolute, { throwIfNoEntry: false })?.isSymbolicLink()
-  ) {
-    NodeFS.rmSync(absolute, { force: true });
+interface TreeFile {
+  readonly mode: string;
+  readonly oid: string;
+}
+const readTree = (rev: string) =>
+  new Map<string, TreeFile>(
+    gitList("ls-tree", "-rz", rev).map((line) => {
+      const [meta = "", path = ""] = line.split("\t");
+      const [mode = "", , oid = ""] = meta.split(" ");
+      return [path, { mode, oid }];
+    }),
+  );
+
+const readBlobs = (oids: Iterable<string>) => {
+  const wanted = [...new Set(oids)];
+  const blobs = new Map<string, Buffer>();
+  if (wanted.length === 0) return blobs;
+  const raw = run("git", ["cat-file", "--batch"], `${wanted.join("\n")}\n`);
+  let offset = 0;
+  for (const oid of wanted) {
+    const newline = raw.indexOf(10, offset);
+    const size = Number(raw.subarray(offset, newline).toString("utf8").split(" ")[2]);
+    blobs.set(oid, raw.subarray(newline + 1, newline + 1 + size));
+    offset = newline + size + 2;
   }
-  if (mode === "120000") {
-    NodeFS.symlinkSync(data.toString("utf8"), absolute);
-    return;
-  }
-  NodeFS.writeFileSync(absolute, data);
-  if (mode !== undefined) NodeFS.chmodSync(absolute, mode === "100755" ? 0o755 : 0o644);
+  return blobs;
 };
+
+// A conflict resolved once is resolved the same way when it comes back.
+const MERGE_OPTIONS = [
+  "merge.directoryRenames=false",
+  "merge.conflictStyle=zdiff3",
+  "rerere.enabled=true",
+  "rerere.autoUpdate=true",
+].flatMap((option) => ["-c", option]);
+
 const isBinary = (data: Buffer) => data.subarray(0, 8192).includes(0);
-const translateBlob = (data: Buffer, path: string) =>
-  isBinary(data) ? data : Buffer.from(translateText(data.toString("utf8"), path), "utf8");
-// A symlink's blob is a path, so it is renamed the way paths are, not rewritten as text.
-const translateBlobAt = (data: Buffer, path: string, mode: string | undefined) =>
-  mode === "120000"
-    ? Buffer.from(translatePath(data.toString("utf8")), "utf8")
-    : translateBlob(data, path);
 
-const readLedger = () =>
-  NodeFS.existsSync(ledgerPath)
-    ? NodeFS.readFileSync(ledgerPath, "utf8")
-        .split("\n")
-        .slice(1)
-        .filter(Boolean)
-        .map((line) => line.split("\t"))
-    : [];
+interface Content {
+  readonly path: string;
+  readonly mode: string;
+  readonly data: Buffer;
+}
 
-// T3 Connect files are listed by name: a bare "connect" also hits Onicode's connection screens.
-const REMOVED_AREAS =
-  /^(infra|apps\/marketing)\/|(^|\/)(cloud|relay|clerk|telemetry|analytics)(\/|[A-Z.]|$)|(^|[/._])connect(-agent|-setup)?\.|[Tt]3-?[Cc]onnect|AuthConnect|[Cc]onnect(Onboarding|Reachability|Device|CliAuth|Auth\.|McpApproval|AgentSurface)|vercel|nightly|\.github\/workflows\/(release|desktop-macos-preview|mobile-android-apk|web-preview)/;
+/** Upstream's version of a file in Onicode's names. A symlink's blob is a path, not text. */
+const translateFile = (path: string, mode: string, data: Buffer): Content => ({
+  path: translatePath(path),
+  mode,
+  data:
+    mode === "120000"
+      ? Buffer.from(translatePath(data.toString("utf8")))
+      : isBinary(data)
+        ? data
+        : Buffer.from(translateText(data.toString("utf8"), path)),
+});
 
-export const isRemovedArea = (path: string) => REMOVED_AREAS.test(path);
-
-// Where Onicode diverges from upstream or ships to clients it cannot update in place.
-// A port touching these gets its checks per commit (docs/operations/upstream-sync.md).
-const RISK_AREAS: ReadonlyArray<readonly [string, RegExp]> = [
-  ["contracts", /^packages\/contracts\//],
-  ["migrations", /\/[Mm]igrations?\//],
-  ["sidebar", /^apps\/web\/src\/(components\/Sidebar\.tsx|state\/olderSettledShelf\.ts)$/],
-  ["mobile", /^apps\/mobile\//],
-  ["desktop", /^apps\/desktop\/|^apps\/server\/src\/desktopUpdate\//],
-  ["auth", /^apps\/server\/src\/(auth|peer)\//],
-  ["provider", /^apps\/server\/src\/provider\//],
-  ["ci", /^\.github\//],
-  ["deps", /(^|\/)package\.json$/],
-];
-const LARGE_CHANGE_LINES = 400;
-
-export const riskAreas = (paths: ReadonlyArray<string>, changedLines: number) => [
-  ...RISK_AREAS.filter(([, pattern]) => paths.some((path) => pattern.test(path))).map(
-    ([name]) => name,
-  ),
-  ...(changedLines > LARGE_CHANGE_LINES ? [`${changedLines} lines`] : []),
-];
-
-const pending = () => {
-  const base = gitText(["merge-base", "HEAD", UPSTREAM]);
-  const done = new Set(readLedger().flatMap(([sha]) => (sha ? [sha] : [])));
-  const commits = gitText(["rev-list", "--reverse", "--no-merges", `${base}..${UPSTREAM}`])
-    .split("\n")
-    .filter(Boolean)
-    .filter((sha) => ![...done].some((entry) => sha.startsWith(entry)));
-  for (const sha of commits) {
-    const subject = gitText(["log", "-1", "--format=%s", sha]);
-    const stats = gitText(["diff-tree", "-r", "--numstat", "--no-commit-id", sha])
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => line.split("\t"));
-    const paths = stats.map(([, , path]) => path ?? "");
-    const changedLines = stats.reduce(
-      (total, [added, removed]) => total + (Number(added) || 0) + (Number(removed) || 0),
-      0,
-    );
-    const removed = paths.filter(isRemovedArea);
-    const hint =
-      removed.length === 0
-        ? ""
-        : removed.length === paths.length
-          ? "  [only touches areas Onicode removed]"
-          : `  [${removed.length}/${paths.length} paths in removed areas]`;
-    const risk = riskAreas(paths, changedLines);
-    const riskHint = risk.length === 0 ? "" : `  [risky: ${risk.join(", ")}]`;
-    console.log(`${sha.slice(0, 10)}  ${subject}${hint}${riskHint}`);
-  }
-  if (commits.length === 0) console.log("Nothing pending.");
-};
-
-const mergeFile = (ours: Buffer, base: Buffer, theirs: Buffer) => {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-"));
+/** Formats the files a rename changed: shorter names make lines fit that did not before. */
+const format = (files: ReadonlyArray<Content>, original: (index: number) => Buffer) => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(repoRoot, ".upstream-sync-"));
   try {
-    const files = ["ours", "base", "theirs"].map((name) => NodePath.join(dir, name));
-    [ours, base, theirs].forEach((data, index) => NodeFS.writeFileSync(files[index]!, data));
-    const result = NodeChildProcess.spawnSync(
-      "git",
-      ["merge-file", "-p", "-L", "onicode", "-L", "upstream-before", "-L", "upstream", ...files],
-      { maxBuffer: 256 * 1024 * 1024 },
+    const written = files.flatMap((file, index) => {
+      if (file.mode === "120000" || isBinary(file.data) || file.data.equals(original(index)))
+        return [];
+      const target = NodePath.join(directory, String(index), file.path);
+      NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+      NodeFS.writeFileSync(target, file.data);
+      return [[index, target] as const];
+    });
+    if (written.length === 0) return files;
+    run("vp", [
+      "fmt",
+      "--no-error-on-unmatched-pattern",
+      "--ignore-path=/dev/null",
+      NodePath.relative(repoRoot, directory),
+    ]);
+    const formatted = new Map(
+      written.map(([index, target]) => [index, NodeFS.readFileSync(target)] as const),
     );
-    if (result.status === null || result.status < 0) throw new Error("git merge-file failed");
-    return { merged: result.stdout, conflicts: result.status };
+    return files.map((file, index) => ({ ...file, data: formatted.get(index) ?? file.data }));
   } finally {
-    NodeFS.rmSync(dir, { recursive: true, force: true });
+    NodeFS.rmSync(directory, { recursive: true, force: true });
   }
 };
 
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+const MIGRATION_ENTRY =
+  /\[\s*(\d+),\s*"(\w+)",\s*\(\)\s*=>\s*import\(\s*"\.\/Migrations\/[^"]+"\s*\),?\s*\],?/g;
+const MIGRATION_LIST = /(const migrationEntries = \[\n)([\s\S]*?)(\] as const;)/;
+const LONG_MIGRATIONS = /(LONG_MIGRATION_IDS[^[]*\(\[)([\s\S]*?)(\]\))/;
 
-/** The port's commit keeps the upstream author and co-authors, as `git cherry-pick` would. */
-export const portCommitCommand = (input: {
-  readonly sha: string;
-  readonly subject: string;
-  readonly author: string;
-  readonly coAuthors: ReadonlyArray<string>;
-}) =>
-  [
-    "git commit -a",
-    `--author=${shellQuote(input.author)}`,
-    `-m ${shellQuote(translateText(input.subject))}`,
-    `-m ${shellQuote(`Ported from pingdotgg/t3code@${input.sha.slice(0, 10)}.`)}`,
-    ...[...new Set(input.coAuthors.map((name) => name.trim()))]
-      .filter((name) => name !== "" && name !== input.author)
-      .map((name) => `--trailer ${shellQuote(`Co-authored-by: ${name}`)}`),
-  ].join(" ");
+const migrationIds = (registry: string) =>
+  new Map(
+    [...registry.matchAll(MIGRATION_ENTRY)].map(([, id, name]) => [name!, Number(id)] as const),
+  );
+const numbers = (text: string) => (text.match(/\d+/g) ?? []).map(Number);
+const migrationFile = (id: number, name: string) => `${String(id).padStart(3, "0")}_${name}`;
 
-const port = (sha: string) => {
-  if (gitText(["status", "--porcelain", "--untracked-files=no"]) !== "") {
-    throw new Error("Commit or stash your changes first: a port must land on a clean tree.");
-  }
-  const full = gitText(["rev-parse", sha]);
-  // Git for Windows sets this where links are unsupported.
-  const symlinks = NodeChildProcess.spawnSync("git", ["config", "--bool", "core.symlinks"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
-  if (
-    symlinks.stdout.trim() === "false" &&
-    gitText(["diff-tree", "-r", "--no-commit-id", full])
-      .split("\n")
-      .some((line) => line.split(" ")[1] === "120000")
-  ) {
-    throw new Error("Port on a checkout with core.symlinks: upstream's links must land as links.");
-  }
-  const fields = git(["diff-tree", "-r", "-M", "-z", "--no-commit-id", "--name-status", full])
-    .toString("utf8")
-    .split("\0")
-    .filter(Boolean);
-  const report: Array<string> = [];
-  let problems = 0;
-  const write = (path: string, data: Buffer, mode: string | undefined) => {
-    writeBlob(NodePath.join(repoRoot, path), data, mode);
-    // Intent-to-add, so new files show in `git diff` and `commit -a` without staging conflicts.
-    git(["add", "-N", "--", path]);
-    // Stages only the bit, which core.fileMode=false hides from git; `--chmod` would stage content.
-    const [indexMode, oid] = gitText(["ls-files", "-s", "--", path]).split(" ");
-    if (
-      (mode === "100755" || mode === "100644") &&
-      (indexMode === "100755" || indexMode === "100644") &&
-      indexMode !== mode
-    ) {
-      git(["update-index", "--cacheinfo", `${mode},${oid},${path}`]);
+/**
+ * Onicode numbered its migrations apart from upstream, and installed databases skip any id below
+ * the highest they recorded. So a migration Onicode already has keeps its id, found by name, and a
+ * new one takes the next free id.
+ */
+export const renumberMigrations = (ours: string, before: string, after: string) => {
+  const ourIds = migrationIds(ours);
+  const known = migrationIds(before);
+  const ids = new Map(ourIds);
+  const idByUpstream = new Map<number, number>();
+  let head = Math.max(...ourIds.values());
+  const added: Array<string> = [];
+  for (const [name, upstreamId] of [...migrationIds(after)].sort((a, b) => a[1] - b[1])) {
+    if (!ids.has(name) && !known.has(name)) {
+      ids.set(name, ++head);
+      added.push(
+        `  [${head}, "${name}", () => import("./Migrations/${migrationFile(head, name)}.ts")],\n`,
+      );
     }
+    const id = ids.get(name);
+    if (id !== undefined) idByUpstream.set(upstreamId, id);
+  }
+  const ourHead = Math.max(...ourIds.values());
+  const ourList = MIGRATION_LIST.exec(ours)![2]!;
+  const ourLong = LONG_MIGRATIONS.exec(ours)![2]!;
+  const wasLong = new Set(numbers(LONG_MIGRATIONS.exec(before)![2]!));
+  const newLong = numbers(LONG_MIGRATIONS.exec(after)![2]!)
+    .filter((id) => !wasLong.has(id))
+    .flatMap((id) => idByUpstream.get(id) ?? []);
+  const registry = (text: string, list: string, long: string) =>
+    text
+      .replace(MIGRATION_LIST, (_match, open, _list, close) => open + list + close)
+      .replace(LONG_MIGRATIONS, (_match, open, _long, close) => open + long + close);
+  return {
+    before: registry(before, ourList, ourLong),
+    after: registry(
+      after,
+      ourList + added.join(""),
+      newLong.length === 0
+        ? ourLong
+        : `${ourLong.trimEnd().replace(/,?$/, ",")} ${newLong.join(", ")},\n`,
+    ),
+    path: (path: string) =>
+      path.replace(/(\/Migrations\/)\d+_(\w+)/, (match, directory, name) => {
+        const id = ids.get(name);
+        return id === undefined ? match : `${directory}${migrationFile(id, name)}`;
+      }),
+    /** The numbers other files use: imports, `[id, "Name"]` rows, and how far a test migrates. */
+    text: (text: string) =>
+      text
+        .replace(/(?<![\w])\d{3}_([A-Z]\w+)/g, (match, name) => {
+          const id = ids.get(name);
+          return id === undefined ? match : migrationFile(id, name);
+        })
+        .replace(/\[(\d+), "(\w+)"\]/g, (match, _id, name) => {
+          const id = ids.get(name);
+          return id === undefined ? match : `[${id}, "${name}"]`;
+        })
+        .replace(/(toMigrationInclusive: )(\d+)/g, (_match, label, upstreamId) => {
+          // Stopping right before a new migration must include Onicode's own ones too.
+          const next = idByUpstream.get(Number(upstreamId) + 1);
+          const id = idByUpstream.get(Number(upstreamId)) ?? Number(upstreamId);
+          return label + (next !== undefined && next > ourHead ? next - 1 : id);
+        }),
   };
+};
+
+type Json = { readonly [key: string]: unknown };
+const isJson = (value: unknown): value is Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Applies upstream's changes to a package.json key by key, so a version bump next to a dependency
+ * Onicode dropped is no conflict. What Onicode removed stays removed, and Onicode keeps its own
+ * version, name, and scripts where both sides changed them.
+ */
+export const mergeManifest = (ours: Json, before: Json, after: Json, scope = ""): Json => {
+  const merged = Object.entries(ours).flatMap(([key, mine]): Array<[string, unknown]> => {
+    const old = before[key];
+    const theirs = after[key];
+    if (sameJson(old, theirs)) return [[key, mine]];
+    if (isJson(mine) && isJson(theirs))
+      return [[key, mergeManifest(mine, isJson(old) ? old : {}, theirs, key)]];
+    const keepsOurs =
+      (scope === "" && key === "version") ||
+      (!/dependencies$/i.test(scope) && !sameJson(mine, old)) ||
+      String(mine).startsWith("workspace:");
+    if (keepsOurs) return [[key, mine]];
+    return theirs === undefined ? [] : [[key, theirs]];
+  });
+  const keys = Object.keys(after);
+  for (const [index, key] of keys.entries()) {
+    if (key in ours || key in before) continue;
+    const previous = merged.findIndex(([name]) => name === keys[index - 1]);
+    merged.splice(previous === -1 ? merged.length : previous + 1, 0, [key, after[key]]);
+  }
+  return Object.fromEntries(merged);
+};
+
+const parentsOf = function* (path: string) {
+  let parent = NodePath.posix.dirname(path);
+  while (parent !== ".") {
+    yield parent;
+    parent = NodePath.posix.dirname(parent);
+  }
+};
+const directoriesOf = (paths: Iterable<string>) => {
+  const directories = new Set<string>();
+  for (const path of paths) for (const parent of parentsOf(path)) directories.add(parent);
+  return directories;
+};
+
+/** Whether a new upstream file belongs to a folder Onicode removed. */
+export const inRemovedFolder = (
+  path: string,
+  upstreamFolders: ReadonlySet<string>,
+  ourFolders: ReadonlySet<string>,
+) => {
+  for (const parent of parentsOf(path))
+    if (upstreamFolders.has(parent)) return !ourFolders.has(parent);
+  return false;
+};
+
+/** Commits upstream's files before and after the change, in Onicode's names, for git to merge. */
+const commitTrees = (before: ReadonlyArray<Content>, after: ReadonlyArray<Content>) => {
+  const chunks: Array<Buffer> = [];
+  const commit = (ref: string, files: ReadonlyArray<Content>, parent?: string) => {
+    chunks.push(
+      Buffer.from(
+        `commit ${ref}\ncommitter upstream-sync <upstream-sync@localhost> 0 +0000\ndata 0\n` +
+          (parent === undefined ? "" : `from ${parent}\n`) +
+          "deleteall\n",
+      ),
+    );
+    for (const { path, mode, data } of files)
+      chunks.push(
+        Buffer.from(`M ${mode} inline ${JSON.stringify(path)}\ndata ${data.length}\n`),
+        data,
+        Buffer.from("\n"),
+      );
+  };
+  commit("refs/upstream-sync/before", before);
+  commit("refs/upstream-sync/after", after, "refs/upstream-sync/before");
+  run("git", ["fast-import", "--quiet", "--force"], Buffer.concat(chunks));
+};
+
+/** Builds both sides of the merge and returns the changed files Onicode does not have. */
+const prepare = (from: string, to: string) => {
+  const ours = readTree("HEAD");
+  const upstreamBefore = readTree(from);
+  const upstreamAfter = readTree(to);
+  const [ourRegistry, registryBefore, registryAfter] = [
+    ours.get(MIGRATIONS)!.oid,
+    upstreamBefore.get(MIGRATIONS)!.oid,
+    upstreamAfter.get(MIGRATIONS)!.oid,
+  ];
+  const registries = readBlobs([ourRegistry, registryBefore, registryAfter]);
+  const migrations = renumberMigrations(
+    registries.get(ourRegistry)!.toString("utf8"),
+    translateText(registries.get(registryBefore)!.toString("utf8")),
+    translateText(registries.get(registryAfter)!.toString("utf8")),
+  );
+  const ourPath = (path: string) => migrations.path(translatePath(path));
+  const upstreamFolders = directoriesOf([...upstreamBefore.keys()].map(ourPath));
+  const ourFolders = directoriesOf(ours.keys());
+
+  const missing: Array<string> = [];
+  const sides: Record<"before" | "after", Array<{ path: string } & TreeFile>> = {
+    before: [],
+    after: [],
+  };
+  const fields = gitList("diff-tree", "-r", "-M", "-z", "--name-status", from, to);
   for (let index = 0; index < fields.length;) {
     const status = fields[index++]!;
-    const from = fields[index++]!;
-    const to = status.startsWith("R") || status.startsWith("C") ? fields[index++]! : from;
-    const ourFrom = translatePath(from);
-    const ourTo = translatePath(to);
-    const before = blobAt(`${full}^`, from);
-    const after = status.startsWith("D") ? undefined : blobAt(full, to);
-    const ours = blobAt("HEAD", ourFrom);
-    const baseMode = before === undefined ? undefined : modeAt(`${full}^`, from);
-    const theirMode = after === undefined ? undefined : modeAt(full, to);
-    const ourMode = ours === undefined ? undefined : modeAt("HEAD", ourFrom);
-    const base = before === undefined ? Buffer.alloc(0) : translateBlobAt(before, from, baseMode);
-    const theirs = after === undefined ? undefined : translateBlobAt(after, to, theirMode);
-    const oursUnchanged = ours !== undefined && ours.equals(base) && ourMode === baseMode;
+    const source = fields[index++]!;
+    const target = status.startsWith("R") ? fields[index++]! : source;
+    const existed = status !== "A";
+    const here = ourPath(source);
+    if (isGenerated(here)) continue;
+    if (existed ? !ours.has(here) : inRemovedFolder(here, upstreamFolders, ourFolders)) {
+      if (!inRemovedFolder(here, upstreamFolders, ourFolders)) missing.push(here);
+      continue;
+    }
+    if (existed) sides.before.push({ path: source, ...upstreamBefore.get(source)! });
+    if (status !== "D") sides.after.push({ path: target, ...upstreamAfter.get(target)! });
+  }
 
-    if (theirs === undefined) {
-      if (ours === undefined) report.push(`gone      ${ourFrom} (already absent here)`);
-      else if (oursUnchanged) {
-        git(["rm", "-q", "--", ourFrom]);
-        report.push(`deleted   ${ourFrom}`);
-      } else {
-        problems++;
-        report.push(
-          `CONFLICT  ${ourFrom}: upstream deleted it, Onicode changed it. Decide by hand.`,
-        );
-      }
-      continue;
+  const all = [...sides.before, ...sides.after];
+  const isManifest = (path: string) => /(^|\/)package\.json$/.test(path);
+  const blobs = readBlobs(
+    all.flatMap(({ path, oid }) => [
+      oid,
+      ...(isManifest(path) ? [upstreamBefore, ours].map((tree) => tree.get(path)?.oid ?? oid) : []),
+    ]),
+  );
+  const original = (index: number) => blobs.get(all[index]!.oid)!;
+  const renamed = all.map(({ path, mode, oid }, index): Content => {
+    const file = translateFile(path, mode, original(index));
+    const text = (value: string): Content => ({
+      ...file,
+      path: migrations.path(file.path),
+      data: Buffer.from(value),
+    });
+    const isBefore = index < sides.before.length;
+    if (file.path === MIGRATIONS) return text(isBefore ? migrations.before : migrations.after);
+    if (file.path.startsWith("apps/server/src/persistence/") && !isBinary(file.data))
+      return text(migrations.text(file.data.toString("utf8")));
+    const [oldManifest, ourManifest] = [upstreamBefore, ours].map((tree) => tree.get(path)?.oid);
+    if (isManifest(path) && oldManifest !== undefined && ourManifest !== undefined) {
+      const mine = blobs.get(ourManifest)!.toString("utf8");
+      if (isBefore) return text(mine);
+      const parse = (id: string) =>
+        JSON.parse(translateText(blobs.get(id)!.toString("utf8"))) as Json;
+      const merged = mergeManifest(JSON.parse(mine) as Json, parse(oldManifest), parse(oid));
+      return text(`${JSON.stringify(merged, null, 2)}\n`);
     }
-    if (ours === undefined && before !== undefined) {
-      problems++;
-      report.push(
-        `MISSING   ${ourFrom}: upstream changed a file Onicode does not have (removed feature?)`,
-      );
-      continue;
-    }
-    if (
-      ourMode !== undefined &&
-      before !== undefined &&
-      ourMode !== baseMode &&
-      theirMode !== baseMode &&
-      ourMode !== theirMode
-    ) {
-      problems++;
-      report.push(
-        `CONFLICT  ${ourTo}: mode ${baseMode} became ${ourMode} here, ${theirMode} upstream.`,
-      );
-      continue;
-    }
-    // Upstream's mode where it changed it or added the file, else the one Onicode has.
-    const mode =
-      before === undefined || theirMode !== baseMode ? theirMode : (ourMode ?? theirMode);
-    // A link target or a binary merges as a whole: a text merge would write conflict markers.
-    const whole =
-      [baseMode, theirMode, ourMode].includes("120000") ||
-      isBinary(base) ||
-      isBinary(theirs) ||
-      (ours !== undefined && isBinary(ours));
-    let wrote = true;
-    if (whole) {
-      const content =
-        ours === undefined || ours.equals(base)
-          ? theirs
-          : theirs.equals(base) || theirs.equals(ours)
-            ? ours
-            : undefined;
-      if (content === undefined) {
-        problems++;
-        wrote = false;
-        report.push(
-          `CONFLICT  ${ourTo}: ${mode === "120000" ? "symlink" : "binary"} changed on both sides.`,
-        );
-      } else if (
-        // A type change on one side only: the other side's content cannot take that type.
-        ours !== undefined &&
-        (mode === "120000") !== ((content === ours ? ourMode : theirMode) === "120000")
-      ) {
-        problems++;
-        wrote = false;
-        report.push(`CONFLICT  ${ourTo}: one side made it a symlink, the other changed it.`);
-      } else {
-        write(ourTo, content, mode);
-        report.push(`${mode === "120000" ? "symlink   " : "binary    "}${ourTo}`);
-      }
-    } else {
-      const { merged, conflicts } = mergeFile(ours ?? Buffer.alloc(0), base, theirs);
-      write(ourTo, merged, mode);
-      if (conflicts > 0) problems++;
-      report.push(conflicts > 0 ? `CONFLICT  ${ourTo} (${conflicts} hunks)` : `merged    ${ourTo}`);
-    }
-    if (wrote && ourMode !== undefined && mode !== ourMode) {
-      report.push(`mode      ${ourTo} ${ourMode} -> ${mode}`);
-    }
-    if (!wrote || ourTo === ourFrom) continue;
-    if (ours !== undefined) git(["rm", "-q", "--cached", "--", ourFrom]);
-    // lstat, not exists: a dangling link is still there to remove.
-    if (NodeFS.lstatSync(NodePath.join(repoRoot, ourFrom), { throwIfNoEntry: false })) {
-      NodeFS.rmSync(NodePath.join(repoRoot, ourFrom));
+    return file;
+  });
+  const formatted = format(renamed, original);
+  commitTrees(formatted.slice(0, sides.before.length), formatted.slice(sides.before.length));
+  return missing;
+};
+
+const parseCatalog = (text: string) => JSON.parse(text) as Json;
+
+/**
+ * A catalog key is a hash of the English text, so renaming the brand in the text moves the key.
+ * Each key of the regenerated English catalog takes Onicode's translation, or upstream's for the
+ * same text, or upstream's newer one where Onicode never changed it.
+ */
+export const mergeCatalog = (input: {
+  readonly english: Json;
+  readonly ours: Json;
+  readonly before: Json;
+  readonly after: Json;
+  readonly upstreamEnglish: Json;
+}) => {
+  const byText = new Map(
+    Object.entries(input.upstreamEnglish).map(([key, text]) => [JSON.stringify(text), key]),
+  );
+  const untranslated: Array<string> = [];
+  const translate = (key: string) => {
+    const text = input.english[key];
+    const upstreamKey = key in input.after ? key : byText.get(JSON.stringify(text));
+    const theirs = upstreamKey === undefined ? undefined : input.after[upstreamKey];
+    const mine = input.ours[key];
+    if (mine !== undefined)
+      return theirs !== undefined && sameJson(mine, input.before[upstreamKey!]) ? theirs : mine;
+    if (theirs === undefined) untranslated.push(key);
+    return theirs ?? text;
+  };
+  // Keep the file's own order, so only new and changed strings show in the diff.
+  const order = Object.keys(input.ours).filter((key) => key in input.english);
+  const keys = Object.keys(input.english);
+  for (const [index, key] of keys.entries())
+    if (!(key in input.ours)) order.splice(order.indexOf(keys[index - 1] ?? "") + 1, 0, key);
+  const merged = Object.fromEntries(order.map((key) => [key, translate(key)]));
+  return { merged, untranslated };
+};
+
+const mergeCatalogs = (from: string, to: string) => {
+  const upstreamPaths = [...readTree(to).keys()].filter((path) =>
+    NodeFS.existsSync(absolute(path)) ? LOCALE_FILE.test(path) : false,
+  );
+  const catalogAt = (rev: string, path: string) =>
+    parseCatalog(translateText(git("show", `${rev}:${path}`)));
+  for (const app of new Set(upstreamPaths.map((path) => LOCALE_FILE.exec(path)![1]!))) {
+    const changed = upstreamPaths.filter((path) => path.startsWith(`${app}/`));
+    const ours = new Map(
+      changed.map((path) => [path, parseCatalog(NodeFS.readFileSync(absolute(path), "utf8"))]),
+    );
+    show("vp", ["run", "i18n:generate"], absolute(app));
+    const englishPath = `${app}/src/i18n/translations/en.json`;
+    const english = parseCatalog(NodeFS.readFileSync(absolute(englishPath), "utf8"));
+    const upstreamEnglish = catalogAt(to, englishPath);
+    for (const path of changed) {
+      if (path === englishPath) continue;
+      const { merged, untranslated } = mergeCatalog({
+        english,
+        ours: ours.get(path)!,
+        before: catalogAt(from, path),
+        after: catalogAt(to, path),
+        upstreamEnglish,
+      });
+      NodeFS.writeFileSync(absolute(path), `${JSON.stringify(merged, null, 2)}\n`);
+      if (untranslated.length > 0)
+        console.log(`${path}: ${untranslated.length} string(s) stay in English`);
     }
   }
-  console.log(report.join("\n"));
-  const residueLines = gitText(["diff", "HEAD"])
-    .split("\n")
-    .filter(
-      (line) =>
-        line.startsWith("+") &&
-        !line.startsWith("+++") &&
-        /(?:^|[^A-Za-z0-9\\])[Tt]3(?:[^0-9]|$)|pingdotgg|(?<!resource)telemetry/i.test(line),
-    );
-  if (residueLines.length > 0) {
-    console.log(
-      `\nWARNING: ${residueLines.length} added line(s) contain upstream residue (t3/pingdotgg/telemetry):`,
-    );
-    for (const line of residueLines.slice(0, 20)) console.log(`  ${line}`);
-    if (residueLines.length > 20) console.log(`  ... (${residueLines.length - 20} more)`);
-  }
-  const [subject = "", author = "", ...coAuthors] = gitText([
-    "log",
-    "-1",
-    "--format=%s%n%an <%ae>%n%(trailers:key=Co-authored-by,valueonly)",
-    full,
-  ]).split("\n");
-  console.log(
-    `\n${problems === 0 ? "Applied cleanly." : `${problems} file(s) need a decision.`} Review \`git diff HEAD\` line by line, run the tests beside it, then:\n` +
-      `  node scripts/upstream-sync.ts record ${full.slice(0, 10)} take "<onicode commit or note>"\n` +
-      `  ${portCommitCommand({ sha: full, subject, author, coAuthors })}`,
+};
+
+/** The tests Onicode added or changed. t3code already ran the others on the same code. */
+const listForkTests = (to: string) => {
+  const upstream = [...readTree(to)].filter(([path]) => TEST_FILE.test(path));
+  const blobs = readBlobs(upstream.map(([, { oid }]) => oid));
+  const files = upstream.map(([path, { mode, oid }]) => translateFile(path, mode, blobs.get(oid)!));
+  const present = files.flatMap((file, index) =>
+    NodeFS.existsSync(absolute(file.path)) ? [{ file, oid: upstream[index]![1].oid }] : [],
+  );
+  const formatted = format(
+    present.map(({ file }) => file),
+    (index) => blobs.get(present[index]!.oid)!,
+  );
+  const unchanged = new Set(
+    formatted
+      .filter(({ path, data }) => data.equals(NodeFS.readFileSync(absolute(path))))
+      .map(({ path }) => path),
+  );
+  return gitList("ls-files", "-z").filter(
+    (path) =>
+      TEST_FILE.test(path) &&
+      !path.startsWith(".repos/") &&
+      !unchanged.has(path) &&
+      NodeFS.existsSync(absolute(path)),
   );
 };
 
-const record = (sha: string, decision: string, note: string) => {
-  if (decision !== "take" && decision !== "skip") throw new Error("decision is take or skip");
-  if (note.trim() === "") throw new Error("say why (skip) or which Onicode commit (take)");
-  const full = gitText(["rev-parse", sha]).slice(0, 10);
-  if (!NodeFS.existsSync(ledgerPath))
-    NodeFS.writeFileSync(ledgerPath, "upstream\tdecision\tnote\n");
-  NodeFS.appendFileSync(ledgerPath, `${full}\t${decision}\t${note.replace(/[\t\n]/g, " ")}\n`);
-  console.log(`recorded ${full} ${decision}`);
-};
+const readState = (text: string) => (JSON.parse(text) as { readonly synced: string }).synced;
 
-const show = (sha: string) => {
-  process.stdout.write(translateText(git(["show", "--stat", "--patch", sha]).toString("utf8")));
-};
+const finish = (openPullRequest: boolean) => {
+  if (git("diff", "--name-only", "--diff-filter=U") !== "")
+    throw new Error("Resolve the conflicts and `git add` them first.");
+  const from = readState(git("show", `HEAD:${STATE}`));
+  const to = readState(NodeFS.readFileSync(absolute(STATE), "utf8"));
+  if (from === to) throw new Error("No sync in progress.");
+  show("vp", ["install", "--no-frozen-lockfile"]);
+  mergeCatalogs(from, to);
+  show("vp", ["run", "html-render:generate"]);
+  git("add", "-A");
+  NodeFS.writeFileSync(absolute(FORK_TESTS), `${listForkTests(to).join("\n")}\n`);
+  git("add", "-A");
 
-const [command, ...args] = process.argv.slice(2);
-if (import.meta.main) {
-  if (command === "pending") pending();
-  else if (command === "show" && args[0]) show(args[0]);
-  else if (command === "port" && args[0]) port(args[0]);
-  else if (command === "record" && args.length >= 3)
-    record(args[0]!, args[1]!, args.slice(2).join(" "));
-  else {
-    console.log(
-      "usage: node scripts/upstream-sync.ts pending | show <sha> | port <sha> | record <sha> take|skip <note>",
+  const leftovers = git("diff", "--cached", "-U0", "HEAD", "--", ":!*/i18n/translations/*")
+    .split("\n")
+    .filter((line) =>
+      /^\+(?!\+\+).*(?:(?:^|[^A-Za-z0-9\\])[Tt]3(?:[^0-9]|$)|pingdotgg)/.test(line),
     );
-    process.exitCode = command === undefined ? 0 : 1;
+  if (leftovers.length > 0)
+    console.log(`\nAdded lines that still name T3:\n${leftovers.slice(0, 20).join("\n")}\n`);
+
+  const count = git("rev-list", "--count", "--no-merges", `${from}..${to}`);
+  const title = `chore: sync t3code to ${to.slice(0, 10)}`;
+  const body =
+    `Merges ${count} t3code commits.\n\n` +
+    `https://github.com/pingdotgg/t3code/compare/${from.slice(0, 10)}...${to.slice(0, 10)}`;
+  show("git", ["commit", "-q", "-m", title, "-m", body]);
+  console.log(`Committed: ${title} (${count} commits)`);
+  if (!openPullRequest) return;
+  const branch = git("branch", "--show-current");
+  show("git", ["push", "-u", "origin", branch]);
+  show("gh", ["pr", "create", "--title", title, "--body", body, "--head", branch]);
+  show("gh", ["pr", "merge", "--auto", "--merge", branch]);
+};
+
+/** Takes upstream's edits to a document, and Onicode's wording where both rewrote the same lines. */
+const keepOurWording = (paths: ReadonlyArray<string>) => {
+  for (const path of paths) {
+    if (!/\.mdx?$/.test(path) || git("ls-files", "-u", "--", path).split("\n").length !== 3)
+      continue;
+    const directory = NodeFS.mkdtempSync(NodePath.join(repoRoot, ".upstream-sync-"));
+    const [ours, before, theirs] = [2, 1, 3].map((stage) => {
+      const file = NodePath.join(directory, String(stage));
+      NodeFS.writeFileSync(file, run("git", ["show", `:${stage}:${path}`]));
+      return file;
+    });
+    NodeFS.writeFileSync(
+      absolute(path),
+      run("git", ["merge-file", "-p", "--ours", ours!, before!, theirs!]),
+    );
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+    git("add", "--", path);
+    console.log(`Kept Onicode's wording where both sides changed ${path}`);
   }
+};
+
+const sync = (target: string, openPullRequest: boolean) => {
+  if (git("status", "--porcelain") !== "") throw new Error("Commit or stash your changes first.");
+  git("fetch", "--quiet", "upstream", "main");
+  const from = readState(git("show", `HEAD:${STATE}`));
+  const to = git("rev-parse", `${target}^{commit}`);
+  if (from === to) {
+    console.log("Already up to date with t3code.");
+    return;
+  }
+  const branch = `sync/t3code-${to.slice(0, 10)}`;
+  if (git("branch", "--show-current") === "main") show("git", ["switch", "-c", branch]);
+  const missing = prepare(from, to);
+  if (missing.length > 0)
+    console.log(`Left out, Onicode does not have these files:\n  ${missing.join("\n  ")}`);
+  const merge = NodeChildProcess.spawnSync(
+    "git",
+    [...MERGE_OPTIONS, "cherry-pick", "--no-commit", "--allow-empty", "refs/upstream-sync/after"],
+    { cwd: repoRoot, encoding: "utf8" },
+  );
+  const unmerged = () => git("diff", "--name-only", "--diff-filter=U");
+  // Git also reports failure when it replayed earlier fixes for every conflict, with the result staged.
+  if (merge.status !== 0 && git("diff", "--cached", "--name-only") === "")
+    throw new Error(merge.stderr);
+  keepOurWording(unmerged().split("\n").filter(Boolean));
+  const conflicts = unmerged();
+  NodeFS.writeFileSync(absolute(STATE), `{ "synced": "${to}" }\n`);
+  git("add", STATE);
+  if (conflicts !== "") {
+    console.log(
+      `\nConflicts to resolve:\n${conflicts}\n\nFix them, \`git add\` them, then run:\n` +
+        `  node scripts/upstream-sync.ts --continue${openPullRequest ? " --pr" : ""}`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  finish(openPullRequest);
+};
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const openPullRequest = args.includes("--pr");
+  const target = args.find((arg) => !arg.startsWith("--")) ?? "upstream/main";
+  if (args.includes("--continue")) finish(openPullRequest);
+  else sync(target, openPullRequest);
 }

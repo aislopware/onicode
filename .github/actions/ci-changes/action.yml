@@ -11,6 +11,8 @@ outputs:
     value: ${{ steps.detect.outputs.test_web }}
   test_server:
     value: ${{ steps.detect.outputs.test_server }}
+  test_onicode:
+    value: ${{ steps.detect.outputs.test_onicode }}
   rust:
     value: ${{ steps.detect.outputs.rust }}
   mobile_native:

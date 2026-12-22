@@ -17,7 +17,7 @@ import {
 } from "@onicode/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@onicode/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@onicode/shared/markdownMath";
-import { hasRightToLeftLetter, textDirection } from "@onicode/shared/textDirection";
+import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@onicode/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
@@ -851,8 +851,6 @@ export function markdownWithFileEmbeds(
   visit(root);
   return { markdown: applyMarkdownEdits(markdown, edits), fileHrefs };
 }
-
-const DIRECTION_MARK = { ltr: "‎", rtl: "‏" } as const;
 
 // Like web, an inline formula only counts when the prose around it gives no direction.
 function proseText(node: MarkdownNode, skipMath: boolean): string {
