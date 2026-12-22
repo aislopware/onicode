@@ -12130,3 +12130,4 @@ a94a4684de	take	fix(shared): keep reference-style file link labels with dollar s
 b758532882	take	fix(tanstack-source): normalize TanStack Source page URLs without an `@` owner marker for cloning (#61328)
 1127e1b4dc	take	fix(server): thread handoff skips submodules configured with update = none (#61326)
 4b93d067eb	take	perf(web): decode each styled terminal run once per row (#61331)
+92faad2271	take	fix(server): read EPUB chapters with literal percent signs in filenames (#61329)
