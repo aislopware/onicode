@@ -12085,3 +12085,4 @@ df070d3aca	take	fix(server): report child exit instead of stdin write error on e
 a15ed59864	take	fix(shared): open pull request comment completion after full-width punctuation (#61207)
 3e68467487	take	fix(mobile-nitro): list palette projects in sidebar order (#61195) (omitted: apps/mobile-nitro/src/features/keyboard/CommandPalette.tsx)
 08e1622ba2	take	fix(web): keep task markers in collapsed pull request comment previews (#61219)
+881c369d02	take	fix(web): show the exact icon first in project icon search (#61212)
