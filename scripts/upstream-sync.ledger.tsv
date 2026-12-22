@@ -12574,3 +12574,4 @@ fe8c42102b	take	perf(mobile): threads with many thread links no longer open blan
 88c8676e4e	take	perf(server): terminals on distant machines no longer run seconds behind (#62384)
 025a495220	take	perf(server): opening, merging and approving a PR makes fewer GitHub requests and ends sooner (#62395)
 1f4c192667	take	fix(server): messages in large repositories wait less for their snapshot (#62400)
+accb1d6e92	take	fix(server): threads no longer fail to start when several new worktrees are made at once (#62372)
