@@ -12646,3 +12646,4 @@ b77f904a64	take	fix(review): order CommonJS JSON dependencies before their impor
 34f109c076	take	fix(web): typing in an open file no longer overwrites an agent's change (#62524)
 3ee59b29ed	take	fix(server): remote follow-ups wait for their own reply after Send now requeues them (#62553)
 88f00ef48f	take	fix(web): SQLite file previews show blob cells in the app language (#62561)
+b2c846d040	take	fix(server): html_preview reports what a page threw (#62567)
