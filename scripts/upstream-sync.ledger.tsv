@@ -12147,3 +12147,4 @@ f2d270310b	take	perf(client-runtime): keep single-row shell replacements through
 4ecd565be6	take	fix(web): format subagent tooltip previews consistently with subagent rows (#61366)
 788f2986f8	take	perf(client-runtime): use native DecompressionStream for unencrypted ZIP previews (#61345)
 51c1a44ac7	take	fix(provider-core): preserve UTF-8 boundaries and ignore empty chunks at stream byte cap (#61362)
+72072d40a1	take	perf(web): reuse terminal hover link scans across pointer moves and repaints (#61347)
