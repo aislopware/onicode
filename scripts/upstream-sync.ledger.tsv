@@ -11445,3 +11445,4 @@ f1520d69ae	take	fix(scenarios): keep repeated before-and-after captures in proof
 b860151c19	take	fix(web): terminal links keep paths with shell-escaped spaces in one link (#59838)
 a66b022a05	take	perf(source-control): split only the part of a CI log the tail can show (#59848)
 044093cc39	take	perf(review): stop joining a quoted file once composer context is full (#59849)
+3dd4d48b60	take	perf(server): workspace search rereads only changed folders for symlinks (#59854)
