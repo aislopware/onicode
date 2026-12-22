@@ -11558,3 +11558,4 @@ b3f115b2e4	take	fix(shared): a failed SQLite transaction fails with its own erro
 6a1c30f51c	take	fix(forgejo): retain unlinked Git commit authors in PR activity (#60091)
 afc195da31	take	fix(web): keep lines of raw HTML code blocks split by br (#60105)
 ceac7e8b3d	take	fix(desktop): keep the main window draggable when a thread pops out (#60094)
+b21821c4f5	take	fix(server): keep MathML fence brackets in EPUB text (#60108)
