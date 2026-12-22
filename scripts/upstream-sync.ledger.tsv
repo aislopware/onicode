@@ -11125,3 +11125,4 @@ e2e3d179da	take	perf(web): skip settings model picker renders when only provider
 53262fd9d9	take	fix(client-runtime): allow snoozing until the second 1:30 when clocks fall back (#58981) (omitted: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridOniUIKit.kt)
 6b6a9f2955	take	fix(web): screen readers hear when a diff file path was copied (#58988)
 9a28527d9b	take	fix(bitbucket): honor a confirmed development branch named null (#46498)
+7a4d5dd03c	take	fix(web): terminal links open the script of a checkbashisms warning at its line (#58991)
