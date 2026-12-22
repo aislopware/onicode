@@ -12348,3 +12348,4 @@ c731db3713	take	fix(web): Cmd/Ctrl+F focuses Files search on non-Latin keyboard 
 4054f695a5	take	perf(server): skip CRF posteriors when Viterbi returns no active spans (#61799)
 e4bdb32035	take	feat(server): accept original M4A recordings for remote dictation and voice messages (#58229)
 3fdb61fb82	take	perf(server): trace diagnostics compares span times as numbers (#61791)
+c509e49a58	take	fix(mobile): match fuzzy skill names in the slash menu (#61765) (omitted: apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx)
