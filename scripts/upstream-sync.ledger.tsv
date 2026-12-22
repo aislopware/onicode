@@ -12116,3 +12116,4 @@ a0138b02ba	take	fix(server): include resolved overview threads in review guide s
 07098e75b5	take	fix(server): match non-ASCII issue keys queried in lowercase or mixed case in linked threads (#61314)
 caed5a3e25	take	perf(server): skip repeated background compaction checks while thread head is pinned (#61291)
 192e344af9	take	perf(shared): jump directly to closing quotes and skip over-limit columns in delimitedPreview (#61318)
+928b30b6d2	take	perf(shared): Find in Thread skips the Markdown parse for plain identifiers (#61322)
