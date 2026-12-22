@@ -11221,3 +11221,4 @@ f8890be0a1	take	perf(web): avoid a throwaway terminal grid on full refresh (#591
 c210c26b0f	take	perf(web): encode terminal pastes in one pass when the output fits (#59159)
 e0730f305d	take	fix: move No project threads between machines (#59012) (omitted: apps/mobile-nitro/src/features/thread/HandoffRequestCard.tsx, scripts/scenarios/handoff-picks-project-on-linked-machine.e2e.ts)
 37ae888600	take	fix(shared): preview .bicepparam attachments as text (#59177)
+8bd3347afc	take	perf(web): reuse terminal point storage during coordinate mapping (#59162)
