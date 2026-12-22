@@ -11755,3 +11755,4 @@ ab0396c65e	take	fix(server): updates on btrfs and XFS back up the database befor
 27cb0e4e4b	take	fix(terminal-ghostty): link spaced GNU sed script paths (#60587)
 fc3b3966fa	take	fix(web): paged pull request file counts read "30+ files", not "30 files+" (#60589)
 48928c2662	take	perf(web): skip clone toast coordinator renders on unrelated server config updates (#60592)
+79657499b5	take	fix(source-control-core): ignore zero Retry-After second delays (#60567)
