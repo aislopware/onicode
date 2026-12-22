@@ -12095,3 +12095,4 @@ cdead077c4	take	perf(server): PR descriptions read only the thread's history row
 f108796404	take	fix(preview): type into contenteditable editors inside hidden cross-origin iframes (#61136)
 b4e17566f9	take	fix(server): show submodule updates when reviewing a single commit (#61245)
 31aba624e1	take	fix(server): server-browser downloads keep their file extension so clients can open them (#61264)
+0902090b8e	take	perf(web): reuse unchanged work entries when the timeline rebuilds at turn end (#61226)
