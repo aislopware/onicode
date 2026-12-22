@@ -12268,3 +12268,4 @@ c3b39196a7	take	fix(shared): search for bare email addresses in the Browser addr
 7fea651170	take	fix(shared): notebook previews hide terminal control strings that span lines (#61638)
 2ce0dfc3ba	take	fix(terminal-ghostty): link the spaced source of Google Test and doctest failures (#61583)
 be5a38b797	take	fix(web): first theme subscriber is told when its resync changes the appearance (#61665)
+beceee51e2	take	fix(i18n): Russian fork toast says ответвление, not Git branch (#61667)
