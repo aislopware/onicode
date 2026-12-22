@@ -12216,3 +12216,4 @@ c5a0f723eb	take	fix(mobile): accept suggested prompts with a full-width space (#
 515803e606	take	feat(server): agents can list archived threads with oni_thread_list (#61511)
 38e98df10f	take	test(web): cover Word position tabs in RTF previews (#61465)
 e90f32ed31	take	fix(provider-acp): html_render shows inline when omp calls it through the tool_call proxy (#61492)
+0ec93e8f20	take	fix(client-runtime): localize separators in background work lists (#61058)
