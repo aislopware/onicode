@@ -32,6 +32,7 @@ import {
   type MergedPullRequestList,
 } from "@onicode/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@onicode/client-runtime/state/thread-sort";
+import { resolveEventKeys, type ShortcutEventLike } from "@onicode/shared/keybindingMatching";
 import { foldPullRequestCompletionSearch } from "@onicode/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
@@ -1064,4 +1065,13 @@ export function linkedPullRequestRowDetails(
         ? summary.updatedAt
         : snapshot?.updatedAt,
   };
+}
+
+export function isPullRequestSearchShortcut(event: ShortcutEventLike): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    resolveEventKeys(event).has("f")
+  );
 }

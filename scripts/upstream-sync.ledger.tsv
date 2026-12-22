@@ -11446,3 +11446,4 @@ b860151c19	take	fix(web): terminal links keep paths with shell-escaped spaces in
 a66b022a05	take	perf(source-control): split only the part of a CI log the tail can show (#59848)
 044093cc39	take	perf(review): stop joining a quoted file once composer context is full (#59849)
 3dd4d48b60	take	perf(server): workspace search rereads only changed folders for symlinks (#59854)
+ecd0916040	take	fix(web): Cmd/Ctrl+F focuses pull request search on non-Latin layouts (#59824)
