@@ -11779,3 +11779,4 @@ b0907995a1	take	fix(server): keep late viewer lookups from restoring a previous 
 6de5311f42	take	fix(server): delete pruned event pages in descending sequence order to preserve prompt anchors (#59582)
 6b2b6fcdb5	take	fix(server): ignore disconnected child IPC when sending service launcher replies (#59600)
 21a0147ce4	take	fix(server): Windows service repair restarts a service whose task was deleted (#60423)
+6f0b47e219	take	fix(server): do not release committed attachments after post-commit thread launch errors (#59541)
