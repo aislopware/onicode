@@ -12399,3 +12399,4 @@ ab8c5e8698	take	perf(server): file rewinds build full shells only for threads in
 06193b2fca	take	fix(mobile): iPad columns resize after reopening a saved PR and rotating (#61856)
 ae1d1ebca8	take	fix(terminal-ghostty): link GNU Make recipe override warnings (#61872)
 98b4b60931	take	fix(provider-muse): unlaunched Muse subagents no longer stay stuck Running (#56799)
+eaf5a8a67e	take	fix(server): MCP session grants apply only to forms that offer one (#39360)
