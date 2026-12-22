@@ -11793,3 +11793,4 @@ f76d90bba9	take	fix(server): clear held terminal line synchronously on Ctrl+C so
 d17952a5c2	take	fix(server): guard setup script terminal close and closeIdle by expectedPid (#59602)
 1bcb4bbbdb	take	fix(server): keep SSH device host reconnect recovery under lock (#59540)
 b39d3e1545	take	fix(server): fail mid-sentence speech start when stream errors before timing (#59585)
+9292f41458	take	fix(server): guard ProviderSessionManager.markIdle by runtime identity (#59571)
