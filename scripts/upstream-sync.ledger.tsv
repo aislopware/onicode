@@ -11578,3 +11578,4 @@ dec4dcdbf9	take	perf(server): decode Claude marketplace entries once per discove
 eb73faf0da	take	fix(web): show the correct Queue or Steer action after paste (#59946)
 2054a31a0b	take	fix(terminal-ghostty): open terminal links on search lines starting with digits (#60155)
 ac2df8b471	take	perf(web): collapsed plan cards no longer parse the whole plan to close a cut code block (#60175)
+80308b6442	take	fix(web): screen readers can read the terminal's current line and caret (#60191)
