@@ -11351,3 +11351,4 @@ aa2fcf84e3	take	fix(server,web): handle paths with spaces and file:/// URIs in H
 4ead2c4d04	take	fix(acp,mcp): allow worktree handoff during active ACP turns and surface dispatch error causes (#58520)
 6a3fedddac	take	fix(server): preserve Office Math grouping in document extracts (#59507)
 1c67b28eb4	take	fix(desktop): recorded key badges release only on their own key (#59499)
+25d00e3b21	take	fix(server): keep raised minus signs in RTF attachment text (#59508)
