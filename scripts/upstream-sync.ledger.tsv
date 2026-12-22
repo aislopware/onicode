@@ -11799,3 +11799,4 @@ e9b1ce5928	take	fix(server): read MCP session liveness clock inside lock (#59617
 36d0da166b	take	perf(server): skip skill-only scans when listing delegation models (#60677)
 abc2af8766	take	fix(web): keep Greek matches visible when Issues filter search ends in sigma (#60648)
 178acece88	take	fix(server): guard workflow reconcile pause against stale run snapshots (#59542)
+1705c6f033	take	fix(server): prevent concurrent scheduled task upsert from resurrecting stale next_run_at (#59551)
