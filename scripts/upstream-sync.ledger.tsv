@@ -11461,3 +11461,4 @@ de40ef175a	take	fix(web): environment-wide settings say to select All projects, 
 fd2850f128	take	fix(markdown): preserve image alt text when copying tables (#59871)
 fd9e3a450e	take	fix(web): Changes row shows placeholders instead of +0 −0 while Git status loads (#59873)
 4eaf71f33e	take	fix(web): Changes panel hides collapse and file tree buttons when every file is a hidden test (#59869)
+b30331705b	take	fix(web): Authorized clients says Loading instead of 0 clients before access loads (#59866)
