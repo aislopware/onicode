@@ -11161,3 +11161,4 @@ ce6a846482	take	fix(web): terminal links open the file of a doc8 error at its li
 e701838484	take	fix(server): force file token storage for Antigravity Google sign-in (#55951)
 e84f109883	take	fix(server): a WSL server can no longer take over the Windows desktop's loopback port (#59014)
 6100f39170	take	fix(web): expanded subagent details no longer grow the page (#59036)
+5074f4816d	take	perf(web): skip thread indexing when the home page has one project (#59044)
