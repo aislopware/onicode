@@ -12292,3 +12292,4 @@ de5299bed1	take	fix(server): restored worktrees rescan skills after a background
 141c7fdbc5	take	fix(server): remove temporary directory after writing agent-device config (#61653)
 d8e6a0bd29	take	fix(server): replay queued-run.edit receipts before claiming pending uploads (#61678)
 8f9cd026a6	take	fix(terminal-ghostty): link spaced m4 input paths in terminal errors (#61680)
+dc556cf7f0	take	fix(server): workflow bodies read projects as plain numbers (#61706)
