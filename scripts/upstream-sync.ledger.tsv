@@ -10900,3 +10900,4 @@ f9834d702a	take	fix(web): terminal links open roff diagnostic lines at their lin
 9870fc8e53	take	perf(server): MCP app notes find the last /clear run through an index (#58483) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 c486f74ba5	take	fix(server): keep table columns separate in inline ODT frames (#58480)
 ab0a71548d	take	fix(server): allow slow Git repository discovery (#58448)
+d16eed566f	take	fix(web): compact raw HTML definition lists detect right-to-left text direction (#58494)
