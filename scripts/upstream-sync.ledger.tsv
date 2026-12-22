@@ -12032,3 +12032,4 @@ eb54453b89	take	fix(web): drop stale saved file overlay when rereading a deleted
 b4fc3210fb	take	fix(terminal-ghostty): link spaced and absolute file paths in groff troff and tbl messages (#61047)
 4aa93ac1e7	take	fix(terminal): stop Ctrl+backquote printing stray characters (#61059)
 57313e34df	take	chore: review PRs for changes that skip a client or agent surface (#61098) (omitted: .github/pull_request_template.md, .macroscope/check-run-agents/surface-parity.md, AGENTS.md)
+e82a877591	take	fix(mobile-nitro): attachments Nitro cannot draw open as text or in the system viewer (#61113) (omitted: apps/mobile-nitro/src/features/files/AttachmentScreen.tsx, apps/mobile-nitro/src/features/files/FilePreviews.tsx, apps/mobile-nitro/src/features/files/FileScreen.tsx, apps/mobile-nitro/src/features/files/ZipArchiveView.tsx, apps/mobile-nitro/src/features/files/attachmentViewer.test.ts, apps/mobile-nitro/src/features/files/attachmentViewer.ts and 2 more)
