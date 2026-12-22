@@ -12670,3 +12670,4 @@ e6bedfe69d	take	perf(mobile-nitro): minute ticks no longer refresh every Home th
 940dc6b5b3	take	fix(server): keep raised and lowered Symbol font digits in attachment text (#62636)
 3543a8a436	take	fix(shared): Find in Thread matches a dotted capital I stored as two characters (#62635)
 90d5cf0ab8	take	fix(server): macOS launchd service install and restart from inside Onicode no longer leave the service stopped (#62333)
+5f4335e726	take	fix(server): PowerPoint text decodes Symbol characters when the font is inherited (#62623)
