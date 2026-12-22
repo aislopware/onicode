@@ -1245,8 +1245,8 @@ export function ProviderPoolsSettings(props: {
               ) : null}
 
               <SettingsRow
-                title={gt`Auto-failover on quota limit`}
-                description={gt`When a run stops at a limit, continue it on another account.`}
+                title={gt`Automatic failover`}
+                description={gt`Continue a run on another account when its own runs out, is signed out or keeps failing.`}
                 control={
                   <Switch
                     checked={pool.autoFailover}

@@ -34,7 +34,7 @@ High usage alone, a full account or a status Onicode cannot read never moves a t
 
 A move keeps the provider's own session when both accounts share it. Otherwise the new account starts a session with a summary of the thread and your files as they are.
 
-**Auto-failover on quota limit** and **Auto-reclaim Burn First** in the pool's settings turn the moves after a failure and the return to Burn First off.
+**Automatic failover** and **Auto-reclaim Burn First** in the pool's settings turn the moves after a failure and the return to Burn First off.
 
 ## Retry and resume
 

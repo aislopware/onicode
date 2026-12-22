@@ -22014,6 +22014,8 @@
   "31ae6ccffc84dfe6": "호스트 이름을 입력하세요.",
   "32434ed6b3439f6e": "Add Google account",
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
+  "8faf155ecd440d70": "자동 장애 조치",
+  "e3b57af805357d99": "실행 중인 계정의 한도가 소진되거나 로그아웃되거나 계속 실패하면 다른 계정에서 이어서 진행합니다.",
   "347da5d8620720af": "Device Farm 허브에서 실기기, 가상 iPhone, 시뮬레이터 및 에뮬레이터를 임대합니다.",
   "35b0b7f9698cbffd": [
     "이 프로젝트의 ",
@@ -22104,8 +22106,6 @@
   "df38013ac5a2f7ee": [["model"], " 한도 · ", ["time"], " 초기화"],
   "618f40aa645e4eeb": "Onicode 도구",
   "61e9fa6e4bc7eff7": "진단 열기",
-  "64327ac090326f74": "Auto-failover on quota limit",
-  "793b53b4a164fc7e": "실행이 한도에서 멈추면 다른 계정에서 이어서 진행합니다.",
   "6538bdf6524ad6e5": [["target"], "이(가) Onicode에서 온라인 상태가 아닙니다."],
   "66b006c50c6d7c80": "Onicode 스레드 생성",
   "97d518b438594b18": "Onicode 스레드 시작",

@@ -23055,6 +23055,8 @@
   "31ae6ccffc84dfe6": "Ge värden ett namn.",
   "32434ed6b3439f6e": "Add Google account",
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
+  "8faf155ecd440d70": "Automatiskt kontobyte",
+  "e3b57af805357d99": "Fortsätter en körning på ett annat konto när dess konto tar slut, loggas ut eller fortsätter att misslyckas.",
   "347da5d8620720af": "Låna fysiska telefoner, virtuella iPhones, simulatorer och emulatorer från din Device Farm-hubb.",
   "35b0b7f9698cbffd": [
     "Projektets ",
@@ -23146,8 +23148,6 @@
   "df38013ac5a2f7ee": ["Gräns för ", ["model"], " · återställs ", ["time"]],
   "618f40aa645e4eeb": "Onicode-verktyg",
   "61e9fa6e4bc7eff7": "Öppna Diagnostik",
-  "64327ac090326f74": "Auto-failover on quota limit",
-  "793b53b4a164fc7e": "När en körning stoppas av en gräns fortsätter den på ett annat konto.",
   "6538bdf6524ad6e5": [["target"], " är inte online i Onicode."],
   "66b006c50c6d7c80": "Skapa Onicode-trådar",
   "97d518b438594b18": "Starta en Onicode-tråd",

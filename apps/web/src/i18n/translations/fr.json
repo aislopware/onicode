@@ -23298,6 +23298,8 @@
   "31ae6ccffc84dfe6": "Donnez un nom à l'hôte.",
   "32434ed6b3439f6e": "Add Google account",
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
+  "8faf155ecd440d70": "Basculement automatique",
+  "e3b57af805357d99": "Poursuit une exécution sur un autre compte quand le sien est épuisé, déconnecté ou échoue sans cesse.",
   "347da5d8620720af": "Louez des téléphones physiques, iPhones virtuels, simulateurs et émulateurs depuis votre hub Device Farm.",
   "35b0b7f9698cbffd": [
     "Le ",
@@ -23393,8 +23395,6 @@
   "df38013ac5a2f7ee": ["Limite ", ["model"], " · réinitialisation ", ["time"]],
   "618f40aa645e4eeb": "Outils Onicode",
   "61e9fa6e4bc7eff7": "Ouvrir Diagnostics",
-  "64327ac090326f74": "Auto-failover on quota limit",
-  "793b53b4a164fc7e": "Quand une exécution s’arrête à une limite, la poursuivre sur un autre compte.",
   "6538bdf6524ad6e5": [["target"], " n’est pas en ligne dans Onicode."],
   "66b006c50c6d7c80": "Créer des fils Onicode",
   "97d518b438594b18": "Démarrer un fil Onicode",

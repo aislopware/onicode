@@ -869,8 +869,8 @@ export function SettingsProviderPoolRouteScreen({
             </View>
           ) : null}
           <SettingsSwitchRow
-            label={gt`Auto-failover on quota limit`}
-            subtitle={gt`When a run stops at a limit, continue it on another account.`}
+            label={gt`Automatic failover`}
+            subtitle={gt`Continue a run on another account when its own runs out, is signed out or keeps failing.`}
             value={pool.autoFailover}
             disabled={!canManage}
             onValueChange={(value) => {

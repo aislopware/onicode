@@ -21640,6 +21640,8 @@
   "31ae6ccffc84dfe6": "请为主机输入名称。",
   "32434ed6b3439f6e": "Add Google account",
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
+  "8faf155ecd440d70": "自动故障转移",
+  "e3b57af805357d99": "当运行所用账号额度用尽、退出登录或反复失败时，在其他账号上继续运行。",
   "347da5d8620720af": "从你的 Device Farm 中心租用真机、虚拟 iPhone、模拟器和仿真器。",
   "35b0b7f9698cbffd": [
     "此项目的 ",
@@ -21730,8 +21732,6 @@
   "df38013ac5a2f7ee": [["model"], " 上限 · ", ["time"], "重置"],
   "618f40aa645e4eeb": "Onicode 工具",
   "61e9fa6e4bc7eff7": "打开诊断",
-  "64327ac090326f74": "Auto-failover on quota limit",
-  "793b53b4a164fc7e": "运行因上限停止时，在其他账号上继续。",
   "6538bdf6524ad6e5": [["target"], " 在 Onicode 中不在线。"],
   "66b006c50c6d7c80": "创建 Onicode 会话",
   "97d518b438594b18": "启动 Onicode 会话",

@@ -23209,6 +23209,8 @@
   "31ae6ccffc84dfe6": "Dê um nome ao host.",
   "32434ed6b3439f6e": "Add Google account",
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
+  "8faf155ecd440d70": "Troca automática de conta",
+  "e3b57af805357d99": "Continua uma execução em outra conta quando a dela se esgota, perde o login ou falha repetidamente.",
   "347da5d8620720af": "Reserve celulares físicos, iPhones virtuais, simuladores e emuladores do seu hub Device Farm.",
   "35b0b7f9698cbffd": [
     "O ",
@@ -23304,8 +23306,6 @@
   "df38013ac5a2f7ee": ["Limite do ", ["model"], " · renova ", ["time"]],
   "618f40aa645e4eeb": "Ferramentas do Onicode",
   "61e9fa6e4bc7eff7": "Abrir Diagnóstico",
-  "64327ac090326f74": "Auto-failover on quota limit",
-  "793b53b4a164fc7e": "Quando uma execução parar em um limite, continuá-la em outra conta.",
   "6538bdf6524ad6e5": [["target"], " não está online no Onicode."],
   "66b006c50c6d7c80": "Criar threads do Onicode",
   "97d518b438594b18": "Iniciar uma thread do Onicode",

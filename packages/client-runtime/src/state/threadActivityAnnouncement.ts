@@ -1,5 +1,11 @@
-import type { OrchestrationV2Run, OrchestrationV2RunStatus, RunId } from "@onicode/contracts";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2RunStatus,
+  RunId,
+  RunRecovery,
+} from "@onicode/contracts";
 import { latestExecutedRun } from "@onicode/shared/orchestrationV2ThreadError";
+import { isRunRecovering } from "@onicode/shared/runRecovery";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -86,12 +92,16 @@ export function isDetailBehindShell(detailRun: RunState | null, shellRun: RunSta
 /**
  * A queued message cancelled before it started keeps its place in line, so it
  * shows up as the thread's latest run. It never ran, so the turn ended however
- * the last run that did ran.
+ * the last run that did ran. A failed run the server is about to continue has not ended yet.
  */
 export function announcedRun(
   activityRun: (RunState & { readonly startedAt: string | null }) | null,
   runs: ReadonlyArray<OrchestrationV2Run>,
+  recovery?: RunRecovery | null,
 ): RunState | null {
+  if (activityRun?.status === "failed" && isRunRecovering(recovery)) {
+    return { runId: activityRun.runId, status: "running" };
+  }
   if (activityRun?.status !== "cancelled" || activityRun.startedAt !== null) return activityRun;
   const run = latestExecutedRun(runs);
   return run === null ? null : { runId: run.id, status: run.status };
