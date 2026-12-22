@@ -11627,3 +11627,4 @@ d799b287e9	take	fix(terminal-ghostty): keep adjacent Markdown links separate (#6
 c0caa190c3	take	fix(acp): a model the agent keeps after declining a change is reported, not replayed (#60319)
 81321029de	take	fix(web): a right-to-left group name reads in order while editing the group (#60310)
 a088d5ee00	take	fix(server): Antigravity subagent launch prompt shows once when agy truncates it (#60309)
+da9571c6cb	take	fix(markdown): preserve full-width parentheses in file paths (#60304)
